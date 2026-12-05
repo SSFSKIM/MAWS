@@ -43,6 +43,8 @@ export const GATE = {
     what: 'This browser holds the pairing of someone other than who is signed in. Forget it to pair your own.',
   },
   forget: 'Forget this pairing',
+  /** After a sign-out whose drop of this browser's notifications the hub did not take. */
+  pushNote: 'Notifications may still arrive on this browser until it is signed in again or the device is removed at a Mac.',
   failed: {
     'signed-out': 'Your sign-in has ended. Reload to sign in again.',
     'not-a-member': 'The hub doesn’t hold this sign-in as a member of its org.',

@@ -133,12 +133,12 @@ export class StoreClient {
   // ---- The sign-in's (V1) ----------------------------------------------------------------------------------------
 
   challenge(): Promise<StoreChallenge> {
-    return this.#call(STORE_MEMBER_PATHS.challenge, { method: 'POST' }, isStoreChallenge, true);
+    return this.#call(STORE_MEMBER_PATHS.challenge, { method: 'POST' }, isStoreChallenge, { signIn: true });
   }
 
   /** `POST /api/store/session`: the hub sets its cookie with the answer. */
   signIn(call: StoreSessionCall): Promise<StoreSession> {
-    return this.#call(STORE_MEMBER_PATHS.session, { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(call) }, isStoreSession, true);
+    return this.#call(STORE_MEMBER_PATHS.session, { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(call) }, isStoreSession, { signIn: true });
   }
 
   session(): Promise<StoreSession> {
@@ -196,8 +196,10 @@ export class StoreClient {
     return this.#call(STORE_MEMBER_PATHS.push, { method: 'PUT', headers: JSON_TYPE, body: JSON.stringify(call) }, isDone).then(() => {});
   }
 
-  dropPush(endpoint: string): Promise<void> {
-    return this.#call(STORE_MEMBER_PATHS.push, { method: 'DELETE', headers: JSON_TYPE, body: JSON.stringify({ v: 1, endpoint }) }, isDone).then(() => {});
+  /** `quiet`: a refusal is this call's answer alone and tells no listener a loss (a drop tried across an identity's end,
+   * where the hub refuses the cookie of the account before). */
+  dropPush(endpoint: string, options: { quiet?: boolean } = {}): Promise<void> {
+    return this.#call(STORE_MEMBER_PATHS.push, { method: 'DELETE', headers: JSON_TYPE, body: JSON.stringify({ v: 1, endpoint }) }, isDone, { quiet: options.quiet }).then(() => {});
   }
 
   /** The hub's push key, the `applicationServerKey` a subscription is made under: one of the hub's older routes the
@@ -213,11 +215,12 @@ export class StoreClient {
 
   // ---- The one way a call is made ----------------------------------------------------------------------------------
 
-  async #call<T>(path: string, init: RequestInit, guard: (value: unknown) => value is T, signIn = false): Promise<T> {
-    return (await this.#ask(path, init, guard, signIn)).value;
+  async #call<T>(path: string, init: RequestInit, guard: (value: unknown) => value is T, how: Asking = {}): Promise<T> {
+    return (await this.#ask(path, init, guard, how)).value;
   }
 
-  async #ask<T>(path: string, init: RequestInit, guard: (value: unknown) => value is T, signIn = false): Promise<{ value: T; status: number }> {
+  async #ask<T>(path: string, init: RequestInit, guard: (value: unknown) => value is T, how: Asking = {}): Promise<{ value: T; status: number }> {
+    const tell = (lost: Lost) => void (how.quiet ? undefined : this.#tell(lost));
     let response: Response;
     try {
       response = await this.transport.fetch(path, init);
@@ -225,7 +228,7 @@ export class StoreClient {
       throw new StoreUnreachable(`${path}: the site did not answer (${error instanceof Error ? error.message : String(error)})`);
     }
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-      this.#tell('access');
+      tell('access');
       throw new AccessEnded(`${path}: Access's sign-in has ended`);
     }
     const body: unknown = await response.json().catch(() => undefined);
@@ -237,16 +240,19 @@ export class StoreClient {
     if (refused === null || response.status >= 500) throw new StoreUnreachable(`${path}: ${response.status}${refused === null ? '' : ` ${refused.error}`}`);
     // The site's own refusal of an assertion that does not verify: Access is no longer in front of this browser's session.
     if (response.status === 403 && refused.error === 'access') {
-      this.#tell('access');
+      tell('access');
       throw new AccessEnded(`${path}: Access refused the request`);
     }
-    if (response.status === 403 && refused.error === 'not-a-member') this.#tell('not-a-member');
-    if (response.status === 401 && refused.error === 'no-session' && !signIn) this.#tell(readLost(refused.detail));
+    if (response.status === 403 && refused.error === 'not-a-member') tell('not-a-member');
+    if (response.status === 401 && refused.error === 'no-session' && !how.signIn) tell(readLost(refused.detail));
     throw new StoreRefused(response.status, refused.error, refused.detail, refused.refusal, refused.message);
   }
 }
 
 const isPushKey = (value: unknown): value is PushKey => typeof (value as Partial<PushKey> | null)?.key === 'string' && (value as PushKey).key.length > 0;
+
+/** `signIn`: a sign-in's own call, whose `401` is its answer and no loss; `quiet`: no loss is told at all. */
+type Asking = { signIn?: boolean; quiet?: boolean };
 
 const isDone = (value: unknown): value is { v: 1 } => typeof value === 'object' && value !== null && (value as { v?: unknown }).v === 1;
 

@@ -43,6 +43,15 @@ describe('the page’s own code', () => {
     }
   });
 
+  it('may not load script at run time in the service worker, which still keeps the page’s rules', async () => {
+    const WORKER = 'apps/fleet-web/src/sw/__lint_fixture__.ts';
+    expect(await rulesFired("importScripts('/api/store/x.js');\nexport {};\n", WORKER)).toContain('no-restricted-globals');
+    expect(await rulesFired("self.importScripts('/api/store/x.js');\nexport {};\n", WORKER)).toContain('no-restricted-properties');
+    expect(await rulesFired("export const f = () => import('/api/store/x.js');\n", WORKER)).toContain('no-restricted-syntax');
+    expect(await rulesFired('export const f = (e: HTMLElement, h: string) => { e.innerHTML = h; };\n', WORKER)).toContain('no-restricted-properties');
+    expect(await rulesFired("export const f = (s: string) => eval(s);\n", WORKER)).toContain('no-restricted-syntax');
+  });
+
   it('may draw text, and its suites are free of the rule', async () => {
     expect(await rulesFired('export const A = (p: { t: string }) => <p>{p.t}</p>;\n')).toEqual([]);
     expect(await rulesFired('export const f = (e: HTMLElement, h: string) => { e.innerHTML = h; };\n', 'apps/fleet-web/src/__lint_fixture__.test.tsx')).toEqual([]);

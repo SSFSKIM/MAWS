@@ -16,14 +16,15 @@ import { readSiteInfo } from './site';
 import { AccessEnded, StoreClient, StoreRefused, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
 import { LiveCopy } from './store/copy';
 import { pressing, type Pressing } from './store/press';
-import { PushController, type PushEnv } from './push/push';
+import { memoryPushMarks, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
 
 export type Failure = 'signed-out' | 'not-a-member' | 'unavailable' | 'refused' | 'site';
 
 export type FleetView =
   | { at: 'loading' }
   | { at: 'failed'; reason: Failure }
-  | { at: 'gate'; me: Me; pairing: PairingController; signingIn: boolean; refusal: SignInError | null }
+  /** `pushNote`: a sign-out could not drop this browser's notifications at the hub, so some may still arrive. */
+  | { at: 'gate'; me: Me; pairing: PairingController; signingIn: boolean; refusal: SignInError | null; pushNote: boolean }
   | { at: 'signed-in'; me: Me; session: FleetSession; copy: LiveCopy; acts: Pressing; push: PushController; signingOut: boolean }
   | { at: 'not-ended'; me: Me; trying: boolean }
   | { at: 'another-identity'; me: Me };
@@ -43,6 +44,8 @@ export type FleetDeps = {
   /** The browser's push pieces (none: a browser with no Web Push), and the kinds the page's places name (M5). */
   push?: PushEnv;
   pushKinds?: readonly string[];
+  /** Whose account this browser's subscription was made under, and who answered the ask (none kept: memory). */
+  pushMarks?: PushMarks;
   log?: (line: string, error?: unknown) => void;
 };
 
@@ -58,7 +61,13 @@ export class FleetController {
   /** Raised by every boot, so an older one's answer lands nowhere. */
   #boot = 0;
 
-  constructor(private readonly deps: FleetDeps) {}
+  /** The retirement of a subscription a start or a loss began: a session's push controller waits for it. */
+  #pushRetired: Promise<unknown> = Promise.resolve();
+  readonly #marks: PushMarks;
+
+  constructor(private readonly deps: FleetDeps) {
+    this.#marks = deps.pushMarks ?? memoryPushMarks();
+  }
 
   view = (): FleetView => this.#view;
 
@@ -84,10 +93,16 @@ export class FleetController {
         hub.me(),
       ]);
     } catch (error) {
-      if (boot === this.#boot) this.#set({ at: 'failed', reason: failureOf(error) });
+      const reason = failureOf(error);
+      // Access signed in someone the org does not hold: the subscription this browser holds is another account's.
+      if (reason === 'not-a-member' && this.#marks.owner() !== null) this.#retireHeld(new StoreClient(transport));
+      if (boot === this.#boot) this.#set({ at: 'failed', reason });
       return;
     }
     const client = new StoreClient(transport);
+    // A subscription this browser holds under another account (or under none the page can name) is retired before
+    // anything else, so the worker draws no notice of an account that no longer uses this browser.
+    if (this.#marks.owner() !== pushOwnerOf(me.org.id, me.member.id)) this.#retireHeld(client);
     this.#unlisten.forEach((off) => off());
     this.#unlisten = [client.onLost((lost) => this.#lost(lost))];
     const ready: Ready = { me, site, hub, client, session: { client, store: this.deps.sessions, org: me.org.id, member: me.member.id, origin: this.deps.origin, log: this.deps.log } };
@@ -121,13 +136,20 @@ export class FleetController {
     }
   };
 
-  /** Ends the session at the hub, asked for. */
+  /**
+   * Ends the session at the hub, asked for, and turns this browser's notifications off first, while the session still
+   * stands to drop them; a drop the hub did not take never holds the sign-out up, and the gate then says notifications
+   * may still arrive. The next sign-in is asked afresh.
+   */
   signOut = async (): Promise<void> => {
     const view = this.#view;
     if (view.at !== 'signed-in' || view.signingOut || this.#ready === null) return;
     this.#set({ ...view, signingOut: true });
     view.copy.stop();
-    await this.#enter(await endSession(this.#ready.session));
+    const retired = view.push.retire({ forgetAsk: true });
+    this.#pushRetired = retired;
+    const pushNote = (await retired) === 'not-dropped';
+    await this.#enter(await endSession(this.#ready.session), pushNote);
   };
 
   /** Tries again to end the session the hub could not be reached to end. */
@@ -148,7 +170,7 @@ export class FleetController {
 
   // ---- Between states ----------------------------------------------------------------------------------------------
 
-  async #enter(atStart: SessionAtStart): Promise<void> {
+  async #enter(atStart: SessionAtStart, pushNote = false): Promise<void> {
     const ready = this.#ready!;
     const { me } = ready;
     this.#leave();
@@ -157,7 +179,15 @@ export class FleetController {
         const copy = new LiveCopy(ready.client, { ended: () => this.#lost('ended'), log: this.deps.log });
         const acts = pressing({ client: ready.client, session: atStart.session, copy });
         // Registered only under a session, at each start of one (D11).
-        const push = new PushController({ env: this.deps.push, client: ready.client, wanted: this.deps.pushKinds ?? [], log: this.deps.log });
+        const push = new PushController({
+          env: this.deps.push,
+          client: ready.client,
+          wanted: this.deps.pushKinds ?? [],
+          owner: pushOwnerOf(me.org.id, me.member.id),
+          marks: this.#marks,
+          before: this.#pushRetired,
+          log: this.deps.log,
+        });
         this.#set({ at: 'signed-in', me, session: atStart.session, copy, acts, push, signingOut: false });
         copy.start();
         void push.start();
@@ -171,7 +201,7 @@ export class FleetController {
       case 'signed-out': {
         const { site, hub } = ready;
         const pairing = new PairingController({ site, me, store: this.deps.devices, hub, createPasskey: this.deps.createPasskey, rpId: this.deps.rpId, log: this.deps.log });
-        this.#set({ at: 'gate', me, pairing, signingIn: false, refusal: null });
+        this.#set({ at: 'gate', me, pairing, signingIn: false, refusal: null, pushNote });
         await pairing.load();
         return;
       }
@@ -187,6 +217,8 @@ export class FleetController {
     const view = this.#view;
     if (view.at === 'signed-in') {
       view.copy.stop();
+      // Another identity in front of the session: its account's notifications end in this browser too.
+      if (lost === 'not-yours' || lost === 'not-a-member') this.#pushRetired = view.push.retire();
       view.push.stop();
     }
     if (lost === 'access') {
@@ -202,6 +234,11 @@ export class FleetController {
       .catch((error: unknown) => (this.deps.log ?? defaultLog)('clearing the sign-in’s record', error))
       .then(() => this.#enter({ kind: 'signed-out' }));
     this.#set({ at: 'loading' });
+  }
+
+  /** Retires the subscription this browser holds, whoever made it (`retireSubscription`), in the background. */
+  #retireHeld(client: StoreClient): void {
+    this.#pushRetired = retireSubscription({ env: this.deps.push, client, marks: this.#marks, log: this.deps.log });
   }
 
   #accessEnded(): void {

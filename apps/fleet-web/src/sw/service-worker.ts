@@ -1,7 +1,7 @@
 // Fleet Web's service worker (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5): it draws each of the
 // store's pushes from its payload, opens Fleet at the address a tap names, and tells a page which kinds it draws. Built
 // apart from the page as one classic script at `/sw.js` (vite.config.ts), the one path the site's policy lets a service
-// worker run from; its bundle is this file, `handlers.ts`, `notice.ts` and `../addresses.ts`, pinned by sw-imports.test.ts.
+// worker run from; its bundle is this file, `handlers.ts`, `notice.ts` and `../addresses.ts`, pinned at build by sw-bundle.config.ts.
 // It holds no key and caches nothing: the page is served behind Access, and a cached page would outlive the sign-in it
 // needs.
 import { onMessage, onNotificationClick, onPush, type PushData, type WorkerScope } from './handlers';

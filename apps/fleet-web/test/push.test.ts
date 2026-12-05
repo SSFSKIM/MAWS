@@ -14,9 +14,9 @@ import { TestOrg } from '../../desk-hub/test/support/rl1';
 import { StoreMachine, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
 import { FleetController, type FleetView } from '../src/fleet';
-import type { PushEnv } from '../src/push/push';
-import { memoryDeviceStore } from '../src/session/device';
-import { memorySessionStore } from '../src/session/sign-in';
+import { memoryPushMarks, type PushEnv, type PushMarks } from '../src/push/push';
+import { memoryDeviceStore, type DeviceStore } from '../src/session/device';
+import { memorySessionStore, type SessionStore } from '../src/session/sign-in';
 import { PLACE_KINDS } from '../src/shell/places';
 import { describeStorePush, KINDS_DRAWN, parseStorePush } from '../src/sw/notice';
 import { SuiteBrowser } from './support/browser';
@@ -53,27 +53,35 @@ async function machine(owners?: string[]): Promise<StoreMachine> {
   return m;
 }
 
-/** A browser's push pieces, its subscription a suite user agent's, its worker drawing `drawn`. */
-async function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): Promise<PushEnv & { agent: UserAgent }> {
-  const agent = await userAgent(`https://push.test/${name}`);
-  agents.set(agent.endpoint, agent);
+/** A browser's push pieces: each subscription a fresh suite user agent's, let go by `unsubscribe`, after which its push
+ * service refuses it (410), as a real one does; its worker drawing `drawn`. */
+type TestPushEnv = PushEnv & { held(): { endpoint: string } | null; made: string[]; grant(): void };
+function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): TestPushEnv {
   let held: { endpoint: string; options: { applicationServerKey: ArrayBuffer | null }; toJSON(): PushSubscriptionJSON; unsubscribe(): Promise<boolean> } | null = null;
   let permission: NotificationPermission = 'default';
+  const made: string[] = [];
   return {
-    agent,
+    held: () => held,
+    made,
+    grant: () => void (permission = 'granted'),
     notifications: { permission: () => permission, requestPermission: async () => (permission = 'granted') },
     pushManager: async () => ({
       getSubscription: async () => held,
       subscribe: async ({ applicationServerKey }) => {
-        held = {
+        const agent = await userAgent(`https://push.test/${name}-${made.length + 1}`);
+        agents.set(agent.endpoint, agent);
+        made.push(agent.endpoint);
+        const subscription = {
           endpoint: agent.endpoint,
           options: { applicationServerKey: Uint8Array.from(applicationServerKey).buffer },
           toJSON: () => ({ endpoint: agent.endpoint, keys: agent.keys }),
           unsubscribe: async () => {
-            held = null;
+            hub.pushAnswers.set(agent.endpoint, 410);
+            if (held === subscription) held = null;
             return true;
           },
         };
+        held = subscription;
         return held;
       },
     }),
@@ -83,34 +91,53 @@ async function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): Pr
   };
 }
 
-/** The page in a browser of `member`'s, signed in through the site's Worker, with `push` as its browser's push pieces. */
-async function signedIn(member: StoreMember, push: PushEnv) {
-  const browser = new SuiteBrowser(hub, member.email);
+/** One browser, kept across its page's loads: its cookies, its push pieces and what its storage holds. */
+type Phone = { browser: SuiteBrowser; push: TestPushEnv; marks: PushMarks; sessions: SessionStore; devices: DeviceStore };
+function phone(member: StoreMember, name: string, drawn?: readonly string[]): Phone {
+  return { browser: new SuiteBrowser(hub, member.email), push: pushEnv(name, drawn), marks: memoryPushMarks(), sessions: memorySessionStore(), devices: memoryDeviceStore() };
+}
+
+/** The page loaded in `at`, the passkey `member`'s, started. */
+async function load(at: Phone, member: StoreMember): Promise<FleetController> {
   const controller = new FleetController({
-    transport: browser.transport,
-    sessions: memorySessionStore(),
-    devices: memoryDeviceStore(),
+    transport: at.browser.transport,
+    sessions: at.sessions,
+    devices: at.devices,
     createPasskey: () => Promise.reject(new Error('this suite pairs nothing')),
     certifyWith: () => (certificate) => member.certify(certificate),
     origin: SITE_ORIGIN,
     rpId: SITE_HOST,
     reload: () => {},
     log: () => {},
-    push,
+    push: at.push,
     pushKinds: PLACE_KINDS,
+    pushMarks: at.marks,
   });
   pages.push(controller);
   await controller.start();
-  await controller.signIn();
-  const view = controller.view();
-  if (view.at !== 'signed-in') throw new Error(`not signed in: ${view.at}`);
-  return { browser, controller, view: view as Extract<FleetView, { at: 'signed-in' }> };
+  return controller;
 }
 
-async function until<T>(read: () => T | undefined | false | null, what: string, ms = 10_000): Promise<T> {
+const signedInView = (controller: FleetController) => {
+  const view = controller.view();
+  if (view.at !== 'signed-in') throw new Error(`not signed in: ${view.at}`);
+  return view as Extract<FleetView, { at: 'signed-in' }>;
+};
+
+/** The page in `at` (a fresh browser of `member`'s, by default), signed in through the site's Worker. */
+async function signedIn(member: StoreMember, at: Phone = phone(member, 'phone')) {
+  const controller = await load(at, member);
+  if (controller.view().at === 'gate') await controller.signIn();
+  return { ...at, controller, view: signedInView(controller) };
+}
+
+/** Waits for whatever the start's retirement began in the background. */
+const retired = async (at: Phone) => until(async () => at.push.held() === null, 'release of the subscription');
+
+async function until<T>(read: () => T | undefined | false | null | Promise<T | undefined | false | null>, what: string, ms = 10_000): Promise<T> {
   const deadline = Date.now() + ms;
   for (;;) {
-    const value = read();
+    const value = await read();
     if (value) return value;
     if (Date.now() > deadline) throw new Error(`no ${what} within ${ms} ms`);
     await sleep(20);
@@ -144,8 +171,7 @@ const question = (id: string, session: string, owners: string[], notice: string)
 
 describe('a subscription', () => {
   it('is registered under the session through the site, lists task and question, and a scripted machine’s notice reaches it as one push the worker draws', async () => {
-    const env = await pushEnv('owner-phone');
-    const { view, browser } = await signedIn(owner, env);
+    const { view, browser, push: env } = await signedIn(owner, phone(owner, 'owner-phone'));
     expect(view.push.state()).toEqual({ kind: 'off' });
     await view.push.enable();
     expect(view.push.state()).toEqual({ kind: 'on', kinds: ['task', 'question'] });
@@ -156,59 +182,61 @@ describe('a subscription', () => {
     ]);
     // Bound to the session's device.
     const listed = (await (await hub.fetchAs(owner.email, '/api/push/subscriptions')).json()) as { subscriptions: Array<{ endpoint: string; device?: string }> };
-    expect(listed.subscriptions.find((s) => s.endpoint === env.agent.endpoint)).toMatchObject({ device: owner.browser.device.id });
+    const endpoint = env.held()!.endpoint;
+    expect(listed.subscriptions.find((s) => s.endpoint === endpoint)).toMatchObject({ device: owner.browser.device.id });
 
     const m = await machine();
     const pushed = await pushesOf(() => m.sync('task', [task('t-1', 'notice-t-0001')]), 1);
     expect(pushed).toEqual([
-      { to: env.agent.endpoint, title: 't-1 needs you', options: { body: m.rl1.name, tag: `task/${m.ref}/t-1`, renotify: true, data: { url: `/machines/${m.ref}/tasks/t-1` } } },
+      { to: endpoint, title: 't-1 needs you', options: { body: m.rl1.name, tag: `task/${m.ref}/t-1`, renotify: true, data: { url: `/machines/${m.ref}/tasks/t-1` } } },
     ]);
     const asked = await pushesOf(() => m.sync('question', [question('q-1', 'sess-1', [owner.id], 'notice-q-0001')]), 1);
     expect(asked).toEqual([
-      { to: env.agent.endpoint, title: 'q-1?', options: { body: m.rl1.name, tag: `question/${m.ref}/q-1`, renotify: true, data: { url: `/machines/${m.ref}/s/q-1` } } },
+      { to: endpoint, title: 'q-1?', options: { body: m.rl1.name, tag: `question/${m.ref}/q-1`, renotify: true, data: { url: `/machines/${m.ref}/s/q-1` } } },
     ]);
   });
 
   it('made by a page whose worker draws fewer kinds lists only those, and a notice of a kind it does not list raises nothing', async () => {
-    const env = await pushEnv('older-worker', ['task']);
-    const { view } = await signedIn(owner, env);
+    const { view, push: env } = await signedIn(owner, phone(owner, 'older-worker', ['task']));
     await view.push.enable();
     expect(view.push.state()).toEqual({ kind: 'on', kinds: ['task'] });
     const m = await machine();
     const pushed = await pushesOf(() => m.sync('question', [question('q-2', 'sess-2', [owner.id], 'notice-q-0002')]), 1);
-    expect(pushed.map((p) => p.to)).not.toContain(env.agent.endpoint);
+    expect(pushed.map((p) => p.to)).not.toContain(env.held()!.endpoint);
   });
 
   it('is registered again at the next start under a session, asking nothing', async () => {
-    const env = await pushEnv('restarted');
-    const first = await signedIn(owner, env);
+    const at = phone(owner, 'restarted');
+    const first = await signedIn(owner, at);
     await first.view.push.enable();
     first.controller.stop();
-    const again = await signedIn(owner, env);
+    const again = await signedIn(owner, at);
     await until(() => again.view.push.state().kind === 'on', 'the subscription registered again');
-    expect(again.browser.asked.filter((a) => a.path === '/api/store/push')).toEqual([{ method: 'PUT', path: '/api/store/push' }]);
+    expect(again.browser.asked.filter((a) => a.path === '/api/store/push').map((a) => a.method)).toEqual(['PUT', 'PUT']);
+    expect(at.push.made).toHaveLength(1);
   });
 
   it('turned off is sent nothing more', async () => {
-    const env = await pushEnv('turned-off');
-    const { view } = await signedIn(owner, env);
+    const { view, push: env } = await signedIn(owner, phone(owner, 'turned-off'));
     await view.push.enable();
+    const endpoint = env.held()!.endpoint;
     await view.push.disable();
     expect(view.push.state()).toEqual({ kind: 'off' });
     const m = await machine();
     const pushed = await pushesOf(() => m.sync('task', [task('t-off', 'notice-off-001')]), 1);
-    expect(pushed.map((p) => p.to)).not.toContain(env.agent.endpoint);
+    expect(pushed.map((p) => p.to)).not.toContain(endpoint);
   });
 
   it('subscribes under the hub’s own key, as the site hands it on', async () => {
-    const env = await pushEnv('keyed');
+    const at = phone(owner, 'keyed');
+    const env = at.push;
     let key: Uint8Array | null = null;
     const manager = env.pushManager!;
     env.pushManager = async () => {
       const real = await manager();
       return { ...real, subscribe: (o) => ((key = o.applicationServerKey), real.subscribe(o)) };
     };
-    const { view } = await signedIn(owner, env);
+    const { view } = await signedIn(owner, at);
     await view.push.enable();
     const { key: hubKey } = (await (await hub.fetchAs(owner.email, '/api/push/key')).json()) as { key: string };
     expect(key).toEqual(base64urlDecode(hubKey));
@@ -239,11 +267,11 @@ describe('with Access alone', () => {
 describe('removed at a Mac', () => {
   it('is sent no push: a new state that drops the device stops its notifications', async () => {
     const member = await StoreMember.join(org, 'push-removed@example.com');
-    const env = await pushEnv('removed-phone');
-    const { view } = await signedIn(member, env);
+    const { view, push: env } = await signedIn(member, phone(member, 'removed-phone'));
     await view.push.enable();
+    const endpoint = env.held()!.endpoint;
     const m = await machine([org.admin, member.id]);
-    expect((await pushesOf(() => m.sync('task', [task('r-1', 'notice-r-0001')]), 1)).map((p) => p.to)).toContain(env.agent.endpoint);
+    expect((await pushesOf(() => m.sync('task', [task('r-1', 'notice-r-0001')]), 1)).map((p) => p.to)).toContain(endpoint);
     const revoked = await revokedDevice(member.id, member.browser.device);
     await org.accept((s) => {
       const devices = s.members.find((x) => x.id === member.id)!.devices;
@@ -251,7 +279,109 @@ describe('removed at a Mac', () => {
       s.revoked.push(...revoked);
     });
     const after = await pushesOf(() => m.sync('task', [task('r-1', 'notice-r-0001'), task('r-2', 'notice-r-0002')]), 0);
-    expect(after.map((p) => p.to)).not.toContain(env.agent.endpoint);
+    expect(after.map((p) => p.to)).not.toContain(endpoint);
   });
 });
 
+
+describe('across an account boundary', () => {
+  /** A's phone with notifications on, and the endpoint they reach. */
+  async function onFor(member: StoreMember, name: string) {
+    const at = phone(member, name);
+    const first = await signedIn(member, at);
+    await first.view.push.enable();
+    first.controller.stop();
+    return { at, endpoint: at.push.held()!.endpoint };
+  }
+  /** Two notices to `endpoint`'s account after it was let go: the first may still try the dead endpoint, which its push
+   * service refuses and the hub drops; the second reaches it no more, and nothing either raises is drawn there. */
+  async function notReached(m: StoreMachine, endpoint: string, prefix: string) {
+    await pushesOf(() => m.sync('task', [task(`${prefix}-1`, `notice-${prefix}-001`)]), 0);
+    const later = await pushesOf(() => m.sync('task', [task(`${prefix}-1`, `notice-${prefix}-001`), task(`${prefix}-2`, `notice-${prefix}-002`)]), 0);
+    expect(later.map((p) => p.to)).not.toContain(endpoint);
+  }
+
+  it('lets go of one account’s subscription when the browser opens as another, still at the gate', async () => {
+    const a = await StoreMember.join(org, 'push-a1@example.com');
+    const b = await StoreMember.join(org, 'push-b1@example.com');
+    const { at, endpoint } = await onFor(a, 'boundary-gate');
+    const m = await machine([org.admin, a.id]);
+    at.browser.cookies.clear();
+    at.browser.as = b.email;
+    const page = await load(at, b);
+    expect(page.view().at).toBe('gate');
+    await retired(at);
+    expect(at.marks.owner()).toBeNull();
+    await notReached(m, endpoint, 'gate');
+  });
+
+  it('lets go of it when Access opens as another account in front of the session', async () => {
+    const a = await StoreMember.join(org, 'push-a2@example.com');
+    const b = await StoreMember.join(org, 'push-b2@example.com');
+    const { at, endpoint } = await onFor(a, 'boundary-identity');
+    const m = await machine([org.admin, a.id]);
+    at.browser.as = b.email;
+    const page = await load(at, b);
+    expect(page.view().at).toBe('another-identity');
+    await retired(at);
+    expect(at.marks.owner()).toBeNull();
+    await notReached(m, endpoint, 'identity');
+  });
+
+  it('lets go of it even when the next account’s registration is refused', async () => {
+    const a = await StoreMember.join(org, 'push-a3@example.com');
+    const b = await StoreMember.join(org, 'push-b3@example.com');
+    const { at, endpoint } = await onFor(a, 'boundary-refused');
+    const m = await machine([org.admin, a.id]);
+    for (let i = 0; i < 20; i++) {
+      const filler = await userAgent(`https://push.test/b3-filler-${i}`);
+      expect((await hub.fetchAs(b.email, '/api/push/subscriptions', { method: 'PUT', body: { endpoint: filler.endpoint, keys: filler.keys } })).status).toBe(200);
+    }
+    at.browser.cookies.clear();
+    at.browser.as = b.email;
+    const { view } = await signedIn(b, at);
+    await view.push.enable();
+    expect(view.push.state()).toMatchObject({ kind: 'unsynced', why: 'refused' });
+    expect(at.push.held()?.endpoint).not.toBe(endpoint);
+    await notReached(m, endpoint, 'refused');
+  });
+});
+
+describe('signing out', () => {
+  const listedAt = async (member: StoreMember) =>
+    ((await (await hub.fetchAs(member.email, '/api/push/subscriptions')).json()) as { subscriptions: Array<{ endpoint: string }> }).subscriptions.map((s) => s.endpoint);
+
+  it('drops the subscription at the hub while the session stands, lets the browser’s go, and asks afresh at the next sign-in', async () => {
+    const member = await StoreMember.join(org, 'push-out@example.com');
+    const at = phone(member, 'signing-out');
+    const { controller, view } = await signedIn(member, at);
+    await view.push.enable();
+    view.push.answerAsk();
+    const endpoint = at.push.held()!.endpoint;
+    expect(await listedAt(member)).toContain(endpoint);
+    await controller.signOut();
+    expect(controller.view()).toMatchObject({ at: 'gate', pushNote: false });
+    expect(await listedAt(member)).not.toContain(endpoint);
+    expect(at.push.held()).toBeNull();
+    expect(at.marks.askedBy()).toBeNull();
+    const calls = at.browser.asked.filter((a) => a.path === '/api/store/push' || a.path === '/api/store/session');
+    expect(calls.slice(-2).map((a) => `${a.method} ${a.path}`)).toEqual(['DELETE /api/store/push', 'DELETE /api/store/session']);
+
+    await controller.signIn();
+    const again = signedInView(controller);
+    await until(() => again.push.state().kind === 'off', 'notifications off after the sign-in');
+    expect(again.push.asked()).toBe(false);
+    expect(at.push.made).toHaveLength(1);
+  });
+
+  it('signs out anyway when the hub cannot take the drop, and the gate says notifications may still arrive', async () => {
+    const member = await StoreMember.join(org, 'push-out-unreached@example.com');
+    const at = phone(member, 'signing-out-unreached');
+    const { controller, view } = await signedIn(member, at);
+    await view.push.enable();
+    at.browser.unreachable = (a) => a.method === 'DELETE' && a.path === '/api/store/push';
+    await controller.signOut();
+    expect(controller.view()).toMatchObject({ at: 'gate', pushNote: true });
+    expect(at.push.held()).toBeNull();
+  });
+});

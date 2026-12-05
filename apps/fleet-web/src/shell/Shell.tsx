@@ -6,17 +6,16 @@
 // narrow, a bar at the foot does, hidden inside a record, where the top bar's way back serves. The notifications' ask is
 // a row shown once at the top of the first place's list. Both bars are padded by the safe area's insets, for the
 // installed app; one breakpoint, on the window (`SHELL_WIDE_PX`).
-import { DropdownMenu } from 'radix-ui';
+import { AlertDialog, DropdownMenu } from 'radix-ui';
 import { useState, useSyncExternalStore } from 'react';
 import { GLYPH_BUTTON, NamedGlyph } from '../../../../src/renderer/src/ui/glyph';
-import type { Route } from '../addresses';
-import type { PushController } from '../push/push';
+import type { PushController, PushState } from '../push/push';
 import type { LiveCopy } from '../store/copy';
 import { ShellContext, type ShellReads } from './context';
 import { NOTIFY, SHELL } from './copy';
 import { MenuIcon } from './icons';
 import { PageLink } from './link';
-import { inRecord, listOf, PLACES, placeOf, SHELL_WIDE_PX, type Place } from './places';
+import { PLACES, placeOf, SHELL_WIDE_PX, type Place, type RecordContext } from './places';
 import type { Router } from './router';
 
 export type ShellProps = { router: Router; copy: LiveCopy; push: PushController; email: string; signingOut: boolean; onSignOut(): void };
@@ -29,39 +28,54 @@ const subscribeWide = (changed: () => void) => {
 };
 const isWide = () => matchMedia(WIDE).matches;
 
-/** Whether the notifications' ask was answered, either way, in this browser: it is shown once. */
-const ASKED = 'fleet.notifications-asked';
-const answered = () => {
-  try {
-    return localStorage.getItem(ASKED) !== null;
-  } catch {
-    return false;
-  }
-};
-const markAnswered = () => {
-  try {
-    localStorage.setItem(ASKED, new Date().toISOString());
-  } catch {
-    // a browser that keeps nothing asks again next time
-  }
-};
-
 const MENU = 'z-50 min-w-56 max-w-[calc(100vw-16px)] rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const MENU_ITEM = 'flex min-h-(--row-h) cursor-default items-center rounded-sm px-2.5 py-1 outline-none select-none pointer-coarse:min-h-11 data-disabled:text-fg-muted data-highlighted:bg-bg-hover';
 const QUIET_LINK = 'flex-none rounded-sm text-accent underline underline-offset-2 outline-accent pointer-coarse:min-h-11 pointer-coarse:inline-flex pointer-coarse:items-center focus-visible:outline-2';
 const PLACE_ROW = 'flex items-center rounded-sm px-2.5 text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 aria-[current=page]:bg-bg-active aria-[current=page]:font-medium';
 
+/** What a press of the notifications' entry does in `state`. */
+function actOn(push: PushController, state: PushState): void {
+  push.answerAsk();
+  if (state.kind === 'on') void push.disable();
+  else if (state.kind === 'unsynced') void push.retry();
+  else void push.enable();
+}
+
+/** Whether this browser holds a subscription a sign-out turns off. */
+const subscribed = (state: PushState) => state.kind === 'on' || (state.kind === 'unsynced' && state.why !== 'browser');
+
+const DIALOG = 'fixed top-1/2 left-1/2 z-50 flex w-[min(360px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border border-border-strong bg-bg-overlay p-5 text-ui text-fg shadow-float';
+const DIALOG_BUTTON = 'flex h-8 items-center rounded-sm px-3 outline-accent pointer-coarse:h-11 focus-visible:outline-2 focus-visible:outline-offset-2';
+
+/** The sign-out, confirmed: it turns this browser's notifications off too, which the confirmation says. */
+function SignOutConfirm({ open, onOpenChange, notifications, onSignOut }: { open: boolean; onOpenChange(open: boolean): void; notifications: boolean; onSignOut(): void }) {
+  return (
+    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-50 bg-fg/20" />
+        <AlertDialog.Content data-testid="sign-out-confirm" className={DIALOG}>
+          <AlertDialog.Title className="m-0 text-[15px] font-semibold">{SHELL.signOutConfirm.heading}</AlertDialog.Title>
+          <AlertDialog.Description className="m-0 text-fg-muted">{notifications ? SHELL.signOutConfirm.notifications : SHELL.signOutConfirm.what}</AlertDialog.Description>
+          <div className="flex justify-end gap-2">
+            <AlertDialog.Cancel className={`${DIALOG_BUTTON} text-fg-muted hover:bg-bg-hover`}>{SHELL.signOutConfirm.cancel}</AlertDialog.Cancel>
+            <AlertDialog.Action className={`${DIALOG_BUTTON} bg-accent font-medium text-bg hover:opacity-90`} onClick={onSignOut}>
+              {SHELL.signOut}
+            </AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}
+
 function Menu({ email, push, signingOut, onSignOut }: Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
   const state = useSyncExternalStore(push.subscribe, push.state);
   const busy = useSyncExternalStore(push.subscribe, push.busy);
+  const [confirming, setConfirming] = useState(false);
   const entry = NOTIFY.entry(state, busy);
-  const act = () => {
-    markAnswered();
-    if (state.kind === 'on') void push.disable();
-    else if (state.kind === 'unsynced') void push.retry();
-    else void push.enable();
-  };
   return (
+    <>
+    <SignOutConfirm open={confirming} onOpenChange={setConfirming} notifications={subscribed(state)} onSignOut={onSignOut} />
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <NamedGlyph label={SHELL.menu} className={`${GLYPH_BUTTON} pointer-coarse:size-11`}>
@@ -71,22 +85,22 @@ function Menu({ email, push, signingOut, onSignOut }: Pick<ShellProps, 'email' |
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
           <DropdownMenu.Label className="truncate px-2.5 py-1.5 text-ui-sm text-fg-muted">{SHELL.who(email)}</DropdownMenu.Label>
-          <DropdownMenu.Item data-notifications={state.kind} className={MENU_ITEM} disabled={!entry.acts} onSelect={act}>
+          <DropdownMenu.Item data-notifications={state.kind} className={MENU_ITEM} disabled={!entry.acts} onSelect={() => actOn(push, state)}>
             {entry.label}
           </DropdownMenu.Item>
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
-          <DropdownMenu.Item className={MENU_ITEM} disabled={signingOut} onSelect={onSignOut}>
+          <DropdownMenu.Item className={MENU_ITEM} disabled={signingOut} onSelect={() => setConfirming(true)}>
             {signingOut ? SHELL.signingOut : SHELL.signOut}
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+    </>
   );
 }
 
-function Bar({ route, place, copy, ...menu }: { route: Route; place: Place | null; copy: LiveCopy } & Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
+function Bar({ place, record, copy, ...menu }: { place: Place | null; record: RecordContext | null; copy: LiveCopy } & Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
-  const record = place !== null && inRecord(route) && (route.at === 'task' || route.at === 'sheet') ? route : null;
   const machineName = record === null ? null : (machines.find((m) => m.ref === record.machine)?.name ?? record.machine);
   return (
     <header
@@ -97,7 +111,7 @@ function Bar({ route, place, copy, ...menu }: { route: Route; place: Place | nul
       <nav aria-label={SHELL.where} className="flex min-w-0 flex-1 items-baseline gap-1.5 whitespace-nowrap text-fg-muted">
         {record !== null && place !== null ? (
           <>
-            <PageLink to={listOf(route)} className={QUIET_LINK}>
+            <PageLink to={record.back} className={QUIET_LINK}>
               {place.title}
             </PageLink>
             <span aria-hidden className="flex-none text-fg-faint">
@@ -150,23 +164,44 @@ function FootBar({ current }: { current: Place | null }) {
   );
 }
 
-function Ask({ push, onDone }: { push: PushController; onDone(): void }) {
+/**
+ * The one-time ask, a row at the top of the first place's list. Answered, it goes; turned on, it stays until the turning
+ * on has an outcome, and where that is not "on" it says why where the ask was, with the way to try again.
+ */
+function Ask({ push, pressed, onPress, onClose }: { push: PushController; pressed: boolean; onPress(): void; onClose(): void }) {
+  const state = useSyncExternalStore(push.subscribe, push.state);
+  const busy = useSyncExternalStore(push.subscribe, push.busy);
+  if (pressed && !busy && state.kind === 'on') return null;
+  const outcome = pressed && !busy && state.kind !== 'reading' ? NOTIFY.entry(state, false) : null;
   return (
     <div data-testid="notifications-ask" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-bg-raised px-4 py-2">
-      <span className="min-w-0 flex-1 basis-56">{NOTIFY.ask.what}</span>
-      <button
-        type="button"
-        onClick={() => {
-          onDone();
-          void push.enable();
-        }}
-        className="flex h-7 items-center rounded-sm bg-accent px-3 font-medium text-bg outline-accent pointer-coarse:h-11 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2"
-      >
-        {NOTIFY.ask.on}
-      </button>
-      <button type="button" onClick={onDone} className="rounded-sm px-2 text-fg-muted outline-accent pointer-coarse:min-h-11 hover:text-fg focus-visible:outline-2">
-        {NOTIFY.ask.notNow}
-      </button>
+      <span role={outcome ? 'alert' : undefined} className="min-w-0 flex-1 basis-56">
+        {busy ? NOTIFY.ask.turningOn : (outcome?.label ?? NOTIFY.ask.what)}
+      </span>
+      {!busy && (outcome === null || outcome.acts) && (
+        <button
+          type="button"
+          onClick={() => {
+            onPress();
+            actOn(push, state);
+          }}
+          className="flex h-7 items-center rounded-sm bg-accent px-3 font-medium text-bg outline-accent pointer-coarse:h-11 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
+          {outcome === null ? NOTIFY.ask.on : NOTIFY.ask.retry}
+        </button>
+      )}
+      {!busy && (
+        <button
+          type="button"
+          onClick={() => {
+            push.answerAsk();
+            onClose();
+          }}
+          className="rounded-sm px-2 text-fg-muted outline-accent pointer-coarse:min-h-11 hover:text-fg focus-visible:outline-2"
+        >
+          {outcome === null ? NOTIFY.ask.notNow : NOTIFY.ask.close}
+        </button>
+      )}
     </div>
   );
 }
@@ -189,31 +224,26 @@ export function Shell({ router, copy, push, ...menu }: ShellProps) {
   const wide = useSyncExternalStore(subscribeWide, isWide);
   const down = useSyncExternalStore(copy.subscribe, copy.feedDown);
   const pushState = useSyncExternalStore(push.subscribe, push.state);
-  const [asked, setAsked] = useState(answered);
+  // Read once, as the shell is drawn: an ask pressed here stays until its outcome is "on" or it is closed.
+  const [askOpen, setAskOpen] = useState(() => !push.asked());
+  const [askPressed, setAskPressed] = useState(false);
   const place = placeOf(route);
+  const record = place?.record(route) ?? null;
   const reads: ShellReads = { copy, go: router.go };
-  const asking = !asked && pushState.kind === 'off' && place === PLACES[0] && !inRecord(route);
+  const asking = askOpen && place === PLACES[0] && record === null && (askPressed || pushState.kind === 'off');
   return (
     <ShellContext.Provider value={reads}>
       <div data-fleet-page="" data-fleet-shell={wide ? 'wide' : 'narrow'} data-place={place?.id ?? 'elsewhere'} className="flex h-full flex-col bg-bg text-ui text-fg">
-        <Bar route={route} place={place} copy={copy} push={push} {...menu} />
+        <Bar place={place} record={record} copy={copy} push={push} {...menu} />
         {down && <Band />}
         <div className="flex min-h-0 flex-1">
           {wide && <Sidebar current={place} />}
           <main className="min-h-0 min-w-0 flex-1 overflow-auto pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
-            {asking && (
-              <Ask
-                push={push}
-                onDone={() => {
-                  markAnswered();
-                  setAsked(true);
-                }}
-              />
-            )}
+            {asking && <Ask push={push} pressed={askPressed} onPress={() => setAskPressed(true)} onClose={() => setAskOpen(false)} />}
             {place === null ? <Elsewhere /> : <place.View route={route} />}
           </main>
         </div>
-        {!wide && !inRecord(route) && <FootBar current={place} />}
+        {!wide && record === null && <FootBar current={place} />}
       </div>
     </ShellContext.Provider>
   );

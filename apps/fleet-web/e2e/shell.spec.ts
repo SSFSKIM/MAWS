@@ -123,10 +123,15 @@ test('a page of another site that frames the site draws nothing of it', async ({
   expect(framed?.url().startsWith(SITE)).not.toBe(true);
 });
 
-test('the signed-in page asks nothing of any origin but its own, and runs under the site’s policy', async ({ browser, rig, admin }) => {
+test('the signed-in page asks nothing of any origin but its own, and runs under the site’s policy', async ({ browser, admin }) => {
   test.setTimeout(90_000);
-  const from = rig.requests.length;
-  const { context, page } = await signedIn(browser, admin);
+  // Every request the browser makes, its pages' and its service worker's, and every socket it opens, as the browser
+  // reports them (not as the rig saw them: a request to an origin the rig does not serve would never reach it).
+  const asked: string[] = [];
+  const { context, page } = await signedIn(browser, admin, {}, (context) => {
+    context.on('request', (request) => void asked.push(request.url()));
+    context.on('page', (opened) => opened.on('websocket', (socket) => void asked.push(socket.url())));
+  });
   try {
     const violations = await watched(page);
     await page.reload();
@@ -134,9 +139,10 @@ test('the signed-in page asks nothing of any origin but its own, and runs under 
     await expect(page.getByText('No Mac serves the store to you yet.')).toBeVisible();
     await page.waitForLoadState('networkidle');
     expect(await violations()).toEqual([]);
-    const asked = rig.requests.slice(from);
-    expect(asked.some((r) => r.path === '/api/store/socket')).toBe(true);
-    expect(new Set(asked.map((r) => r.host))).toEqual(new Set(['site.test']));
+    expect(asked.some((url) => url === 'wss://site.test/api/store/socket')).toBe(true);
+    expect(asked.some((url) => url === `${SITE}/sw.js`)).toBe(true);
+    const origins = new Set(asked.map((url) => new URL(url).origin.replace(/^wss:/, 'https:')));
+    expect([...origins].filter((origin) => origin !== SITE && origin !== FRAMES)).toEqual([]);
     // Its service worker is the built one, at the one path the policy names.
     const worker = await page.evaluate(async () => (await navigator.serviceWorker.ready).active?.scriptURL);
     expect(worker).toBe(`${SITE}/sw.js`);
@@ -200,14 +206,20 @@ test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390
     await page.getByRole('navigation', { name: 'Where you are' }).getByRole('link', { name: 'Tasks' }).click();
     await expect(page).toHaveURL(`${SITE}/tasks`);
     await expect(page.locator('[data-fleet-foot]')).toBeVisible();
-    // An input's text is 16 pixels: the gate's, signed out.
+    // An input's text is 16 pixels by the shell's rule alone (the field itself says `text-ui`, 13): the gate's, signed
+    // out, after the sign-out's confirmation.
     await page.getByRole('button', { name: 'Menu' }).click();
     await page.getByRole('menuitem', { name: 'Sign out' }).click();
+    await page.getByTestId('sign-out-confirm').getByRole('button', { name: 'Sign out' }).click();
     await expect(page.getByRole('heading', { name: 'Paired' })).toBeVisible();
     await page.getByRole('button', { name: 'Forget this pairing' }).click();
     const field = page.getByLabel('Pairing code');
     await expect(field).toBeVisible();
+    expect(await field.evaluate((el) => [el.classList.contains('text-ui'), [...el.classList].some((c) => c.includes('16px'))])).toEqual([true, false]);
     expect(await field.evaluate((el) => getComputedStyle(el).fontSize)).toBe('16px');
+    // The same field at the wide width, under the same coarse pointer: the token's 13 pixels.
+    await page.setViewportSize({ width: 1000, height: 844 });
+    expect(await field.evaluate((el) => getComputedStyle(el).fontSize)).toBe('13px');
   } finally {
     await phone.context.close();
   }

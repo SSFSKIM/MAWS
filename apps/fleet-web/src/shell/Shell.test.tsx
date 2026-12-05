@@ -54,20 +54,25 @@ function fakeCopy(machines: MachineCopy[]) {
   };
 }
 
-function fakePush(initial: PushState) {
+/** Which account answered the ask, kept across draws as the browser keeps it. */
+let askedBy: string | null = null;
+
+function fakePush(initial: PushState, outcome: PushState = { kind: 'on', kinds: ['task', 'question'] }) {
   const listeners = new Set<() => void>();
   let state = initial;
   const asked: string[] = [];
   const push = {
     state: () => state,
     busy: () => false,
+    asked: () => askedBy === 'me',
+    answerAsk: () => void (askedBy = 'me'),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
     enable: async () => {
       asked.push('enable');
-      state = { kind: 'on', kinds: ['task', 'question'] };
+      state = outcome;
       for (const l of [...listeners]) l();
     },
     disable: async () => void asked.push('disable'),
@@ -90,20 +95,20 @@ function workerSide() {
 }
 
 let router: Router;
-function draw(options: { at?: string; machines?: MachineCopy[]; push?: PushState } = {}) {
+function draw(options: { at?: string; machines?: MachineCopy[]; push?: PushState; outcome?: PushState; onSignOut?: () => void } = {}) {
   history.replaceState(null, '', options.at ?? '/');
   const worker = workerSide();
   router = new Router(window, worker);
   const copy = fakeCopy(options.machines ?? [AWAKE, ASLEEP, OFF_STORE]);
-  const push = fakePush(options.push ?? { kind: 'on', kinds: ['task', 'question'] });
-  render(<Shell router={router} copy={copy.copy} push={push.push} email="owner@example.com" signingOut={false} onSignOut={() => {}} />);
+  const push = fakePush(options.push ?? { kind: 'on', kinds: ['task', 'question'] }, options.outcome);
+  render(<Shell router={router} copy={copy.copy} push={push.push} email="owner@example.com" signingOut={false} onSignOut={options.onSignOut ?? (() => {})} />);
   return { worker, copy, push };
 }
 
 const wideness = (width: number) => (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 800 });
 
 beforeEach(() => {
-  localStorage.clear();
+  askedBy = null;
   wideness(1200);
 });
 afterEach(() => {
@@ -247,6 +252,16 @@ describe('the notifications’ ask', () => {
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
   });
 
+  it('says where the ask was why turning them on did not, with a way to try again', async () => {
+    draw({ at: '/tasks', push: { kind: 'off' }, outcome: { kind: 'unsynced', why: 'refused', said: 'a member keeps at most 20 subscriptions; drop one first' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn on notifications' })));
+    const ask = screen.getByTestId('notifications-ask');
+    expect(within(ask).getByRole('alert').textContent).toBe('Notifications: the hub refused (a member keeps at most 20 subscriptions; drop one first) · Try again');
+    expect(within(ask).getByRole('button', { name: 'Try again' })).toBeTruthy();
+    fireEvent.click(within(ask).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByTestId('notifications-ask')).toBeNull();
+  });
+
   it('leaves a lasting entry in the menu that shows the state', () => {
     expect(NOTIFY.entry({ kind: 'on', kinds: ['task'] }, false)).toEqual({ label: 'Notifications on · Turn off', acts: true });
     expect(NOTIFY.entry({ kind: 'off' }, false)).toEqual({ label: 'Turn on notifications', acts: true });
@@ -267,5 +282,28 @@ describe('a notification’s tap', () => {
     act(() => worker.send({ type: OPEN_MESSAGE, url: 'https://other.test/tasks' }));
     act(() => worker.send({ type: 'something', url: '/tasks' }));
     expect(location.pathname).toBe(`/machines/${ASLEEP.ref}/s/sess-1`);
+  });
+});
+
+describe('signing out', () => {
+  it('is confirmed, and the confirmation says notifications on this phone stop too', async () => {
+    const signedOut: string[] = [];
+    draw({ at: '/tasks', onSignOut: () => void signedOut.push('signed out') });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Menu' }), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+    const confirm = await screen.findByTestId('sign-out-confirm');
+    expect(confirm.textContent).toContain('Notifications on this phone stop too.');
+    expect(signedOut).toEqual([]);
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Sign out' }));
+    expect(signedOut).toEqual(['signed out']);
+  });
+});
+
+describe('the shell', () => {
+  it('knows no route’s shape: the place that claims a route says whether it is inside a record, and where back goes', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(join(import.meta.dirname, 'Shell.tsx'), 'utf8');
+    expect(source).not.toMatch(/['"](task|sheet|tasks|questions)['"]/);
   });
 });

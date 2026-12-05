@@ -8,6 +8,12 @@ export const SHELL = {
   menu: 'Menu',
   who: (email: string) => `Signed in as ${email}`,
   signOut: 'Sign out',
+  signOutConfirm: {
+    heading: 'Sign out of Fleet?',
+    what: 'You sign in again with your passkey.',
+    notifications: 'Notifications on this phone stop too.',
+    cancel: 'Cancel',
+  },
   signingOut: 'Signing out…',
   places: 'Places',
   where: 'Where you are',
@@ -29,11 +35,22 @@ export const SHELL = {
   },
 } as const;
 
+/** Why notifications are not registered, by `PushState`'s `why`, each offering a try again. */
+const UNSYNCED: Record<Extract<PushState, { kind: 'unsynced' }>['why'], (said: string) => string> = {
+  'no-kinds': () => 'Notifications wait for Fleet to reload · Try again',
+  unreachable: () => 'Notifications: the hub didn’t answer · Try again',
+  refused: (said) => `Notifications: the hub refused (${said}) · Try again`,
+  browser: (said) => `Notifications: this browser would not subscribe (${said}) · Try again`,
+};
+
 export const NOTIFY = {
   ask: {
     what: 'Get a notification when a task blocks or a session asks you something.',
     on: 'Turn on notifications',
     notNow: 'Not now',
+    turningOn: 'Turning on notifications…',
+    retry: 'Try again',
+    close: 'Close',
   },
   /** The menu's lasting entry: what the state is, and what a press does. */
   entry(state: PushState, busy: boolean): { label: string; acts: boolean } {
@@ -52,15 +69,7 @@ export const NOTIFY = {
       case 'unsupported':
         return { label: 'This browser has no notifications', acts: false };
       case 'unsynced':
-        return {
-          label:
-            state.why === 'no-kinds'
-              ? 'Notifications wait for Fleet to reload · Try again'
-              : state.why === 'unreachable'
-                ? 'Notifications: the hub didn’t answer · Try again'
-                : `Notifications: the hub refused (${state.said ?? 'no reason given'}) · Try again`,
-          acts: true,
-        };
+        return { label: UNSYNCED[state.why](state.said ?? 'no reason given'), acts: true };
     }
   },
 } as const;

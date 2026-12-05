@@ -1,6 +1,6 @@
 // V2's addresses under Fleet Web's origin (the Fleet View composite's V2; docs/doperpowers/plans/2026-12-04-fleet-view-
 // fv1-fleet-web.md, M5), in the one module the page's router and the service worker both read. It imports nothing, so
-// the worker's bundle stays its own files (src/sw/sw-imports.test.ts).
+// the worker's bundle stays its own files (sw-bundle.config.ts).
 //
 // A machine's ref, a task's id and a session's id are each one encoded path segment: an id may hold `/`, `@` and `:`.
 // FV1's places claim Tasks and Questions; until the fleet claims `/` (FV4), `/` is Tasks. What no place claims yet (the

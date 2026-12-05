@@ -8,7 +8,7 @@ import { GATE } from './session/copy';
 import { idbDeviceStore } from './session/device';
 import { Gate, Loading, PRIMARY, Step } from './session/Gate';
 import { certifyWith, createPasskey } from './session/passkey';
-import { browserPushEnv } from './push/push';
+import { browserPushEnv, localPushMarks } from './push/push';
 import { AnotherIdentity, NotEnded } from './session/Session';
 import { idbSessionStore } from './session/sign-in';
 import { PLACE_KINDS } from './shell/places';
@@ -47,6 +47,7 @@ function inBrowser(): FleetController {
     reload: reloadOnce,
     push: browserPushEnv(registerServiceWorker()),
     pushKinds: PLACE_KINDS,
+    pushMarks: localPushMarks(),
   });
 }
 
@@ -76,7 +77,7 @@ export function App() {
       );
     }
     case 'gate':
-      return <Gate controller={view.pairing} me={view.me} signIn={{ start: () => void fleet.signIn(), busy: view.signingIn, refusal: view.refusal?.message ?? null }} />;
+      return <Gate controller={view.pairing} me={view.me} note={view.pushNote ? GATE.pushNote : null} signIn={{ start: () => void fleet.signIn(), busy: view.signingIn, refusal: view.refusal?.message ?? null }} />;
     case 'not-ended':
       return <NotEnded trying={view.trying} onTry={() => void fleet.endAgain()} />;
     case 'another-identity':

@@ -4,7 +4,7 @@
 // reads everything through the session as everywhere else.
 //
 // The worker's own module: it imports `../addresses` and the protocol's types alone, so its bundle holds nothing of the
-// page (sw-imports.test.ts).
+// page (sw-bundle.config.ts).
 import type { StorePush } from 'org-protocol';
 import { addressOf, MESSAGES_ADDRESS, threadAddress } from '../addresses';
 

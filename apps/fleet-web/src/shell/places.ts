@@ -6,12 +6,44 @@ import type { ComponentType } from 'react';
 import type { Route } from '../addresses';
 import { QuestionsView, TasksView } from './views';
 
-/** `address`: the place's own list, where its link in the sidebar and the foot bar goes. */
-export type Place = { id: string; title: string; address: string; pushKinds: readonly string[]; claims(route: Route): boolean; View: ComponentType<{ route: Route }> };
+/** Inside a record of a place (a task's card, a session's sheet): the address its way back goes to, and the Mac the
+ * record is of, which the bar names. */
+export type RecordContext = { back: string; machine: string };
+
+/**
+ * `address`: the place's own list, where its link in the sidebar and the foot bar goes. `record`: for a route the place
+ * claims, its record context, or null on the place's list. The shell asks the place and knows no route's shape: inside
+ * a record the top bar's way back serves and the foot bar hides.
+ */
+export type Place = {
+  id: string;
+  title: string;
+  address: string;
+  pushKinds: readonly string[];
+  claims(route: Route): boolean;
+  record(route: Route): RecordContext | null;
+  View: ComponentType<{ route: Route }>;
+};
 
 export const PLACES: Place[] = [
-  { id: 'tasks', title: 'Tasks', address: '/tasks', pushKinds: ['task'], claims: (route) => route.at === 'tasks' || route.at === 'task', View: TasksView },
-  { id: 'questions', title: 'Questions', address: '/questions', pushKinds: ['question'], claims: (route) => route.at === 'questions' || route.at === 'sheet', View: QuestionsView },
+  {
+    id: 'tasks',
+    title: 'Tasks',
+    address: '/tasks',
+    pushKinds: ['task'],
+    claims: (route) => route.at === 'tasks' || route.at === 'task',
+    record: (route) => (route.at === 'task' ? { back: '/tasks', machine: route.machine } : null),
+    View: TasksView,
+  },
+  {
+    id: 'questions',
+    title: 'Questions',
+    address: '/questions',
+    pushKinds: ['question'],
+    claims: (route) => route.at === 'questions' || route.at === 'sheet',
+    record: (route) => (route.at === 'sheet' ? { back: '/questions', machine: route.machine } : null),
+    View: QuestionsView,
+  },
 ];
 
 /** The shell's own breakpoint, measured on the window (ux-wave's answer 10): wide from here, one pane at a time below. */
@@ -26,16 +58,4 @@ export const PLACE_KINDS: readonly string[] = [...new Set(PLACES.flatMap((place)
 /** The place that claims `route`, or null for an address no place claims. */
 export function placeOf(route: Route): Place | null {
   return PLACES.find((place) => place.claims(route)) ?? null;
-}
-
-/** Inside a record (a task's card, a session's sheet), where the top bar's way back serves and the foot bar hides. */
-export function inRecord(route: Route): boolean {
-  return route.at === 'task' || route.at === 'sheet';
-}
-
-/** A place's list, where a record's way back goes. */
-export function listOf(route: Route): Route {
-  if (route.at === 'task') return { at: 'tasks', machine: null };
-  if (route.at === 'sheet') return { at: 'questions', machine: null };
-  return route;
 }

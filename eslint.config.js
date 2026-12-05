@@ -183,6 +183,16 @@ const SHEET_PAGE = 'apps/sheet-page/src/ is the question sheet’s local page, i
 // document.write is its one job, outside this glob).
 const FLEET_WEB = 'apps/fleet-web/src/ is Fleet Web’s page, where the owner’s acts are signed (V6): no Node or Electron module, nothing of desk-web (lift what you need, with a line saying where from), no store of the app, nothing under its ipc/, and no `window.maws`.'; // Fleet View FV1
 const FLEET_WEB_HTML = 'apps/fleet-web/src/ writes no string as HTML and runs none as code (V6): draw it as text or React elements, or hand it to the frame host (src/frames/).'; // Fleet View FV1
+const FLEET_WEB_PROPERTIES = [
+  { object: 'window', property: 'maws', message: FLEET_WEB },
+  { object: 'globalThis', property: 'maws', message: FLEET_WEB },
+  { object: 'document', property: 'write', message: FLEET_WEB_HTML },
+  { object: 'document', property: 'writeln', message: FLEET_WEB_HTML },
+  ...['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'srcdoc', 'setHTMLUnsafe', 'createContextualFragment'].map((property) => ({ property, message: FLEET_WEB_HTML })),
+  { object: 'window', property: 'eval', message: FLEET_WEB_HTML },
+  { object: 'globalThis', property: 'eval', message: FLEET_WEB_HTML },
+]; // Fleet View FV1
+const FLEET_WEB_SW = 'apps/fleet-web/src/sw/ is the service worker, which runs its own bundle alone (V6): no importScripts and no import().'; // Fleet View FV1
 const FLEET_WEB_SINKS = [
   { selector: "JSXAttribute[name.name=/^(dangerouslySetInnerHTML|srcDoc)$/]", message: FLEET_WEB_HTML },
   { selector: "Property[key.name='dangerouslySetInnerHTML']", message: FLEET_WEB_HTML },
@@ -555,18 +565,20 @@ module.exports = defineConfig(
           patterns: [{ group: ['node:*', '**/desk-web/**', 'desk-web/*', '**/renderer/src/stores/*', '**/renderer/src/ipc/*'], message: FLEET_WEB }],
         },
       ],
-      'no-restricted-properties': [
-        'error',
-        { object: 'window', property: 'maws', message: FLEET_WEB },
-        { object: 'globalThis', property: 'maws', message: FLEET_WEB },
-        { object: 'document', property: 'write', message: FLEET_WEB_HTML },
-        { object: 'document', property: 'writeln', message: FLEET_WEB_HTML },
-        ...['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'srcdoc', 'setHTMLUnsafe', 'createContextualFragment'].map((property) => ({ property, message: FLEET_WEB_HTML })),
-        { object: 'window', property: 'eval', message: FLEET_WEB_HTML },
-        { object: 'globalThis', property: 'eval', message: FLEET_WEB_HTML },
-      ],
+      'no-restricted-properties': ['error', ...FLEET_WEB_PROPERTIES],
       'no-restricted-syntax': ['error', COMPILED_POSTFIX, ...FLEET_WEB_SINKS],
       'maws-dates/one-locale': ['error', ...DESK_ONE_LOCALE],
+    },
+  },
+  // The service worker runs only its own bundle (apps/fleet-web/sw-bundle.config.ts, which its build also checks): its
+  // sources load no script at run time.
+  {
+    files: ['apps/fleet-web/src/sw/**/*.ts'],
+    ignores: ['apps/fleet-web/src/sw/**/*.test.ts'],
+    rules: {
+      'no-restricted-globals': ['error', { name: 'importScripts', message: FLEET_WEB_SW }],
+      'no-restricted-properties': ['error', ...FLEET_WEB_PROPERTIES, { object: 'self', property: 'importScripts', message: FLEET_WEB_SW }, { object: 'globalThis', property: 'importScripts', message: FLEET_WEB_SW }],
+      'no-restricted-syntax': ['error', COMPILED_POSTFIX, ...FLEET_WEB_SINKS, { selector: 'ImportExpression', message: FLEET_WEB_SW }],
     },
   },
   { files: ['apps/fleet-web/{test,e2e}/**/*.ts', 'apps/fleet-web/*.config.ts', 'apps/fleet-web/scripts/**/*.mjs'], languageOptions: { globals: globals.node } },

@@ -11,6 +11,11 @@
 // A subscription lists the kinds the page's places name, cut to those the active service worker says it draws: a new
 // page can run for a while under the worker of before, which would draw a kind it does not know as a plain prompt. It is
 // registered again at each start under a session, and whenever that list changes.
+//
+// A subscription belongs to the account it was made under (`PushMarks.owner`): the hub sends to it by the device that
+// registered it, not by who uses the browser now. So when the browser is found under another account, and at a
+// sign-out, it is retired (`retireSubscription`): dropped at the hub where the hub still takes it, and let go in the
+// browser in every case. Closing the page retires nothing: notifications are for when it is closed.
 import { base64urlDecode, base64urlEncode, type StorePushCall } from 'org-protocol';
 import { StoreRefused, StoreUnreachable, type StoreClient } from '../store/client';
 import { KINDS_MESSAGE, type KindsAnswer } from '../sw/handlers';
@@ -24,9 +29,9 @@ export type PushState =
   | { kind: 'denied' }
   | { kind: 'off' }
   | { kind: 'on'; kinds: string[] }
-  /** Subscribed in the browser, and not registered: the hub refused (`said`, its words), was not reached, or the worker
-   * draws none of the places' kinds. */
-  | { kind: 'unsynced'; why: 'refused' | 'unreachable' | 'no-kinds'; said?: string };
+  /** Not registered: the hub refused (`said`, its words), was not reached, the browser would not subscribe (`said`, its
+   * words), or the worker draws none of the places' kinds. */
+  | { kind: 'unsynced'; why: 'refused' | 'unreachable' | 'browser' | 'no-kinds'; said?: string };
 
 type SubscriptionLike = {
   endpoint: string;
@@ -97,13 +102,125 @@ export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> 
   };
 }
 
+/**
+ * What the page keeps of notifications in the browser's own storage, and nothing of the store: whose account the
+ * browser's subscription was made under, and which account answered the one-time ask (each `<org>/<member>`).
+ */
+export type PushMarks = {
+  owner(): string | null;
+  setOwner(owner: string | null): void;
+  askedBy(): string | null;
+  setAskedBy(owner: string | null): void;
+};
+
+const OWNER_MARK = 'fleet.push-owner';
+const ASKED_MARK = 'fleet.notifications-asked';
+
+/** The marks in `localStorage`; a browser that keeps nothing reads as no owner and no answer. */
+export function localPushMarks(): PushMarks {
+  const read = (name: string) => {
+    try {
+      return localStorage.getItem(name);
+    } catch {
+      return null;
+    }
+  };
+  const write = (name: string, value: string | null) => {
+    try {
+      if (value === null) localStorage.removeItem(name);
+      else localStorage.setItem(name, value);
+    } catch {
+      // kept nowhere: the next start asks again, and retires what it cannot name
+    }
+  };
+  return {
+    owner: () => read(OWNER_MARK),
+    setOwner: (owner) => write(OWNER_MARK, owner),
+    askedBy: () => read(ASKED_MARK),
+    setAskedBy: (owner) => write(ASKED_MARK, owner),
+  };
+}
+
+export function memoryPushMarks(): PushMarks {
+  let owner: string | null = null;
+  let askedBy: string | null = null;
+  return { owner: () => owner, setOwner: (o) => void (owner = o), askedBy: () => askedBy, setAskedBy: (a) => void (askedBy = a) };
+}
+
+/** The account a subscription is made under. */
+export const pushOwnerOf = (org: string, member: string) => `${org}/${member}`;
+
+/** How long a retirement waits on the hub's `DELETE` before it lets it go. */
+export const RETIRE_DROP_MS = 5000;
+
+/** What came of a retirement: the hub took the drop, it did not (refused, unreached, too slow), or there was none to drop. */
+export type Retired = 'dropped' | 'not-dropped' | 'none';
+
+/**
+ * Retires this browser's subscription, whatever account made it: the hub is asked to drop it (quietly: across an
+ * identity's end the hub refuses the cookie of the account before, which is no loss of the page's), and the browser's
+ * own subscription is let go in every case. A push service refuses the next push to an endpoint let go, and the hub then
+ * drops its row, so the worker never again draws that account's notices. The owner's mark is cleared, so nothing is
+ * registered again silently; `forgetAsk` clears the ask's too (a sign-out: the next sign-in is asked afresh).
+ */
+export async function retireSubscription(deps: { env?: PushEnv; client: Pick<PushStoreClient, 'dropPush'>; marks: PushMarks; log?: (line: string, error?: unknown) => void }, options: { forgetAsk?: boolean } = {}): Promise<Retired> {
+  const log = deps.log ?? defaultLog;
+  deps.marks.setOwner(null);
+  if (options.forgetAsk) deps.marks.setAskedBy(null);
+  const env = deps.env ?? NO_PUSH;
+  if (!env.pushManager) return 'none';
+  let held: SubscriptionLike | null;
+  try {
+    held = await within(env.pushManager().then((manager) => manager.getSubscription()), RETIRE_DROP_MS);
+  } catch (error) {
+    // Not known: what may still be subscribed is said, as for a drop the hub did not take.
+    log('reading the push subscription to retire it', error);
+    return error instanceof StoreUnreachable ? 'not-dropped' : 'none';
+  }
+  if (held === null) return 'none';
+  let retired: Retired = 'not-dropped';
+  try {
+    await within(deps.client.dropPush(held.endpoint, { quiet: true }), RETIRE_DROP_MS);
+    retired = 'dropped';
+  } catch (error) {
+    log('dropping the subscription at the hub', error);
+  }
+  try {
+    await held.unsubscribe();
+  } catch (error) {
+    log('letting the browser’s subscription go', error);
+  }
+  return retired;
+}
+
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new StoreUnreachable(`no answer within ${ms} ms`)), ms);
+    work.then(
+      (value) => (clearTimeout(timer), resolve(value)),
+      (error: unknown) => (clearTimeout(timer), reject(error)),
+    );
+  });
+}
+
 export type PushDeps = {
   env?: PushEnv;
   client: PushStoreClient;
   /** The kinds the page's places name. */
   wanted: readonly string[];
+  /** The account the session is of (`pushOwnerOf`): a subscription made here is marked as its. */
+  owner: string;
+  marks?: PushMarks;
+  /** What must settle before this controller touches the subscription: the retirement a start began, if any. */
+  before?: Promise<unknown>;
   log?: (line: string, error?: unknown) => void;
 };
+
+/** Thrown inside a run that a retirement overtook: what it made is let go, and it sets no state. */
+class Overtaken extends Error {}
+
+/** The browser refused to subscribe (its push service, or its own state). */
+class BrowserRefused extends Error {}
 
 export class PushController {
   #state: PushState = { kind: 'reading' };
@@ -111,23 +228,36 @@ export class PushController {
   #listeners = new Set<() => void>();
   #unlisten: (() => void) | null = null;
   #stopped = false;
+  /** Raised by a retirement: a run begun before it makes nothing after it. */
+  #generation = 0;
   readonly #env: PushEnv;
+  readonly #marks: PushMarks;
 
   constructor(private readonly deps: PushDeps) {
     this.#env = deps.env ?? NO_PUSH;
+    this.#marks = deps.marks ?? memoryPushMarks();
     this.#unlisten = this.#env.onWorkerChange(() => void this.#workerChanged());
   }
 
   state = (): PushState => this.#state;
   busy = (): boolean => this.#busy;
+  /** Whether this account answered the one-time ask in this browser. */
+  asked = (): boolean => this.#marks.askedBy() === this.deps.owner;
+  answerAsk = (): void => this.#marks.setAskedBy(this.deps.owner);
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
     return () => void this.#listeners.delete(listener);
   };
 
-  /** At a start under a session: a browser already subscribed is registered again, asking the owner nothing. */
+  /**
+   * At a start under a session: a subscription this account made in this browser is registered again, asking nothing.
+   * One the browser holds under another account, or under none the page can name, is retired, never adopted.
+   */
   async start(): Promise<void> {
+    const generation = this.#generation;
+    await this.deps.before?.catch(() => {});
+    if (generation !== this.#generation) return;
     const blocked = this.#blocked();
     if (blocked !== null) return this.#set(blocked);
     if (this.#env.notifications!.permission() !== 'granted') return this.#set({ kind: 'off' });
@@ -137,10 +267,15 @@ export class PushController {
     } catch (error) {
       // No service worker to subscribe through (its registration failed): this browser has no push here.
       this.#log('reading the push subscription', error);
-      return this.#set({ kind: 'unsupported' });
+      return this.#live(generation) ? this.#set({ kind: 'unsupported' }) : undefined;
     }
-    if (held === null) return this.#set({ kind: 'off' });
-    await this.#run(async () => this.#register(await this.#subscribed()));
+    if (!this.#live(generation)) return;
+    if (held !== null && this.#marks.owner() !== this.deps.owner) {
+      await retireSubscription({ env: this.#env, client: this.deps.client, marks: this.#marks, log: this.deps.log });
+      held = null;
+    }
+    if (held === null) return this.#live(generation) ? this.#set({ kind: 'off' }) : undefined;
+    await this.#run(async (live) => this.#register(await this.#subscribed(live), live));
   }
 
   /**
@@ -151,18 +286,20 @@ export class PushController {
     if (this.#busy) return;
     const blocked = this.#blocked();
     if (blocked !== null) return this.#set(blocked);
+    const generation = this.#generation;
     const answer = await this.#env.notifications!.requestPermission();
+    if (!this.#live(generation)) return;
     if (answer === 'denied') return this.#set({ kind: 'denied' });
     if (answer !== 'granted') return this.#set({ kind: 'off' });
-    await this.#run(async () => this.#register(await this.#subscribed()));
+    await this.#run(async (live) => this.#register(await this.#subscribed(live), live));
   };
 
   /** Registers the browser's subscription again, after a refusal. */
   retry = async (): Promise<void> => {
     if (this.#busy || this.#blocked() !== null) return;
-    await this.#run(async () => {
+    await this.#run(async (live) => {
       const held = await this.#held();
-      return held === null ? { kind: 'off' } : this.#register(await this.#subscribed());
+      return held === null ? { kind: 'off' } : this.#register(await this.#subscribed(live), live);
     });
   };
 
@@ -179,10 +316,25 @@ export class PushController {
         await this.deps.client.dropPush(held.endpoint).catch((error: unknown) => this.#log('dropping the subscription', error));
         await held.unsubscribe();
       }
+      this.#marks.setOwner(null);
       return { kind: 'off' };
     });
   };
 
+  /**
+   * Ends this account's notifications in this browser (`retireSubscription`): at a sign-out, and when the browser is
+   * found under another identity. Whatever is under way makes nothing after it, and this controller acts no more.
+   */
+  async retire(options: { forgetAsk?: boolean } = {}): Promise<Retired> {
+    this.#generation++;
+    this.#unlisten?.();
+    this.#unlisten = null;
+    this.#busy = false;
+    this.#set({ kind: 'off' });
+    return retireSubscription({ env: this.#env, client: this.deps.client, marks: this.#marks, log: this.deps.log }, options);
+  }
+
+  /** Stops telling and listening; the subscription is kept, so notifications still arrive with the page closed. */
   stop(): void {
     this.#stopped = true;
     this.#unlisten?.();
@@ -191,6 +343,10 @@ export class PushController {
   }
 
   // ---- Within ------------------------------------------------------------------------------------------------------
+
+  #live(generation: number): boolean {
+    return generation === this.#generation;
+  }
 
   #blocked(): PushState | null {
     if (!this.#env.notifications || !this.#env.pushManager) return this.#env.standalone === false ? { kind: 'needs-install' } : { kind: 'unsupported' };
@@ -202,22 +358,45 @@ export class PushController {
     return (await this.#env.pushManager!()).getSubscription();
   }
 
-  /** The subscription under the hub's current key: the one held when its key matches, else a fresh one. */
-  async #subscribed(): Promise<SubscriptionLike> {
+  /**
+   * The subscription under the hub's current key: the one held when its key matches, else a fresh one, marked as this
+   * account's. One made after a retirement overtook the run is let go at once.
+   */
+  async #subscribed(live: () => boolean): Promise<SubscriptionLike> {
     const key = await this.deps.client.pushKey();
     const manager = await this.#env.pushManager!();
     const held = await manager.getSubscription();
-    if (held?.options.applicationServerKey && base64urlEncode(new Uint8Array(held.options.applicationServerKey)) === key) return held;
-    if (held) await held.unsubscribe();
-    return manager.subscribe({ userVisibleOnly: true, applicationServerKey: base64urlDecode(key) });
+    if (!live()) throw new Overtaken();
+    let subscription: SubscriptionLike;
+    if (held?.options.applicationServerKey && base64urlEncode(new Uint8Array(held.options.applicationServerKey)) === key) subscription = held;
+    else {
+      if (held) await held.unsubscribe();
+      try {
+        subscription = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: base64urlDecode(key) });
+      } catch (error) {
+        throw new BrowserRefused(messageOf(error));
+      }
+    }
+    if (!live()) {
+      await subscription.unsubscribe().catch(() => false);
+      throw new Overtaken();
+    }
+    this.#marks.setOwner(this.deps.owner);
+    return subscription;
   }
 
   /** `PUT /api/store/push` with the kinds the worker draws of the places'. */
-  async #register(subscription: SubscriptionLike): Promise<PushState> {
+  async #register(subscription: SubscriptionLike, live: () => boolean): Promise<PushState> {
     const drawn = new Set(await this.#env.kindsDrawn());
+    if (!live()) throw new Overtaken();
     const kinds = this.deps.wanted.filter((kind) => drawn.has(kind));
     if (kinds.length === 0) return { kind: 'unsynced', why: 'no-kinds' };
     await this.deps.client.keepPush(callOf(subscription, kinds));
+    if (!live()) {
+      // Registered as a retirement began: the endpoint let go here is refused by its push service, and the hub drops it.
+      await subscription.unsubscribe().catch(() => false);
+      throw new Overtaken();
+    }
     return { kind: 'on', kinds };
   }
 
@@ -230,18 +409,25 @@ export class PushController {
     await this.retry();
   }
 
-  async #run(work: () => Promise<PushState>): Promise<void> {
+  async #run(work: (live: () => boolean) => Promise<PushState>): Promise<void> {
+    const generation = this.#generation;
+    const live = () => this.#live(generation);
     this.#busy = true;
     this.#tell();
     try {
-      this.#set(await work());
+      const state = await work(live);
+      if (live()) this.#set(state);
     } catch (error) {
+      if (error instanceof Overtaken || !live()) return;
       this.#log('registering notifications', error);
       if (error instanceof StoreRefused) this.#set({ kind: 'unsynced', why: 'refused', said: error.said ?? error.error });
-      else this.#set({ kind: 'unsynced', why: error instanceof StoreUnreachable ? 'unreachable' : 'refused', ...(error instanceof StoreUnreachable ? {} : { said: messageOf(error) }) });
+      else if (error instanceof StoreUnreachable) this.#set({ kind: 'unsynced', why: 'unreachable' });
+      else this.#set({ kind: 'unsynced', why: 'browser', said: messageOf(error) });
     } finally {
-      this.#busy = false;
-      this.#tell();
+      if (live()) {
+        this.#busy = false;
+        this.#tell();
+      }
     }
   }
 
@@ -256,9 +442,11 @@ export class PushController {
   }
 
   #log(line: string, error: unknown): void {
-    (this.deps.log ?? ((l: string, e: unknown) => console.warn(`fleet: ${l}`, e)))(line, error);
+    (this.deps.log ?? defaultLog)(line, error);
   }
 }
+
+const defaultLog = (line: string, error?: unknown) => console.warn(`fleet: ${line}`, error);
 
 /** What the hub keeps: the endpoint, its keys in canonical base64url (no padding) whatever spelling the browser gave,
  * and the kinds. */
