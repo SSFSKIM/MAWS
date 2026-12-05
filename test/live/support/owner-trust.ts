@@ -19,7 +19,8 @@ export function ownerClaudeJson(env: Record<string, string | undefined>): string
 // The one shape of directory this module writes a key for: a real path under the temp roots, made for this run.
 function assertScratch(dir: string): void {
   const roots = ['/private/tmp/', '/tmp/', `${realpathSync(process.env.TMPDIR ?? '/tmp')}${sep}`];
-  if (realpathSync(dir) !== dir || !roots.some((root) => dir.startsWith(root))) throw new Error(`refusing to change trust for ${dir}: not a real path under the temp directory`);
+  const real = existsSync(dir) ? realpathSync(dir) : null; // a directory that is not there is refused like any other
+  if (real !== dir || !roots.some((root) => dir.startsWith(root))) throw new Error(`refusing to change trust for ${dir}: not a real path under the temp directory`);
 }
 
 function rewrite(file: string, change: (doc: ClaudeJson) => boolean): void {

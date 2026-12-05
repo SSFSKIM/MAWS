@@ -1,7 +1,7 @@
 // The live wake's trust of its scratch directory in a Claude Code config (owner-trust.ts), over a scratch copy of the
 // file: spawns nothing and reads no owner file.
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { trustScratch, untrustScratch } from './owner-trust';
@@ -61,8 +61,10 @@ describe('a scratch directory trusted for one live run', () => {
 
   it('refuses a directory that is not a real path under the temp directory', () => {
     const s = setup();
-    expect(() => trustScratch(s.file, '/Users')).toThrow(/refusing/);
-    expect(() => untrustScratch(s.file, '/Users')).toThrow(/refusing/);
+    for (const dir of [homedir(), join(s.root, 'absent')]) {
+      expect(() => trustScratch(s.file, dir)).toThrow(/refusing/);
+      expect(() => untrustScratch(s.file, dir)).toThrow(/refusing/);
+    }
     expect(s.read().projects).toEqual({});
   });
 });
