@@ -34,6 +34,17 @@ describe('names, with providers of named text', () => {
     expect(await named.names(S, 'docs/notes.md')).toBe(false);
   });
 
+  it('reads a `~/` link under the machine’s home, as the agent’s own text’s is read', async () => {
+    const named = createNamedPaths({ transcript: async () => null, home: () => '/home/someone', providers: [holding({ text: 'Saved [the shot](~/.cache/proj/shot.png).', base: '/work/s' })] });
+    expect(await named.names(S, P)).toBe('counted');
+    expect(await named.names(S, '/work/s/~/.cache/proj/shot.png')).toBe(false);
+  });
+
+  it('admits the source of an image a provider’s text shows, as a link’s', async () => {
+    const named = createNamedPaths({ transcript: async () => null, providers: [holding({ text: `As it looked: ![shot](${P})`, base: null })] });
+    expect(await named.names(S, P)).toBe('counted');
+  });
+
   it('asks the next provider after one that holds nothing', async () => {
     const empty = provider(async () => null);
     const second = holding({ text: `[x](${P})`, base: null });

@@ -74,13 +74,15 @@ describe('a path link where the host opens paths (the app)', () => {
     expect(opened).toEqual([['/abs/notes.md', undefined, ASKER]]);
   });
 
-  it('opens an image of no file whose source is a path, absolute or relative, and leaves one with a scheme refused', () => {
-    const { view, opened } = draw('![the shot](/abs/shots/x.png) ![nearby](shots/my%20y.png) ![web](https://example.com/z.png)');
+  it('opens an image of no file whose source is a path, absolute or relative, as the transcript’s own image chip, its line read; one with a scheme refused', () => {
+    const { view, opened } = draw('![the shot](/abs/shots/x.png) ![nearby](shots/my%20y.png) ![lined](/abs/shots/l.png#L3) ![web](https://example.com/z.png)');
     fireEvent.click(screen.getByRole('button', { name: /the shot/ }));
     fireEvent.click(screen.getByRole('button', { name: /nearby/ }));
+    fireEvent.click(screen.getByRole('button', { name: /lined/ }));
     expect(opened).toEqual([
       ['/abs/shots/x.png', undefined, ASKER],
       ['shots/my y.png', undefined, ASKER],
+      ['/abs/shots/l.png', 3, ASKER],
     ]);
     expect(screen.getByText('web').closest('[data-link-refused]')).not.toBeNull();
     expect(view.container.querySelectorAll('img')).toHaveLength(0); // nothing is loaded
@@ -98,12 +100,14 @@ describe('a path link where the host opens paths (the app)', () => {
   });
 
   it('where the writer’s session is not on this machine, opens an absolute path and refuses a relative one, its title saying so', () => {
-    const { view, opened } = draw('[abs](/abs/x.md) [rel](docs/notes.md) [line](src/y.ts:42) ![shot](shots/x.png) ![far](/abs/far.png) [console](console.png)', { writerHere: false });
+    const { view, opened } = draw('[abs](/abs/x.md) [rel](docs/notes.md) [line](src/y.ts:42) ![shot](shots/x.png) ![far](/abs/far.png) [home](~/notes/h.md) [console](console.png)', { writerHere: false });
     fireEvent.click(pathLink(view.container, '/abs/x.md')!);
     fireEvent.click(view.container.querySelector('[data-chip="image"][data-path="/abs/far.png"]')!);
+    fireEvent.click(pathLink(view.container, '~/notes/h.md')!); // the machine's home, which no session's folder moves
     expect(opened).toEqual([
       ['/abs/x.md', undefined, ASKER],
       ['/abs/far.png', undefined, ASKER],
+      ['~/notes/h.md', undefined, ASKER],
     ]);
     for (const name of ['rel', 'line', 'shot']) {
       const link = screen.getByText(name).closest('[data-link-refused]')!;
@@ -111,7 +115,7 @@ describe('a path link where the host opens paths (the app)', () => {
       expect(link.getAttribute('title')).toBe('Its session isn’t on this Mac');
       fireEvent.click(link);
     }
-    expect(opened).toHaveLength(2);
+    expect(opened).toHaveLength(3);
     expect(screen.getByRole('button', { name: 'console' })).not.toBeNull(); // a file of the task opens as ever
   });
 
