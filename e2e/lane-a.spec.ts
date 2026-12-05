@@ -12,7 +12,7 @@
 // cards are drawn in the session's transcript now, a question's form in the row of its call (when the transcript holds
 // it) and every other request at the transcript's end; an asynchronous question's answer and dismissal stand on its row,
 // before and after a reload; a prompt its terminal settles leaves its receipt at the end for SETTLED_MS.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process'; // the Task Board's B3 M2: the board's stand-in read as the command prints
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -42,6 +42,8 @@ import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutc
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
+import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
+import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
@@ -173,7 +175,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   async function begin(
     more: (sid: string, cwd: string, after: string) => Record<string, unknown>[] = () => [],
     seed?: (sid: string, cwd: string) => Record<string, unknown>[],
-    opts: { sid?: string; env?: (store: StoreFixture) => Record<string, string>; also?: { sid: string; seed: (sid: string, cwd: string) => Record<string, unknown>[] }[] } = {},
+    opts: { sid?: string; env?: (store: StoreFixture) => Record<string, string>; also?: { sid: string; seed: (sid: string, cwd: string) => Record<string, unknown>[] }[]; requireFirst?: string } = {},
   ): Promise<Case> {
     const repo = await ScratchRepo.create();
     const store = await StoreFixture.create();
@@ -188,7 +190,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const transcript = await store.addTranscript(repo.root, sid, rows.map((row) => JSON.stringify(row)));
     for (const other of opts.also ?? []) await store.addTranscript(repo.root, other.sid, other.seed(other.sid, repo.root).map((row) => JSON.stringify(row))); // the question sheet's C3 M6
     const env = { CLAUDE_CONFIG_DIR: store.configHome, ...opts.env?.(store) };
-    const maws = await launchMaws({ env });
+    const maws = await launchMaws({ env, ...(opts.requireFirst && { requireFirst: opts.requireFirst }) }); // the Task Board's B7 M6: a main hook of the case's
     const { page } = maws;
     await expect(main(page)).toBeVisible({ timeout: 60_000 });
     await expect.poll(async () => value(await invoke(page, 'session.list', {})).sessions.some((r) => r.engineSessionId === sid), { timeout: 20_000 }).toBe(true);
@@ -2091,8 +2093,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const BOARD_STOPPED = { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', project: 'harbour', project_name: 'quayside' };
   const boardDir = (store: StoreFixture) => join(store.configHome, 'task-board');
   const boardHome = (store: StoreFixture) => join(boardDir(store), 'sminos');
-  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5 is named (FAKE_SMINOS_BOARD_SET)
-  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 } = {}) => (store: StoreFixture): Record<string, string> => {
+  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5 or 7 is named (FAKE_SMINOS_BOARD_SET)
+  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 } = {}) => (store: StoreFixture): Record<string, string> => {
     const dir = boardDir(store);
     mkdirSync(boardHome(store), { recursive: true });
     writeFileSync(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: opts.targets ?? BOARD_RUNNING }));
@@ -2620,6 +2622,248 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
+  // The Task Board's B7, M5 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M5's Proves; Z.g, K29 to K34,
+  // Y18, Y31): a task's files drawn on the app's card over the stand-in at the set's version 7, their bytes the generated
+  // media under its store's `tasks/files/` (test/support/task-board-files.ts), read in pages over the wire and drawn from
+  // memory. Electron plays the MP4. A file's read is one `task file` of the stand-in's, the service answering every page
+  // from the copy it holds, so the stand-in's record of its calls says which files were read.
+  test('the Task Board’s files: a picture placed inside a list and in a paragraph at its size, the file not placed under Attached, a picture at full size, a video read at its press and played, a comment’s file under its words (B7: Z.g)', async () => {
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current', set: 7 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const picture = media('console.png');
+    const run = media('run.mp4');
+    storeWithFiles(boardHome(c.store), [picture, run], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: PLACING_BODY,
+        files: [fileRecordOf(picture), fileRecordOf(run)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [fileRecordOf(picture)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
+      });
+    });
+    const read = (id: string) => board.heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const inList = card.locator('[data-task-markdown] li').first().locator('[data-attached-as="placed"] img');
+    await expect(inList).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(inList).toHaveAttribute('alt', 'the console');
+    expect(await inList.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight, Math.round(image.getBoundingClientRect().width)])).toEqual([160, 90, 160]);
+    await expect(card.locator('[data-task-markdown] [data-attached-as="placed"]')).toHaveCount(2);
+    const attached = card.getByRole('group', { name: 'Attached' });
+    await expect(attached.locator('[data-attached-file]')).toHaveCount(1);
+    await expect(attached.locator(`[data-attached-file="${run.id}"]`)).toContainText('run.mp4');
+    await expect(card.locator('[data-task-markdown] [data-link-refused]')).toHaveText('elsewhere');
+    await expect(card.locator(`[data-task-event="agent"] [data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/);
+    expect(read(picture.id)).toBe(1);
+    // K30: at full size, closed by Escape with the keyboard back on the picture
+    const opener = card.locator('[data-task-markdown] li').first().getByRole('button', { name: 'the console' });
+    await opener.click();
+    await expect(page.getByRole('dialog')).toContainText('console.png');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    // K31: nothing of the video read before its press; pressed, it is read and plays in its place
+    expect(read(run.id)).toBe(0);
+    await attached.getByRole('button', { name: 'Play run.mp4' }).click();
+    const video = attached.locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(read(run.id)).toBe(1);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B7, M7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M7's Proves; Z.k, K38): the
+  // person attaches in the app, over the stand-in at the set's version 7. A file picked is staged over the wire, its bytes
+  // in pieces of at most a MiB (the wire takes no larger), committed to the stand-in's `task stage -` whole, which copies
+  // it into its store by its SHA-256: a copy there equal to the file is the pieces received as one, in order. A comment
+  // then carries the pin's staged picture under the name its door step gives.
+  test('the Task Board’s attaching: a 3 MiB picture staged in pieces reaches the stand-in whole and in order; a picture picked is carried by a comment, which the card’s history then shows (B7: Z.k, K38)', async () => {
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'comment-by-the-human-with-a-file', set: 7 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const shot = pinStaged('shot.png');
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    await expect(cardButton(page, 't1', 'Attach')).toBeVisible({ timeout: 15_000 });
+    const picker = card.locator('input[type="file"]');
+    const large = Buffer.alloc(3 * 1024 * 1024);
+    for (let i = 0; i < large.length; i += 1) large[i] = (i * 7 + (i >> 20)) & 0xff; // bytes that say where they stand
+    shot.data.copy(large, 0, 0, 8); // a picture's signature
+    const largeId = createHash('sha256').update(large).digest('hex');
+    await picker.setInputFiles({ name: 'large.png', mimeType: 'image/png', buffer: large });
+    await expect(card.locator('[data-attaching-file="large.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 30_000 });
+    expect(readFileSync(join(boardHome(c.store), 'tasks', 'files', `${largeId}.png`)).equals(large), 'the pieces received as one, in order').toBe(true);
+    expect(board.heard().filter((call) => call.argv.join(' ') === 'task stage -')).toHaveLength(1);
+    await card.getByRole('button', { name: 'Remove large.png' }).click();
+    await expect(card.locator('[data-attaching-file]')).toHaveCount(0);
+
+    await picker.setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: shot.data });
+    await expect(card.locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 15_000 });
+    board.stage('comment-by-the-human-with-a-file');
+    await noteField(page, 't1').fill('this is what I see');
+    await cardButton(page, 't1', 'Comment').click();
+    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(1);
+    expect(lineOf(board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: 'this is what I see', wake: null, files: [{ id: shot.id, name: 'shot.png' }] });
+    const comment = card.locator('[data-task-event="person"]').last();
+    await expect(comment.locator(`[data-attached-file="${shot.id}"]`)).toBeVisible({ timeout: 10_000 });
+    await expect(comment).toContainText('this is what I see');
+    await expect(card.locator('[data-attaching-file]'), 'the draft’s files gone with its note').toHaveCount(0);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B7, M6 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M6's Proves; Z.h, Z.i, Z.j,
+  // K35 to K37, Y27 to Y31): HTML in a task's body on the app's card. A block runs in a sealed frame at a token of main's
+  // (`layout.sealedFrame`); what it could reach is its own report (test/support/task-board-html.ts), read from its frame's
+  // console and its text; what it opened is the e2e's seam log of openings and the windows main holds. A press is the
+  // mouse's at a point read before it: only a press inside a frame makes it the active element.
+  const frameColors = (page: Page) =>
+    page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      probe.style.color = 'var(--fg)';
+      const fg = getComputedStyle(probe).color;
+      probe.style.color = 'var(--accent)';
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return { fg, accent, font: getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() };
+    });
+  const insideFrame = (frame: Locator, selector = 'body') =>
+    frame.contentFrame().locator(selector).evaluate((element) => ({ height: Math.ceil(document.documentElement.getBoundingClientRect().height), color: getComputedStyle(element).color, font: getComputedStyle(element).fontFamily }));
+  const frameHeight = (frame: Locator) => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height));
+
+  test('the Task Board’s HTML: a block runs in a frame where it stands, as tall as its content and grown to its bound, in the board’s colors and made again with the theme; a web link pressed opens once in the browser and nothing else of it opens; tags in a sentence; 12 frames and a further block as its source; frames off screen unmounted and made again (B7: Z.h, Z.i, Z.j)', async () => {
+    test.setTimeout(180_000);
+    const openLog = join(tmpdir(), `maws-e2e-open-${randomUUID()}.log`);
+    writeFileSync(openLog, '');
+    const c = await begin(undefined, undefined, { env: (store) => ({ ...boardEnv({ store: 'done-current' })(store), MAWS_E2E_OPEN_LOG: openLog }) });
+    c.cleanups.push(async () => rmSync(openLog, { force: true }));
+    const { page } = c;
+    await wideWindows(c);
+    const WEB = 'https://example.com';
+    const links = ['mailto:someone@example.com', 'http://localhost:9/local-link', 'https://box.tail1234.ts.net/x', `${WEB}/board-frame-press`];
+    storeWithFiles(boardHome(c.store), [], (tasks) => {
+      tasks.t1!.body = ['The block:', '', reportingBlock({ links, unasked: `${WEB}/unasked` }), '', '1. A step', '', `   ${GROWING_BLOCK.split('\n').join('\n   ')}`].join('\n');
+      tasks.t2!.body = [TAGS_SENTENCE, '', ...Array.from({ length: 13 }, (_, i) => [smallBlock(i + 1), '']).flat(), ...Array.from({ length: 150 }, (_, i) => [`Paragraph ${i + 1} of the long body.`, '']).flat(), 'The end of the body.'].join('\n');
+    });
+    const reports: Record<string, unknown>[] = [];
+    page.on('console', (message) => void (message.text().startsWith(REPORT) && reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
+    const openings = () => readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal '));
+    const windows = () => c.maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+    const before = await windows();
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const frames = card.locator('[data-task-markdown] iframe');
+    await expect(frames).toHaveCount(2, { timeout: 15_000 });
+    const [first, growing] = [frames.nth(0), frames.nth(1)];
+    await expect(first).toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
+    await expect(card.locator('[data-task-markdown] li').first().locator('iframe')).toHaveCount(1);
+    await expect.poll(() => reports.length, { timeout: 20_000 }).toBe(1);
+    expect(reports[0]).toMatchObject({ origin: 'null', appBridge: 'gave undefined', windowOpen: 'gave null' });
+    for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(reports[0]![name], name).toMatch(/^refused: SecurityError/);
+    expect(await card.locator('#report, #block, #growing, script').count()).toBe(0);
+    // as tall as its content within two seconds of a change of it: the block's writing of its report
+    await expect(first.contentFrame().locator('#report')).toContainText('"done":true', { timeout: 15_000 });
+    await expect.poll(async () => (await frameHeight(first)) === (await insideFrame(first)).height, { timeout: 2_000 }).toBe(true);
+    await expect.poll(() => frameHeight(growing), { timeout: 15_000 }).toBe(1200);
+    // the board's colors, and a theme changed makes each frame again in its own
+    const light = await frameColors(page);
+    expect((await insideFrame(first)).color).toBe(light.fg);
+    expect((await insideFrame(first, '#accent')).color).toBe(light.accent);
+    expect((await insideFrame(first)).font.replaceAll(' ', '')).toBe(light.font.replaceAll(' ', ''));
+    const lightSrc = await first.getAttribute('src');
+    const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? 'light');
+    await page.evaluate((next) => void (document.documentElement.dataset.theme = next), theme === 'dark' ? 'light' : 'dark');
+    await expect(first).not.toHaveAttribute('src', lightSrc!, { timeout: 10_000 });
+    const other = await frameColors(page);
+    expect(other.fg).not.toBe(light.fg);
+    await expect.poll(async () => (await insideFrame(first)).color, { timeout: 10_000 }).toBe(other.fg);
+    await page.evaluate((next) => void (document.documentElement.dataset.theme = next), theme);
+    await expect.poll(async () => (await insideFrame(first)).color, { timeout: 10_000 }).toBe(light.fg);
+    // the unasked post (made 300 ms after each load of the frame) opened nothing; presses on the mailto, the local and
+    // the tailnet link open nothing; the web link opens once, in the browser, and makes no window
+    await page.waitForTimeout(1_000); // past the last load's unasked post, so it cannot meet a press
+    expect(openings()).toEqual([]);
+    const box = (await first.boundingBox())!;
+    const press = (i: number) => page.mouse.click(box.x + linkPoint(i).x, box.y + linkPoint(i).y);
+    for (const i of [0, 1, 2]) await press(i);
+    await page.waitForTimeout(1_000);
+    expect(openings()).toEqual([]);
+    await press(3);
+    await expect.poll(openings, { timeout: 10_000 }).toEqual([`openExternal ${WEB}/board-frame-press`]);
+    await page.waitForTimeout(1_000);
+    expect(openings()).toHaveLength(1);
+    expect(await windows()).toBe(before);
+    await expect(first).toHaveAttribute('src', /^maws-artifact:/);
+
+    // tags in a sentence, 12 frames and a further block as its source, and frames off screen
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const body = taskCard(page, 't2').locator('[data-task-markdown]');
+    await expect(body.locator('p span[style]').first()).toHaveText('red', { timeout: 15_000 });
+    expect(await body.locator('p span[style]').first().getAttribute('style')).toBe('color: rgb(204, 0, 0);');
+    await expect(body.locator('p b')).toHaveText('bold');
+    await expect(body.locator('[onclick], img')).toHaveCount(0);
+    await expect(body).toContainText('<span onclick="alert(1)">clicked</span>');
+    await expect(body.locator('iframe')).toHaveCount(12, { timeout: 15_000 });
+    await expect(body.locator('[data-frame-not-run]')).toContainText('Not run here.');
+    await expect(body.locator('[data-frame-not-run] code')).toHaveText(smallBlock(13));
+    const tokens = await body.locator('iframe').evaluateAll((all) => all.map((element) => element.getAttribute('src')));
+    await body.getByText('The end of the body.').scrollIntoViewIfNeeded();
+    await expect(body.locator('iframe')).toHaveCount(0, { timeout: 10_000 });
+    await body.getByText('Paragraph 1 of the long body.').scrollIntoViewIfNeeded();
+    await expect(body.locator('iframe')).toHaveCount(12, { timeout: 10_000 });
+    const again = await body.locator('iframe').evaluateAll((all) => all.map((element) => element.getAttribute('src')));
+    expect(again.filter((token) => tokens.includes(token))).toEqual([]);
+    await expect.poll(() => frameHeight(body.locator('iframe').first()), { timeout: 10_000 }).toBeGreaterThan(16);
+  });
+
+  test('the Task Board’s HTML, the seal from the card: a block reaches the public web over https and nothing of the app; its loopback fetch is refused by main and its plain http by its policy (B7: Z.i)', async () => {
+    test.skip(Boolean(process.env.MAWS_E2E_EXECUTABLE), 'its main hook is a requireFirst, which a packaged app.asar cannot load; the unpackaged sets run it');
+    test.setTimeout(120_000);
+    const PUBLIC = 'public.example';
+    const https = await httpsServer(PUBLIC);
+    const http = await httpServer();
+    const hookDir = mkdtempSync(join(tmpdir(), 'maws-e2e-sealed-'));
+    try {
+      const hook = join(hookDir, 'trusted-name.cjs');
+      writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
+      const httpsOrigin = `https://${PUBLIC}:${https.port}`;
+      const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current' }), requireFirst: hook });
+      const { page } = c;
+      await wideWindows(c);
+      storeWithFiles(boardHome(c.store), [], (tasks) => {
+        tasks.t1!.body = reportingBlock({ tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}` } });
+      });
+      const reports: Record<string, unknown>[] = [];
+      page.on('console', (message) => void (message.text().startsWith(REPORT) && reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
+      await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+      await openBoard(page);
+      await taskRow(page, 't1').getByRole('button').first().click();
+      await expect(taskCard(page, 't1').locator('[data-task-markdown] iframe')).toHaveCount(1, { timeout: 15_000 });
+      await expect.poll(() => reports.length, { timeout: 30_000 }).toBe(1);
+      const report = reports[0] as Record<string, string | string[]>;
+      test.info().annotations.push({ type: 'what a block reached from the app’s card', description: JSON.stringify(report) });
+      expect(report.origin).toBe('null');
+      expect(report.appBridge).toBe('gave undefined');
+      for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
+      expect(report.https, 'the public web over https').toBe('answered 200 ok');
+      expect(report.http, 'plain http, refused by the frame’s policy').toMatch(/^failed: /);
+      expect(report.local, 'the rig’s server by its loopback address, refused by main’s filter').toMatch(/^failed: /);
+      expect(http.paths).toEqual([]);
+      expect(https.paths.filter((path) => path !== '/favicon.ico')).toEqual(['/ok']);
+    } finally {
+      await https.close();
+      await http.close();
+      rmSync(hookDir, { recursive: true, force: true });
+    }
+  });
+
   // The Task Board's B6, M5 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §28; F.g, F.h; K26 to
   // K28; W19): Reopen on a closed card over the stand-in staged with the pin's reopen steps. A line must be the step's
   // own, so each case seeds the step's `before` and reopens the task its line names.
@@ -2879,6 +3123,152 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await listAlone(page);
     await expect(taskRow(page, 't1')).toBeVisible();
     await b6Picture(page, '8-narrow-older-sminos-list');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B7, M8 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8's Decisions; Z.o): the
+  // app's pictures of the built files, frames and attaching for the owner's eye, each wide (a 1440 px window: the list
+  // beside the card) and narrow (a 1000 px window: the card in the list's place), in the light theme, and the frame in the
+  // dark one too. Each is written under the run's output directory, in `b7-pictures/`, named by surface, width, theme and
+  // subject, which the gate keeps with the run's reports (gate.yml's e2e upload, under --evidence or a failure); none is
+  // committed. What a picture shows is asserted before it is taken.
+  const b7Picture = (page: Page, width: 'wide' | 'narrow', look: 'light' | 'dark', subject: string) =>
+    page.screenshot({ path: join(test.info().project.outputDir, 'b7-pictures', `app-${width}-${look}-${subject}.png`), animations: 'disabled', caret: 'hide' });
+  // the root's theme set (C1's signal, which every frame follows)
+  const rootTheme = (page: Page, name: 'light' | 'dark') => page.evaluate((next) => void (document.documentElement.dataset.theme = next), name);
+  const sizedTo = (c: Case, width: 'wide' | 'narrow') => (width === 'wide' ? wideWindows(c) : narrowWindows(c));
+
+  test('the Task Board’s pictures for the owner: a body with a picture between two steps, a frame and a coloured word in both themes; the row of unplaced files; a picture at full size; a video’s tile and the video playing; a comment’s and a done’s files; a file that can’t be shown and a block not run, wide and narrow (B7: Z.o)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current', set: 7 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const picture = media('console.png');
+    const after = media('console.png', 'after.png'); // the same bytes under a second name: a second thumbnail in the row
+    const run = media('run.mp4');
+    const gone = { id: 'f'.repeat(64), name: 'gone.png', kind: 'image/png', bytes: 512 };
+    storeWithFiles(boardHome(c.store), [picture, run], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: PICTURES_BODY,
+        files: [fileRecordOf(picture), fileRecordOf(after), fileRecordOf(run)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [fileRecordOf(picture)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
+      });
+      Object.assign(tasks.t2!, { body: ['Thirteen blocks: the last is not run.', '', ...Array.from({ length: 13 }, (_, i) => [smallBlock(i + 1), '']).flat()].join('\n'), files: [gone] });
+      tasks.t3 = { ...tasks.t2!, id: 't3', title: 'Proof of the rotation', state: 'done', body: '', files: [], closed: { at: '2026-11-27T16:10:00.000Z', how: 'done', seq: 3, text: 'rotated' }, outcomes: [{ at: '2026-11-27T16:10:00.000Z', endedLine: null, files: [fileRecordOf(picture)], form: 3, key: 't3.1', kind: 'done', revision: 1, send: null, seq: 3, shown: null, text: 'rotated', wake: false }] };
+    });
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    const body = (id: string) => taskCard(page, id).locator('[data-task-markdown]');
+    const attached = (id: string) => taskCard(page, id).getByRole('group', { name: 'Attached' });
+    const scheme = (frame: Locator) => frame.contentFrame().locator('body').evaluate((element) => getComputedStyle(element).colorScheme);
+    for (const width of ['wide', 'narrow'] as const) {
+      // the card chosen wide, so a narrow window draws it in the list's place
+      await wideWindows(c);
+      await boardPage(page).getByRole('tab', { name: /^Open/ }).click();
+      await taskRow(page, 't1').getByRole('button').first().click();
+      await sizedTo(c, width);
+      await rootTheme(page, 'light'); // whatever the desktop's own appearance
+      const frame = body('t1').locator('iframe');
+      await expect(body('t1').locator('li').first().locator('[data-attached-as="placed"] img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      await expect(frame).toHaveCount(1, { timeout: 15_000 });
+      await expect.poll(() => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height)), { timeout: 10_000 }).toBeGreaterThan(40);
+      await expect(frame.contentFrame().locator('table')).toContainText('rotated');
+      await expect(body('t1').locator('p span[style]')).toHaveText('active');
+      await expect.poll(() => scheme(frame), { timeout: 10_000 }).toBe('light');
+      await body('t1').locator('li').first().scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '1-body-picture-frame-word');
+      // the frame made again in the dark theme, in its colours
+      const lightSrc = await frame.getAttribute('src');
+      await rootTheme(page, 'dark');
+      await expect(frame).not.toHaveAttribute('src', lightSrc!, { timeout: 10_000 });
+      await expect(frame.contentFrame().locator('table')).toContainText('rotated', { timeout: 10_000 });
+      await expect.poll(() => scheme(frame), { timeout: 10_000 }).toBe('dark');
+      await b7Picture(page, width, 'dark', '1-body-picture-frame-word');
+      await rootTheme(page, 'light');
+      await expect.poll(() => scheme(frame), { timeout: 10_000 }).toBe('light');
+
+      // the row of unplaced files under Attached, a second picture and the video's tile; the video pressed, playing
+      await expect(attached('t1').locator('[data-attached-file]')).toHaveCount(2);
+      await expect(attached('t1').locator(`[data-attached-file="${after.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      const tile = attached('t1').getByRole('button', { name: 'Play run.mp4' });
+      await tile.scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '2-unplaced-row-and-video-tile');
+      await tile.click();
+      const video = attached('t1').locator('video');
+      await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+      await b7Picture(page, width, 'light', '3-video-playing');
+
+      // a comment's files under its words
+      const comment = taskCard(page, 't1').locator('[data-task-event="agent"]');
+      await expect(comment.locator(`[data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      await comment.scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '4-comment-with-a-file');
+
+      // the picture at full size
+      const opener = body('t1').locator('li').first().getByRole('button', { name: 'the console' });
+      await opener.scrollIntoViewIfNeeded();
+      await opener.click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toContainText('console.png');
+      await expect.poll(() => dialog.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0), { timeout: 10_000 }).toBe(true);
+      await b7Picture(page, width, 'light', '5-picture-at-full-size');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+
+      // K37 and K34 on t2: a block not run, and a file that can't be shown
+      await wideWindows(c);
+      await taskRow(page, 't2').getByRole('button').first().click();
+      await sizedTo(c, width);
+      const notRun = body('t2').locator('[data-frame-not-run]');
+      await expect(notRun).toContainText('Not run here.', { timeout: 15_000 });
+      await expect(body('t2').locator('iframe')).toHaveCount(12, { timeout: 15_000 });
+      await expect(attached('t2').locator('[data-attached-cannot]')).toHaveText('gone.pngThis file can’t be shown here.', { timeout: 20_000 });
+      await notRun.scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '6-block-not-run-and-file-not-shown');
+
+      // a done's files under its closing
+      await wideWindows(c);
+      await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+      await taskRow(page, 't3').getByRole('button').first().click();
+      await sizedTo(c, width);
+      const closing = taskCard(page, 't3').locator('[data-task-closing="done"]');
+      await expect(closing).toContainText('rotated', { timeout: 20_000 });
+      await expect(closing.locator(`[data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      await closing.scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '7-done-with-a-file');
+    }
+  });
+
+  test('the Task Board’s pictures for the owner: the note field with a staged picture and a refused file, wide and narrow (B7: Z.o)', async () => {
+    test.setTimeout(120_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'comment-by-the-human-with-a-file', set: 7 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const shot = pinStaged('shot.png');
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    await expect(cardButton(page, 't1', 'Attach')).toBeVisible({ timeout: 15_000 });
+    await card.locator('input[type="file"]').setInputFiles([
+      { name: 'shot.png', mimeType: 'image/png', buffer: shot.data },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the steps, as notes') },
+    ]);
+    await expect(card.locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 15_000 });
+    await expect(card.locator('[data-attaching-file="notes.txt"]')).toHaveAttribute('data-attaching-state', 'refused', { timeout: 15_000 });
+    await expect(card.locator('[data-attaching-file="notes.txt"]')).toContainText('Not a picture or a video the board takes.');
+    await noteField(page, 't1').fill('this is what I see');
+    await rootTheme(page, 'light');
+    for (const width of ['wide', 'narrow'] as const) {
+      await sizedTo(c, width);
+      // the narrow window draws the card again in the list's place, its draft kept
+      await expect(card.locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      await expect(card.locator('[data-attaching-file="notes.txt"]')).toHaveAttribute('data-attaching-state', 'refused');
+      await expect(noteField(page, 't1')).toHaveValue('this is what I see');
+      await expect(async () => noteField(page, 't1').scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+      await b7Picture(page, width, 'light', '8-note-field-staged-and-refused');
+    }
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

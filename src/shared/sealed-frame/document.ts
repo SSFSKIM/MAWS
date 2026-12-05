@@ -1,0 +1,83 @@
+// The sealed frame's document (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §36;
+// Y27, Y30): what a surface hands its host for one block of HTML, and the two messages a frame's own script posts to
+// its parent. Neutral: it imports nothing, and names nothing of the board or the question sheet, which both frame by it.
+//
+// The document is, in this order: the doctype; the charset; one style that sets the scheme, the surface's six colors as
+// variables on `:root`, and on `html, body` no margin, no background of its own, the surface's text color and font; one
+// script; then the block, as written, as the body. Nothing else is added to a block and nothing is taken from it. A
+// value of the theme is written only where it is 1 to 64 of the characters a color or a font list needs, so no value
+// can end the style or the element (`<`, `;`, `{`, `}`, `/` and `:` are none of them); one that is not is left out.
+//
+// The script reports the height of the document's element whenever it changes (a ResizeObserver, observed as the
+// document opens, and once more at load), and takes every press on a link: it stops the frame following it and posts
+// the link's address, resolved, for the parent to open on the press (Y27). Each post is `{ sealedFrame: n, … }` to the
+// parent with `'*'`: the frame's origin is opaque, so no narrower target names the parent, and nothing it posts is a
+// secret. The parent takes a post only from that frame's own window, and only in the two shapes `readMessage` reads.
+
+export const FRAME_VARS = ['--fg', '--fg-muted', '--bg', '--bg-raised', '--border', '--accent'] as const;
+export type FrameVar = (typeof FRAME_VARS)[number];
+
+/** The surface's look as a frame is given it: its scheme, a CSS `font` value (a size and the family), and the six colors. */
+export interface FrameTheme {
+  scheme: 'light' | 'dark';
+  font: string;
+  vars: Record<FrameVar, string>;
+}
+
+/** The least and the most a frame is drawn tall, in CSS pixels (Y30). */
+export const FRAME_HEIGHT_MIN = 16;
+export const FRAME_HEIGHT_MAX = 1200;
+
+// A theme's value as the style may hold it
+const WRITABLE = /^[#A-Za-z0-9 (),.%'"-]{1,64}$/;
+
+// The frame's own script: its height, and its links (Y27, Y30), its posts naming the frame by `n`.
+const script = (n: number) => `(() => {
+  const post = (data) => parent.postMessage(Object.assign({ sealedFrame: ${JSON.stringify(n)} }, data), '*');
+  let last = -1;
+  const report = () => {
+    const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    if (height === last) return;
+    last = height;
+    post({ height });
+  };
+  new ResizeObserver(report).observe(document.documentElement);
+  addEventListener('load', report);
+  addEventListener('click', (event) => {
+    const link = event.target instanceof Element ? event.target.closest('a[href], area[href]') : null;
+    if (link === null) return;
+    event.preventDefault();
+    const href = link.href;
+    post({ open: typeof href === 'string' ? href : new URL(href.baseVal, document.baseURI).href });
+  }, true);
+})();`;
+
+/** The document a surface frames for one block of HTML, its frame named `n` in what its script posts. */
+export function sealedDocument(html: string, theme: FrameTheme, n: number): string {
+  const vars = FRAME_VARS.filter((name) => WRITABLE.test(theme.vars[name])).map((name) => ` ${name}: ${theme.vars[name]};`).join('');
+  const font = WRITABLE.test(theme.font) ? ` font: ${theme.font};` : '';
+  const scheme = theme.scheme === 'dark' ? 'dark' : 'light';
+  const style = `:root { color-scheme: ${scheme};${vars} } html, body { margin: 0; background: transparent; color: var(--fg);${font} }`;
+  return `<!doctype html>\n<meta charset="utf-8">\n<style>${style}</style>\n<script>${script(n)}</script>\n${html}`;
+}
+
+// A message as an object of its own members, or null
+const recordOf = (data: unknown): Record<string, unknown> | null => (typeof data === 'object' && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : null);
+
+/** The height a frame's own message reports, held to FRAME_HEIGHT_MIN to FRAME_HEIGHT_MAX; null for any other message. */
+export function readHeight(data: unknown, n: number): number | null {
+  const message = recordOf(data);
+  if (message === null || message.sealedFrame !== n || typeof message.height !== 'number' || !Number.isFinite(message.height)) return null;
+  return Math.min(FRAME_HEIGHT_MAX, Math.max(FRAME_HEIGHT_MIN, Math.ceil(message.height)));
+}
+
+/** A frame's own message in one of its two shapes, a height or an address to open; null for anything else. */
+export function readMessage(data: unknown, n: number): { height: number } | { open: string } | null {
+  const message = recordOf(data);
+  if (message === null || message.sealedFrame !== n || Object.keys(message).length !== 2) return null;
+  if ('height' in message) {
+    const height = readHeight(message, n);
+    return height === null ? null : { height };
+  }
+  return typeof message.open === 'string' ? { open: message.open } : null;
+}
