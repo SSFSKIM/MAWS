@@ -184,6 +184,20 @@ describe('the spine and the checkouts composed under plain Node', () => {
     for (const { name } of bus.emitted) expect(REGISTRY.machineEvents, name).toContain(name);
   });
 
+  // The replay fixtures are read at the first listing, never on the load: a checkout's trees hold thousands of files, and
+  // every client of the daemon whose spine loads waits on the load (a client's hello is answered within 3 s or given up)
+  it('reads the checkout\'s replay fixtures at the first listing, not on the load', async () => {
+    writeFileSync(join(dir.path, 'package.json'), '{}'); // the app path is a checkout
+    const bus = fakeBus();
+    compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus);
+    const probe = join(dir.path, 'spikes/protocol-probe/fixtures');
+    mkdirSync(probe, { recursive: true });
+    writeFileSync(join(probe, 'after-the-load.jsonl'), readFileSync(JOURNAL));
+    const listed = await bus.invoke('session.replay.fixtures', undefined);
+    if (!listed.ok) throw new Error(listed.error.message);
+    expect(listed.value.fixtures.map(({ name, kind }) => ({ name, kind }))).toEqual([{ name: 'after-the-load', kind: 'journal' }]);
+  });
+
   // P5 O3-D M2 (Interfaces §A, D26): a process that loads the spine more than once holds the lock itself and opens
   // each load's data under it; a second one-shot open in the same process would refuse itself
   it('opens a second load under the lock the process holds, after the first load stopped', async () => {

@@ -224,10 +224,10 @@ describe('the replay fixtures the index lists', () => {
     dir.dispose();
   });
 
-  it('answers session.replay.fixtures from the table', () => {
+  it('answers session.replay.fixtures from the table', async () => {
     const starter = new ReplayStarter(index, bridged().host);
     index.fixtures.add({ name: 'workflow', kind: 'journal', path: WORKFLOW, sessionId: null });
-    expect(starter.fixtures()).toEqual({ fixtures: index.fixtures.list() });
+    expect(await starter.fixtures()).toEqual({ fixtures: index.fixtures.list() });
     starter.dispose();
   });
 });

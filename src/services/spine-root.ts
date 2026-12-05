@@ -300,9 +300,12 @@ export function startSpine(deps: SpineDeps): SpineRoot {
         handingOver: () => hosts.handoverState?.('engine-host')?.state === 'draining', // O16 panel 1: a live handover keeps them
       })
     : null;
-  // Replay (C4 M5): run in the engine host; the fixtures table lists the checkout's probe journals (none packaged)
-  const replays = spineRuns ? registerReplayHandlers(index, hosts, bus) : null;
-  if (index.unavailable === null) seedReplayFixtures(index.fixtures, appRoot(deps.appPath));
+  // Replay (C4 M5): run in the engine host; the fixtures table lists the checkout's probe journals (none packaged), read
+  // at the first listing or start (replay-fixtures.ts): never on the load, whose clients wait on it
+  const seedFixtures = async () => {
+    if (index.unavailable === null) await seedReplayFixtures(index.fixtures, appRoot(deps.appPath));
+  };
+  const replays = spineRuns ? registerReplayHandlers(index, hosts, bus, seedFixtures) : null;
   if (replays) parts.push(['replays', () => replays.dispose()]);
   if (attention) parts.push(['attention', () => attention.stop()]);
   if (attention) settling.push(attention.writing);

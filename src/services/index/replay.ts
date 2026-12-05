@@ -6,7 +6,8 @@
 // { action: 'stop' }`, not awaited), remembers the id as cancelled, and only then removes the record; a progress or batch
 // that still arrives for a cancelled id is answered with one more stop and never recreates the row. An id leaves the
 // cancelled set on its `stopped` progress or when the engine host goes down. A run's `stopped` progress removes its
-// record; a `done` run keeps it. `session.replay.fixtures` lists the fixtures table.
+// record; a `done` run keeps it. `session.replay.fixtures` lists the fixtures table, seeded (`seed`) once, at the first
+// listing or start, never on the spine's load.
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
@@ -23,10 +24,12 @@ export class ReplayStarter {
   private readonly cancelled = new Set<AppSessionId>(); // launches main gave up on (dispatch timeout)
   private readonly restopped = new Set<AppSessionId>(); // cancelled ids already sent their second stop
   private readonly offs: (() => void)[];
+  private seeding: Promise<void> | null = null;
 
   constructor(
     private readonly index: Index,
     private readonly host: ReplayHostPort,
+    private readonly seed: () => Promise<void> = async () => {},
   ) {
     this.offs = [
       host.onEvent('session.replay.progress', (progress) => this.progressed(progress)),
@@ -41,6 +44,7 @@ export class ReplayStarter {
   }
 
   async start({ source, speed }: CommandInput<'session.replay.start'>): Promise<CommandOutput<'session.replay.start'>> {
+    await this.seeded();
     const appSessionId = randomUUID() as AppSessionId;
     const sessionId = `rp_${randomUUID()}` as SessionId;
     const fixture: ReplayFixture | undefined = this.index.fixtures.list().find((candidate) => candidate.path === source.path);
@@ -61,8 +65,14 @@ export class ReplayStarter {
     return { appSessionId, sessionId, totalRows, spanMs };
   }
 
-  fixtures(): CommandOutput<'session.replay.fixtures'> {
+  async fixtures(): Promise<CommandOutput<'session.replay.fixtures'>> {
+    await this.seeded();
     return { fixtures: this.index.fixtures.list() };
+  }
+
+  // A seed that failed lists what the table holds; the next spine seeds again.
+  private seeded(): Promise<void> {
+    return (this.seeding ??= this.seed().catch((error: unknown) => console.error('[replay] the fixtures could not be seeded:', error instanceof Error ? error.message : error)));
   }
 
   dispose(): void {
@@ -100,8 +110,8 @@ export class ReplayStarter {
   }
 }
 
-export function registerReplayHandlers(index: Index, host: ReplayHostPort, { register }: Pick<ServicesBus, 'register'>): ReplayStarter {
-  const starter = new ReplayStarter(index, host);
+export function registerReplayHandlers(index: Index, host: ReplayHostPort, { register }: Pick<ServicesBus, 'register'>, seed?: () => Promise<void>): ReplayStarter {
+  const starter = new ReplayStarter(index, host, seed);
   register('session.replay.start', (input) => starter.start(input));
   register('session.replay.fixtures', () => starter.fixtures());
   return starter;
