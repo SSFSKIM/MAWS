@@ -322,6 +322,8 @@ What H1 does that its plan did not say, read from its landing and binding here; 
 
 **What exists at its end.** Every acceptance item but 14 is green on one head, and the owner's sitting is ready to run.
 
+**The second landing's branch review** runs at high with push retirement as its named lens, beside the plan's two walks: the grant read at draw time, the two locks (draw with revocation; registration), the epoch, the pending registration's account, and the close of what is shown. That path yielded findings in every review round of the first landing (three, then seven, then four), and its last fix was reviewed by no round. *If that review still finds orderings there,* they go to the dispatching session before any fix: the alternative to more rounds is content-free notifications (a count and the plain prompt, content only inside the app), which is the owner's product question, not a fix.
+
 **What it does.** Runs "Concrete Steps" on the built head and reads each clause in the log by its suite. Deploys staging's two Workers with `staging-deploy.sh` where the owner's acts 1 to 3 are done, and walks the deployed site's answers with `curl` as the README says (Access's redirect, the frame host's `404`s). Writes the sitting's steps into `apps/fleet-web/deploy/README.md`: the composite's nine lines in the order a phone meets them. The sitting itself, and production, are the owner's.
 
 ## Concrete Steps
