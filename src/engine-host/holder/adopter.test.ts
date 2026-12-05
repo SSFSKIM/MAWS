@@ -181,6 +181,15 @@ describe('the launcher’s adoption', () => {
       expect(names).toEqual(['show_pane']);
     });
 
+    // The question sheet's C7, the flip: the spine serves no new launch `ask`, and the engine host is unchanged, so a launch
+    // that started with it, its row recording the full set as this build writes it, is adopted listing `ask` still
+    it('C7: adopts a launch whose row records the full set with ask listed, whatever a new launch is served', async () => {
+      const { names, plan } = await adoptedList((meta) => ({ ...meta, mawsTools: FULL_MAWS_TOOL_SET }));
+      expect(plan.mawsTools).toEqual(FULL_MAWS_TOOL_SET);
+      expect(names).toContain('ask');
+      expect(names).toEqual([...MAWS_TOOL_NAMES]);
+    });
+
     it('adopts a launch whose row records no set at the full set', async () => {
       const { names, plan, spec } = await adoptedList(({ mawsTools: _set, ...meta }) => (void _set, meta));
       expect(plan.mawsTools).toEqual(FULL_MAWS_TOOL_SET);
