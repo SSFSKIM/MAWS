@@ -553,9 +553,9 @@ Two cuts were weighed and lost. *A child a kind, each with its own part of the h
 ## Verification
 
 - **This document:** one adversarial review of the design and the cut together, on 2026-12-03; what it found is in the Tracking Map. Review of this document stops there. Each plan child's execution document gets its own buildability review.
-- **Branches,** through doperpowers:review-code: *high* for H1 (the hub begins to hold content and decides who is sent it), H2 (it is the check that lets an act through with no gesture) and H4 (a third origin into the sheet's door); *medium* for H0, H3, H5, H7 and H8; H6 at the rung each composite's writer names; H9 at the rung its cut names.
+- **Branches,** through doperpowers:review-code: *high* for H1 (the hub begins to hold content and decides who is sent it), H2 (it is the check that lets an act through with no gesture), H4 (a third origin into the sheet's door) and H5 (it adds a target to that check, and answers whether held words are still the owner's); *medium* for H0, H3, H7 and H8; H6 at the rung each composite's writer names; H9 at the rung its cut names.
 - **The lesson B4 and C6 left stands:** H1 and H2 were reviewed by walking every path by which something leaves the hub or reaches a door, not a list of routes. The walk by exits is what found the exits no list of routes named, and it is the brief for each kind's branch review.
-- **The two halves together.** H1 was proved against a scripted machine and H2 against a double of the hub held to H0's transcripts. Neither ran the other. H3's acceptance opens with that run (its section).
+- **The two halves together.** H1 was proved against a scripted machine and H2 against a double of the hub held to H0's transcripts. Neither ran the other. Fleet View's FV2 has since run the two together for its kinds, which carry no file, and H3's acceptance opens with the run for a file and a door (its section).
 - **The owner's:** the drawn states before H7 builds; a real phone for the push and the page before H9.
 - **Recomposition:** acceptance 1 to 10 as written, on the owner's Macs and phone, with Fleet Web; a scale review, since the children touch one hub and one endpoint.
 
