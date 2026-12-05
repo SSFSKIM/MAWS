@@ -435,7 +435,7 @@ Fleet View is the whole window, by channel, for every thread of the fleet, with 
 | its machine | the uploading machine's ref | the other half of the key, and the target |
 | its MAWS id, for a session MAWS runs | not in sminos: the endpoint's join of a lane B member to its `appSessionId` (`src/endpoint/rl10/members.ts:6-9`) | the target of another machine's lane B session |
 
-`by` is not needed: Peers draws it nowhere.
+`by` is not needed: Peers draws it nowhere. Since sminos 1.89.0 (doperpowers 767) every row also carries `summary_session`, `charge_session` and `status_session`: the whole id of the session that wrote that field (the row's own, one of its `former`, or an earlier occupant of the thread), null when the field is empty, and `status_session` null too when the status came from a seat record's `now`. FV2 uses them; Peers does not read them.
 
 ### 12. What is not built here
 
