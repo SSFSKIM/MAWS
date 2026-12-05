@@ -7,18 +7,22 @@ import { KINDS_MESSAGE, onMessage, onNotificationClick, onPush, OPEN_MESSAGE, ty
 const REF = 'b0Rj6m2xQ4uVv1n8T3kZfA';
 const taskNotice = { v: 1, store: 'notice', machine: REF, name: 'studio', kind: 'task', record: 't-1', notice: 'notice-0001', line: 'Review the migration', session: null };
 
-function scope(windows: WindowLike[] = [], silenced: () => Promise<boolean> = async () => false) {
+function scope(windows: WindowLike[] = [], authorized: () => Promise<boolean> = async () => true) {
   const shown: Array<{ title: string; options: NotificationOptions & { data?: unknown } }> = [];
+  const closed: string[] = [];
   const opened: string[] = [];
   const worker: WorkerScope = {
-    registration: { showNotification: async (title, options) => void shown.push({ title, options: options ?? {} }) },
-    silenced,
+    registration: {
+      showNotification: async (title, options) => void shown.push({ title, options: options ?? {} }),
+      getNotifications: async () => shown.map((n) => ({ close: () => void closed.push(n.title) })),
+    },
+    authorized,
     clients: {
       matchAll: async () => windows,
       openWindow: async (url) => void opened.push(url),
     },
   };
-  return { worker, shown, opened };
+  return { worker, shown, closed, opened };
 }
 
 const windowAt = (visibility: DocumentVisibilityState = 'hidden', focused = false, refuses = false) => {
@@ -51,12 +55,20 @@ describe('onPush', () => {
     }
   });
 
-  it('shows only the plain prompt while this browser is silenced, and when it cannot tell whether it is', async () => {
-    for (const silenced of [async () => true, () => Promise.reject(new Error('IndexedDB refused'))]) {
-      const { worker, shown } = scope([], silenced);
+  it('shows only the plain prompt without a grant for the subscription held, and where it cannot tell', async () => {
+    for (const authorized of [async () => false, () => Promise.reject(new Error('IndexedDB refused'))]) {
+      const { worker, shown } = scope([], authorized);
       await onPush(worker, { json: () => taskNotice });
       expect(shown).toEqual([{ title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } }]);
     }
+  });
+
+  it('takes back what it drew when the grant went while it was drawing, leaving the plain prompt', async () => {
+    const answers = [true, false];
+    const { worker, shown, closed } = scope([], async () => answers.shift() ?? false);
+    await onPush(worker, { json: () => taskNotice });
+    expect(closed).toEqual(['Review the migration']);
+    expect(shown.at(-1)).toEqual({ title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } });
   });
 });
 

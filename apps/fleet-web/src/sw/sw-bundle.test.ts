@@ -12,7 +12,7 @@ const chunk = (more: Partial<Rollup.OutputChunk> = {}) =>
 describe('the service worker’s bundle', () => {
   it('is built from the worker’s own files and the addresses alone, in one output that loads nothing at run time', async () => {
     const bundle = await buildServiceWorker();
-    expect(bundle.modules).toEqual(['src/addresses.ts', 'src/sw/handlers.ts', 'src/sw/notice.ts', 'src/sw/service-worker.ts', 'src/sw/silence.ts']);
+    expect(bundle.modules).toEqual(['src/addresses.ts', 'src/sw/grant.ts', 'src/sw/handlers.ts', 'src/sw/notice.ts', 'src/sw/service-worker.ts']);
     expect(bundle.code).not.toMatch(/\bimportScripts\b|\bimport\s*\(/);
     expect(bundle.code).toMatch(/^\(function\(\)\{/);
   });

@@ -14,13 +14,13 @@ import { TestOrg } from '../../desk-hub/test/support/rl1';
 import { StoreMachine, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
 import { FleetController, type FleetView } from '../src/fleet';
-import { memoryPushMarks, memorySilence, type PushEnv, type PushMarks } from '../src/push/push';
+import { memoryPushMarks, type PushEnv, type PushMarks } from '../src/push/push';
 import { memoryDeviceStore, type DeviceStore } from '../src/session/device';
 import { memorySessionStore, type SessionStore } from '../src/session/sign-in';
 import { PLACE_KINDS } from '../src/shell/places';
 import { onPush } from '../src/sw/handlers';
 import { describeStorePush, KINDS_DRAWN, parseStorePush } from '../src/sw/notice';
-import { isSilenced, type SilenceStore } from '../src/sw/silence';
+import { authorizedNow, memoryGrants, type GrantStore } from '../src/sw/grant';
 import { SuiteBrowser } from './support/browser';
 import { fleetSiblings, SITE_HOST, SITE_ORIGIN } from './support/site';
 
@@ -64,6 +64,7 @@ function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): TestPush
   let held: { endpoint: string; options: { applicationServerKey: ArrayBuffer | null }; toJSON(): PushSubscriptionJSON; unsubscribe(): Promise<boolean> } | null = null;
   let permission: NotificationPermission = 'default';
   let letGo: () => Promise<boolean> = async () => true;
+  let lock: Promise<unknown> = Promise.resolve();
   const made: string[] = [];
   return {
     held: () => held,
@@ -95,13 +96,19 @@ function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): TestPush
     standalone: null,
     kindsDrawn: async () => [...drawn],
     onWorkerChange: () => () => {},
+    closeShown: async () => {},
+    exclusive: (work) => {
+      const run = lock.then(work);
+      lock = run.catch(() => {});
+      return run;
+    },
   };
 }
 
 /** One browser, kept across its page's loads: its cookies, its push pieces and what its storage holds. */
-type Phone = { browser: SuiteBrowser; push: TestPushEnv; marks: PushMarks; silence: SilenceStore; sessions: SessionStore; devices: DeviceStore };
+type Phone = { browser: SuiteBrowser; push: TestPushEnv; marks: PushMarks; grants: GrantStore & { clear(): void }; sessions: SessionStore; devices: DeviceStore };
 function phone(member: StoreMember, name: string, drawn?: readonly string[]): Phone {
-  const at: Phone = { browser: new SuiteBrowser(hub, member.email), push: pushEnv(name, drawn), marks: memoryPushMarks(), silence: memorySilence(), sessions: memorySessionStore(), devices: memoryDeviceStore() };
+  const at: Phone = { browser: new SuiteBrowser(hub, member.email), push: pushEnv(name, drawn), marks: memoryPushMarks(), grants: memoryGrants(), sessions: memorySessionStore(), devices: memoryDeviceStore() };
   const subscribe = at.push.pushManager!;
   at.push.pushManager = async () => {
     const manager = await subscribe();
@@ -125,7 +132,7 @@ async function load(at: Phone, member: StoreMember): Promise<FleetController> {
     push: at.push,
     pushKinds: PLACE_KINDS,
     pushMarks: at.marks,
-    pushSilence: at.silence,
+    pushGrants: at.grants,
   });
   pages.push(controller);
   await controller.start();
@@ -159,7 +166,8 @@ async function until<T>(read: () => T | undefined | false | null | Promise<T | u
 }
 
 type Drawn = { to: string; title: string; options: ReturnType<typeof describeStorePush>['options'] };
-/** What the worker of the browser holding `endpoint` draws of `payload`: its own `onPush`, silenced as its mark says. */
+/** What the worker of the browser holding `endpoint` draws of `payload` (the last it shows): its own `onPush`, on that
+ * browser's grant for the subscription it holds now. */
 async function drawnBy(endpoint: string, payload: unknown): Promise<Omit<Drawn, 'to'>> {
   const at = browsersOf.get(endpoint);
   if (!at) {
@@ -170,9 +178,9 @@ async function drawnBy(endpoint: string, payload: unknown): Promise<Omit<Drawn, 
   let shown: Omit<Drawn, 'to'> | null = null;
   await onPush(
     {
-      registration: { showNotification: async (title, options) => void (shown = { title, options: options as Drawn['options'] }) },
+      registration: { showNotification: async (title, options) => void (shown = { title, options: options as Drawn['options'] }), getNotifications: async () => [] },
       clients: { matchAll: async () => [], openWindow: async () => {} },
-      silenced: async () => isSilenced(await at.silence.read(), at.push.held()?.endpoint ?? null),
+      authorized: () => authorizedNow(async () => at.push.held(), at.grants),
     },
     { json: () => payload },
   );
@@ -206,6 +214,7 @@ const question = (id: string, session: string, owners: string[], notice: string)
 describe('a subscription', () => {
   it('is registered under the session through the site, lists task and question, and a scripted machine’s notice reaches it as one push the worker draws', async () => {
     const { view, browser, push: env } = await signedIn(owner, phone(owner, 'owner-phone'));
+    await until(() => view.push.state().kind !== 'reading', 'the start read');
     expect(view.push.state()).toEqual({ kind: 'off' });
     await view.push.enable();
     expect(view.push.state()).toEqual({ kind: 'on', kinds: ['task', 'question'] });
@@ -345,7 +354,7 @@ describe('across an account boundary', () => {
     const page = await load(at, b);
     expect(page.view().at).toBe('gate');
     await retired(at);
-    expect(at.marks.owner()).toBeNull();
+    expect(await at.grants.read()).toBeNull();
     await notReached(m, endpoint, 'gate');
   });
 
@@ -358,7 +367,7 @@ describe('across an account boundary', () => {
     const page = await load(at, b);
     expect(page.view().at).toBe('another-identity');
     await retired(at);
-    expect(at.marks.owner()).toBeNull();
+    expect(await at.grants.read()).toBeNull();
     await notReached(m, endpoint, 'identity');
   });
 
@@ -390,7 +399,7 @@ describe('across an account boundary', () => {
     at.browser.cookies.clear();
     at.browser.as = b.email;
     await load(at, b);
-    await until(async () => (await at.silence.read()).retired.includes(endpoint), 'the endpoint marked retired');
+    await until(async () => (await at.grants.read()) === null, 'the grant revoked');
     expect(at.push.held()?.endpoint).toBe(endpoint);
     const pushed = await pushesOf(() => m.sync('task', [task('p-1', 'notice-p-0001')]), 1);
     expect(pushed.filter((p) => p.to === endpoint)).toEqual([{ to: endpoint, ...PLAIN }]);
@@ -416,6 +425,70 @@ describe('across an account boundary', () => {
     await view.push.enable();
     expect(view.push.state()).toMatchObject({ kind: 'unsynced', why: 'browser' });
     expect(at.browser.asked.filter((x) => x.method === 'PUT' && x.path === '/api/store/push')).toHaveLength(1);
+  });
+});
+
+describe('on evidence of another identity, whatever the page shows', () => {
+  async function onFor(member: StoreMember, name: string) {
+    const at = phone(member, name);
+    const first = await signedIn(member, at);
+    await first.view.push.enable();
+    first.controller.stop();
+    return { at, endpoint: at.push.held()!.endpoint };
+  }
+
+  it('retires on a session of another identity met while the start is still loading', async () => {
+    const a = await StoreMember.join(org, 'push-a6@example.com');
+    const b = await StoreMember.join(org, 'push-b6@example.com');
+    const { at } = await onFor(a, 'loading-identity');
+    // Access answers as A, then signs B in before the session is read: the hub's answer is `not-yours`.
+    at.browser.unreachable = (asked) => {
+      if (asked.path === '/api/store/session') at.browser.as = b.email;
+      return false;
+    };
+    const page = await load(at, a);
+    expect(page.view().at).toBe('another-identity');
+    await retired(at);
+    expect(await at.grants.read()).toBeNull();
+  });
+
+  it('retires on a definitive identity although the site’s settings failed beside it', async () => {
+    const a = await StoreMember.join(org, 'push-a7@example.com');
+    const b = await StoreMember.join(org, 'push-b7@example.com');
+    const { at } = await onFor(a, 'site-failed');
+    at.browser.cookies.clear();
+    at.browser.as = b.email;
+    at.browser.unreachable = (asked) => asked.path === '/site.json';
+    const page = await load(at, b);
+    expect(page.view()).toEqual({ at: 'failed', reason: 'site' });
+    await retired(at);
+    expect(await at.grants.read()).toBeNull();
+  });
+
+  it('retires whatever the browser holds when Access signed in someone the org does not hold, with no hint of whose it was', async () => {
+    const a = await StoreMember.join(org, 'push-a8@example.com');
+    const { at } = await onFor(a, 'not-a-member');
+    at.marks.setAskedBy(null);
+    at.browser.cookies.clear();
+    at.browser.as = 'stranger@example.com';
+    const page = await load(at, a);
+    expect(page.view()).toEqual({ at: 'failed', reason: 'not-a-member' });
+    await retired(at);
+    expect(await at.grants.read()).toBeNull();
+  });
+});
+
+describe('a grant lost', () => {
+  it('draws the next push plain while the subscription stays', async () => {
+    const member = await StoreMember.join(org, 'push-lost@example.com');
+    const at = phone(member, 'grant-lost');
+    const { view } = await signedIn(member, at);
+    await view.push.enable();
+    const endpoint = at.push.held()!.endpoint;
+    const m = await machine([org.admin, member.id]);
+    at.grants.clear();
+    const pushed = await pushesOf(() => m.sync('task', [task('l-1', 'notice-l-0001')]), 1);
+    expect(pushed.filter((p) => p.to === endpoint)).toEqual([{ to: endpoint, ...PLAIN }]);
   });
 });
 

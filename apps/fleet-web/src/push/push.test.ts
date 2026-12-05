@@ -2,29 +2,36 @@
 // H1 as it landed, 6 to 8), against stand-ins for the browser's push pieces and the store's two routes: the state is the
 // page's own `PUT` and `DELETE` of /api/store/push; the kinds are the places' cut to those the active worker draws, and
 // are registered again when that list changes; the permission is asked from the tap before anything is fetched; the
-// hub's refusal at its cap is shown as the hub gave it.
+// hub's refusal at its cap is shown as the hub gave it. And the grant the worker draws content on (src/sw/grant.ts):
+// written only after the hub took a registration, under the epoch its session began in, and revoked first by any
+// retirement, in this tab or another sharing the browser.
 import { base64urlEncode, type StorePushCall } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import { StoreRefused, StoreUnreachable } from '../store/client';
+import { authorizedNow, memoryGrants, type GrantStore } from '../sw/grant';
 import { onPush, type WorkerScope } from '../sw/handlers';
-import { isSilenced, type SilenceStore } from '../sw/silence';
-import { memoryPushMarks, memorySilence, PushController, retireSubscription, type PushEnv, type PushMarks, type PushStoreClient } from './push';
+import { memoryPushMarks, PushController, retireSubscription, type PushDeps, type PushEnv, type PushStoreClient } from './push';
 
 const KEY = base64urlEncode(Uint8Array.from({ length: 65 }, (_, i) => i + 1));
 const P256DH = base64urlEncode(Uint8Array.from({ length: 65 }, () => 4));
 const AUTH = base64urlEncode(Uint8Array.from({ length: 16 }, () => 9));
+const OWNER = 'org-1/member-a';
+const OTHER = 'org-1/member-b';
 
 type Sub = { endpoint: string; options: { applicationServerKey: ArrayBuffer | null }; toJSON(): PushSubscriptionJSON; unsubscribe(): Promise<boolean> };
 
+/** One browser: its push pieces, its one subscription, the lock its tabs share, and what its worker shows. */
 function browser(options: { permission?: NotificationPermission; answer?: NotificationPermission; drawn?: string[]; subscribed?: boolean; heldKey?: string; standalone?: boolean | null; push?: boolean; sameEndpoint?: boolean } = {}) {
   const log: string[] = [];
-  /** How the browser answers a subscription's `unsubscribe`, once it has logged it: let go, by default. */
-  let letGo: () => Promise<boolean> = async () => true;
   let permission = options.permission ?? 'default';
   let drawn = options.drawn ?? ['task', 'question', 'message'];
   let held: Sub | null = null;
   let made = 0;
+  /** How the browser answers a subscription's `unsubscribe`, once it has logged it: let go, by default. */
+  let letGo: () => Promise<boolean> = async () => true;
+  const shown: string[] = [];
   const changes = new Set<() => void>();
+  let lock: Promise<unknown> = Promise.resolve();
   const make = (key: string): Sub => {
     const endpoint = `https://push.test/${options.sameEndpoint ? 1 : ++made}`;
     const sub: Sub = {
@@ -71,10 +78,33 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
       changes.add(listener);
       return () => void changes.delete(listener);
     },
+    closeShown: async () => {
+      log.push(`close shown ${shown.splice(0).join(', ')}`);
+    },
+    // Web Locks' one lock: each holder after the last, a wait past `waitMs` refused.
+    exclusive: <T,>(work: () => Promise<T>, waitMs?: number) => {
+      const before = lock;
+      let release!: () => void;
+      lock = new Promise<void>((done) => (release = done));
+      const taken = before.then(() => true);
+      const waited = waitMs === undefined ? taken : Promise.race([taken, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), waitMs))]);
+      return waited.then(async (got) => {
+        if (!got) {
+          void before.then(release);
+          throw new Error('the lock was not taken in time');
+        }
+        try {
+          return await work();
+        } finally {
+          release();
+        }
+      });
+    },
   };
   return {
     env,
     log,
+    shown,
     held: () => held,
     letGoWith(answer: () => Promise<boolean>) {
       letGo = answer;
@@ -112,25 +142,51 @@ function store(options: { keep?: (call: StorePushCall) => Error | null; drop?: (
   return { client, calls, kept };
 }
 
-const OWNER = 'org-1/member-a';
-/** The marks of a browser whose subscription, if any, `owner` made. */
-const marked = (owner: string | null = OWNER): PushMarks => {
-  const marks = memoryPushMarks();
-  marks.setOwner(owner);
-  return marks;
-};
+/** Grants that log what is done to them into `log`. */
+function grantsLogged(log: string[]): GrantStore {
+  const inner = memoryGrants();
+  return { ...inner, revoke: async () => (log.push('revoke'), inner.revoke()), write: async (g, e) => (log.push(`grant ${g.endpoint}`), inner.write(g, e)) };
+}
+
+/** Grants under which `b`'s held subscription is `owner`'s. */
+async function grantedTo(b: ReturnType<typeof browser>, owner = OWNER) {
+  const grants = memoryGrants();
+  await grants.write({ endpoint: b.held()!.endpoint, owner }, 0);
+  return grants;
+}
+
+const controller = (b: ReturnType<typeof browser>, s: ReturnType<typeof store>, more: Partial<PushDeps> = {}) =>
+  new PushController({ owner: OWNER, env: b.env, client: s.client, wanted: ['task'], log: () => {}, ...more });
+
+/** What the worker draws of a push now (src/sw/handlers.ts with src/sw/grant.ts's `authorizedNow`), as `b` holds it. */
+async function drawn(b: ReturnType<typeof browser>, grants: GrantStore) {
+  const out: string[] = [];
+  const scope: WorkerScope = {
+    registration: {
+      showNotification: async (title, options) => void out.push(`${title} | ${options?.body ?? ''}${options?.tag ? ` | ${options.tag}` : ''}`),
+      getNotifications: async () => [],
+    },
+    clients: { matchAll: async () => [], openWindow: async () => {} },
+    authorized: () => authorizedNow(async () => b.held(), grants),
+  };
+  const notice = { v: 1, store: 'notice', machine: 'b0Rj6m2xQ4uVv1n8T3kZfA', name: 'studio', kind: 'task', record: 't-1', notice: 'notice-0001', line: 'Review the migration', session: null };
+  await onPush(scope, { json: () => notice });
+  return out;
+}
+const PLAIN = 'Fleet | Something is waiting for you. Open Fleet.';
+const CONTENT = 'Review the migration | studio | task/b0Rj6m2xQ4uVv1n8T3kZfA/t-1';
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('at a start under a session', () => {
   it('is not yet known before the start has read the browser', () => {
-    expect(new PushController({ owner: OWNER, marks: marked(), env: browser().env, client: store().client, wanted: ['task'] }).state()).toEqual({ kind: 'reading' });
+    expect(controller(browser(), store()).state()).toEqual({ kind: 'reading' });
   });
 
-  it('registers a subscription the browser holds again, listing the places’ kinds the worker draws, asking nothing', async () => {
+  it('registers a subscription granted to this account again, listing the places’ kinds the worker draws, asking nothing', async () => {
     const b = browser({ permission: 'granted', subscribed: true });
     const s = store();
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task', 'question'] });
+    const push = controller(b, s, { wanted: ['task', 'question'], grants: await grantedTo(b) });
     await push.start();
     expect(push.state()).toEqual({ kind: 'on', kinds: ['task', 'question'] });
     expect(s.calls).toEqual(['GET key', 'PUT task,question']);
@@ -141,7 +197,7 @@ describe('at a start under a session', () => {
   it('is off, and registers nothing, where the browser holds no subscription or was never asked', async () => {
     for (const b of [browser({ permission: 'granted' }), browser({ permission: 'default' })]) {
       const s = store();
-      const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task'] });
+      const push = controller(b, s);
       await push.start();
       expect(push.state()).toEqual({ kind: 'off' });
       expect(s.calls).toEqual([]);
@@ -155,29 +211,54 @@ describe('at a start under a session', () => {
       [browser({ push: false }), 'unsupported'],
     ];
     for (const [b, kind] of cases) {
-      const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: store().client, wanted: ['task'] });
+      const push = controller(b, store());
       await push.start();
       expect(push.state()).toEqual({ kind });
     }
   });
+
+  it('lets go of a subscription it holds no grant of this account’s for, never adopting it, and registers nothing', async () => {
+    for (const grants of [async (b: ReturnType<typeof browser>) => grantedTo(b, OTHER), async () => memoryGrants()]) {
+      const b = browser({ permission: 'granted', subscribed: true });
+      const s = store();
+      const push = controller(b, s, { grants: await grants(b) });
+      await push.start();
+      expect(s.calls).toEqual(['DELETE https://push.test/1 (quiet)']);
+      expect(b.held()).toBeNull();
+      expect(push.state()).toEqual({ kind: 'off' });
+    }
+  });
+
+  it('registers nothing where the grant cannot be read, and lets nothing go: whose it is cannot be told', async () => {
+    const b = browser({ permission: 'granted', subscribed: true });
+    const s = store();
+    const push = controller(b, s, { grants: { ...memoryGrants(), read: () => Promise.reject(new Error('IndexedDB refused')) } });
+    await push.start();
+    expect(push.state()).toMatchObject({ kind: 'unsynced', why: 'browser' });
+    expect(s.calls).toEqual([]);
+    expect(b.held()).not.toBeNull();
+  });
 });
 
 describe('turning notifications on', () => {
-  it('asks the permission first, then subscribes under the hub’s key and registers the kinds', async () => {
+  it('asks the permission first, then subscribes under the hub’s key, registers the kinds, and grants the worker that endpoint', async () => {
     const b = browser();
     const s = store();
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task', 'question'] });
+    const grants = memoryGrants();
+    const push = controller(b, s, { wanted: ['task', 'question'], grants });
     await push.start();
     await push.enable();
     expect(b.log).toEqual(['asked', 'subscribe']);
     expect(s.calls).toEqual(['GET key', 'PUT task,question']);
     expect(push.state()).toEqual({ kind: 'on', kinds: ['task', 'question'] });
+    expect(await grants.read()).toEqual({ endpoint: 'https://push.test/1', owner: OWNER });
+    expect(await drawn(b, grants)).toEqual([CONTENT]);
   });
 
   it('subscribes nothing when the permission is refused', async () => {
     const b = browser({ answer: 'denied' });
     const s = store();
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task'] });
+    const push = controller(b, s);
     await push.enable();
     expect(push.state()).toEqual({ kind: 'denied' });
     expect(s.calls).toEqual([]);
@@ -186,7 +267,7 @@ describe('turning notifications on', () => {
   it('lists only the kinds the worker draws, of those the places name', async () => {
     const b = browser({ drawn: ['task'] });
     const s = store();
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task', 'question'] });
+    const push = controller(b, s, { wanted: ['task', 'question'] });
     await push.enable();
     expect(s.kept.map((c) => c.kinds)).toEqual([['task']]);
     expect(push.state()).toEqual({ kind: 'on', kinds: ['task'] });
@@ -195,19 +276,21 @@ describe('turning notifications on', () => {
   it('registers nothing under a worker that draws none of the places’ kinds, and says so', async () => {
     const b = browser({ drawn: [] });
     const s = store();
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task'] });
+    const push = controller(b, s);
     await push.enable();
     expect(s.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
     expect(push.state()).toMatchObject({ kind: 'unsynced', why: 'no-kinds' });
   });
 
-  it('shows the hub’s refusal at its cap as the hub gave it, and never assumes a free slot', async () => {
+  it('shows the hub’s refusal at its cap as the hub gave it, grants nothing, and never assumes a free slot', async () => {
     const said = 'a member keeps at most 20 subscriptions; drop one first';
     let full = true;
     const s = store({ keep: () => (full ? new StoreRefused(409, 'too-many', undefined, undefined, said) : null) });
-    const push = new PushController({ owner: OWNER, marks: marked(), env: browser().env, client: s.client, wanted: ['task'] });
+    const grants = memoryGrants();
+    const push = controller(browser(), s, { grants });
     await push.enable();
     expect(push.state()).toEqual({ kind: 'unsynced', why: 'refused', said });
+    expect(await grants.read()).toBeNull();
     full = false;
     await push.retry();
     expect(push.state()).toEqual({ kind: 'on', kinds: ['task'] });
@@ -215,7 +298,7 @@ describe('turning notifications on', () => {
 
   it('says the hub was not reached when it was not', async () => {
     const s = store({ keep: () => new StoreUnreachable('/api/store/push: the site did not answer') });
-    const push = new PushController({ owner: OWNER, marks: marked(), env: browser().env, client: s.client, wanted: ['task'] });
+    const push = controller(browser(), s);
     await push.enable();
     expect(push.state()).toMatchObject({ kind: 'unsynced', why: 'unreachable' });
   });
@@ -223,10 +306,21 @@ describe('turning notifications on', () => {
   it('subscribes anew where the held subscription is under another key', async () => {
     const b = browser({ permission: 'granted', subscribed: true, heldKey: base64urlEncode(Uint8Array.from([9, 9, 9])) });
     const s = store();
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task'] });
+    const push = controller(b, s, { grants: await grantedTo(b) });
     await push.enable();
     expect(b.log).toEqual(['asked', 'unsubscribe https://push.test/1', 'subscribe']);
     expect(s.kept.map((c) => c.endpoint)).toEqual(['https://push.test/2']);
+  });
+
+  it('is refused, writing nothing, where the grant cannot be read', async () => {
+    const b = browser();
+    const s = store();
+    const written: string[] = [];
+    const push = controller(b, s, { grants: { ...memoryGrants(), read: () => Promise.reject(new Error('IndexedDB refused')), write: async (g) => (written.push(g.endpoint), true) } });
+    await push.enable();
+    expect(push.state()).toMatchObject({ kind: 'unsynced', why: 'browser' });
+    expect(s.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
+    expect(written).toEqual([]);
   });
 });
 
@@ -234,13 +328,12 @@ describe('when the worker changes', () => {
   it('registers again with the new list, and not when the list is the same', async () => {
     const b = browser({ drawn: ['task'] });
     const s = store();
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task', 'question'] });
+    const push = controller(b, s, { wanted: ['task', 'question'] });
     await push.enable();
     b.drawNow(['task']);
     await settled();
     b.drawNow(['task', 'question', 'message']);
-    await settled();
-    await settled();
+    for (let i = 0; i < 5; i++) await settled();
     expect(s.calls.filter((c) => c.startsWith('PUT'))).toEqual(['PUT task', 'PUT task,question']);
     expect(push.state()).toEqual({ kind: 'on', kinds: ['task', 'question'] });
     push.stop();
@@ -254,7 +347,7 @@ describe('turning notifications off', () => {
   it('drops the store’s subscription, takes `{v:1}` as done, and lets the browser’s go', async () => {
     const b = browser();
     const s = store();
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task'] });
+    const push = controller(b, s);
     await push.enable();
     await push.disable();
     expect(s.calls.at(-1)).toBe('DELETE https://push.test/1');
@@ -266,7 +359,7 @@ describe('turning notifications off', () => {
   it('lets the browser’s go even where the hub was not reached: its push service then refuses the endpoint', async () => {
     const b = browser();
     const s = store({ drop: () => new StoreUnreachable('no') });
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task'], log: () => {} });
+    const push = controller(b, s);
     await push.enable();
     await push.disable();
     expect(b.held()).toBeNull();
@@ -274,57 +367,31 @@ describe('turning notifications off', () => {
   });
 });
 
-describe('a subscription of another account', () => {
-  it('is retired at a start, never adopted: dropped quietly at the hub where it takes it, let go in the browser, nothing registered', async () => {
-    for (const marks of [marked('org-1/member-b'), marked(null)]) {
-      const b = browser({ permission: 'granted', subscribed: true });
-      const s = store();
-      const push = new PushController({ owner: OWNER, marks, env: b.env, client: s.client, wanted: ['task'] });
-      await push.start();
-      expect(s.calls).toEqual(['DELETE https://push.test/1 (quiet)']);
-      expect(b.held()).toBeNull();
-      expect(push.state()).toEqual({ kind: 'off' });
-      expect(marks.owner()).toBeNull();
-    }
-  });
-});
-
-/** The worker's own drawing of a push (src/sw/handlers.ts), its silence read from `silence` against what `b` holds now. */
-async function drawn(b: ReturnType<typeof browser>, silence: SilenceStore) {
-  const shown: string[] = [];
-  const scope: WorkerScope = {
-    registration: { showNotification: async (title, options) => void shown.push(`${title} | ${options?.body ?? ''}${options?.tag ? ` | ${options.tag}` : ''}`) },
-    clients: { matchAll: async () => [], openWindow: async () => {} },
-    silenced: async () => isSilenced(await silence.read(), b.held()?.endpoint ?? null),
-  };
-  const notice = { v: 1, store: 'notice', machine: 'b0Rj6m2xQ4uVv1n8T3kZfA', name: 'studio', kind: 'task', record: 't-1', notice: 'notice-0001', line: 'Review the migration', session: null };
-  await onPush(scope, { json: () => notice });
-  return shown;
-}
-const PLAIN = 'Fleet | Something is waiting for you. Open Fleet.';
-
 describe('retiring', () => {
-  it('silences the worker first, lets the browser’s subscription go, then asks the hub to drop it', async () => {
+  it('revokes the grant first, closes what is shown, lets the browser’s subscription go, then asks the hub to drop it', async () => {
     const order: string[] = [];
     const b = browser({ permission: 'granted', subscribed: true });
-    const inner = memorySilence();
-    const silence: SilenceStore = { read: inner.read, write: async (next) => (order.push(`silence ${next.all ? 'all' : ''} [${next.retired.join()}]`), inner.write(next)) };
+    b.shown.push('Review the migration');
+    const grants = grantsLogged(order);
+    await grants.write({ endpoint: 'https://push.test/1', owner: OWNER }, 0);
+    order.length = 0;
     b.letGoWith(async () => (order.push('unsubscribe'), true));
     const s = store({ log: order });
-    expect(await drawn(b, silence)).toEqual(['Review the migration | studio | task/b0Rj6m2xQ4uVv1n8T3kZfA/t-1']);
-    expect(await retireSubscription({ env: b.env, client: s.client, marks: marked(), silence })).toBe('let-go');
-    expect(order).toEqual(['silence all []', 'silence all [https://push.test/1]', 'unsubscribe', 'DELETE https://push.test/1']);
+    const env = { ...b.env, closeShown: async () => void order.push(...(await b.env.closeShown().then(() => b.log.slice(-1)))) };
+    expect(await retireSubscription({ env, client: s.client, grants })).toBe('let-go');
+    expect(order).toEqual(['revoke', 'close shown Review the migration', 'unsubscribe', 'DELETE https://push.test/1']);
   });
 
-  it('draws no notice of the account while the retirement is still under way', async () => {
+  it('draws no content of a push while the retirement is still under way', async () => {
     const b = browser({ permission: 'granted', subscribed: true });
-    const silence = memorySilence();
+    const grants = await grantedTo(b);
+    expect(await drawn(b, grants)).toEqual([CONTENT]);
     let release!: () => void;
     b.letGoWith(() => new Promise<boolean>((done) => (release = () => done(true))));
-    const retiring = retireSubscription({ env: b.env, client: store().client, marks: marked(), silence });
+    const retiring = retireSubscription({ env: b.env, client: store().client, grants });
     await settled();
     expect(b.held()).not.toBeNull();
-    expect(await drawn(b, silence)).toEqual([PLAIN]);
+    expect(await drawn(b, grants)).toEqual([PLAIN]);
     release();
     expect(await retiring).toBe('let-go');
   });
@@ -333,37 +400,38 @@ describe('retiring', () => {
     for (const answer of [async () => false, () => Promise.reject(new Error('the push service is away'))]) {
       const b = browser({ permission: 'granted', subscribed: true });
       b.letGoWith(answer);
-      const silence = memorySilence();
+      const grants = await grantedTo(b);
       const s = store();
-      expect(await retireSubscription({ env: b.env, client: s.client, marks: marked(), silence, log: () => {} })).toBe('let-go');
+      expect(await retireSubscription({ env: b.env, client: s.client, grants, log: () => {} })).toBe('let-go');
       expect(b.held()?.endpoint).toBe('https://push.test/1');
       expect(s.calls).toEqual(['DELETE https://push.test/1 (quiet)']);
-      expect(await drawn(b, silence)).toEqual([PLAIN]);
+      expect(await drawn(b, grants)).toEqual([PLAIN]);
     }
   });
 
-  it('waits on neither the browser nor the hub past its bound, and says notifications may still arrive when neither let go', async () => {
+  it('waits on neither the browser, the hub nor the lock past its bound, and says notifications may still arrive when nothing let go', async () => {
     const b = browser({ permission: 'granted', subscribed: true });
     b.letGoWith(() => new Promise<boolean>(() => {}));
     const s = store({ dropWaits: new Promise<void>(() => {}) });
-    const silence = memorySilence();
+    const grants = await grantedTo(b);
     const at = Date.now();
-    expect(await retireSubscription({ env: b.env, client: s.client, marks: marked(), silence, log: () => {}, stepMs: 20 })).toBe('may-arrive');
+    expect(await retireSubscription({ env: b.env, client: s.client, grants, log: () => {}, stepMs: 20 })).toBe('may-arrive');
     expect(Date.now() - at).toBeLessThan(1000);
-    expect(await drawn(b, silence)).toEqual([PLAIN]);
-    const refused = browser({ permission: 'granted', subscribed: true });
-    refused.letGoWith(async () => false);
-    expect(await retireSubscription({ env: refused.env, client: store({ drop: () => new StoreRefused(401, 'no-session', 'not-yours') }).client, marks: marked(), silence: memorySilence(), log: () => {} })).toBe('may-arrive');
-    expect(await retireSubscription({ env: browser({ permission: 'granted' }).env, client: store().client, marks: marked(), silence: memorySilence() })).toBe('none');
+    expect(await drawn(b, grants)).toEqual([PLAIN]);
+    // A registration holding the lock for good: the retirement still ends.
+    const held = browser({ permission: 'granted', subscribed: true });
+    void held.env.exclusive(() => new Promise(() => {}));
+    expect(await retireSubscription({ env: held.env, client: store().client, grants: await grantedTo(held), log: () => {}, stepMs: 20 })).toBe('may-arrive');
+    expect(await retireSubscription({ env: browser({ permission: 'granted' }).env, client: store().client, grants: memoryGrants() })).toBe('none');
   });
 
-  it('never registers a retired endpoint again: the account now here gets a fresh one, and is told so when the browser will not give one', async () => {
+  it('never registers an endpoint it could not let go: the account now here gets a fresh one, or none', async () => {
     const b = browser({ permission: 'granted', subscribed: true });
     b.letGoWith(async () => false);
-    const silence = memorySilence();
-    await retireSubscription({ env: b.env, client: store().client, marks: marked(), silence, log: () => {} });
+    const grants = await grantedTo(b);
+    await retireSubscription({ env: b.env, client: store().client, grants, log: () => {} });
     const s = store();
-    const next = new PushController({ owner: 'org-1/member-b', marks: marked('org-1/member-b'), env: b.env, client: s.client, wanted: ['task'], silence, log: () => {} });
+    const next = controller(b, s, { owner: OTHER, grants });
     await next.enable();
     expect(next.state()).toMatchObject({ kind: 'unsynced', why: 'browser' });
     expect(s.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
@@ -371,13 +439,16 @@ describe('retiring', () => {
     await next.retry();
     expect(next.state()).toEqual({ kind: 'on', kinds: ['task'] });
     expect(s.kept.map((c) => c.endpoint)).toEqual(['https://push.test/2']);
-    expect(await drawn(b, silence)).toEqual(['Review the migration | studio | task/b0Rj6m2xQ4uVv1n8T3kZfA/t-1']);
+    expect(await drawn(b, grants)).toEqual([CONTENT]);
 
     const same = browser({ permission: 'granted', subscribed: true, sameEndpoint: true });
-    const sameSilence = memorySilence();
-    await retireSubscription({ env: same.env, client: store().client, marks: marked(), silence: sameSilence });
+    const sameGrants = await grantedTo(same);
+    await retireSubscription({ env: same.env, client: store().client, grants: sameGrants });
+    same.letGoWith(async () => true);
     const handedBack = store();
-    const again = new PushController({ owner: 'org-1/member-b', marks: marked(null), env: same.env, client: handedBack.client, wanted: ['task'], silence: sameSilence, log: () => {} });
+    // A fresh subscription that comes back as the endpoint just let go is not registered.
+    const again = controller(same, handedBack, { owner: OTHER, grants: sameGrants });
+    await same.env.pushManager!().then((m) => m.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from([1]) }));
     await again.enable();
     expect(again.state()).toMatchObject({ kind: 'unsynced', why: 'browser' });
     expect(handedBack.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
@@ -386,48 +457,65 @@ describe('retiring', () => {
   it('is final: a turning on pressed after it began asks and makes nothing', async () => {
     const b = browser({ permission: 'granted' });
     const s = store({ dropWaits: new Promise<void>(() => {}) });
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task'], silence: memorySilence(), stepMs: 20, log: () => {} });
+    const push = controller(b, s, { stepMs: 20 });
     await push.start();
     const retiring = push.retire();
     await push.enable();
     await push.retry();
     await retiring;
     await push.enable();
-    expect(b.log).toEqual([]);
+    expect(b.log.filter((l) => !l.startsWith('close shown'))).toEqual([]);
     expect(s.calls.filter((c) => !c.startsWith('DELETE'))).toEqual([]);
     expect(b.held()).toBeNull();
     expect(push.state()).toEqual({ kind: 'off' });
   });
 
-  it('makes nothing after it of a turning on under way, and the controller acts no more', async () => {
+  it('makes nothing after it of a turning on under way in another tab: that tab’s registration is let go, and authorises nothing', async () => {
     let release!: () => void;
+    const b = browser({ permission: 'granted' });
+    const grants = memoryGrants();
     const s = store({ keepWaits: new Promise<void>((done) => (release = done)) });
-    const b = browser();
-    const marks = marked(null);
-    const push = new PushController({ owner: OWNER, marks, env: b.env, client: s.client, wanted: ['task'] });
-    const turning = push.enable();
+    const tabA = controller(b, s, { grants });
+    const tabB = controller(b, s, { grants });
+    await Promise.all([tabA.start(), tabB.start()]);
+    const enabling = tabB.enable();
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(s.calls).toEqual(['GET key', 'PUT task']);
-    const retired = push.retire();
-    release();
-    await Promise.all([turning, retired]);
-    // The subscription the turning on made is let go, by the retirement or by the run it overtook.
-    expect(b.held()).toBeNull();
-    expect(new Set(b.log.filter((line) => line.startsWith('unsubscribe')))).toEqual(new Set(['unsubscribe https://push.test/1']));
-    expect(push.state()).toEqual({ kind: 'off' });
-    expect(marks.owner()).toBeNull();
-    b.drawNow(['task', 'question']);
+    const signingOut = tabA.retire({ forgetAsk: true });
     await settled();
+    release();
+    await Promise.all([enabling, signingOut]);
+    expect(await grants.read()).toBeNull();
+    expect(b.held()).toBeNull();
+    expect(s.calls).toContain('DELETE https://push.test/1 (quiet)');
+    expect(tabB.state()).toEqual({ kind: 'off' });
+    // The tab's session began before the retirement: it registers nothing more.
+    await tabB.enable();
     expect(s.calls.filter((c) => c.startsWith('PUT'))).toHaveLength(1);
   });
 
   it('forgets the ask at a sign-out, and an ask answered is the account’s own', () => {
-    const marks = marked();
-    const a = new PushController({ owner: OWNER, marks, env: browser().env, client: store().client, wanted: ['task'] });
-    const other = new PushController({ owner: 'org-1/member-b', marks, env: browser().env, client: store().client, wanted: ['task'] });
+    const marks = memoryPushMarks();
+    const a = controller(browser(), store(), { marks });
+    const other = controller(browser(), store(), { owner: OTHER, marks });
     a.answerAsk();
     expect([a.asked(), other.asked()]).toEqual([true, false]);
     return a.retire({ forgetAsk: true }).then(() => expect(a.asked()).toBe(false));
+  });
+});
+
+describe('a grant lost', () => {
+  it('draws the next push plain, and the next start lets the subscription go rather than re-authorise it', async () => {
+    const b = browser({ permission: 'granted', subscribed: true });
+    const grants = memoryGrants();
+    await grants.write({ endpoint: 'https://push.test/1', owner: OWNER }, 0);
+    grants.clear();
+    expect(await drawn(b, grants)).toEqual([PLAIN]);
+    const s = store();
+    await controller(b, s, { grants }).start();
+    expect(s.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
+    expect(await grants.read()).toBeNull();
+    expect(b.held()).toBeNull();
   });
 });
 
@@ -435,10 +523,12 @@ describe('closing the page', () => {
   it('retires nothing: notifications are for when it is closed', async () => {
     const b = browser({ permission: 'granted', subscribed: true });
     const s = store();
-    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task'] });
+    const grants = await grantedTo(b);
+    const push = controller(b, s, { grants });
     await push.start();
     push.stop();
     expect(b.held()).not.toBeNull();
     expect(s.calls.filter((c) => c.startsWith('DELETE'))).toEqual([]);
+    expect(await drawn(b, grants)).toEqual([CONTENT]);
   });
 });

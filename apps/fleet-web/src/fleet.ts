@@ -16,8 +16,8 @@ import { readSiteInfo } from './site';
 import { AccessEnded, StoreClient, StoreRefused, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
 import { LiveCopy } from './store/copy';
 import { pressing, type Pressing } from './store/press';
-import { memoryPushMarks, memorySilence, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
-import type { SilenceStore } from './sw/silence';
+import { memoryPushMarks, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
+import { memoryGrants, type GrantStore } from './sw/grant';
 
 export type Failure = 'signed-out' | 'not-a-member' | 'unavailable' | 'refused' | 'site';
 
@@ -47,8 +47,8 @@ export type FleetDeps = {
   pushKinds?: readonly string[];
   /** Whose account this browser's subscription was made under, and who answered the ask (none kept: memory). */
   pushMarks?: PushMarks;
-  /** The worker's silence mark (src/sw/silence.ts); in memory where not given. */
-  pushSilence?: SilenceStore;
+  /** The worker's grant and the retirement epoch (src/sw/grant.ts); in memory where not given. */
+  pushGrants?: GrantStore;
   log?: (line: string, error?: unknown) => void;
 };
 
@@ -67,11 +67,13 @@ export class FleetController {
   /** The retirement of a subscription a start or a loss began: a session's push controller waits for it. */
   #pushRetired: Promise<unknown> = Promise.resolve();
   readonly #marks: PushMarks;
-  readonly #silence: SilenceStore;
+  readonly #grants: GrantStore;
+  /** The store's client of the latest boot, through which a retirement asks the hub to drop a subscription. */
+  #client: StoreClient | null = null;
 
   constructor(private readonly deps: FleetDeps) {
     this.#marks = deps.pushMarks ?? memoryPushMarks();
-    this.#silence = deps.pushSilence ?? memorySilence();
+    this.#grants = deps.pushGrants ?? memoryGrants();
   }
 
   view = (): FleetView => this.#view;
@@ -89,25 +91,28 @@ export class FleetController {
     this.#set({ at: 'loading' });
     const { transport } = this.deps;
     const hub = siteHub((path, init) => transport.fetch(path, init ?? {}));
+    const client = new StoreClient(transport);
+    this.#client = client;
+    // Who Access signed in is acted on as soon as it is known, apart from the site's settings, which may fail or hang:
+    // a grant of another account's (or one that cannot be read) is retired, and an account the org does not hold
+    // retires whatever this browser holds. A session's push controller waits for this.
+    const identity = hub.me();
+    this.#pushRetired = identity.then(
+      (me) => this.#retireOthers(me),
+      (error: unknown) => (failureOf(error) === 'not-a-member' ? this.#retireHeld() : undefined),
+    );
     let site: SiteInfo, me: Me;
     try {
       [site, me] = await Promise.all([
         readSiteInfo((input) => transport.fetch(String(input), {})).catch((error: unknown): never => {
           throw new BootFailure('site', error);
         }),
-        hub.me(),
+        identity,
       ]);
     } catch (error) {
-      const reason = failureOf(error);
-      // Access signed in someone the org does not hold: the subscription this browser holds is another account's.
-      if (reason === 'not-a-member' && this.#marks.owner() !== null) this.#retireHeld(new StoreClient(transport));
-      if (boot === this.#boot) this.#set({ at: 'failed', reason });
+      if (boot === this.#boot) this.#set({ at: 'failed', reason: failureOf(error) });
       return;
     }
-    const client = new StoreClient(transport);
-    // A subscription this browser holds under another account (or under none the page can name) is retired before
-    // anything else, so the worker draws no notice of an account that no longer uses this browser.
-    if (this.#marks.owner() !== pushOwnerOf(me.org.id, me.member.id)) this.#retireHeld(client);
     this.#unlisten.forEach((off) => off());
     this.#unlisten = [client.onLost((lost) => this.#lost(lost))];
     const ready: Ready = { me, site, hub, client, session: { client, store: this.deps.sessions, org: me.org.id, member: me.member.id, origin: this.deps.origin, log: this.deps.log } };
@@ -116,6 +121,7 @@ export class FleetController {
       atStart = await sessionAtStart(ready.session);
     } catch (error) {
       const reason = error instanceof AccessEnded ? 'signed-out' : error instanceof StoreRefused && error.error === 'not-a-member' ? 'not-a-member' : 'unavailable';
+      if (reason === 'not-a-member') this.#retireHeld();
       if (boot === this.#boot) this.#set({ at: 'failed', reason });
       return;
     }
@@ -190,7 +196,7 @@ export class FleetController {
           wanted: this.deps.pushKinds ?? [],
           owner: pushOwnerOf(me.org.id, me.member.id),
           marks: this.#marks,
-          silence: this.#silence,
+          grants: this.#grants,
           before: this.#pushRetired,
           log: this.deps.log,
         });
@@ -203,6 +209,8 @@ export class FleetController {
         (this.deps.log ?? defaultLog)('ending the session', atStart.why);
         return this.#set({ at: 'not-ended', me, trying: false });
       case 'another-identity':
+        // A session of another account in front of this one: its notifications end in this browser too.
+        this.#retireHeld();
         return this.#set({ at: 'another-identity', me });
       case 'signed-out': {
         const { site, hub } = ready;
@@ -221,10 +229,14 @@ export class FleetController {
    */
   #lost(lost: Lost): void {
     const view = this.#view;
+    // Another identity in front of the session, whatever is shown (the signed-in page, or a start still loading): its
+    // account's notifications end in this browser too.
+    if (lost === 'not-yours' || lost === 'not-a-member') {
+      if (view.at === 'signed-in') this.#pushRetired = view.push.retire();
+      else this.#retireHeld();
+    }
     if (view.at === 'signed-in') {
       view.copy.stop();
-      // Another identity in front of the session: its account's notifications end in this browser too.
-      if (lost === 'not-yours' || lost === 'not-a-member') this.#pushRetired = view.push.retire();
       view.push.stop();
     }
     if (lost === 'access') {
@@ -243,8 +255,20 @@ export class FleetController {
   }
 
   /** Retires the subscription this browser holds, whoever made it (`retireSubscription`), in the background. */
-  #retireHeld(client: StoreClient): void {
-    this.#pushRetired = retireSubscription({ env: this.deps.push, client, marks: this.#marks, silence: this.#silence, log: this.deps.log });
+  #retireHeld(): Promise<unknown> {
+    const client = this.#client ?? new StoreClient(this.deps.transport);
+    return (this.#pushRetired = retireSubscription({ env: this.deps.push, client, grants: this.#grants, marks: this.#marks, log: this.deps.log }));
+  }
+
+  /** At a start, once Access's identity is known: a grant of another account's, or one that cannot be read, is retired. */
+  async #retireOthers(me: Me): Promise<unknown> {
+    try {
+      const grant = await this.#grants.read();
+      if (grant === null || grant.owner === pushOwnerOf(me.org.id, me.member.id)) return;
+    } catch (error) {
+      (this.deps.log ?? defaultLog)('reading the grant', error);
+    }
+    return this.#retireHeld();
   }
 
   #accessEnded(): void {

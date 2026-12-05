@@ -15,7 +15,7 @@ import { PLACE_KINDS } from './shell/places';
 import { Router } from './shell/router';
 import { Shell } from './shell/Shell';
 import { browserTransport } from './store/client';
-import { idbSilence } from './sw/silence';
+import { idbGrants } from './sw/grant';
 
 /** The last reload into Access's sign-in, kept for the tab: a page whose fetches Access redirects reloads once, and one
  * reloaded a moment ago, which Access then served all the same, does not again. */
@@ -49,7 +49,7 @@ function inBrowser(): FleetController {
     push: browserPushEnv(registerServiceWorker()),
     pushKinds: PLACE_KINDS,
     pushMarks: localPushMarks(),
-    pushSilence: typeof indexedDB === 'undefined' ? undefined : idbSilence(indexedDB),
+    pushGrants: typeof indexedDB === 'undefined' ? undefined : idbGrants(indexedDB),
   });
 }
 

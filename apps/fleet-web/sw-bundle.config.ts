@@ -10,7 +10,7 @@ import { build, type Rollup } from 'vite';
 const APP = import.meta.dirname;
 
 /** The worker's modules, relative to the app: its own files and the addresses, nothing of the page or a package. */
-export const SW_MODULES = ['src/addresses.ts', 'src/sw/handlers.ts', 'src/sw/notice.ts', 'src/sw/service-worker.ts', 'src/sw/silence.ts'];
+export const SW_MODULES = ['src/addresses.ts', 'src/sw/grant.ts', 'src/sw/handlers.ts', 'src/sw/notice.ts', 'src/sw/service-worker.ts'];
 
 export type ServiceWorkerBundle = { code: string; modules: string[] };
 

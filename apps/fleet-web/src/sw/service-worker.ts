@@ -1,15 +1,15 @@
 // Fleet Web's service worker (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5): it draws each of the
 // store's pushes from its payload, opens Fleet at the address a tap names, and tells a page which kinds it draws. Built
 // apart from the page as one classic script at `/sw.js` (vite.config.ts), the one path the site's policy lets a service
-// worker run from; its bundle is this file, `handlers.ts`, `notice.ts`, `silence.ts` and `../addresses.ts`, pinned at
+// worker run from; its bundle is this file, `handlers.ts`, `notice.ts`, `grant.ts` and `../addresses.ts`, pinned at
 // build by sw-bundle.config.ts.
 // It holds no key and caches nothing: the page is served behind Access, and a cached page would outlive the sign-in it
 // needs.
+import { authorizedNow, idbGrants } from './grant';
 import { onMessage, onNotificationClick, onPush, type PushData, type WorkerScope } from './handlers';
-import { idbSilence, isSilenced } from './silence';
 
 type ExtendableEvent = Event & { waitUntil(promise: Promise<unknown>): void };
-type Worker = Omit<WorkerScope, 'silenced' | 'registration'> & {
+type Worker = Omit<WorkerScope, 'authorized'> & {
   registration: WorkerScope['registration'] & { pushManager: { getSubscription(): Promise<{ endpoint: string } | null> } };
   indexedDB: IDBFactory;
   skipWaiting(): Promise<void>;
@@ -21,15 +21,12 @@ type Worker = Omit<WorkerScope, 'silenced' | 'registration'> & {
 };
 
 const worker = self as unknown as Worker;
-const silence = idbSilence(worker.indexedDB);
+const grants = idbGrants(worker.indexedDB);
 const scope: WorkerScope = {
   registration: worker.registration,
   clients: worker.clients,
-  // Read at each push, never kept: the page writes the mark, and a restarted worker reads what it wrote.
-  silenced: async () => {
-    const [mark, subscription] = await Promise.all([silence.read(), worker.registration.pushManager.getSubscription().catch(() => null)]);
-    return isSilenced(mark, subscription?.endpoint ?? null);
-  },
+  // Asked afresh each time, never kept: the page writes the grant, and a restarted worker reads what it wrote.
+  authorized: () => authorizedNow(() => worker.registration.pushManager.getSubscription(), grants),
 };
 
 // A new worker takes over at once: it holds no state an open page depends on, and the kinds it draws are asked of it.

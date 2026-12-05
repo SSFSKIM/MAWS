@@ -12,16 +12,18 @@
 // page can run for a while under the worker of before, which would draw a kind it does not know as a plain prompt. It is
 // registered again at each start under a session, and whenever that list changes.
 //
-// A subscription belongs to the account it was made under (`PushMarks.owner`): the hub sends to it by the device that
-// registered it, not by who uses the browser now. So when the browser is found under another account, and at a
-// sign-out, it is retired (`retireSubscription`): the worker is silenced first (../sw/silence.ts), then the browser's
-// subscription let go, then the hub asked to drop it; each step bounded, none depending on the one before. An endpoint
-// once retired is never registered again: the account now here gets a fresh one. Closing the page retires nothing:
-// notifications are for when it is closed.
+// The worker draws a notice's content only on a positive grant (../sw/grant.ts): the endpoint and the account it was
+// registered for, written after the hub accepted the registration, under the retirement epoch the session began in.
+// So when the browser is found under another account, at a sign-out, and on any evidence of another identity, the
+// subscription is retired (`retireSubscription`): the grant revoked first, so nothing more is drawn whatever comes of
+// the rest; what is shown closed; then the browser's subscription let go and the hub asked to drop it, each step bounded.
+// Registration and retirement take one lock this origin's tabs share, so a tab cannot register while another retires,
+// and a registration a retirement overtook authorises nothing. Closing the page retires nothing: notifications are for
+// when it is closed.
 import { base64urlDecode, base64urlEncode, type StorePushCall } from 'org-protocol';
 import { StoreRefused, StoreUnreachable, type StoreClient } from '../store/client';
+import { memoryGrants, type GrantStore } from '../sw/grant';
 import { KINDS_MESSAGE, type KindsAnswer } from '../sw/handlers';
-import { isSilenced, NO_SILENCE, withRetired, type Silence, type SilenceStore } from '../sw/silence';
 
 export type PushState =
   /** Not yet known: before the start has read the browser's subscription. */
@@ -59,11 +61,28 @@ export type PushEnv = {
   kindsDrawn(): Promise<string[]>;
   /** Told when another service worker takes the page over. */
   onWorkerChange(listener: () => void): () => void;
+  /** Closes every notification the service worker shows now. */
+  closeShown(): Promise<void>;
+  /**
+   * Runs `work` holding the lock this origin's tabs share for the subscription (Web Locks), waiting `waitMs` at most to
+   * take it; where the browser has no Web Locks, at once.
+   */
+  exclusive<T>(work: () => Promise<T>, waitMs?: number): Promise<T>;
 };
 
 export type PushStoreClient = Pick<StoreClient, 'pushKey' | 'keepPush' | 'dropPush'>;
 
-const NO_PUSH: PushEnv = { notifications: null, pushManager: null, standalone: null, kindsDrawn: async () => [], onWorkerChange: () => () => {} };
+const NO_PUSH: PushEnv = { notifications: null, pushManager: null, standalone: null, kindsDrawn: async () => [], onWorkerChange: () => () => {}, closeShown: async () => {}, exclusive: (work) => work() };
+
+/** The one lock of the subscription, as Web Locks names it. */
+const LOCK = 'fleet-push';
+
+/** `work` under `LOCK`, or at once where there are no Web Locks. */
+function webLock<T>(work: () => Promise<T>, waitMs?: number): Promise<T> {
+  const locks = (navigator as Navigator & { locks?: LockManager }).locks;
+  if (locks === undefined) return work();
+  return locks.request(LOCK, waitMs === undefined ? {} : { signal: AbortSignal.timeout(waitMs) }, work) as Promise<T>;
+}
 
 /** How long the active worker has to say which kinds it draws. */
 const KINDS_WAIT_MS = 3000;
@@ -72,7 +91,7 @@ const KINDS_WAIT_MS = 3000;
 export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> | null): PushEnv {
   const nav = navigator as Navigator & { standalone?: boolean };
   const standalone = typeof nav.standalone === 'boolean' ? nav.standalone : null;
-  if (registration === null || typeof Notification === 'undefined' || typeof PushManager === 'undefined') return { ...NO_PUSH, standalone };
+  if (registration === null || typeof Notification === 'undefined' || typeof PushManager === 'undefined') return { ...NO_PUSH, standalone, exclusive: webLock };
   // Through the worker that is active, never the registration as `register` resolved it: on a first install its worker
   // may still be installing, and subscribing then fails. The registration is awaited first, so one that failed rejects
   // rather than waiting on `ready` for good.
@@ -102,58 +121,45 @@ export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> 
       navigator.serviceWorker.addEventListener('controllerchange', listener);
       return () => navigator.serviceWorker.removeEventListener('controllerchange', listener);
     },
+    closeShown: async () => {
+      for (const shown of await (await ready()).getNotifications()) shown.close();
+    },
+    exclusive: webLock,
   };
 }
 
-/**
- * What the page keeps of notifications in the browser's own storage, and nothing of the store: whose account the
- * browser's subscription was made under, and which account answered the one-time ask (each `<org>/<member>`).
- */
+/** Which account (`<org>/<member>`) answered the one-time ask in this browser, kept in its own storage. */
 export type PushMarks = {
-  owner(): string | null;
-  setOwner(owner: string | null): void;
   askedBy(): string | null;
   setAskedBy(owner: string | null): void;
 };
 
-const OWNER_MARK = 'fleet.push-owner';
 const ASKED_MARK = 'fleet.notifications-asked';
 
-/** The marks in `localStorage`; a browser that keeps nothing reads as no owner and no answer. */
+/** The mark in `localStorage`; a browser that keeps nothing reads as no answer, and asks again. */
 export function localPushMarks(): PushMarks {
-  const read = (name: string) => {
-    try {
-      return localStorage.getItem(name);
-    } catch {
-      return null;
-    }
-  };
-  const write = (name: string, value: string | null) => {
-    try {
-      if (value === null) localStorage.removeItem(name);
-      else localStorage.setItem(name, value);
-    } catch {
-      // kept nowhere: the next start asks again, and retires what it cannot name
-    }
-  };
   return {
-    owner: () => read(OWNER_MARK),
-    setOwner: (owner) => write(OWNER_MARK, owner),
-    askedBy: () => read(ASKED_MARK),
-    setAskedBy: (owner) => write(ASKED_MARK, owner),
+    askedBy: () => {
+      try {
+        return localStorage.getItem(ASKED_MARK);
+      } catch {
+        return null;
+      }
+    },
+    setAskedBy: (owner) => {
+      try {
+        if (owner === null) localStorage.removeItem(ASKED_MARK);
+        else localStorage.setItem(ASKED_MARK, owner);
+      } catch {
+        // kept nowhere: the next start asks again
+      }
+    },
   };
 }
 
 export function memoryPushMarks(): PushMarks {
-  let owner: string | null = null;
   let askedBy: string | null = null;
-  return { owner: () => owner, setOwner: (o) => void (owner = o), askedBy: () => askedBy, setAskedBy: (a) => void (askedBy = a) };
-}
-
-/** The silence mark kept in memory, for the suites and a browser with no IndexedDB. */
-export function memorySilence(initial: Silence = NO_SILENCE): SilenceStore {
-  let silence = initial;
-  return { read: async () => silence, write: async (next) => void (silence = { all: next.all, retired: [...next.retired] }) };
+  return { askedBy: () => askedBy, setAskedBy: (a) => void (askedBy = a) };
 }
 
 /** The account a subscription is made under. */
@@ -163,31 +169,25 @@ export const pushOwnerOf = (org: string, member: string) => `${org}/${member}`;
 export const RETIRE_STEP_MS = 5000;
 
 /**
- * What came of a retirement: nothing more will be drawn of the account, since the browser let its subscription go, or
- * the hub took the drop with the worker silenced (`let-go`); notifications may still arrive (`may-arrive`); or the
- * browser held none (`none`).
+ * What came of a retirement: nothing more will arrive (`let-go`: the browser let its subscription go, or the hub took
+ * the drop with the grant revoked); notifications may still arrive (`may-arrive`); or the browser held none (`none`).
  */
 export type Retired = 'let-go' | 'may-arrive' | 'none';
 
-type RetireDeps = { env?: PushEnv; client: Pick<PushStoreClient, 'dropPush'>; marks: PushMarks; silence: SilenceStore; log?: (line: string, error?: unknown) => void; stepMs?: number };
+export type RetireDeps = { env?: PushEnv; client: Pick<PushStoreClient, 'dropPush'>; grants: GrantStore; marks?: PushMarks; log?: (line: string, error?: unknown) => void; stepMs?: number };
 
 /**
- * Retires this browser's subscription, whatever account made it. The worker is silenced before anything else where the
- * owner's mark names an account (otherwise as soon as a subscription is found held), so no notice of the account is
- * drawn from this moment, whatever comes of the rest; then the browser's subscription is let
- * go (a push service refuses the next push to an endpoint let go, and the hub then drops its row), and only then is the
- * hub asked to drop it (quietly: across an identity's end the hub refuses the cookie of the account before, which is no
- * loss of the page's). Each step waits `RETIRE_STEP_MS` at most and is tried whatever came of the one before. The
- * endpoint is kept among the retired, so it is never drawn or registered again. The owner's mark is cleared, so nothing
- * is registered again silently; `forgetAsk` clears the ask's too (a sign-out: the next sign-in is asked afresh).
+ * Retires this browser's subscription, whatever account made it. The grant is revoked before anything else, so the
+ * worker draws no content from this moment, whatever comes of the rest, and a registration under way in any tab
+ * authorises nothing; then what the worker shows is closed. Under the subscription's lock, the browser's subscription is
+ * let go (a push service refuses the next push to an endpoint let go, and the hub then drops its row), and only then is
+ * the hub asked to drop it (quietly: across an identity's end the hub refuses the cookie of the account before, which is
+ * no loss of the page's). Each step waits `RETIRE_STEP_MS` at most, the lock included, and is tried whatever came of the
+ * one before. `forgetAsk` clears the ask's mark too (a sign-out: the next sign-in is asked afresh).
  */
 export async function retireSubscription(deps: RetireDeps, options: { forgetAsk?: boolean } = {}): Promise<Retired> {
   const log = deps.log ?? defaultLog;
   const ms = deps.stepMs ?? RETIRE_STEP_MS;
-  // An account is known to have had notifications here: silenced before the browser is even asked what it holds.
-  const known = deps.marks.owner() !== null;
-  deps.marks.setOwner(null);
-  if (options.forgetAsk) deps.marks.setAskedBy(null);
   const step = async <T>(what: string, work: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> => {
     try {
       return { ok: true, value: await within(work(), ms) };
@@ -196,27 +196,24 @@ export async function retireSubscription(deps: RetireDeps, options: { forgetAsk?
       return { ok: false };
     }
   };
-  const read = await step('reading the silence mark', () => deps.silence.read());
-  let silence: Silence = read.ok ? read.value : NO_SILENCE;
-  const silenceAll = () => step('silencing the worker', () => deps.silence.write((silence = { all: true, retired: silence.retired })));
-  let silencedAll = known ? await silenceAll() : { ok: false as const };
+  const revoked = await step('revoking the grant', () => deps.grants.revoke());
+  if (options.forgetAsk) deps.marks?.setAskedBy(null);
   const env = deps.env ?? NO_PUSH;
+  await step('closing the notifications shown', () => env.closeShown());
   if (!env.pushManager) return 'none';
-  const found = await step('reading the push subscription to retire it', () => env.pushManager!().then((manager) => manager.getSubscription()));
-  if (!found.ok) {
-    // Not known what is held: silenced all the same, and what may still arrive is said.
-    if (!known) await silenceAll();
-    return 'may-arrive';
-  }
-  const held = found.value;
-  // Nothing held: nothing can arrive (and a browser no account marked is left unsilenced).
-  if (held === null) return 'none';
-  if (!known) silencedAll = await silenceAll();
-  const silenced = await step('marking the subscription retired', () => deps.silence.write((silence = withRetired(silence, held.endpoint))));
-  const letGo = await step('letting the browser’s subscription go', () => held.unsubscribe());
-  const dropped = await step('dropping the subscription at the hub', () => deps.client.dropPush(held.endpoint, { quiet: true }));
-  if (letGo.ok && letGo.value) return 'let-go';
-  return dropped.ok && (silenced.ok || silencedAll.ok) ? 'let-go' : 'may-arrive';
+  const locked = await step('waiting for the subscription', () =>
+    env.exclusive(async (): Promise<Retired> => {
+      const found = await step('reading the push subscription to retire it', () => env.pushManager!().then((manager) => manager.getSubscription()));
+      if (!found.ok) return 'may-arrive';
+      const held = found.value;
+      if (held === null) return 'none';
+      const letGo = await step('letting the browser’s subscription go', () => held.unsubscribe());
+      const dropped = await step('dropping the subscription at the hub', () => deps.client.dropPush(held.endpoint, { quiet: true }));
+      if (letGo.ok && letGo.value) return 'let-go';
+      return dropped.ok && revoked.ok ? 'let-go' : 'may-arrive';
+    }, ms),
+  );
+  return locked.ok ? locked.value : 'may-arrive';
 }
 
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -234,12 +231,12 @@ export type PushDeps = {
   client: PushStoreClient;
   /** The kinds the page's places name. */
   wanted: readonly string[];
-  /** The account the session is of (`pushOwnerOf`): a subscription made here is marked as its. */
+  /** The account the session is of (`pushOwnerOf`): a grant written here names it. */
   owner: string;
   marks?: PushMarks;
-  /** The worker's silence mark (../sw/silence.ts). */
-  silence?: SilenceStore;
-  /** What must settle before this controller touches the subscription: the retirement a start began, if any. */
+  /** The worker's grant and the retirement epoch (../sw/grant.ts). */
+  grants?: GrantStore;
+  /** What must settle before this controller reads the epoch it registers under: the retirement a start began, if any. */
   before?: Promise<unknown>;
   log?: (line: string, error?: unknown) => void;
   /** How long a step of a retirement, or the letting go of a stale subscription, may take (`RETIRE_STEP_MS`). */
@@ -260,16 +257,18 @@ export class PushController {
   #stopped = false;
   /** Raised by a retirement: a run begun before it makes nothing after it. */
   #generation = 0;
-  /** Set by a retirement, for good: this controller's account has left the browser, and it acts no more. */
+  /** Set by a retirement, here or in another tab, for good: this session's account has left the browser. */
   #retired = false;
+  /** The retirement epoch this session began in, read once `before` settled; null where it could not be read. */
+  #epoch: Promise<number | null> | null = null;
   readonly #env: PushEnv;
   readonly #marks: PushMarks;
-  readonly #silence: SilenceStore;
+  readonly #grants: GrantStore;
 
   constructor(private readonly deps: PushDeps) {
     this.#env = deps.env ?? NO_PUSH;
     this.#marks = deps.marks ?? memoryPushMarks();
-    this.#silence = deps.silence ?? memorySilence();
+    this.#grants = deps.grants ?? memoryGrants();
     this.#unlisten = this.#env.onWorkerChange(() => void this.#workerChanged());
   }
 
@@ -285,14 +284,14 @@ export class PushController {
   };
 
   /**
-   * At a start under a session: a subscription this account made in this browser is registered again, asking nothing.
-   * One the browser holds under another account, or under none the page can name, is retired, never adopted.
+   * At a start under a session: a subscription granted to this account in this browser is registered again, asking
+   * nothing. One the browser holds with no grant of this account's is let go, never adopted: it may be another account's.
    */
   async start(): Promise<void> {
     if (this.#retired) return;
     const generation = this.#generation;
-    await this.deps.before?.catch(() => {});
-    if (generation !== this.#generation) return;
+    await this.#began();
+    if (!this.#live(generation)) return;
     const blocked = this.#blocked();
     if (blocked !== null) return this.#set(blocked);
     if (this.#env.notifications!.permission() !== 'granted') return this.#set({ kind: 'off' });
@@ -305,12 +304,22 @@ export class PushController {
       return this.#live(generation) ? this.#set({ kind: 'unsupported' }) : undefined;
     }
     if (!this.#live(generation)) return;
-    if (held !== null && this.#marks.owner() !== this.deps.owner) {
-      await retireSubscription(this.#retireDeps());
-      held = null;
+    if (held === null) return this.#set({ kind: 'off' });
+    let ours: boolean;
+    try {
+      const grant = await this.#grants.read();
+      ours = grant !== null && grant.endpoint === held.endpoint && grant.owner === this.deps.owner;
+    } catch (error) {
+      // Not known whose it is: nothing is drawn of it, and nothing is registered until it can be told.
+      this.#log('reading the grant', error);
+      return this.#live(generation) ? this.#set({ kind: 'unsynced', why: 'browser', said: STORAGE_UNREAD }) : undefined;
     }
-    if (held === null) return this.#live(generation) ? this.#set({ kind: 'off' }) : undefined;
-    await this.#run(async (live) => this.#register(await this.#subscribed(live), live));
+    if (!this.#live(generation)) return;
+    if (!ours) {
+      await this.#env.exclusive(() => this.#letGo(held), this.deps.stepMs ?? RETIRE_STEP_MS).catch((error: unknown) => this.#log('letting a subscription of no grant go', error));
+      return this.#live(generation) ? this.#set({ kind: 'off' }) : undefined;
+    }
+    await this.#run(async (live, epoch) => this.#register(await this.#subscribed(live), live, epoch));
   }
 
   /**
@@ -326,15 +335,15 @@ export class PushController {
     if (!this.#live(generation)) return;
     if (answer === 'denied') return this.#set({ kind: 'denied' });
     if (answer !== 'granted') return this.#set({ kind: 'off' });
-    await this.#run(async (live) => this.#register(await this.#subscribed(live), live));
+    await this.#run(async (live, epoch) => this.#register(await this.#subscribed(live), live, epoch));
   };
 
   /** Registers the browser's subscription again, after a refusal. */
   retry = async (): Promise<void> => {
     if (this.#busy || this.#retired || this.#blocked() !== null) return;
-    await this.#run(async (live) => {
+    await this.#run(async (live, epoch) => {
       const held = await this.#held();
-      return held === null ? { kind: 'off' } : this.#register(await this.#subscribed(live), live);
+      return held === null ? { kind: 'off' } : this.#register(await this.#subscribed(live), live, epoch);
     });
   };
 
@@ -351,7 +360,6 @@ export class PushController {
         await this.deps.client.dropPush(held.endpoint).catch((error: unknown) => this.#log('dropping the subscription', error));
         await held.unsubscribe();
       }
-      this.#marks.setOwner(null);
       return { kind: 'off' };
     });
   };
@@ -362,13 +370,8 @@ export class PushController {
    * press of it starts anything again.
    */
   async retire(options: { forgetAsk?: boolean } = {}): Promise<Retired> {
-    this.#retired = true;
-    this.#generation++;
-    this.#unlisten?.();
-    this.#unlisten = null;
-    this.#busy = false;
-    this.#set({ kind: 'off' });
-    return retireSubscription(this.#retireDeps(), options);
+    this.#retire();
+    return retireSubscription({ env: this.#env, client: this.deps.client, grants: this.#grants, marks: this.#marks, log: this.deps.log, stepMs: this.deps.stepMs }, options);
   }
 
   /** Stops telling and listening; the subscription is kept, so notifications still arrive with the page closed. */
@@ -381,12 +384,30 @@ export class PushController {
 
   // ---- Within ------------------------------------------------------------------------------------------------------
 
+  #retire(): void {
+    this.#retired = true;
+    this.#generation++;
+    this.#unlisten?.();
+    this.#unlisten = null;
+    this.#busy = false;
+    this.#set({ kind: 'off' });
+  }
+
   #live(generation: number): boolean {
     return !this.#retired && generation === this.#generation;
   }
 
-  #retireDeps(): RetireDeps {
-    return { env: this.#env, client: this.deps.client, marks: this.#marks, silence: this.#silence, log: this.deps.log, stepMs: this.deps.stepMs };
+  /** The epoch this session registers under, read once whatever retirement its start began has settled. */
+  #began(): Promise<number | null> {
+    return (this.#epoch ??= (async () => {
+      await this.deps.before?.catch(() => {});
+      try {
+        return await this.#grants.epoch();
+      } catch (error) {
+        this.#log('reading the retirement epoch', error);
+        return null;
+      }
+    })());
   }
 
   #blocked(): PushState | null {
@@ -399,25 +420,31 @@ export class PushController {
     return (await this.#env.pushManager!()).getSubscription();
   }
 
+  /** Lets a subscription go in the browser and at the hub, each bounded, the hub quietly. */
+  async #letGo(subscription: SubscriptionLike): Promise<void> {
+    const ms = this.deps.stepMs ?? RETIRE_STEP_MS;
+    await within(subscription.unsubscribe(), ms).catch((error: unknown) => this.#log('letting the subscription go', error));
+    await within(this.deps.client.dropPush(subscription.endpoint, { quiet: true }), ms).catch((error: unknown) => this.#log('dropping the subscription', error));
+  }
+
   /**
-   * The subscription under the hub's current key, marked as this account's: the one held when this account made it, its
-   * key matches and it was never retired; else a fresh one, the held one let go first. An endpoint the browser will not
-   * let go, or hands back again after a retirement, is refused rather than registered: the account before may still be
-   * sent to it. One made after a retirement overtook the run is let go at once.
+   * The subscription under the hub's current key: the one held when this account's grant names it and its key matches;
+   * else a fresh one, the held one let go first. One the browser will not let go, or hands back again, is refused rather
+   * than registered: another account may still be sent to it. A grant that cannot be read refuses too. One made after a
+   * retirement overtook the run is let go at once.
    */
   async #subscribed(live: () => boolean): Promise<SubscriptionLike> {
     const key = await this.deps.client.pushKey();
     const manager = await this.#env.pushManager!();
     const held = await manager.getSubscription();
-    // Unread, the mark retires everything: nothing held is reused, and the worker stays silenced.
-    const silence = await within(this.#silence.read(), this.deps.stepMs ?? RETIRE_STEP_MS).catch((error: unknown): Silence => {
-      this.#log('reading the silence mark', error);
-      return { all: true, retired: [] };
+    const grant = await this.#grants.read().catch((error: unknown) => {
+      this.#log('reading the grant', error);
+      throw new BrowserRefused(STORAGE_UNREAD);
     });
     if (!live()) throw new Overtaken();
     const keyed = held?.options.applicationServerKey && base64urlEncode(new Uint8Array(held.options.applicationServerKey)) === key;
     let subscription: SubscriptionLike;
-    if (held && keyed && this.#marks.owner() === this.deps.owner && !isSilenced(silence, held.endpoint)) subscription = held;
+    if (held && keyed && grant?.endpoint === held.endpoint && grant.owner === this.deps.owner) subscription = held;
     else {
       if (held) {
         const gone = await within(held.unsubscribe(), this.deps.stepMs ?? RETIRE_STEP_MS).catch(() => false);
@@ -428,31 +455,38 @@ export class PushController {
       } catch (error) {
         throw new BrowserRefused(messageOf(error));
       }
-      if (silence.retired.includes(subscription.endpoint)) {
+      if (subscription.endpoint === held?.endpoint) {
         await subscription.unsubscribe().catch(() => false);
-        throw new BrowserRefused('the browser handed back a subscription it had retired');
+        throw new BrowserRefused('the browser handed back the subscription it let go');
       }
     }
     if (!live()) {
       await subscription.unsubscribe().catch(() => false);
       throw new Overtaken();
     }
-    // This account's own endpoint now: the worker draws its notices again (any retired endpoint stays silenced).
-    if (silence.all) await this.#silence.write({ all: false, retired: silence.retired }).catch((error: unknown) => this.#log('lifting the silence', error));
-    this.#marks.setOwner(this.deps.owner);
     return subscription;
   }
 
-  /** `PUT /api/store/push` with the kinds the worker draws of the places'. */
-  async #register(subscription: SubscriptionLike, live: () => boolean): Promise<PushState> {
+  /**
+   * `PUT /api/store/push` with the kinds the worker draws of the places', then the grant, under the epoch the session
+   * began in. A registration a retirement overtook (here, or in another tab, which raised the epoch) is let go in the
+   * browser and at the hub, and authorises nothing.
+   */
+  async #register(subscription: SubscriptionLike, live: () => boolean, epoch: number): Promise<PushState> {
     const drawn = new Set(await this.#env.kindsDrawn());
     if (!live()) throw new Overtaken();
     const kinds = this.deps.wanted.filter((kind) => drawn.has(kind));
     if (kinds.length === 0) return { kind: 'unsynced', why: 'no-kinds' };
     await this.deps.client.keepPush(callOf(subscription, kinds));
-    if (!live()) {
-      // Registered as a retirement began: the endpoint let go here is refused by its push service, and the hub drops it.
-      await subscription.unsubscribe().catch(() => false);
+    let granted: boolean;
+    try {
+      granted = live() && (await this.#grants.write({ endpoint: subscription.endpoint, owner: this.deps.owner }, epoch));
+    } catch (error) {
+      await this.#letGo(subscription);
+      throw new BrowserRefused(`${STORAGE_UNWRITTEN} (${messageOf(error)})`);
+    }
+    if (!granted) {
+      await this.#letGo(subscription);
       throw new Overtaken();
     }
     return { kind: 'on', kinds };
@@ -467,13 +501,26 @@ export class PushController {
     await this.retry();
   }
 
-  async #run(work: (live: () => boolean) => Promise<PushState>): Promise<void> {
+  /**
+   * Runs `work` holding the subscription's lock, under this session's epoch: where a retirement (in any tab) raised it
+   * since the session began, the session's account has left the browser, and nothing is made.
+   */
+  async #run(work: (live: () => boolean, epoch: number) => Promise<PushState>): Promise<void> {
     const generation = this.#generation;
     const live = () => this.#live(generation);
     this.#busy = true;
     this.#tell();
     try {
-      const state = await work(live);
+      const began = await this.#began();
+      if (began === null) throw new BrowserRefused(STORAGE_UNREAD);
+      const state = await this.#env.exclusive(async () => {
+        if (!live()) throw new Overtaken();
+        if ((await this.#grants.epoch()) !== began) {
+          this.#retire();
+          throw new Overtaken();
+        }
+        return work(live, began);
+      });
       if (live()) this.#set(state);
     } catch (error) {
       if (error instanceof Overtaken || !live()) return;
@@ -503,6 +550,9 @@ export class PushController {
     (this.deps.log ?? defaultLog)(line, error);
   }
 }
+
+const STORAGE_UNREAD = 'this browser’s storage for notifications could not be read';
+const STORAGE_UNWRITTEN = 'this browser’s storage for notifications could not be written';
 
 const defaultLog = (line: string, error?: unknown) => console.warn(`fleet: ${line}`, error);
 
