@@ -70,6 +70,12 @@ describe('mergeFleet (F6)', () => {
     expect(joined(request('pending', null), { ...request('pending', null), id: 'r2' })).toHaveLength(2);
   });
 
+  it('infers nothing from a request’s absence: one copy that no longer lists it (expired, set 3’s lifetime) leaves the other’s as it is', () => {
+    const pending = { id: `01${'a'.repeat(30)}`, op: 'add' as const, thread: 't-1', ts: '2026-12-04T10:00:00Z', state: 'pending' as const, reason: null };
+    expect(one([copy(X, [], [channel(C, { requests: [pending] })]), copy(Y, [], [channel(C)])]).requests).toEqual([pending]);
+    expect(one([copy(X, [], [channel(C)])]).requests).toEqual([]); // listed by no copy: no request, and no outcome
+  });
+
   it('takes a host’s details from the lowest machine that has them, one a machine’s name', () => {
     const host = (machine: string, provider: string) => ({ machine, adopted: false, provider, created: null, spent: 1, currency: 'USD', owner: null });
     const hosts = one([copy(Y, [], [channel(C, { hosts: [host('vm-a.test', 'from-y'), host('vm-b.test', 'from-y')] })]), copy(X, [], [channel(C, { hosts: [host('VM-A.test', 'from-x')] })])]).hosts;

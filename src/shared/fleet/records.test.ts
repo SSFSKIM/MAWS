@@ -172,6 +172,24 @@ describe('cutChannel (F5)', () => {
     expect(cut.requests).toEqual([{ id: REQ(1), op: 'add', thread: T, ts: null, state: 'pending', reason: null }]);
   });
 
+  it('carries nothing of a bound request’s session (set 3’s form: its session in `bound`), and keeps a plain reason such as `superseded`', () => {
+    const shown = shownNaming();
+    const cut = cutChannel({
+      ...shown,
+      requests: [
+        { id: REQ(5), op: 'add', thread: T, bound: S, target: SHORT, by: 'the person at mac-a.test', ts: '2026-12-04T10:00:00Z', state: 'pending', reason: null, machine: 'mac-a.test', mine: true },
+        { id: REQ(6), op: 'add', thread: OTHER_T, session: S, bound: true, ts: '2026-12-04T10:00:00Z', state: 'refused', reason: 'superseded', machine: null, mine: true },
+        { id: REQ(7), op: 'remove', thread: T, bound: { session: S }, ts: '2026-12-04T10:00:00Z', state: 'refused', reason: 'bound', machine: null, mine: true },
+      ],
+    }, new Set([T]))!;
+    for (const word of [S, SHORT, '"bound":', '"session"']) expect(JSON.stringify(cut.requests)).not.toContain(word);
+    expect(cut.requests).toEqual([
+      { id: REQ(5), op: 'add', thread: T, ts: '2026-12-04T10:00:00Z', state: 'pending', reason: null },
+      { id: REQ(6), op: 'add', thread: null, ts: '2026-12-04T10:00:00Z', state: 'refused', reason: 'superseded' },
+      { id: REQ(7), op: 'remove', thread: T, ts: '2026-12-04T10:00:00Z', state: 'refused', reason: 'bound' },
+    ]);
+  });
+
   it('tells a cut lead from a cleared one, and from a copy that cannot say', () => {
     const shown = shownNaming();
     expect(cutChannel({ ...shown, lead_event: { thread: null, writer: 'mac-a.test/human', seq: 8, ts: '2026-12-04T11:00:00Z' } }, new Set())!.lead).toEqual({ thread: null, cut: false, ts: '2026-12-04T11:00:00Z', seq: 8 });

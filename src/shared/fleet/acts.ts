@@ -12,8 +12,9 @@ export type ChannelAct = (typeof CHANNEL_ACTS)[number];
 /** The acts on a thread, whose line names the thread's session (F9). */
 export const THREAD_ACTS: ReadonlySet<ChannelAct> = new Set<ChannelAct>(['add', 'remove', 'retire', 'create']);
 /**
- * The door's set an act on a thread needs: set 2's lines, with a bound request written so that a carrier below set 2
- * skips it (doperpowers #763). A door below it takes a pin and an unpin alone.
+ * The door's set an act on a thread needs: set 2's lines, whose requests set 3 writes in the form a sminos before set 3
+ * skips, so no carrier places a session the thread went on in (the pinned set's README). A door below it takes a pin
+ * and an unpin alone.
  */
 export const THREAD_ACT_FLOOR = 3;
 
