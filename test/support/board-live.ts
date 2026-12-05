@@ -858,3 +858,27 @@ export const doneFromCard = (boxDrawn: boolean): { wake: false | null; told: 'ne
 export function namingProcesses(ps: string, sid: string): string[] {
   return ps.split('\n').map((line) => line.trim()).filter((line) => line !== '' && line.includes(sid));
 }
+
+// ---- B7's steps (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8) ------------------------------------
+/** The pinned set's version and digest, as PROVENANCE.md's row for set/ names them. */
+export function pinnedSet(_provenance: string): { set: number; digest: string } {
+  throw new Error('not yet');
+}
+
+/** Why the installed board is not the one this run holds it to, or null. */
+export function releasedSetProblem(_reader: string, _manifest: string, _pin: { set: number; digest: string }): string | null {
+  return null;
+}
+
+/** The last sminos release before B7's M1. */
+export const OLDER_SMINOS = { version: '', commit: '', set: 0 } as const;
+
+/** Why an archived sminos is not OLDER_SMINOS, or null. */
+export function olderSminosProblem(_plugin: string, _manifest: string): string | null {
+  return null;
+}
+
+/** The path `sminos task show`'s text prints for the file `id`, or null. */
+export function shownFilePath(_text: string, _home: string, _id: string): string | null {
+  return null;
+}

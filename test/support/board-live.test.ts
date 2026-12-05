@@ -16,6 +16,7 @@ import {
   readerSetProblem, reopenMadeProblems, SET_B6, sendingsOf, standInRecord, startHookCommands, startPayload, tasksNotices,
   LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
   reopenEvidence, softFailure, writerAliases, doneFromCard, namingProcesses,
+  OLDER_SMINOS, olderSminosProblem, pinnedSet, releasedSetProblem, shownFilePath,
 } from './board-live';
 import { SET_REOPENS } from '@shared/task-board/model';
 
@@ -120,7 +121,7 @@ describe('the run’s variables', () => {
     [{ BOARD_LIVE_BUDGET: '0' }, /positive/],
     [{ BOARD_LIVE_BUDGET: 'lots' }, /positive/],
     [{ BOARD_LIVE_UNTIL: '2.5' }, /whole number/],
-    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 19/],
+    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 29/],
     [{ BOARD_LIVE_OUT: '/home/someone/evidence' }, /test-results\/ \(ignored by git\) or a temporary directory/],
     [{ BOARD_LIVE_OUT: 'docs/evidence' }, /test-results/],
     [{ BOARD_LIVE_OUT: '/tmp' }, /test-results/],
@@ -816,5 +817,55 @@ describe('a Done pressed on the card of a stopped asker', () => {
     const ps = ` 101 /bin/sleep 300\n 202 claude --resume ${sid} --print\n 303 /bin/ps -Ao pid=,command=\n`;
     expect(namingProcesses(ps, sid)).toEqual([`202 claude --resume ${sid} --print`]);
     expect(namingProcesses(' 101 /bin/sleep 300\n', sid)).toEqual([]);
+  });
+});
+
+// The Task Board's B7, M8 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8's Decisions and Concrete
+// Steps): what both rigs decide of their B7 steps without running anything.
+describe('B7’s steps: the installed board held to the pin, the older sminos, a file’s path as `task show` prints it', () => {
+  const provenance = readFileSync(resolve(__dirname, '../fixtures/task-board/PROVENANCE.md'), 'utf8');
+  const pin = { set: 7, digest: 'a'.repeat(64) };
+  const reader = (set: unknown) => JSON.stringify({ v: 1, set, seq: 0, tasks: [] });
+  const manifest = (version: unknown, digest: unknown) => JSON.stringify({ digest, files: {}, version });
+
+  it('reads the pinned set’s version and digest from PROVENANCE.md, as its manifest carries them', () => {
+    const pinned = pinnedSet(provenance);
+    const own = JSON.parse(readFileSync(resolve(__dirname, '../fixtures/task-board/set/MANIFEST.json'), 'utf8')) as { version: number; digest: string };
+    expect(pinned).toEqual({ set: own.version, digest: own.digest });
+    expect(pinned.set).toBe(7);
+    expect(() => pinnedSet('# nothing')).toThrow(/no version and digest/);
+  });
+
+  it('takes an installed board whose reader gives the pinned set and whose manifest carries its version and digest, and names why it refuses any other', () => {
+    expect(releasedSetProblem(reader(7), manifest(7, pin.digest), pin)).toBeNull();
+    expect(releasedSetProblem(`${reader(7)}\n`, manifest(7, pin.digest), pin), 'a trailing line ending').toBeNull();
+    expect(releasedSetProblem(reader(6), manifest(7, pin.digest), pin)).toMatch(/gives set 6, not the pinned set’s 7/);
+    expect(releasedSetProblem(reader(8), manifest(7, pin.digest), pin)).toMatch(/gives set 8, not the pinned set’s 7/);
+    expect(releasedSetProblem(JSON.stringify({ v: 1, seq: 0, tasks: [] }), manifest(7, pin.digest), pin)).toMatch(/gives no set/);
+    expect(releasedSetProblem(reader('7'), manifest(7, pin.digest), pin)).toMatch(/gives no set/);
+    expect(releasedSetProblem('usage: sminos task', manifest(7, pin.digest), pin)).toMatch(/reader’s answer is not JSON/);
+    expect(releasedSetProblem(reader(7), manifest(7, 'b'.repeat(64)), pin)).toMatch(/digest b{64}, not the pin’s a{64}/);
+    expect(releasedSetProblem(reader(7), manifest(6, pin.digest), pin)).toMatch(/version 6, not the pinned set’s 7/);
+    expect(releasedSetProblem(reader(7), '{', pin)).toMatch(/MANIFEST\.json is not JSON/);
+  });
+
+  it('names the last sminos release before B7’s M1 by its release commit, and refuses an archive that is not it', () => {
+    expect(OLDER_SMINOS).toEqual({ version: '1.73.0', commit: expect.stringMatching(/^[0-9a-f]{40}$/), set: 6 });
+    const plugin = (version: unknown) => JSON.stringify({ name: 'sminos', version });
+    expect(olderSminosProblem(plugin('1.73.0'), manifest(6, 'c'.repeat(64)))).toBeNull();
+    expect(olderSminosProblem(plugin('1.74.0'), manifest(6, 'c'.repeat(64)))).toMatch(/1\.74\.0, not 1\.73\.0/);
+    expect(olderSminosProblem(plugin('1.73.0'), manifest(7, 'c'.repeat(64)))).toMatch(/set’s version 7, not 6/);
+    expect(olderSminosProblem('{', manifest(6, 'c'.repeat(64)))).toMatch(/not JSON/);
+    expect(olderSminosProblem(plugin('1.73.0'), '')).toMatch(/not JSON/);
+  });
+
+  it('finds the path `sminos task show` prints for a file, under the sminos home it was run over', () => {
+    const id = 'd'.repeat(64);
+    const text = ['t9  needed  open  "Rotate the key"', 'files', `  console.png  image/png  445 bytes  /tmp/b2l.x/s/tasks/files/${id}.png`, `  other.png  image/png  445 bytes  /tmp/b2l.x/s/tasks/files/${'e'.repeat(64)}.png`].join('\n');
+    expect(shownFilePath(text, '/tmp/b2l.x/s', id)).toBe(`/tmp/b2l.x/s/tasks/files/${id}.png`);
+    expect(shownFilePath(text.replace('.png  /', '.mp4  /').replace(`${id}.png`, `${id}.mp4`), '/tmp/b2l.x/s', id)).toBe(`/tmp/b2l.x/s/tasks/files/${id}.mp4`);
+    expect(shownFilePath(text, '/tmp/b2l.y/s', id), 'another home').toBeNull();
+    expect(shownFilePath(text, '/tmp/b2l.x/s', 'f'.repeat(64)), 'a file it does not print').toBeNull();
+    expect(shownFilePath(`${text}\n  again.png  image/png  445 bytes  /tmp/b2l.x/s/tasks/files/${id}.png`, '/tmp/b2l.x/s', id), 'printed twice, the one path').toBe(`/tmp/b2l.x/s/tasks/files/${id}.png`);
   });
 });
