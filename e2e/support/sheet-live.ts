@@ -522,7 +522,7 @@ export function refuseOutsideTmp(paths: Record<string, string>): void {
   }
 }
 
-export const MAWS_PROJECTS = 24; // work folders p01..p24, one per session a scene starts
+export const MAWS_PROJECTS = 27; // work folders p01..p27, one per session a scene starts
 
 export function writeMawsScratch(cfg: MawsLiveConfig): MawsScratch {
   const root = realpathSync(mkdtempSync('/tmp/qsm.'));

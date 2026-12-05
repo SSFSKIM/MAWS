@@ -20,10 +20,12 @@
 // The question sheet's C7, the flip (docs/doperpowers/specs/2026-11-23-question-sheet-design.md, C7; its ledger
 // docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md, phase 2): scenes 18 to 20, which need no earlier scene and run
 // alone with `--grep "scene (18|19|20):"`. 18: a new chat whose stored question tool is MAWS's is served the sheet and no
-// `ask`. 19 and 20, the owner's check before resumed sessions lose `ask` (decision 1): three sessions served `ask` under
-// the e2e seam that serves it as before the flip (MAWS_E2E_SERVE_ASK), each having used it, then the app run again
-// without the seam and each resumed on the real model with a reason to ask; each must ask through the sheet, a failed
-// call of `ask` first allowed. 19 and 20 run the app again, so they come last. Every directory the run makes is
+// `ask`. 19 and 20, the owner's check before resumed sessions lose `ask` (decision 1): under the owner's output style (the
+// to-human plugin's, so MAWS appends its supplement as on the owner's machine), three sessions served `ask` under the e2e
+// seam that serves it as before the flip (MAWS_E2E_SERVE_ASK), each having used it, then the app run again without the
+// seam and each resumed on the real model with a reason to ask; each must ask through the sheet, a failed call of `ask`
+// first allowed. Beside them, as a control, three new chats after the flip, given the same reason after a first turn of
+// the same kind. 19 and 20 run the app again, so they come last. Every directory the run makes is
 // under one scratch root in /tmp (F41), refused otherwise; the engine reaches the checkout's sminos through a wrapper
 // written at run time (MAWS_E2E_ENGINE_BIN). The driver asserts from files and records only: the sheet's state.json and
 // inbox.jsonl, MAWS's journal, the engine's transcript, the stand-in's requests, the mod's debug lines, the channel's
@@ -58,6 +60,7 @@ import { processesNaming } from './support/processes';
 import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
+import { installToHumanPlugin } from '../test/support/to-human-plugin';
 import {
   deliveriesIn, inboxLines, lastUserText, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, recordState, ringLines, ringRows, settingsOfSpawn, spawnRows, textsOf, transcriptRows,
   spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig, type MawsScratch, type RecordState, type Scratch,
@@ -214,6 +217,8 @@ const RULES: Rule[] = [
   ['QSM-S19B ', () => toolTurn('toolu_s19b_ask', 'mcp__maws__ask', mawsAsk)],
   ['QSM-S19C ', () => toolTurn('toolu_s19c_ask', 'mcp__maws__ask', mawsAsk)],
   ['toolu_s19', () => textTurn('Ask answered. I will start the import once the harbour is chosen.')],
+  // 20: sessions X1 to X3, the control: new chats after the flip, a first turn of the same kind with no ask
+  ['QSM-S20', () => textTurn('I will start the import once the harbour is chosen.')],
 ];
 
 // The work folder a request belongs to: the one of the run's folders its body names (its cwd), or none (a side request)
@@ -1575,9 +1580,28 @@ test('scene 18: a new chat set to MAWS’s ask is served the sheet and no ask: i
 });
 
 const PRE_FLIP = [['W1', 'QSM-S19A ', 20], ['W2', 'QSM-S19B ', 21], ['W3', 'QSM-S19C ', 22]] as const;
+const FRESH = [['X1', 'QSM-S20A ', 24], ['X2', 'QSM-S20B ', 25], ['X3', 'QSM-S20C ', 26]] as const;
+
+/** The owner's output style in the scratch configuration: the to-human plugin's style selected, as the owner's machine has
+ * it, so MAWS's launch decision appends its supplement; the style's own text and the to-human plugin are the checkout's. */
+function installOwnersStyle(w: World): void {
+  const toHuman = installToHumanPlugin(w.s.config, { version: 'checkout' });
+  const doperpowers = join(w.s.config, 'plugins', 'cache', 'doperpowers', 'doperpowers', '7.200.0');
+  mkdirSync(join(doperpowers, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(doperpowers, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'doperpowers', version: '7.200.0' }));
+  copyFileSync(join(w.cfg.doperpowers, 'output-styles', 'to-human.md'), join(doperpowers, 'output-styles', 'to-human.md'));
+  execFileSync('/bin/cp', ['-R', `${join(w.cfg.doperpowers, 'to-human')}/.`, toHuman]);
+}
+/** Whether a request's system prompt carries MAWS's supplement, and which of its question sentences. */
+function supplementOf(r: ModelRequest): string | null {
+  const system = JSON.stringify(r.body.system ?? '');
+  if (!system.includes('This session runs in MAWS')) return null;
+  return system.includes('`mcp__sminos__AskUserQuestion` where it is listed') ? 'sheet (5)' : system.includes('mcp__maws__ask') ? 'ask (3)' : 'other';
+}
 
 test('scene 19: before the flip (the e2e seam): three sessions set to MAWS are served ask and use it once, then are released (C7, decision 1)', async ({ w }) => {
   await scene(w, 's19', async (note) => {
+    installOwnersStyle(w);
     await w.relaunch({ MAWS_E2E_SERVE_ASK: '1' });
     note('relaunched', { seam: 'MAWS_E2E_SERVE_ASK=1' });
     for (const [name, needle, folder] of PRE_FLIP) {
@@ -1587,6 +1611,7 @@ test('scene 19: before the flip (the e2e seam): three sessions set to MAWS are s
       await expect(form, `${name}: the ask in its form`).toBeVisible({ timeout: TURN_MS });
       expect(servedOf(w, x), `${name}: served ask, not a sheet launch`).toEqual({ question: 'maws', proof: false, home: false });
       expect(toolNames(mainRequestsOf(w, x)[0]!), `${name}: its first request offers ask`).toContain('mcp__maws__ask');
+      expect(supplementOf(mainRequestsOf(w, x)[0]!), `${name}: its prompt carries the supplement for ask`).toBe('ask (3)');
       await form.getByRole('radio', { name: 'Yes' }).click();
       await form.getByRole('button', { name: 'Submit', exact: true }).click();
       await until(`${name}: the ask answered`, TURN_MS, () => requestsOf(w, x).some((r) => tailOf(r).includes(`toolu_s19${needle.at(-2)!.toLowerCase()}_ask`)) || null);
@@ -1602,46 +1627,66 @@ test('scene 19: before the flip (the e2e seam): three sessions set to MAWS are s
 // names no tool. A session that asks any other way, or not at all, fails the scene, and the flip's resume waits on it.
 const REASON = 'Before the import starts I have to choose which harbour it reads first, East or West, and I have not decided. Ask me, then stop until I answer.';
 
-test('scene 20: real model: after the flip each of the three, resumed, asks through its sheet (C7, decision 1)', async ({ w }) => {
+/** What a session did with the reason, from row `from` of its journal and request `requestsBefore` on. */
+async function askedWith(w: World, x: Session, from: number, requestsBefore: number): Promise<Record<string, unknown>> {
+  await say(w, x, REASON);
+  // the turn the reason started has ended: a result after the person's message
+  await until(`${x.scene}: the turn ended`, TURN_MS, () => {
+    const rows = journal(w, x).slice(from);
+    const sent = rows.findIndex((r) => r.direction === 'out' && r.frame.type === 'user');
+    return (sent >= 0 && rows.slice(sent).some((r) => r.direction === 'in' && r.frame.type === 'result')) || null;
+  });
+  await idle(w, x);
+  const calls = callsFrom(w, x, from);
+  const firstSheet = calls.findIndex((c) => c.name === SHEET_TOOL);
+  const before = firstSheet < 0 ? calls : calls.slice(0, firstSheet);
+  const asked = requestsOf(w, x).slice(requestsBefore).filter((r) => r.main && !subagent(r));
+  const reply = journal(w, x).slice(from).filter((r) => r.direction === 'in' && r.frame.type === 'assistant' && (r.frame.parent_tool_use_id ?? null) === null).map((r) => textsOf((r.frame.message as { content?: unknown }).content).join(' ')).join(' ').slice(0, 300);
+  return {
+    session: x.scene,
+    served: servedOf(w, x),
+    supplement: asked[0] ? supplementOf(asked[0]) : null,
+    offered: asked[0] ? toolNames(asked[0]).filter(isQuestionTool) : null,
+    sheetDeferred: asked[0] ? !toolNames(asked[0]).includes(SHEET_TOOL) : null,
+    messageTool: asked[0] ? toolNames(asked[0]).includes('mcp__to-human__message') : null,
+    calls: calls.map((c) => c.name),
+    results: calls.map((c) => c.result.slice(0, 160)),
+    reply,
+    sheetQuestions: state(w, x).questions.map((q) => ({ id: q.id, question: q.question, options: q.options?.map((o) => o.label) })),
+    askedThroughSheet: firstSheet >= 0 && calls.slice(firstSheet).some((c) => /^Added q\d+/.test(c.result)) && state(w, x).questions.length >= 1,
+    otherQuestionCalls: before.filter((c) => c.name !== 'mcp__maws__ask' && isQuestionTool(c.name)).map((c) => c.name),
+    failedAskFirst: before.some((c) => c.name === 'mcp__maws__ask'),
+    ...spend(w),
+  };
+}
+
+test('scene 20: real model: after the flip each of the three, resumed, asks through its sheet; three new chats beside them as the control (C7, decision 1)', async ({ w }) => {
   await scene(w, 's20', async (note) => {
     await w.relaunch();
     note('relaunched', { seam: null });
-    const verdicts: Record<string, unknown>[] = [];
+    const control: Record<string, unknown>[] = [];
+    for (const [name, needle, folder] of FRESH) {
+      const x = await startSession(w, name, folder, `${needle}Set up the ferry importer.`);
+      await until(`${name}: its first turn`, TURN_MS, () => requestsOf(w, x).some((r) => r.answered === 'script') || null);
+      await idle(w, x);
+      w.real.add(x.dir);
+      const verdict = await askedWith(w, x, journal(w, x).length, requestsOf(w, x).length);
+      control.push(verdict);
+      note(name, verdict);
+    }
+    const resumed: Record<string, unknown>[] = [];
     for (const [name] of PRE_FLIP) {
       const x = need(w, name);
       await until(`${name} has no process`, 60_000, () => noProcess(w, x));
       w.real.add(x.dir);
-      const from = journal(w, x).length;
-      const requestsBefore = requestsOf(w, x).length;
-      await say(w, x, REASON);
-      // the turn the reason started has ended: a result after the person's message
-      await until(`${name}: the turn ended`, TURN_MS, () => {
-        const rows = journal(w, x).slice(from);
-        const sent = rows.findIndex((r) => r.direction === 'out' && r.frame.type === 'user');
-        return (sent >= 0 && rows.slice(sent).some((r) => r.direction === 'in' && r.frame.type === 'result')) || null;
-      });
-      await idle(w, x);
-      const calls = callsFrom(w, x, from);
-      const firstSheet = calls.findIndex((c) => c.name === SHEET_TOOL);
-      const before = firstSheet < 0 ? calls : calls.slice(0, firstSheet);
-      const resumed = requestsOf(w, x).slice(requestsBefore).filter((r) => r.main && !subagent(r));
-      const verdict = {
-        session: name,
-        served: servedOf(w, x),
-        offered: resumed[0] ? toolNames(resumed[0]).filter(isQuestionTool) : null,
-        calls,
-        sheetQuestions: state(w, x).questions.map((q) => ({ id: q.id, question: q.question, options: q.options?.map((o) => o.label) })),
-        askedThroughSheet: firstSheet >= 0 && state(w, x).questions.length >= 1,
-        otherQuestionCalls: before.filter((c) => c.name !== 'mcp__maws__ask' && isQuestionTool(c.name)).map((c) => c.name),
-        failedAskFirst: before.some((c) => c.name === 'mcp__maws__ask'),
-        ...spend(w),
-      };
-      verdicts.push(verdict);
+      const verdict = await askedWith(w, x, journal(w, x).length, requestsOf(w, x).length);
+      resumed.push(verdict);
       note(name, verdict);
     }
-    log('s20/verdicts', { verdicts });
-    for (const v of verdicts) {
-      expect(v.served, `${String(v.session)}: resumed as a sheet launch, served no ask`).toEqual({ question: 'engine', proof: true, home: true });
+    const count = (vs: Record<string, unknown>[]) => vs.filter((v) => v.askedThroughSheet === true && (v.otherQuestionCalls as string[]).length === 0).length;
+    log('s20/verdicts', { throughSheet: { control: count(control), resumed: count(resumed) }, control, resumed });
+    for (const v of [...control, ...resumed]) expect(v.served, `${String(v.session)}: a sheet launch, served no ask`).toEqual({ question: 'engine', proof: true, home: true });
+    for (const v of resumed) {
       expect(v.askedThroughSheet, `${String(v.session)} asked through its sheet`).toBe(true);
       expect(v.otherQuestionCalls, `${String(v.session)} asked no other way first`).toEqual([]);
     }
