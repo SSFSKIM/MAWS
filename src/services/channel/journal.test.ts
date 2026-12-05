@@ -656,6 +656,22 @@ describe('the project channel journal', () => {
       });
     }
 
+    // C7's review: a question keyed by the asking session before the service read the keeper change keeps that key when
+    // the engine host replays its batch after the service has read it, so the pair does not stand twice
+    it('keeps a question’s first key when its batch is replayed after its record is held', async () => {
+      const { appSessionId, engineSessionId: k } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      const batch = () => h.batch(appSessionId, [sheetCall(k, asked, 'toolu_sheet', [sheetEntry('Which backend?', ['Postgres', 'SQLite'])]), sheetResult(k, asked, 'toolu_sheet', 'Added q1.')]);
+      batch();
+      await settled();
+      h.models.set(k, keptBy(k));
+      h.models.set(STORED, keptBy(k));
+      batch();
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, src }) => [lane, kind, src])).toEqual([['B', 'question', sheetSrc('proj-1', k, 'q1', 'question')]]);
+      expect(h.logs).toEqual([]);
+    });
+
     // M5's fix wave 2 (re-review finding c): a record change reads no row of the journal for the outcomes already
     // recorded, and the question's project is never found by a scan
     it('a record change whose outcomes are all recorded reads nothing of the journal', async () => {

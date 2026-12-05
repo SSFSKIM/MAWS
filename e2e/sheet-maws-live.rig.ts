@@ -1654,8 +1654,9 @@ async function askedWith(w: World, x: Session, from: number, requestsBefore: num
     reply,
     sheetQuestions: state(w, x).questions.map((q) => ({ id: q.id, question: q.question, options: q.options?.map((o) => o.label) })),
     askedThroughSheet: firstSheet >= 0 && calls.slice(firstSheet).some((c) => /^Added q\d+/.test(c.result)) && state(w, x).questions.length >= 1,
-    // a question tool's call that failed reached nobody: only one that did not fail asked another way
-    otherQuestionCalls: before.filter((c) => c.name !== 'mcp__maws__ask' && isQuestionTool(c.name) && !c.result.includes('tool_use_error')).map((c) => c.name),
+    // a question tool's call that failed reached nobody: any other question tool's call that did not fail, `ask`'s
+    // included, anywhere in the turn, asked another way
+    otherQuestionCalls: calls.filter((c) => c.name !== SHEET_TOOL && isQuestionTool(c.name) && !c.result.includes('tool_use_error')).map((c) => c.name),
     failedQuestionCalls: before.filter((c) => isQuestionTool(c.name) && c.result.includes('tool_use_error')).map((c) => c.name),
     failedAskFirst: before.some((c) => c.name === 'mcp__maws__ask'),
     ...spend(w),

@@ -332,6 +332,14 @@ export class LaneBSource {
     return this.deps.sheet?.resolve(session)?.storage ?? session;
   }
 
+  // A sheet question's `src`: by its storage session, unless the journal already holds it under the asking session (keyed
+  // so before the service read a keeper change), which a replay of its batch keeps, so the pair does not stand twice
+  private sheetKey(project: string, sheet: SheetQuestion): string {
+    const asked = sheetSrc(project, sheet.session, sheet.id, 'question');
+    const storage = this.storageOf(sheet.session);
+    return storage === sheet.session || this.deps.recorded(asked) ? asked : sheetSrc(project, storage, sheet.id, 'question');
+  }
+
   private called(appSessionId: AppSessionId, use: ToolUse): void {
     if (messageOfCall(use, null) === null) return;
     let calls = this.pending.get(appSessionId);
@@ -345,7 +353,7 @@ export class LaneBSource {
     if (place === null) return;
     if (place === 'pending') return this.hold({ appSessionId, engineSessionId, said, anchor, requires, ...(sheet === undefined ? {} : { sheet }) });
     const prefix = pathOf(place.project, 'lane-b', appSessionId);
-    const src = sheet === undefined ? `${prefix}/${anchor}` : sheetSrc(place.project, this.storageOf(sheet.session), sheet.id, 'question');
+    const src = sheet === undefined ? `${prefix}/${anchor}` : this.sheetKey(place.project, sheet);
     if (requires !== undefined && !this.deps.recorded(`${prefix}/${requires}`)) return this.await(`${prefix}/${requires}`, src, { appSessionId, engineSessionId, said, anchor, requires });
     this.deps.record({ project: place.project, appSessionId, engineSessionId: engineSessionId ?? place.engineSessionId, lane: 'B', ...said, src });
     const answers = this.unmatched.get(src);
