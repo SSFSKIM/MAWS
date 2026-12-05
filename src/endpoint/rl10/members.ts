@@ -680,6 +680,11 @@ export class Members implements RecordSource, CheckoutSource {
       if (joining !== null && (await this.#joinNamed(joining, app))) {
         this.#changed(this.#members.get(joining)!, undefined);
         joined = joining;
+      } else if (joining !== null && this.#members.get(joining)?.lane === 'B' && !this.#apps.has(joining) && this.#reconcile(joining)) {
+        // MAWS #974 (the confirming review's C): no live row pairs them (a released member), and a ready index may have
+        // answered none for it before it held the record: its binding, read again at the record's own word
+        this.#changed(this.#members.get(joining)!, undefined);
+        joined = joining;
       }
       const listed = reporting();
       if (listed.length === 0) return;

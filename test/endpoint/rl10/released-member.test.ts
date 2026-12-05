@@ -219,6 +219,19 @@ describe('a released member with no kept join and no spawn, after an engine-host
     expect(disk.listed.get(APP)).toMatchObject({ title: 'the newer frame' });
   });
 
+  // the confirming review's C: a ready index that answers null before it holds the record
+  it('is joined when its binding first appears with the record’s change, after a ready index answered none', async () => {
+    const disk = freshDisk();
+    const machine: Parameters<typeof start>[1] & object = { live: {}, bindingsReady: true, bound: {} };
+    const after = start(disk, machine);
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    machine.bound = { [ENG]: { appSessionId: APP, engineSessionId: ENG } };
+    await after.members.recordChanged({ appId: APP, engineSessionId: ENG, archived: false });
+    expect(after.members.appSessionId(ENG)).toBe(APP);
+    expect(disk.listed.get(APP)).toMatchObject({ session: APP, state: 'stopped' });
+  });
+
   it('a running member whose binding cannot be read still closes the bridges: a /clear may have moved it', async () => {
     const disk = freshDisk();
     const after = start(disk, { live: {}, bindingsReady: false });
