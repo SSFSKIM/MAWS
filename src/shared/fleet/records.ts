@@ -43,9 +43,9 @@ export const FleetRowSchema = z.strictObject({
   state: text,
   state_age: age.optional(),
   released: z.boolean().optional(),
-  charge: text.optional(),
+  charge: text.nullable().optional(), // null: drawn from another session of the thread that the reader could not clear (F3)
   charge_age: age.optional(),
-  status: text.optional(),
+  status: text.nullable().optional(), // null as `charge`
   summary: z.record(z.string(), text).nullable().optional(),
   summary_age: age.optional(),
   channels: z.array(text).optional(),
@@ -103,8 +103,8 @@ const READ: { [K in (typeof FLEET_ROW_FIELDS)[number]]: (value: unknown) => unkn
   project: (v) => (isStr(v) ? v : undefined),
   project_id: (v) => (isStr(v) ? v : undefined),
   project_kind: (v) => (isStr(v) ? v : undefined),
-  charge: (v) => (isStr(v) ? v : undefined),
-  status: (v) => (isStr(v) ? v : undefined),
+  charge: (v) => (v === null || isStr(v) ? v : undefined),
+  status: (v) => (v === null || isStr(v) ? v : undefined),
   kind: (v) => (v === null || isStr(v) ? v : undefined),
   opened: (v) => (v === null || isStr(v) ? v : undefined),
   thread: (v) => (v === null || isStr(v) ? v : undefined),

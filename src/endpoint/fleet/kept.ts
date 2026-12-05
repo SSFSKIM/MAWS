@@ -25,6 +25,8 @@ export const FleetPaceSchema = z.strictObject({
     z.string().min(1),
     z.strictObject({ digest: z.string(), read_at: z.string(), state_age: age, charge_age: age, summary_age: age, appSessionId: z.string().nullable() }),
   ),
+  /** Each local row's first sight on its thread (F3's fields drawn from the thread's other sessions; `ThreadSeen`). */
+  seen: z.record(z.string().min(1), z.strictObject({ thread: z.string(), at: z.string(), status: z.string().nullable(), live: z.string().nullable() })),
   /** Each channel's copy, cut with every thread kept (the cut of the read is applied again at every read), and when it was shown. */
   channels: z.record(z.string().min(1), z.strictObject({ shownAt: z.number().nonnegative(), shown: ChannelBodySchema })),
   /**
@@ -50,7 +52,7 @@ export function keptIn(state: () => EndpointState | null): { read(): { of: Store
       if (held === null || of === null) return null;
       const file = held.fleetKept(of);
       if (file === null) return { of, pace: null };
-      return { of, pace: { v: file.v, churn: file.churn, owed: file.owed, basis: file.basis, sessions: file.sessions, channels: file.channels, follow: file.follow } };
+      return { of, pace: { v: file.v, churn: file.churn, owed: file.owed, basis: file.basis, sessions: file.sessions, seen: file.seen, channels: file.channels, follow: file.follow } };
     },
     write: (of, pace) => state()?.setFleetKept({ ...pace, of }),
   };

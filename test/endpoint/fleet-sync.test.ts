@@ -167,7 +167,8 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
     m.records.put(member(1, { owners, channels: [cid(1)] }));
     m.records.put(member(2, { owners: ['@machine'], channels: [cid(1)] }));
     m.source.rows = [
-      row(1, { alias: 'secret-alias', charge: 'secret works-on', summary: { doing: 'secret summary' }, channels: [cid(1)], owners }),
+      // written as the listing is read: the session's own, so sent at its first sight (F3)
+      row(1, { alias: 'secret-alias', charge: 'secret works-on', charge_age: 0, summary: { doing: 'secret summary' }, summary_age: 0, channels: [cid(1)], owners }),
       row(2, { channels: [cid(1)], origin: { kind: 'sminos-spawn', spawnerSession: sid(1) } }),
     ];
     m.source.shows.set(
@@ -775,5 +776,27 @@ describe('M2’s review', () => {
     await reader!.ask();
     expect(reader!.mark()).not.toBeNull();
     expect(reader!.of(tid(1))).toEqual({ session: sid(5) });
+  });
+  it('a session’s first sight on its thread is kept across a restart, so what it wrote since is still its own', async () => {
+    const m = await machine();
+    m.records.put(member(1));
+    m.source.rows = [row(1, { summary: { doing: 'at first sight' }, summary_age: 0, charge_age: 0 })];
+    const first = m.start();
+    m.records.link();
+    first.d.connect();
+    await until(() => sessionsHeld(m.hub).length === 1, 'the first read');
+    expect(bodyOf<SessionBody>(sessionsHeld(m.hub)[0]!).row.summary).toEqual({ doing: 'at first sight' });
+    await first.d.idle();
+    await first.stop();
+    await sleep(300);
+    // written after the first sight and before this read: the session's own only if its first sight was kept
+    m.source.rows = [row(1, { state: 'working', summary: { doing: 'written since' }, summary_age: 0.1, charge: 'a line since', charge_age: 0.1 })];
+    const second = m.start();
+    m.records.link();
+    second.d.connect();
+    second.reader!.acted(); // a read owed, as after an act: nothing of the records moved
+    await until(() => bodyOf<SessionBody>(sessionsHeld(m.hub)[0]!).row.state === 'working', 'the read after the restart');
+    const sent = bodyOf<SessionBody>(sessionsHeld(m.hub)[0]!).row;
+    expect([sent.summary, sent.charge]).toEqual([{ doing: 'written since' }, 'a line since']);
   });
 });

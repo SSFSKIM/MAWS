@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { STORE_PRIVATE_MAX } from 'org-protocol';
 import { cutChannel, fleetRow } from '@shared/fleet/records';
-import { EVERY_THREAD, recut, resolveOwners, rowDigest, select, steady, type HeldSession } from '../../src/endpoint/fleet/select';
+import { EVERY_THREAD, fromThread, recut, resolveOwners, rowDigest, seenOnThreads, select, steady, type HeldSession, type ThreadSeen } from '../../src/endpoint/fleet/select';
 import { cid, HERE, OTHER, OWNER, row, shown, sid, THIRD, tid } from './fleet-support';
 
 const MACHINE_OWNERS = [OWNER, OTHER];
@@ -135,5 +135,64 @@ describe('steady (F3)', () => {
     expect(rowDigest(r({ state_age: 1 }), 'A')).toBe(rowDigest(r({ state_age: 2 }), 'A'));
     expect(rowDigest(r({ state: 'working' }), 'A')).not.toBe(rowDigest(r({}), 'A'));
     expect(rowDigest(r({}), 'B')).not.toBe(rowDigest(r({}), 'A'));
+  });
+});
+
+// F3, what sminos draws from a thread's other sessions (summary_of, charge_of, the status read across the thread's rows):
+// sent only where the reader can tell it is this session's own, and no other session of the thread is cut or owned wider.
+describe('fields drawn from the thread’s other sessions (F3)', () => {
+  const T = tid(1);
+  const at = (s: number) => new Date(Date.parse('2026-12-04T10:00:00.000Z') + s * 1000).toISOString();
+  /** One read at `t` seconds: the rule applied to what select sends, the seen map carried from `kept`. */
+  const read = (rows: Array<Record<string, unknown>>, heldIn: Map<string, HeldSession>, kept: Record<string, ThreadSeen>, t: number) => {
+    const sel = select(rows, heldIn, MACHINE_OWNERS);
+    const seen = seenOnThreads(rows, kept, at(t));
+    fromThread(sel.sent, rows, seen, at(t));
+    return { sent: new Map(sel.sent.map((s) => [s.row.session, s.row])), seen };
+  };
+  const drawn = (r: Record<string, unknown> | undefined) => ({ summary: r?.summary, summary_age: r?.summary_age, charge: r?.charge, charge_age: r?.charge_age, status: r?.status });
+  const NONE = { summary: null, summary_age: null, charge: null, charge_age: null, status: null };
+
+  it('a seat refilled after a private occupant sends nothing of the occupant’s, then the new occupant’s summary once it writes', () => {
+    // the predecessor, private on the thread: not sent, first seen at 0
+    const first = read([row(1, { thread: T, summary: { doing: 'private work' }, summary_age: 5, charge: 'private line', charge_age: 5, status: 'private status' })], heldMap(held(1, { access: 'private' })), {}, 0);
+    expect(first.sent.size).toBe(0);
+    // refilled at 100: the predecessor's row ended, and sminos draws its summary, line and status into the new occupant's
+    const refill = { thread: T, summary: { doing: 'private work' }, summary_age: 105, charge: 'private line', charge_age: 105, status: 'private status' };
+    const rows2 = [row(1, { thread: T, state: 'retired' }), row(5, refill)];
+    const second = read(rows2, heldMap(held(1, { access: 'private' }), held(5)), first.seen, 100);
+    expect(drawn(second.sent.get(sid(5)))).toEqual(NONE);
+    // read again at 160 with nothing new written: still none
+    const again = read([row(1, { thread: T, state: 'retired' }), row(5, { ...refill, summary_age: 165, charge_age: 165 })], heldMap(held(1, { access: 'private' }), held(5)), second.seen, 160);
+    expect(drawn(again.sent.get(sid(5)))).toEqual(NONE);
+    // the new occupant writes its summary at 190 and a status of its own: both are sent; the predecessor's line is not
+    const wrote = read(
+      [row(1, { thread: T, state: 'retired' }), row(5, { ...refill, summary: { doing: 'its own work' }, summary_age: 10, charge_age: 200, status: 'its own status' })],
+      heldMap(held(1, { access: 'private' }), held(5)),
+      again.seen,
+      200,
+    );
+    expect(drawn(wrote.sent.get(sid(5)))).toEqual({ summary: { doing: 'its own work' }, summary_age: 10, charge: null, charge_age: null, status: 'its own status' });
+  });
+
+  it('a session of the thread beside it that is private, or owned by fewer, nulls them; one sent with the same owners does not', () => {
+    const fresh = { thread: T, summary: { doing: 'mine' }, summary_age: 0, charge: 'my line', charge_age: 0, status: 'mine' };
+    const kept = { [sid(1)]: { thread: T, at: at(0), status: 'before', live: at(0) } };
+    const beside = (h: HeldSession) => read([row(1, fresh), row(6, { thread: T })], heldMap(held(1), h), kept, 50).sent.get(sid(1));
+    expect(drawn(beside(held(6, { access: 'private' })))).toEqual(NONE);
+    expect(drawn(beside(held(6, { owners: [OWNER] })))).toEqual(NONE); // sent, but its owners hold not every owner of session 1
+    expect(drawn(beside(held(6)))).toEqual({ summary: { doing: 'mine' }, summary_age: 0, charge: 'my line', charge_age: 0, status: 'mine' });
+    // an ended session of the thread seen there since session 1 was first seen counts as beside it
+    const overlapped = { ...kept, [sid(6)]: { thread: T, at: at(0), status: null, live: at(20) } };
+    expect(drawn(read([row(1, fresh), row(6, { thread: T, state: 'retired' })], heldMap(held(1)), overlapped, 50).sent.get(sid(1)))).toEqual(NONE);
+  });
+
+  it('keeps the first sight while the thread stays, and starts it again where the thread changes', () => {
+    const one = seenOnThreads([row(1, { thread: T, status: 'a' })], {}, at(0));
+    expect(one[sid(1)]).toEqual({ thread: T, at: at(0), status: 'a', live: at(0) });
+    const two = seenOnThreads([row(1, { thread: T, status: 'b' })], one, at(10));
+    expect(two[sid(1)]).toEqual({ thread: T, at: at(0), status: 'a', live: at(10) });
+    expect(seenOnThreads([row(1, { thread: tid(2), status: 'b' })], two, at(20))[sid(1)]).toEqual({ thread: tid(2), at: at(20), status: 'b', live: at(20) });
+    expect(seenOnThreads([], two, at(20))).toEqual({});
   });
 });
