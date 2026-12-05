@@ -61,7 +61,7 @@ describe('an agent’s comment', () => {
     const view = draw(commented(AGENT, WORDS, [CONSOLE, RUN]), host);
     await act(async () => {});
     const event = view.container.querySelector('[data-task-event="agent"]')!;
-    expect(event.querySelector('strong')!.textContent).toBe('rotated');
+    expect(event.querySelector('[data-streamdown="strong"]')!.textContent).toBe('rotated');
     expect(event.textContent).not.toContain('**');
     fireEvent.click(screen.getByRole('link', { name: 'the office' }));
     expect(links).toEqual(['https://office.example/x']);
@@ -114,7 +114,7 @@ describe('the person’s words', () => {
     await act(async () => {});
     const event = view.container.querySelector('[data-task-event="person"]')!;
     expect(event.textContent).toContain('**x** and [the notes](/abs/notes.md)');
-    expect(event.querySelector('strong')).toBeNull();
+    expect(event.querySelector('[data-streamdown="strong"]')).toBeNull();
     expect(event.querySelector('[data-chip="path"]')).toBeNull();
   });
 
@@ -125,7 +125,7 @@ describe('the person’s words', () => {
     await act(async () => {});
     const closing = view.container.querySelector('[data-task-closing="done"]')!;
     expect(closing.textContent).toContain('**x**');
-    expect(closing.querySelector('strong')).toBeNull();
+    expect(closing.querySelector('[data-streamdown="strong"]')).toBeNull();
   });
 });
 
@@ -135,7 +135,7 @@ it('a withdrawal’s note, its session’s, is Markdown: its path link opens thr
   const view = draw(withdrawn, host);
   await act(async () => {});
   const closing = view.container.querySelector('[data-task-closing="withdrawn"]')!;
-  expect(closing.querySelector('strong')!.textContent).toBe('fixed');
+  expect(closing.querySelector('[data-streamdown="strong"]')!.textContent).toBe('fixed');
   fireEvent.click(closing.querySelector('[data-chip="path"][data-path="/abs/notes.md"]')!);
   expect(opened).toEqual([['/abs/notes.md', undefined, ASKER]]);
 });

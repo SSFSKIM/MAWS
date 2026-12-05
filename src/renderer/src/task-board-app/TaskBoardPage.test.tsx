@@ -18,7 +18,7 @@ import { BOARD_WORDS, type TaskBoardHost } from '../task-board';
 import { PIN_LIST, pinTask } from '../task-board/test-support/pin';
 import { daemonLink } from '../test-support/daemon-link';
 import { resetShellStores } from '../test-support/shell-stores';
-import { registerTranscriptActions } from '../transcript';
+import { registerTranscriptActions, type TranscriptActions } from '../transcript';
 import { TASKS } from './copy';
 import { appTaskBoardHost } from './host';
 import { TaskBoardPage } from './TaskBoardPage';
@@ -183,7 +183,7 @@ describe('the board’s page and a task’s files', () => {
     await opened('t1', ON(), withFiles());
     await act(async () => {});
     expect(card('t1')!.querySelector('[data-attached-file]')).toBeNull();
-    expect(card('t1')!.querySelector('[data-link-refused]')!.textContent).toBe('the console');
+    expect(card('t1')!.querySelector('[data-chip="image"]')!.textContent).toContain('the console'); // B7c: an image of no file, its source a path, opens it
     expect(fake.invoked('taskBoard.file')).toEqual([]);
   });
 
@@ -305,10 +305,10 @@ describe('a card’s path link (B7c)', () => {
   const HELPER = '5eed0000-0000-4000-8000-0000000000b2';
   const BODY = 'See [a](/abs/x.md), [b](/abs/x.png#L3), [c](rel/x.md) and ![d](shots/d.png).';
   const COMMENT = { n: 1, seq: 3, by: { session: HELPER, alias: 'reviewer', agent: null }, at: '2026-11-27T16:10:00.000Z', text: 'Mine: [e](notes/e.md)', outcome: null };
-  let openFile: ReturnType<typeof vi.fn>;
+  let openFile: ReturnType<typeof vi.fn<TranscriptActions['openFile']>>;
   let unregister: () => void;
   beforeEach(() => {
-    openFile = vi.fn();
+    openFile = vi.fn<TranscriptActions['openFile']>();
     unregister = registerTranscriptActions({ openFile });
   });
   afterEach(() => unregister());

@@ -1427,7 +1427,7 @@ test.describe('links to files on a card (B7c)', () => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await open(page, board, '/tasks/t1');
     const comment = card(page, 't1').locator('[data-task-event="agent"]');
-    await expect(comment.locator('strong')).toHaveText('after', { timeout: 15_000 });
+    await expect(comment.locator('[data-streamdown="strong"]')).toHaveText('after', { timeout: 15_000 });
     await expect(comment.locator(`[data-attached-files] [data-attached-file="${CONSOLE.id}"]`)).toHaveCount(1);
     await comment.getByRole('button', { name: 'its shot', exact: true }).click();
     await expect(page.getByRole('dialog').locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });

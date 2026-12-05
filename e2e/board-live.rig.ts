@@ -1579,7 +1579,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         const reported = nextReport('the block’s report over the older sminos');
         await closedTab().click();
         await pick(b7.shown);
-        await expect(b7Body().locator('li').first().locator('[data-link-refused]'), 'the image as before this child').toHaveText('the console', { timeout: 15_000 });
+        await expect(b7Body().locator('li').first().locator('[data-chip="image"]'), 'the image as before B7, a path B7c opens').toContainText('the console', { timeout: 15_000 });
         await expect(taskCard(page(), b7.shown).locator('[data-attached-file]')).toHaveCount(0);
         await expect(b7Body().locator('iframe')).toHaveCount(1, { timeout: 15_000 });
         const report = await reported;
