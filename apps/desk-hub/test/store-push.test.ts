@@ -417,3 +417,29 @@ describe('a passkey', () => {
     expect(listed.subscriptions.map((x) => x.endpoint)).not.toContain(ua.endpoint);
   });
 });
+
+// Last in the file: it starts the hub again, which drops every connection.
+describe('a site taken away', () => {
+  it('sends a store subscription made there nothing, and leaves its member’s older notice unquieted, the subscription kept', async () => {
+    const member = await StoreMember.join(org, 'sited@example.com');
+    await member.signIn();
+    const ua = await agent('sited-store');
+    const phone = await agent('sited-phone');
+    await storeSubscribe(member, ua, ['task', 'question']);
+    await olderSubscribe(member, phone);
+    await hub.restart({ store: { sites: ['elsewhere.test'] } });
+    try {
+      const m = await machine({ owners: [org.admin, member.id] });
+      await m.sync('task', []);
+      expect((await pushesOf(() => m.sync('task', [task('u', 'notice-u-0001')]), 0)).map((p) => p.to)).not.toContain(ua.endpoint);
+      const SESSION = '4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f';
+      expect((await hub.registryRpc<{ ok: boolean }>('storeListing', await listing(m.rl1.machine, SESSION, 1, { owners: [member.id], project: PROJECT, lane: 'B', state: 'waiting', title: 't' }))).ok).toBe(true);
+      const notice = { project: PROJECT, session: SESSION, kind: 'waiting', cause: 'question', storeReady: true };
+      expect((await pushesOf(() => hub.registryRpc('notify', m.ref, notice), 1)).map((p) => p.to)).toEqual([phone.endpoint]);
+      const listed = (await (await hub.fetchAs(member.email, '/api/push/subscriptions')).json()) as { subscriptions: Array<{ endpoint: string }> };
+      expect(listed.subscriptions.map((x) => x.endpoint)).toContain(ua.endpoint);
+    } finally {
+      await hub.restart({ store: { sites: [SITE] } });
+    }
+  });
+});
