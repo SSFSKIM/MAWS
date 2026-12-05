@@ -308,7 +308,7 @@ describe('a record too large, a list too long, a read that failed, a file that c
 
   it('holds a file whose size is not its record’s as a hole, and sends nothing of it', async () => {
     const { hub, kind, start } = await world();
-    kind.file('grew.png', 'a picture');
+    const before = kind.file('grew.png', 'a picture');
     kind.write('t1', task({ files: ['grew.png'] }));
     // the record is read with the file as it was; the file then grows as it is opened
     const open = kind.open.bind(kind);
@@ -321,11 +321,11 @@ describe('a record too large, a list too long, a read that failed, a file that c
     };
     const d = start();
     d.connect();
-    await until(() => hub.records('test').length === 1, 'the record');
-    await d.idle();
-    expect(hub.calls('bytes-put')).toHaveLength(0);
-    expect(allWhole(hub, kind)).toBe(false);
-    expect(d.lines.some((l) => l.includes('its size is not its record’s'))).toBe(true);
+    await until(() => d.lines.some((l) => l.includes('its size is not its record’s')), 'the hole');
+    // the file's growth moved the stamp: the hole is not tried again under the record as it was read, and a pass at the
+    // new stamp sends the record and its file as they are now
+    await until(() => mirrors(hub, kind), 'the record as it is now');
+    expect(hub.calls('bytes-put').map((s) => s.body)).not.toContain(before);
   });
 
   it('takes an answer naming a file the record does not name as a failed call, and opens no file for it', async () => {
@@ -970,6 +970,28 @@ describe('Fleet View FV2’s branch review: nothing goes from a read the source 
     expect(hub.records('test').find((r) => r.id === last)?.record.envelope.whose).toMatchObject({ owners: [OWNER] });
     expect(kind.reads).toBe(2);
     expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
+  });
+
+  it('a file held back for a stamp that cannot be told is not sent by its hole’s retry either, until a list is made at a stamp told', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'] }));
+    const stamp = kind.stamp.bind(kind);
+    let unknown = false;
+    kind.stamp = async () => (unknown ? null : stamp());
+    const held = hub.hold('records');
+    // the holes' retry and the pass's backoff both come within the test
+    const d = start({ timing: { retry: { firstMs: 150, capMs: 150 } } });
+    d.connect();
+    await held.reached;
+    unknown = true; // the record goes; the check before its file cannot tell
+    held.release();
+    await until(() => d.lines.some((l) => l.includes('its stamp could not be told')), 'the file held back');
+    await sleep(700); // several of the holes' retries and of the pass's
+    expect(hub.calls('records')).toHaveLength(1);
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+    unknown = false;
+    await until(() => mirrors(hub, kind), 'the file sent once the stamp can be told');
   });
 
   it('a source that moves during every upload falls to the backoff after `repass` fresh passes, never passing again at once without end', async () => {

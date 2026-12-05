@@ -441,7 +441,7 @@ export class KindSync {
             if (this.#sent?.epoch === epoch && this.#sent.body === body) this.#sent.finished = true;
             this.#readOwed = epoch;
             for (const hole of this.#holes.values()) hole.epoch = epoch;
-            await this.#tryHoles(stamp);
+            await this.#tryHoles();
             return;
           }
           this.#retry = { of: stamp, at: this.#ctx.now(), tries: kept.tries + 1, what: 'read' };
@@ -455,7 +455,7 @@ export class KindSync {
           continue;
         }
       }
-      const outcome = await this.#upload(epoch, stamp, list.link, list.list, wanted(prepared, answer));
+      const outcome = await this.#upload(epoch, stamp, flags, list.link, list.list, wanted(prepared, answer));
       if (outcome === 'ended' || outcome === 'yield' || !this.#live(epoch)) return;
       if (outcome === 'done' && body.form === 'whole') return this.#finish(epoch, stamp, body);
       // a stream list finishes only once a list is answered with nothing wanted; a record not taken starts again
@@ -470,11 +470,11 @@ export class KindSync {
   }
 
   /** Steps (5) and (6): the wanted records in batches, then each file a taken record lacks. */
-  async #upload(epoch: number, stamp: string | null, link: number, list: number, records: StoreRecord[]): Promise<Outcome> {
+  async #upload(epoch: number, stamp: string | null, flags: PassFlags, link: number, list: number, records: StoreRecord[]): Promise<Outcome> {
     const taken: Array<{ record: StoreRecord; digest: Hex64; lacks: Set<Hex64> }> = [];
     let again = false;
     for (const batch of batches(this.#kind.name, link, list, records)) {
-      const moved = await this.#moved(epoch, stamp);
+      const moved = await this.#moved(epoch, stamp, flags);
       if (moved !== null) return moved;
       const target = this.#ctx.target();
       if (target === null) return 'ended';
@@ -529,7 +529,7 @@ export class KindSync {
         if (!lacks.has(file.sha256)) continue;
         // a list must not wait behind a video
         if (this.#again?.pass) return 'yield';
-        const moved = await this.#moved(epoch, stamp);
+        const moved = await this.#moved(epoch, stamp, flags);
         if (moved !== null) return moved;
         const sent = await this.#sendFile(epoch, { id: record.envelope.id, digest, size: file.size }, file.sha256);
         if (!this.#live(epoch)) return 'ended';
@@ -545,21 +545,24 @@ export class KindSync {
 
   /**
    * Before a batch or a file goes from a read made at `stamp`: null where the kind's stamp is still that one. Where it
-   * moved, a pass is asked for and the upload yields to it, at most `repass` times in a row. Where it cannot be told,
-   * whatever the pass's own stamp was, nothing more goes (a null that clears at once costs one backoff; one that persists
-   * never turns into a pass at once after another). Either limit fails the pass for `stamp`.
+   * moved, a pass (with this one's reasons) is asked for and the upload yields to it, at most `repass` times in a row.
+   * Where it cannot be told, whatever the pass's own stamp was, nothing more goes (a null that clears at once costs one
+   * backoff; one that persists never turns into a pass at once after another). Either limit fails the pass for `stamp`.
+   * The read kept for `stamp` goes either way: it was made after `stamp` was asked, so it may be of the moment just
+   * refused, and a source back at `stamp` must be read again.
    */
-  async #moved(epoch: number, stamp: string | null): Promise<Outcome | null> {
+  async #moved(epoch: number, stamp: string | null, flags: PassFlags): Promise<Outcome | null> {
     const now = await this.#stamp();
     if (!this.#live(epoch)) return 'ended';
     if (now !== null && now === stamp) {
       this.#moves = 0;
       return null;
     }
+    if (this.#cache?.stamp === stamp) this.#cache = null;
     if (now === null) this.#fail(stamp, 'its stamp could not be told before an upload', `unknown:${stamp}`);
     else if (++this.#moves > this.#ctx.timing.repass) this.#fail(stamp, 'its source moved during each upload');
     else {
-      this.request();
+      this.request(flags);
       return 'yield';
     }
     return 'ended';
@@ -667,10 +670,11 @@ export class KindSync {
   }
 
   /**
-   * Each hole of the present link's, its file sent alone; a list asked for meanwhile goes before the next file. Within a
-   * pass whose list was made at `stamp`, each file waits on that stamp as an upload's does.
+   * Each hole of the present link's, its file sent alone; a list asked for meanwhile goes before the next file. A hole is
+   * owed for a record of the held list, so each file goes only while the kind's stamp is the held list's: otherwise (a
+   * stamp moved or not told, a record sent by a pass that did not finish) a pass is asked for, and the holes wait for it.
    */
-  async #tryHoles(stamp?: string | null): Promise<void> {
+  async #tryHoles(): Promise<void> {
     const at = this.#ctx.link();
     if (at === null) return;
     const { epoch } = at;
@@ -682,7 +686,12 @@ export class KindSync {
           return;
         }
         if (hole.epoch !== epoch || this.#holes.get(sha256) !== hole) continue;
-        if (stamp !== undefined && (await this.#moved(epoch, stamp)) !== null) return;
+        const now = await this.#stamp();
+        if (!this.#live(epoch)) return;
+        if (now === null || now !== this.#held?.stamp) {
+          this.request();
+          return;
+        }
         const [id, digest] = [...hole.records][0];
         const lacked = hole.lacked;
         const sent = await this.#sendFile(epoch, { id, digest, size: hole.size }, sha256);
