@@ -122,12 +122,22 @@ function bothLanes(f: Fixture, engine: SessionId) {
   const dir = tempDir('channel-lanes-');
   const index = new Index(join(dir.path, 'index.sqlite'));
   const batches = new Set<(payload: unknown) => void>();
+  // What the service answers for each address: a record stored under another session, which this one keeps (the question
+  // sheet's C8, a moved conversation), is answered for both, as `resolve` and `read` resolve an address to its record
   const models = new Map<string, SheetModel>();
+  const hold = (model: SheetModel) => {
+    models.set(engine, model);
+    models.set(model.session, model);
+  };
   const sheetListeners = new Set<SheetListener>();
   const lines: string[] = [];
   const channel = startChannel({
     index,
     sheet: {
+      resolve: (session) => {
+        const model = models.get(session);
+        return model === undefined ? null : { storage: model.session };
+      },
       read: async (session) => models.get(session) ?? null,
       onChange: (listener) => (sheetListeners.add(listener), () => void sheetListeners.delete(listener)),
     },
@@ -155,16 +165,17 @@ function bothLanes(f: Fixture, engine: SessionId) {
   return {
     index, handed, lines, appSessionId,
     batch: (events: SessionEvent[]) => batches.forEach((listener) => listener({ appSessionId, events })),
+    // announced under the record's storage session, with its keeper's app session, as the service announces it
     sheetChanged: (model: SheetModel) => {
-      models.set(engine, model);
-      const summarised = { session: engine, appSessionId, title: null, live: null, seq: model.seq, open: 0, queued: 0, pending: model.pending.length, hidden: 0, oldestAskedAt: null, unreadable: false } as SheetSummary;
-      sheetListeners.forEach((listener) => listener(summarised, engine, null));
+      hold(model);
+      const summarised = { session: model.session, appSessionId, title: null, live: null, seq: model.seq, open: 0, queued: 0, pending: model.pending.length, hidden: 0, oldestAskedAt: null, unreadable: false, ...(model.keeper === undefined ? {} : { keeper: model.keeper }) } as SheetSummary;
+      sheetListeners.forEach((listener) => listener(summarised, model.session, null));
     },
     holder: (holder: { kind: 'self' } | { kind: 'terminal'; pid: number }) => index.sessions.applyEngineStatus(appSessionId, { holder }).holder.kind,
     // the session's checkout now joins another org project (its sminos id moved)
     move: (project: string) => index.projects.setOrg(record.projectId as ProjectId, { key: `smns:${project}` as OrgKey, name: 'moved', source: 'smns', smnsId: project }),
     // the record as it stands, no change announced (a read finds it)
-    keep: (model: SheetModel) => void models.set(engine, model),
+    keep: (model: SheetModel) => void hold(model),
     entries: (project = PROJECT) => index.channel.history({ project, limit: 50 }, Date.now()).entries,
   };
 }
@@ -343,6 +354,38 @@ describe('a sheet question and its outcome, told by both lanes', () => {
         ['question', order.kept[0], sheetSrc(PROJECT, ENGINE, 'q1', 'question')],
       ]);
       expect(lanes.handed).toHaveLength(2); // lane A's two were handed, kept or refused
+      expect(lanes.lines).toEqual([]);
+    });
+  }
+
+  // After a move (the question sheet's C8): the session MAWS runs (`ENGINE`, K) keeps the record of the session it
+  // continued, stored under that session (`STORED`, S). sminos keys the record's questions by S (`sheet:<S>:<id>`, from
+  // K's writer); lane B reads K's call and keys it by the record the sheet's service resolves K to, so each half is one
+  // entry, under S, in every order of arrival.
+  const STORED = '66666666-6666-4666-8666-666666666666' as SessionId;
+  const movedOf = (model: SheetModel) => ({ ...model, session: STORED, keeper: ENGINE, keeperGen: 1 }) as SheetModel;
+  const movedSteps: Record<string, Step> = {
+    ...steps,
+    // K adopted S's record at its start, before it asked: the service holds it
+    'K keeps S’s record': (lanes) => lanes.keep(movedOf({ ...ANSWERED, seq: 2, pending: [], closed: {} })),
+    'B outcome': async (lanes) => {
+      lanes.sheetChanged(movedOf(ANSWERED));
+      await settled();
+    },
+    'A question': (lanes, s) => fromSminos(lanes, s, { kind: 'question', to: 'host', text: [QUESTION], choices: ['Postgres', 'SQLite'], src: `sheet:${STORED}:q1`, ts: at(1) }),
+    'A outcome': (lanes, s) => fromSminos(lanes, s, { kind: 'answered', text: `"${QUESTION}" → SQLite.`, src: `sheet:${STORED}:q1`, ts: at(3) }),
+  };
+  for (const order of orders) {
+    it(`is two entries under the record’s storage session after a move, ${order.name}`, async () => {
+      const f = await startEndpoint(org, started);
+      const lanes = bothLanes(f, ENGINE);
+      const s = await sminos(f);
+      for (const step of ['K keeps S’s record', ...order.steps]) await movedSteps[step]!(lanes, s);
+      expect(lanes.entries().map(({ kind, lane, src }) => [kind, lane, src])).toEqual([
+        ['answered', order.kept[1], sheetSrc(PROJECT, STORED, 'q1', 'answered')],
+        ['question', order.kept[0], sheetSrc(PROJECT, STORED, 'q1', 'question')],
+      ]);
+      expect(lanes.handed).toHaveLength(2);
       expect(lanes.lines).toEqual([]);
     });
   }

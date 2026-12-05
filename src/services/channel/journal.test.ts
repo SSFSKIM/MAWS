@@ -56,11 +56,16 @@ function harness() {
     const { appSessionId, events } = payload as { appSessionId: AppSessionId; events: SessionEvent[] };
     for (const read of ownerReads) read(appSessionId, events);
   });
-  // The question sheet's service (C5, §Z): a record per engine session, read on demand, and its changes announced.
+  // The question sheet's service (C5, §Z): a record per engine session, read on demand, and its changes announced. `models`
+  // is what it answers for an address: under the session that keeps a record stored under another (C8), that record.
   const models = new Map<string, SheetModel>();
   const sheetListeners = new Set<SheetListener>();
   let sheetReads = 0;
   const sheet = {
+    resolve: (session: string) => {
+      const model = models.get(session);
+      return model === undefined ? null : { storage: model.session };
+    },
     read: async (session: string) => {
       sheetReads += 1;
       return models.get(session) ?? null;
@@ -606,6 +611,50 @@ describe('the project channel journal', () => {
       ]);
       expect(h.logs).toEqual([]);
     });
+
+    // The question sheet's C8 moved the conversation: the session MAWS runs, K, keeps the record of the session it
+    // continued, stored under that session, S, and its calls add to that record. sminos keys the record's questions by S
+    // (`sheet:<S>:<id>`), and so does lane B, by the record the sheet's service resolves K to; the service announces a
+    // change under S.
+    const STORED = '77777777-7777-4777-8777-777777777777' as SessionId;
+    const keptBy = (keeper: SessionId, over: Partial<SheetModel> = {}) => sheetModel(STORED, { keeper, keeperGen: 1, ...over });
+    const answeredQ1 = { closed: { q1: closed('answered', iso(NOW - 30_000), 'SQLite') } };
+    it('keys a moved conversation’s question and its outcome by the record’s storage session', async () => {
+      const { appSessionId, engineSessionId: k } = h.session('proj-1');
+      h.models.set(k, keptBy(k));
+      h.models.set(STORED, keptBy(k));
+      const asked = iso(NOW - 60_000);
+      h.batch(appSessionId, [sheetCall(k, asked, 'toolu_sheet', [sheetEntry('Which backend?', ['Postgres', 'SQLite'])]), sheetResult(k, asked, 'toolu_sheet', 'Added q1.')]);
+      await settled();
+      h.models.set(k, keptBy(k, answeredQ1));
+      h.sheetChanged(STORED, appSessionId, keptBy(k, answeredQ1));
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, text, src }) => [lane, kind, text, src])).toEqual([
+        ['B', 'answered', 'SQLite', sheetSrc('proj-1', STORED, 'q1', 'answered')],
+        ['B', 'question', 'Which backend?', sheetSrc('proj-1', STORED, 'q1', 'question')],
+      ]);
+      expect(h.logs).toEqual([]);
+    });
+
+    // The service holds no record for K yet (the keeper change reaches it a moment after the file): the question is keyed
+    // by K, as before, and its outcome stands beside it once a change of the record shows one, whoever keeps it by then
+    for (const [what, keeper] of [['K keeping it', 'k'], ['K a former keeper, another session keeping it since', '88888888-8888-4888-8888-888888888888']] as const) {
+      it(`keys it by the asking session while its record is not held, and its outcome beside it: ${what}`, async () => {
+        const { appSessionId, engineSessionId: k } = h.session('proj-1');
+        const asked = iso(NOW - 60_000);
+        h.batch(appSessionId, [sheetCall(k, asked, 'toolu_sheet', [sheetEntry('Which backend?', ['Postgres', 'SQLite'])]), sheetResult(k, asked, 'toolu_sheet', 'Added q1.')]);
+        await settled();
+        const model = keeper === 'k' ? keptBy(k, answeredQ1) : keptBy(keeper as SessionId, { keeperGen: 2, formerKeepers: [k], ...answeredQ1 });
+        h.models.set(k, model);
+        h.sheetChanged(STORED, appSessionId, model);
+        await settled();
+        expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, text, src }) => [lane, kind, text, src])).toEqual([
+          ['B', 'answered', 'SQLite', sheetSrc('proj-1', k, 'q1', 'answered')],
+          ['B', 'question', 'Which backend?', sheetSrc('proj-1', k, 'q1', 'question')],
+        ]);
+        expect(h.logs).toEqual([]);
+      });
+    }
 
     // M5's fix wave 2 (re-review finding c): a record change reads no row of the journal for the outcomes already
     // recorded, and the question's project is never found by a scan
