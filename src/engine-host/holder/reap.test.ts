@@ -188,6 +188,23 @@ describe('no observer ever seen (owner Q1)', () => {
     expect(budget.cancelled).toEqual([]);
   });
 
+  // MAWS #974 (the L4 panel's scalpel-1#1): a reap carries the engine session sminos was asked to hold for; a row that runs
+  // another (a /clear) is held at the due and at the step, and an idle reap's SIGTERM is withheld for it
+  it('holds a row that moved on from the engine session sminos was told of, and withholds an idle reap’s SIGTERM for it', async () => {
+    const held = scene();
+    held.status = status({ engineSessionId: 'eng-b' as never });
+    expect(held.reap.due('idle', 'eng-r')).toBe(false);
+    expect(held.reaped).toEqual([]);
+    expect(held.logs.at(-1)).toMatch(/held: it moved on from engine session eng-r/);
+    const signalled = scene();
+    expect(signalled.reap.due('idle', 'eng-r')).toBe(true);
+    expect(signalled.reaped).toEqual(['idle']);
+    signalled.status = status({ engineSessionId: 'eng-b' as never });
+    expect(await signalled.mayTerm!()).toBe(false);
+    expect(signalled.cancelled).toEqual(['idle']);
+    expect(signalled.logs.at(-1)).toMatch(/no SIGTERM: it moved on from engine session eng-r/);
+  });
+
   it('a budget reap ignores interest and the keep mark (they exempt the idle release only), and nothing else', () => {
     const s = scene();
     s.interest = true;

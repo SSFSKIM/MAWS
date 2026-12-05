@@ -77,6 +77,7 @@ export function isVerifiedEmpty(status: EngineSessionStatus, stateful: ReadonlyS
 export class Reap {
   private current: ReapState = 'idle';
   private reason: ReapReason = 'idle';
+  private told: string | null | undefined = undefined; // the engine session sminos was asked about (MAWS #974); undefined: none
   private fence = 0;
   private armSentAt = 0; // the latest arm's send, by both clocks
   private armSentMono = 0;
@@ -112,10 +113,13 @@ export class Reap {
 
   // The row's clock ran out (`idle`), or the budget picked it (`budget`). True when this request is the reap now under
   // way (armed or signalled); false when another was already under way (it keeps its own reason) or the row was held at
-  // once, so the budget marks a row releasing only for a reap that carries its request.
-  due(reason: ReapReason): boolean {
+  // once, so the budget marks a row releasing only for a reap that carries its request. MAWS #974: `told`, the engine
+  // session sminos was asked to hold for (`sminos release`); every read of the row, the step's included, holds a row that
+  // runs another (a /clear between the arm and its `armed`: the new one is unmarked), so its clock starts again.
+  due(reason: ReapReason, told?: string | null): boolean {
     if (this.current !== 'idle' || this.disposed) return false; // a reap under way
     this.reason = reason;
+    this.told = told;
     const veto = this.veto();
     if (veto !== null) {
       this.end(`${reason} reap of ${this.label} held: ${veto}`, false, veto === INTEREST_HELD);
@@ -224,8 +228,9 @@ export class Reap {
   }
 
   // The SIGTERM's gate (D70), at its instant: a fenced row's confirmed live lease (`confirm`), then the host's own turn
-  // state and (an idle reap's; perf-under-load M14) interest, read last: the end_session cannot be recalled, but a session
-  // looked at again since is not sent the fallback. Its answer reaches the session's kill within the same task, so no
+  // state and (an idle reap's; perf-under-load M14, MAWS #974) the engine session sminos was told of and interest, read
+  // last: the end_session cannot be recalled, but a session looked at again since, or one a /clear moved on to an
+  // unmarked engine session, is not sent the fallback. Its answer reaches the session's kill within the same task, so no
   // frame lands between.
   private mayTerm(): Promise<boolean> {
     const lease = this.fenced ? this.confirm() : Promise.resolve(!this.disposed && this.current === 'signalled');
@@ -234,6 +239,11 @@ export class Reap {
       const status = this.deps.current();
       if (status === null || turnUnderWay(status)) {
         this.withhold(status === null ? 'the row is gone' : 'a turn is under way by the host\'s own status');
+        return false;
+      }
+      const moved = this.reason === 'idle' ? this.movedOn(status) : null; // a budget reap's later rungs are forced
+      if (moved !== null) {
+        this.withhold(moved);
         return false;
       }
       if (this.reason === 'idle' && this.deps.interest()) {
@@ -314,6 +324,8 @@ export class Reap {
   private veto(): string | null {
     const status = this.deps.current();
     if (status === null) return 'the row is gone';
+    const moved = this.movedOn(status);
+    if (moved !== null) return moved;
     if (this.observer === 'unhealthy') return 'the observer seen on the process is silent or away';
     if (this.reason === 'idle' && status.kept === true) return 'kept running';
     if (this.reason === 'idle' && this.deps.interest()) return INTEREST_HELD;
@@ -323,6 +335,11 @@ export class Reap {
       return descendants === 0 ? 'its work is not verified empty' : `${descendants} process${descendants === 1 ? '' : 'es'} of its work under the engine`;
     }
     return null;
+  }
+
+  // MAWS #974: the row runs an engine session other than the one sminos was told of, or null
+  private movedOn(status: EngineSessionStatus): string | null {
+    return this.told === undefined || status.engineSessionId === this.told ? null : `it moved on from engine session ${this.told}`;
   }
 
   private set(state: ReapState): void {

@@ -677,7 +677,7 @@ export class ProcessTable {
   // under way to the idle release (true: it keeps the row's clock), and the row goes to its reap only on the answer that
   // it may stop, and only while that release is still the row's (no exit, no restart meanwhile) and the row still runs
   // the engine session sminos was told of (a /clear meanwhile leaves the new one unmarked); the reap then reads
-  // everything again, as at any due. An answer that keeps it running starts its clock again, so it is asked once more an
+  // everything again, as at any due, that engine session too, up to its step (the L4 panel's scalpel-1#1). An answer that keeps it running starts its clock again, so it is asked once more an
   // idle time later. A reap that does not take the row (another, the budget's, under way) leaves the clock started again
   // too, as the idle release's own `false` would.
   private idleDue(session: EngineSession): boolean {
@@ -699,7 +699,7 @@ export class ProcessTable {
       if (!answer.stop || moved) return void this.idle.restart(session);
       // the due time read again: a turn during the call, or a raised idle time, puts it back on its clock
       if (!this.idle.stillDue(session)) return;
-      if (!reap.due('idle') && this.idle.handing(session)) this.idle.restart(session);
+      if (!reap.due('idle', target.engineSessionId) && this.idle.handing(session)) this.idle.restart(session);
     });
     return true;
   }
@@ -721,7 +721,7 @@ export class ProcessTable {
         return this.budgetReapEnded(session);
       }
       if (!answer.marked && answer.why !== null) this.log(`budget release of ${target.appSessionId}: not marked with sminos (${answer.why}); stopped anyway, the bound being hard`);
-      if (!reap.due('budget')) this.budgetReapEnded(session);
+      if (!reap.due('budget', target.engineSessionId)) this.budgetReapEnded(session);
     });
   }
 

@@ -720,6 +720,28 @@ describe('the idle release asks sminos first', () => {
     expect(asked[1]!.engineSessionId).toBe(cleared);
   });
 
+  // the L4 panel's scalpel-1#1: a /clear that lands between the arm and its `armed` (the wire fixture
+  // qsheet-p5-d-clear.jsonl: a new engine session id and a zero-turn result) leaves the row empty again at the step, so the
+  // step itself checks the engine session sminos was told of, and the new one is left running and asked an idle time later
+  it('a row that moved on to another engine session between the arm and its armed is not signalled: the new one is asked an idle time later', async () => {
+    const asked: ReleaseTarget[] = [];
+    const { table, s, logs } = await rows(['a'], { releaseAsk: async (target) => (asked.push(target), MARKED) });
+    const o = await observe(s.a!);
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    expect(await o.next('arm', IDLE_MS + 1_000)).toEqual({ t: 'arm', fence: 1, leaseMs: 10_000 });
+    const before = engineIdOf(s.a!);
+    const cleared = `${PINNED.slice(0, -1)}9`;
+    s.a!.transport.push({ type: 'system', subtype: 'init', cwd: '/w', session_id: cleared, tools: [], mcp_servers: [], model: 'm', permissionMode: 'auto', slash_commands: [], claude_code_version: '2.1.283', output_style: 'default', uuid: 'i-clear' });
+    s.a!.transport.push({ type: 'result', subtype: 'success', session_id: cleared, is_error: false, duration_ms: 1, num_turns: 0, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed' });
+    await until(() => engineIdOf(s.a!) === cleared, 'the new engine session');
+    o.send({ t: 'armed', fence: 1 });
+    expect(await o.next('disarm')).toEqual({ t: 'disarm', fence: 1 });
+    expect(releasing(s.a!), 'the new engine session is not stopped under the old one’s mark').toBe(false);
+    expect(logs.some((line) => line.includes(`cancelled at the step: it moved on from engine session ${before}`))).toBe(true);
+    await until(() => asked.length === 2, 'the ask for the new one', IDLE_MS * 4);
+    expect(asked[1]!.engineSessionId).toBe(cleared);
+  });
+
   it('reads the due time again after the answer: a turn that ran during the call puts it back on its clock', async () => {
     const asked: ReleaseTarget[] = [];
     let answer!: (verdict: ReleaseVerdict) => void;
