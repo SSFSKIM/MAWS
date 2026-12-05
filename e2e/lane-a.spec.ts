@@ -2674,6 +2674,46 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
+  // The Task Board's B7c (MAWS #1055): a card's link to a file in the app. The case's session is the task's asker (its
+  // engine session the pin's), so a relative path link opens the file of that session's working folder, in the viewer a
+  // transcript's path chip opens, through the same registered open; a link naming one of the task's files opens it at
+  // full size, read over the wire as its tile is.
+  test('the Task Board’s links to files: a relative path link opens the asker’s file in the transcript’s viewer, and a link naming the task’s picture opens it at full size (B7c)', async () => {
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 7 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const notes = c.repo.path('notes.md');
+    writeFileSync(notes, '# Rotation notes\n\nThe console asked for a login after step 2.\n');
+    const picture = media('console.png');
+    storeWithFiles(boardHome(c.store), [picture], (tasks) => {
+      Object.assign(tasks.t1!, { body: 'Read [the notes](notes.md), then compare [console](console.png) with what you see.', files: [fileRecordOf(picture)] });
+    });
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    // a link naming the task's picture: at full size, Escape back to the link
+    const shot = card.locator('[data-task-markdown]').getByRole('button', { name: 'console', exact: true });
+    await shot.click({ timeout: 15_000 });
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(await dialog.locator('img').evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([160, 90]);
+    await test.info().attach('b7c-app-attached-link-full-size', { body: await page.screenshot(), contentType: 'image/png' });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(shot).toBeFocused();
+    // a relative path link: the transcript's own path link, opening the asker's file beside its chat
+    const link = card.locator('[data-task-markdown] [data-chip="path"][data-path="notes.md"]');
+    await expect(link).toBeVisible();
+    await test.info().attach('b7c-app-card-links', { body: await page.screenshot(), contentType: 'image/png' });
+    await link.click();
+    const viewer = page.locator(`[data-file-viewer][data-path="${notes}"]`);
+    await expect(viewer, 'the asker’s notes in the transcript’s viewer').toBeVisible({ timeout: 20_000 });
+    await expect(viewer).toContainText('The console asked for a login after step 2.', { timeout: 20_000 });
+    await test.info().attach('b7c-app-path-link-opened', { body: await page.screenshot(), contentType: 'image/png' });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
   // The Task Board's B7, M7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M7's Proves; Z.k, K38): the
   // person attaches in the app, over the stand-in at the set's version 7. A file picked is staged over the wire, its bytes
   // in pieces of at most a MiB (the wire takes no larger), committed to the stand-in's `task stage -` whole, which copies

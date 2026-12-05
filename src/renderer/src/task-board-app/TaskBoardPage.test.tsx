@@ -7,14 +7,18 @@ import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, BoardTask } from '@shared/task-board/model';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import { record } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { openTaskBoard } from '../main/task-board';
 import { useLayout } from '../stores/layout';
+import { useSessions } from '../stores/sessions';
 import { BOARD_SHOWN_MS, connectTaskBoard, resetTaskBoardStore } from '../stores/task-board';
 import { BOARD_WORDS, type TaskBoardHost } from '../task-board';
 import { PIN_LIST, pinTask } from '../task-board/test-support/pin';
 import { daemonLink } from '../test-support/daemon-link';
 import { resetShellStores } from '../test-support/shell-stores';
+import { registerTranscriptActions } from '../transcript';
 import { TASKS } from './copy';
 import { appTaskBoardHost } from './host';
 import { TaskBoardPage } from './TaskBoardPage';
@@ -288,5 +292,65 @@ describe('the board’s page and the person’s files', () => {
     expect((fake.invoked('taskBoard.stage') as { step: string }[]).map((step) => step.step)).toEqual(['begin', 'append', 'commit']);
     act(() => fireEvent.click(press('Comment')));
     expect(lineOf(fake, 0)).toEqual({ v: 1, key: expect.stringMatching(/^[0-9a-f-]{36}$/), act: 'comment', task: 't1', text: '', wake: null, files: [{ id: STAGED.id, name: 'shot.png' }] });
+  });
+});
+
+// The Task Board's B7c (MAWS #1055): a card's path link opens as a transcript's path chip does, through the window's
+// registered `openFile` (tools/code/open-file.ts's, in the app), for the session that wrote the link's words: the
+// record on this machine whose engine session the task records (the body's asker, a comment's author), or one that went
+// on from it (board 940's `continuedFrom`), whose working folder a relative path resolves against there. A session with
+// no record here falls back to the one the main area shows, and with none to this machine's latest session.
+describe('a card’s path link (B7c)', () => {
+  const ASKED_BY = pinTask().askers[0]!.session;
+  const HELPER = '5eed0000-0000-4000-8000-0000000000b2';
+  const BODY = 'See [a](/abs/x.md), [b](/abs/x.png#L3), [c](rel/x.md) and ![d](shots/d.png).';
+  const COMMENT = { n: 1, seq: 3, by: { session: HELPER, alias: 'reviewer', agent: null }, at: '2026-11-27T16:10:00.000Z', text: 'Mine: [e](notes/e.md)', outcome: null };
+  let openFile: ReturnType<typeof vi.fn>;
+  let unregister: () => void;
+  beforeEach(() => {
+    openFile = vi.fn();
+    unregister = registerTranscriptActions({ openFile });
+  });
+  afterEach(() => unregister());
+  const sessions = (...records: ReturnType<typeof record>[]) => act(() => useSessions.setState({ records: new Map(records.map((entry) => [entry.appId, entry])) }));
+  const press = (selector: string) => act(() => fireEvent.click(card('t1')!.querySelector(selector)!));
+  const pressBody = () => {
+    for (const path of ['/abs/x.md', '/abs/x.png', 'rel/x.md']) press(`[data-task-markdown] [data-chip="path"][data-path="${path}"]`);
+    press('[data-task-markdown] [data-chip="image"][data-path="shots/d.png"]');
+  };
+  async function openedAt(body: string, comments: BoardTask['comments'] = []) {
+    await opened('t1', ON(), read([pinTask({ body, comments }), ...PIN_LIST.tasks.slice(1)]));
+  }
+
+  it('hands the registered openFile the path, its line and the asker’s session; a comment’s link, its author’s', async () => {
+    sessions(record('other', { engineSessionId: 'eng-other' as SessionId }), record('asker', { engineSessionId: ASKED_BY as SessionId }), record('helper', { engineSessionId: HELPER as SessionId }));
+    await openedAt(BODY, [COMMENT]);
+    pressBody();
+    press('[data-task-event="agent"] [data-chip="path"][data-path="notes/e.md"]');
+    expect(openFile.mock.calls).toEqual([
+      ['/abs/x.md', undefined, 'asker'],
+      ['/abs/x.png', 3, 'asker'],
+      ['rel/x.md', undefined, 'asker'],
+      ['shots/d.png', undefined, 'asker'],
+      ['notes/e.md', undefined, 'helper'],
+    ]);
+  });
+
+  it('takes the session that went on from the asker’s, and none of another machine’s', async () => {
+    sessions(record(`${'r'.repeat(22)}/remote` as AppSessionId, { engineSessionId: ASKED_BY as SessionId }), record('later', { engineSessionId: 'eng-later' as SessionId, continuedFrom: [ASKED_BY as SessionId] }));
+    await openedAt(BODY);
+    pressBody();
+    expect(openFile.mock.calls.map((call) => call[2])).toEqual(['later', 'later', 'later', 'later']);
+  });
+
+  it('falls back, where no session of this machine is the writer’s, to the one the main area shows, and with none to the latest', async () => {
+    sessions(record('older', { engineSessionId: 'eng-older' as SessionId, updatedAt: '2026-11-01T10:00:00.000Z' }), record('latest', { engineSessionId: 'eng-latest' as SessionId, updatedAt: '2026-11-20T10:00:00.000Z' }), record('gone', { engineSessionId: 'eng-gone' as SessionId, archived: true, updatedAt: '2026-11-30T10:00:00.000Z' }));
+    await openedAt(BODY);
+    press('[data-task-markdown] [data-chip="path"][data-path="/abs/x.md"]');
+    expect(openFile.mock.calls).toEqual([['/abs/x.md', undefined, 'latest']]);
+    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: 'older' as AppSessionId }));
+    act(() => openTaskBoard('t1'));
+    press('[data-task-markdown] [data-chip="path"][data-path="/abs/x.md"]');
+    expect(openFile.mock.calls.at(-1)).toEqual(['/abs/x.md', undefined, 'older']);
   });
 });
