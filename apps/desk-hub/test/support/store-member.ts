@@ -299,9 +299,10 @@ export class StoreMember {
   /**
    * The feed by either way in; answers the feed, or the refusal's status.
    *   - The browser's, on the site's road (`road: 'site'`): dispatched in Miniflare under the site's URL with the site's
-   *     `Origin` and no Fetch Metadata, Chromium's handshake, which the store's Origin rule is for. A server's close of a
-   *     socket on that road is not seen by its client within a test's time (Miniflare's client waits for the TCP end),
-   *     so a suite that watches a feed close takes the next road.
+   *     `Origin` and no Fetch Metadata, Chromium's handshake, which the store's Origin rule is for. A server's close is
+   *     seen on this road as on the next, about ten seconds after it is sent (`Feed.ended`): the close frame arrives at
+   *     once, and Miniflare's client reports the close only when workerd ends the connection (measured for Fleet Web's
+   *     M4, docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md).
    *   - The browser's, through the stand-in's proxy (the default): the same `Origin` and cookie, with
    *     `Sec-Fetch-Site: same-origin`, which the Worker's own guard reads before the store's rule (the proxy readdresses
    *     the request, so without it the guard would compare the site's origin with a loopback one); the store admits an

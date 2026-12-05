@@ -1,0 +1,223 @@
+// The page's one state (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M3 and M4): what the site says
+// of itself and who Access signed in, then this browser's session held against its record (`sessionAtStart`), and from
+// there the gate (pairing, the sign-in), the signed-in page with its copy of the store, or one of the two states that are
+// neither: a session the hub could not be reached to end, and a session of another Access identity.
+//
+// Any `401 no-session` from a route of the store, and the feed's `4403`, leave the signed-in page at once: the copy is
+// emptied before anything else, and what shows instead is read from the `detail` (`not-yours`: another identity's; any
+// other: signed out, the paired device kept). A redirect to Access's sign-in reloads the page once, into Access.
+import type { CertifiedKey, Passkey, PressCertificate } from 'org-protocol';
+import type { DeviceStore } from './session/device';
+import { HubError, siteHub, type Me, type PairingHub } from './session/hub';
+import { PairingController } from './session/pairing';
+import { endSession, sessionAtStart, signIn, SignInError, type FleetSession, type SessionAtStart, type SessionDeps, type SessionStore } from './session/sign-in';
+import type { SiteInfo } from '../worker/site-info';
+import { readSiteInfo } from './site';
+import { AccessEnded, StoreClient, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
+import { LiveCopy } from './store/copy';
+import { pressing, type Pressing } from './store/press';
+
+export type Failure = 'signed-out' | 'not-a-member' | 'unavailable' | 'refused' | 'site';
+
+export type FleetView =
+  | { at: 'loading' }
+  | { at: 'failed'; reason: Failure }
+  | { at: 'gate'; me: Me; pairing: PairingController; signingIn: boolean; refusal: SignInError | null }
+  | { at: 'signed-in'; me: Me; session: FleetSession; copy: LiveCopy; acts: Pressing; signingOut: boolean }
+  | { at: 'not-ended'; me: Me; trying: boolean }
+  | { at: 'another-identity'; me: Me };
+
+export type FleetDeps = {
+  transport: StoreTransport;
+  sessions: SessionStore;
+  devices: DeviceStore;
+  /** M3's two: the only functions that reach a passkey. */
+  createPasskey: (me: Me, rpId: string, exclude: Passkey[]) => Promise<Passkey>;
+  certifyWith: (rpId: string, paired: Passkey | null) => (certificate: PressCertificate) => Promise<CertifiedKey>;
+  /** The site's origin and its host, the passkey's relying party. */
+  origin: string;
+  rpId: string;
+  /** A navigation to the page again, which Access takes over when its own session has ended. */
+  reload: () => void;
+  log?: (line: string, error?: unknown) => void;
+};
+
+type Ready = { me: Me; site: SiteInfo; hub: PairingHub; client: StoreClient; session: SessionDeps };
+
+export class FleetController {
+  #view: FleetView = { at: 'loading' };
+  #listeners = new Set<() => void>();
+  #ready: Ready | null = null;
+  #stopped = false;
+  #reloaded = false;
+  #unlisten: Array<() => void> = [];
+  /** Raised by every boot, so an older one's answer lands nowhere. */
+  #boot = 0;
+
+  constructor(private readonly deps: FleetDeps) {}
+
+  view = (): FleetView => this.#view;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  };
+
+  /** What the site says of itself, who Access signed in, and then this browser's session as the hub holds it. */
+  async start(): Promise<void> {
+    const boot = ++this.#boot;
+    this.#stopped = false;
+    this.#leave();
+    this.#set({ at: 'loading' });
+    const { transport } = this.deps;
+    const hub = siteHub((path, init) => transport.fetch(path, init ?? {}));
+    let site: SiteInfo, me: Me;
+    try {
+      [site, me] = await Promise.all([
+        readSiteInfo((input) => transport.fetch(String(input), {})).catch((error: unknown): never => {
+          throw new BootFailure('site', error);
+        }),
+        hub.me(),
+      ]);
+    } catch (error) {
+      if (boot === this.#boot) this.#set({ at: 'failed', reason: failureOf(error) });
+      return;
+    }
+    const client = new StoreClient(transport);
+    this.#unlisten.forEach((off) => off());
+    this.#unlisten = [client.onLost((lost) => this.#lost(lost)), client.onAccessEnded(() => this.#accessEnded())];
+    const ready: Ready = { me, site, hub, client, session: { client, store: this.deps.sessions, org: me.org.id, member: me.member.id, origin: this.deps.origin, log: this.deps.log } };
+    let atStart: SessionAtStart;
+    try {
+      atStart = await sessionAtStart(ready.session);
+    } catch (error) {
+      if (boot === this.#boot) this.#set({ at: 'failed', reason: error instanceof AccessEnded ? 'signed-out' : 'unavailable' });
+      return;
+    }
+    if (boot !== this.#boot) return;
+    this.#ready = ready;
+    await this.#enter(atStart);
+  }
+
+  /** The sign-in from the gate: the paired passkey where the browser holds its record, any of the member's where not. */
+  signIn = async (): Promise<void> => {
+    const view = this.#view;
+    const ready = this.#ready;
+    if (view.at !== 'gate' || view.signingIn || ready === null) return;
+    this.#set({ ...view, signingIn: true, refusal: null });
+    const pairing = view.pairing.view();
+    const paired = pairing.record !== null && !pairing.foreign ? pairing.record.passkey : null;
+    try {
+      await this.#enter(await signIn({ ...ready.session, certify: this.deps.certifyWith(this.deps.rpId, paired) }));
+    } catch (error) {
+      if (this.#view.at !== 'gate') return;
+      (this.deps.log ?? defaultLog)('signing in', error);
+      this.#set({ ...this.#view, signingIn: false, refusal: error instanceof SignInError ? error : new SignInError('refused', messageOf(error)) });
+    }
+  };
+
+  /** Ends the session at the hub, asked for. */
+  signOut = async (): Promise<void> => {
+    const view = this.#view;
+    if (view.at !== 'signed-in' || view.signingOut || this.#ready === null) return;
+    this.#set({ ...view, signingOut: true });
+    view.copy.stop();
+    await this.#enter(await endSession(this.#ready.session));
+  };
+
+  /** Tries again to end the session the hub could not be reached to end. */
+  endAgain = async (): Promise<void> => {
+    const view = this.#view;
+    if (view.at !== 'not-ended' || view.trying || this.#ready === null) return;
+    this.#set({ ...view, trying: true });
+    await this.#enter(await endSession(this.#ready.session));
+  };
+
+  stop(): void {
+    this.#stopped = true;
+    this.#boot++;
+    this.#leave();
+    this.#unlisten.forEach((off) => off());
+    this.#listeners.clear();
+  }
+
+  // ---- Between states ----------------------------------------------------------------------------------------------
+
+  async #enter(atStart: SessionAtStart): Promise<void> {
+    const ready = this.#ready!;
+    const { me } = ready;
+    this.#leave();
+    switch (atStart.kind) {
+      case 'signed-in': {
+        const copy = new LiveCopy(ready.client, { ended: () => this.#lost('ended'), log: this.deps.log });
+        const acts = pressing({ client: ready.client, session: atStart.session, copy });
+        this.#set({ at: 'signed-in', me, session: atStart.session, copy, acts, signingOut: false });
+        copy.start();
+        return;
+      }
+      case 'not-ended':
+        (this.deps.log ?? defaultLog)('ending the session', atStart.why);
+        return this.#set({ at: 'not-ended', me, trying: false });
+      case 'another-identity':
+        return this.#set({ at: 'another-identity', me });
+      case 'signed-out': {
+        const { site, hub } = ready;
+        const pairing = new PairingController({ site, me, store: this.deps.devices, hub, createPasskey: this.deps.createPasskey, rpId: this.deps.rpId, log: this.deps.log });
+        this.#set({ at: 'gate', me, pairing, signingIn: false, refusal: null });
+        await pairing.load();
+        return;
+      }
+    }
+  }
+
+  /** A session lost under the signed-in page: nothing of the store is shown from this moment. */
+  #lost(lost: Lost): void {
+    const view = this.#view;
+    if (view.at !== 'signed-in' || this.#ready === null) return;
+    view.copy.stop();
+    if (lost === 'not-yours') return void this.#enter({ kind: 'another-identity' });
+    const ready = this.#ready;
+    void ready.session.store
+      .forget(ready.me.org.id)
+      .catch((error: unknown) => (this.deps.log ?? defaultLog)('clearing the sign-in’s record', error))
+      .then(() => this.#enter({ kind: 'signed-out' }));
+    this.#set({ at: 'loading' });
+  }
+
+  #accessEnded(): void {
+    if (this.#reloaded) return;
+    this.#reloaded = true;
+    this.deps.reload();
+  }
+
+  /** Stops what the state being left runs. */
+  #leave(): void {
+    const view = this.#view;
+    if (view.at === 'signed-in') view.copy.stop();
+    if (view.at === 'gate') view.pairing.stop();
+  }
+
+  #set(view: FleetView): void {
+    if (this.#stopped) return;
+    this.#view = view;
+    for (const listener of [...this.#listeners]) listener();
+  }
+}
+
+class BootFailure extends Error {
+  constructor(
+    readonly reason: Failure,
+    cause: unknown,
+  ) {
+    super(reason, { cause });
+  }
+}
+
+function failureOf(error: unknown): Failure {
+  if (error instanceof BootFailure) return error.reason;
+  if (error instanceof HubError) return error.reason;
+  return 'unavailable';
+}
+
+const messageOf = (error: unknown) => (error instanceof StoreUnreachable ? 'The hub didn’t answer. Try again.' : error instanceof Error ? error.message : String(error));
+const defaultLog = (line: string, error?: unknown) => console.error(`fleet: ${line}`, error);

@@ -10,9 +10,9 @@ import type { Me } from './hub';
 import { asksToInstall } from './install';
 import type { PairingController } from './pairing';
 
-const PRIMARY =
+export const PRIMARY =
   'flex h-8 items-center justify-center rounded-sm bg-accent font-medium text-bg outline-accent pointer-coarse:h-11 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:bg-bg-hover disabled:text-fg-faint disabled:hover:opacity-100';
-const QUIET = 'self-center rounded-sm px-2 text-ui-sm text-fg-muted underline-offset-2 outline-accent pointer-coarse:min-h-11 hover:text-fg hover:underline focus-visible:outline-2';
+export const QUIET = 'self-center rounded-sm px-2 text-ui-sm text-fg-muted underline-offset-2 outline-accent pointer-coarse:min-h-11 hover:text-fg hover:underline focus-visible:outline-2';
 
 /** One step: a box in the middle of the ground, its heading, and what it holds. */
 export function Step({ id, heading, children, below }: { id: string; heading: string; children: ReactNode; below?: ReactNode }) {
@@ -61,7 +61,19 @@ function InstallStep({ onContinue }: { onContinue(): void }) {
   );
 }
 
-function PairStep({ controller, note, blocked }: { controller: PairingController; note: string | null; blocked: boolean }) {
+/** The sign-in as the gate offers it: the controller's, whether it is under way, and why the last one was refused. */
+export type GateSignIn = { start(): void; busy: boolean; refusal: string | null };
+
+function Refusal({ refusal }: { refusal: string | null }) {
+  if (refusal === null) return null;
+  return (
+    <p data-testid="sign-in-refusal" role="alert" className="m-0 text-danger">
+      {refusal}
+    </p>
+  );
+}
+
+function PairStep({ controller, note, blocked, signIn }: { controller: PairingController; note: string | null; blocked: boolean; signIn?: GateSignIn }) {
   const [code, setCode] = useState('');
   const [refusal, setRefusal] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
@@ -85,13 +97,21 @@ function PairStep({ controller, note, blocked }: { controller: PairingController
       id="pair"
       heading={GATE.pair.heading}
       below={
-        blocked && (
-          <button type="button" className={QUIET} onClick={() => void controller.forget()}>
-            {GATE.forget}
-          </button>
-        )
+        <>
+          {signIn && (
+            <button type="button" className={QUIET} disabled={signIn.busy} onClick={signIn.start}>
+              {signIn.busy ? GATE.listed.signingIn : GATE.passkeyHeld}
+            </button>
+          )}
+          {blocked && (
+            <button type="button" className={QUIET} onClick={() => void controller.forget()}>
+              {GATE.forget}
+            </button>
+          )}
+        </>
       }
     >
+      <Refusal refusal={signIn?.refusal ?? null} />
       {note !== null && (
         <p data-testid="pair-note" role="status" className="-mt-2 text-fg-muted">
           {note}
@@ -146,7 +166,7 @@ function Fingerprint({ value }: { value: string }) {
   );
 }
 
-export function Gate({ controller, me, signIn }: { controller: PairingController; me: Me; signIn?: () => void }) {
+export function Gate({ controller, me, signIn }: { controller: PairingController; me: Me; signIn?: GateSignIn }) {
   const view = useSyncExternalStore(controller.subscribe, controller.view);
   const [continued, setContinued] = useState(false);
   const forget = (
@@ -168,7 +188,7 @@ export function Gate({ controller, me, signIn }: { controller: PairingController
     // Asked before pairing, never over a pairing this browser already has (ux-wave's answer 3).
     if (record === null && !continued && asksToInstall(navigator as Navigator & { standalone?: boolean })) return <InstallStep onContinue={() => setContinued(true)} />;
     const note = record === null ? null : record.state.kind === 'expired' ? GATE.pair.expired : GATE.pair.removed;
-    return <PairStep controller={controller} note={note} blocked={record?.state.kind === 'removed'} />;
+    return <PairStep controller={controller} note={note} blocked={record?.state.kind === 'removed'} signIn={signIn} />;
   }
   if (record.state.kind === 'pending') {
     return (
@@ -192,8 +212,9 @@ export function Gate({ controller, me, signIn }: { controller: PairingController
   return (
     <Step id="listed" heading={GATE.listed.heading} below={forget}>
       <p className="-mt-2 text-fg-muted">{GATE.listed.what(me.org.name)}</p>
-      <button type="button" className={PRIMARY} disabled={signIn === undefined} onClick={signIn}>
-        {GATE.listed.signIn}
+      <Refusal refusal={signIn?.refusal ?? null} />
+      <button type="button" className={PRIMARY} disabled={signIn === undefined || signIn.busy} onClick={signIn?.start}>
+        {signIn?.busy ? GATE.listed.signingIn : GATE.listed.signIn}
       </button>
     </Step>
   );

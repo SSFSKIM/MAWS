@@ -34,7 +34,10 @@ export const GATE = {
     heading: 'Paired',
     what: (org: string) => `This browser is a device of ${org}.`,
     signIn: 'Sign in with your passkey',
+    signingIn: 'Signing in…',
   },
+  /** On the pairing step: a browser that lost its record still holds its passkey, which signs it in with no Mac. */
+  passkeyHeld: 'Paired already? Sign in with your passkey',
   foreign: {
     heading: 'Another person’s pairing',
     what: 'This browser holds the pairing of someone other than who is signed in. Forget it to pair your own.',
@@ -50,6 +53,31 @@ export const GATE = {
   retry: 'Try again',
   reload: 'Reload',
 } as const;
+
+/** The states of a session that are neither the gate nor the signed-in page (M4). */
+export const SESSION = {
+  notEnded: {
+    heading: 'Still signed in at the hub',
+    what: 'This browser couldn’t reach the hub to end its session, so it is still signed in there. Try again to end it.',
+    trying: 'Ending…',
+  },
+  anotherIdentity: {
+    heading: 'Signed in as someone else',
+    what: (email: string) => `Access signed this browser in as ${email}, but it holds a Fleet session of another sign-in. Only that sign-in can end it.`,
+    how: 'Sign out of Access and sign in as that person, then try again.',
+    signOut: 'Sign out of Access',
+  },
+  signedIn: {
+    heading: 'Fleet',
+    who: (email: string) => `Signed in as ${email}.`,
+    none: 'No Mac serves the store to you yet.',
+    signOut: 'Sign out',
+    signingOut: 'Signing out…',
+  },
+} as const;
+
+/** Access's own sign-out, on the host it guards. */
+export const ACCESS_SIGN_OUT = '/cdn-cgi/access/logout';
 
 /** Why a pairing did not start or finish, in the page's words. */
 export function refusalOf(error: unknown): string {

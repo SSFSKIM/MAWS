@@ -3,12 +3,14 @@
 // which is the `HUB_ORIGIN` the site's Worker is given, so the code it makes names the hub this site is backed by), its
 // confirmations typed on its stdin as the owner types them at the terminal. Its keys are written as `deployment admin
 // init` writes them, into a scratch directory (init refuses a temporary root; the local hub's other verbs do not). The
-// org is rooted once per rig by its `genesis`, since a hub roots one org once.
+// org is rooted once per rig by its `genesis`, since a hub roots one org once. Where the command has no verb for a
+// change a spec needs (a second member), `accept` signs the head's successor with the same root key, as the command
+// would, and posts it as the admin.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { generateSigningKey } from 'org-protocol';
+import { generateSigningKey, isSignedOrgState, signOrgState, stateHash, type OrgState } from 'org-protocol';
 
 const DESK_HUB = resolve(import.meta.dirname, '../../desk-hub');
 /** The org's admin, whom the hub's stand-in admits and the rig signs Access's assertion for. */
@@ -25,6 +27,8 @@ export type AdminRun = {
 export type Admin = {
   /** `deployment admin <args>` against the rig's hub as the org's admin. */
   run(args: string[]): AdminRun;
+  /** The head's successor, changed by `edit` and signed by the admin's root key, accepted by the hub. */
+  accept(edit: (state: OrgState) => void): Promise<void>;
   close(): void;
 };
 
@@ -62,5 +66,18 @@ export async function rootOrg(hub: string): Promise<Admin> {
   const genesis = run(['genesis', '--yes', '--recovery', join(scratch, 'volume-recovery.json')]);
   const code = await genesis.exit;
   if (code !== 0) throw new Error(`deployment admin genesis exited ${code}:\n${genesis.out()}`);
-  return { run, close: () => rmSync(scratch, { recursive: true, force: true }) };
+  const accept = async (edit: (state: OrgState) => void) => {
+    const asAdmin = { 'x-desk-standin-user': ADMIN };
+    const { head } = (await (await fetch(`${hub}/api/org/state`, { headers: asAdmin })).json()) as { head: unknown };
+    if (!isSignedOrgState(head)) throw new Error('the hub serves no head');
+    const state = structuredClone(head.state);
+    state.version += 1;
+    state.prev = await stateHash(head.state);
+    const now = new Date().toISOString();
+    state.issued = now > head.state.issued ? now : head.state.issued;
+    edit(state);
+    const posted = await fetch(`${hub}/api/org/state`, { method: 'POST', headers: { ...asAdmin, 'content-type': 'application/json' }, body: JSON.stringify(await signOrgState(state, [stepUp])) });
+    if (posted.status !== 201) throw new Error(`the successor was refused: ${posted.status} ${await posted.text()}`);
+  };
+  return { run, accept, close: () => rmSync(scratch, { recursive: true, force: true }) };
 }

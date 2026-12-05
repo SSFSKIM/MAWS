@@ -1,0 +1,245 @@
+// Every call of the store's member routes (Z4: apps/org-protocol/src/store-member.ts and store-session.ts), as the
+// page makes them (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M4). Each asks the site's own origin,
+// which hands it to the hub's Worker untouched; the session's cookie is the hub's, which the page never sees.
+//
+// What comes back is held to Z4's guards: an answer out of its shape is the hub's fault and is no answer. A refusal is
+// read by its `error`, and a `401 no-session` by its `detail` (the hub gives one always): `not-yours` says Access signed
+// the browser in as another member while this browser's session is alive at the hub; any other is a session that ended
+// or never was. On every route but the sign-in's two, such a `401` is told to `onLost`'s listeners before the call
+// throws, so whoever shows the store stops at once. An opaque redirect is Access's own sign-in, never a `401`: it is told
+// to `onAccessEnded`'s listeners, and the page reloads into it as a navigation.
+import {
+  isStoreBytesAnswer,
+  isStoreChallenge,
+  isStoreIndex,
+  isStoreMachines,
+  isStoreMark,
+  isStorePressView,
+  isStoreRecordsReadAnswer,
+  isStoreSession,
+  isStoreStreamRead,
+  STORE_MEMBER_PATHS,
+  storeCancelPath,
+  storeIndexPath,
+  storeMarksPath,
+  storePressesPath,
+  storePressPath,
+  storeRecordsPath,
+  storeStreamPath,
+  storeUploadPath,
+  type Hex64,
+  type StoreBytesAnswer,
+  type StoreChallenge,
+  type StoreIndex,
+  type StoreMachines,
+  type StoreMark,
+  type StoreMarkCall,
+  type StorePressView,
+  type StorePushCall,
+  type StoreRecordsReadAnswer,
+  type StoreSession,
+  type StoreSessionCall,
+  type StoreStreamRead,
+} from 'org-protocol';
+
+/** The feed's socket as the page reads it: text frames, and how it closed. */
+export type FeedSocket = {
+  send(text: string): void;
+  close(): void;
+  listen(on: { message(text: string): void; closed(code: number): void }): void;
+};
+
+/** How the page reaches its own origin: a fetch, and the feed's socket once it is open. */
+export type StoreTransport = {
+  fetch(path: string, init: RequestInit): Promise<Response>;
+  /** Opens a WebSocket at `path` of the site's `wss://` origin; rejects when it closes before it opened. */
+  connect(path: string): Promise<FeedSocket>;
+};
+
+/** The browser's own: same-origin, never redirected, never cached. */
+export function browserTransport(): StoreTransport {
+  return {
+    fetch: (path, init) => fetch(path, { credentials: 'same-origin', redirect: 'manual', cache: 'no-store', ...init }),
+    connect: (path) =>
+      new Promise((resolve, reject) => {
+        const socket = new WebSocket(`wss://${location.host}${path}`);
+        let open = false;
+        let on: Parameters<FeedSocket['listen']>[0] | null = null;
+        socket.addEventListener('open', () => {
+          open = true;
+          resolve({ send: (text) => socket.send(text), close: () => socket.close(), listen: (listener) => void (on = listener) });
+        });
+        socket.addEventListener('message', (event) => on?.message(String(event.data)));
+        socket.addEventListener('close', (event) => {
+          if (open) on?.closed(event.code);
+          else reject(new StoreUnreachable(`${path}: the feed closed before it opened (${event.code})`));
+        });
+      }),
+  };
+}
+
+/** A refusal the hub (or the site's Worker) answered: its status and its body's `error`, with what else it said. */
+export class StoreRefused extends Error {
+  constructor(
+    readonly status: number,
+    readonly error: string,
+    readonly detail?: string,
+    /** A press's refusal by the hub's check (`press-refused`). */
+    readonly refusal?: string,
+  ) {
+    super(`${status} ${error}${detail === undefined ? '' : ` (${detail})`}${refusal === undefined ? '' : ` ${refusal}`}`);
+  }
+}
+
+/** No answer to use: the site was not reached, or answered what is not its shape, or failed (5xx). */
+export class StoreUnreachable extends Error {}
+
+/** Access's own session ended: a request was redirected to its sign-in. */
+export class AccessEnded extends Error {}
+
+/** How a lost session reads: another Access identity's, or ended (missing, ended, or any other detail). */
+export type Lost = 'not-yours' | 'ended';
+
+const readLost = (detail: string | undefined): Lost => (detail === 'not-yours' ? 'not-yours' : 'ended');
+
+const JSON_TYPE = { 'content-type': 'application/json' };
+
+export class StoreClient {
+  #lost = new Set<(lost: Lost) => void>();
+  #accessEnded = new Set<() => void>();
+
+  constructor(private readonly transport: StoreTransport) {}
+
+  /** Told every `401 no-session` of a route that is not the sign-in's, before the call throws. */
+  onLost(listener: (lost: Lost) => void): () => void {
+    this.#lost.add(listener);
+    return () => void this.#lost.delete(listener);
+  }
+
+  /** Told every redirect to Access's sign-in. */
+  onAccessEnded(listener: () => void): () => void {
+    this.#accessEnded.add(listener);
+    return () => void this.#accessEnded.delete(listener);
+  }
+
+  // ---- The sign-in's (V1) ----------------------------------------------------------------------------------------
+
+  challenge(): Promise<StoreChallenge> {
+    return this.#call(STORE_MEMBER_PATHS.challenge, { method: 'POST' }, isStoreChallenge, true);
+  }
+
+  /** `POST /api/store/session`: the hub sets its cookie with the answer. */
+  signIn(call: StoreSessionCall): Promise<StoreSession> {
+    return this.#call(STORE_MEMBER_PATHS.session, { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(call) }, isStoreSession, true);
+  }
+
+  session(): Promise<StoreSession> {
+    return this.#call(STORE_MEMBER_PATHS.session, {}, isStoreSession);
+  }
+
+  /** Ends this browser's session at the hub. */
+  async signOut(): Promise<void> {
+    await this.#call(STORE_MEMBER_PATHS.session, { method: 'DELETE' }, isDone);
+  }
+
+  // ---- Reading -----------------------------------------------------------------------------------------------------
+
+  machines(): Promise<StoreMachines> {
+    return this.#call(STORE_MEMBER_PATHS.machines, {}, isStoreMachines);
+  }
+
+  index(ref: string): Promise<StoreIndex> {
+    return this.#call(storeIndexPath(ref), {}, isStoreIndex);
+  }
+
+  records(ref: string, kind: string, ids: string[]): Promise<StoreRecordsReadAnswer> {
+    return this.#call(storeRecordsPath(ref), { method: 'POST', headers: JSON_TYPE, body: JSON.stringify({ v: 1, kind, ids }) }, isStoreRecordsReadAnswer);
+  }
+
+  stream(ref: string, at: { kind: string; project: string; writer: string; after: number }): Promise<StoreStreamRead> {
+    return this.#call(storeStreamPath(ref, at), {}, isStoreStreamRead);
+  }
+
+  mark(ref: string, call: StoreMarkCall): Promise<StoreMark> {
+    return this.#call(storeMarksPath(ref), { method: 'PUT', headers: JSON_TYPE, body: JSON.stringify(call) }, isStoreMark);
+  }
+
+  // ---- Acting ------------------------------------------------------------------------------------------------------
+
+  upload(ref: string, sha256: Hex64, bytes: Uint8Array<ArrayBuffer>): Promise<StoreBytesAnswer> {
+    return this.#call(storeUploadPath(ref, sha256), { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: bytes }, isStoreBytesAnswer);
+  }
+
+  /** Posts a press as the text it was signed into; `made` is false where the hub held the same press already. */
+  async press(ref: string, text: string): Promise<{ view: StorePressView; made: boolean }> {
+    const { value, status } = await this.#ask(storePressesPath(ref), { method: 'POST', headers: JSON_TYPE, body: text }, isStorePressView);
+    return { view: value, made: status === 201 };
+  }
+
+  fate(ref: string, key: string): Promise<StorePressView> {
+    return this.#call(storePressPath(ref, key), {}, isStorePressView);
+  }
+
+  cancel(ref: string, key: string): Promise<StorePressView> {
+    return this.#call(storeCancelPath(ref, key), { method: 'POST' }, isStorePressView);
+  }
+
+  keepPush(call: StorePushCall): Promise<void> {
+    return this.#call(STORE_MEMBER_PATHS.push, { method: 'PUT', headers: JSON_TYPE, body: JSON.stringify(call) }, isDone).then(() => {});
+  }
+
+  dropPush(endpoint: string): Promise<void> {
+    return this.#call(STORE_MEMBER_PATHS.push, { method: 'DELETE', headers: JSON_TYPE, body: JSON.stringify({ v: 1, endpoint }) }, isDone).then(() => {});
+  }
+
+  /** The feed's socket. */
+  feed(): Promise<FeedSocket> {
+    return this.transport.connect(STORE_MEMBER_PATHS.socket);
+  }
+
+  // ---- The one way a call is made ----------------------------------------------------------------------------------
+
+  async #call<T>(path: string, init: RequestInit, guard: (value: unknown) => value is T, signIn = false): Promise<T> {
+    return (await this.#ask(path, init, guard, signIn)).value;
+  }
+
+  async #ask<T>(path: string, init: RequestInit, guard: (value: unknown) => value is T, signIn = false): Promise<{ value: T; status: number }> {
+    let response: Response;
+    try {
+      response = await this.transport.fetch(path, init);
+    } catch (error) {
+      throw new StoreUnreachable(`${path}: the site did not answer (${error instanceof Error ? error.message : String(error)})`);
+    }
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+      for (const listener of [...this.#accessEnded]) listener();
+      throw new AccessEnded(`${path}: Access's sign-in has ended`);
+    }
+    const body: unknown = await response.json().catch(() => undefined);
+    if (response.ok) {
+      if (!guard(body)) throw new StoreUnreachable(`${path}: the answer is not its shape`);
+      return { value: body, status: response.status };
+    }
+    const refused = refusalOf(body);
+    if (refused === null || response.status >= 500) throw new StoreUnreachable(`${path}: ${response.status}${refused === null ? '' : ` ${refused.error}`}`);
+    // The site's own refusal of an assertion that does not verify: Access is no longer in front of this browser's session.
+    if (response.status === 403 && refused.error === 'access') {
+      for (const listener of [...this.#accessEnded]) listener();
+      throw new AccessEnded(`${path}: Access refused the request`);
+    }
+    if (response.status === 401 && refused.error === 'no-session' && !signIn) {
+      const lost = readLost(refused.detail);
+      for (const listener of [...this.#lost]) listener(lost);
+    }
+    throw new StoreRefused(response.status, refused.error, refused.detail, refused.refusal);
+  }
+}
+
+const isDone = (value: unknown): value is { v: 1 } => typeof value === 'object' && value !== null && (value as { v?: unknown }).v === 1;
+
+/** A refusal's body, read loosely: the hub's own `error`s are Z4's, the site's and the older guard's are their own. */
+function refusalOf(body: unknown): { error: string; detail?: string; refusal?: string } | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const { error, detail, refusal } = body as Record<string, unknown>;
+  if (typeof error !== 'string') return null;
+  return { error, ...(typeof detail === 'string' ? { detail } : {}), ...(typeof refusal === 'string' ? { refusal } : {}) };
+}
