@@ -225,7 +225,8 @@ export interface SpineRoot {
   // The Task Board's B3 M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20, Q23; HR4): a release or a
   // yield has begun, said before the seam waits for `settled()`, so a part that starts work of its own stops admitting
   // it. Each part registered for it is told in its own `try`, a throw logged and passed over; it returns nothing, holds
-  // nothing and fails nothing. One-way: a release once begun never returns to loaded. Only the board's waker registers.
+  // nothing and fails nothing. One-way: a release once begun never returns to loaded. The board's waker registers, and
+  // the replays' fixture seed (it writes no further row).
   releasing?(): void;
   // P5 O3-D M6 (fix round 1; mawsd's discovery wake): whether the index holds the engine host's latest scan, its
   // discoveries applied (IndexSessionSource.discoveryApplied), and each time it comes to; and, later in the same pass, the
@@ -302,10 +303,14 @@ export function startSpine(deps: SpineDeps): SpineRoot {
         handingOver: () => hosts.handoverState?.('engine-host')?.state === 'draining', // O16 panel 1: a live handover keeps them
       })
     : null;
-  // Replay (C4 M5): run in the engine host; the fixtures table lists the checkout's probe journals (none packaged)
-  const replays = spineRuns ? registerReplayHandlers(index, hosts, bus) : null;
-  if (index.unavailable === null) seedReplayFixtures(index.fixtures, appRoot(deps.appPath));
+  // Replay (C4 M5): run in the engine host; the fixtures table lists the checkout's probe journals (none packaged), read
+  // at the first listing (replay-fixtures.ts): never on the load, whose clients wait on it, nor once a release begins
+  const seedFixtures = async (stopped: () => boolean) => {
+    if (index.unavailable === null) await seedReplayFixtures(index.fixtures, appRoot(deps.appPath), stopped);
+  };
+  const replays = spineRuns ? registerReplayHandlers(index, hosts, bus, seedFixtures) : null;
   if (replays) parts.push(['replays', () => replays.dispose()]);
+  if (replays) releasers.push(['replays', () => replays.release()]);
   if (attention) parts.push(['attention', () => attention.stop()]);
   if (attention) settling.push(attention.writing);
 
