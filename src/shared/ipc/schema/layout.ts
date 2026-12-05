@@ -16,6 +16,7 @@ import { addressOf, isAddress } from '../../machine/address';
 import { MachineRefSchema, type MachineRef } from '../../machine/ref';
 import { OrgKeySchema } from '../../machine/org-key'; // P5 O6 M5
 import { FRAME_TOKEN } from '../../files/framed'; // UX wave U6b-2
+import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Board's B7 (M4): a sealed frame's document
 
 // UX wave U4a M3: the action ids' enum typed by a named interface. Inferred, each use printed every id twice into
 // `REGISTRY`'s declaration (src/shared/ipc/registry.ts), which sits near what the compiler serializes; the wave's growing
@@ -848,6 +849,23 @@ const u6b2Commands = {
   'layout.releaseFrame': { input: z.strictObject({ token: FrameTokenSchema }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // UX wave U6b-2 end
+// The Task Board's B7 start (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J5): a sealed frame. The
+// asking page hands main a document it composed, at most SEALED_DOCUMENT_MAX bytes as UTF-8, and main answers a token of
+// its file frames whose one address serves that document from memory under the sealed frame's policy; the page releases
+// it with `layout.releaseFrame`, as any token. Neutral: the board and the question sheet frame through it alike.
+// A UTF-8 encoding takes 1 to 3 bytes for each UTF-16 code unit. So a string longer than the bound is refused by its
+// length alone, one whose every unit could take 3 bytes and still fit is taken by its length alone, and only a string
+// between the two is encoded and counted: no oversize document is ever encoded.
+export function fitsSealedDocument(document: string): boolean {
+  if (document.length > SEALED_DOCUMENT_MAX) return false;
+  if (document.length * 3 <= SEALED_DOCUMENT_MAX) return true;
+  return new TextEncoder().encode(document).length <= SEALED_DOCUMENT_MAX;
+}
+export const SealedDocumentSchema = z.string().refine(fitsSealedDocument, `at most ${SEALED_DOCUMENT_MAX} bytes as UTF-8`);
+const b7Commands = {
+  'layout.sealedFrame': { input: z.strictObject({ document: SealedDocumentSchema }), output: z.strictObject({ token: FrameTokenSchema, url: z.string() }), owner: 'main' },
+} as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+// The Task Board's B7 end
 // UX wave U6b-4a start (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4a-open-in.md, Interfaces §A): "Open in". The apps
 // found installed on this Mac, in the menu's order (Terminal and Finder always), and the hand-off of a file (at a line) or
 // of the session's working folder to one of them. Main launches with the path the daemon admits (`files.admit`), never
@@ -890,6 +908,7 @@ export const commands = {
   ...p4b2Commands, // P4-B2 K6
   ...u6eCommands, // UX wave U6e: Open File…
   ...u6b2Commands, // UX wave U6b-2
+  ...b7Commands, // the Task Board's B7: a sealed frame
   ...u6b4aCommands, // UX wave U6b-4a: Open in
   ...u6b5bCommands, // UX wave U6b-5b: zoom
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;

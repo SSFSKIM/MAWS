@@ -96,7 +96,7 @@ const DirectorySchema = z.strictObject({ directory: z.string() });
 // perf-under-load M19 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §7a, DL-53): whether
 // the holder is shown. A shown root is re-read on a timer; one only listed is not. Absent: shown, today's behaviour. The
 // unwatch names it too, so the hold given back is one of its kind. Sent only to a peer of GIT_WATCH_SHOWN_MINOR or later.
-export const GIT_WATCH_SHOWN_MINOR = 76;
+export const GIT_WATCH_SHOWN_MINOR = 77;
 const WatchSchema = z.strictObject({ directory: z.string(), shown: z.boolean().optional() });
 export type GitWatchInput = z.infer<typeof WatchSchema>;
 

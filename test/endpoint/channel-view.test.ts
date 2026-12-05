@@ -3,9 +3,9 @@
 // the scan that keeps only what the member views and stops on a byte bound, and the page published only while all it
 // read still stands, its `more` exact.
 import { describe, expect, it } from 'vitest';
-import type { HostEntry } from '@shared/ipc/schema/channel';
+import { sheetSrc, type HostEntry } from '@shared/ipc/schema/channel';
 import type { SessionRanks } from '../../src/endpoint/authorize';
-import { CHANNEL_PAGE_BYTES, HEARD_MAX, PlacementBook, publish, readViewable, SCAN_ENTRIES, viewable, type EntrySession } from '../../src/endpoint/channel-view';
+import { CHANNEL_PAGE_BYTES, Epoch, HEARD_MAX, judgeSheets, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SCAN_ENTRIES, SHEET_ATTEMPTS, verdictKey, viewable, viewableNow, type EntrySession } from '../../src/endpoint/channel-view';
 import type { EndpointServices } from '../../src/endpoint/services';
 import type { Placement } from '../../src/endpoint/targets';
 
@@ -26,8 +26,11 @@ const laneB = (id: number, app: string, bytes = 8): HostEntry => ({
 });
 const laneA = (id: number, session: string): HostEntry => ({ ...laneB(id, 'x'), appSessionId: null, engineSessionId: session as never, lane: 'A', src: `${PROJECT}/${session}/${id}` });
 
-/** A journal (newest first, 200 an answer and 1 MiB of them, as the spine's) and the spine's records (app → engine). */
-function spine(entries: HostEntry[], records: Record<string, string | null> = {}) {
+/**
+ * A journal (newest first, 200 an answer and 1 MiB of them, as the spine's), the spine's records (app → engine), and its
+ * `sheet.session` bindings (a sheet session → its keeper and the app session the index joins it to; absent, refused).
+ */
+function spine(entries: HostEntry[], records: Record<string, string | null> = {}, sheets: Record<string, { keeper?: string; app: string | null }> = {}) {
   const calls: Array<{ name: string; input: unknown }> = [];
   const held: Array<() => void> = [];
   let holding = false;
@@ -36,6 +39,11 @@ function spine(entries: HostEntry[], records: Record<string, string | null> = {}
   const dispatch: Dispatch = async (_owner, name, input) => {
     calls.push({ name, input });
     if (holding && name === 'session.get') await new Promise<void>((go) => held.push(go));
+    if (name === 'sheet.session') {
+      const binding = sheets[(input as { session: string }).session];
+      if (binding === undefined) return { ok: false, error: { code: 'internal', message: 'no binding' } } as never;
+      return { ok: true, value: { placement: binding.app === null ? null : { appSessionId: binding.app }, ...(binding.keeper === undefined ? {} : { keeper: binding.keeper }) } } as never;
+    }
     if (name === 'session.get') {
       const app = (input as { appSessionId: string }).appSessionId;
       const engine = records[app];
@@ -170,7 +178,7 @@ describe('a member’s read of the journal', () => {
     const book = new PlacementBook();
     const after = book.mark();
     const views = (entry: EntrySession) => viewable(entry, member, book, after);
-    return readViewable(s.dispatch, { project: PROJECT, ...ask }, views, (ids) => Promise.all(ids.map((id) => book.ensure(id, after, s.dispatch))).then(() => {})).then((r) => ({ ...r, views }));
+    return readViewable(s.dispatch, { project: PROJECT, ...ask }, views, (entries) => prepare(book, entries, after, s.dispatch)).then((r) => ({ ...r, views }));
   };
 
   it('keeps only the entries the member views, one past the page, and pages on past others’', async () => {
@@ -226,5 +234,151 @@ describe('a page published', () => {
     expect(publish(read, 2, (e) => idOf(e) !== '1' && e.appSessionId !== 'app-2', (e) => e)).toBeNull();
     expect(publish(read, 2, (e) => idOf(e) !== '3' && e.appSessionId !== 'app-2', (e) => e)).toBeNull();
     expect(publish(read, 2, () => true, (e) => e)).toBeNull(); // app-2 is viewable now: its entries may belong on the page
+  });
+});
+
+// The question sheet's C7 (a pair's visibility, the ledger's rule): a sheet entry is ranked by its pair's session S (its
+// src's), its binding read from the spine (the record's keeper K, the app session X the index joins K to), on every
+// identity where a lane's rule applies (`placed`), each applying one held to that lane's rule as today, whatever the
+// lane of the row the journal kept.
+describe('a sheet pair’s rank', () => {
+  const S = '55555555-5555-4555-8555-555555555555';
+  const K = '66666666-6666-4666-8666-666666666666';
+  const W = '77777777-7777-4777-8777-777777777777';
+  const X = 'app-x';
+  const at = new Date(Date.UTC(2026, 10, 6)).toISOString();
+  const row = (id: number, lane: 'A' | 'B', kind: 'question' | 'answered', fields: Partial<HostEntry> = {}): HostEntry => ({
+    id: String(id), project: PROJECT, appSessionId: lane === 'B' ? (X as never) : null, engineSessionId: S as never, lane, kind, text: kind, at, src: sheetSrc(PROJECT, S, 'q1', kind), ...fields,
+  });
+  // a lane A row of the question, a lane B row of its outcome, and the other way about: each kept in some order of arrival
+  const rows = [row(1, 'A', 'question'), row(2, 'B', 'answered'), row(3, 'B', 'question'), row(4, 'A', 'answered')];
+  const key = (placement: { target: { lane: string; session: string } } | null) => (placement === null ? '' : `${placement.target.lane}:${placement.target.session}`);
+  /** A member's ranks: the identities a lane's record names (`placed`), and those the member views among them. */
+  const member = (records: string[], views: string[], placed = true, current = () => true): SessionRanks => ({
+    ...(placed ? { placed: (placement: Parameters<SessionRanks['holds']>[0]) => records.includes(key(placement)) } : {}),
+    holds: (placement) => records.includes(key(placement)) && views.includes(key(placement)),
+    ownsMachine: () => false,
+    holdsRight: () => false,
+    current,
+  });
+  /** One attempt's verdicts on `entries`, each row's (null when it was spoiled). */
+  const judged = async (s: ReturnType<typeof spine>, ranks: SessionRanks, entries: HostEntry[] = rows, epoch = new Epoch()) => {
+    const taken = await judgeSheets(entries, ranks, s.dispatch, epoch);
+    return taken.kind !== 'verdicts' ? null : entries.map((entry) => taken.verdicts.get(verdictKey(entry)!) ?? null);
+  };
+
+  it('shows a pair iff a lane applies and every applying lane holds, the same answer for each row whatever its lane', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    const sides = ['none', 'holds', 'fails'] as const;
+    for (const a of sides) {
+      for (const b of sides) {
+        const records = [...(a === 'none' ? [] : [`A:${S}`]), ...(b === 'none' ? [] : ['B:eng-x'])];
+        const views = [...(a === 'holds' ? [`A:${S}`] : []), ...(b === 'holds' ? ['B:eng-x'] : [])];
+        const shown = (a !== 'none' || b !== 'none') && a !== 'fails' && b !== 'fails';
+        expect(await judged(s, member(records, views)), `lane A ${a}, lane B ${b}`).toEqual(rows.map(() => shown));
+      }
+    }
+  });
+
+  it('holds a moved record’s pair to its storage session and its keeper on lane A, and each lane A row to its own writer too', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { keeper: K, app: X } });
+    const both = [`A:${S}`, `A:${K}`];
+    expect(await judged(s, member(both, [`A:${S}`]))).toEqual([false, false, false, false]);
+    expect(await judged(s, member(both, [`A:${K}`]))).toEqual([false, false, false, false]);
+    expect(await judged(s, member(both, both))).toEqual([true, true, true, true]);
+    // a row an earlier keeper W wrote is held to W too; the rows of its pair that W did not write are not
+    const written = [row(1, 'A', 'question'), row(2, 'A', 'answered', { engineSessionId: W as never })];
+    expect(await judged(s, member([...both, `A:${W}`], both), written)).toEqual([true, false]);
+  });
+
+  it('reads everything afresh at each attempt, after its mark: one binding a pair and one record a lane B session', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    const ranks = member(['B:eng-x'], ['B:eng-x']);
+    expect(await judged(s, ranks)).toEqual([true, true, true, true]);
+    expect([s.reads('sheet.session'), s.reads('session.get')]).toEqual([1, 1]);
+    s.records[X] = 'eng-private'; // no event of its own: the next attempt reads it
+    expect(await judged(s, ranks)).toEqual([false, false, false, false]);
+    expect([s.reads('sheet.session'), s.reads('session.get')]).toEqual([2, 2]);
+  });
+
+  it('is spoiled by any move of its epoch between its mark and its verdict, and by ranks no longer current', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    s.hold();
+    const epoch = new Epoch();
+    const attempt = judged(s, member(['B:eng-x'], ['B:eng-x']), rows, epoch);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    epoch.move(); // a record changed, a sheet record announced, or the ranks read again, while its record is read
+    s.release();
+    expect(await attempt).toBeNull();
+    expect(await judged(s, member(['B:eng-x'], ['B:eng-x'], true, () => false))).toBeNull();
+    // spoiled each time, past SHEET_ATTEMPTS in a row: none
+    const moving = new Epoch();
+    const reads = s.reads('sheet.session');
+    const spoiling: Dispatch = async (owner, name, input) => {
+      if (name === 'sheet.session') moving.move();
+      return s.dispatch(owner, name, input);
+    };
+    expect(await judgeSheetsWithin(rows, member(['B:eng-x'], ['B:eng-x']), spoiling, moving)).toEqual({ kind: 'moved' });
+    expect(s.reads('sheet.session') - reads).toBe(SHEET_ATTEMPTS);
+  });
+
+  // The fourth high review's second finding: an attempt's verdicts carry the epoch they were taken in, to be compared
+  // where they are used
+  it('gives its verdicts with the epoch they were taken in', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    const epoch = new Epoch();
+    epoch.move();
+    const taken = await judgeSheets(rows, member(['B:eng-x'], ['B:eng-x']), s.dispatch, epoch);
+    expect(taken).toMatchObject({ kind: 'verdicts', epoch: 1 });
+    epoch.move();
+    expect(taken).toMatchObject({ epoch: 1 }); // moved since: the reader compares, and has none
+  });
+
+  // The fourth high review's fifth finding: ranks no longer current are no moved epoch, and no attempt with them is retried
+  it('tells ranks no longer current from an epoch moved, trying no more with them', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    const stale = member(['B:eng-x'], ['B:eng-x'], true, () => false);
+    expect(await judgeSheetsWithin(rows, stale, s.dispatch, new Epoch())).toEqual({ kind: 'stale' });
+    expect(s.reads('sheet.session')).toBe(1);
+  });
+
+  it('shows nobody a pair whose session is no sheet session’s, asking no binding; nor one no lane applies to; nor by ranks that can’t say where a lane applies', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    const odd = [row(1, 'A', 'question', { src: sheetSrc(PROJECT, 'not-a-session', 'q1', 'question'), engineSessionId: 'not-a-session' as never })];
+    expect(await judged(s, member(['A:not-a-session'], ['A:not-a-session']), odd)).toEqual([false]);
+    expect(s.reads('sheet.session')).toBe(0);
+    expect(await judged(s, member([], [`A:${S}`, 'B:eng-x']))).toEqual([false, false, false, false]);
+    expect(await judged(s, member([`A:${S}`], [`A:${S}`], false))).toEqual([false, false, false, false]);
+  });
+
+  it('ranks every other entry by its own lane, and a sheet row by its verdict alone', async () => {
+    const s = spine([], { 'app-1': 'eng-1' }, {});
+    const ranks = { ...member([], [], false), holds: (p: Parameters<SessionRanks['holds']>[0]) => p !== null && ['B:eng-1', 'A:la-2'].includes(key(p)) };
+    const book = new PlacementBook();
+    const after = book.mark();
+    await prepare(book, [laneB(1, 'app-1'), laneA(2, 'la-2'), rows[1]!], after, s.dispatch);
+    expect(viewableNow(laneB(1, 'app-1'), ranks, book, after)).toBe(true);
+    expect(viewableNow(laneA(2, 'la-2'), ranks, book, after)).toBe(true);
+    expect(viewableNow(laneB(3, 'app-unread'), ranks, book, after)).toBeNull();
+    expect(viewableNow(rows[1]!, ranks, book, after)).toBeNull();
+    expect(viewableNow(rows[1]!, ranks, book, after, () => true)).toBe(true);
+    expect([s.reads('sheet.session'), s.reads('session.get')]).toEqual([0, 1]); // the sheet row's lane B session placed by no book
+  });
+
+  it('passes a passed-by sheet row by its verdict, so a page is read again once that verdict is viewable', async () => {
+    const entries = [row(1, 'A', 'question'), laneB(2, 'app-1')];
+    const s = spine(entries, { 'app-1': 'eng-1' }, {});
+    const book = new PlacementBook();
+    const after = book.mark();
+    const views = new Set(['B:eng-1']);
+    const ranks: SessionRanks = { holds: (p) => views.has(key(p)), ownsMachine: () => false, holdsRight: () => false, current: () => true };
+    let shown = false;
+    const look = (entry: EntrySession) => viewableNow(entry, ranks, book, after, () => shown);
+    const r = await readViewable(s.dispatch, { project: PROJECT, limit: 200 }, look, (page) => prepare(book, page, after, s.dispatch));
+    expect(r.kept.map((e) => e.id)).toEqual(['2']);
+    expect(r.skipped).toEqual([{ lane: 'A', appSessionId: null, engineSessionId: S, sheet: S }]);
+    expect(publish(r, 200, look, (e) => e)).not.toBeNull();
+    shown = true;
+    expect(publish(r, 200, look, (e) => e)).toBeNull();
   });
 });

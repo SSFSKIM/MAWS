@@ -73,6 +73,7 @@
   "layout.releaseFrame",
   "layout.saveAllDone",
   "layout.saveTextFile",
+  "layout.sealedFrame",
   "layout.set",
   "layout.setEnabledActions",
   "layout.unsavedFiles",
@@ -619,6 +620,8 @@
   "taskBoard.act",
   "taskBoard.board",
   "taskBoard.closed",
+  "taskBoard.file",
+  "taskBoard.stage",
   "taskBoard.state",
   "taskBoard.task"
  ]

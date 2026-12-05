@@ -18,13 +18,22 @@
 // surface may hand `act` the human's reopen, which goes to the door as its own bytes like any line; its verdict is read
 // under the reopen's own schema and answered in `reopened`, beside the others' `verdicts`. Every reader's `set` is passed
 // on as the command printed it, `task` carrying it beside the task.
-import { readFile, realpath } from 'node:fs/promises';
+//
+// The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y19 to Y23): every board
+// read and task read says the service reads and stages files (`files: true`). A file's bytes are read once through
+// `sminos task file` into a nameless copy of the service's own and answered in pages from it (./files.ts); a staging is
+// an upload in pieces, handed whole to `sminos task stage -`. Both copies live under the daemon's own directory
+// (`copies`), never under the sminos home, which nothing here opens. A line's files go to the door as the bytes given,
+// like any line, and a `file-missing` verdict is read under its own schema and answered by its key in `fileMissing`.
+import { readFile, realpath, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { ATTACHED_PAGE_BYTES, VIDEO_MAX } from '@shared/attached-files/kinds';
 import { BOARD_ACT_MAX, readLine, readTellLine } from '@shared/task-board/lines';
-import { BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema, isTaskId, type BoardActResult, type BoardRead, type BoardReopenVerdict, type BoardUnreadable, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
+import { BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStagedSchema, BoardVerdictSchema, BoardWaitingSchema, isFileId, isTaskId, type BoardActLine, type BoardActResult, type BoardFileRead, type BoardRead, type BoardReopenVerdict, type BoardStageRefusal, type BoardStaged, type BoardUnreadable, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
 import { locateCommand, locateSminos, type LocateDeps, type Located, type ProofCache, type SminosCli } from '../sheet/locate';
 import { SHEET_TIMING } from '../sheet/timing';
-import { boardEnvironment, runBoard, type BoardRun } from './cli';
+import { boardEnvironment, runBoard, type BoardInput, type BoardRun, type BoardSink } from './cli';
+import { createHeldCopies, createUploads, FILE_TIMING, UPLOAD_WORDS, writeAll, type Fetched, type OpenCopy } from './files';
 import { BOARD_TIMING, type BoardTiming } from './timing';
 import { WAKE } from './waker';
 
@@ -33,12 +42,19 @@ export interface TaskBoardServiceDeps {
   shell: Promise<Record<string, string>>; // the login shell's environment
   env: Record<string, string | undefined>; // MAWS's own (MAWS_SMINOS_CLI is read from it)
   configHome: Promise<string>; // the engine's config home, where the plugin's installation is read
-  timing?: Partial<BoardTiming & { doorAgainMs: number }>; // the tests' seam, over BOARD_TIMING and the waker's WAKE.doorAgainMs
+  copies: string; // B7: the daemon's own directory where the nameless copies of files and uploads are made, never under the sminos home
+  timing?: Partial<ServiceTiming>; // the tests' seam, over BOARD_TIMING, the waker's WAKE.doorAgainMs and FILE_TIMING
   locate?: Pick<LocateDeps, 'underTest' | 'systemRoot'>; // the tests' seam: the locator's own
+  openCopy?: OpenCopy; // the tests' seam: how a copy's or an upload's file is opened (namelessFile)
   // B3's M4 (Q7): whether MAWS starts a MAWS-run session an act asked to wake, which a board read carries as `wakesMaws`;
   // null, or absent (B2's page with no waker, the wake switch off), and a read carries none
   wakes?: () => boolean | null;
 }
+
+type ServiceTiming = BoardTiming & { doorAgainMs: number } & { [K in keyof typeof FILE_TIMING]: number };
+
+/** What a staging's commit answers: the file staged, or why not (B7's §32). */
+export type BoardStageCommit = { ok: true; file: BoardStaged['file'] } | BoardStageRefusal;
 
 export interface TaskBoardService {
   board(): Promise<BoardRead>; // sminos task list --json (P9)
@@ -64,9 +80,30 @@ export interface TaskBoardService {
   stop(): void;
 }
 
+/**
+ * B7's §32: what the service does with files, apart from TaskBoardService so that a part that serves no file (the page
+ * server until B7's M3) is handed only what it uses.
+ */
+export interface TaskBoardFiles {
+  // B7 (§32, Y19): `length` bytes (at most ATTACHED_PAGE_BYTES) of the file `id` from `offset`, its kind read from its
+  // bytes and `bytes` its size, from the service's own copy; one run of `sminos task file` a file while the copy is held.
+  // An id that is not 64 hex runs nothing and is `gone`, as are a file the store does not hold and bytes of no kind or
+  // past their bound
+  file(id: string, offset: number, length: number): Promise<BoardFileRead>;
+  // B7 (§32, Y20): a staging, an upload in pieces handed whole to `sminos task stage -` at its commit. `allowed`, where
+  // given, is asked immediately before the command starts, as `act`'s is
+  stageBegin(): Promise<{ ok: true; upload: string } | BoardStageRefusal>;
+  stageAppend(upload: string, piece: Uint8Array): Promise<{ ok: true } | BoardStageRefusal>;
+  stageCommit(upload: string, allowed?: () => boolean): Promise<BoardStageCommit>;
+  stageDrop(upload: string): void;
+  stageBytes(bytes: Uint8Array, allowed?: () => boolean): Promise<BoardStageCommit>; // the three in one, for the page's route
+}
+
 type Cannot = { ok: false; why: BoardUnreadable; detail: string };
-// A line handed to the door, as its verdict is matched and read: by its key, under a reopen's schema or the others'
-type ActLine = { key: string; reopen: boolean };
+// A line handed to the door, as its verdict is matched and read: by its key, under a reopen's schema or the others'; one
+// that names files may be answered `file-missing` (B7)
+type ActLine = { key: string; reopen: boolean; files?: boolean };
+const namesFiles = (line: BoardActLine): boolean => (line.act === 'done' || line.act === 'decline' || line.act === 'comment') && line.files !== undefined;
 
 // Each a sentence a card can show, holding no path.
 const DETAIL = {
@@ -90,6 +127,15 @@ const MESSAGE = {
   answer: 'sminos answered in a form MAWS does not read; send again.',
   failed: 'sminos could not apply the act; send again.',
   notAllowed: 'The act is no longer allowed from here; nothing was applied.',
+} as const;
+// B7: what a staging's refusal says. Each a sentence a card can show, holding no path.
+const STAGE_WORDS = {
+  ...UPLOAD_WORDS,
+  kind: 'The file is not a picture or a video the board takes.',
+  full: 'The board’s files are full.',
+  oldSminos: 'The installed sminos is older than the board’s files.',
+  locked: 'The board was busy; try again.',
+  notAllowed: 'Attaching is no longer allowed from here; nothing was attached.',
 } as const;
 
 // A location that failed, as the board says it: a sminos older than the sheet is older than the Task Board too.
@@ -147,8 +193,8 @@ const parsedJson = (text: string): unknown => {
   }
 };
 
-export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService {
-  const timing: BoardTiming & { doorAgainMs: number } = { ...BOARD_TIMING, doorAgainMs: WAKE.doorAgainMs, ...deps.timing };
+export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles {
+  const timing: ServiceTiming = { ...BOARD_TIMING, doorAgainMs: WAKE.doorAgainMs, ...FILE_TIMING, ...deps.timing };
   const proofs: ProofCache = new Set();
   let stopped = false;
   // The inputs are promises the spine made (the sminos home's can reject, under a test runner, for a home under the
@@ -161,14 +207,14 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   // reaches the command afterwards, whatever an input or a probe still pending does later. A command that could not be
   // started empties the proof cache (a plugin update removes the old version's directory) and is found once more
   // before it is `not-runnable`.
-  async function run(args: readonly string[], input: string, ms: number, allowed: () => boolean = () => true): Promise<Extract<BoardRun, { started: true }> | Cannot | 'not-allowed'> {
+  async function run(args: readonly string[], input: BoardInput, ms: number, allowed: () => boolean = () => true, sink?: BoardSink): Promise<Extract<BoardRun, { started: true }> | Cannot | 'not-allowed'> {
     const deadline = Date.now() + ms;
     for (let attempt = 1; ; attempt += 1) {
       const located = await locate(deadline);
       if (!located.ok) return located;
       if (stopped) return { ok: false, why: 'failed', detail: DETAIL.stopped };
       if (!allowed()) return 'not-allowed';
-      const ran = await runBoard(located.cli, args, input, deadline - Date.now());
+      const ran = await runBoard(located.cli, args, input, deadline - Date.now(), sink);
       if (ran.started) return ran;
       proofs.clear();
       if (attempt === 2) return { ok: false, why: 'not-runnable', detail: DETAIL.notStarted };
@@ -215,9 +261,10 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
     }
   }
 
+  // B7's Y23: every read this service answers says it reads and stages files
   const snapshot = (printed: unknown): BoardRead | null => {
     const parsed = BoardSnapshotSchema.safeParse(printed);
-    return parsed.success ? { ok: true, board: parsed.data } : null;
+    return parsed.success ? { ok: true, board: parsed.data, files: true } : null;
   };
   const board = coalesced(() => read<BoardRead>(['task', 'list', '--json'], snapshot));
   const closed = coalesced(() => read<BoardRead>(['task', 'list', '--closed', '--json'], snapshot));
@@ -238,8 +285,9 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
     const answers = printed.map(parsedJson);
     const verdicts: BoardVerdict[] = [];
     const reopened: BoardReopenVerdict[] = [];
+    const fileMissing: string[] = [];
     const taken = new Set<number>();
-    for (const { key, reopen } of lines) {
+    for (const { key, reopen, files } of lines) {
       const at = answers.findIndex((answer, i) => !taken.has(i) && typeof answer === 'object' && answer !== null && (answer as { key?: unknown }).key === key);
       if (at < 0) return unreadable;
       taken.add(at);
@@ -249,11 +297,12 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
         reopened.push(parsed.data);
       } else {
         const parsed = BoardVerdictSchema.safeParse(answers[at]);
-        if (!parsed.success) return unreadable;
-        verdicts.push(parsed.data);
+        if (parsed.success) verdicts.push(parsed.data);
+        else if (files === true && BoardFileMissingSchema.safeParse(answers[at]).success) fileMissing.push(key);
+        else return unreadable;
       }
     }
-    return reopened.length > 0 ? { ok: true, verdicts, reopened } : { ok: true, verdicts };
+    return { ok: true, verdicts, ...(reopened.length > 0 && { reopened }), ...(fileMissing.length > 0 && { fileMissing }) };
   }
 
   // Each line's verdict among what the door printed, by its key, or null: a reply cut short, or one with a line that
@@ -301,11 +350,62 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
     }
   }
 
+  // B7 (Y19): a file's bytes as `sminos task file` prints them, written into the copy as they come, at most VIDEO_MAX. A
+  // file the store does not hold (3), a sminos that knows no `file` (2) and bytes past every bound are `gone`
+  async function fetchFile(id: string, into: FileHandle): Promise<Fetched> {
+    const ran = await run(['task', 'file', id], '', timing.readMs, undefined, { max: VIDEO_MAX, write: (piece, at) => writeAll(into, piece, at) });
+    if (ran === 'not-allowed' || 'ok' in ran || ran.timedOut) return { ok: false, why: 'failed' };
+    if (ran.overflowed) return { ok: false, why: 'gone' };
+    if (ran.code === 0) return { ok: true, bytes: ran.written ?? 0 };
+    return ran.code === 2 || ran.code === 3 ? { ok: false, why: 'gone' } : { ok: false, why: 'failed' };
+  }
+  const held = createHeldCopies({ dir: deps.copies, idleMs: timing.heldIdleMs, fetch: fetchFile, waitMs: timing.fillWaitMs, ...(deps.openCopy && { open: deps.openCopy }) });
+  const uploads = createUploads({ dir: deps.copies, idleMs: timing.uploadIdleMs, ...(deps.openCopy && { open: deps.openCopy }) });
+
+  // B7 (Y20): the bytes of `fd`, read from its start, handed to `sminos task stage -`, its exit read by §32's table: 2
+  // with the bound named is too large, 2 from a sminos that knows no `stage` is an older sminos, any other 2 is no kind;
+  // 3 is full
+  async function stageFrom(fd: number, allowed?: () => boolean): Promise<BoardStageCommit> {
+    if (stopped) return { ok: false, why: 'failed', message: DETAIL.stopped };
+    const ran = await run(['task', 'stage', '-'], { fd }, timing.actMs, allowed);
+    if (ran === 'not-allowed') return { ok: false, why: 'failed', message: STAGE_WORDS.notAllowed };
+    if ('ok' in ran) return ran.why === 'old-sminos' ? { ok: false, why: 'old-sminos', message: STAGE_WORDS.oldSminos } : { ok: false, why: 'failed', message: ran.detail };
+    if (ran.timedOut || ran.overflowed) return { ok: false, why: 'failed', message: STAGE_WORDS.failed };
+    switch (ran.code) {
+      case 0: {
+        const parsed = BoardStagedSchema.safeParse(parsedJson(ran.stdout));
+        return parsed.success ? { ok: true, file: parsed.data.file } : { ok: false, why: 'failed', message: STAGE_WORDS.failed };
+      }
+      case 2:
+        if (/invalid choice: 'stage'/.test(ran.stderr)) return { ok: false, why: 'old-sminos', message: STAGE_WORDS.oldSminos };
+        return / larger than /.test(ran.stderr) ? { ok: false, why: 'too-large', message: STAGE_WORDS.tooLarge } : { ok: false, why: 'kind', message: STAGE_WORDS.kind };
+      case 3:
+        return { ok: false, why: 'full', message: STAGE_WORDS.full };
+      case 75: // the store's lock not had for the publish
+        return { ok: false, why: 'busy', message: STAGE_WORDS.locked };
+      default:
+        return { ok: false, why: 'failed', message: STAGE_WORDS.failed };
+    }
+  }
+
+  // A staging's commit: the upload's file handed to `sminos task stage -` unless a piece's write failed, when nothing is
+  // started; the file is closed, and its place freed, whatever the command answered
+  async function commit(upload: string, allowed?: () => boolean): Promise<BoardStageCommit> {
+    const taken = await uploads.take(upload);
+    if (taken === null) return { ok: false, why: 'gone', message: STAGE_WORDS.gone };
+    try {
+      if (taken.failed) return { ok: false, why: 'failed', message: STAGE_WORDS.failed };
+      return await stageFrom(taken.handle.fd, allowed);
+    } finally {
+      await taken.close();
+    }
+  }
+
   return {
     async board() {
       const answer = await board();
       const wakes = deps.wakes?.() ?? null;
-      return answer.ok && wakes !== null ? { ...answer, wakesMaws: wakes } : answer;
+      return answer.ok && wakes !== null ? { ...answer, wakesMaws: wakes } : answer; // `files` is the snapshot's (Y23)
     },
     closed,
     waiting,
@@ -318,7 +418,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
           const parsed = BoardShownSchema.safeParse(printed);
           if (!parsed.success) return null;
           const { seq, task, set } = parsed.data;
-          return set === undefined ? { ok: true, seq, task } : { ok: true, seq, task, set };
+          return { ok: true, seq, task, ...(set !== undefined && { set }), files: true };
         },
         { 3: { ok: true, task: null } },
       );
@@ -334,7 +434,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       for (const [i, text] of texts.entries()) {
         const line = readLine(text);
         if (line === null) return { ok: false, why: 'refused', message: MESSAGE.line(i + 1) };
-        read.push({ key: line.key, reopen: line.act === 'reopen' });
+        read.push({ key: line.key, reopen: line.act === 'reopen', ...(namesFiles(line) && { files: true }) });
       }
       return door(texts, read, allowed);
     },
@@ -388,8 +488,31 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       }
     },
 
+    async file(id, offset, length) {
+      if (!isFileId(id)) return { ok: false, why: 'gone' };
+      if (stopped || !Number.isInteger(offset) || offset < 0 || !Number.isInteger(length) || length < 1 || length > ATTACHED_PAGE_BYTES) return { ok: false, why: 'failed' };
+      return held.page(id, offset, length);
+    },
+
+    stageBegin: () => uploads.begin(),
+    stageAppend: (upload, piece) => uploads.append(upload, piece),
+    stageCommit: commit,
+    stageDrop: (upload) => uploads.drop(upload),
+    // The page's route stages a whole body as one upload of one piece, so it takes a place as any upload does. Each write
+    // is at its position, so the file's offset, which the command reads from, stays 0
+    async stageBytes(bytes, allowed) {
+      if (bytes.length > VIDEO_MAX) return { ok: false, why: 'too-large', message: STAGE_WORDS.tooLarge };
+      const begun = await uploads.begin();
+      if (!begun.ok) return begun;
+      const appended = await uploads.append(begun.upload, bytes);
+      if (!appended.ok) return appended;
+      return commit(begun.upload, allowed);
+    },
+
     stop() {
       stopped = true;
+      held.stop();
+      uploads.stop();
     },
   };
 }

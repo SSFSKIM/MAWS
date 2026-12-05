@@ -5,3 +5,4 @@
 // it. A further name joins only on the architect's word.
 export { rangeOf, STORE_FRAME_CSP } from '../services/artifacts/scheme/scheme-handler';
 export type { SchemeResponder } from '../services/artifacts/scheme/artifact-handler';
+export { SEALED_FRAME_POLICY } from '../shared/sealed-frame/policy'; // the Task Board's B7 (§34): a sealed token's policy, beside the store's

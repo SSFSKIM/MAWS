@@ -230,6 +230,20 @@ describe('the credential and the browsers’ file (T9, T10)', () => {
     expect(pairing.seen('0badc0de')).toBe(false);
   });
 
+  it('answers valid() without counting a use: the last seen time and the file stay as they were (B7: a frame’s ticket)', () => {
+    const pairing = make();
+    const { id } = paired(pairing);
+    const before = readFileSync(file, 'utf8');
+    const lastSeen = pairing.list().browsers[0]!.lastSeenAt;
+    clock += 2 * 60 * MINUTE; // past the grain, where seen() would write the time
+    expect(pairing.valid(id)).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(pairing.list().browsers[0]!.lastSeenAt).toBe(lastSeen);
+    clock = Date.parse(lastSeen) + 90 * DAY; // 90 days after the pairing's last use, with only valid() in between
+    expect(pairing.valid(id)).toBe(false);
+    expect(pairing.valid('0badc0de')).toBe(false);
+  });
+
   it('reads a file that does not parse, or whose v is not 1, as no browsers', () => {
     writeFileSync(file, '{ not json');
     expect(make().list()).toEqual({ browsers: [] }); // read as no browsers, no failure surfaced

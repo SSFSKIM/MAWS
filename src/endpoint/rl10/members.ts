@@ -244,6 +244,14 @@ const recordSaysOf = (record: Record<string, unknown>): RecordSays => {
   return { archived: record.archived === true, title };
 };
 
+/**
+ * Fleet View FV2 (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md, M2's `watch`): what `onSeen` tells.
+ * `frame`, a member frame taken that differs from the one held; `gone`, a session no longer held; `joined`, a lane B
+ * session joined to its app session; `ended`, sminos's link ended; `opened`, a restatement opened; `done`, that
+ * restatement closed, the last member it left out withdrawn, on the link it opened on.
+ */
+export type SeenWhat = 'frame' | 'gone' | 'joined' | 'ended' | 'opened' | 'done';
+
 /** P5 O12 M11: the handed-off mark's two lists. */
 export type Marks = { appSessionIds: readonly string[]; engineSessionIds: readonly string[] };
 type MarkSets = { apps: Set<string>; engines: Set<string> };
@@ -260,6 +268,9 @@ export class Members implements RecordSource, CheckoutSource {
   readonly #superseded = new Set<string>();
   readonly #checkouts = new Map<string, string[]>();
   readonly #listeners = new Set<(target: SessionTarget) => void>();
+  readonly #seen = new Set<(what: SeenWhat) => void>();
+  /** FV2: the links sminos opened or ended, counted; a restatement's `done` is told only on the link it opened on. */
+  #links = 0;
   /** U9: what the spine's record says of each joined lane B app session's listing, by its appSessionId (read, or heard). */
   readonly #records = new Map<string, RecordSays>();
   /** The members held at the latest welcome, by engine session id, not restated since; null outside a restatement. */
@@ -313,6 +324,8 @@ export class Members implements RecordSource, CheckoutSource {
   welcome(): void {
     this.#unrestated = new Set([...this.#members.keys(), ...this.#pins.held()]);
     this.#unreported = new Set(this.#ctx.listed());
+    this.#links += 1;
+    this.#see('opened');
   }
 
   /**
@@ -320,6 +333,8 @@ export class Members implements RecordSource, CheckoutSource {
    * a listing no restated member reported under is withdrawn. Nothing outside a restatement (a second `restated`).
    */
   async restated(): Promise<void> {
+    // FV2: done is told at the end, not as the flag drops: until the last withdrawal `recordOf` answers for what it left out
+    const link = this.#unrestated === null ? null : this.#links;
     const held = this.#unrestated ?? new Set<string>();
     const listed = this.#unreported ?? new Set<string>();
     this.#unrestated = null;
@@ -333,6 +348,7 @@ export class Members implements RecordSource, CheckoutSource {
       if (await this.#holdsKept(listing)) continue; // C6.3 (V21)
       await this.#withdraw(listing);
     }
+    if (link !== null && link === this.#links) this.#see('done');
   }
 
   /**
@@ -422,6 +438,7 @@ export class Members implements RecordSource, CheckoutSource {
     if (restates) this.#unrestated?.delete(member.session);
     const before = this.#members.get(member.session);
     this.#members.set(member.session, member);
+    if (before === undefined || JSON.stringify(before) !== JSON.stringify(member)) this.#see('frame');
     // P5 O12 M11: told before the join, which awaits the engine host, so a subscription the spawner holds by the bridge
     // is held at once (by its engine session) by a first record that grants it nothing; told again once joined
     this.#changed(member, before);
@@ -455,6 +472,7 @@ export class Members implements RecordSource, CheckoutSource {
       this.#apps.delete(session);
       this.#superseded.delete(session);
       this.#changed(member, member);
+      this.#see('gone');
     }
     // C6.3 (V21): a listing held for its sheet ends with the member
     for (const [kept, held] of [...this.#kept]) {
@@ -832,6 +850,15 @@ export class Members implements RecordSource, CheckoutSource {
     return () => this.#listeners.delete(listener);
   }
 
+  /**
+   * FV2 (M2's `watch`): told of every change of what sminos reported (`SeenWhat`), where `onChange` tells only of what
+   * authorization reads. Told synchronously, as the change is made; a listener must not await.
+   */
+  onSeen(listener: (what: SeenWhat) => void): () => void {
+    this.#seen.add(listener);
+    return () => this.#seen.delete(listener);
+  }
+
   known(path: string): boolean {
     return this.projectOfCheckout(path) !== null;
   }
@@ -840,6 +867,8 @@ export class Members implements RecordSource, CheckoutSource {
   stop(): void {
     this.#unrestated = null;
     this.#unreported = null;
+    this.#links += 1;
+    this.#see('ended');
   }
 
   // ---- Inside -----------------------------------------------------------------------------------------------------
@@ -865,6 +894,7 @@ export class Members implements RecordSource, CheckoutSource {
       this.#members.delete(session);
       this.#superseded.delete(session);
       this.#pins.hold(session, member as unknown as Record<string, unknown>);
+      this.#see('gone');
     } else if (!this.#pending.engines.has(session) && this.#marks()?.engines.has(session) !== true) return; // nothing of it kept
     this.#pending.engines.delete(session);
     const durable = this.#marks();
@@ -1084,7 +1114,7 @@ export class Members implements RecordSource, CheckoutSource {
     if (this.#apps.has(session)) return;
     for (const status of rows ?? (await this.#liveRows())) {
       if (this.#members.get(status.engineSessionId)?.lane !== 'B') continue;
-      this.#apps.set(status.engineSessionId, status.appSessionId);
+      this.#setApp(status.engineSessionId, status.appSessionId);
       this.#superseded.delete(status.engineSessionId); // Decision Log 190 (b): the live rows name it now
       this.#placed(status.engineSessionId, status.appSessionId);
     }
@@ -1105,7 +1135,7 @@ export class Members implements RecordSource, CheckoutSource {
 
   /** The lane B member `session` joined to `app`, a live row's pairing: placed, its app session marked in its stead. */
   #joinTo(session: string, app: string): void {
-    this.#apps.set(session, app);
+    this.#setApp(session, app);
     this.#superseded.delete(session);
     this.#placed(session, app);
   }
@@ -1182,7 +1212,7 @@ export class Members implements RecordSource, CheckoutSource {
     // passed on all the same, and each app session it passed to, but not joined under, is told, so a subscription held
     // there by the bridge is decided again.
     if (join && spawns.length === 1 && this.#members.get(session)?.lane === 'B' && !this.#apps.has(session)) {
-      this.#apps.set(session, spawns[0]!);
+      this.#setApp(session, spawns[0]!);
       const current = spawned[0]!.engineSessionId;
       if (isId(current) && current !== session) this.#superseded.add(session);
     }
@@ -1305,6 +1335,23 @@ export class Members implements RecordSource, CheckoutSource {
     if (same) return;
     const app = this.#apps.get(now.session);
     this.#tell(now.lane === 'A' ? { lane: 'A', session: now.session } : { lane: 'B', session: now.session, appSessionId: app ?? '' });
+  }
+
+  /** FV2: a lane B member joined to `app`, `onSeen` told where that is new. */
+  #setApp(session: string, app: string): void {
+    const before = this.#apps.get(session);
+    this.#apps.set(session, app);
+    if (before !== app) this.#see('joined');
+  }
+
+  #see(what: SeenWhat): void {
+    for (const listener of this.#seen) {
+      try {
+        listener(what);
+      } catch (error) {
+        this.#ctx.log(`endpoint: a member listener failed: ${(error as Error).message}`);
+      }
+    }
   }
 
   /** Tells the record's listeners that what authorization reads of `target` may have moved. */

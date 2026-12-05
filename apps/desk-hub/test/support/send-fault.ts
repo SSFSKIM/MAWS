@@ -165,6 +165,8 @@ export const PROJECTS_PUSH_RESET_PATH = '/__test/projects-push-reset';
 /** Where the suites' `Machine` (a ref's) says how its relay's projects snapshot stands: none, or the connection it is
  * read for, how many records it holds, and whether a retry's wait is pending. */
 export const RELAY_SNAPSHOT_PATH = '/__test/relay-snapshot';
+/** Where the suites' `Machine` (a ref's) says its relay's current connection's number (null when none is held). */
+export const RELAY_CONN_PATH = '/__test/relay-conn';
 /** Where the suites' `Machine` (a name's) grants an RL1 generation claim (`{org, name, ref, client}`) no socket follows: a
  * claim of another credential that never installs. */
 export const CLAIM_PATH = '/__test/claim';
@@ -175,3 +177,34 @@ export const WRAPPED_KEY_SEED_PATH = '/__test/wrapped-key-seed';
 export const PROJECT_RPCS_PATH = '/__test/project-rpcs';
 /** Makes a machine's object take every frame no connection holds, as phase 1's stream took them (`phaseOneFrames`). */
 export const PHASE_ONE_SINK_PATH = '/__test/phase-one-sink';
+/** Where the suites' `Store` answers what it holds and shows, after applying what its clock made due (as every entry
+ * does), with its alarm. */
+export const STORE_VIEW_PATH = '/__test/store-view';
+/** Where the suites' `Store` moves its clock on (`{ms}`, added to what it was moved before). */
+export const STORE_CLOCK_PATH = '/__test/store-clock';
+/** Where the suites' `Store` runs its alarm as the runtime would, and answers what it holds after. */
+export const STORE_ALARM_PATH = '/__test/store-alarm';
+/** A call the suites' `Store` holds at its gate until released (store-under-test.ts). */
+export type StoreHold = 'link' | 'holds' | 'admit' | 'confirm' | 'delete' | 'purge';
+/** Where the suites' `Store` is armed to hold (`{hold}`) its next call at a gate, says whether one is held there
+ * (`{held}`), disarms a gate not yet reached (`{disarm}`), or releases the one held (`{release}`; answers `released`,
+ * or `none` while none is held). */
+export const STORE_HOLD_PATH = '/__test/store-hold';
+/** A request header the suites' Worker reads on a store route: `put` fails its bucket write midway, `get` its read. */
+export const BUCKET_FAULT_HEADER = 'x-desk-test-bucket-fault';
+/** Where the suites' `Store` is armed to fail its next `bytesHeld` (`held`, as a Worker that died after the bucket's
+ * write never sends it) or its next deletion from the bucket (`bucket`). */
+export const STORE_FAULT_PATH = '/__test/store-fault';
+/** Where the suites' `Store` is told to purge, as the Registry does a day after its machine left. */
+export const STORE_PURGE_PATH = '/__test/store-purge';
+/** Where the suites' `Registry` answers the machines the store served and the purges it owes. */
+export const STORE_OWED_PATH = '/__test/store-owed';
+/** Where the suites' `Registry` counts the store's judgements under the head and holds one: `{ hold: n }` counts from
+ * zero and holds the n-th from now (0: none), `{ release: true }` lets it go; every call answers `{ judged, held }`. */
+export const STORE_JUDGE_PATH = '/__test/store-judge';
+/** Where the suites' `Registry` moves on the clock an arriving press is held to the present by (`{ms}`, added to what
+ * it was moved before). */
+export const STORE_PRESS_CLOCK_PATH = '/__test/store-press-clock';
+/** Where the suites' `Registry` holds its next store pushes once they are made ready and before they are judged for
+ * sending: `{ hold: true }` arms it, `{ release: true }` lets them go; every call answers `{ held }`. */
+export const STORE_PUSH_HOLD_PATH = '/__test/store-push-hold';

@@ -170,6 +170,10 @@ export const ERROR_CODES: ReadonlySet<string> = new Set([
   'retired', 'rollback', 'stale-attestation', 'stale-endpoint', 'stale-generation', 'stale-listing', 'stale-projects', 'state-unavailable', 'token-used',
   'too-long', 'too-many', 'unknown-device', 'unknown-enrollment', 'unknown-key', 'unknown-machine', 'unknown-project', 'unknown-token',
   'upgrade-required', 'wrong-use',
+  // The hosted store's refusals of a machine's calls (STORE_REFUSALS, apps/org-protocol/src/store-sync.ts).
+  'hash-mismatch', 'list-reused', 'not-wanted', 'stale-link', 'stale-list', 'too-large',
+  // A member's routes (STORE_MEMBER_REFUSALS, apps/org-protocol/src/store-member.ts).
+  'answered', 'handed', 'key-used', 'no-session', 'press-refused', 'range', 'unknown-bytes',
 ]);
 /** An ISO 8601 instant in UTC, as the Worker writes one. */
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
