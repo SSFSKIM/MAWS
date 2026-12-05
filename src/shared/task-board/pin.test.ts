@@ -4,13 +4,16 @@
 // refuses every line the pin says the door refuses, and takes every line a surface may send. The Task Board's B6 (M2,
 // docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §25) moved the pin to the set's version 6: a
 // reader's `set`, a task's `updatedAt` and `reopens`, an outcome's `form`, and the door's `reopen`, whose verdicts the
-// model reads apart from every other act's (BoardReopenVerdictSchema).
+// model reads apart from every other act's (BoardReopenVerdictSchema). The Task Board's B7 (M2,
+// docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32) moved it to the set's version 7: a task's, a
+// comment's and an outcome's `files`, a comment's `wordless`, a line's files, the door's `file-missing` (read apart, as a
+// reopen's verdict is) and `sminos task stage`'s answer.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { lineText, readLine, readTellLine } from './lines';
-import { BoardActLineSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardTaskSchema, BoardTellLineSchema, BoardVerdictSchema, BoardWaitingSchema, SET_REOPENS, setTakesReopen } from './model';
+import { BoardActLineSchema, BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStagedSchema, BoardTaskSchema, BoardTellLineSchema, BoardVerdictSchema, BoardWaitingSchema, SET_FILES, SET_REOPENS, setTakesFiles, setTakesReopen } from './model';
 
 const PIN = join(__dirname, '../../../test/fixtures/task-board');
 const SET = join(PIN, 'set');
@@ -50,8 +53,11 @@ const cases: Case[] = readdirSync(join(SET, 'fixtures'))
   .map((name) => readJson(`fixtures/${name}/case.json`) as Case);
 const doorSteps = cases.filter((step) => step.argv.join(' ') === 'task act');
 const linesOf = (text: string): string[] => text.split('\n').filter((line) => line !== '');
-// A verdict under the schema its act is read by: a reopen's apart from every other act's
-const verdictSchemaOf = (verdict: unknown) => ((verdict as { act?: unknown }).act === 'reopen' ? BoardReopenVerdictSchema : BoardVerdictSchema);
+// A verdict under the schema its act is read by: a reopen's apart from every other act's, and a `file-missing` apart too
+const verdictSchemaOf = (verdict: unknown) => {
+  if ((verdict as { act?: unknown }).act === 'reopen') return BoardReopenVerdictSchema;
+  return (verdict as { reason?: unknown }).reason === 'file-missing' ? BoardFileMissingSchema : BoardVerdictSchema;
+};
 
 describe('the pin of the Task Board’s set', () => {
   const manifest = readJson('MANIFEST.json') as { version: number; digest: string; files: Record<string, string> };
@@ -92,11 +98,13 @@ describe('the pin’s examples under the model', () => {
     ]);
   });
 
-  it('is the set at version 6, whose readers say so: `set` on list, show and waiting, read as taking a reopen', () => {
-    expect((readJson('MANIFEST.json') as { version: number }).version).toBe(SET_REOPENS);
+  it('is the set at version 7, whose readers say so: `set` on list, show and waiting, read as taking a reopen and files', () => {
+    expect((readJson('MANIFEST.json') as { version: number }).version).toBe(SET_FILES);
+    expect(SET_REOPENS).toBeLessThan(SET_FILES);
     const sets = [BoardSnapshotSchema.parse(readJson('examples/list.json')).set, BoardShownSchema.parse(readJson('examples/show.json')).set, BoardWaitingSchema.parse(readJson('examples/waiting.json')).set];
-    expect(sets).toEqual([6, 6, 6]);
+    expect(sets).toEqual([7, 7, 7]);
     expect(sets.every(setTakesReopen)).toBe(true);
+    expect(sets.every(setTakesFiles)).toBe(true);
   });
 
   it('reads the example store’s tasks and outcomes under the model’s fields, every value of `send` among them, and its kept verdicts', () => {
@@ -140,7 +148,7 @@ describe('the pin’s examples under the model', () => {
 
   it('keeps the fields of the set’s later versions where MAWS reads them: `retold`, a due sending’s `seq`, a waiting row’s `shown`, a `tell`’s verdicts', () => {
     const shown = BoardShownSchema.parse(readJson('examples/show.json'));
-    expect(shown.task.outcomes.map((outcome) => outcome.retold)).toEqual([null]);
+    expect(shown.task.outcomes.map((outcome) => outcome.retold)).toEqual([null, null]);
     const waiting = BoardWaitingSchema.parse(readJson('examples/waiting.json'));
     expect(waiting.waiting.every((row) => row.shown !== undefined && row.retold !== undefined)).toBe(true);
     expect(waiting.waiting.flatMap((row) => (row.send?.state === 'due' ? [row.send.seq] : []))).toEqual([20]);
@@ -160,7 +168,7 @@ describe('the pin’s examples under the model', () => {
     expect(list.tasks[2]!.reopens).toEqual(reopens); // the reopen and the closing it undid, a withdrawal's reason with it
     expect(list.tasks[2]!.reopens?.[0]?.was).toMatchObject({ how: 'withdrawn', text: 'not needed after all' });
     const shown = BoardShownSchema.parse(readJson('examples/show.json'));
-    expect([shown.set, shown.task.outcomes.map((outcome) => outcome.form)]).toEqual([6, [2]]);
+    expect([shown.set, shown.task.outcomes.map((outcome) => outcome.form)]).toEqual([7, [3, 3]]);
     const waiting = BoardWaitingSchema.parse(readJson('examples/waiting.json'));
     expect(waiting.waiting.every((row) => row.form !== undefined)).toBe(true);
   });
@@ -171,13 +179,78 @@ describe('the pin’s examples under the model', () => {
     for (const { line, why } of rejected) expect(readLine(line), why).toBeNull();
   });
 
-  it('refuses every line of examples/invalid.json, a line the schema itself refuses: a reopen with a wake, one with no revision', () => {
+  it('refuses every line of examples/invalid.json, a line the schema itself refuses: a reopen with a wake or files, a line with files of no form', () => {
     const invalid = readJson('examples/invalid.json') as { line: string; why: string }[];
-    expect(invalid.map(({ why }) => why).sort()).toEqual(['a reopen with a wake', 'a reopen with no revision']);
+    expect(invalid.map(({ why }) => why).sort()).toEqual([
+      'a comment with no words and no files',
+      'a decline with no words and a file',
+      'a done whose file entry has more than an id and a name',
+      "a done whose file's id is not 64 lower-case hex",
+      "a done whose file's name has a slash",
+      'a done with files empty',
+      'a done with nine files',
+      'a reopen with a wake',
+      'a reopen with files',
+      'a reopen with no revision',
+      'a seen with files',
+    ]);
     for (const { line, why } of invalid) {
       expect(readLine(line), why).toBeNull();
       expect(BoardActLineSchema.safeParse(JSON.parse(line)).success, why).toBe(false);
     }
+  });
+});
+
+// B7's §32: the set's version 7 as MAWS reads it
+describe('the pin’s files under the model', () => {
+  it('keeps every file of the readers’ examples: a task’s, an agent’s comment’s, a human’s comment’s (its outcome’s), and each outcome’s', () => {
+    const shown = readJson('examples/show.json') as { task: { files: unknown[]; comments: { files: unknown[]; wordless?: boolean }[]; outcomes: { files: unknown[] }[] } };
+    const read = BoardShownSchema.parse(shown);
+    expect(read.task.files).toEqual(shown.task.files);
+    expect(read.task.comments.map((comment) => [comment.files, comment.wordless])).toEqual(shown.task.comments.map((comment) => [comment.files, comment.wordless]));
+    expect(read.task.outcomes.map((outcome) => outcome.files)).toEqual(shown.task.outcomes.map((outcome) => outcome.files));
+    expect(read.task.comments.map((comment) => [comment.by === 'human', comment.text, comment.wordless ?? false])).toEqual([
+      [false, 'the page after step 2', false],
+      [true, '(1 file)', true], // the store's text for a comment of a file and no words, which a reader of before B7 still reads
+    ]);
+    const list = BoardSnapshotSchema.parse(readJson('examples/list.json'));
+    expect(list.tasks.map((task) => [task.files, task.comments.map((c) => c.files), task.outcomes.map((o) => o.files)])).toEqual(list.tasks.map(() => [[], [], []]));
+  });
+
+  it('reads the example store’s files, its outcome’s `form` 3 among them', () => {
+    const StoredTask = BoardTaskSchema.omit({ target: true, updated: true, project_name: true });
+    const state = readJson('examples/state.json') as { tasks: Record<string, { files?: unknown[] }> };
+    const tasks = Object.values(state.tasks).map((stored) => StoredTask.parse(stored));
+    expect(tasks.some((task) => (task.files?.length ?? 0) > 0)).toBe(true);
+    expect(tasks.some((task) => task.comments.some((comment) => (comment.files?.length ?? 0) > 0))).toBe(true);
+    expect(tasks.flatMap((task) => task.outcomes.filter((outcome) => (outcome.files?.length ?? 0) > 0).map((outcome) => outcome.form))).toEqual([3]);
+  });
+
+  it('reads the `file-missing` verdict under its own schema and no other, and the example lines with files as a surface writes them', () => {
+    const verdicts = readJson('examples/verdicts.json') as { act: string; reason?: string }[];
+    const missing = verdicts.filter((verdict) => verdict.reason === 'file-missing');
+    expect(missing.map((verdict) => BoardFileMissingSchema.parse(verdict))).toEqual(missing);
+    expect(missing.length).toBe(1);
+    for (const verdict of missing) expect(BoardVerdictSchema.safeParse(verdict).success, 'the verdicts’ union is not changed (Y21)').toBe(false);
+    const withFiles = (readJson('examples/lines.json') as { act: string; files?: unknown[] }[]).filter((line) => line.files !== undefined);
+    expect(withFiles.map((line) => line.act).sort()).toEqual(['comment', 'comment', 'decline', 'done', 'done']);
+    for (const line of withFiles) {
+      const read = BoardActLineSchema.parse(line);
+      expect(readLine(lineText(read)), JSON.stringify(line)).toEqual(read);
+      expect(lineText(read).endsWith(`,"files":${JSON.stringify(line.files)}}`), 'files after wake, last').toBe(true);
+    }
+    expect(withFiles.some((line) => (line as { text?: string }).text === ''), 'a comment of a file and no words').toBe(true);
+  });
+
+  it('reads `sminos task stage`’s answer', () => {
+    expect(BoardStagedSchema.parse(readJson('examples/stage.json'))).toEqual(readJson('examples/stage.json'));
+    expect(BoardStagedSchema.parse(JSON.parse(cases.find((step) => step.name === 'stage')!.stdout))).toMatchObject({ v: 1, set: 7, file: { kind: 'image/png' } });
+  });
+
+  it('holds door steps for each act with files, the same line twice, a `file-missing` and a `tell` of a third-form outcome', () => {
+    expect(doorSteps.map((step) => step.name)).toEqual(expect.arrayContaining(['done-with-a-staged-file', 'comment-by-the-human-with-a-file', 'comment-by-the-human-wordless', 'file-missing', 'same-line-twice-with-files', 'tell-form-3']));
+    const missing = doorSteps.find((step) => step.name === 'file-missing')!;
+    expect(linesOf(missing.stdout).map((text) => BoardFileMissingSchema.parse(JSON.parse(text)).reason)).toEqual(['file-missing']);
   });
 });
 
@@ -211,7 +284,7 @@ describe('the pin’s door steps under the model', () => {
   // B3's M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20): the waker's line is the pin's `tell`
   const tellSteps = doorSteps.filter((step) => (step.stdin ?? '').includes('"act":"tell"'));
   it('holds a `tell` step for each of the door’s answers to one', () => {
-    expect(tellSteps.map((step) => step.name)).toEqual(['tell-after-none', 'tell-after-shown', 'tell-again', 'tell-form-2', 'tell-new-key-after-not-running', 'tell-not-addressable', 'tell-not-running', 'tell-not-the-target', 'tell-passes-over-no-wake', 'tell-sends-now']);
+    expect(tellSteps.map((step) => step.name)).toEqual(['tell-after-none', 'tell-after-shown', 'tell-again', 'tell-form-2', 'tell-form-3', 'tell-new-key-after-not-running', 'tell-not-addressable', 'tell-not-running', 'tell-not-the-target', 'tell-passes-over-no-wake', 'tell-sends-now']);
   });
 
   it.each(tellSteps)('$name: its `tell` line reads as the waker’s, and the waker writes it byte for byte', (step) => {

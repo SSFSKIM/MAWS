@@ -47,7 +47,11 @@
 //   - a `Registry` armed to throw from its next summary reports of a project, as a call to an object a code update reset
 //     fails, counting the calls it took; a
 //     `Registry` and a `Project` whose first retry of such a call waits another time than the deployed second; and a
-//     `Project` that says whether a retry of its report waits.
+//     `Project` that says whether a retry of its report waits;
+//   - the hosted store's `Store` and the Worker's bucket with their seams (store-under-test.ts); and a `Registry` that
+//     answers the machines the store served and the purges it owes, moves an owed purge's time back, counts and holds
+//     the store's judgements under the head, and lacks `keepsStore`, `storeChanged` and the feed's path, as one on the
+//     code before the store.
 import { Machine as DeployedMachine, type Timing } from '../../src/objects/machine';
 import { Project as DeployedProject } from '../../src/objects/project';
 import { Registry as DeployedRegistry, type SummaryReport } from '../../src/objects/registry';
@@ -117,14 +121,23 @@ import {
   PROJECT_PAGE_FAULT_PATH,
   PROJECTS_PUSH_RESET_PATH,
   RELAY_SNAPSHOT_PATH,
+  RELAY_CONN_PATH,
   CLAIM_PATH,
   WRAPPED_KEY_SEED_PATH,
   PROJECT_RPCS_PATH,
   PHASE_ONE_SINK_PATH,
+  STORE_JUDGE_PATH,
+  STORE_OWED_PATH,
+  STORE_PRESS_CLOCK_PATH,
+  STORE_PUSH_HOLD_PATH,
 } from './send-fault';
 import { lacksMethod } from '../../src/objects/retry';
 
-export { default } from '../../src/worker';
+import worker from '../../src/worker';
+import { withStoreBucket } from './store-under-test';
+
+export default withStoreBucket(worker);
+export { Store } from './store-under-test';
 
 /** An armed fault: the throws still armed, and the calls taken since it was armed. */
 type Fault = { remaining: number; calls: number };
@@ -139,8 +152,45 @@ export class Registry extends DeployedRegistry {
   private leaveRelease: (() => void) | undefined;
   private pageRelease: (() => void) | undefined;
   private passRelease: (() => void) | undefined;
+  private judgeRelease: (() => void) | undefined;
+  private pushRelease: (() => void) | undefined;
   /** Set once an armed reset of the projects pushes began (`pushProjects`). */
   private resetting = false;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Armed for a machine (STORE_OWED_PATH, `unsettled`), the store's next judgement of that machine finds the org state
+    // moving under every attempt, as a state accepted during each would; a judgement of another machine (the Registry's
+    // own pass) leaves it armed.
+    const gone = this.storeGate.gone.bind(this.storeGate);
+    this.storeGate.gone = async (ref, name) => (this.ctx.storage.kv.delete(`store-unsettled:${ref}`) ? null : gone(ref, name));
+    // Armed (STORE_PUSH_HOLD_PATH), the next store pushes made ready wait for the suite's release before they are judged
+    // for sending: a state accepted meanwhile is one the pushes were not planned under.
+    const prepare = this.storePushes.prepare.bind(this.storePushes);
+    this.storePushes.prepare = async (planned) => {
+      const prepared = await prepare(planned);
+      if (this.ctx.storage.kv.delete('push-hold')) await new Promise<void>((resolve) => (this.pushRelease = resolve));
+      return prepared;
+    };
+    // Moved on (STORE_PRESS_CLOCK_PATH), an arriving press is held to the present as the suite's clock reads it.
+    this.storeGate.pressClock = () => Date.now() + (this.ctx.storage.kv.get<number>('press-clock-ahead') ?? 0);
+    // Each judgement of a store request under the head is counted, and the one armed (STORE_JUDGE_PATH) waits, once it
+    // is made, for the suite's release before the gate looks at the head again: a request in its last wait.
+    const gate = this.storeGate as unknown as { underHead: (judge: (...args: unknown[]) => Promise<unknown>, ...rest: unknown[]) => Promise<unknown> };
+    const underHead = gate.underHead.bind(this.storeGate);
+    gate.underHead = (judge, ...rest) =>
+      underHead(async (...args: unknown[]) => {
+        const judged = await judge(...args);
+        const kv = this.ctx.storage.kv;
+        const count = (kv.get<number>('judge-count') ?? 0) + 1;
+        kv.put('judge-count', count);
+        if (kv.get<number>('judge-hold') === count) {
+          kv.delete('judge-hold');
+          await new Promise<void>((resolve) => (this.judgeRelease = resolve));
+        }
+        return judged;
+      }, ...rest);
+  }
 
   /** Armed, the org-state head a `Project` reads to check a v2 event fails, as an unreachable Registry's would. */
   head(): ReturnType<DeployedRegistry['head']> {
@@ -219,6 +269,19 @@ export class Registry extends DeployedRegistry {
   keepsProjects(): ReturnType<DeployedRegistry['keepsProjects']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'projects') throw new TypeError('The RPC receiver does not implement the method "keepsProjects".');
     return super.keepsProjects();
+  }
+
+  /** Armed `storeChanged`, refused as a Registry on the code before the store would refuse it: the one call a Store's
+   * feed frames and notices ride, failed. */
+  storeChanged(...args: Parameters<DeployedRegistry['storeChanged']>): ReturnType<DeployedRegistry['storeChanged']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'storeChanged') throw new TypeError('The RPC receiver does not implement the method "storeChanged".');
+    return super.storeChanged(...args);
+  }
+
+  /** Armed `keepsStore`, refused as a Registry on the code before the store would refuse it. */
+  keepsStore(): ReturnType<DeployedRegistry['keepsStore']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'keepsStore') throw new TypeError('The RPC receiver does not implement the method "keepsStore".');
+    return super.keepsStore();
   }
 
   /** Armed, a read throws while the fault has throws left; every read is counted. */
@@ -458,6 +521,49 @@ export class Registry extends DeployedRegistry {
       this.ctx.storage.sql.exec('UPDATE org SET key_check = ?', check);
       return Response.json({ id });
     }
+    if (url.pathname === STORE_JUDGE_PATH) {
+      const { hold, release } = (await request.json()) as { hold?: number; release?: boolean };
+      const kv = this.ctx.storage.kv;
+      if (hold !== undefined) {
+        kv.put('judge-count', 0);
+        if (hold > 0) kv.put('judge-hold', hold);
+        else kv.delete('judge-hold');
+      }
+      if (release) {
+        this.judgeRelease?.();
+        this.judgeRelease = undefined;
+      }
+      return Response.json({ judged: kv.get<number>('judge-count') ?? 0, held: this.judgeRelease !== undefined });
+    }
+    // Armed `store-feed`, the feed's path is one this Registry does not know, as a Registry on the code before the store.
+    if (url.pathname === '/store-feed' && this.ctx.storage.kv.get<string>('lacks') === 'store-feed') return new Response('not found', { status: 404 });
+    if (url.pathname === STORE_PUSH_HOLD_PATH) {
+      const { hold, release } = (await request.json()) as { hold?: boolean; release?: boolean };
+      if (hold) this.ctx.storage.kv.put('push-hold', true);
+      if (release) {
+        this.pushRelease?.();
+        this.pushRelease = undefined;
+      }
+      return Response.json({ held: this.pushRelease !== undefined });
+    }
+    if (url.pathname === STORE_PRESS_CLOCK_PATH) {
+      const { ms } = (await request.json()) as { ms: number };
+      this.ctx.storage.kv.put('press-clock-ahead', (this.ctx.storage.kv.get<number>('press-clock-ahead') ?? 0) + ms);
+      return new Response('moved');
+    }
+    if (url.pathname === STORE_OWED_PATH) {
+      const { backdate, unsettled } = request.method === 'POST' ? ((await request.json()) as { backdate?: number; unsettled?: string }) : {};
+      if (unsettled !== undefined) {
+        this.ctx.storage.kv.put(`store-unsettled:${unsettled}`, true);
+        return new Response('armed');
+      }
+      const sql = this.ctx.storage.sql;
+      if (backdate !== undefined) sql.exec('UPDATE store_owed SET since = since - ?, due = due - ?', backdate, backdate);
+      return Response.json({
+        machines: sql.exec<{ ref: string }>('SELECT ref FROM store_machines ORDER BY ref').toArray().map((r) => r.ref),
+        owed: sql.exec<{ ref: string; since: number; due: number }>('SELECT ref, since, due FROM store_owed ORDER BY ref').toArray(),
+      });
+    }
     if (url.pathname === ORG_ROW_PATH) {
       const { id, name } = (await request.json()) as { id: string; name: string };
       this.ctx.storage.sql.exec('UPDATE org SET id = ?, name = ?', id, name);
@@ -533,6 +639,7 @@ export class Machine extends DeployedMachine {
       this.ctx.storage.kv.put('retry-base-ms', ((await request.json()) as { ms: number }).ms);
       return new Response('set');
     }
+    if (url.pathname === RELAY_CONN_PATH) return Response.json(this.ctx.storage.kv.get<{ conn: number }>('endpoint')?.conn ?? null);
     if (url.pathname === RELAY_SNAPSHOT_PATH) {
       type Held = { snapshot?: { conn: number; records: unknown[]; timer?: unknown } };
       const snapshot = (this as unknown as { relayInstance?: Held }).relayInstance?.snapshot;

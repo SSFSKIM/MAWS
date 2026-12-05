@@ -32,6 +32,13 @@
 // Whether it is on and where the sminos home is are read through accessors at each use, since a pairing command can
 // load this chunk before the bind and the switch is asked after it. Its live message is board-live.ts's: a connection joins once its `paired` was written and leaves
 // where it ends, and nothing of the board touches the sheet's snapshot state or the connection's `heard`.
+//
+// The frame host (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33; the holder's J2):
+// a ticket's document is frames.ts's, answered with its own headers and never through the standing ones; a mint asks
+// the credential as the sheet's routes do, and is served whatever the board's switch says. A browser's tickets go at its
+// unpair (`onRevoked`) or at the first frame request after its pairing has gone idle, and all at the stop, after which
+// none is minted. The board's two file routes (J1) are board-routes.ts's, handed the browser so that its stagings come
+// one at a time.
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -41,9 +48,10 @@ import type { BoardAccess } from './board-access';
 import { createBoardLive } from './board-live';
 import { createBoardRoutes, isBoardRoute } from './board-routes';
 import { admit } from './checks';
+import { createFrames } from './frames';
 import { isRefusal, pageOrigin, refusal, refusalBytes, refusalHeaders, STANDING_HEADERS, type Refusal } from './headers';
 import { createPairing, type BrowserList } from './pairing';
-import { sendBytes } from './respond';
+import { readBody, sendBytes } from './respond';
 import { createSheetRoutes, isSheetRoute } from './sheet-routes';
 import { unavailableWhy, type SheetAccess } from './sheets';
 import { readBundle, type BundleFile, type BundleTable } from './static';
@@ -129,7 +137,8 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   const live = new Set<Live>();
   let spine = deps.spine;
   const sheetRoutes = createSheetRoutes({ port: deps.port, sheets: deps.sheets, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
-  const boardRoutes = createBoardRoutes({ board: deps.board, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const boardRoutes = createBoardRoutes({ port: deps.port, board: deps.board, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const frames = createFrames({ port: deps.port, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused), paired: (browser) => pairing.valid(browser) }); // valid, not seen: a ticket's load is no use of the pairing
   const boardLive = createBoardLive({ boardOn: deps.boardOn, home: deps.home });
   const wss = new WebSocketServer({ noServer: true, maxPayload: FRAME_MAX, perMessageDeflate: false, clientTracking: false });
   wss.on('headers', (headers: string[]) => {
@@ -137,6 +146,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   });
   pairing.onRevoked((id) => {
     for (const connection of live) if (connection.browser === id && connection.step === 'paired') closeWith(connection.ws, CLOSE.unpaired, 'unpaired');
+    frames.forget(id);
   });
 
   const refuse = (res: ServerResponse, refused: Refusal) => void res.writeHead(refused.status, refusalHeaders(deps.port(), refused)).end(refused.body);
@@ -155,32 +165,6 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       return refuse(res, refusal(404)); // gone from under the table
     }
     sendBytes(res, 200, { ...headers, 'Content-Type': file.type }, bytes); // the one buffer, in slices
-  }
-
-  // The body, refused as soon as it is known to pass `max`; 'aborted' when the request ended before its body did, after
-  // which nothing changes and nothing is answered. A request already gone (it left while the handler loaded, its abort
-  // heard before anyone listened) is 'aborted' at once: its events will not come again.
-  function readBody(req: IncomingMessage, max: number): Promise<Buffer | 'too-large' | 'aborted'> {
-    if (req.destroyed) return Promise.resolve('aborted');
-    if (Number(req.headers['content-length'] ?? 0) > max) return Promise.resolve('too-large');
-    return new Promise((resolve) => {
-      const chunks: Buffer[] = [];
-      let size = 0;
-      req.on('data', (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > max) {
-          req.removeAllListeners('data');
-          req.pause();
-          return resolve('too-large');
-        }
-        chunks.push(chunk);
-      });
-      req.once('end', () => resolve(Buffer.concat(chunks)));
-      req.once('error', () => resolve('aborted'));
-      req.once('close', () => {
-        if (!req.complete) resolve('aborted');
-      });
-    });
   }
 
   async function exchange(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -366,6 +350,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       const failed = (error: unknown) => {
         log(`a request failed: ${error instanceof Error ? error.message : String(error)}`);
         if (!res.headersSent) refuse(res, refusal(500));
+        else res.destroy(); // an answer already begun (a file's, Task Board B7) cannot be refused: its connection ends
       };
       switch (route.kind) {
         case 'shell':
@@ -385,12 +370,20 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
           return void unpair(req, res, credential!).catch(failed);
         case 'live':
           return refuse(res, refusal(400)); // admit refuses it first: a live connection arrives as an upgrade
+        case 'frame':
+          return frames.serve(res, route.ticket);
+        case 'frameMint': {
+          const browser = pairing.check(credential!);
+          if (browser === null) return refuse(res, refusal(401));
+          return void frames.mint(req, res, browser.id, () => pairing.check(credential!) !== null).catch(failed);
+        }
       }
       if (isBoardRoute(route)) {
         // rule 1, as for a sheet: the credential is checked first, so the switch answers only a known browser
-        if (pairing.check(credential!) === null) return refuse(res, refusal(401));
+        const browser = pairing.check(credential!);
+        if (browser === null) return refuse(res, refusal(401));
         if (deps.boardOn() !== true) return refuse(res, refusal(404));
-        return void boardRoutes(route, req, res, () => pairing.check(credential!) !== null).catch(failed); // the act asks again before the door
+        return void boardRoutes(route, req, res, () => pairing.check(credential!) !== null, browser.id).catch(failed); // the act and a staging ask again before the command
       }
       if (!isSheetRoute(route)) return;
       // rule 1: everything that reads or changes a sheet requires a credential this server knows, and nothing of the
@@ -433,6 +426,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       closing = true;
       refreshing();
       boardLive.close();
+      frames.stop();
       for (const connection of live) closeWith(connection.ws, CLOSE.stopping, 'mawsd is stopping');
     },
   };

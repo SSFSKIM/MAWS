@@ -18,10 +18,19 @@
 // The Task Board's routes (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9) meet the same checks in the
 // same order: `/tasks` and anything under `/tasks/` are the shell, as `/` and `/s/` are; the board's three reads refuse
 // another's Origin, its act requires the page's, and all four require the credential. A task is named by a segment
-// that is a whole `t[1-9][0-9]*`, and any other path under `/api/tasks/` is 404.
+// that is a whole `t[1-9][0-9]*`, and any other path under `/api/tasks/` is 404. B7's two file routes (docs/doperpowers/
+// plans/2026-12-02-task-board-b7-files-html.md §33; the holder's J1): a file's read, `GET /api/tasks/files/<id>` with
+// the id 64 lower-case hex, refuses another's Origin as the reads do; a staging, `POST /api/tasks/files`, requires the
+// page's, as the act does; both require the credential.
+//
+// The frame host (B7's §33, Y25; J2): the Host decides before the path does. A request whose one Host is the frame
+// host's has one route, `GET /<ticket>`, with no Origin read and no credential (the ticket is the capability); any other
+// path, method or upgrade there is 404, so no path under the frame host reaches a route of the page's. Under the page's
+// Host a ticket's path is only a path of the bundle, which holds none. `POST /api/frames`, on the page's Host, mints a
+// ticket: the page's Origin, then the credential.
 import type { SheetBodyRequest } from '@shared/sheet/model';
-import { isTaskId } from '@shared/task-board/model';
-import { HEADERS_MAX, pageOrigin, refusal, SHEET_HOST, type Refusal } from './headers';
+import { isFileId, isTaskId } from '@shared/task-board/model';
+import { FRAME_HOST, HEADERS_MAX, pageOrigin, refusal, SHEET_HOST, type Refusal } from './headers';
 
 export { HEADERS_MAX, pageOrigin, type Refusal };
 
@@ -39,7 +48,11 @@ export type Route =
   | { kind: 'board' }
   | { kind: 'boardClosed' }
   | { kind: 'boardTask'; task: string }
-  | { kind: 'boardAct' };
+  | { kind: 'boardAct' }
+  | { kind: 'boardFile'; id: string }
+  | { kind: 'boardStage' }
+  | { kind: 'frameMint' }
+  | { kind: 'frame'; ticket: string };
 
 export interface Asked {
   method: string;
@@ -60,11 +73,17 @@ function valuesOf(rawHeaders: readonly string[], name: string): string[] {
   return found;
 }
 
-// Exactly one Host header, equal to `sheet.localhost:<port>`, case folded; nothing else.
-export function hostPasses(rawHeaders: readonly string[], port: number): boolean {
+// Which of the two hosts the request names: exactly one Host header, equal to `sheet.localhost:<port>` (the page) or
+// `sealed-frame.localhost:<port>` (the frame host), case folded; anything else is neither.
+export function hostOf(rawHeaders: readonly string[], port: number): 'page' | 'frame' | null {
   const hosts = valuesOf(rawHeaders, 'host');
-  return hosts.length === 1 && hosts[0]!.toLowerCase() === `${SHEET_HOST}:${port}`;
+  if (hosts.length !== 1) return null;
+  const host = hosts[0]!.toLowerCase();
+  return host === `${SHEET_HOST}:${port}` ? 'page' : host === `${FRAME_HOST}:${port}` ? 'frame' : null;
 }
+
+// Exactly one Host header, equal to `sheet.localhost:<port>`, case folded; nothing else.
+export const hostPasses = (rawHeaders: readonly string[], port: number): boolean => hostOf(rawHeaders, port) === 'page';
 
 // Exactly the page's origin, as a browser serializes it (lower case); only the Host is case folded. 'null' and a repeated
 // header are 'other'.
@@ -95,6 +114,7 @@ export function routeOf(method: string, target: string): Route | Refusal {
   if (path === '/api/pair') return only('POST', { kind: 'pair' });
   if (path === '/api/unpair') return only('POST', { kind: 'unpair' });
   if (path === '/live') return only('GET', { kind: 'live' });
+  if (path === '/api/frames') return only('POST', { kind: 'frameMint' });
   if (path.startsWith('/api/sheets/')) return sheetRouteOf(method, path.slice('/api/sheets/'.length), target);
   if (path === '/api/tasks' || path.startsWith('/api/tasks/')) return boardRouteOf(method, path.slice('/api/tasks'.length));
   if (path.startsWith('/api/')) return refusal(404);
@@ -119,12 +139,18 @@ function sheetRouteOf(method: string, rest: string, target: string): Route | Ref
   return refusal(404);
 }
 
-// `/api/tasks`, `/api/tasks/closed`, `/api/tasks/act` and `/api/tasks/<id>`, `rest` being what follows `/api/tasks`
+// `/api/tasks`, `/api/tasks/closed`, `/api/tasks/act`, `/api/tasks/<id>`, `/api/tasks/files` and
+// `/api/tasks/files/<file id>`, `rest` being what follows `/api/tasks`
 function boardRouteOf(method: string, rest: string): Route | Refusal {
   const only = (allowed: string, route: Route): Route | Refusal => (method === allowed ? route : refusal(405));
   if (rest === '') return only('GET', { kind: 'board' });
   if (rest === '/closed') return only('GET', { kind: 'boardClosed' });
   if (rest === '/act') return only('POST', { kind: 'boardAct' });
+  if (rest === '/files') return only('POST', { kind: 'boardStage' });
+  if (rest.startsWith('/files/')) {
+    const id = rest.slice('/files/'.length);
+    return isFileId(id) ? only('GET', { kind: 'boardFile', id }) : refusal(404);
+  }
   const task = rest.slice(1);
   return isTaskId(task) ? only('GET', { kind: 'boardTask', task }) : refusal(404);
 }
@@ -142,13 +168,28 @@ function bodyOf(target: string): SheetBodyRequest | null {
   return null;
 }
 
-const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload', 'boardAct']);
-const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'board', 'boardClosed', 'boardTask']); // a browser sends none on a same-origin GET
-const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct']);
+const TICKET = /^[A-Za-z0-9_-]{43}$/; // a frame's ticket: 32 bytes in base64url, unpadded (Y25)
+
+// The frame host's one route, `GET /<ticket>`; anything else there is 404, whatever its method
+export function frameRouteOf(method: string, target: string): Route | Refusal {
+  const path = target.split('?', 1)[0]!;
+  const ticket = path.slice(1);
+  return method === 'GET' && path.startsWith('/') && TICKET.test(ticket) ? { kind: 'frame', ticket } : refusal(404);
+}
+
+const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload', 'boardAct', 'boardStage', 'frameMint']);
+const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'board', 'boardClosed', 'boardTask', 'boardFile']); // a browser sends none on a same-origin GET
+const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'frameMint']);
 
 export function admit(asked: Asked, port: number): Admitted | Refusal {
   if (asked.rawHeaders.length / 2 > HEADERS_MAX) return refusal(431);
-  if (!hostPasses(asked.rawHeaders, port)) return refusal(421);
+  const host = hostOf(asked.rawHeaders, port);
+  if (host === null) return refusal(421);
+  if (host === 'frame') {
+    if (asked.upgrade) return refusal(404);
+    const route = frameRouteOf(asked.method, asked.target);
+    return 'status' in route ? route : { route, credential: null };
+  }
   const route = routeOf(asked.method, asked.target);
   if ('status' in route) return route;
   if (asked.upgrade !== (route.kind === 'live')) return refusal(asked.upgrade ? 404 : 400);

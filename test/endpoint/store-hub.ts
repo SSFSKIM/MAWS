@@ -91,7 +91,7 @@ export class StoreHub {
   readonly #files = new Map<Hex64, Buffer>();
   readonly #presses = new Map<string, PressRow>();
   readonly #faults: Array<{ call: StoreCall; fault: Fault }> = [];
-  readonly #gates: Array<{ call: StoreCall; gate: Promise<void>; reached: () => void }> = [];
+  readonly #gates: Array<{ call: StoreCall; kind: string | null; gate: Promise<void>; reached: () => void }> = [];
   readonly #rewrites: Array<{ call: StoreCall; rewrite: (answer: unknown) => unknown }> = [];
   #clock: number;
   readonly #fallback: typeof fetch | null;
@@ -184,13 +184,13 @@ export class StoreHub {
     this.#faults.push({ call, fault });
   }
 
-  /** The next call of `call` waits until `release` is called; `reached` resolves once it is waiting. */
-  hold(call: StoreCall): { release(): void; reached: Promise<void> } {
+  /** The next call of `call` (of `kind`'s, where named) waits until `release` is called; `reached` resolves once it is waiting. */
+  hold(call: StoreCall, kind?: string): { release(): void; reached: Promise<void> } {
     let release!: () => void;
     let reached!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const at = new Promise<void>((resolve) => (reached = resolve));
-    this.#gates.push({ call, gate, reached });
+    this.#gates.push({ call, kind: kind ?? null, gate, reached });
     return { release, reached: at };
   }
 
@@ -242,7 +242,7 @@ export class StoreHub {
   }) as typeof fetch;
 
   async #call(call: StoreCall, url: URL, init: RequestInit): Promise<Response> {
-    const gate = this.#take(this.#gates, call);
+    const gate = this.#takeGate(call, init);
     if (gate !== undefined) {
       gate.reached();
       await gate.gate;
@@ -281,6 +281,20 @@ export class StoreHub {
     }
     const response = await this.fetch(`https://hub.test${STORE_PATHS[call]}`, { method: 'POST', body: JSON.stringify(body) });
     return { status: response.status, answer: await response.json() };
+  }
+
+  /** The first gate for `call` whose kind, if it names one, is the body's. */
+  #takeGate(call: StoreCall, init: RequestInit) {
+    let kind: unknown = null;
+    if (typeof init.body === 'string') {
+      try {
+        kind = (JSON.parse(init.body) as { kind?: unknown }).kind ?? null;
+      } catch {
+        kind = null;
+      }
+    }
+    const at = this.#gates.findIndex((item) => item.call === call && (item.kind === null || item.kind === kind));
+    return at === -1 ? undefined : this.#gates.splice(at, 1)[0];
   }
 
   #take<T extends { call: StoreCall }>(list: T[], call: StoreCall): T | undefined {

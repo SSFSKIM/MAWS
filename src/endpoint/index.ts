@@ -1,10 +1,10 @@
 // The endpoint module's entry (docs/doperpowers/plans/2026-10-27-p5-o10-endpoint.md, Interfaces §F): the machine's one
 // door to the outside, inside `mawsd`. Nothing outside src/endpoint/ imports anything here but this file (eslint.config.js).
-import { Endpoint, type EndpointOptions } from './endpoint';
+import { Endpoint, type EndpointOptions, type FleetOptions } from './endpoint';
 import type { EnrollmentState } from './enroll';
 import type { DelegatedInput } from './provision';
 
-export type { Endpoint, EndpointOptions };
+export type { Endpoint, EndpointOptions, FleetOptions }; // FleetOptions: Fleet View's kinds (FV2), which mawsd's fleet-seam.ts gives
 export type { DelegatedInput, EnrollmentState };
 export type { EndpointModule, EndpointServices } from './services';
 export type { CheckoutSource } from './sources';

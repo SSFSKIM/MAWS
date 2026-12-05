@@ -10,7 +10,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef, type ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { FilesReadInput, FilesReadOutput } from '@shared/ipc/schema/files';
-import { copySource, FrameReadError, localSource, type RawRead } from './source';
+import { copySource, FrameReadError, localSource, memorySource, type RawRead } from './source';
 
 const SESSION = 'app-session-1' as AppSessionId;
 const PATH = '/work/invented/report.pdf';
@@ -95,5 +95,22 @@ describe('copySource', () => {
     await source.close();
     expect(handle.fd).toBe(-1);
     await source.close(); // a second close does nothing
+  });
+});
+
+// The Task Board's B7 (§34, J5): a sealed frame's document, held in memory until its token goes
+describe('memorySource', () => {
+  it('reads its bytes at a position, with one identity, and nothing once closed', async () => {
+    const source = memorySource(new TextEncoder().encode('abcdefghij'));
+    const middle = await source.read(2, 5);
+    expect(Buffer.from(middle.bytes).toString()).toBe('cdefg');
+    expect(middle.size).toBe(10);
+    const tail = await source.read(8, 5);
+    expect(Buffer.from(tail.bytes).toString()).toBe('ij');
+    const past = await source.read(12, 5);
+    expect(past.bytes.length).toBe(0);
+    expect(new Set([middle.identity, tail.identity, past.identity]).size).toBe(1);
+    await source.close();
+    expect((await why(source.read(0, 1))).why).toBe('refused');
   });
 });

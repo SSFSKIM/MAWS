@@ -7,21 +7,27 @@
 // Tokens come from the environment, never an argument or a file of the repository:
 //   CF_ACCESS_SETUP_TOKEN       Access: apps and policies edit, service tokens edit, organizations read
 //   CF_DESK_HUB_SERVICE_TOKENS  service tokens edit only; becomes the Worker's CF_API_TOKEN secret
+// and so do the hosted site's hosts, for a deployment whose configuration has the store on:
+//   DESK_STORE_SITES            a comma list of hosts, or `none`; becomes the Worker's STORE_SITES
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import { isSiteHost, STORE_SITES_MAX } from 'org-protocol';
 import { generateVapidKey } from '../src/push/web-push';
 import { accessPlan, cfApi, reconcileAccess } from './access';
-import { checkTarget, deployVars, readDeployConfig, type DeployConfig } from './config';
+import { checkTarget, deployVars, readDeployConfig, storeBucket, type DeployConfig } from './config';
 
 /** The app's directory, which bin.ts defines for the bundle it runs (read when used, so a suite can set it). */
 const appDir = () => process.env.DESK_HUB_APP!;
 
 /**
  * Credentials the commands take: from the environment, or as `NAME=value` lines on stdin (so they reach no process's
- * arguments). A command reads stdin only when it is not a terminal.
+ * arguments). A command reads stdin only when it is not a terminal. A line on stdin wins over the environment, an empty
+ * one too: an input given empty is empty, never the environment's value (a deploy script that read an empty file must
+ * not deploy what the shell happened to hold).
  */
 export async function readSecrets(): Promise<Record<string, string | undefined>> {
   const out: Record<string, string | undefined> = {};
@@ -32,14 +38,15 @@ export async function readSecrets(): Promise<Record<string, string | undefined>>
   for (const line of Buffer.concat(chunks).toString('utf8').split('\n')) {
     const at = line.indexOf('=');
     const name = line.slice(0, at);
-    if (at > 0 && SECRET_NAMES.includes(name) && line.length > at + 1) out[name] = line.slice(at + 1).trim();
+    if (at > 0 && SECRET_NAMES.includes(name)) out[name] = line.slice(at + 1).trim();
   }
   return out;
 }
 
-/** The setup token, the hub's service-token API token, a person's Access token (`cloudflared access token`), and an
- * enrolled machine's service token (`access-sync` reads the org state as a machine). */
-export const SECRET_NAMES = ['CF_ACCESS_SETUP_TOKEN', 'CF_DESK_HUB_SERVICE_TOKENS', 'DESK_ACCESS_TOKEN', 'DESK_MACHINE_CLIENT_ID', 'DESK_MACHINE_CLIENT_SECRET'];
+/** The setup token, the hub's service-token API token, a person's Access token (`cloudflared access token`), an
+ * enrolled machine's service token (`access-sync` reads the org state as a machine), and the hosted site's hosts (no
+ * secret, but a deploy input kept out of the repository as they are). */
+export const SECRET_NAMES = ['CF_ACCESS_SETUP_TOKEN', 'CF_DESK_HUB_SERVICE_TOKENS', 'DESK_ACCESS_TOKEN', 'DESK_MACHINE_CLIENT_ID', 'DESK_MACHINE_CLIENT_SECRET', 'DESK_STORE_SITES'];
 
 /** A wrangler call: its stdout, `input` written to its stdin, `env` added to its environment. */
 export type WranglerRun = (args: string[], input?: string, env?: Record<string, string>) => Promise<string>;
@@ -83,29 +90,74 @@ const TARGET_FLAGS = ['--name', '--env', '-e', '--config', '-c', '--cwd', '--env
 /** A build tool's redirect, beside wrangler.jsonc, which hands wrangler another configuration. */
 const DEPLOY_REDIRECT = join('.wrangler', 'deploy', 'config.json');
 
+/** wrangler.jsonc as JSON: its comments are whole lines. */
+const readWranglerJsonc = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, 'utf8').replace(/^\s*\/\/.*$/gm, '')) as Record<string, unknown>;
+
+/** The store's part of a deploy: the bucket a configuration with `store` binds, and the variables `on` sets. */
+export type StoreDeploy = { bucket: string | null; vars: Record<string, string> };
+
 /**
- * Wrangler, held to the config's Worker and account. Every call is given `--name <config.worker>`, wrangler.jsonc by
- * path, an empty .env (`--env-file /dev/null`: wrangler otherwise loads .env and .env.local from its directory into
- * its environment) and, through `wranglerEnv`, the config's account and nothing inherited that could name another.
+ * The store's part of a deploy, from the configuration and `DESK_STORE_SITES` (a comma list of hosts, or `none`).
+ * Throws, so before anything is changed, for a `store` that is neither `on` nor `off`, and for `on` without the sites
+ * or with sites the hub would not take (`storeConfig` in src/env.ts would leave the store off, signing every browser
+ * out): each host lowercase and exact (`isSiteHost`), none twice, at most `STORE_SITES_MAX`. The sites are read only
+ * where the store is on.
+ */
+export function storeDeploy(config: DeployConfig, sites: string | undefined): StoreDeploy {
+  const store: unknown = config.store;
+  if (store === undefined) return { bucket: null, vars: {} };
+  if (store !== 'on' && store !== 'off') throw new Error(`the config's store is ${JSON.stringify(store)}, not "on" or "off": refusing to deploy`);
+  if (store === 'off') return { bucket: storeBucket(config), vars: {} };
+  if (sites === undefined || sites.trim() === '') throw new Error("the config turns the store on and DESK_STORE_SITES is not given, or given empty (the hosted site's hosts, or none): refusing to deploy");
+  const hosts = sites.trim() === 'none' ? [] : sites.split(',').map((host) => host.trim());
+  const refused = hosts.filter((host) => !isSiteHost(host));
+  if (refused.length > 0) throw new Error(`DESK_STORE_SITES holds ${refused.map((host) => JSON.stringify(host)).join(', ')}, not a host as the site is reached (lowercase, no scheme or port): refusing to deploy`);
+  if (new Set(hosts).size !== hosts.length || hosts.length > STORE_SITES_MAX) throw new Error(`DESK_STORE_SITES names a host twice or more than ${STORE_SITES_MAX}: refusing to deploy`);
+  return { bucket: storeBucket(config), vars: { STORE_ON: 'on', STORE_SITES: hosts.join(',') } };
+}
+
+/**
+ * Writes the wrangler configuration one run deploys: wrangler.jsonc, with `r2_buckets` binding the deployment's bucket
+ * where the configuration has `store` and removed where it has none, and the store's variables beside its own. It is
+ * written beside wrangler.jsonc, so the paths it holds resolve as that file's do, under a name no other run shares
+ * (`wrangler.deploy.<worker>.<random>.json`, ignored by git): two runs at once, for two deployments, each deploy their
+ * own. wrangler.jsonc's own binding names a bucket no account holds, so a deploy made any other way fails. Answers the
+ * file's path; the run deletes it when it ends.
+ */
+export function writeRunConfig(config: DeployConfig, store: StoreDeploy): string {
+  const source = readWranglerJsonc(join(appDir(), 'wrangler.jsonc'));
+  const written: Record<string, unknown> = { ...source, vars: { ...(source.vars as Record<string, string> | undefined), ...store.vars } };
+  if (store.bucket === null) delete written.r2_buckets;
+  else written.r2_buckets = [{ binding: 'STORE_BYTES', bucket_name: store.bucket }];
+  const path = join(appDir(), `wrangler.deploy.${config.worker}.${randomBytes(8).toString('hex')}.json`);
+  writeFileSync(path, `${JSON.stringify(written, null, 2)}\n`, { flag: 'wx' });
+  return path;
+}
+
+/**
+ * Wrangler, held to the config's Worker and account. Every call is given `--name <config.worker>`, the wrangler
+ * configuration `file` by path (wrangler.jsonc unless given: a deploy gives the one it wrote, `writeRunConfig`), an
+ * empty .env (`--env-file /dev/null`: wrangler otherwise loads .env and .env.local from its directory into its
+ * environment) and, through `wranglerEnv`, the config's account and nothing inherited that could name another.
  * Refused, before anything runs:
  * - a config whose Worker is not the one its host names (`<worker>.<subdomain>.workers.dev`), which would deploy one
  *   Worker under another's Access;
- * - an app whose wrangler.jsonc sets another `account_id` (wrangler prefers it to CLOUDFLARE_ACCOUNT_ID) or that holds
- *   a deploy redirect;
+ * - a `file` that sets another `account_id` (wrangler prefers it to CLOUDFLARE_ACCOUNT_ID), and an app that holds a
+ *   deploy redirect;
  * - a call bringing its own target flag.
  * Without this a staging config pushes its variables onto the Worker wrangler.jsonc names, the production `desk-hub`.
  * Each call prints the target it checked.
  */
-export function workerWrangler(config: DeployConfig, run: WranglerRun = wrangler, print: (line: string) => void = console.log) {
+export function workerWrangler(config: DeployConfig, run: WranglerRun = wrangler, print: (line: string) => void = console.log, file: string = join(appDir(), 'wrangler.jsonc')) {
   checkTarget(config, 'deploy');
-  const wranglerConfig = join(appDir(), 'wrangler.jsonc');
-  const { account_id: account } = JSON.parse(readFileSync(wranglerConfig, 'utf8').replace(/^\s*\/\/.*$/gm, '')) as { account_id?: string };
-  if (account !== undefined && account !== config.account) throw new Error(`wrangler.jsonc sets account_id ${account}, not ${config.account}: refusing to deploy`);
+  // The account is judged in the file wrangler is handed, which a deploy wrote from wrangler.jsonc.
+  const { account_id: account } = readWranglerJsonc(file) as { account_id?: string };
+  if (account !== undefined && account !== config.account) throw new Error(`${file} sets account_id ${account}, not ${config.account}: refusing to deploy`);
   if (existsSync(join(appDir(), DEPLOY_REDIRECT))) throw new Error(`${join(appDir(), DEPLOY_REDIRECT)} would redirect wrangler to another configuration: refusing to deploy`);
   return (args: string[], input?: string): Promise<string> => {
     const chooser = args.find((arg) => TARGET_FLAGS.includes(arg.split('=')[0]));
     if (chooser) return Promise.reject(new Error(`wrangler ${args[0]}: ${chooser} would choose the Worker; the config names it (${config.worker})`));
-    const named = [...args, '--name', config.worker, '--config', wranglerConfig, '--env-file', '/dev/null'];
+    const named = [...args, '--name', config.worker, '--config', file, '--env-file', '/dev/null'];
     const target = named[named.lastIndexOf('--name') + 1];
     if (target !== config.worker) return Promise.reject(new Error(`wrangler ${args[0]} would act on ${target}, not ${config.worker}`));
     print(`wrangler target ${target} (config worker ${config.worker}, account ${config.account}): ${args.slice(0, args[0] === 'secret' ? 3 : 1).join(' ')}`);
@@ -174,19 +226,31 @@ export async function main(argv: string[]): Promise<number> {
   return 0;
 }
 
-/** What `deployHub` reaches the account through: wrangler and Cloudflare's API (suites pass fakes). */
-export type DeployIo = { wrangler: WranglerRun; fetch: typeof fetch };
+/** What `deployHub` reaches the account through: wrangler and Cloudflare's API (suites pass fakes), and where each
+ * wrangler call's target line goes (the console unless given). */
+export type DeployIo = { wrangler: WranglerRun; fetch: typeof fetch; print?: (line: string) => void };
 
-/** The target check, then Access, then the Worker, then its missing secrets. */
+/** The target check and the store's, then Access, then the Worker, then its missing secrets. */
 export async function deployHub(
   config: DeployConfig,
   secrets: Record<string, string | undefined>,
   options: DeployOptions = {},
   io: DeployIo = { wrangler, fetch },
 ): Promise<void> {
+  // 0. The Worker every wrangler call will act on, and the store's part, checked before anything is changed; then the
+  // wrangler configuration this run deploys, which every wrangler call of the run names and which goes with the run.
+  checkTarget(config, 'deploy');
+  const file = writeRunConfig(config, storeDeploy(config, secrets.DESK_STORE_SITES));
+  try {
+    await deploySteps(config, secrets, options, io, workerWrangler(config, io.wrangler, io.print, file));
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
+
+/** Access, the Worker and its secrets, every wrangler call through `worker`. */
+async function deploySteps(config: DeployConfig, secrets: Record<string, string | undefined>, options: DeployOptions, io: DeployIo, worker: ReturnType<typeof workerWrangler>): Promise<void> {
   const log = options.quiet ? () => {} : console.log;
-  // 0. The Worker every wrangler call will act on, checked before anything is changed.
-  const worker = workerWrangler(config, io.wrangler);
   // 1. Access, before anything is deployed behind it.
   const api = cfApi(secrets.CF_ACCESS_SETUP_TOKEN!, config.account, io.fetch);
   const organization = await api.request<{ auth_domain?: string }>('GET', '/access/organizations');

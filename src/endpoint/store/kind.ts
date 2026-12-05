@@ -16,7 +16,8 @@
 //     and by `known` alike; `wait` is for whatever may still come right;
 //   - `admit` reads nothing the press did not sign beyond the kind's own switch and door version, and `stands()` says,
 //     with no await, whether those are as it read them; it names a sheet by its storage session, never by a pair the
-//     press was shown;
+//     press was shown, and a thread by the session its signed line says the owner was shown, which the check holds to
+//     the machine's own listing and records;
 //   - `known` answers what running the door again would, for a key the door applied; `door` runs the door and nothing
 //     before it.
 import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
@@ -30,7 +31,8 @@ export type KindRead =
 /** What a press is aimed at. The kind names it; press-check.ts alone judges it. */
 export type PressTarget =
   | { of: 'machine' } // an owner of the machine
-  | { of: 'sheet'; session: string }; // an owner of the record's keeper as the machine holds it, by sheet-standing.ts
+  | { of: 'sheet'; session: string } // an owner of the record's keeper as the machine holds it, by sheet-standing.ts
+  | { of: 'channel'; thread: string; session: string; machine?: true }; // an owner of the session the machine holds for the thread, which must be `session` (with `machine`, of the machine too), by channel-standing.ts
 export type KindAdmit =
   | { ok: true; target: PressTarget; stands(): boolean } // stands: synchronous; false once anything admit read has moved
   | { ok: false; refusal: 'malformed' | 'switched-off' | 'old-door'; detail?: string }

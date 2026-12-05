@@ -122,6 +122,11 @@ import { EndpointState, type SheetCountedFile } from './state/store';
 import type { PressCheckContext } from './press-check';
 import { answeredIn, StoreEngine, syncedIn } from './store/engine';
 import type { StoreKind } from './store/kind';
+import { keptIn } from './fleet/kept';
+import { fleetKinds } from './fleet/kinds';
+import { FleetReader } from './fleet/reader';
+import type { FleetSource } from '@shared/fleet/source';
+import type { FleetTiming } from '@shared/fleet/timing';
 import { STORE_TIMING, type StoreTiming } from './store/timing';
 import { Streams } from './streams';
 import { Subscriptions } from './subscriptions';
@@ -181,7 +186,16 @@ export type EndpointOptions = {
    * engine does not exist: the hello lists what it listed before, and no store frame or call is made.
    */
   store?: { kinds: readonly StoreKind[]; timing?: Partial<StoreTiming> };
+  /**
+   * Fleet View's `session` and `channel` kinds (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md, F2):
+   * `mawsd` gives the source only where `MAWS_FLEET_STORE` asks for them (fleet-seam.ts). Given, both kinds are built and
+   * join `store`'s; `on` false, both say they are off. None, and neither exists.
+   */
+  fleet?: FleetOptions;
 };
+
+/** Fleet View's kinds as `mawsd` gives them: the machine's source, and whether they are on (F2's `1`) or off (`0`). */
+export type FleetOptions = { source: FleetSource; on: boolean; timing?: Partial<FleetTiming> };
 
 /** A read of the hub's org state: whether it listed the machine, and whether it caught up with the hub's head (org-sync.ts). */
 type SyncRead = Awaited<ReturnType<typeof syncAndPromote>>;
@@ -292,6 +306,8 @@ export class Endpoint implements EndpointModule {
   readonly local: LocalDoor;
   /** The hosted store's engine (store/engine.ts), where a kind was given; else null. */
   readonly store: StoreEngine | null;
+  /** Fleet View's reader, where its kinds are given and on (FV2); else null. */
+  readonly #fleet: FleetReader | null;
   /** The machine's `defaultMode`, which a `settings` ceiling reads (the user's settings, or a suite's). */
   readonly #settingsMode: () => string;
   /** What `start` subscribed to on mawsd's seam, let go at `stop`. */
@@ -355,11 +371,33 @@ export class Endpoint implements EndpointModule {
       if (delegationLapsed(written, this.#org?.ready ? this.#org.head().state : null, this.deps.now())) return null;
       return enrollment();
     };
+    // Fleet View's two kinds (FV2), where mawsd gave them: they read the machine's sessions as RL10 holds them, and the
+    // machine's owners as the head gives them, through one reader
+    const fleet = options.fleet;
+    this.#fleet =
+      fleet?.on === true
+        ? new FleetReader({
+            source: fleet.source,
+            records: {
+              sessions: () => this.rl10.members.sessions(),
+              get: (session) => this.rl10.members.get(session),
+              recordOf: (session) => this.rl10.members.recordOf(session),
+              appSessionId: (session) => this.rl10.members.appSessionId(session),
+              onSeen: (listener) => this.rl10.members.onSeen(listener),
+            },
+            machineOwners: () => this.#ownersRead(),
+            kept: keptIn(() => this.#state),
+            now: this.deps.now,
+            log,
+            ...(fleet.timing === undefined ? {} : { timing: fleet.timing }),
+          })
+        : null;
     // The hosted store: its engine exists only where a kind was given, and the hello says `store` only then
-    const kinds = options.store?.kinds ?? [];
+    const kinds = [...(options.store?.kinds ?? []), ...(fleet === undefined ? [] : fleetKinds(this.#fleet))];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
     // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the
-    // ranks every other decision reads, the sheet's standing over the same records and bindings, the engine's own link.
+    // ranks every other decision reads, the sheet's standing over the same records and bindings, a thread's over Fleet
+    // View's reader (FV2), the engine's own link.
     // Read when a press is judged, so the authorizer built below is the one asked.
     const sheetSource = { bindings: options.sheetBindings ?? NO_SHEET_BINDINGS, records: options.authorization?.records ?? null };
     const pressRanks = (member: string) => this.authorizer.ranks(member, this.deps.now());
@@ -381,6 +419,8 @@ export class Endpoint implements EndpointModule {
         bindings: sheetSource.bindings,
         records: { record: (target) => (sheetSource.records ?? this.rl10.members).record(target) },
       },
+      // FV2: a thread's standing reads the reader's listing and the endpoint's own record of each session's lane
+      channel: this.#fleet === null ? undefined : { ranks: pressRanks, threads: this.#fleet, lane: (session) => this.rl10.members.recordOf(session)?.lane ?? null },
       kind: (name) => byName.get(name) ?? null,
       now: this.deps.now,
       log,
@@ -923,6 +963,7 @@ export class Endpoint implements EndpointModule {
       void this.#judge();
       void this.rl10.adopted();
       this.registry.adopted();
+      this.#fleet?.headMoved(); // FV2: the machine's owners, which a session's `@machine` resolves to, may have moved
     });
     this.#state = state;
     this.#org = org;
@@ -970,6 +1011,8 @@ export class Endpoint implements EndpointModule {
     if (state.refusing !== null) return;
     // A provisioning interrupted mid-set (O14 M1) is whole again before anything below reads the directory.
     await completeProvisioning(state, org, log, () => this.rl10.forgetRecords());
+    // FV2: Fleet View's reader hears sminos's link from its first telling, so before RL10 can serve
+    this.#fleet?.start();
     // C6.3 (the branch review): the hand-off mark read and placed against the index now, a trusted transition, so no
     // decision's read of a record starts a read of the spine or a write of the mark
     this.rl10.members.startMarks();
@@ -1031,6 +1074,7 @@ export class Endpoint implements EndpointModule {
     await this.rl10.unserve();
     await this.hub.stop();
     await this.store?.stop();
+    this.#fleet?.stop();
     this.registry.stop();
   }
 
@@ -1092,6 +1136,7 @@ export class Endpoint implements EndpointModule {
         // New credentials: the link under the old ones ends, and a stop it came to is cleared; it opens again once the
         // new key is listed. The hosted store's link ends with it, and nothing of the enrollment before is held.
         this.store?.enrollmentChanged();
+        this.#fleet?.enrollmentChanged();
         void this.hub.stop();
         this.hub.reset();
         this.links.hub = { connected: false };
@@ -1139,6 +1184,7 @@ export class Endpoint implements EndpointModule {
     this.sheetCount?.stop();
     this.notifier.restore();
     this.store?.enrollmentChanged(); // the hosted store: its files moved aside with the rest, nothing of them held
+    this.#fleet?.enrollmentChanged();
     this.#judgments++;
     this.#speaks = false;
     this.#key = null;
@@ -1423,6 +1469,8 @@ export class Endpoint implements EndpointModule {
     this.registry.adopted();
     // Every subscription, and every resumable cursor, is authorized again under the new head (M8).
     this.subscriptions.recheck();
+    // FV2: the machine's owners, which a session's `@machine` resolves to, may have moved
+    this.#fleet?.headMoved();
   }
 
   /**
