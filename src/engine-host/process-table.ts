@@ -708,7 +708,9 @@ export class ProcessTable {
   // is held for MAWS to run it again; its bound is hard, so it stops whatever the answer (a failed mark is logged). The
   // row is the budget's while sminos answers (`releasing`), so no other is picked meanwhile; then its reap reads
   // everything again. A row that exited, or moved on to another engine session meanwhile (a /clear: the new one is
-  // unmarked), is left to the next evaluation, which picks again and asks again.
+  // unmarked), is left to the next evaluation, which picks again and asks again. So is one the budget no longer calls
+  // for (the L4 panel's scalpel-1#2): its latest verdict, read again once sminos answers, is no longer over (a
+  // `configure` turned it off or lifted it, or a sample came in under it), and nothing is stopped.
   private budgetDue(session: EngineSession): void {
     const reap = this.reapOf(session);
     if (reap === undefined || reap.state !== 'idle') return; // a reap of its own under way: the next sample may pick it
@@ -718,6 +720,10 @@ export class ProcessTable {
       if (this.releasing !== session || this.reapOf(session) !== reap) return;
       if (session.status().engineSessionId !== target.engineSessionId) {
         this.log(`budget release of ${target.appSessionId}: it moved on from engine session ${target.engineSessionId} while sminos answered; picked again at the next evaluation`);
+        return this.budgetReapEnded(session);
+      }
+      if (!this.budget.over) {
+        this.log(`budget release of ${target.appSessionId}: not stopped: the budget no longer calls for it (off, lifted, or the total under it since sminos was asked)`);
         return this.budgetReapEnded(session);
       }
       if (!answer.marked && answer.why !== null) this.log(`budget release of ${target.appSessionId}: not marked with sminos (${answer.why}); stopped anyway, the bound being hard`);

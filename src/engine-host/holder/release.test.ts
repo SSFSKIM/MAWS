@@ -850,6 +850,24 @@ describe('the budget release marks the session with sminos first', () => {
     expect(logs).toContain('budget release of a: not marked with sminos (sminos refused `release` (exit 1)); stopped anyway, the bound being hard');
   });
 
+  // the L4 panel's scalpel-1#2: the budget's own call is read again once sminos answers (charter §4.4: the budget stops a
+  // session only while memory calls for it)
+  it.each([
+    ['turned off', { enabled: false, limitKiB: 1 }],
+    ['lifted', { enabled: true, limitKiB: 1024 * 1024 * 1024 }],
+  ])('stops nothing when the budget was %s while sminos answered', async (_what, policy) => {
+    let answer!: (verdict: ReleaseVerdict) => void;
+    const { table, s, logs } = await overBudget(() => new Promise((resolve) => (answer = resolve)));
+    expect(table.budgetState().releasing).toBe('a');
+    table.configure({ ...policy, statefulMcpServers: [] });
+    answer(MARKED);
+    await sleep(50);
+    expect(releasing(s.a!)).toBe(false);
+    expect(s.a!.session.status().reap?.state).toBe('idle');
+    expect(table.budgetState().releasing).toBeNull();
+    expect(logs).toContain('budget release of a: not stopped: the budget no longer calls for it (off, lifted, or the total under it since sminos was asked)');
+  });
+
   it('holds the row as the budget’s while sminos answers, so no other is picked', async () => {
     let answer!: (verdict: ReleaseVerdict) => void;
     const { table, s, asked } = await overBudget(() => new Promise((resolve) => (answer = resolve)));
