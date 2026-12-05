@@ -65,7 +65,7 @@ directory; it prints the target it checked, `wrangler target <worker> (config wo
     zsh apps/fleet-web/deploy/staging-deploy.sh
 
 From a clean checkout (no change to a tracked file, and no untracked file that is not ignored, which the build could
-ship), it builds the page and runs `deployment staging`, handing over `CF_ACCESS_SETUP_TOKEN` and the
+ship, nor any ignored file under `public/`, which the build copies whole), it builds the page and runs `deployment staging`, handing over `CF_ACCESS_SETUP_TOKEN` and the
 site's host from the `STORE_SITES` file of staging's secrets directory: the directory `DESK_STAGING_SECRETS` names,
 which the hub's `deploy/staging-deploy.sh` reads too, with the same default. It takes no option, and fails unless the
 run made exactly two wrangler calls, the frame host's and then the site's, each naming staging's Worker. It checks

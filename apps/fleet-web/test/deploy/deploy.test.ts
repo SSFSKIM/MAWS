@@ -230,7 +230,7 @@ exit 0
       { mode: 0o755 },
     );
     writeFileSync(join(dir, 'apps/fleet-web/deploy/staging-deploy.sh'), readFileSync(script));
-    writeFileSync(join(dir, '.gitignore'), 'apps/fleet-web/dist/\n');
+    writeFileSync(join(dir, '.gitignore'), 'apps/fleet-web/dist/\n*.log\n');
     const git = (...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' });
     for (const args of [['init', '-q', '-b', 'fleet'], ['add', '-A'], ['commit', '-q', '-m', 'one']]) expect(git(...args).status).toBe(0);
     const run = (...args: string[]) =>
@@ -283,7 +283,18 @@ exit 0
     const { dir, run } = checkout(both);
     mkdirSync(join(dir, 'apps/fleet-web/dist'), { recursive: true });
     writeFileSync(join(dir, 'apps/fleet-web/dist/old.js'), '');
+    writeFileSync(join(dir, 'debug.log'), '');
     expect(run().status).toBe(0);
+  });
+
+  it.skipIf(!zsh)('refuses an ignored file under public/, which the build copies and the upload serves', () => {
+    const { root, dir, run } = checkout(both);
+    mkdirSync(join(dir, 'apps/fleet-web/public/icons'), { recursive: true });
+    writeFileSync(join(dir, 'apps/fleet-web/public/icons/debug.log'), 'a leftover\n');
+    const result = run();
+    expect(result.status).toBe(3);
+    expect(result.stdout).toContain('apps/fleet-web/public/icons/debug.log');
+    expect(existsSync(join(root, 'deploy-args'))).toBe(false);
   });
 
   it.skipIf(!zsh)('fails unless the calls were exactly the frame host’s and then the site’s', () => {

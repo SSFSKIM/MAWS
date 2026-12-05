@@ -19,6 +19,10 @@ OUT=${DESK_STAGING_DIR:-$HOME/.local/state/fleet-web-staging}
 # The reviewed tree alone: no change to a tracked file, and no untracked file that is not ignored (the build would ship
 # a stray script beside an extensionless import, or anything under public/).
 [[ -z "$(git -C $D status --porcelain --untracked-files=all)" ]] || { print -r -- "$D has uncommitted changes or untracked files: stop"; exit 3; }
+# Nor an ignored file under public/: the build copies it whole, and the upload, which reads no .gitignore, serves it
+# (under /icons/ with no Access assertion). Generated directories elsewhere, dist/ among them, stay allowed.
+leftovers=$(git -C $D ls-files --others --ignored --exclude-standard -- apps/fleet-web/public)
+[[ -z $leftovers ]] || { print -r -- "ignored files under apps/fleet-web/public would ship: $leftovers: stop"; exit 3; }
 # Staging's secrets directory: DESK_STAGING_SECRETS, or the default the hub's staging-deploy.sh reads too, under $HOME
 # as its data file says (read as text, never run), so both scripts follow one default.
 DEFAULT=$D/apps/desk-hub/deploy/staging-secrets-dir
