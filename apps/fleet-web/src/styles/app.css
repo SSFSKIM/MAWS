@@ -1,0 +1,17 @@
+/* The page's styles: MAWS's tokens and Tailwind theme as they stand, light only (the composite's R32), as
+   apps/sheet-page/src/styles/app.css imports them, and this app's own directory named for Tailwind. M7 adds the
+   stylesheets and the `@source` lines the Task Board's and the sheet's components ask of a consumer. */
+@import "../../../../src/renderer/src/styles/app.css";
+
+@source "../";
+
+/* The shell's touch rule (ux-wave's answer 9): at the narrow width under a coarse pointer every input and textarea is
+   16 px, below which iOS zooms the page on focus (`--text-ui` is 13). By the shell's rule, never the token's; 899.98 px
+   is below `SHELL_WIDE_PX` (src/shell/places.ts). */
+@media (pointer: coarse) and (max-width: 899.98px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}

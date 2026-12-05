@@ -94,9 +94,10 @@ const RoleSchema = z.enum(['admin', 'member']);
  * M4a (Interfaces §M): a pairing this Mac runs as the approving device (src/main/org/pairing.ts). `generation` counts
  * pairings in this run; `entry` is the frozen candidate, the first entry that answered the code, with its fingerprint to
  * compare and the digest `org.pair.approve` names. Never the code or its secret: those are in `org.pair.start`'s answer
- * alone. `problem`: why it ended (`two-entries`, `entry-changed`, `expired`, and the hub's `not-admin` and `no-member`).
+ * alone. `problem`: why it ended (`two-entries`, `entry-changed`, `expired`, and the hub's `not-admin` and `no-member`;
+ * `passkey-listed`, an entry answering the code whose passkey a device of the held head lists, named in `holders`).
  */
-export const PAIRING_PROBLEMS = ['two-entries', 'entry-changed', 'expired', 'not-admin', 'no-member'] as const;
+export const PAIRING_PROBLEMS = ['two-entries', 'entry-changed', 'expired', 'not-admin', 'no-member', 'passkey-listed'] as const;
 export const OrgPairingStatusSchema = z
   .strictObject({
     generation: z.number().int().positive(),
@@ -105,6 +106,7 @@ export const OrgPairingStatusSchema = z
     expires: z.string(),
     entry: z.strictObject({ id: z.string(), class: DeviceClassSchema, keyStorage: z.string(), fingerprint: z.string(), digest: z.string() }).nullable(),
     problem: z.enum(PAIRING_PROBLEMS).nullable(),
+    holders: z.array(z.string()).optional(),
   })
   .nullable();
 export type OrgPairingStatus = z.infer<typeof OrgPairingStatusSchema>;

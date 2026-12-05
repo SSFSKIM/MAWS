@@ -31,6 +31,24 @@ export function fakeAccessApi() {
   return { api, policies, apps, calls };
 }
 
+/** `fakeAccessApi` behind Cloudflare's HTTP shape, with the account's Zero Trust organization: what `deployHub` and
+ * `cfApi` reach through a `fetch`. A call the fake refuses answers `400`. */
+export function fakeAccessAccount(authDomain = 'team.example.test') {
+  const access = fakeAccessApi();
+  const fetcher = (async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, '');
+    const method = init?.method ?? 'GET';
+    if (path === '/access/organizations') return Response.json({ success: true, result: { auth_domain: authDomain } });
+    try {
+      const result = await access.api.request(method, path, init?.body === undefined ? undefined : JSON.parse(String(init.body)));
+      return Response.json({ success: true, result });
+    } catch (error) {
+      return Response.json({ success: false, errors: [{ code: 0, message: String(error) }] }, { status: 400 });
+    }
+  }) as typeof fetch;
+  return { ...access, fetcher };
+}
+
 /**
  * The account's Access API over HTTP, paged as Cloudflare pages a list (`page` and `per_page`, 20 a page unless asked,
  * with `result_info.total_pages`; a list call naming no page answers the first alone), behind the real `cfApi`. Holds

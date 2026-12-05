@@ -16,12 +16,14 @@ import {
   base64urlDecode,
   base64urlEncode,
   decodePairingCode,
+  endorseDevice,
   generateSigningKey,
   keyId,
   NO_CERTIFICATES,
   pairingFingerprint,
   pairingMac,
   signOrgState,
+  stateHash,
   verifySuccessor,
   type Device,
   type OrgState,
@@ -538,4 +540,86 @@ describe('approving', () => {
       expect(h.held.head().state.version).toBe(1);
     });
   }
+});
+
+// Fleet View FV1 M3 (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md): the store certifies nothing from a
+// passkey two devices list, so this Mac refuses a pairing that adds one before it endorses or signs anything. Said early
+// from the held head, refused by the checks on the head the signer follows, and a race of two approvals settled by the
+// hub, the loser's retry refused.
+describe('a passkey another device lists', () => {
+  /** A browser entry whose passkey is `passkey`. */
+  const browserWith = async (passkey: NonNullable<Device['passkey']>) => ({ ...(await freshEntry('web-cards')), passkey });
+  /** Another writer's successor of the hub's head listing `device` under the owner, endorsed by the admin device. */
+  async function listedByAnother(h: Harness, device: Omit<Device, 'endorsement'>): Promise<SignedOrgState> {
+    const head = h.hub.states.at(-1)!;
+    const state = structuredClone(head.state);
+    state.version += 1;
+    state.prev = await stateHash(head.state);
+    state.issued = new Date().toISOString();
+    state.members[0].devices.push({ ...device, endorsement: await endorseDevice(ORG, OWNER, device as Device, h.admin.stepUp.privateKey, h.admin.stepUp.pub) });
+    const signed = await signOrgState(state, [h.admin.stepUp]);
+    expect(await verifySuccessor(head, signed, [])).toEqual({ ok: true });
+    h.hub.states.push(signed);
+    return signed;
+  }
+
+  it('an entry answering the code whose passkey the held head lists ends the pairing as `passkey-listed`, naming the device, before any fingerprint', async () => {
+    const h = await harness();
+    const holder = await freshEntry('web-cards');
+    await h.held.advance([await listedByAnother(h, holder)], []);
+    const pair = started(h, OWNER, 'web-cards');
+    h.hub.post(OWNER, await posted(pair.code, await browserWith({ ...holder.passkey!, publicKey: (await generateSigningKey()).pub })));
+    await until(() => status(h).problem !== null, 'the end');
+    expect(status(h)).toMatchObject({ problem: 'passkey-listed', holders: [holder.id], entry: null });
+    pair.clean();
+    expect(h.prompts).toEqual([]);
+    expect(h.hub.posts).toEqual([]);
+  });
+
+  it('is refused by the checks on the head the signer follows, before Touch ID: no endorsement, no signature, no post', async () => {
+    const h = await harness();
+    const pair = started(h, OWNER, 'web-cards');
+    const device = await freshEntry('web-cards');
+    h.hub.post(OWNER, await posted(pair.code, device));
+    await until(() => status(h).entry !== null, 'the candidate');
+    const { generation, entry } = status(h);
+    // Meanwhile another writer lists the same passkey under another device; the held view has not followed yet.
+    await listedByAnother(h, await browserWith(device.passkey!));
+    const sign = vi.spyOn(crypto.subtle, 'sign');
+    const result = await h.pairing.approve({ generation, digest: entry!.digest });
+    expect(result).toMatchObject({ ok: false, reason: 'refused', detail: expect.stringContaining(`device ${device.id}’s passkey is listed already`) });
+    expect(sign).not.toHaveBeenCalled();
+    expect(h.prompts).toEqual([]);
+    expect(h.hub.posts).toEqual([]);
+    expect(h.disk()?.pending ?? null).toBeNull();
+  });
+
+  it('two approvals of one passkey from one head: the hub takes the other, nothing of this one lands, and its retry is refused with no signature', async () => {
+    const h = await harness();
+    const pair = started(h, OWNER, 'web-cards');
+    const device = await freshEntry('web-cards');
+    h.hub.post(OWNER, await posted(pair.code, device));
+    await until(() => status(h).entry !== null, 'the candidate');
+    const { generation, entry } = status(h);
+    // While Touch ID is open, the other approval of the same passkey lands at the hub first.
+    let winner: SignedOrgState | null = null;
+    const other = await browserWith(device.passkey!);
+    h.during = async () => void (winner = await listedByAnother(h, other));
+    const lost = await h.pairing.approve({ generation, digest: entry!.digest });
+    expect(lost).toEqual({ ok: false, reason: 'hub', detail: 'not-head' });
+    expect(h.prompts).toHaveLength(1);
+    expect(h.hub.posts).toHaveLength(1); // signed, and refused by the hub
+    expect(h.hub.states.at(-1)).toBe(winner);
+    expect(h.hub.states.some((s) => s.state.members[0].devices.some((d) => d.id === device.id))).toBe(false);
+    // The retry: no Touch ID, no signature, nothing posted.
+    const sign = vi.spyOn(crypto.subtle, 'sign');
+    const retry = await h.pairing.approve({ generation, digest: entry!.digest });
+    expect(retry).toMatchObject({ ok: false, reason: 'stale' });
+    // On the head this Mac followed, the passkey is the winner's: the pairing names it and ends.
+    expect(status(h)).toMatchObject({ problem: 'passkey-listed', holders: [other.id] });
+    expect(sign).not.toHaveBeenCalled();
+    expect(h.prompts).toHaveLength(1);
+    expect(h.hub.posts).toHaveLength(1);
+    expect(h.hub.states.at(-1)).toBe(winner);
+  });
 });
