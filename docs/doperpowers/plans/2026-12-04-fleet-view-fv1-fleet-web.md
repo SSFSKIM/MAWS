@@ -32,9 +32,9 @@ It is the first part of Fleet Web. The fleet and the message inbox are FV4's and
 - [x] (2026-12-05) M5 — The shell, its places, push and install. `d15c40299`; review fixes, the sign-out ruling and ux-wave's word pass `724502b40`..`78eefa8e1`; the re-review's three retirement findings fixed at `c7aca25ea` (gate run 47548337700 green), which the first landing's branch review reads specifically. Logged findings in `docs/tech-debt-tracker.md`.
 - [x] (2026-12-05) M6 — The deploy's part: `baa22ac59`..`b7af0c284`, review fixes `3deb45f4b` and `8a358b89c`; logged findings in `docs/tech-debt-tracker.md`. Master `faf667635` merged at `4862ced72`; B7's `SEALED_FRAME_POLICY` replaces the interim copy at `b39b8c92e` (gate run 47552126351 green on `static,unit,probes,e2e:fleet-web`).
 - [x] (2026-12-05) The first landing's branch review (doperpowers:review-code, high) at `9435259ea`: ten findings, all fixed (`68f862da9`, `04ed5a93a`), the push path reworked to the grant; its one re-review: five more, fixed (`7eb8f5f21`, `12856e7d2`), with no further round (the dispatching session's rule; M8's review takes push retirement as its lens). Pull request SSFSKIM/MAWS#1059; CI-opt read the gate's lines and found nothing to change.
-- [ ] The first landing's gates on the landing head (class 1a, `e2e:fleet-web`, `e2e:desk-web` and `e2e:desk-web-hub` hosted, `e2e:default` on the mini, as CI-opt named them), then the landing session's merge.
+- [x] (2026-12-05) The first landing: #1059 merged by the landing session at master `21bfd278d` (tree `f4ce5179e`, the one gated at `00ad7277e`): class 1a with `e2e:fleet-web` run 47560835024, `e2e:desk-web-hub` hosted run 47560851565, `e2e:desk-web` run 47560868922; `e2e:default` on the mini was not waited for (the landing session's call) and was dropped. The run's report: `2026-12-04-fleet-view-fv1-fleet-web.report.md`.
 - [ ] The owner's staging acts 1 to 4 ("What the owner does").
-- [ ] M7 — Tasks and Questions mounted. Blocked: H7 on master, with H3 for tasks and H4 for questions.
+- [ ] M7 — Tasks and Questions mounted. Blocked: H7 (#996), H3 (#1006) and H4 (#1007), all open on 2026-12-05 after the first landing.
 - [ ] M8 — The acceptance, and the second landing.
 - [ ] The second landing's branch review (high), its gates, its pull request.
 - [ ] The owner's sitting on staging, then production (acts 5 to 8).
