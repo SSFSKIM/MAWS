@@ -11,7 +11,7 @@ import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
 import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
-import { detach, DRAFT_FILES_MAX, press, taskMemory } from './memory';
+import { answered, detach, DRAFT_FILES_MAX, press, taskMemory } from './memory';
 import { keptMemory, useKeptMemory, type KeptMemory } from './test-support/kept-memory';
 import { TaskBoard } from './TaskBoard';
 import { pinTask } from './test-support/pin';
@@ -534,5 +534,46 @@ describe('what the board sends, as the memory it shares stands (round 2)', () =>
     await settle();
     expect(host.lines).toEqual([]);
     expect(taskMemory(kept.get(), 't1').pending?.key).toBe(other);
+  });
+
+  it('a held line sends itself again only while it is still held: one made not-sent first waits for Send again', async () => {
+    const host = filesHost();
+    const kept = keptMemory();
+    const { rerender } = render(<Surface host={host} kept={kept} />);
+    await pick(new File([PNG], 'shot.png'));
+    await answerStaging(host, 0, { ok: true, file: SHOT });
+    host.state.takes = false;
+    rerender(<Surface host={host} kept={kept} />);
+    fireEvent.click(button('Done')!);
+    await settle();
+    const key = taskMemory(kept.get(), 't1').pending!.key;
+    expect(taskMemory(kept.get(), 't1').pending!.state).toBe('held');
+    kept.before = (update) => {
+      const now = taskMemory(kept.get(), 't1').pending;
+      if (now?.state !== 'held' || taskMemory(update(kept.get()), 't1').pending?.state !== 'sending') return;
+      kept.before = null;
+      kept.apply((memory) => answered(memory, key, { ok: false, why: 'failed', message: 'MAWS did not answer.' })); // not-sent, first
+    };
+    host.state.takes = true;
+    rerender(<Surface host={host} kept={kept} />);
+    await settle();
+    await settle();
+    expect(host.lines).toEqual([]);
+    expect(taskMemory(kept.get(), 't1').pending!.state).toBe('not-sent');
+    expect(button('Send again')).toBeTruthy();
+  });
+
+  it('a closed card offers no Reopen while a press with files waits on it', async () => {
+    const host = filesHost();
+    const { rerender } = render(<Surface host={host} />);
+    await pick(new File([PNG], 'shot.png'));
+    fireEvent.change(field(), { target: { value: 'this is what I see' } });
+    fireEvent.click(button('Comment')!);
+    await settle();
+    const closed = pinTask({ updated: false, state: 'done', revision: 2, closed: { how: 'done', seq: 4, at: '2026-11-27T16:40:00.000Z', text: 'Done elsewhere.' } });
+    rerender(<Surface host={host} tasks={[closed, T2]} />);
+    await settle();
+    expect(cardOf('t1')).not.toBeNull();
+    expect(button('Reopen')).toBeUndefined();
   });
 });

@@ -308,4 +308,10 @@ describe('the page’s board host’s files', () => {
       expect(stage).not.toHaveBeenCalled();
     }
   });
+
+  it('stages nothing while the connection takes no files, whatever admission it is handed', async () => {
+    const { host, stage } = staging(() => false, []);
+    expect(await host.stage(FILE, () => true)).toMatchObject({ ok: false, why: 'failed' });
+    expect(stage).not.toHaveBeenCalled();
+  });
 });

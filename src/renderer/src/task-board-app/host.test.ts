@@ -450,4 +450,10 @@ describe('appTaskBoardHost’s files', () => {
     expect(await host.act(withFile)).toMatchObject({ ok: false, message: TASKS.notRead });
     expect(fake.invoked('taskBoard.act')).toHaveLength(1);
   });
+
+  it('stages nothing while the link takes no files, whatever admission it is handed', async () => {
+    const fake = steps(() => ({ ok: true }));
+    expect(await files(fake, () => false).stage(new Blob([new Uint8Array(8)]), () => true)).toMatchObject({ ok: false, why: 'failed' });
+    expect(fake.invoked('taskBoard.stage')).toEqual([]);
+  });
 });
