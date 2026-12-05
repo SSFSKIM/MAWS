@@ -32,7 +32,8 @@ The owner opens Fleet View and sees every session of every machine, by channel, 
 - [x] (2026-12-04) M2 — the two kinds sync. `110b626e5`..`21a5ea7c2`, review fixes `74c1ee26b` and `973d6b6c4`; reviewed, its one re-review's two findings fixed (the branch review reads that fix); hosted `static,unit,probes` green on `973d6b6c4` (run 47447355943).
 - [x] (2026-12-04) M3 — the acts. `08226815e`..`01b451624`, review fixes `824cb5bf9` and `0cdb8c2d3`; reviewed, its one re-review's finding fixed (the launcher resolved once); hosted `static,unit,probes` green on `824cb5bf9` (run 47452752075).
 - [ ] M4 — the acceptance on the hub's local runner (waits for the store's H1 on master).
-- [ ] The branch review (doperpowers:review-code, medium).
+- [x] (2026-12-04) The branch review of M1 to M3 (doperpowers:review-code, medium; `7044acf0c`..`8bba415eb`): two P1s and a P2. Fields sminos draws from the thread's other sessions are withheld until #765 names their writer (`a230de661`, `20948c0d8`, `4c676d19a`: an age-based rule was built and its one re-review broke it, so the fields are withheld outright). The upload after the list's answer is H2's engine, taken by its holder on `h2-fresh-upload` (the tracker). The stale door set is a Limit. Set 3 pinned as published (`8303898f6`). origin/master merged with H1 (`c97e264d0`).
+- [ ] The first part's pull request (M1 to M3, behind `MAWS_FLEET_STORE`, off), from branch `fleet-view-fv2-part1`; M4 goes on here.
 - [ ] The Mac-only groups on the pushed head; the pull request; the landing, which is the landing architect's.
 
 ## Acceptance
@@ -485,4 +486,10 @@ For two other documents, through the dispatching session: the store's Z6 gains t
 
 ## Outcomes & Retrospective
 
-Pending: written when the branch review is clean and the acceptance has run.
+**The first part (M1 to M3), 2026-12-04.** Landed behind `MAWS_FLEET_STORE`, off by default: with it unset no fleet source is handed to the endpoint, no kind is built and every frame is today's (`store-link.test.ts`'s case). Built: the records and their cut, `mergeFleet`, the channels service and the seam (M1); the reader, the two kinds and the pace, with F7's count at 12 listing runs in the churn hour and none in the quiet one (M2); the channel's standing, the press check's third target and the kind's door, with an act on a thread taken only at the door's set 3 and run only at the door its admission proved (M3). Proved on H2's double; the acceptance on the hub's local runner is M4's.
+
+What the reviews changed, beyond the plan: every read is bound to the generation its stamp was taken under, a superseded stamp call binds nothing, and the standing reads only the current listing (four races found in M2's two review rounds, each a chance of a private record cached under a stale stamp or a press judged on stale rows); the trailing read restarts the churn gap (the count was 17, not 13, as first written); the text sminos may draw from a thread's other sessions (summary, status, an aged charge) is withheld until sminos names its writer (#765), since its ages could not prove authorship; the floor for an act on a thread moved from set 2 to set 3 when the carry's gap was found (#763/#764).
+
+*Lesson.* The privacy cut's hardest cases were not in the plan's acceptance: a field a row inherits from another session, and a read whose proof of freshness is taken before an await. Both were found only by review against the code; a plan that names "what is sent" should name, for each field, whose writing it is.
+
+M4 and the whole of FV2's acceptance: pending.
