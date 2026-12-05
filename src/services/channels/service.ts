@@ -48,10 +48,10 @@ const CHANNEL_ARG = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 type Located = { path: string; env: Record<string, string>; token: string };
 type Found = { is: 'found'; at: Located } | { is: 'none' } | { is: 'unknown' };
 
-/** The token of the sminos at `command`: its plugin's manifest's version beside the launcher (`<plugin>/bin/sminos`), else the command file's identity. */
+/** The token of the sminos at `command`, a path already resolved: its plugin's manifest's version beside the launcher (`<plugin>/bin/sminos`), else the command file's identity. */
 async function tokenOf(command: string): Promise<string> {
   try {
-    const manifest = JSON.parse(await readFile(join(dirname(dirname(await realpath(command))), '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: unknown };
+    const manifest = JSON.parse(await readFile(join(dirname(dirname(command)), '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: unknown };
     if (typeof manifest.version === 'string') return `sminos ${manifest.version}`;
   } catch {
     // no manifest: a command named in MAWS_SMINOS_CLI, or one laid out otherwise
@@ -83,8 +83,11 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
     const [shell, configHome, home] = inputs;
     const env = boardEnvironment(shell);
     const found = await locateCommand({ env: deps.env, shell: env, configHome, ...deps.locate });
-    if ('reason' in found || (await stat(found.path).catch(() => null)) === null) return { is: 'none' };
-    return { is: 'found', at: { path: found.path, env: { ...env, SMINOS_HOME: home }, token: await tokenOf(found.path) } };
+    if ('reason' in found) return { is: 'none' };
+    // resolved once, so the file whose token is proved is the file run: a link retargeted after this runs nothing new
+    const path = await realpath(found.path).catch(() => null);
+    if (path === null) return { is: 'none' };
+    return { is: 'found', at: { path, env: { ...env, SMINOS_HOME: home }, token: await tokenOf(path) } };
   }
 
   /** One run within `ms`, finding the command included; null where there is no command to run or the bound passed first. */
