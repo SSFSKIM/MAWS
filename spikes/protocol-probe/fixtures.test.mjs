@@ -1906,6 +1906,105 @@ test('question sheet C7 prestart-unused: held after initialize, ended with no us
  assert.deepEqual(metaQ5(rows,'qc7_after_exit')[0].naming,[]);
  assert.ok(!sheetQ7(rows).some(l=>l.startsWith('sheet: the session is used')));
 });
+// Phase 2, the flip (findings-qsheet-c7.txt, "Phase 2"; scenarios/pass3/qsheet-c7.mjs, cells flip and flip-lane-off): one
+// session launched as MAWS launched a session served `ask` before the flip, then resumed as the flip launches it, each
+// launch hosting the `maws` server with MAWS's own list. `flip`: the to-human lane on (supplement 3, then 5 with
+// --system-prompt-snapshot off); `flip-lane-off`: neither.
+const FLIP_Q7=['flip','flip-lane-off'];
+const ASK_FLAGS_Q7=['--disallowedTools','AskUserQuestion','--allowedTools','mcp__maws__ask'];
+const choiceQ7=rows=>sheetQ7(rows).find(l=>/^sheet: (sheet|today|none)/.test(l));
+const flipQ7=rows=>metaQ5(rows,'provenance')[0].flip;
+const hasFlagsQ7=(args,flags)=>args.some((_,i)=>flags.every((f,j)=>args[i+j]===f));
+const resultQ7=(rows,id)=>inQ5(rows,f=>f.type==='user'&&Array.isArray(f.message?.content)&&f.message.content.some(b=>b.type==='tool_result'&&b.tool_use_id===id))[0]?.frame.message.content.find(b=>b.tool_use_id===id);
+const textQ7=b=>typeof b.content==='string'?b.content:(b.content??[]).map(c=>c.text??'').join('');
+const snapshotsQ7=rows=>metaQ5(rows,'qc7_prompt_snapshots')[0].rows;
+const initQ7=rows=>inQ5(rows,f=>f.type==='system'&&f.subtype==='init')[0].frame;
+test('question sheet C7, the flip: each cell\'s two launches are recorded, the second resuming the first\'s session',()=>{
+ for(const n of FLIP_Q7){
+  for(const k of ['first','resumed'])assert.ok(filesQ7.includes(`qsheet-c7-${n}-${k}.jsonl`),`${n}-${k}`);
+  const first=loadQ7(n+'-first'),resumed=loadQ7(n+'-resumed');
+  assert.ok(first[0].frame.args.includes('--session-id')&&resumed[0].frame.args.includes('--resume'),n);
+  assert.equal(sessionQ7(resumed),sessionQ7(first),n);
+ }
+});
+test('question sheet C7, the flip, before it: MAWS serves its ask (the full list, the two flags, no proof); sminos chooses none; the ask, the one maws tool whole, is called with blocking false and answered at once; no record',()=>{
+ for(const n of FLIP_Q7){
+  const rows=loadQ7(n+'-first');const args=rows[0].frame.args;const prov=metaQ5(rows,'provenance')[0];
+  assert.ok(hasFlagsQ7(args,ASK_FLAGS_Q7),n);assert.deepEqual([prov.proof,prov.envKeys.includes('MAWS_QUESTION_SHEET'),settingsQ7(rows).env],[false,false,undefined],n);
+  assert.deepEqual(flipQ7(rows).listed,own421.tools.map(t=>t.name),n);
+  assert.deepEqual(rows.find(r=>r.direction==='out'&&r.frame.request?.subtype==='initialize').frame.request.sdkMcpServers,['maws'],n);
+  assert.equal(choiceQ7(rows),'sheet: none: not interactive',n);
+  const init=initQ7(rows);
+  assert.ok(init.tools.includes('mcp__maws__ask')&&!init.tools.includes('AskUserQuestion')&&!init.tools.includes('mcp__sminos__AskUserQuestion'),n);
+  for(const req of mainQ5(rows)){
+   assert.deepEqual(req.maws,[{name:'mcp__maws__ask',deferred:false}],n);assert.deepEqual(req.tools.map(t=>t.name),['mcp__maws__ask'],n);
+   assert.ok(!req.deferred.includes('AskUserQuestion'),n);assert.equal(req.paragraphs,1,n);
+   assert.deepEqual(req.supplements,n==='flip'?[3]:[],n);
+  }
+  const {calls}=metaQ5(rows,'qc7_server')[0];
+  assert.deepEqual(calls.map(c=>[c.name,c.arguments.blocking,c.toolUseId]),[['ask',false,'toolu_c7_flip_ask1']],n);
+  const result=resultQ7(rows,'toolu_c7_flip_ask1');
+  assert.ok(!result.is_error,n);assert.deepEqual(JSON.parse(textQ7(result)),{status:'asked',askId:'toolu_c7_flip_ask1'},n);
+  assert.equal(inQ5(rows,f=>f.type==='control_request'&&f.request?.subtype==='can_use_tool').length,0,n); // --allowedTools
+  assert.equal(inQ5(rows,f=>f.type==='result').at(-1).frame.result,'ASKED',n);
+  assert.deepEqual(metaQ5(rows,'qc7_sheet_files').map(s=>s.files),[null,null],n); // no sheet/ at all
+  // the prompt the engine records for reuse holds the tools as they were offered, the ask among them
+  assert.ok(snapshotsQ7(rows).some(s=>s.tools?.includes('mcp__maws__ask')),n);
+ }
+});
+test('question sheet C7, the flip, the lane on: the resume renders its prompt and tools anew; the ask is not offered and its call is refused with no word of why; the sheet\'s tool is in the tools',()=>{
+ const first=loadQ7('flip-first'),rows=loadQ7('flip-resumed');const args=rows[0].frame.args;
+ assert.ok(!args.includes('--disallowedTools')&&!args.includes('--allowedTools'));
+ assert.ok(hasFlagsQ7(args,['--system-prompt-snapshot','off']));
+ assert.match(args[args.indexOf('--append-system-prompt')+1],/^# Messages to the human \(MAWS to-human supplement 5\)/);
+ assert.deepEqual(flipQ7(rows).listed,own421.tools.map(t=>t.name).filter(n=>n!=='ask'));
+ const [before]=mainQ5(first);
+ for(const req of mainQ5(rows)){
+  assert.deepEqual([req.supplements,req.maws],[[5],[]]);
+  assert.deepEqual(req.tools.map(t=>[t.name,t.deferred,t.properties]),[['mcp__sminos__AskUserQuestion',false,['ask','withdraw']]]);
+  assert.deepEqual(req.toolNames,before.toolNames.map(n=>n==='mcp__maws__ask'?'mcp__sminos__AskUserQuestion':n));
+  assert.ok(req.deferred.includes('AskUserQuestion'));
+  assert.deepEqual([req.ready,req.retracted,req.gone,req.doNotCall,req.otherBlocks],[[],[],[],0,[]]); // nothing says the ask went
+ }
+ const ask=resultQ7(rows,'toolu_c7_flip_ask2');assert.ok(ask.is_error);
+ assert.equal(textQ7(ask),'<tool_use_error>Error: No such tool available: mcp__maws__ask</tool_use_error>');
+ assert.deepEqual(metaQ5(rows,'qc7_server')[0].calls,[]);
+ // under snapshot off the resume records no prompt of its own
+ assert.deepEqual(snapshotsQ7(rows),snapshotsQ7(first));
+});
+test('question sheet C7, the flip, the lane off: the resume reuses the recorded prompt and its tools; the ask stays offered whole and its call is refused naming its server; the sheet\'s tool comes as an addition in a system message, not in the tools',()=>{
+ const first=loadQ7('flip-lane-off-first'),rows=loadQ7('flip-lane-off-resumed');const args=rows[0].frame.args;
+ for(const f of ['--disallowedTools','--allowedTools','--append-system-prompt','--system-prompt-snapshot'])assert.ok(!args.includes(f),f);
+ const [before]=mainQ5(first);
+ for(const req of mainQ5(rows)){
+  assert.deepEqual([req.supplements,req.toolNames,req.tools],[[],before.toolNames,before.tools]); // as first offered
+  assert.deepEqual(req.maws,[{name:'mcp__maws__ask',deferred:false}]);
+  assert.deepEqual(req.ready,['mcp__sminos__AskUserQuestion']);
+  assert.deepEqual(req.otherBlocks.map(b=>[b.role,b.type,b.name,b.definitionKeys]),[['system','tool_addition','mcp__sminos__AskUserQuestion',['name','description','input_schema','eager_input_streaming']]]);
+  assert.ok(req.deferred.includes('AskUserQuestion'));
+  assert.deepEqual([req.retracted,req.gone,req.doNotCall],[[],[],0]);
+ }
+ const ask=resultQ7(rows,'toolu_c7_flip_ask2');assert.ok(ask.is_error);
+ assert.equal(textQ7(ask),'<tool_use_error>Error: No such tool available: mcp__maws__ask. Its MCP server \'maws\' is connected but does not offer this tool here. Continue without it.</tool_use_error>');
+ assert.deepEqual(metaQ5(rows,'qc7_server')[0].calls,[]);
+ assert.deepEqual(snapshotsQ7(rows),snapshotsQ7(first));
+});
+test('question sheet C7, the flip: the resume is a sheet launch; sminos chooses the sheet, and the sheet\'s call puts its question on the session\'s record',()=>{
+ for(const n of FLIP_Q7){
+  const rows=loadQ7(n+'-resumed');const sid=sessionQ7(rows);const prov=metaQ5(rows,'provenance')[0];
+  assert.deepEqual([prov.proof,prov.envKeys.includes('MAWS_QUESTION_SHEET'),flipQ7(rows).question],[true,true,'engine'],n);
+  assert.match(settingsQ7(rows).env.SMINOS_HOME,/\/home\/\.claude\/sminos$/,n);
+  assert.equal(choiceQ7(rows),'sheet: sheet (maws): MAWS_QUESTION_SHEET names this session in form 2',n);
+  const init=initQ7(rows);
+  assert.ok(init.tools.includes('AskUserQuestion')&&init.tools.includes('mcp__sminos__AskUserQuestion')&&!init.tools.includes('mcp__maws__ask'),n);
+  const sheet=resultQ7(rows,'toolu_c7_flip_sheet');assert.ok(!sheet.is_error,n);assert.equal(textQ7(sheet),'Added q1.',n);
+  assert.equal(inQ5(rows,f=>f.type==='control_request'&&f.request?.subtype==='can_use_tool').length,0,n);
+  const {state}=metaQ5(rows,'qc7_state')[0];assert.equal(state.session,sid,n);
+  assert.deepEqual(state.questions.map(q=>[q.id,q.revision,q.asker,q.question,q.callId]),[['q1',1,'main','Which chart type should the report use?','toolu_c7_flip_sheet']],n);
+  const [before,after]=metaQ5(rows,'qc7_sheet_files');assert.equal(before.files,null,n);assert.ok(Object.hasOwn(after.files,`${sid}/state.json`),n);
+  assert.equal(inQ5(rows,f=>f.type==='result').at(-1).frame.result,'SHEET ASKED',n);
+ }
+});
 
 // The owner's observation set 4, item 2 (findings-uxwave-obs4-bypass.txt; scenarios/pass3/uxwave-obs4-bypass.mjs): MAWS's
 // launch line with `--allow-dangerously-skip-permissions`, against the scripted Messages API stand-in.

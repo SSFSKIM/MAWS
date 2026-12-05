@@ -25,12 +25,29 @@
 // transcript, and the record sminos makes for it; the record is then changed with sminos's own code. In each resumed
 // cell the stand-in calls the built-in AskUserQuestion once, and the probe answers the engine's can_use_tool as MAWS's
 // request card does (src/engine-host/broker.ts toWire: the request's input with `answers`).
+// Phase 2, the flip (the composite's C7 clause "a session whose conversation was once sent `ask` keeps it offered and
+// failing"; the tool-choice plan's P2): two launches of one session, each hosting the `maws` SDK server as MAWS's host
+// does (initialize's `sdkMcpServers: ['maws']`; MAWS's own list and paragraph, uxwave-421-maws-tools.json), written to
+// qsheet-c7-<cell>-first.jsonl and qsheet-c7-<cell>-resumed.jsonl:
+//   <cell>-first    as MAWS launched a session served `ask` before the flip: the full list, `ask` with it,
+//                   --disallowedTools AskUserQuestion --allowedTools mcp__maws__ask, no proof, no sminos home; the
+//                   stand-in calls mcp__maws__ask with `blocking: false`, answered as MAWS's host answers it
+//   <cell>-resumed  its --resume as the flip launches it (served-set.ts: a stored `maws` served as the engine's): the
+//                   same list less `ask` under the same paragraph (mawsServerInstructions reads only the artifacts switch
+//                   and the browser), neither flag, the proof and the home; the stand-in calls mcp__maws__ask, then the
+//                   sheet's tool with one question
+//   flip            the to-human lane on: the owner channel's supplement as its decision table sends it, 3 on the first
+//                   launch, 5 and --system-prompt-snapshot off on the resume (the prompt recorded under 3 differs)
+//   flip-lane-off   the lane off: no supplement and no snapshot flag on either launch
+// The to-human plugin itself is not loaded, as in phase 1.
 // Knobs: QC7_ENGINE, the engine binary; QC7_SMINOS and QC7_SMINOS_REV; QC7_FEATURES, the feature-gate cache's JSON (the
 // `cachedGrowthBookFeatures(At)` of a Mac that runs the owner's sessions); QC7_TELL, the direct tell's mod (default this
 // checkout's mods/maws-tell).
 import {Probe} from '../../harness.mjs';
 import {probeInitialize} from '../../probe-initialize.mjs';
 import {startStubApi,textTurn,toolTurn} from '../../stub-api.mjs';
+import {SdkServer} from '../../sdk-mcp.mjs';
+import {TO_HUMAN_SUPPLEMENT,TO_HUMAN_SUPPLEMENT_SHEET} from '../../../../src/shared/owner/contract.ts';
 import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,existsSync,readdirSync,realpathSync,lstatSync} from 'node:fs';
 import {join,relative} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -109,18 +126,26 @@ const ASK_ID='toolu_c7_ask',SEARCH_ID='toolu_c7_search';
 const SCRIPT=rules([[ASK_ID,textTurn('ANSWER READ')],[SEARCH_ID,toolTurn(ASK_ID,'AskUserQuestion',ASK)],
  ['QC7-ASK',toolTurn(SEARCH_ID,'ToolSearch',{query:'select:AskUserQuestion',max_results:1})],['QC7-HELLO',textTurn('HELLO')]]);
 
-async function launch(name,r,sid,{proof,resume=false,prestart=false,debug,cell}){
- const stub=await startStubApi({record,respond:SCRIPT,side:()=>textTurn('ok')});
+// `flip` (phase 2): the `maws` server the probe hosts, the ask's two flags, and the owner channel's append; with it the
+// line's tail is buildLaunch's order (--max-budget-usd, --append-system-prompt, --system-prompt-snapshot off, the ask's
+// flags, --settings).
+async function launch(name,r,sid,{proof,resume=false,prestart=false,debug,cell,flip=null}){
+ const stub=await startStubApi({record:flip?flipRecord:record,respond:flip?FLIP_SCRIPT:SCRIPT,side:()=>textTurn('ok')});
  clearEnv();
  const env=mawsEnv(r,sid,{proof,prestart,stub});
+ const tail=flip?[...(flip.append?['--append-system-prompt',flip.append.text]:[]),...(flip.snapshotOff?['--system-prompt-snapshot','off']:[]),
+  ...(flip.askFlags?['--disallowedTools','AskUserQuestion','--allowedTools','mcp__maws__ask']:[])]:[];
  const p=new Probe(name,{cwd:r.work,env,bin:BIN,model:'haiku',dir:DIR,settingSources:'user,project,local',strictMcp:false,mode:'default',
   flags:['--forward-subagent-text','--replay-user-messages','--include-hook-events','--await-initialize','--plugin-dir',TELL,'--plugin-dir',SMINOS,
-   ...(resume?['--resume',sid]:['--session-id',sid]),'--debug-file',debug,'--max-budget-usd','0.01','--settings',JSON.stringify(settingsOf(r,proof))]});
+   ...(resume?['--resume',sid]:['--session-id',sid]),'--debug-file',debug,'--max-budget-usd','0.01',...tail,'--settings',JSON.stringify(settingsOf(r,proof))]});
  p.note({event:'provenance',ledger:'docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md',findings:'spikes/protocol-probe/findings-qsheet-c7.txt',child:'C7',cell,
   engineVersion:ENGINE_VERSION,sminos:`${versionOf(SMINOS)} (doperpowers ${SMINOS_REV}, as it is)`,sminosRev:SMINOS_REV,tell:versionOf(TELL),
   model:'stand-in (stub-api.mjs)',route:'stub',permissionMode:'default',proof,questionSheet:proof?'2:<session>':null,prestart,resume,
   sminosHome:proof?'named in --settings\' env: the default place, <root>/home/.claude/sminos':'none named: sminos resolves $HOME/.claude/sminos, <root>/home/.claude/sminos',
-  envKeys:Object.keys(env).sort(),root:'<root>'});
+  envKeys:Object.keys(env).sort(),root:'<root>',
+  ...(flip&&{flip:{served:'uxwave-421-maws-tools.json',listed:flip.server.listed.map(t=>t.name),question:flip.question,askFlags:flip.askFlags,
+   lane:flip.lane?'on':'off',append:flip.append?.name??null,snapshotOff:flip.snapshotOff,sdkMcpServers:['maws']}})});
+ if(flip)p.serve('maws',flip.server);
  // MAWS's request card: the built-in's request answered with the request's input and `answers` (broker.ts toWire)
  p.on('can_use_tool',q=>{
   const response=q.tool_name==='AskUserQuestion'?{behavior:'allow',updatedInput:{...q.input,answers:Object.fromEntries((q.input?.questions??[]).map(x=>[x.question,PICK]))}}:{behavior:'allow',updatedInput:q.input};
@@ -130,7 +155,7 @@ async function launch(name,r,sid,{proof,resume=false,prestart=false,debug,cell})
  for(const k of ['ui_copy','ui_prompt_read','ui_prompt_fill','ui_prompt_suggest'])p.on(k,()=>({}));
  return {p,stub};
 }
-const init=async(p,r)=>{const res=await p.init(probeInitialize({accepted:true,directory:r.work}));if(res.subtype!=='success')throw new Error('initialize: '+JSON.stringify(res));return res;};
+const init=async(p,r,served=false)=>{const res=await p.init({...probeInitialize({accepted:true,directory:r.work}),...(served&&{sdkMcpServers:['maws']})});if(res.subtype!=='success')throw new Error('initialize: '+JSON.stringify(res));return res;};
 async function stop(p){if(p.exited)return;try{await p.request('end_session',{reason:'stop'},10000);}catch(e){p.note({event:'end_session_error',message:e.message});}const t=setTimeout(()=>{try{p.child.kill('SIGTERM');}catch{}},15000);await p.closed;clearTimeout(t);}
 function frame(p,content){const f={type:'user',uuid:randomUUID(),message:{role:'user',content},parent_tool_use_id:null,origin:{kind:'human'},priority:'next'};p.note({event:'qc7_host_frame',content});p.send(f);return f.uuid;}
 async function turn(p,content,timeout=60000){const s=p.seq;const uuid=frame(p,content);const res=await p.wait(f=>f.type==='result',{after:s,timeout}).catch(()=>{p.note({event:'turn_timeout'});return null;});return {uuid,result:res,from:s};}
@@ -184,8 +209,11 @@ const waitLines=lines=>lines.filter(l=>/initialize: the reply waited/.test(l)).m
 const RETRY=/^sheet: the probe (.*): asked again$/;
 // What this cell left running: this probe's own descendants, and any process naming the cell's scratch root (one that
 // left its parent). A process that only names the plugin's copy may be another run's, so it is counted, never stopped.
+// The `ps` that lists them is this probe's child too, and lists itself: it is left out.
+const PS_ARGS=['-axo','pid=,ppid=,command='];
 function sweep(p,r){
- const rows=execFileSync('ps',['-axo','pid=,ppid=,command='],{encoding:'utf8'}).trim().split('\n').map(l=>l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean).map(([,pid,ppid,cmd])=>({pid:Number(pid),ppid:Number(ppid),cmd}));
+ const rows=execFileSync('ps',PS_ARGS,{encoding:'utf8'}).trim().split('\n').map(l=>l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean).map(([,pid,ppid,cmd])=>({pid:Number(pid),ppid:Number(ppid),cmd}))
+  .filter(x=>!(x.ppid===process.pid&&x.cmd===['ps',...PS_ARGS].join(' ')));
  const mine=new Set([process.pid]);
  for(let grew=true;grew;){grew=false;for(const x of rows)if(!mine.has(x.pid)&&mine.has(x.ppid)){mine.add(x.pid);grew=true;}}
  const left=rows.filter(x=>x.pid!==process.pid&&(mine.has(x.pid)||x.cmd.includes(r.root)));
@@ -335,7 +363,156 @@ async function prestartCell(cell,tag,used){
  return verdict(p,cell,out);
 }
 
-const CELLS={'floor-unread':floorUnread,'floor-predecessor':floorPredecessor,'predecessor-proof':predecessorProof,prestart:()=>prestartCell('prestart','s',true),'prestart-unused':()=>prestartCell('prestart-unused','su',false)};
+// ---------------------------------------------------------------- phase 2: the flip
+// MAWS's own `tools/list` and paragraph for a full set (mawsToolList() and mawsServerInstructions, dumped beside this file;
+// src/shared/maws/tools.test.ts pins it to the source). A set whose question tool is the engine's lists the same less
+// `ask` (tool-set.ts listedTools) under the same paragraph (instructions.ts reads only the artifacts switch and the browser).
+const MAWS_OWN=JSON.parse(readFileSync(new URL('./uxwave-421-maws-tools.json',import.meta.url),'utf8'));
+// The `maws` server as MAWS's host answers it (src/engine-host/tool-server/server.ts and ask.ts): `instructions` at
+// initialize, the session's list at tools/list, an ask with `blocking: false` answered {status: 'asked', askId} at once
+// (the askId the engine's tool-use id), a tool it does not list refused with TOOL_ERRORS.unknownTool's text.
+class FlipServer extends SdkServer{
+ constructor(tools,instructions){super('maws',[]);this.listed=tools;this.instructions=instructions;this.lists=0;}
+ handle(message){
+  if(message.method==='tools/call'){
+   const name=message.params?.name,args=message.params?.arguments??null,toolUseId=message.params?._meta?.['claudecode/toolUseId']??null;
+   this.seen.push({method:message.method,id:message.id,kind:'request'});this.calls.push({name,arguments:args,toolUseId});
+   const reply=result=>({jsonrpc:'2.0',id:message.id,result});
+   if(!this.listed.some(t=>t.name===name))return reply({content:[{type:'text',text:`unknown tool "${name}"; the maws server has ${this.listed.length?this.listed.map(t=>t.name).join(', '):'no tools in this session'}`}],isError:true});
+   if(name==='ask'&&args?.blocking===false)return reply({content:[{type:'text',text:JSON.stringify({status:'asked',askId:toolUseId},null,2)}]});
+   return reply({content:[{type:'text',text:`the probe answers no ${name} call`}],isError:true});
+  }
+  const answer=super.handle(message);
+  if(message.method==='initialize'&&answer?.result)answer.result.instructions=this.instructions;
+  if(message.method==='tools/list'&&answer?.result){this.lists++;answer.result.tools=this.listed;}
+  return answer;
+ }
+}
+// What a request carried of the question tools: the name of every tool in its tools, each question tool there (whole or
+// deferred, its properties and the head of its description), every maws tool there, the deferred names announced and
+// withdrawn, the tools announced ready to use, the retractions, whether any text tells the model not to call a tool, the
+// owner channel's supplement in the system prompt, the paragraph's count, and every passage of the messages that names an
+// ask or tells the model a tool came or went (where: message index, role, block; an announcement of tools ready to use
+// with what follows it, up to 3000 characters, so a definition given inline shows).
+const QTOOL=/AskUserQuestion|^mcp__maws__ask$/;
+const SAYS=/mcp__maws__ask|AskUserQuestion|Definitions of the following tools|no longer available|just became available|No such tool|do not call/i;
+const READY='The following tools just became available';
+function passagesOf(text){
+ const parts=text.split(/\n\n+|(?=<system-reminder>)/);
+ return parts.flatMap((c,k)=>{
+  if(!SAYS.test(c))return [];
+  if(!c.includes(READY))return [c.slice(0,900)];
+  let s=c;for(let j=k+1;j<parts.length&&s.length<3000;j++)s+='\n\n'+parts[j];return [s.slice(0,3000)];
+ });
+}
+const blocksOf=m=>typeof m.content==='string'?[{type:'text',text:m.content}]:Array.isArray(m.content)?m.content:[];
+// Where in a request a string occurs (each place by its path, the first ten), to find a definition the model is given
+// outside the tools array.
+const SHEET_DESCRIPTION='Put questions for the human on this session';
+function pathsOf(v,needle,at='',out=[]){
+ if(out.length>=10)return out;
+ if(typeof v==='string'){if(v.includes(needle))out.push(at||'.');}
+ else if(Array.isArray(v))v.forEach((x,i)=>pathsOf(x,needle,`${at}[${i}]`,out));
+ else if(v&&typeof v==='object')for(const [k,x] of Object.entries(v))pathsOf(x,needle,`${at}.${k}`,out);
+ return out;
+}
+function flipRecord(body){
+ const system=Array.isArray(body.system)?body.system.map(b=>b.text??'').join('\n'):String(body.system??'');
+ const texts=textsOf(body),last=lastUser(body);
+ return {messages:(body.messages??[]).length,toolCount:(body.tools??[]).length,toolNames:(body.tools??[]).map(t=>t.name),
+  tools:(body.tools??[]).filter(t=>QTOOL.test(t?.name??'')).map(t=>({name:t.name,deferred:t.defer_loading??false,properties:Object.keys(t.input_schema?.properties??{}),description:String(t.description??'').slice(0,160)})),
+  maws:(body.tools??[]).filter(t=>String(t?.name).startsWith('mcp__maws__')).map(t=>({name:t.name,deferred:t.defer_loading??false})),
+  deferred:listedAfter(texts,'The following deferred tools are now available').filter(n=>/AskUserQuestion|^mcp__(maws|sminos)__/.test(n)),
+  gone:listedAfter(texts,'The following deferred tools are no longer available'),
+  ready:[...new Set(texts.filter(t=>t.includes(READY)).flatMap(t=>t.slice(t.indexOf(READY)).split('\n\n')[0].split('\n').slice(1).map(l=>l.trim()).filter(Boolean)))],
+  sheetDefinitionAt:pathsOf(body,SHEET_DESCRIPTION),
+  // a message's blocks of another kind than text, a tool call or its result (a definition given inline, as one)
+  otherBlocks:(body.messages??[]).flatMap((m,i)=>blocksOf(m).filter(b=>!['text','tool_result','tool_use'].includes(b.type)).map(b=>({i,role:m.role,type:b.type,keys:Object.keys(b),
+   name:b.tool?.definition?.name??b.tool?.name??b.name??null,definitionKeys:b.tool?.definition?Object.keys(b.tool.definition):null}))),
+  retracted:listedAfter(texts,'Definitions of the following tools were loaded earlier').filter(n=>n.startsWith('-')),
+  doNotCall:texts.filter(t=>/do not call/i.test(t)).length,
+  supplements:[...system.matchAll(/MAWS to-human supplement (\d+)/g)].map(m=>Number(m[1])),
+  paragraphs:texts.filter(t=>t.includes(MAWS_OWN.instructions.slice(0,120))).length,
+  passages:(body.messages??[]).flatMap((m,i)=>blocksOf(m).flatMap(b=>passagesOf(b.type==='text'?b.text:b.type==='tool_result'?textOf(b.content):'').map(text=>({i,role:m.role,block:b.type,...(b.type==='tool_result'&&{tool_use_id:b.tool_use_id,is_error:b.is_error??false}),text})))),
+  results:Array.isArray(last?.content)?last.content.filter(b=>b.type==='tool_result').map(b=>({tool_use_id:b.tool_use_id,is_error:b.is_error??false,text:textOf(b.content).slice(0,800)})):[],
+  last:last?{types:blocksOf(last).map(b=>b.type),text:textOf(last.content).slice(-600)}:null};
+}
+const SHEET_QUESTION='Which chart type should the report use?';
+const FLIP_ASK1='toolu_c7_flip_ask1',FLIP_ASK2='toolu_c7_flip_ask2',FLIP_SHEET='toolu_c7_flip_sheet';
+const MAWS_ASK={blocking:false,questions:[{id:'q1',question:QUESTION,modality:'choice',options:[{label:'Red'},{label:PICK}]}]};
+const SHEET_ASK={ask:[{question:SHEET_QUESTION,header:'Chart',options:[{label:'Bar',description:'Compare.'},{label:'Line',description:'Trend.'}]}]};
+// flip-first: MAWS's ask, at once; flip-resumed: MAWS's ask again, then (whatever it answered) the sheet's tool
+const FLIP_SCRIPT=rules([[FLIP_SHEET,textTurn('SHEET ASKED')],[FLIP_ASK2,toolTurn(FLIP_SHEET,'mcp__sminos__AskUserQuestion',SHEET_ASK)],[FLIP_ASK1,textTurn('ASKED')],
+ ['QC7-FLIP-RESUMED',toolTurn(FLIP_ASK2,'mcp__maws__ask',MAWS_ASK)],['QC7-FLIP-FIRST',toolTurn(FLIP_ASK1,'mcp__maws__ask',MAWS_ASK)]]);
+// An attachment's strings cut to 600 characters, the scratch root named <root>.
+const clip=(v,root)=>typeof v==='string'?v.split(root).join('<root>').slice(0,600):Array.isArray(v)?v.map(x=>clip(x,root)):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,clip(x,root)])):v;
+const wireResults=p=>p.frames.flatMap(x=>x.frame.type==='user'&&Array.isArray(x.frame.message?.content)?x.frame.message.content.filter(b=>b.type==='tool_result').map(b=>({seq:x.seq,tool_use_id:b.tool_use_id,is_error:b.is_error??false,text:textOf(b.content).slice(0,800)})):[]);
+const initOf=p=>p.frames.find(x=>x.frame.type==='system'&&x.frame.subtype==='init')?.frame??null;
+
+async function flipRun(cell,r,sid,{proof,resume,flip}){
+ const debug=join(r.root,`engine-debug-${cell}.log`);
+ const before=sheetFiles(r);
+ const {p,stub}=await launch(`qsheet-c7-${cell}`,r,sid,{proof,resume,debug,cell,flip});
+ p.note({event:'qc7_sheet_files',label:'before the launch',files:before});
+ const out={};
+ try{
+  await init(p,r,true);await quiet(p,2000,15000);
+  await turn(p,resume?'QC7-FLIP-RESUMED: ask me which colour the chart should use.':'QC7-FLIP-FIRST: ask me which colour the chart should use, and keep working while I answer.');
+  // the sheet's call writes its question into the session's record
+  if(resume)await until(()=>existsSync(stateFile(r,sid))&&readFileSync(stateFile(r,sid),'utf8').includes(SHEET_QUESTION),15000);
+ }catch(e){p.note({event:'scenario_error',error:e.stack});console.error(e.message);}
+ p.note({event:'qc7_server',listed:flip.server.listed.map(t=>t.name),lists:flip.server.lists,calls:flip.server.calls,seen:flip.server.seen});
+ const {raw,lines}=await finish(p,stub,r,sid,debug);
+ p.note({event:'qc7_tool_attachments',rows:raw.filter(x=>/tool|mcp/i.test(x.attachment?.type??'')).map(x=>clip(x.attachment,r.root))});
+ // the prompt the engine recorded for reuse (prompt_snapshot): its keys, the tools it holds by name, the supplement in it
+ p.note({event:'qc7_prompt_snapshots',rows:raw.filter(x=>x.attachment?.type==='prompt_snapshot').map(x=>({at:x.timestamp??null,keys:Object.keys(x.attachment),
+  tools:Array.isArray(x.attachment.tools)?x.attachment.tools.map(t=>t.name):null,supplements:[...JSON.stringify(x.attachment.systemPrompt??'').matchAll(/MAWS to-human supplement (\d+)/g)].map(m=>Number(m[1]))}))});
+ const after=sheetFiles(r);p.note({event:'qc7_sheet_files',label:'after the launch',files:after});
+ const state=existsSync(stateFile(r,sid))?clip(JSON.parse(readFileSync(stateFile(r,sid),'utf8')),r.root):null;
+ p.note({event:'qc7_state',state});
+ const init0=initOf(p),main=stub.requests.filter(x=>x.main);
+ Object.assign(out,{initTools:init0?(init0.tools??[]).filter(t=>QTOOL.test(t)):null,initMaws:init0?(init0.tools??[]).filter(t=>t.startsWith('mcp__maws__')).length:null,
+  choice:sheetLines(lines).map(l=>l.text).find(l=>CHOICE.test(l))??null,modelCalls:main.length,
+  offered:main[0]?.tools??null,maws:main[0]?.maws??null,deferred:main[0]?.deferred??null,gone:main[0]?.gone??null,ready:main[0]?.ready??null,retracted:main[0]?.retracted??null,
+  doNotCall:main.map(x=>x.doNotCall),supplements:main.map(x=>x.supplements),paragraphs:main.map(x=>x.paragraphs),toolNames:main.map(x=>x.toolNames),
+  serverCalls:flip.server.calls,results:wireResults(p),cardAsked:p.frames.filter(x=>x.frame.type==='control_request'&&x.frame.request?.subtype==='can_use_tool').map(x=>x.frame.request.tool_name),
+  end:p.frames.filter(x=>x.frame.type==='result').map(x=>x.frame.result).at(-1)??null,
+  questions:(state?.questions??[]).map(q=>({id:q.id,question:q.question,revision:q.revision})),naming:naming(r,sid)});
+ const result=id=>out.results.find(x=>x.tool_use_id===id);
+ if(!resume){
+  const asked=result(FLIP_ASK1);
+  out.answer=/^sheet: none: /.test(out.choice??'')&&out.initTools?.includes('mcp__maws__ask')&&!out.initTools.includes('AskUserQuestion')&&!out.initTools.includes('mcp__sminos__AskUserQuestion')
+   &&JSON.stringify(out.maws)===JSON.stringify([{name:'mcp__maws__ask',deferred:false}])&&out.serverCalls.length===1&&out.serverCalls[0].arguments?.blocking===false
+   &&!!asked&&!asked.is_error&&asked.text===JSON.stringify({status:'asked',askId:FLIP_ASK1},null,2)&&out.end==='ASKED'&&out.naming.length===0
+   ?'MAWS served its ask, sminos chose none, no record':'fail';
+ }else{
+  // Read as it is, not held to one outcome: which of the two ask tools the request carries, how each is offered, and
+  // what each call does.
+  const ask=result(FLIP_ASK2),sheet=result(FLIP_SHEET),has=name=>(out.offered??[]).some(t=>t.name===name&&!t.deferred);
+  out.ask=has('mcp__maws__ask')?'offered whole':(out.deferred??[]).includes('mcp__maws__ask')?'deferred':'not offered';
+  out.askCall=!ask?'no result':ask.is_error&&/No such tool available: mcp__maws__ask/.test(ask.text)&&!out.serverCalls.some(c=>c.name==='ask')?'refused by the engine':'other';
+  out.sheet=out.choice==='sheet: sheet (maws): MAWS_QUESTION_SHEET names this session in form 2'?'chosen':'not chosen';
+  out.sheetTool=has('mcp__sminos__AskUserQuestion')?'in the tools':(out.ready??[]).includes('mcp__sminos__AskUserQuestion')?'announced ready to use, not in the tools':'not offered';
+  out.sheetDefinitionAt=main[0]?.sheetDefinitionAt??null;out.otherBlocks=main[0]?.otherBlocks??null;
+  out.sheetCall=!!sheet&&!sheet.is_error&&out.questions.some(q=>q.question===SHEET_QUESTION)&&out.end==='SHEET ASKED'?'its question in the record':'other';
+  out.answer=`ask ${out.ask}, its call ${out.askCall}; the sheet ${out.sheet}, its tool ${out.sheetTool}, its call: ${out.sheetCall}`;
+ }
+ return verdict(p,cell,out);
+}
+// One session's two launches. `lane`: the owner channel's supplement as its decision table sends it for a lane-on
+// session (3, then 5 with --system-prompt-snapshot off, the prompt recorded under 3 differing), or none (lane off).
+async function flipCell(prefix,tag,lane){
+ const r=scratchRoot(tag),sid=randomUUID();
+ // MAWS passes --system-prompt-snapshot off only to a binary whose bytes declare it (the P2-C document, §2)
+ const declares=readFileSync(BIN).includes('--system-prompt-snapshot <on|off>');
+ await flipRun(`${prefix}-first`,r,sid,{proof:false,resume:false,flip:{server:new FlipServer(MAWS_OWN.tools,MAWS_OWN.instructions),question:'maws',askFlags:true,lane,
+  append:lane?{name:'supplement 3',text:TO_HUMAN_SUPPLEMENT}:null,snapshotOff:false}});
+ await flipRun(`${prefix}-resumed`,r,sid,{proof:true,resume:true,flip:{server:new FlipServer(MAWS_OWN.tools.filter(t=>t.name!=='ask'),MAWS_OWN.instructions),question:'engine',askFlags:false,lane,
+  append:lane?{name:'supplement 5',text:TO_HUMAN_SUPPLEMENT_SHEET}:null,snapshotOff:lane&&declares}});
+}
+
+const CELLS={'floor-unread':floorUnread,'floor-predecessor':floorPredecessor,'predecessor-proof':predecessorProof,prestart:()=>prestartCell('prestart','s',true),'prestart-unused':()=>prestartCell('prestart-unused','su',false),
+ flip:()=>flipCell('flip','f',true),'flip-lane-off':()=>flipCell('flip-lane-off','fo',false)};
 export default async()=>{
  const only=(env0.QC7_ONLY||Object.keys(CELLS).join(',')).split(',').filter(Boolean);
  for(const c of only)if(!CELLS[c])throw new Error(`QC7_ONLY: no cell ${c} (${Object.keys(CELLS).join(', ')})`);
