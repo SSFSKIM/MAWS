@@ -1491,6 +1491,73 @@ test.describe('sessions', () => {
     }
   });
 
+  // The owner's report (the files agents link do not open when pressed): each form an agent writes opens its file beside
+  // the chat, from outside the session's folder, in the viewer of its kind: a PNG by its image's chip and by its link, an
+  // HTML page and an MP4 in their frames, a text by a link naming a line range (at the range's first line), a file by a
+  // `file://localhost` link, and one by a `~/` link under the scratch home the launch gives main and the daemon (`~` is the
+  // home of the machine whose daemon reads the file). Every file and the transcript are invented, in temporary folders.
+  test('the files an agent links open when pressed: an image by its chip and its link, a page, a clip, a line range, localhost and ~', async () => {
+    test.setTimeout(180_000);
+    const repo = await ScratchRepo.create();
+    const store = await StoreFixture.create();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'maws-links-outside-'))); // the viewer names the real path
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'maws-links-home-'))); // the launch's HOME, which `~` expands to
+    try {
+      const file = (name: string) => join(outside, name);
+      const atHome = join(home, 'notes', 'at-home.md');
+      writeFileSync(file('shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')); // one pixel
+      writeFileSync(file('page.html'), '<!doctype html>\n<title>Invented page</title>\n<p>An invented page.</p>\n');
+      writeFileSync(file('clip.mp4'), Buffer.from('Invented bytes, named as a clip.\n'.repeat(8))); // its kind is its name's
+      writeFileSync(file('lines.txt'), `${['line 1', 'line 2', 'line 3', 'line 4', 'line 5', 'line 6'].join('\n')}\n`);
+      writeFileSync(file('local.txt'), 'Invented, linked as file://localhost.\n');
+      mkdirSync(dirname(atHome));
+      writeFileSync(atHome, '# At home\n\nInvented notes under the scratch home.\n');
+      const S = '5e551011-0000-4000-8000-0000000000f1';
+      const at = '2026-12-04T10:00:00.000Z';
+      const row = { cwd: repo.root, sessionId: S, timestamp: at, isSidechain: false, userType: 'external', version: '2.1.300' };
+      const reply =
+        `The shot: ![the shot](${file('shot.png')}), also [as a link](${file('shot.png')}). [The page](${file('page.html')}), [the clip](${file('clip.mp4')}),` +
+        ` [lines three to five](${file('lines.txt')}#L3-L5), [by localhost](file://localhost${file('local.txt')}) and [at home](~/notes/at-home.md).`;
+      await store.addTranscript(repo.root, S, [
+        { ...row, type: 'user', uuid: 'u-links-1', parentUuid: null, message: { role: 'user', content: 'Where are the files?' } },
+        {
+          ...row, type: 'assistant', uuid: 'a-links-1', parentUuid: 'u-links-1',
+          message: { id: 'msg_links0001', type: 'message', role: 'assistant', model: 'claude-opus-4-5', content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 20 } },
+        },
+      ]);
+      const launched = await launchCase({ fixtures: [], trusted: [repo.root], store, env: { HOME: home } });
+      current = { ...launched, repos: [repo] };
+      const { page } = launched;
+      const [s] = await indexed(page, [S]);
+      await (await sidebarRow(page, { appSessionId: s! })).click();
+      const main = page.locator('[data-region="main"]');
+      const side = sideColumn(page);
+      const link = (path: string) => main.locator(`[data-chip="path"][data-path="${path}"]`);
+      const opens = async (chip: Locator, path: string, kind: string, what: string) => {
+        await chip.click();
+        const viewer = side.locator(`[data-file-viewer][data-path="${path}"]`);
+        await expect(viewer, what).toBeVisible({ timeout: 20_000 });
+        await expect(viewer, what).toHaveAttribute('data-kind', kind, { timeout: 20_000 });
+        return viewer;
+      };
+
+      const image = main.locator(`button[data-chip="image"][data-path="${file('shot.png')}"]`);
+      await expect(image, 'the image is a chip, a button').toBeVisible({ timeout: 20_000 });
+      await expect(image).toContainText(`the shot · ${file('shot.png')}`);
+      await opens(image, file('shot.png'), 'image', 'the image’s chip opens the PNG');
+      await opens(link(file('page.html')), file('page.html'), 'frame', 'the HTML page, in its frame');
+      await opens(link(file('clip.mp4')), file('clip.mp4'), 'frame', 'the clip, in its frame');
+      const lines = await opens(link(file('lines.txt')), file('lines.txt'), 'code', 'the text a line range names');
+      await expect(lines.locator('.cm-flash-line'), 'at the range’s first line').toHaveText('line 3');
+      await opens(link(file('local.txt')), file('local.txt'), 'code', 'the file a file://localhost link names');
+      await opens(link('~/notes/at-home.md'), atHome, 'markdown', 'the file a ~ link names, under the launch’s home');
+      await opens(link(file('shot.png')), file('shot.png'), 'image', 'the PNG by its link too');
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   // UX wave U6b-4c (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4c-markdown-links.md, §H; acceptance K1, K2, K3, K6,
   // K7): a link in a Markdown file shown in MAWS opens the file it names from outside the session's folder, editable,
   // once the files service has read the Markdown file itself and found the link (`files.follow`), and records what it

@@ -177,6 +177,28 @@ const DESK_ONE_LOCALE = [
 const DESK_WEB = 'apps/desk-web/src/ runs in a browser (the DC5 plan): no Node or Electron module.'; // DC5
 const DESK_WEB_NO_PRELOAD = 'apps/desk-web/src/ runs in a browser with no MAWS preload: `window.maws` does not exist there (the desk composite, DC6).'; // DC6
 const SHEET_PAGE = 'apps/sheet-page/src/ is the question sheet’s local page, in a browser beside the terminal (its C4 plan, §P): no Node or Electron module, no store of the app, nothing under its ipc/, and no `window.maws`, which does not exist there.'; // the question sheet's C4
+// Fleet View FV1 (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M2; the composite's V6): Fleet Web's
+// page runs on the origin where the owner's acts are signed, so every script it runs is a file of its own build. No
+// text is written as HTML or run as code there; text an agent wrote goes to the frame host (worker/frames.ts, whose
+// document.write is its one job, outside this glob).
+const FLEET_WEB = 'apps/fleet-web/src/ is Fleet Web’s page, where the owner’s acts are signed (V6): no Node or Electron module, nothing of desk-web (lift what you need, with a line saying where from), no store of the app, nothing under its ipc/, and no `window.maws`.'; // Fleet View FV1
+const FLEET_WEB_HTML = 'apps/fleet-web/src/ writes no string as HTML and runs none as code (V6): draw it as text or React elements, or hand it to the frame host (src/frames/).'; // Fleet View FV1
+const FLEET_WEB_PROPERTIES = [
+  { object: 'window', property: 'maws', message: FLEET_WEB },
+  { object: 'globalThis', property: 'maws', message: FLEET_WEB },
+  { object: 'document', property: 'write', message: FLEET_WEB_HTML },
+  { object: 'document', property: 'writeln', message: FLEET_WEB_HTML },
+  ...['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'srcdoc', 'setHTMLUnsafe', 'createContextualFragment'].map((property) => ({ property, message: FLEET_WEB_HTML })),
+  { object: 'window', property: 'eval', message: FLEET_WEB_HTML },
+  { object: 'globalThis', property: 'eval', message: FLEET_WEB_HTML },
+]; // Fleet View FV1
+const FLEET_WEB_SW = 'apps/fleet-web/src/sw/ is the service worker, which runs its own bundle alone (V6): no importScripts and no import().'; // Fleet View FV1
+const FLEET_WEB_SINKS = [
+  { selector: "JSXAttribute[name.name=/^(dangerouslySetInnerHTML|srcDoc)$/]", message: FLEET_WEB_HTML },
+  { selector: "Property[key.name='dangerouslySetInnerHTML']", message: FLEET_WEB_HTML },
+  { selector: "CallExpression[callee.name='eval']", message: FLEET_WEB_HTML },
+  { selector: "NewExpression[callee.name='Function'], CallExpression[callee.name='Function']", message: FLEET_WEB_HTML },
+]; // Fleet View FV1
 const DESK_PROTOCOL = 'apps/desk-hub/src/protocol/ is runtime-neutral (the DC3 plan, Constraints): WebCrypto and plain TypeScript, no Workers, Node, or DOM API.'; // DC3
 // L154 (P2-F W-V): code built under the React Compiler (the renderer; the desk's web app) never reads a postfix ++/--.
 const COMPILED_POSTFIX = {
@@ -523,4 +545,44 @@ module.exports = defineConfig(
   },
   { files: ['apps/sheet-page/e2e/**/*.{ts,mjs}', 'apps/sheet-page/*.config.ts'], languageOptions: { globals: globals.node } },
   // The question sheet's C4 end
+  // Fleet View FV1 start: Fleet Web's page (apps/fleet-web/src) runs in a browser built under the React Compiler, as
+  // sheet-page's does, with the rule of what its origin may run on top (FLEET_WEB, FLEET_WEB_HTML, above).
+  {
+    files: ['apps/fleet-web/src/**/*.{ts,tsx}'],
+    languageOptions: { globals: globals.browser },
+    ...reactHooks.configs.flat.recommended,
+  },
+  { files: ['apps/fleet-web/src/**/*.{ts,tsx}'], rules: { 'no-restricted-syntax': ['error', COMPILED_POSTFIX] } },
+  {
+    files: ['apps/fleet-web/src/**/*.{ts,tsx}'],
+    ignores: ['apps/fleet-web/src/**/*.test.{ts,tsx}'],
+    plugins: { 'maws-dates': mawsDatesPlugin },
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: ['electron', 'desk-web', ...NODE_MODULES].map((name) => ({ name, message: FLEET_WEB })),
+          patterns: [{ group: ['node:*', '**/desk-web/**', 'desk-web/*', '**/renderer/src/stores/*', '**/renderer/src/ipc/*'], message: FLEET_WEB }],
+        },
+      ],
+      'no-restricted-properties': ['error', ...FLEET_WEB_PROPERTIES],
+      'no-restricted-syntax': ['error', COMPILED_POSTFIX, ...FLEET_WEB_SINKS],
+      'maws-dates/one-locale': ['error', ...DESK_ONE_LOCALE],
+    },
+  },
+  // The service worker runs only its own bundle (apps/fleet-web/sw-bundle.config.ts, which its build also checks): its
+  // sources load no script at run time.
+  {
+    files: ['apps/fleet-web/src/sw/**/*.ts'],
+    ignores: ['apps/fleet-web/src/sw/**/*.test.ts'],
+    rules: {
+      'no-restricted-globals': ['error', { name: 'importScripts', message: FLEET_WEB_SW }],
+      'no-restricted-properties': ['error', ...FLEET_WEB_PROPERTIES, { object: 'self', property: 'importScripts', message: FLEET_WEB_SW }, { object: 'globalThis', property: 'importScripts', message: FLEET_WEB_SW }],
+      'no-restricted-syntax': ['error', COMPILED_POSTFIX, ...FLEET_WEB_SINKS, { selector: 'ImportExpression', message: FLEET_WEB_SW }],
+    },
+  },
+  { files: ['apps/fleet-web/{test,e2e,deploy}/**/*.ts', 'apps/fleet-web/*.config.ts', 'apps/fleet-web/scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
+  // The suites' fixture scripts are plain browser scripts, not CommonJS.
+  { files: ['apps/fleet-web/test/fixtures/**/*.js'], languageOptions: { sourceType: 'script', globals: { ...globals.browser, ...globals.serviceworker } } },
+  // Fleet View FV1 end
 );

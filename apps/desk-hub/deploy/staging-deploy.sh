@@ -19,7 +19,9 @@ readonly STAGING_HOST=desk-hub-staging.opencognita-platform.workers.dev
 readonly STAGING_ORG=staging-ssfskim
 readonly PRODUCTION_WORKER=desk-hub
 readonly PRODUCTION_HOST=desk-hub.opencognita-platform.workers.dev
-S=${DESK_STAGING_SECRETS:-$HOME/.config/claude-secrets/projects/-Users-new-Developer-GitHub-doperpowers}
+# Staging's secrets directory unless DESK_STAGING_SECRETS names one: under $HOME, as staging-secrets-dir says (data, read
+# here and by Fleet Web's staging-deploy.sh, so both follow one default).
+S=${DESK_STAGING_SECRETS:-$HOME/$(<${0:A:h}/staging-secrets-dir)}
 OUT=${DESK_STAGING_DIR:-$HOME/.local/state/desk-hub-staging}
 D=${0:A:h:h:h:h}
 extra=()

@@ -49,15 +49,20 @@ const deployment = (worker: string, store?: DeployConfig['store']): DeployConfig
   ...(store === undefined ? {} : { store }),
 });
 
-/** An account with no Access objects yet, which makes each one it is asked for. */
+/** An account with no Access objects yet, which makes each one it is asked for, and reads back one it made by id (a
+ * deploy reads the hub's application back after writing it). */
 const account = (() => {
+  const made = new Map<string, unknown>();
   let next = 0;
   return (async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, '');
     const ok = (result: unknown) => new Response(JSON.stringify({ success: true, result }));
     if (path === '/access/organizations') return ok({ auth_domain: 'team.example.test' });
-    if ((init?.method ?? 'GET') === 'GET') return ok([]);
-    return ok({ ...(JSON.parse(String(init!.body)) as object), id: `id-${++next}`, aud: `aud-${next}` });
+    const id = path.split('/')[3];
+    if ((init?.method ?? 'GET') === 'GET') return ok(id && made.has(id) ? made.get(id) : []);
+    const record = { ...(JSON.parse(String(init!.body)) as object), id: `id-${++next}`, aud: `aud-${next}` };
+    made.set(record.id, record);
+    return ok(record);
   }) as typeof fetch;
 })();
 

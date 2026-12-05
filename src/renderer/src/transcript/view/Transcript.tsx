@@ -25,7 +25,7 @@ import { compactingRow } from './compacting'; // UX wave U3b (M4)
 import type { CellId, Row, RowId, RowKind, TurnId } from '../model/rows';
 import type { TranscriptSource } from '../source/types';
 import { DEFAULT_ACTIONS } from './default-actions';
-import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
+import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, NO_ACTIONS, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
@@ -1191,8 +1191,9 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   }, [childAgent, storeKey, source]);
   const context = useMemo<TranscriptContextValue>(() => {
     const merged: TranscriptActions = { ...DEFAULT_ACTIONS, ...actions };
+    // a mount that opens no file keeps the no-op itself, which tells the rows (an image's chip) that nothing opens here
     const acts: TranscriptActions =
-      childAgent === null ? merged : { ...merged, openFile: (path, line, appSessionId, options) => merged.openFile(path, line, appSessionId, { ...options, agent: childAgent, ...(childConversation !== null && { conversation: childConversation }) }) };
+      childAgent === null || merged.openFile === NO_ACTIONS.openFile ? merged : { ...merged, openFile: (path, line, appSessionId, options) => merged.openFile(path, line, appSessionId, { ...options, agent: childAgent, ...(childConversation !== null && { conversation: childConversation }) }) };
     return { storeKey, variant, actions: acts, rewind: rewind ?? null, renderRequest: renderRequest ?? null, disclosures, idPrefix, sessionDirectory: sessionDirectory ?? null, sessionCwd: sessionCwd ?? null, motion, answerActions, editAbove, findMarks, keepInPlace: keepRow, ...(presentation && { presentation }), ...(promptAuthor && { promptAuthor }), ...(sheetSession && { sheetSession }), ...(withheld && { acts: withheld }) };
   }, [storeKey, variant, actions, childAgent, childConversation, rewind, renderRequest, disclosures, idPrefix, sessionDirectory, sessionCwd, motion, answerActions, editAbove, findMarks, presentation, promptAuthor, keepRow, sheetSession, withheld]);
   const launchSession = sessionOfStoreKey(storeKey);

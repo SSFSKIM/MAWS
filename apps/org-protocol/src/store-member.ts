@@ -11,7 +11,7 @@ import { canonicalize } from './canonical.ts';
 import { isIsoMillis, isMachineName, isMachineRef } from './names.ts';
 import { sha256Hex } from './sha256.ts';
 import { isBase64urlOf } from './base64url.ts';
-import { isStoreBody, isStoreEnvelope, isStoreId, isStoreKey, isStoreKind, isStoreName, recordDigest, STORE_RECORDS_MAX, type StoreBody, type StoreEnvelope } from './store.ts';
+import { isStoreBody, isStoreEnvelope, isStoreId, isStoreKey, isStoreKind, isStoreName, isStoreNoticeId, recordDigest, STORE_RECORDS_MAX, type StoreBody, type StoreEnvelope } from './store.ts';
 import { isPressFate, PRESS_REFUSALS, type PressFate, type PressRefusal } from './store-answer.ts';
 import { isPress, PRESS_STATES, type Press, type PressState } from './store-press.ts';
 import { exactly, isHex64, isListOf, isStoreCount, isStoreText, type Hex64 } from './store-shape.ts';
@@ -256,7 +256,7 @@ export function isStorePush(value: unknown): value is StorePush {
     value.store === 'notice' &&
     head(value) &&
     isStoreId(value.record) &&
-    isStoreKey(value.notice) &&
+    isStoreNoticeId(value.notice) &&
     isStoreText(value.line, 240) &&
     isSessionName(value.session)
   );

@@ -723,7 +723,11 @@ export const ORG = {
     expired: 'The code expired. Start over.',
     'not-admin': 'The hub doesn’t take this Mac’s account as an admin.',
     'no-member': 'The hub lists no such member.',
+    'passkey-listed': 'The new device’s passkey is already listed.',
   },
+  // Fleet View FV1 M3: a passkey two devices list certifies nothing, so this Mac refuses to list it again
+  pairPasskeyListed: (devices: string[]) =>
+    `The new device’s passkey is already listed, for device ${devices.map((d) => d.slice(0, 8)).join(', ')}. A passkey two devices list signs nothing: sign in with it on that device, or remove that device and pair again.`,
   pairGone: 'This pairing is no longer running.',
   startOver: 'Start over',
   pairRefusals: {

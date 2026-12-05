@@ -8,7 +8,10 @@
 //   relaunch ends the pairing.
 // - Polling: every PAIR_POLL_MS, the target's pending entries (H1's `?member=`; the plain read for yourself), each judged
 //   with `judgeEntry` against the code's secret, the class chosen and the held head's device ids. `503 hub-updating` and
-//   no answer keep polling; `403 not-admin` and `404 no-member` end it.
+//   no answer keep polling; `403 not-admin` and `404 no-member` end it. An entry answering the code whose passkey a
+//   device of the held head lists ends it as `passkey-listed`, naming those devices, before a fingerprint is shown
+//   (Fleet View FV1 M3): advice from the head at that moment. The refusal is the checks' (checks.ts's `passkey-listed`),
+//   on the draft the signer signs on the head it follows, before Touch ID.
 // - The candidate is frozen once found: the first entry that answers, its canonical device and that device's digest.
 //   The hub keeps an entry under its member and device id and replaces it on a repost, so a later poll can show the same
 //   id with other keys: that ends the pairing as `entry-changed`, and a second entry answering ends it as
@@ -88,6 +91,8 @@ type Run = {
   expires: number;
   candidate: Candidate | null;
   problem: Problem | null;
+  /** With `passkey-listed`: the devices of the held head that list the entry's passkey. */
+  holders: string[] | null;
   timer: ReturnType<typeof setTimeout> | null;
   approving: boolean;
 };
@@ -95,6 +100,13 @@ type Run = {
 /** The rule the page states in place of Pair a device (M4a's "The rule the page states"). */
 export const LATER_DEVICE = 'Their next device is paired from one of their own devices, a flow not built yet';
 const CHANGED = 'the entry changed after it was shown: start over';
+
+/** Why an approval found the pairing ended by its own read. */
+function endedWhy(r: Run): string {
+  if (r.problem === 'two-entries') return 'two devices answered this code: start over';
+  if (r.problem === 'passkey-listed') return `its passkey is listed already, by device ${(r.holders ?? []).join(', ')}: nothing was signed`;
+  return CHANGED;
+}
 
 async function digestOf(text: string): Promise<string> {
   return base64urlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
@@ -173,8 +185,13 @@ export function createPairing(deps: PairingDeps): Pairing {
         end(r, 'entry-changed');
         return 'ended';
       }
-      const judged = await judgeEntry(entry, { org: r.org, member: r.member, k: r.k, class: r.class, listed });
+      const judged = await judgeEntry(entry, { org: r.org, member: r.member, k: r.k, class: r.class, listed, head: head.state });
       if (judged.ok) matches.push(judged.device);
+      else if (judged.holders !== undefined) {
+        r.holders = judged.holders;
+        end(r, 'passkey-listed');
+        return 'ended';
+      }
     }
     const answering = new Set(matches.map((d) => canonicalize(d)));
     if (r.candidate !== null) answering.add(r.candidate.key);
@@ -225,7 +242,7 @@ export function createPairing(deps: PairingDeps): Pairing {
     const { org, root } = ctx.head.state;
     const code = encodePairingCode({ hub: ctx.hub, org, member: target.id, roots: [...root.keys], recoveryPub: root.recoveryPub, k: base64urlEncode(k) });
     if (run !== null) stop(run);
-    const r: Run = { generation: ++generations, org, member: target.id, class: input.class, k, expires: now() + timing.PAIR_TTL_MS, candidate: null, problem: null, timer: null, approving: false };
+    const r: Run = { generation: ++generations, org, member: target.id, class: input.class, k, expires: now() + timing.PAIR_TTL_MS, candidate: null, problem: null, holders: null, timer: null, approving: false };
     run = r;
     schedule(r);
     const expires = new Date(r.expires).toISOString();
@@ -252,7 +269,7 @@ export function createPairing(deps: PairingDeps): Pairing {
       const at = deps.context() ?? ctx;
       const found = await assess(r, read, at.head);
       if (found === 'unread') return { ok: false, reason: 'hub', detail: 'the pending entries did not read: try again' };
-      if (found === 'ended') return { ok: false, reason: 'stale', detail: r.problem === 'two-entries' ? 'two devices answered this code: start over' : CHANGED };
+      if (found === 'ended') return { ok: false, reason: 'stale', detail: endedWhy(r) };
       if (!found.some((d) => canonicalize(d) === r.candidate!.key)) {
         end(r, 'entry-changed');
         return { ok: false, reason: 'stale', detail: CHANGED };
@@ -292,6 +309,7 @@ export function createPairing(deps: PairingDeps): Pairing {
       expires: new Date(r.expires).toISOString(),
       entry: c === null ? null : { id: c.device.id, class: c.device.class, keyStorage: c.device.keyStorage, fingerprint: c.fingerprint, digest: c.digest },
       problem: r.problem ?? (now() >= r.expires ? 'expired' : null),
+      ...(r.problem === 'passkey-listed' && r.holders !== null ? { holders: [...r.holders] } : {}),
     };
   }
 

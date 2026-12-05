@@ -416,6 +416,55 @@ describe('checkSuccessor', () => {
     });
   });
 
+  // Fleet View FV1 M3 (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md): the store certifies nothing from a
+  // passkey two devices list, so the app refuses a successor that adds one, before Touch ID. The package's verifier holds
+  // no such rule, so a head that already holds a shared passkey verifies and blocks no unrelated change.
+  describe('passkey-listed', () => {
+    const B = '0123456789abcdef0123456789abcdef';
+    const passkey = async () => ({ credentialId: randomRef(), publicKey: (await generateSigningKey()).pub, rpId: 'site.test' });
+    const browser = async (id: string, key: Awaited<ReturnType<typeof passkey>>): Promise<Device> => ({ id, class: 'web-cards', keyStorage: 'webcrypto', channelPub: (await generateSigningKey()).pub, passkey: key });
+    /** A head whose member A lists a browser with `key`, endorsed by a1, and member B who has no device yet. */
+    const listing = async (key: Awaited<ReturnType<typeof passkey>>) =>
+      successor(g, [a1], async (s) => {
+        const phone = await browser('a-phone', key);
+        s.members[0].devices.push({ ...phone, endorsement: await endorseDevice(ORG, A, phone, a1.stepUp.privateKey, a1.stepUp.pub) });
+        s.members.push({ id: B, email: 'bea@example.com', role: 'member', devices: [] });
+      });
+
+    it("refuses a device whose passkey another device lists, by its credential id or its public key, naming the holder; the package accepts it", async () => {
+      const key = await passkey();
+      const head = await listing(key);
+      for (const shared of [{ ...(await passkey()), credentialId: key.credentialId }, { ...(await passkey()), publicKey: key.publicKey }]) {
+        const next = await successor(head, [a1], async (s) => void s.members[1].devices.push(await browser('b-phone', shared)));
+        const findings = await check(head, next);
+        expect(codes(findings)).toEqual(['refuse:passkey-listed']);
+        expect(findings[0].detail).toBe('device b-phone’s passkey is listed already, by device a-phone: the store would certify neither');
+        expect(await verdict(head, next)).toBe('ok');
+      }
+    });
+
+    it('signs an unrelated change on a head that already holds a shared passkey (a member added, a renewal), and one that removes either device', async () => {
+      const key = await passkey();
+      const t0 = Date.now();
+      const dc = await newDelegation('dc-', iso(t0 + 10 * DAY));
+      const head = await successor(await listing(key), [a1], async (s) => {
+        s.members[1].devices.push(await browser('b-phone', key));
+        s.delegations.push(dc.delegation);
+      });
+      const joined = await successor(head, [a1], (s) => void s.members.push({ id: hex32(), email: 'cal@example.com', role: 'member', devices: [] }));
+      const renewed = await successor(head, [a1], (s) => void (s.delegations[0].expires = iso(t0 + 40 * DAY)));
+      const removed = await successor(head, [a1], async (s) => {
+        const phone = s.members[1].devices[0];
+        s.members[1].devices = [];
+        s.revoked.push({ keyId: await keyId(phone.channelPub), holder: { member: B, device: phone.id, class: phone.class, key: 'channel' } });
+      });
+      for (const next of [joined, renewed, removed]) {
+        expect(await check(head, next)).toEqual([]);
+        expect(await verdict(head, next)).toBe('ok');
+      }
+    });
+  });
+
   it("warns, without refusing, when a delegation is dropped, naming its certificates' keys", async () => {
     const dc = await newDelegation('dc-');
     const head = await successor(g, [a1], (s) => void s.delegations.push(dc.delegation));
