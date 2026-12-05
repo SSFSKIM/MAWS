@@ -55,7 +55,7 @@ const heard = (): { argv: string[]; home: string; parent: string | null }[] => {
 };
 const transcriptPath = () => join(root, 'claude', 'projects', SLUG, `${SESSION}.jsonl`);
 const writeRow = (row: Record<string, unknown>) => appendFileSync(transcriptPath(), `${JSON.stringify(row)}\n`);
-const woken = (id: string, words = 'are you there?') => ({ type: 'user', uuid: `u-${id}`, origin: { kind: 'human' }, promptSource: 'queued', message: { role: 'user', content: `[sminos message from human id=${id}]\n${words}` } });
+const woken = (id: string, words = 'are you there?') => ({ type: 'user', uuid: `u-${id}`, origin: { kind: 'human' }, promptSource: 'queued', queueSkipSlashCommands: true, message: { role: 'user', content: `[sminos message from human id=${id}]\n${words}` } });
 
 function make(named: string | null = command, sendMs?: number): PeersSender {
   return createPeersSender({

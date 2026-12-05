@@ -19,7 +19,7 @@ describe('the receipt of a sminos message', () => {
   });
 
   it('finds it in a woken thread’s prompt: a user row of origin human, the frame its first line', () => {
-    const row = { type: 'user', uuid: 'u1', origin: { kind: 'human' }, promptSource: 'queued', message: { role: 'user', content: `${frame('ebd5fd84')}\nare you there?\n\n${NOTE}` } };
+    const row = { type: 'user', uuid: 'u1', origin: { kind: 'human' }, promptSource: 'queued', queueSkipSlashCommands: true, message: { role: 'user', content: `${frame('ebd5fd84')}\nare you there?\n\n${NOTE}` } };
     expect(deliveredMessageIds(row)).toEqual(['ebd5fd84']);
   });
 
@@ -46,6 +46,23 @@ describe('the receipt of a sminos message', () => {
     const queued = { type: 'attachment', uuid: 'q6', attachment: { type: 'queued_command', prompt: `${frame('5678ef01')}\nwords`, origin: { kind: 'plugin', name: 'sminos' } } };
     expect(deliveredMessageIds(appended)).toEqual(['1234abcd']);
     expect(deliveredMessageIds(queued)).toEqual(['5678ef01']);
+  });
+
+  // Only a row sminos's push can have made carries the message (sminos's own reader, `_delivered_text`): a frame the
+  // person typed or pasted at a prompt's start, or another plugin's prompt, settles nothing while the message waits.
+  it('finds none in a prompt sminos did not push: one the person typed or queued, another plugin’s, as the user or queued', () => {
+    const text = `${frame('ebd5fd84')}\nare you there?`;
+    const typed = { type: 'user', uuid: 'h1', origin: { kind: 'human' }, promptSource: 'user', message: { role: 'user', content: text } };
+    const queuedByHand = { type: 'user', uuid: 'h2', origin: { kind: 'human' }, promptSource: 'queued', message: { role: 'user', content: text } };
+    const asUser = { type: 'user', uuid: 'h3', origin: { kind: 'plugin', name: 'elsewhere', asUser: true }, message: { role: 'user', content: text } };
+    const queued = { type: 'attachment', uuid: 'h4', attachment: { type: 'queued_command', prompt: text, origin: { kind: 'plugin', name: 'elsewhere' } } };
+    for (const row of [typed, queuedByHand, asUser, queued]) expect(deliveredMessageIds(row)).toEqual([]);
+  });
+
+  it('reads past the receipt marker a push of sminos’s may open with, to the frame after it', () => {
+    const marker = `[sminos receipt ${'a'.repeat(24)}.${'b'.repeat(16)} attempt 1]`;
+    const row = { type: 'user', uuid: 'm1', origin: { kind: 'plugin', name: 'sminos', asUser: true }, message: { role: 'user', content: `${marker}\n${frame('c376b053')}\nare you there?` } };
+    expect(deliveredMessageIds(row)).toEqual(['c376b053']);
   });
 
   it('finds none in a row that carries no message: another plugin’s note, a frame with nothing after it, a frame further down', () => {
