@@ -3408,6 +3408,15 @@ describe('files saves outside the folders', () => {
         expect(await follow(followService(), at('home', 'notes', 'kept.md'))).toEqual(LINKED);
       });
 
+      // The medium review's finding 3: a home reached through a link is expanded by its real path, the one the window (main's
+      // machineHome) and the transcript's search expand `~` with, so the canonical path the window asks for is followed
+      it('follows a `~` link under a home reached through a link to the file by its real path', async () => {
+        write(at('home', 'notes', 'kept.md'), 'kept at home\n');
+        symlinkSync(at('home'), at('home-link'));
+        write(guide(), '# Guide\n\n[kept](~/notes/kept.md)\n');
+        expect(await follow(followService({ home: () => at('home-link') }), at('home', 'notes', 'kept.md'))).toEqual(LINKED);
+      });
+
       it('admits the file again after the daemon restarts: the store opened again from its file, and a new service (K2, K12)', async () => {
         expect(await follow(followService(), out('notes.txt'))).toEqual(LINKED);
         links = openLinks();

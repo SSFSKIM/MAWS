@@ -14,8 +14,8 @@ import { NamedGlyph } from '../ui/glyph';
 import { Tip } from '../ui/tip';
 import { parseArtifactLink } from '@shared/artifacts/link'; // P4-B4
 import { SURFACE_VALUE_MAX } from '@shared/engine/surface';
-import { endsSelection, Markdown, openArtifactMention, registeredActions } from '../transcript';
-import { TranscriptActionsProvider } from '../transcript/view/context';
+import { endsSelection, Markdown, openArtifactMention, registeredActions, useRegisteredActions } from '../transcript';
+import { NO_ACTIONS, TranscriptActionsProvider } from '../transcript/view/context';
 import { input as sendInput, press as sendPress, select as sendSelect, type Site } from './actions';
 import { boxStyle, textStyle } from './style';
 import { firstEngineNode, type SurfaceNode } from './tree';
@@ -306,7 +306,9 @@ export function fenced(source: string, language: string): string {
 // UX wave U6b-4b (R4): the file action of the surface's Markdown, for the site's session.
 function SiteFiles({ children }: { children: ReactNode }) {
   const { site } = useSurface();
-  return <TranscriptActionsProvider actions={{ openFile: (path, line, _session, options) => registeredActions().openFile(path, line, site.appSessionId, options) }}>{children}</TranscriptActionsProvider>;
+  // where the app registered no file opener (the desk) the no-op stays itself, so an image's chip there opens nothing
+  const opens = useRegisteredActions().openFile !== NO_ACTIONS.openFile;
+  return <TranscriptActionsProvider actions={{ openFile: opens ? (path, line, _session, options) => registeredActions().openFile(path, line, site.appSessionId, options) : NO_ACTIONS.openFile }}>{children}</TranscriptActionsProvider>;
 }
 
 function CodeNode({ node }: { node: Extract<SurfaceNode, { type: 'Code' }> }) {
@@ -339,6 +341,8 @@ function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' 
       if (!endsSelection(event.nativeEvent, mention)) openArtifactMention(registeredActions(), site.appSessionId, link, event.metaKey);
       return;
     }
+    // an image's chip inside a link opens its own file (Link.tsx), as in a transcript: the link is not asked
+    if ((event.target as HTMLElement).closest('button[data-chip="image"]')) return;
     const anchor = (event.target as HTMLElement).closest('a[href]');
     if (!anchor) return;
     event.preventDefault();

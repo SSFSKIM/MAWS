@@ -10,7 +10,7 @@ import { consentMessage, readArrivals } from '@shared/engine/arrival';
 import { askSteerText } from '@shared/maws/ask';
 import { loadUxwaveTranscript } from '../../../test/support/fixtures';
 import { queuedNotification, queuedPeerMessage, queuedPrompt } from '../../../test/support/queued-rows';
-import { agentRowClaimSteps, anchorPaths, callClass, chipPath, clickPath, EDIT_TOOLS, expandTilde, fileLinkSteps, fileLinkTargets, hrefOf, isMcpTool, linkPaths, linkWork, needlesOf, normalizeLexically, PAUSE, READ_TOOLS, resolveRelative, rowClaim, rowClaimSteps, STRETCH_MAX, WORK_FLOOR, WORK_PER_CHAR, type RowClaim } from './named';
+import { agentRowClaimSteps, anchorPaths, callClass, chipPath, clickPath, clickTarget, EDIT_TOOLS, expandTilde, fileLinkSteps, linkNamesPath, fileLinkTargets, hrefOf, isMcpTool, linkPaths, linkWork, needlesOf, normalizeLexically, PAUSE, READ_TOOLS, resolveRelative, rowClaim, rowClaimSteps, STRETCH_MAX, WORK_FLOOR, WORK_PER_CHAR, type RowClaim } from './named';
 
 const P = '/work/out/report.md';
 // The cases that read large inputs assert counts of the scan's work, never a time: the runner's default limit only measured
@@ -18,6 +18,14 @@ const P = '/work/out/report.md';
 const WORK_CASE_LIMIT = 30_000;
 
 describe('the link form: linkPaths', () => {
+  // The medium review's finding 2: the window's parser keeps an image open across a literal URL in its text, and an image
+  // in that text is alt text; this scan cannot tell where the URL ends there, so it names nothing more of the context
+  it('a literal URL in an image’s text: the image nested after it names nothing, nor anything after it in the context', () => {
+    expect(linkPaths('![a https://e.com ![b](/secret.png) c](/work/i.png)')).toEqual([]);
+    expect(linkPaths('![a https://e.com ![b](/secret.png) c](/work/i.png)\n\n[r](/work/x.md)'), 'the next paragraph is read').toEqual(['/work/x.md']);
+    expect(linkPaths('see https://e.com ![b](/work/i.png)'), 'a URL outside any image’s text').toEqual(['/work/i.png']);
+  });
+
   it.each([
     '[r](/work/out/report.md)',
     '[r](</work/out/report.md>)',
@@ -1212,8 +1220,36 @@ describe('the home: expandTilde, and a `~` link', () => {
     expect(rowClaim(assistant(text('See [h](~).')), HOME, HOME)).toEqual({ names: true });
     expect(rowClaim(assistant(text('See [a](~/notes/a.md).')), under)).toEqual({ names: false, pending: [] });
     expect(rowClaim(assistant(text('See [a](~/notes/a.md).')), '/elsewhere/notes/a.md', HOME)).toEqual({ names: false, pending: [] });
-    expect(rowClaim(assistant(text('See [a](~/../u/notes/a.md).')), under, HOME), 'a `~` link that leaves the home names nothing').toEqual({ names: false, pending: [] });
+    // the click's order: `~` expanded first, then the path made lexically normal, so `..` may climb out of the home
+    expect(rowClaim(assistant(text('See [a](~/../u/notes/a.md).')), under, HOME)).toEqual({ names: true });
     expect(rowClaim(user(`Open [a](~/notes/a.md)`), under, HOME)).toEqual({ names: true });
+  });
+
+  // The medium review's finding 1: a destination that does not itself begin with `~` names a folder called `~` where the
+  // click resolves it (the working folder's, a shown file's), never the home, though `.` and `..` leave `~` in front
+  it('a destination that only normalises to `~/…` is a folder named `~`, never the home', () => {
+    const under = `${HOME}/notes.md`;
+    for (const written of ['./~/notes.md', 'a/../~/notes.md', './/~/notes.md']) {
+      expect(rowClaim(assistant(text(`See [n](${written}).`)), under, HOME), written).toEqual({ names: false, pending: [] });
+      expect(clickPath(written), written).toBe('./~/notes.md');
+      expect(clickTarget(written, '/work', HOME), written).toBe('/work/~/notes.md');
+      expect(fileLinkTargets(`[n](${written})`, '/work/docs'), written).toEqual(['/work/docs/~/notes.md']);
+    }
+    expect(clickPath('~/a/../notes.md'), 'the home spelling as written, for the reader that knows the home').toBe('~/a/../notes.md');
+    expect(clickTarget('~/a/../notes.md', '/work', HOME)).toBe(under);
+    expect(clickTarget('~/a/../notes.md', '/work', null), 'no home known: as written').toBe('~/a/../notes.md');
+    expect(clickTarget('./~/notes.md', null, HOME), 'unresolved, it keeps the `./` that says it is no home').toBe('./~/notes.md');
+  });
+
+  // The one compare of a link with a path asked for, every reader's: the transcript's search, the follow of a shown
+  // Markdown file, and any provider that reads a text's links with `fileLinkSteps`
+  it('linkNamesPath: a link step names the path as written or, under the home given, as `~/…`; a folder named `~` never does', () => {
+    const under = `${HOME}/notes/a.md`;
+    const steps = (text: string) => [...fileLinkSteps(text, '/work/docs')].flatMap((step) => (step === PAUSE ? [] : [step.path]));
+    expect(steps(`[a](~/notes/a.md) [b](~/x/../notes/a.md) [c](${under}) [d](./~/notes/a.md) [e](../../home/u/notes/a.md)`).map((path) => linkNamesPath(path, under, HOME))).toEqual([true, true, true, false, true]);
+    expect(linkNamesPath('~/notes/a.md', under, null), 'no home known').toBe(false);
+    expect(linkNamesPath('~/notes/a.md', '/elsewhere/notes/a.md', HOME)).toBe(false);
+    expect(linkNamesPath('./~/notes/a.md', under, HOME)).toBe(false);
   });
 
   it('the needles of a path under the home are its `~` spelling’s, which a record of either spelling holds', () => {

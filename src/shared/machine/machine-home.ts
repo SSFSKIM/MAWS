@@ -28,6 +28,9 @@ export function machineHome(): string {
   return real;
 }
 
+/** A home named some other way (a service's injected one) read as `machineHome` reads the account's: its realpath, or as named. */
+export const realHome = (path: string): string => realOf(path);
+
 /** The homes the home-root rule keeps out of a remote member's reach: `machineHome`, and the passwd entry's home when it differs. */
 export function machineHomes(): readonly string[] {
   if (homes === null) {

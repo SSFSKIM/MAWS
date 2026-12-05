@@ -164,7 +164,7 @@ export function TranscriptLink({ href, children }: ComponentProps<'a'> & ExtraPr
     }
     const { path, line } = pathOf(source);
     // Inside a link's text (`[![shot](a.png)](b.md)`) the press is the image's alone: the link's own handlers, its key
-    // handler among them, never see it.
+    // handler among them, never see it, and a web link's navigation is not started.
     return (
       <button
         type="button"
@@ -172,6 +172,7 @@ export function TranscriptLink({ href, children }: ComponentProps<'a'> & ExtraPr
         data-chip="image"
         data-path={path}
         onClick={(event) => {
+          event.preventDefault();
           event.stopPropagation();
           actions.openFile(path, line, session, { main: event.metaKey });
         }}

@@ -19,9 +19,10 @@
 // resolved here, before anything reads it, against the opener's `base` (a shown Markdown file's own folder), else the
 // working folder of the session the read is made for (UC-4), lexically; with neither it stays relative and the read's
 // refusal says so. No other session's folder is consulted. An open kept for the layout with its path still relative is
-// resolved again when it is made, with the record known then. `~` and `~/…` are the home of the session's machine, as the
-// roster says it (`home`, this Mac's alone today); where it says none the path is left as written, never the working
-// folder's `~`.
+// resolved again when it is made, with the record known then. A path that begins `~` or `~/` is the home of the session's
+// machine, as the roster says it (`home`, this Mac's alone today, main's realpath of the account's home as its daemon
+// reads it); where it says none the path is left as written, never the working folder's `~` (`clickTarget`, the order the
+// rule of a file the transcript names and the daemon's follow share).
 //
 // UX wave U6b-4c (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4c-markdown-links.md, Interfaces §F; W1): an open that names
 // where its link stands (`from`: a shown Markdown file, or a subagent's transcript) asks the daemon to follow it first, when
@@ -29,7 +30,7 @@
 // so the tab's read waits for it; an open the agent asked for never follows. The source is held in memory alone: nothing
 // of it reaches the layout or a tab's params (UC-14).
 import type { AppSessionId } from '@shared/graph/ids';
-import { expandTilde, normalizeLexically, resolveRelative } from '@shared/files/named';
+import { clickTarget, normalizeLexically, resolveRelative } from '@shared/files/named';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { machineFor } from '../../ipc/machine';
 import { panelHost, shownSession } from '../../panel/host';
@@ -107,14 +108,14 @@ export function openFileWhenRead(appSessionId: AppSessionId, path: string, line:
   });
 }
 
-// The path an open asks for: `~` expanded with the home of the session's machine, resolved against the opener's base, else
-// the working folder the session's record says now (none: no session, no record yet, a folder the index does not know),
-// then lexically normal.
+// The path an open asks for: `~` expanded with the home of the session's machine, else resolved against the opener's
+// base, else the working folder the session's record says now (none: no session, no record yet, a folder the index does
+// not know), then lexically normal.
 function resolvedPath(appSessionId: AppSessionId | null, path: string, options: OpenFileOptions): string {
   const record = options.base !== undefined || appSessionId === null ? undefined : useSessions.getState().records.get(appSessionId);
   const base = options.base !== undefined ? options.base : record === undefined ? null : workingFolder(record).path;
   const home = useMachines.getState().machines.get(machineFor(appSessionId))?.home ?? null;
-  return normalizeLexically(resolveRelative(base, expandTilde(path, home)));
+  return clickTarget(path, base, home);
 }
 
 // An open waits while the layout is unread, and while opens kept before it are not yet made (call order).

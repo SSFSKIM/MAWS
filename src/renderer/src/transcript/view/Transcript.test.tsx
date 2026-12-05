@@ -918,6 +918,29 @@ describe('the agent’s id on what a child’s transcript opens', () => {
     expect(own.every(([, , , options]) => options === undefined || !('agent' in options))).toBe(true);
   });
 
+  // The medium review's finding 4: a mount that opens no file (the desk's drill-in) keeps an image chip inert in a child's
+  // transcript too, though the child adds the agent's id to every open; where files open, the chip opens with that id
+  it('a child’s image chip opens with the agent’s id where files open, and is no control where none do', async () => {
+    const key = `${SESSION}:agent-z`;
+    const images = () => {
+      const b = builder();
+      b.emit('turn.started', { userMessageUuid: uuid('u1'), origin: 'human' });
+      b.text('m1', 0, 'The shot: ![shot](/x/shot.png)');
+      b.end(['u1']);
+      return b.events;
+    };
+    const source: TranscriptSource = { key, agentId: 'agent-z' as AgentId, subscribe: () => () => {}, snapshot: () => Promise.resolve(images()) };
+    render(<Transcript source={source} variant="child" browserActivity={false} />);
+    await waitFor(() => expect(document.querySelector('[data-chip="image"]')).not.toBeNull());
+    expect(document.querySelector('[data-chip="image"]')!.tagName, 'no opener: inert').toBe('SPAN');
+    cleanup();
+    const openFile = vi.fn();
+    render(<Transcript source={source} variant="child" actions={{ openFile }} browserActivity={false} />);
+    await waitFor(() => expect(document.querySelector('button[data-chip="image"]')).not.toBeNull());
+    fireEvent.click(document.querySelector('button[data-chip="image"]')!);
+    expect(openFile.mock.calls).toEqual([['/x/shot.png', undefined, SESSION, { main: false, agent: 'agent-z' }]]);
+  });
+
   it('a child’s mount whose source names no agent adds none', async () => {
     const calls = await clicked('child', `${SESSION}:unnamed`);
     expect(calls.every(([, , , options]) => options === undefined || !('agent' in options))).toBe(true);

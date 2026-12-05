@@ -47,14 +47,36 @@ export function resolveRelative(base: string | null, path: string): string {
   return path.startsWith('/') || namesHome(path) || base === null || !base.startsWith('/') ? path : normalizeLexically(`${base}/${path}`);
 }
 
-// `~` and `~/…` name the home of the machine whose daemon reads the file, which only that machine's holder knows: the
-// window expands them with the home its roster says for the session's machine (tools/code/open-file.ts), the daemon with
-// its own (`rowClaimSteps`' `home`, and the follow), so a session of another machine uses that machine's home.
+// `~` and `~/…`, as a destination begins, name the home of the machine whose daemon reads the file, which only that
+// machine's holder knows: the window expands them with the home its roster says for the session's machine
+// (tools/code/open-file.ts), the daemon with its own (`rowClaimSteps`' `home`, and the follow), so a session of another
+// machine uses that machine's home. Every home is the realpath of the account's (`machineHome`, and the follow's own).
 const namesHome = (path: string): boolean => path === '~' || path.startsWith('~/');
 
 /** `~` and `~/…` under `home`; any other path, or every path when no home is known, as it is. */
 export function expandTilde(path: string, home: string | null): string {
   return home === null || !namesHome(path) ? path : `${home}${path.slice(1)}`;
+}
+
+/**
+ * The path a click on `path` (a destination decoded, its line suffix off) asks for, in the one order the window, the rule
+ * and the follow share: `~` and `~/…` expanded under `home` (as written while no home is known), any other path resolved
+ * against `base`, then lexically normal. A path that only becomes `~/…` by its `.` and `..` (`./~/x`) names a folder called
+ * `~`, never the home: left relative, it keeps a leading `./` that says so.
+ */
+export function clickTarget(path: string, base: string | null, home: string | null): string {
+  if (namesHome(path)) return home === null ? path : normalizeLexically(expandTilde(path, home));
+  const resolved = normalizeLexically(resolveRelative(base, path));
+  return namesHome(resolved) ? `./${resolved}` : resolved;
+}
+
+/**
+ * Whether a link's path (`linkPaths`' or a `fileLinkSteps` step's `path`, which leave a `~` destination as written) names
+ * `path` (absolute, lexically normal) on the machine whose home is `home` (its realpath, `machineHome`; null: none known):
+ * the one compare of a link with a path asked for, so `~/x` and its expansion name the same file for every reader.
+ */
+export function linkNamesPath(linked: string, path: string, home: string | null): boolean {
+  return linked === path || (home !== null && namesHome(linked) && clickTarget(linked, null, home) === path);
 }
 
 // How a link writes `path` (absolute, lexically normal) under `home`, `~` and `~/…`; null where it is not under it.
@@ -145,7 +167,7 @@ function pathOfHref(href: string): string | null {
     return null;
   }
   const line = LINE.exec(decoded);
-  return normalizeLexically(line ? decoded.slice(0, line.index) : decoded);
+  return clickTarget(line ? decoded.slice(0, line.index) : decoded, null, null);
 }
 
 // A link's destination and title cannot run longer than this past its `(` (a path is at most 1,024 bytes on macOS, three
@@ -1154,6 +1176,13 @@ function* contextLinks(text: string, start: number, end: number, defined: Readon
       continue;
     }
     if ((code === 104 || code === 72 || code === 119 || code === 87) && (i === start || !isAlphanumeric(text.charCodeAt(i - 1))) && literalUrlAt(text, i, m)) {
+      // Inside an image's text the window keeps the image open across the URL and draws an image or a link there as alt
+      // text; where the URL ends is this scan's guess, so where the image's text ends is not known: nothing more of the
+      // context is named (the medium review's finding 2).
+      if (images > 0) {
+        yield null;
+        break;
+      }
       opens.length = 0;
       inactiveBelow = 0;
       images = 0;
@@ -1294,12 +1323,11 @@ function* textsOf(content: unknown): Steps<string[]> {
 
 // Whether one of the texts links the path, as written or, under `home`, as `~/…`; it stops at the first that does.
 function* linksTo(texts: readonly string[], path: string, home: string | null): Steps<boolean> {
-  const spelled = homeSpelling(path, home);
   for (const text of texts) {
     yield;
     if (!text.includes('](')) continue;
     for (const found of linkSteps(text)) {
-      if (found === path || (spelled !== null && found === spelled)) return true;
+      if (typeof found === 'string' && linkNamesPath(found, path, home)) return true;
       yield found === PAUSE ? PAUSE : undefined;
     }
   }

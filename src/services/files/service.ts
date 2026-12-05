@@ -108,13 +108,13 @@ import {
   type FilesAdmitOutput, // U6b-4a
 } from '@shared/ipc/schema/files';
 import { isMarkdownName, MARKDOWN_RENDER_CAP } from '@shared/files/markdown'; // U6b-4c
-import { expandTilde, fileLinkSteps, normalizeLexically, PAUSE, resolveRelative } from '@shared/files/named'; // U6b-4c
+import { clickTarget, fileLinkSteps, linkNamesPath, PAUSE } from '@shared/files/named'; // U6b-4c
 import { HostCommandError } from '@shared/host/runtime';
 import { ipcError } from '@shared/ipc/errors';
 import { expandHome, type Home } from '@shared/machine/home-folders';
 import { confirmOpened, NO_LINK, walk, WALKED } from '../fs/no-link';
 import { ReleaseFences } from '../release-fences';
-import { machineHome, machineHomes } from '@shared/machine/machine-home';
+import { machineHome, machineHomes, realHome } from '@shared/machine/machine-home';
 import { admittedFolder, rootsOf, under, type AllowlistRecord } from './allowlist';
 import type { FileGrants } from './grants';
 import type { FileLinks, LinkWhy } from './links';
@@ -938,15 +938,16 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
   // once the client has ended or the patience has run out. The second test is run on the link that passed the first, by
   // the path it writes, both resolutions made then. Answers the asked path's real path, or null.
   async function linkedFrom(text: string, spelled: string, confirmed: string, path: string, over: () => boolean): Promise<string | null> {
+    const followHome = realHome(home());
     for (const step of fileLinkSteps(text, spelled)) {
       if (step === PAUSE) {
         await nextTurn();
         if (over()) return null;
         continue;
       }
-      // a `~/…` link is the file under this machine's home, as the window expands it
-      if (normalizeLexically(expandTilde(step.path, home())) !== path) continue;
-      const [mine, asked] = await Promise.all([realOrNull(resolveRelative(confirmed, expandTilde(step.written, home()))), realOrNull(path)]);
+      // a `~/…` link is the file under this machine's home by its real path, as the window and the search expand it
+      if (!linkNamesPath(step.path, path, followHome)) continue;
+      const [mine, asked] = await Promise.all([realOrNull(clickTarget(step.written, confirmed, followHome)), realOrNull(path)]);
       if (over()) return null;
       if (mine !== null && mine === asked) return mine;
     }
