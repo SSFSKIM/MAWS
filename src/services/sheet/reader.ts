@@ -323,7 +323,7 @@ export async function readRecord(home: string, session: string, io: RecordIo = r
     }
     // a press file that cannot be looked at is there: reading it then says the record is unreadable
     const pressed = (await io.entry(pressPath).catch(() => 'other' as const)) !== null;
-    let press = new Uint8Array();
+    let press: Uint8Array = new Uint8Array();
     if (pressed) {
       try {
         press = (await io.readTail(pressPath, first.state.press?.offset ?? 0)).tail;
