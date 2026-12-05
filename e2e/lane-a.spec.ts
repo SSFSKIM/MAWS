@@ -43,7 +43,7 @@ import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sh
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
 import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
-import { GROWING_BLOCK, linkPoint, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6
+import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
@@ -3046,6 +3046,149 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await listAlone(page);
     await expect(taskRow(page, 't1')).toBeVisible();
     await b6Picture(page, '8-narrow-older-sminos-list');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B7, M8 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8's Decisions; Z.o): the
+  // app's pictures of the built files, frames and attaching for the owner's eye, each wide (a 1440 px window: the list
+  // beside the card) and narrow (a 1000 px window: the card in the list's place), in the light theme, and the frame in the
+  // dark one too. Each is written under the run's output directory, in `b7-pictures/`, named by surface, width, theme and
+  // subject, which the gate keeps with the run's reports (gate.yml's e2e upload, under --evidence or a failure); none is
+  // committed. What a picture shows is asserted before it is taken.
+  const b7Picture = (page: Page, width: 'wide' | 'narrow', look: 'light' | 'dark', subject: string) =>
+    page.screenshot({ path: join(test.info().project.outputDir, 'b7-pictures', `app-${width}-${look}-${subject}.png`), animations: 'disabled', caret: 'hide' });
+  // the root's theme set (C1's signal, which every frame follows)
+  const rootTheme = (page: Page, name: 'light' | 'dark') => page.evaluate((next) => void (document.documentElement.dataset.theme = next), name);
+  const sizedTo = (c: Case, width: 'wide' | 'narrow') => (width === 'wide' ? wideWindows(c) : narrowWindows(c));
+
+  test('the Task Board’s pictures for the owner: a body with a picture between two steps, a frame and a coloured word in both themes; the row of unplaced files; a picture at full size; a video’s tile and the video playing; a comment’s and a done’s files; a file that can’t be shown and a block not run, wide and narrow (B7: Z.o)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current', set: 7 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const picture = media('console.png');
+    const after = media('console.png', 'after.png'); // the same bytes under a second name: a second thumbnail in the row
+    const run = media('run.mp4');
+    const gone = { id: 'f'.repeat(64), name: 'gone.png', kind: 'image/png', bytes: 512 };
+    storeWithFiles(boardHome(c.store), [picture, run], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: PICTURES_BODY,
+        files: [fileRecordOf(picture), fileRecordOf(after), fileRecordOf(run)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [fileRecordOf(picture)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
+      });
+      Object.assign(tasks.t2!, { body: ['Thirteen blocks: the last is not run.', '', ...Array.from({ length: 13 }, (_, i) => [smallBlock(i + 1), '']).flat()].join('\n'), files: [gone] });
+      tasks.t3 = { ...tasks.t2!, id: 't3', title: 'Proof of the rotation', state: 'done', body: '', files: [], closed: { at: '2026-11-27T16:10:00.000Z', how: 'done', seq: 3, text: 'rotated' }, outcomes: [{ at: '2026-11-27T16:10:00.000Z', endedLine: null, files: [fileRecordOf(picture)], form: 3, key: 't3.1', kind: 'done', revision: 1, send: null, seq: 3, shown: null, text: 'rotated', wake: false }] };
+    });
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    const body = (id: string) => taskCard(page, id).locator('[data-task-markdown]');
+    const attached = (id: string) => taskCard(page, id).getByRole('group', { name: 'Attached' });
+    const scheme = (frame: Locator) => frame.contentFrame().locator('body').evaluate((element) => getComputedStyle(element).colorScheme);
+    for (const width of ['wide', 'narrow'] as const) {
+      // the card chosen wide, so a narrow window draws it in the list's place
+      await wideWindows(c);
+      await boardPage(page).getByRole('tab', { name: /^Open/ }).click();
+      await taskRow(page, 't1').getByRole('button').first().click();
+      await sizedTo(c, width);
+      await rootTheme(page, 'light'); // whatever the desktop's own appearance
+      const frame = body('t1').locator('iframe');
+      await expect(body('t1').locator('li').first().locator('[data-attached-as="placed"] img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      await expect(frame).toHaveCount(1, { timeout: 15_000 });
+      await expect.poll(() => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height)), { timeout: 10_000 }).toBeGreaterThan(40);
+      await expect(frame.contentFrame().locator('table')).toContainText('rotated');
+      await expect(body('t1').locator('p span[style]')).toHaveText('active');
+      await expect.poll(() => scheme(frame), { timeout: 10_000 }).toBe('light');
+      await body('t1').locator('li').first().scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '1-body-picture-frame-word');
+      // the frame made again in the dark theme, in its colours
+      const lightSrc = await frame.getAttribute('src');
+      await rootTheme(page, 'dark');
+      await expect(frame).not.toHaveAttribute('src', lightSrc!, { timeout: 10_000 });
+      await expect(frame.contentFrame().locator('table')).toContainText('rotated', { timeout: 10_000 });
+      await expect.poll(() => scheme(frame), { timeout: 10_000 }).toBe('dark');
+      await b7Picture(page, width, 'dark', '1-body-picture-frame-word');
+      await rootTheme(page, 'light');
+      await expect.poll(() => scheme(frame), { timeout: 10_000 }).toBe('light');
+
+      // the row of unplaced files under Attached, a second picture and the video's tile; the video pressed, playing
+      await expect(attached('t1').locator('[data-attached-file]')).toHaveCount(2);
+      await expect(attached('t1').locator(`[data-attached-file="${after.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      const tile = attached('t1').getByRole('button', { name: 'Play run.mp4' });
+      await tile.scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '2-unplaced-row-and-video-tile');
+      await tile.click();
+      const video = attached('t1').locator('video');
+      await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+      await b7Picture(page, width, 'light', '3-video-playing');
+
+      // a comment's files under its words
+      const comment = taskCard(page, 't1').locator('[data-task-event="agent"]');
+      await expect(comment.locator(`[data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      await comment.scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '4-comment-with-a-file');
+
+      // the picture at full size
+      const opener = body('t1').locator('li').first().getByRole('button', { name: 'the console' });
+      await opener.scrollIntoViewIfNeeded();
+      await opener.click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toContainText('console.png');
+      await expect.poll(() => dialog.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0), { timeout: 10_000 }).toBe(true);
+      await b7Picture(page, width, 'light', '5-picture-at-full-size');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+
+      // K37 and K34 on t2: a block not run, and a file that can't be shown
+      await wideWindows(c);
+      await taskRow(page, 't2').getByRole('button').first().click();
+      await sizedTo(c, width);
+      const notRun = body('t2').locator('[data-frame-not-run]');
+      await expect(notRun).toContainText('Not run here.', { timeout: 15_000 });
+      await expect(body('t2').locator('iframe')).toHaveCount(12, { timeout: 15_000 });
+      await expect(attached('t2').locator('[data-attached-cannot]')).toHaveText('gone.pngThis file can’t be shown here.', { timeout: 20_000 });
+      await notRun.scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '6-block-not-run-and-file-not-shown');
+
+      // a done's files under its closing
+      await wideWindows(c);
+      await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+      await taskRow(page, 't3').getByRole('button').first().click();
+      await sizedTo(c, width);
+      const closing = taskCard(page, 't3').locator('[data-task-closing="done"]');
+      await expect(closing).toContainText('rotated', { timeout: 20_000 });
+      await expect(closing.locator(`[data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      await closing.scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '7-done-with-a-file');
+    }
+  });
+
+  test('the Task Board’s pictures for the owner: the note field with a staged picture and a refused file, wide and narrow (B7: Z.o)', async () => {
+    test.setTimeout(120_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'comment-by-the-human-with-a-file', set: 7 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const shot = pinStaged('shot.png');
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    await expect(cardButton(page, 't1', 'Attach')).toBeVisible({ timeout: 15_000 });
+    await card.locator('input[type="file"]').setInputFiles([
+      { name: 'shot.png', mimeType: 'image/png', buffer: shot.data },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the steps, as notes') },
+    ]);
+    await expect(card.locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 15_000 });
+    await expect(card.locator('[data-attaching-file="notes.txt"]')).toHaveAttribute('data-attaching-state', 'refused', { timeout: 15_000 });
+    await expect(card.locator('[data-attaching-file="notes.txt"]')).toContainText('Not a picture or a video the board takes.');
+    await noteField(page, 't1').fill('this is what I see');
+    await rootTheme(page, 'light');
+    for (const width of ['wide', 'narrow'] as const) {
+      await sizedTo(c, width);
+      await expect(card.locator('[data-attaching-file="shot.png"]')).toBeVisible();
+      await noteField(page, 't1').scrollIntoViewIfNeeded();
+      await b7Picture(page, width, 'light', '8-note-field-staged-and-refused');
+    }
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

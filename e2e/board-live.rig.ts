@@ -22,7 +22,7 @@
 // variable has a default (test/support/board-app-live.ts, BoardAppConfig): BOARD_APP_DOPERPOWERS (the git source cloned,
 // the public repository), BOARD_APP_DOPERPOWERS_REF (main), BOARD_APP_OUT (test-results/board-app-live, a new
 // directory), BOARD_APP_CLAUDE (`claude` on PATH, else ~/.local/bin/claude), BOARD_APP_BUDGET (US$1.00), BOARD_APP_UNTIL
-// (14, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
+// (22, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
 // it on its gateway route through a model stand-in of the run's (e2e/support/model-stub.ts, the sheet's C5 run's), the
 // only base URL the engine's wrapper lets a launch carry; in a paid run it forwards every request to ClaudeUsage's relay
 // under Haiku and refuses any whose bound would pass the cap, the relay looked at first, from this process. No file
@@ -39,16 +39,20 @@
 // that is a fault of the setup and says so. The Task Board's B6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-
 // reopen-sort.md, M6) adds steps 9 to 14, which need no model and are the dry run's alone, their whole proof: the times,
 // the toolbar, the view kept across a launch and Reopen in the built app against the installed plugin's door, their
-// asker a session the plugin's own start hooks made a member. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
+// asker a session the plugin's own start hooks made a member. The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-
+// board-b7-files-html.md, M8) adds steps 15 to 22, the dry run's alone too: files the installed sminos copied, drawn and
+// attached in the built app, a block run in a sealed frame, and the sminos released before B7 over the store, after a
+// refusal to run on any installed board but the pinned set's. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
 // hosts, sweeps every process that carries the scratch's marks, and removes the scratch only when a scan shows none left.
 // The engine daemon's directory outside the scratch (/tmp/cc-daemon-<uid>) is listed before and after: nothing of this
 // run should start one, so a new entry of the scratch's name is a fault, removed only once the run's last step settled,
 // nothing of the scratch runs and every containment check held; an entry not the run's, and one that went, is reported
 // and left as it is.
+import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync, type ChildProcess } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, loadavg } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AppSessionId } from '@shared/graph/ids';
 import { TASK_MARK } from '../src/shared/task-board/counts';
@@ -56,14 +60,18 @@ import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
-import { bashCallsFrom, cardTimesOf, doneFromCard, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, reopenMadeProblems, rowsDiagnostic, sendingsOf, spendBreach, tasksNotices, textsOf, reopenEvidence, softFailure, withdrawnThenReopenedProblem, writerAliases, type Row } from '../test/support/board-live';
+import { bashCallsFrom, cardTimesOf, doneFromCard, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, OLDER_SMINOS, PROBE_NAME, reopenMadeProblems, rowsDiagnostic, sendingsOf, shownFilePath, spendBreach, tasksNotices, textsOf, reopenEvidence, softFailure, withdrawnThenReopenedProblem, writerAliases, type Row } from '../test/support/board-live';
+import { media, pinStaged } from '../test/support/task-board-files';
+import { linkPoint, REPORT, reportingBlock } from '../test/support/task-board-html';
 import { machineLoad } from '../test/support/latency-budget';
 import { holdsNotice, isNotice, type NoticeWant } from '../test/support/task-notice';
 import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
-import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, gitEnv, hookMember, logControl, logFileEvents, nothingStarted, membersOf, openTasks, readerSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, taskOf, type StoreTask } from '../test/support/board-live-run';
+import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, filesHeld, gitEnv, hookMember, logControl, logFileEvents, nothingStarted, membersOf, olderSminos, openTasks, readerSetOk, releasedSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, taskOf, type StoreTask } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
 import { haltWaitsWhen, refuseOnceHalted, until } from '../test/support/live-waits';
-import { appConfig, bridgeOf, engineProcessOf, engineWant, holderDeliveries, launchApp, removeDoorRecords, scratchDaemonLock, scratchDaemonWords, setSminosPlugin, startScratchDaemon, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
+import { appConfig, bridgeOf, doorBefore, engineProcessOf, engineWant, holderDeliveries, launchApp, removeDoorRecords, scratchDaemonLock, scratchDaemonWords, setSminosPlugin, startScratchDaemon, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
+import { httpServer, httpsServer, type RigServer } from '../apps/sheet-page/e2e/sealed-frame';
+import { trustedNameHook } from './support/sealed-frame-app';
 import { invoke, value } from './support/c7-replay';
 import type { MawsLaunch } from './support/launch';
 import { holdOne, startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer } from './support/model-stub';
@@ -95,6 +103,10 @@ const B6_WORD = 'lithograph'; // in no task: a search for it hides every row
 const B6_REVISED = 'Renew the ferry pass for the winter';
 const B6_TAG = 'ferry';
 const B6_TYPED = { done: 'Signed and scanned.', decline: 'The pass is not mine to renew.', withdraw: 'No longer needed.', reopen: 'The scan is unreadable.' };
+// B7's steps (15 to 22): their asker, a session id of the rig's own that the plugin's start hooks make a member, and the
+// tasks it assigns
+const B7_ASKER = '5eed0000-0000-4000-8000-0000000000c7';
+const B7_TITLES = { shown: 'Rotate the signing key', plain: 'Check the old key' };
 // A Done's notice as the run looks for it: the second form (the set's version 6, B6), its note the human's words
 // a Done's notice as the run expects it: to the session that assigned the task itself (S1's, S2's), the asker's clause
 const doneOf = (task: string, note: string): NoticeWant => ({ kind: 'done', task, words: note, clause: 'asker', agent: null });
@@ -155,6 +167,7 @@ interface Made {
   sminosDaemonChild: ChildProcess | null; // the scratch's own sminos daemon as the run spawned it: what its end signals
   sminosDaemon: Held | null; // and its identity, kept only once the one look at it passed every check
   contained: boolean; // the proof the shared engine-daemon entry may be removed on: true only once every step ran and passed, and cleared by any step's failure, a late one included
+  probes: { close(): Promise<void> }[]; // B7's steps' servers of the rig's own, closed at the teardown
 }
 
 test('the board in the MAWS app, and the sessions MAWS runs told of what the owner did (B3, M5: C.a to C.j)', async () => {
@@ -162,7 +175,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
   const startedAt = Date.now();
   let failure: unknown = null;
   let cfg: BoardAppConfig | null = null;
-  const made: Made = { s: null, stub: null, guard: null, maws: null, sessions: new Map(), daemonBefore: null, sminosDaemonChild: null, sminosDaemon: null, contained: false };
+  const made: Made = { s: null, stub: null, guard: null, maws: null, sessions: new Map(), daemonBefore: null, sminosDaemonChild: null, sminosDaemon: null, contained: false, probes: [] };
   // the run's stop: the steps' deadline, the spend's cap passed, or the run's end. Every step races it, and from then
   // on every start refuses (the app, a prompt, an act) and every wait stops (live-waits.ts): the step it left running
   // settles, and the teardown waits for that before its final scan
@@ -214,11 +227,12 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     let stepAt = new Date().toISOString(); // the running step's start, less a second
     let stepTimeline: (() => unknown) | null = null; // step 6's timeline of the launch, the tells and sminos's reading of the target
     // `b6Step`: one of the Task Board's B6 steps (9 to 14), the dry run's alone (M6's Decisions): the paid run's acceptance is B3's
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, b6Step = false }: { model?: boolean; b6Step?: boolean } = {}) => {
+    // `b7Step`: one of the Task Board's B7 steps (15 to 22), the dry run's alone as B6's are (B7's M8)
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, b6Step = false, b7Step = false }: { model?: boolean; b6Step?: boolean; b7Step?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
-      if (!dry && b6Step) {
-        log(label, { skipped: 'B6’s steps are the dry run’s: they need no model, and the paid run’s acceptance is B3’s' });
+      if (!dry && (b6Step || b7Step)) {
+        log(label, { skipped: `${b6Step ? 'B6' : 'B7'}’s steps are the dry run’s: they need no model, and the paid run’s acceptance is B3’s` });
         return false;
       }
       try {
@@ -270,15 +284,16 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
 
     // ---- the app's world: launched, relaunched, read --------------------------------------------------------------
     const wide = async () => made.maws!.app.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows().forEach((window) => window.setSize(1440, 900)));
-    const launch = async (scratch: AppScratch, wake: '1' | '0') => {
-      made.maws = await launchApp(scratch, wake);
+    // `extra` (B7's steps): variables over the app's own and a main hook (launchApp)
+    const launch = async (scratch: AppScratch, wake: '1' | '0', extra: { env?: Record<string, string>; requireFirst?: string } = {}) => {
+      made.maws = await launchApp(scratch, wake, extra);
       await wide();
     };
-    const relaunch = async (scratch: AppScratch, wake: '1' | '0') => {
+    const relaunch = async (scratch: AppScratch, wake: '1' | '0', extra: { env?: Record<string, string>; requireFirst?: string } = {}) => {
       const old = made.maws;
       made.maws = null;
       await old?.cleanup();
-      await launch(scratch, wake);
+      await launch(scratch, wake, extra);
     };
     const boardState = async () => value(await invoke(page(), 'taskBoard.state', {}));
     /** The app's own processes (the profile's: main, mawsd, its hosts, the helpers), each held to the scratch and the switches. */
@@ -1278,6 +1293,305 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await wide();
       return { pictures: 4 };
     }, { b6Step: true });
+
+    // ---- 15 to 22: the Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8's Concrete
+    // Steps, the app's 2 to 8 and 10, after the refusal of the page's 1), the dry run's alone: files the installed sminos
+    // copied, drawn in the built app; a block run in a sealed frame that reaches the rig's server by a name and not by its
+    // loopback address; the person attaching; and the sminos released before B7 over the store the installed one wrote,
+    // all with no model. S is a session the rig made a member of the scratch project by the plugin's own start hooks
+    // (hookMember), as B6's is; every agent's act is run from the rig's shell as S, and no act asks for a wake (a box drawn
+    // is cleared), so nothing starts. The app runs from step 15 with a main hook (trustedNameHook) that maps PROBE_NAME to
+    // 127.0.0.1 and trusts the certificate the rig's https server made for it alone, and with the e2e's seam log, where an
+    // opening in the default browser is written; the rig's plain http server stands beside it.
+    const as7 = { CLAUDE_CODE_SESSION_ID: B7_ASKER };
+    const b7 = { shown: '', plain: '' };
+    const b7Dir = join(scratch.root, 'b7');
+    const b7File = (name: string) => join(b7Dir, name);
+    const b7Media = { console: media('console.png'), mp4: media('run.mp4'), second: pinStaged('second.png') };
+    const openLog = join(scratch.root, 'open.log');
+    const openings = () => (existsSync(openLog) ? readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal ')) : []);
+    let b7Extra: { env: Record<string, string>; requireFirst: string } = { env: {}, requireFirst: '' };
+    let probe = { https: '', http: '', local: '' };
+    const b7Servers: { https?: RigServer; http?: RigServer } = {};
+    const b7Reports: Record<string, unknown>[] = [];
+    /** The block's reports on the app's page, from its frame's console: listened for again on each launch's page. */
+    const watchReports = () => page().on('console', (message) => void (message.text().startsWith(REPORT) && b7Reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
+    const nextReport = async (what: string) => {
+      const from = b7Reports.length;
+      await expect.poll(() => b7Reports.length, { message: what, timeout: 30_000 }).toBeGreaterThan(from);
+      return b7Reports[from] as Record<string, string | string[]>;
+    };
+    const b7Body = () => taskCard(page(), b7.shown).locator('[data-task-markdown]');
+    const b7Attached = (id: string) => taskCard(page(), id).getByRole('group', { name: BOARD_WORDS.attached });
+    const tile = (id: string, name: string) => taskCard(page(), id).locator(`[data-attaching-file="${name}"]`);
+    const noWake = async (id: string) => {
+      const box = taskCard(page(), id).getByRole('checkbox');
+      if ((await box.count()) > 0 && (await box.isChecked())) await box.click();
+    };
+    /** Files chosen as the app's chooser would hand them, on the card's own file input. */
+    const pickFiles = (id: string, files: { name: string; mimeType: string; buffer: Buffer }[]) => taskCard(page(), id).locator('input[type="file"]').setInputFiles(files);
+    const pasteInto = (id: string, bytes: Buffer) =>
+      noteField(page(), id).evaluate((element, data) => {
+        const pasted = new DataTransfer();
+        pasted.items.add(new File([new Uint8Array(data)], 'image.png', { type: 'image/png' }));
+        element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pasted, bubbles: true, cancelable: true }));
+      }, [...bytes]);
+    type FileRecord = { id: string; name: string; kind: string; bytes: number };
+    const fileRecordOf = (file: FileRecord): FileRecord => ({ id: file.id, name: file.name, kind: file.kind, bytes: file.bytes });
+    type Outcome = { key: string; kind: string; text: string; form?: number; files?: FileRecord[] };
+    const outcomesOf = async (id: string) => ((await taskOf(scratch, id)).outcomes ?? []) as Outcome[];
+    /** An act pressed on a card: the door's line for it, as the barrier recorded what it was handed. */
+    const actWith = async (id: string, name: string) => {
+      refuseOnceHalted('an act');
+      const before = acts().length;
+      await cardButton(page(), id, name).click();
+      return until(`the door handed ${name} on ${id}`, 30_000, () => acts().slice(before).find((a) => a.act !== 'seen' && a.task === id) ?? null);
+    };
+    const atShownPath = async (id: string, file: string, bytes: Buffer) => {
+      const shown = await shell(['task', 'show', id]);
+      expect(shown.status, shown.stderr).toBe(0);
+      const path = shownFilePath(shown.stdout, scratch.sminosHome, file);
+      expect(path, `task show prints the path of ${file}`).not.toBeNull();
+      expect(readFileSync(path!).equals(bytes), `the file at ${path} is the bytes`).toBe(true);
+      return path!;
+    };
+    /** The app launched again with `extra` over B7's own launch, the board on and read, the reports listened for. */
+    const b7Relaunch = async (extra: { env?: Record<string, string> } = {}) => {
+      await relaunch(scratch, '1', { env: { ...b7Extra.env, ...extra.env }, requireFirst: b7Extra.requireFirst });
+      appProcesses(scratch, '1');
+      await until('the board on and read', 60_000, async () => {
+        const state = await boardState();
+        return state.on && state.counts !== null ? state : null;
+      });
+      watchReports();
+    };
+
+    // ---- 15 (B7's 1 and 2): the installed board at the pinned set, its versions; S a member; the app launched with the
+    // rig's name and its seam log; as S, a needed task with the PNG and the MP4 and a body that places one, runs a block
+    // and colours a word, and a second with the same PNG and no body -------------------------------------------------
+    await step(15, 'b7-assigned', async () => {
+      const released = await releasedSetOk(scratch); // a SetupFault: the run stops here
+      writeFileSync(join(config.out, '15-versions.json'), publicOf(JSON.stringify(released, null, 2)));
+      const member = await hookMember(scratch, scratch.sminosPlugin, B7_ASKER);
+      expect.soft(await stoppedMemberProblem(scratch, B7_ASKER), 'S a stopped member of the scratch project').toBeNull();
+      mkdirSync(b7Dir, { recursive: true });
+      writeFileSync(b7File('console.png'), b7Media.console.data);
+      writeFileSync(b7File('run.mp4'), b7Media.mp4.data);
+      const https = await httpsServer(PROBE_NAME);
+      made.probes.push(https);
+      const http = await httpServer();
+      made.probes.push(http);
+      b7Servers.https = https;
+      b7Servers.http = http;
+      probe = { https: `https://${PROBE_NAME}:${https.port}`, http: `http://${PROBE_NAME}:${http.port}`, local: `https://127.0.0.1:${https.port}` };
+      const hook = join(scratch.root, 'b7-trusted-name.cjs');
+      writeFileSync(hook, trustedNameHook(PROBE_NAME, https.cert));
+      writeFileSync(openLog, '');
+      b7Extra = { env: { MAWS_E2E_OPEN_LOG: openLog }, requireFirst: hook };
+      await b7Relaunch();
+      const text = [
+        '1. Open the console and sign in.',
+        '',
+        '   ![the console](console.png)',
+        '',
+        '2. Press Rotate.',
+        '',
+        reportingBlock({ links: [`${probe.https}/opened`], tries: { https: probe.https, http: probe.http, local: probe.local } }),
+        '',
+        'The old key stays <span style="color: #c00">active</span> for a week.',
+      ].join('\n');
+      const assign = async (args: string[], input?: string) => {
+        const r = await shell(['task', 'assign', ...args], as7, input);
+        expect(r.status, r.stderr).toBe(0);
+        return /^(t[0-9]+) /.exec(r.stdout)![1]!;
+      };
+      b7.shown = await assign(['--class', 'needed', '--title', B7_TITLES.shown, '--body-file', '-', '--attach', b7File('console.png'), '--attach', b7File('run.mp4')], `${text}\n`);
+      b7.plain = await assign(['--class', 'needed', '--title', B7_TITLES.plain, '--attach', b7File('console.png')]);
+      const shown = (await taskOf(scratch, b7.shown)) as StoreTask & { files?: FileRecord[] };
+      expect(shown.files).toEqual([fileRecordOf(b7Media.console), fileRecordOf(b7Media.mp4)]);
+      for (const file of [b7Media.console, b7Media.mp4]) expect(readFileSync(join(scratch.sminosHome, 'tasks', 'files', `${file.id}.${file.extension}`)).equals(file.data), `${file.name}’s copy is its bytes`).toBe(true);
+      return { ...released, member: member.member, ids: b7, files: shown.files };
+    }, { b7Step: true });
+
+    // ---- 16 (B7's 3): the picture between the two steps, the video under Attached; full size; the video plays -------
+    await step(16, 'b7-drawn', async () => {
+      await wide();
+      await openBoard();
+      await openTab().click();
+      await pick(b7.shown);
+      const placed = b7Body().locator('li').first().locator('[data-attached-as="placed"] img');
+      await expect(placed).toHaveAttribute('src', /^blob:/, { timeout: 30_000 });
+      await expect(placed).toHaveAttribute('alt', 'the console');
+      await expect(b7Attached(b7.shown).locator('[data-attached-file]')).toHaveCount(1);
+      await expect(b7Attached(b7.shown).locator(`[data-attached-file="${b7Media.mp4.id}"]`)).toContainText('run.mp4');
+      const opener = b7Body().locator('li').first().getByRole('button', { name: 'the console' });
+      await opener.click();
+      const dialog = page().getByRole('dialog');
+      await expect(dialog).toContainText('console.png');
+      await picture('16a-full-size');
+      await page().keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await b7Attached(b7.shown).getByRole('button', { name: BOARD_WORDS.files.play('run.mp4') }).click();
+      const video = b7Attached(b7.shown).locator('video');
+      await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 30_000 });
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { message: 'the video’s time moves', timeout: 15_000 }).toBeGreaterThan(0);
+      await picture('16b-video-playing');
+      return { placed: 'the console', attached: ['run.mp4'] };
+    }, { b7Step: true });
+
+    // ---- 17 (B7's 4): the frame under the list, in the board's colours, as tall as its content; what it reached, by name
+    // and not by loopback address, and no preload global; its link opened once in the default browser, no window made ---
+    await step(17, 'b7-frame', async () => {
+      const reported = nextReport('the block’s report');
+      await pick(b7.plain);
+      await pick(b7.shown);
+      const frame = b7Body().locator('iframe');
+      await expect(frame).toHaveCount(1, { timeout: 30_000 });
+      await expect(frame).toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
+      const report = await reported;
+      expect(report.origin, 'an opaque origin').toBe('null');
+      expect(report.appBridge, 'no preload global of the app’s').toBe('gave undefined');
+      for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
+      expect(report.windowOpen).toBe('gave null');
+      expect(report.https, 'the rig’s server over https, by the name the rig maps').toBe('answered 200 ok');
+      expect(report.http, 'plain http, refused by the frame’s policy').toMatch(/^failed: /);
+      expect(report.local, 'the same server by its loopback address, refused by main').toMatch(/^failed: /);
+      expect(b7Servers.http!.paths, 'nothing reached the plain server').toEqual([]);
+      expect([...new Set(b7Servers.https!.paths)].filter((path) => path !== '/favicon.ico'), 'only the named fetch reached the https server').toEqual(['/ok']);
+      const listBottom = await b7Body().locator('ol').first().evaluate((element) => element.getBoundingClientRect().bottom);
+      expect(await frame.evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThanOrEqual(listBottom);
+      await expect.poll(async () => (await frame.evaluate((element) => Math.round(element.getBoundingClientRect().height))) === (await frame.contentFrame().locator('body').evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height))), { timeout: 10_000 }).toBe(true);
+      const fg = await page().evaluate(() => {
+        const probeSpan = document.createElement('span');
+        document.body.append(probeSpan);
+        probeSpan.style.color = 'var(--fg)';
+        const color = getComputedStyle(probeSpan).color;
+        probeSpan.remove();
+        return color;
+      });
+      expect(await frame.contentFrame().locator('body').evaluate((element) => getComputedStyle(element).color), 'the frame’s text in the board’s --fg').toBe(fg);
+      expect(await boardPage(page()).locator('#block, #report, #link-0').count()).toBe(0);
+      const word = b7Body().locator('p span[style]');
+      await expect(word).toHaveText('active');
+      expect(await word.evaluate((element) => getComputedStyle(element).color)).toBe('rgb(204, 0, 0)');
+      await picture('17a-frame');
+      // the block's link pressed: one opening of its address in the default browser, by the board's own; no window made
+      const windows = () => made.maws!.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+      const before = await windows();
+      expect(openings(), 'nothing opened before the press').toEqual([]);
+      await frame.scrollIntoViewIfNeeded();
+      const box = (await frame.boundingBox())!;
+      await page().mouse.click(box.x + linkPoint(0).x, box.y + linkPoint(0).y);
+      await expect.poll(openings, { timeout: 15_000 }).toEqual([`openExternal ${probe.https}/opened`]);
+      await sleep(1_000); // a second opening the press would have made
+      expect(openings()).toHaveLength(1);
+      expect(await windows(), 'no window of the app’s').toBe(before);
+      await expect(frame).toHaveAttribute('src', /^maws-artifact:/);
+      writeFileSync(join(config.out, '17-report.json'), publicOf(JSON.stringify(report, null, 2)));
+      return { report, openings: openings() };
+    }, { b7Step: true });
+
+    // ---- 18 (B7's 5): as S, a comment with the picture attached: on the card within two seconds -----------------------
+    await step(18, 'b7-comment', async () => {
+      const r = await shell(['task', 'comment', b7.shown, 'after step 2', '--attach', b7File('console.png')], as7);
+      const returnedAt = Date.now();
+      expect(r.status, r.stderr).toBe(0);
+      const comment = taskCard(page(), b7.shown).locator('[data-task-event="agent"]', { hasText: 'after step 2' });
+      await expect(comment.locator(`[data-attached-file="${b7Media.console.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: MEASURED });
+      const drawn = twoSeconds('the comment and its picture drawn from the command’s return', returnedAt);
+      await comment.scrollIntoViewIfNeeded();
+      await picture('18-comment');
+      return { drawn };
+    }, { b7Step: true });
+
+    // ---- 19 (B7's 6): a screenshot pasted, Comment with no words: applied; its outcome holds it, form 3; its bytes ------
+    await step(19, 'b7-pasted', async () => {
+      const screenshot = await page().screenshot();
+      const id = createHash('sha256').update(screenshot).digest('hex');
+      // the card touched after S's comment: its seen sent and landed before the act (P13)
+      await noteField(page(), b7.shown).click();
+      await until('the card’s seen landed', 15_000, async () => !(await taskOf(scratch, b7.shown)).updated);
+      await pasteInto(b7.shown, screenshot);
+      await expect(tile(b7.shown, 'pasted-1.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 30_000 });
+      await noWake(b7.shown);
+      const before = (await outcomesOf(b7.shown)).length;
+      const handed = await actWith(b7.shown, BOARD_WORDS.comment);
+      expect(handed, 'a comment with no words').toMatchObject({ act: 'comment', task: b7.shown });
+      const outcome = await until('the comment’s outcome', 30_000, async () => (await outcomesOf(b7.shown)).slice(before).find((o) => o.kind === 'comment') ?? null);
+      expect(outcome, 'its outcome: the screenshot, the third form, no words').toMatchObject({ form: 3, text: '', files: [{ id, name: 'pasted-1.png', kind: 'image/png', bytes: screenshot.length }] });
+      const path = await atShownPath(b7.shown, id, screenshot);
+      expect(await nothingStarted(scratch, B7_ASKER, 5_000), 'no wake: nothing started').toBeNull();
+      await picture('19-pasted');
+      return { outcome: outcome.key, file: { id, bytes: screenshot.length }, path: basename(path) };
+    }, { b7Step: true });
+
+    // ---- 20 (B7's 7): a text file picked: its tile says why; nothing staged, tasks/files/ as it was ----------------------
+    await step(20, 'b7-refused', async () => {
+      const before = filesHeld(scratch);
+      await pickFiles(b7.shown, [{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the steps, as notes\n') }]);
+      await expect(tile(b7.shown, 'notes.txt')).toHaveAttribute('data-attaching-state', 'refused', { timeout: 15_000 });
+      await expect(tile(b7.shown, 'notes.txt')).toContainText(BOARD_WORDS.attaching.kind);
+      await picture('20-refused');
+      await sleep(1_000); // a staging the app would have begun at the choice
+      expect(filesHeld(scratch), 'nothing staged: tasks/files/ as it was').toEqual(before);
+      await taskCard(page(), b7.shown).getByRole('button', { name: BOARD_WORDS.attaching.removeName('notes.txt') }).click();
+      await expect(tile(b7.shown, 'notes.txt')).toHaveCount(0);
+      return { files: before.length };
+    }, { b7Step: true });
+
+    // ---- 21 (B7's 8): the MP4 picked and Done with no note: applied; the outcome holds the video, form 3; its bytes ------
+    await step(21, 'b7-done', async () => {
+      await pickFiles(b7.shown, [{ name: 'run.mp4', mimeType: 'video/mp4', buffer: b7Media.mp4.data }]);
+      await expect(tile(b7.shown, 'run.mp4')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 30_000 });
+      await expect(noteField(page(), b7.shown)).toHaveValue('');
+      await noWake(b7.shown);
+      const handed = await actWith(b7.shown, BOARD_WORDS.done);
+      expect(handed).toMatchObject({ act: 'done', task: b7.shown });
+      const outcome = await until('the done’s outcome', 30_000, async () => (await outcomesOf(b7.shown)).find((o) => o.kind === 'done') ?? null);
+      expect(outcome, 'the done’s outcome: the video, the third form').toMatchObject({ form: 3, text: '', files: [fileRecordOf(b7Media.mp4)] });
+      expect((await taskOf(scratch, b7.shown)).state).toBe('done');
+      await atShownPath(b7.shown, b7Media.mp4.id, b7Media.mp4.data);
+      expect(await nothingStarted(scratch, B7_ASKER, 5_000), 'no wake: nothing started').toBeNull();
+      await picture('21-done');
+      return { outcome: outcome.key };
+    }, { b7Step: true });
+
+    // ---- 22 (B7's 10): the sminos released before B7 over this store: set 6; both tasks listed; the open one draws no
+    // file and offers no Attach, a paste attaching nothing; the closed one's image as before and its frame as in 17 ---
+    await step(22, 'b7-older', async () => {
+      const older = olderSminos({ clone: scratch.clone, into: join(scratch.root, 'older'), home: scratch.home });
+      const read = await boardSminos({ ...scratch, sminos: older }, ['task', 'list', '--json']);
+      expect(read.status, read.stderr).toBe(0);
+      expect((JSON.parse(read.stdout) as { set?: unknown }).set, 'the older reader’s set').toBe(OLDER_SMINOS.set);
+      await b7Relaunch({ env: { MAWS_SMINOS_CLI: doorBefore(scratch, older), SMINOS_REAL: older } });
+      try {
+        await openBoard();
+        await openTab().click();
+        await pick(b7.plain);
+        await expect(noteField(page(), b7.plain)).toBeVisible({ timeout: 15_000 });
+        await sleep(1_000); // a file the card would draw
+        await expect(taskCard(page(), b7.plain).locator('[data-attached-file]'), 'no file drawn').toHaveCount(0);
+        await expect(cardButton(page(), b7.plain, BOARD_WORDS.attaching.attach), 'no Attach').toHaveCount(0);
+        await pasteInto(b7.plain, b7Media.second.data);
+        await sleep(1_000);
+        await expect(taskCard(page(), b7.plain).locator('[data-attaching-file]'), 'a paste attaches nothing').toHaveCount(0);
+        await picture('22a-older-open');
+        const reported = nextReport('the block’s report over the older sminos');
+        await closedTab().click();
+        await pick(b7.shown);
+        await expect(b7Body().locator('li').first().locator('[data-link-refused]'), 'the image as before this child').toHaveText('the console', { timeout: 15_000 });
+        await expect(taskCard(page(), b7.shown).locator('[data-attached-file]')).toHaveCount(0);
+        await expect(b7Body().locator('iframe')).toHaveCount(1, { timeout: 15_000 });
+        const report = await reported;
+        expect(report.https, 'the frame as in step 17').toBe('answered 200 ok');
+        expect(report.local).toMatch(/^failed: /);
+        await picture('22b-older-closed');
+        return { set: OLDER_SMINOS.set, version: OLDER_SMINOS.version, commit: OLDER_SMINOS.commit, report: { https: report.https, local: report.local } };
+      } finally {
+        // the installed command again, whatever the step found
+        await b7Relaunch();
+      }
+    }, { b7Step: true });
     // every step ran and passed, each containment check among them held; a partial run's later steps never ran, so it
     // proves nothing and leaves the shared entry
     made.contained = !config.partial;
@@ -1321,6 +1635,7 @@ async function teardown(made: Made, cfg: BoardAppConfig | null, record: (line: R
     if (!settled) faults.push('the step the run’s stop left running did not settle within 90 s');
   }
   if (made.maws) await attempt('the app', 90_000, () => made.maws!.cleanup());
+  for (const server of made.probes) await attempt('the rig’s probe server', 10_000, () => server.close());
   const s = made.s;
   if (s === null) {
     if (made.stub) await attempt('the model stand-in', 10_000, () => made.stub!.close());

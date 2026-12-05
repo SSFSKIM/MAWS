@@ -25,8 +25,8 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
-/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, the dry run's alone. */
-export const LAST_STEP = 19;
+/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's and 20 to 29 B7's, the dry run's alone. */
+export const LAST_STEP = 29;
 /** A live run's last step: B6's steps never run in one (M6's Decisions), so a live run that reaches 11 is whole. */
 export const LIVE_LAST_STEP = 11;
 
@@ -860,25 +860,69 @@ export function namingProcesses(ps: string, sid: string): string[] {
 }
 
 // ---- B7's steps (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8) ------------------------------------
-/** The pinned set's version and digest, as PROVENANCE.md's row for set/ names them. */
-export function pinnedSet(_provenance: string): { set: number; digest: string } {
-  throw new Error('not yet');
+/**
+ * The name the run's browser, and the app's main by its hook, take for 127.0.0.1, where the rig's https server answers
+ * (M8's step 4): a public-looking name, so a frame's fetch of it is a request to the web as a policy judges one.
+ */
+export const PROBE_NAME = 'board-probe.example';
+
+/** The pinned set's version and digest, as PROVENANCE.md's row for set/ names them (its last two cells). */
+export function pinnedSet(provenance: string): { set: number; digest: string } {
+  const row = /\|\s*`set\/`\s*\|[^|\n]*\|[^|\n]*\|\s*(\d+)\s*\|\s*`([0-9a-f]{64})`\s*\|/.exec(provenance);
+  if (row === null) throw new Error('PROVENANCE.md names no version and digest for set/');
+  return { set: Number(row[1]), digest: row[2]! };
 }
 
-/** Why the installed board is not the one this run holds it to, or null. */
-export function releasedSetProblem(_reader: string, _manifest: string, _pin: { set: number; digest: string }): string | null {
+/**
+ * Why the installed board is not the one the run holds it to, or null (M8's refusal): its reader (`sminos task list
+ * --json`'s output) gives the pinned set's version, and the set its plugin ships (`types/tasks/MANIFEST.json`) is of
+ * that version under the pinned digest. Never a plugin's version: a later release may ship the same set.
+ */
+export function releasedSetProblem(reader: string, manifest: string, pin: { set: number; digest: string }): string | null {
+  let read: unknown;
+  try {
+    read = JSON.parse(reader);
+  } catch {
+    return `the installed reader’s answer is not JSON: ${JSON.stringify(reader.slice(0, 200))}`;
+  }
+  const set = (read as { set?: unknown } | null)?.set;
+  if (typeof set !== 'number' || !Number.isInteger(set)) return 'the installed reader gives no set';
+  if (set !== pin.set) return `the installed reader gives set ${set}, not the pinned set’s ${pin.set}`;
+  let shipped: { version?: unknown; digest?: unknown } | null;
+  try {
+    shipped = JSON.parse(manifest) as { version?: unknown; digest?: unknown } | null;
+  } catch {
+    return 'the installed plugin’s types/tasks/MANIFEST.json is not JSON';
+  }
+  if (shipped?.version !== pin.set) return `the installed set is of version ${String(shipped?.version)}, not the pinned set’s ${pin.set}`;
+  if (shipped.digest !== pin.digest) return `the installed set’s digest ${String(shipped.digest)}, not the pin’s ${pin.digest}`;
   return null;
 }
 
-/** The last sminos release before B7's M1. */
-export const OLDER_SMINOS = { version: '', commit: '', set: 0 } as const;
+/**
+ * The last sminos release before B7's M1 (sminos 1.73.0, the set at version 6): its release commit in doperpowers, the
+ * merge of pull request #702, whose sminos/ the rigs take from their clone by `git archive` and run by path (M8's step
+ * 10, Z.l: a real older sminos over a store the released one wrote).
+ */
+export const OLDER_SMINOS = { version: '1.73.0', commit: 'd2e1c5e9ff2a294d017c862231fd11c5b709a1ef', set: 6 } as const;
 
-/** Why an archived sminos is not OLDER_SMINOS, or null. */
-export function olderSminosProblem(_plugin: string, _manifest: string): string | null {
+/** Why an archived sminos is not OLDER_SMINOS, or null: its plugin.json's version, and the version of the set it ships. */
+export function olderSminosProblem(plugin: string, manifest: string): string | null {
+  let version: unknown;
+  let set: unknown;
+  try {
+    version = (JSON.parse(plugin) as { version?: unknown } | null)?.version;
+    set = (JSON.parse(manifest) as { version?: unknown } | null)?.version;
+  } catch {
+    return 'the archived plugin.json or its set’s MANIFEST.json is not JSON';
+  }
+  if (version !== OLDER_SMINOS.version) return `the archived sminos is ${String(version)}, not ${OLDER_SMINOS.version}`;
+  if (set !== OLDER_SMINOS.set) return `the archived sminos ships the set’s version ${String(set)}, not ${OLDER_SMINOS.set}`;
   return null;
 }
 
-/** The path `sminos task show`'s text prints for the file `id`, or null. */
-export function shownFilePath(_text: string, _home: string, _id: string): string | null {
-  return null;
+/** The path `sminos task show`'s text prints for the file `id`, under the sminos home `home` it was run over, or null. */
+export function shownFilePath(text: string, home: string, id: string): string | null {
+  const escaped = `${home}/tasks/files/${id}.`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|\\s)(${escaped}[a-z0-9]+)(?=\\s|$)`, 'm').exec(text)?.[1] ?? null;
 }

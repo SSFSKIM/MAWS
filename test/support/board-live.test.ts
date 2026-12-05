@@ -863,7 +863,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     const id = 'd'.repeat(64);
     const text = ['t9  needed  open  "Rotate the key"', 'files', `  console.png  image/png  445 bytes  /tmp/b2l.x/s/tasks/files/${id}.png`, `  other.png  image/png  445 bytes  /tmp/b2l.x/s/tasks/files/${'e'.repeat(64)}.png`].join('\n');
     expect(shownFilePath(text, '/tmp/b2l.x/s', id)).toBe(`/tmp/b2l.x/s/tasks/files/${id}.png`);
-    expect(shownFilePath(text.replace('.png  /', '.mp4  /').replace(`${id}.png`, `${id}.mp4`), '/tmp/b2l.x/s', id)).toBe(`/tmp/b2l.x/s/tasks/files/${id}.mp4`);
+    expect(shownFilePath(text.replace(`${id}.png`, `${id}.mp4`), '/tmp/b2l.x/s', id)).toBe(`/tmp/b2l.x/s/tasks/files/${id}.mp4`);
     expect(shownFilePath(text, '/tmp/b2l.y/s', id), 'another home').toBeNull();
     expect(shownFilePath(text, '/tmp/b2l.x/s', 'f'.repeat(64)), 'a file it does not print').toBeNull();
     expect(shownFilePath(`${text}\n  again.png  image/png  445 bytes  /tmp/b2l.x/s/tasks/files/${id}.png`, '/tmp/b2l.x/s', id), 'printed twice, the one path').toBe(`/tmp/b2l.x/s/tasks/files/${id}.png`);
