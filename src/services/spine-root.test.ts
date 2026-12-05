@@ -198,6 +198,22 @@ describe('the spine and the checkouts composed under plain Node', () => {
     expect(listed.value.fixtures.map(({ name, kind }) => ({ name, kind }))).toEqual([{ name: 'after-the-load', kind: 'journal' }]);
   });
 
+  // A release or a yield (an older app's hello) may checkpoint the index but changes none of its rows: a first listing's
+  // seed under way when it begins writes no further fixture
+  it('writes no replay fixture once the spine\'s release has begun', async () => {
+    writeFileSync(join(dir.path, 'package.json'), '{}'); // the app path is a checkout
+    const probe = join(dir.path, 'spikes/protocol-probe/fixtures');
+    mkdirSync(probe, { recursive: true });
+    for (const name of ['a', 'b', 'c']) writeFileSync(join(probe, `${name}.jsonl`), readFileSync(JOURNAL));
+    const bus = fakeBus();
+    const { spine } = compose(await openSpineData(profile, { build: BUILD }), new FakeSpineHost(), bus);
+    const listing = bus.invoke('session.replay.fixtures', undefined);
+    spine.releasing?.();
+    const listed = await listing;
+    if (!listed.ok) throw new Error(listed.error.message);
+    expect(listed.value.fixtures).toEqual([]);
+  });
+
   // P5 O3-D M2 (Interfaces §A, D26): a process that loads the spine more than once holds the lock itself and opens
   // each load's data under it; a second one-shot open in the same process would refuse itself
   it('opens a second load under the lock the process holds, after the first load stopped', async () => {

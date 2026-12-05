@@ -56,21 +56,24 @@ export class ReplayFixtureStore {
 // journal when its physical first line (the first non-blank one, which a launch reads first) is an X8 row: a corrupt
 // line 1 is not a journal, since its launch would fail there, and the tree also holds sidecar transcripts and a
 // workflow's own journal, which are not journals either. The session id is the first one the file's head names.
-// Idempotent by path; it runs once for each spine, at the first listing or start that needs the table (ReplayStarter),
-// and a packaged app, whose root holds neither tree, seeds nothing. The trees hold thousands of files, so every read is
-// awaited: the daemon keeps answering its clients while it seeds (run whole on the spine's load, the seed held mawsd's
-// loop for seconds on a loaded machine, past its clients' 3 s hellos).
+// Idempotent by path; it runs once for each spine, at its first listing (ReplayStarter), and a packaged app, whose root
+// holds neither tree, seeds nothing. The trees hold thousands of files, so every read is awaited: the daemon keeps
+// answering its clients while it seeds (run whole on the spine's load, the seed held mawsd's loop for seconds on a loaded
+// machine, past its clients' 3 s hellos). Once `stopped` says so (the spine's release or yield has begun), it writes no
+// further row: a released index keeps the rows it had.
 const HEAD_BYTES = 64 * 1024;
 
-export async function seedReplayFixtures(store: ReplayFixtureStore, root: string): Promise<void> {
+export async function seedReplayFixtures(store: ReplayFixtureStore, root: string, stopped: () => boolean = () => false): Promise<void> {
   for (const path of await jsonlUnder(join(root, 'spikes/protocol-probe/fixtures'), true)) {
     const lines = await headLines(path);
+    if (stopped()) return;
     if (lines.length === 0 || !JournalRowSchema.safeParse(lines[0]).success) continue;
     const frames = lines.map((line) => (line as { frame?: { session_id?: unknown } } | undefined)?.frame);
     store.add({ name: basename(path, '.jsonl'), kind: 'journal', path, sessionId: firstString(frames.map((frame) => frame?.session_id)) });
   }
   for (const path of await jsonlUnder(join(root, 'test/fixtures/transcripts'), false)) {
     const records = (await headLines(path)) as { sessionId?: unknown }[];
+    if (stopped()) return;
     store.add({ name: basename(path, '.jsonl'), kind: 'transcript', path, sessionId: firstString(records.map((record) => record?.sessionId)) });
   }
 }
