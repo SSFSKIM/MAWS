@@ -11,9 +11,8 @@
 //   opens in the app. A relative path whose writer's session the host does not hold (`writerHere`) is refused too, its
 //   title saying so: it resolves against that session's folder alone, never another's.
 // - An image the words do not place reaches here as the transcript's image chip (`maws-image:`, its source): one whose
-//   source has no scheme is a path, which names one of the files, opens through `openPath`, or is refused, as a path
-//   link is. The transcript's own chip opens nothing today, so the card draws this one itself, as little as it can, for
-//   the shared chip to take its place once it opens a path. A source with a scheme stays refused.
+//   source has no scheme is a path, which names one of the files, is the transcript's own image chip (opening through
+//   the same `openFile` as a path link), or is refused, as a path link is. A source with a scheme stays refused.
 // - Any other link is the question sheet's policy with no references (`sheetLinkAction(url, [])`): an `http` or `https`
 //   link is an anchor followed through the host, with its host drawn beside it in plain sight, the parser's ASCII form
 //   (`linkHost`: a look-alike name in its punycode, a `user@` prefix never taken for the host); a web link the parser
@@ -87,17 +86,9 @@ function Refused({ title, children }: { title: string; children?: ReactNode }) {
   );
 }
 
-// Whether a path stands alone: a relative one resolves against its writer's session's folder
-const absolute = (path: string) => path.startsWith('/');
-
-// An image's source as a path, percent-decoded as the transcript's chip reads its path
-function pathOfSource(source: string): string {
-  try {
-    return decodeURI(source);
-  } catch {
-    return source; // an undecodable source is used as written
-  }
-}
+// Whether a path stands alone: absolute, or the machine's home (`~`, `~/…`, which the open expands under it); a relative
+// one resolves against its writer's session's folder
+const absolute = (path: string) => path.startsWith('/') || path === '~' || path.startsWith('~/');
 
 /** Every link of a task's words, drawn inside `TaskLinks`. */
 export function TaskLink({ href, children }: ComponentProps<'a'> & ExtraProps): ReactNode {
@@ -108,27 +99,14 @@ export function TaskLink({ href, children }: ComponentProps<'a'> & ExtraProps): 
       {children}
     </AttachedFileLink>
   );
-  if (href?.startsWith(PATH)) {
-    const file = fileOfLink(href.slice(PATH.length), files);
+  // a path link, or an image whose source is a path: the transcript's chip of either, as above
+  const path = href?.startsWith(PATH) ? href.slice(PATH.length) : href?.startsWith(IMAGE) && !SCHEME.test(href.slice(IMAGE.length)) ? href.slice(IMAGE.length) : null;
+  if (href !== undefined && path !== null) {
+    const file = fileOfLink(path, files);
     if (file !== null) return fileLink(file);
     if (scope?.host.openPath === undefined) return <Refused title={W.opensInApp}>{children}</Refused>;
-    if (!scope.here && !absolute(href.slice(PATH.length))) return <Refused title={W.sessionNotHere}>{children}</Refused>;
-    return <TranscriptLink href={href}>{children}</TranscriptLink>;
-  }
-  if (href?.startsWith(IMAGE) && !SCHEME.test(href.slice(IMAGE.length))) {
-    const source = href.slice(IMAGE.length);
-    const file = fileOfLink(source, files);
-    if (file !== null) return fileLink(file);
-    const openPath = scope?.host.openPath;
-    if (scope === null || openPath === undefined) return <Refused title={W.opensInApp}>{children}</Refused>;
-    const path = pathOfSource(source);
     if (!scope.here && !absolute(path)) return <Refused title={W.sessionNotHere}>{children}</Refused>;
-    return (
-      <button type="button" className="transcript-chip" data-chip="image" data-path={path} title={path} onClick={(event) => openPath(path, undefined, scope.session, { main: event.metaKey })}>
-        {children}
-        <span className="transcript-chip-detail"> · {path}</span>
-      </button>
-    );
+    return <TranscriptLink href={href}>{children}</TranscriptLink>;
   }
   const action = href ? sheetLinkAction(href, []) : null;
   const shown = action?.kind === 'open' ? linkHost(action.url) : null;

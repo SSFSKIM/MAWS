@@ -341,6 +341,6 @@ function latestSession(records: ReadonlyMap<AppSessionId, SessionRecord>, machin
 export function openTaskPath(session: string, path: string, line: number | undefined, machine: MachineRef, options?: { main?: boolean }): void {
   const { records } = useSessions.getState();
   const writer = sessionOfEngine(session, records, machine);
-  if (writer === null && !path.startsWith('/')) return;
+  if (writer === null && !(path.startsWith('/') || path === '~' || path.startsWith('~/'))) return; // a relative path is its writer's alone
   registeredActions().openFile(path, line, writer ?? shownSession() ?? latestSession(records, machine), options);
 }
