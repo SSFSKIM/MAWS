@@ -527,10 +527,10 @@ export class KindSync {
     for (const { record, digest, lacks } of taken) {
       for (const file of record.envelope.bytes) {
         if (!lacks.has(file.sha256)) continue;
-        // a list must not wait behind a video
-        if (this.#again?.pass) return 'yield';
         const moved = await this.#moved(epoch, stamp, flags);
         if (moved !== null) return moved;
+        // a list must not wait behind a video (one asked for during the stamp's check among them)
+        if (this.#again?.pass) return 'yield';
         const sent = await this.#sendFile(epoch, { id: record.envelope.id, digest, size: file.size }, file.sha256);
         if (!this.#live(epoch)) return 'ended';
         if (sent === 'ended') return 'ended';
@@ -690,6 +690,10 @@ export class KindSync {
         if (!this.#live(epoch)) return;
         if (now === null || now !== this.#held?.stamp) {
           this.request();
+          return;
+        }
+        if (this.#again?.pass) {
+          this.#again.holes = true;
           return;
         }
         const [id, digest] = [...hole.records][0];
