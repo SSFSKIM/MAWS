@@ -136,15 +136,16 @@ describe('session visibility', () => {
     ]);
   });
 
-  // perf-under-load M14 (board 951): what the page draws, for the engine host's idle release: shown while the page is
-  // not hidden, focused or not (main reads attention from the native window); this machine's sessions alone
+  // perf-under-load M12 (board 951): what the page draws goes to main for the engine host's release of a quiet follow,
+  // and M14's idle release: shown while the page is not hidden, focused or not (main reads attention from the native
+  // window); this machine's sessions alone
   it('reports what it draws as shown, whatever the document’s focus', () => {
     const onScreen = () => fake.invoked('attention.onScreen');
     useLayout.getState().openSession(A);
     expect(onScreen().at(-1)).toEqual({ shown: [A] });
     const count = onScreen().length;
     focused = false;
-    window.dispatchEvent(new Event('blur')); // the browser view took the keys, or the window blurred: still drawn
+    window.dispatchEvent(new Event('blur')); // another app took the focus, or the browser view took the keys: still drawn
     expect(onScreen()).toHaveLength(count);
     visibility = 'hidden';
     document.dispatchEvent(new Event('visibilitychange'));
@@ -154,7 +155,7 @@ describe('session visibility', () => {
     expect(onScreen()).toHaveLength(hidden);
   });
 
-  it('reports no session of another machine as on screen', () => {
+  it('reports no session of another machine as shown', () => {
     const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
     useSessions.setState({ records: new Map([[A, record(A)], [REMOTE, record(REMOTE)]]), listed: new Map(), listedMachines: new Set([OTHER_MACHINE]) });
     useLayout.getState().openSession(A);

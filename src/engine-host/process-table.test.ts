@@ -1818,6 +1818,30 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
     expect(lifecycle(s.a!)).toBe('released');
   });
 
+  // perf-under-load M12 (Interfaces §G, DL-52): what each holder shows, beside its set, for the fs service's release of
+  // a quiet follow; a holder that names nothing shown shows its whole set (an older client, today's reading). What is
+  // shown never holds a row: the idle release still reads the whole interest.
+  it('keeps what each holder shows; a holder naming none shows its whole set, and one gone shows nothing', async () => {
+    const { table, s } = await releaseTable(['a']);
+    const app = endableClientRef('1');
+    const reader = endableClientRef('2');
+    let told = 0;
+    table.onHoldChanged(() => void (told += 1));
+    table.setInterest(app, ['a', 'b', 'c'] as AppSessionId[], { shown: ['b'] as AppSessionId[] });
+    table.setInterest(reader, ['d'] as AppSessionId[]); // an older client: all it holds is shown
+    expect([...table.shown()].sort()).toEqual(['b', 'd']);
+    expect([...table.interest()].sort()).toEqual(['a', 'b', 'c', 'd']);
+    expect(told).toBe(2);
+    table.setInterest(app, ['a', 'b', 'c'] as AppSessionId[], { shown: ['c'] as AppSessionId[] }); // a tab switch alone
+    expect([...table.shown()].sort()).toEqual(['c', 'd']);
+    expect(told).toBe(3);
+    reader.end();
+    expect([...table.shown()]).toEqual(['c']);
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
+    expect(lifecycle(s.a!)).toBe('ready'); // in interest, unshown: its row is held as before
+  });
+
   it('a server’s idle time (24 hours) on the same rule; a due time passed while the machine slept releases soon after it wakes', async () => {
     const { table, s } = await releaseTable(['a', 'b']);
     s.b!.session.setKept(true);

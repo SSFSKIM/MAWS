@@ -466,6 +466,22 @@ test.describe('the #panel harness: persistence and pins', () => {
 
 // ---- the #panel harness: the strip, the summary, R7 and both themes (M4) --------------------------------------------------
 
+// perf-under-load M19 (Design §7a, DL-53): how long a change waits when its file event is lost. A shown root is re-read
+// once a minute on a Mac with no recent miss (SHOWN_RECHECK_MS), plus a sweep's tick, a pass and the diff.
+const LOST_EVENT_WAIT_MS = 65_000;
+// A miss is recorded 2 s after the timed re-read that found it (the watcher's MISS_GRACE_MS), and written to
+// `<profile>/mawsd/git-missed.json` (src/services/git/miss-memory.ts's GIT_MISS_FILE) as soon as it is recorded, so the
+// evidence follows a late change line by a few seconds at most
+const MISS_EVIDENCE_MS = 5_000;
+function missedSince(userData: string, at: number): boolean {
+  try {
+    const last = (JSON.parse(readFileSync(join(userData, 'mawsd', 'git-missed.json'), 'utf8')) as { lastMissAt?: unknown }).lastMissAt;
+    return typeof last === 'number' && last >= at;
+  } catch {
+    return false;
+  }
+}
+
 // A scratch repository for the test's body, removed after it.
 async function withRepository(body: (repo: ReturnType<typeof scratchRepository>) => Promise<void>): Promise<void> {
   const repo = scratchRepository();
@@ -746,7 +762,12 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
   });
 
   test('a second edit to an already-dirty file updates the change line', async ({ maws }) => {
-    // Each edit's change line within a second; a configured VM lane waits to the ceiling then checks actual guest overlap.
+    // Each edit's change line within a second when its file event arrives; a configured VM lane waits to the ceiling then
+    // checks actual guest overlap. perf-under-load M19 (board 951; Design §7a, DL-53): a lost event is found by the timed
+    // re-read, which on a Mac with no recent miss reads a shown root once a minute, so the wait goes up to LOST_EVENT_WAIT_MS.
+    // An edit seen past its latency bound passes only when mawsd recorded a missed file event after it (missedSince); a
+    // slow delivery with no miss still fails its bound.
+    test.setTimeout(3 * LOST_EVENT_WAIT_MS); // two edits, each possibly lost, and the setup
     const changeLineWait = latencyWait('change line latency', 1_000);
     await withRepository(async (repo) => {
       const panel = await PanelPage.open(maws);
@@ -759,9 +780,15 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
       for (const lines of [2, 3]) {
         const written = Date.now();
         repo.append(`edit ${lines}`);
-        await expect(panel.changeLine).toHaveText(`+${lines} −0 · 2 files`, { timeout: changeLineWait.timeout });
+        await expect(panel.changeLine).toHaveText(`+${lines} −0 · 2 files`, { timeout: Math.max(changeLineWait.timeout, LOST_EVENT_WAIT_MS) });
         const elapsed = Date.now() - written;
-        changeLineWait.assertElapsed?.(elapsed);
+        if (elapsed <= changeLineWait.timeout) changeLineWait.assertElapsed?.(elapsed);
+        else {
+          // past the bound: waived only when mawsd recorded a miss for it, the timed re-read's own evidence
+          const recovered = await expect.poll(() => missedSince(maws.userData, written), { timeout: MISS_EVIDENCE_MS }).toBe(true).then(() => true, () => false);
+          expect(recovered, `edit ${lines}: its change line took ${elapsed} ms, past ${changeLineWait.timeout} ms, and mawsd recorded no missed file event for it`).toBe(true);
+          test.info().annotations.push({ type: 'change line found by the timed re-read', description: `edit ${lines}: ${elapsed} ms, its file event lost (mawsd recorded the miss)` });
+        }
         latencies.push(elapsed);
       }
       test.info().annotations.push({ type: 'change line latency (ms)', description: latencies.join(', ') });
@@ -1174,8 +1201,9 @@ test.describe('the product host over a scenario derived from C5’s records', ()
       await surfaceRow(page).getByRole('button', { name: 'More surfaces', exact: true }).click();
       // UX2: non-primary tools and the Session actions submenu share one More menu; Log is internal. UX wave U8b: Artifacts
       // is an entry of it like any tool (A3), and Background tasks is the tool's name (M7; the word cut's T152 and T153:
-      // Agents and Background). The question sheet's C3 M4 (S12): the session's Sheet is offered here like any tool.
-      expect((await page.getByRole('menuitem').allTextContents()).sort()).toEqual(['Agents', 'Background', 'Session info', 'Tasks', 'Source control', 'Side', 'Artifacts', 'Sheet', 'Session actions'].sort());
+      // Agents and Background). The question sheet's C3 M4 (S12): the session's Sheet is offered here like any tool, and so
+      // is Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6).
+      expect((await page.getByRole('menuitem').allTextContents()).sort()).toEqual(['Agents', 'Peers', 'Background', 'Session info', 'Tasks', 'Source control', 'Side', 'Artifacts', 'Sheet', 'Session actions'].sort());
       await page.keyboard.press('Escape');
       expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
     });

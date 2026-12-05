@@ -2,7 +2,14 @@
 // §M; T7, T12). On the daemon's run path, beside serve.ts, so an answer made without the handler's chunk (the chunk
 // that would not load, an `Expect`, what Node's own parser refuses) carries the same headers as every other: §8.2's
 // rule 3 (`Referrer-Policy`, `nosniff`, a content policy that loads nothing from outside the page) and T12's framing
-// and cross-origin headers. Imports nothing, so the run path pays a few constants for it.
+// and cross-origin headers. Imports nothing but the sealed frame's policy, a constant, so the run path pays a few
+// constants for it.
+//
+// The frame host (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33, Y25; the sheet's
+// holder's J2 and J3): the second host name the page server answers, where a sealed frame's document is served by its
+// ticket and nothing else is. The page frames that host alone (`frame-src`), and plays a video from memory (`media-src
+// blob:`). A ticket's answer carries FRAME_HEADERS and none of the standing ones, which forbid framing.
+import { SEALED_FRAME_POLICY } from '../../shared/sealed-frame/policy'; // relative: the page's browser suite (e2e/rig.ts) loads this file too
 
 export const SHEET_HOST = 'sheet.localhost';
 export const SHEET_PORT = 47590;
@@ -12,6 +19,10 @@ export const HEADERS_MAX = 64; // a request or an upgrade with more header pairs
 // The page's origin, `http://sheet.localhost:<port>`: one string, which the Host check, the Origin check and the
 // registration's `url` are all read from (T7).
 export const pageOrigin = (port: number): string => `http://${SHEET_HOST}:${port}`;
+
+export const FRAME_HOST = 'sealed-frame.localhost';
+/** The frame host's origin, `http://sealed-frame.localhost:<port>`, which a ticket's address is under. */
+export const frameOrigin = (port: number): string => `http://${FRAME_HOST}:${port}`;
 
 // Every response carries these, a refusal and a refused upgrade among them. The WebSocket's own origin is named beside
 // 'self' because not every engine reads 'self' as covering ws:. Inline styles stand (the highlighter and the component
@@ -27,6 +38,8 @@ export function STANDING_HEADERS(port: number): Record<string, string> {
       "img-src 'self' data: blob:",
       "font-src 'self' data:",
       `connect-src 'self' ws://${SHEET_HOST}:${port}`,
+      `frame-src ${frameOrigin(port)}`,
+      'media-src blob:',
       "base-uri 'none'",
       "form-action 'none'",
       "frame-ancestors 'none'",
@@ -34,6 +47,18 @@ export function STANDING_HEADERS(port: number): Record<string, string> {
     'X-Frame-Options': 'DENY',
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Resource-Policy': 'same-origin',
+  };
+}
+
+// A ticket's answer (B7's §33): its document as it was handed, under the sealed frame's policy and framed by the page
+// alone. No X-Frame-Options and none of the page's own policy; the policy is the first header.
+export function FRAME_HEADERS(port: number): Record<string, string> {
+  return {
+    'Content-Security-Policy': `${SEALED_FRAME_POLICY}; frame-ancestors ${pageOrigin(port)}`,
+    'Content-Type': 'text/html; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store',
   };
 }
 

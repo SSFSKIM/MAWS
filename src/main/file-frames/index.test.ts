@@ -26,7 +26,9 @@ import type { RemoteLink } from '../machines/remote/link';
 import { FRAME_HEAD_BYTES } from './charset';
 import type { RawRead } from './source';
 import { FRAME_TOKENS_MAX } from './tokens';
-import { FRAME_COPIES_DIR, startFileFrames, type FileFramesDeps } from '.';
+import { FRAME_COPIES_DIR, SEALED_FRAME_NAME, startFileFrames, type FileFramesDeps } from '.';
+import { validateCommandInput } from '@shared/ipc/validate'; // the Task Board's B7: the router validates before the handler
+import { SEALED_DOCUMENT_MAX, SEALED_FRAME_POLICY } from '@shared/sealed-frame/policy'; // the Task Board's B7
 
 /** The OS's unlink, as a test makes it: its own (`null`), or one that fails. */
 const fsHooks = vi.hoisted(() => ({ unlink: null as null | ((path: string) => Promise<void>) }));
@@ -546,5 +548,86 @@ describe('a token’s page', () => {
     await writeFile(join(quiet.root, 'ledger.pdf'), '%PDF-1.4 invented');
     await quiet.get((await quiet.ready(join(quiet.root, 'ledger.pdf'), quiet.pageOf(7))).url);
     expect(quiet.seams).toEqual([]);
+  });
+});
+
+// The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J5; M4's Proves): a sealed frame's
+// document, handed by the asking page, served from memory at its token's one address under the sealed frame's policy
+describe('layout.sealedFrame', () => {
+  type Sealed = { token: string; url: string };
+  // a document with a character of three bytes, so the bytes served are the UTF-8 the page handed and not its code units
+  const DOCUMENT = '<!doctype html><meta charset="utf-8"><p>가 sealed frame</p><script>parent.postMessage({ sealedFrame: 1 }, "*")</script>';
+
+  it('answers a token whose one address serves the document byte for byte as UTF-8 HTML under the sealed policy, to its page alone', async () => {
+    const l = await lab();
+    const owner = l.pageOf(7);
+    const answer = await l.call<Sealed>('layout.sealedFrame', { document: DOCUMENT }, owner);
+    if (!answer.ok) throw new Error(JSON.stringify(answer));
+    const { token, url } = answer.value;
+    expect(answer.value).toStrictEqual({ token, url: frameUrl(token, SEALED_FRAME_NAME) });
+    expect(url).toBe(`maws-artifact://${token}/frame.html`);
+    expect(token).toMatch(FRAME_TOKEN);
+    expect(l.started.tokens.ownerOf(token)).toBe(7);
+    expect(l.started.tokens.sealedOf(token)).toBe(true);
+    const served = await l.get(url);
+    expect(served.status).toBe(200);
+    expect(served.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(served.headers.get('content-security-policy')).toBe(SEALED_FRAME_POLICY);
+    expect(served.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(Buffer.from(await served.arrayBuffer()).equals(Buffer.from(DOCUMENT, 'utf8'))).toBe(true);
+    expect((await l.get(`maws-artifact://${token}/other.html`)).status).toBe(404); // its one name alone
+    expect((l.read as ReturnType<typeof serviceRead>).asked).toEqual([]); // nothing of a session is read for it
+    expect(l.logged.filter((line) => line.includes(token))).toEqual([]);
+    // a file's token is not sealed
+    const path = join(l.root, 'ledger.pdf');
+    await writeFile(path, '%PDF-1.4 invented');
+    expect(l.started.tokens.sealedOf((await l.ready(path, owner)).token)).toBe(false);
+  });
+
+  it('refuses a document past its bound before main is asked: the router validates the input first', () => {
+    expect(validateCommandInput('layout.sealedFrame', { document: 'a'.repeat(SEALED_DOCUMENT_MAX) }).ok).toBe(true);
+    expect(validateCommandInput('layout.sealedFrame', { document: 'a'.repeat(SEALED_DOCUMENT_MAX + 1) })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+  });
+
+  it('counts against the page’s bound as any token: the 33rd is refused with main’s words, and another page still has its own', async () => {
+    const l = await lab();
+    const owner = l.pageOf(7);
+    const path = join(l.root, 'ledger.pdf');
+    await writeFile(path, '%PDF-1.4 invented');
+    await l.ready(path, owner); // a file's token and the sealed ones share the bound
+    for (let n = 1; n < FRAME_TOKENS_MAX; n++) expect((await l.call<Sealed>('layout.sealedFrame', { document: DOCUMENT }, owner)).ok).toBe(true);
+    expect(await l.call('layout.sealedFrame', { document: DOCUMENT }, owner)).toEqual({ ok: false, error: ipcError('invalid_input', 'layout.sealedFrame: too many file frames in this window') });
+    expect((await l.call<Sealed>('layout.sealedFrame', { document: DOCUMENT }, l.pageOf(8))).ok).toBe(true);
+  });
+
+  it('is released by its page alone, and dropped at the page’s end and at the app’s quit', async () => {
+    const l = await lab();
+    const owner = l.pageOf(7);
+    const other = l.pageOf(8);
+    const issue = async (page: ReturnType<typeof l.pageOf>) => {
+      const answer = await l.call<Sealed>('layout.sealedFrame', { document: DOCUMENT }, page);
+      if (!answer.ok) throw new Error(JSON.stringify(answer));
+      return answer.value;
+    };
+    const first = await issue(owner);
+    expect(await l.call('layout.releaseFrame', { token: first.token }, other)).toEqual({ ok: false, error: ipcError('invalid_input', 'layout.releaseFrame: no frame of this window') });
+    expect((await l.get(first.url)).status).toBe(200);
+    expect(await l.call('layout.releaseFrame', { token: first.token }, owner)).toEqual({ ok: true, value: undefined });
+    expect((await l.get(first.url)).status).toBe(404);
+    expect(l.started.tokens.sealedOf(first.token)).toBe(false);
+    const second = await issue(owner);
+    owner.end();
+    expect((await l.get(second.url)).status).toBe(404);
+    expect(l.started.tokens.sealedOf(second.token)).toBe(false);
+    const third = await issue(other);
+    l.started.stop();
+    expect((await l.get(third.url)).status).toBe(404);
+  });
+
+  it('answers the window that asked has gone for a page that ended, and records nothing', async () => {
+    const l = await lab();
+    const owner = l.pageOf(7);
+    owner.end();
+    expect(await l.call('layout.sealedFrame', { document: DOCUMENT }, owner)).toEqual({ ok: false, error: ipcError('internal', 'layout.sealedFrame: the window that asked has gone') });
   });
 });

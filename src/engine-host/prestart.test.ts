@@ -19,7 +19,7 @@ import { autoResponder, scriptedTransport, type Responder, type ScriptedTranspor
 import { handshakeResponder, INIT_RESPONSE } from './conformance/session-harness';
 import { TESTED_ENGINE_VERSION } from './engine-compat';
 import { registerEngineIpc, type EngineIpc, type EngineIpcDeps } from './ipc';
-import { RELAY_URL } from './launch';
+import { PRESTART_ENV, RELAY_URL, type LaunchPlan } from './launch';
 import type { Promotion } from './transport';
 import { Normalizer } from './normalizer'; // M2's review, finding 11
 import { launchRows } from './holder/restore';
@@ -100,7 +100,9 @@ function engineHost(opts: HostOpts = {}) {
   const promotions: number[] = [];
   const exitHeld = new Set<ScriptedTransport>(); // engines whose exit the test holds (`holdExit`)
   const respond = autoResponder(opts.responder ?? handshakeResponder({ initialize: () => ({ response: { ...INIT_RESPONSE, models: MODELS } }) }));
-  const spawn = () => {
+  const plans: LaunchPlan[] = []; // every plan spawned, in order
+  const spawn = (plan: LaunchPlan) => {
+    plans.push(plan);
     const t = scriptedTransport({
       onWrite: (frame, transport) => {
         respond(frame, transport);
@@ -153,7 +155,7 @@ function engineHost(opts: HostOpts = {}) {
   const events = (id: string): SessionEvent[] => of(id).filter((e) => e.name === 'session.eventBatch').flatMap((e) => (e.payload as { events: SessionEvent[] }).events);
   const prestart = (id: string, over: { spec?: Partial<LaunchSpec>; key?: string; owner?: string } = {}, ctx?: HandlerContext) =>
     call('session.prestart', { spec: spec(id, over.spec), key: over.key ?? 'key-1', owner: over.owner ?? OWNER }, ctx);
-  return { ipc, call, emitted, named, of, events, transports, promotions, conn, prestart, handlers, hiddenReserved, holdExit };
+  return { ipc, call, emitted, named, of, events, transports, promotions, conn, prestart, handlers, hiddenReserved, holdExit, plans };
 }
 
 async function until(check: () => boolean, what: string, ms = 10_000): Promise<void> {
@@ -473,6 +475,19 @@ describe('adopt', () => {
       expect(host.named('engine.prestart').map((e) => (e.payload as { state: string }).state)).toEqual(['hidden', 'ended']);
     });
   }
+
+  it('the question sheet’s C7: a hidden launch’s engine is marked MAWS_PRESTART=1 outside its spec, so its adoption still matches; a launch that is not a prestart is unmarked', async () => {
+    expect(PRESTART_ENV).toBe('MAWS_PRESTART');
+    const host = engineHost();
+    await host.prestart('app-p');
+    await hiddenReady(host, 'app-p');
+    expect(host.plans[0]!.env[PRESTART_ENV]).toBe('1');
+    expect(await host.call('session.launch', { spec: spec('app-p'), adopt: { key: 'key-1' } })).toMatchObject({ status: 'launching' });
+    expect(host.transports).toHaveLength(1); // adopted, not launched fresh
+    await host.call('session.launch', { spec: spec('app-q') });
+    await until(() => host.plans.length === 2, 'the second launch spawned');
+    expect(host.plans[1]!.env).not.toHaveProperty(PRESTART_ENV);
+  });
 
   it('launches fresh when the configured engine binary is another than the one the row was spawned with', async () => {
     let binary = OK_BINARY;

@@ -25,7 +25,7 @@ import type { BinaryCheck } from './binary-info';
 import { JOURNAL_MAX_BYTES, JournalWriter, ownerOnlyJournalDirectory } from './journal'; // P3-HD: ownerOnlyJournalDirectory
 import { TESTED_ENGINE_VERSION } from './engine-compat';
 import { releaseHome } from '../services/sheet/release'; // MAWS #974: the sminos home every launch names
-import { buildLaunch, installedTellMod, LaunchSpecConflict, RELAY_URL, type LaunchPlan } from './launch';
+import { buildLaunch, installedTellMod, LaunchSpecConflict, PRESTART_ENV, RELAY_URL, type LaunchPlan } from './launch';
 import type { ProcessTable } from './process-table';
 import { replayEngine } from './replay-transport';
 import { seedOnFirstUser } from './replay-transcript'; // P3-F L242
@@ -184,6 +184,8 @@ export function createLauncher(deps: LauncherDeps): Launcher {
       if (error instanceof LaunchSpecConflict) return refused('settings_conflict', error.message);
       throw error;
     }
+    // the question sheet's C7: a hidden launch is marked, outside the spec an adoption compares (launch.ts, PRESTART_ENV)
+    if (hidden) plan = { ...plan, env: { ...plan.env, [PRESTART_ENV]: '1' } };
 
     // P5 O16 M2 (D8, D51): the session host starts before the row is reserved, so one that fails answers the launch with
     // `host_unavailable` naming its log, and nothing is spawned directly. It is the engine's parent: SMNS_MEMBER names it.

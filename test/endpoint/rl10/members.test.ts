@@ -359,3 +359,78 @@ describe('a lane A member whose process ended', () => {
     expect(m.listed.get(APP)?.state).toBe('gone');
   });
 });
+
+// Fleet View FV2 (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md, M2's `watch`): `onSeen` tells of every
+// change of what sminos reported, beside `onChange`, which tells only of what authorization reads. "Done" is told at the
+// end of `restated`, once the last member it left out is withdrawn, and only for a restatement of the link still held.
+describe('onSeen', () => {
+  const seen = (m: ReturnType<typeof machine>) => {
+    const told: string[] = [];
+    m.members.onSeen((what) => void told.push(what));
+    return told;
+  };
+
+  it('tells of a frame that moves only a session’s channels or state, which onChange does not', async () => {
+    const m = machine();
+    const changes: string[] = [];
+    m.members.onChange((target) => void changes.push(target.session));
+    await m.members.member(memberFrame(S1, 'A'));
+    const told = seen(m);
+    changes.length = 0;
+    await m.members.member(memberFrame(S1, 'A', { channels: [C] }));
+    await m.members.member(memberFrame(S1, 'A', { channels: [C], state: 'working' }));
+    expect(told).toEqual(['frame', 'frame']);
+    expect(changes).toEqual([]);
+  });
+
+  it('tells nothing for a frame equal to the one held', async () => {
+    const m = machine();
+    await m.members.member(memberFrame(S1, 'A'));
+    const told = seen(m);
+    await m.members.member(memberFrame(S1, 'A'));
+    expect(told).toEqual([]);
+  });
+
+  it('tells of a session gone and of a lane B session joined', async () => {
+    const m = machine({ [S2]: APP });
+    const told = seen(m);
+    await m.members.member(memberFrame(S1, 'A'));
+    await m.members.gone(S1);
+    await m.members.member(memberFrame(S2, 'B'));
+    expect(told).toEqual(['frame', 'gone', 'frame', 'joined']);
+  });
+
+  it('tells a link’s end and a restatement’s opening, and done only after the last member it left out is withdrawn', async () => {
+    let release!: () => void;
+    const withdrawing = new Promise<void>((resolve) => (release = resolve));
+    const m = machine({}, { withdrawing });
+    await m.members.member(memberFrame(S1, 'A'));
+    await m.members.member(memberFrame(S2, 'A'));
+    const told = seen(m);
+    m.members.welcome();
+    const restated = m.members.restated();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(m.members.restating).toBe(false); // the flag is down while the withdrawals are still held
+    expect(told).toEqual(['opened', 'gone']);
+    release();
+    await restated;
+    expect(told).toEqual(['opened', 'gone', 'gone', 'done']);
+    m.members.stop();
+    expect(told.at(-1)).toBe('ended');
+  });
+
+  it('tells no done for a restatement whose link ended while it withdrew, nor for a restated outside one', async () => {
+    let release!: () => void;
+    const withdrawing = new Promise<void>((resolve) => (release = resolve));
+    const m = machine({}, { withdrawing });
+    await m.members.member(memberFrame(S1, 'A'));
+    const told = seen(m);
+    m.members.welcome();
+    const restated = m.members.restated();
+    m.members.stop();
+    release();
+    await restated;
+    await m.members.restated();
+    expect(told).toEqual(['opened', 'gone', 'ended']);
+  });
+});

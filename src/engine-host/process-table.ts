@@ -465,8 +465,8 @@ export class ProcessTable {
     this.idle.setPolicy(policy);
   }
 
-  // P5 O2 M2: `host.interest`, a client connection's full set of the sessions it holds interest in; perf-under-load M14:
-  // with what it shows and attends, where it says
+  // P5 O2 M2: `host.interest`, a client connection's full set of the sessions it holds interest in; perf-under-load M12
+  // and M14: with what it shows and attends, where it says (Interfaces §G)
   setInterest(holder: ClientRef, sessions: readonly AppSessionId[], attention?: InterestAttention): void {
     this.idle.setInterest(holder, sessions, attention);
   }
@@ -483,6 +483,12 @@ export class ProcessTable {
   // long-transcript window's release, fs/service.ts FOLLOW_RELEASE_MS); `onHoldChanged` tells its changes.
   interest(): ReadonlySet<AppSessionId> {
     return this.idle.interestUnion();
+  }
+
+  // perf-under-load M12 (DL-52): every session some client shows now (a client naming none shows all it holds): the fs
+  // service's quiet follows live while their session is in it. Its changes come with the interest's (`onHoldChanged`).
+  shown(): ReadonlySet<AppSessionId> {
+    return this.idle.shownUnion();
   }
 
   launching(): boolean {

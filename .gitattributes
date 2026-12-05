@@ -5,3 +5,6 @@ test/fixtures/sheet/set/** -text
 # The Task Board's published set is a byte-for-byte copy too, whose digest a test recomputes
 # (test/fixtures/task-board/PROVENANCE.md).
 test/fixtures/task-board/set/** -text
+# Fleet View's pin of the channel door's published set, whose digest a test recomputes
+# (src/shared/fleet/channel-act/PROVENANCE.md).
+src/shared/fleet/channel-act/set/** -text

@@ -259,6 +259,14 @@ const recordSaysOf = (record: Record<string, unknown>): RecordSays => {
   return { archived: record.archived === true, title };
 };
 
+/**
+ * Fleet View FV2 (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md, M2's `watch`): what `onSeen` tells.
+ * `frame`, a member frame taken that differs from the one held; `gone`, a session no longer held; `joined`, a lane B
+ * session joined to its app session; `ended`, sminos's link ended; `opened`, a restatement opened; `done`, that
+ * restatement closed, the last member it left out withdrawn, on the link it opened on.
+ */
+export type SeenWhat = 'frame' | 'gone' | 'joined' | 'ended' | 'opened' | 'done';
+
 /** P5 O12 M11: the handed-off mark's two lists. */
 export type Marks = { appSessionIds: readonly string[]; engineSessionIds: readonly string[] };
 type MarkSets = { apps: Set<string>; engines: Set<string> };
@@ -279,6 +287,9 @@ export class Members implements RecordSource, CheckoutSource {
   readonly #superseded = new Set<string>();
   readonly #checkouts = new Map<string, string[]>();
   readonly #listeners = new Set<(target: SessionTarget) => void>();
+  readonly #seen = new Set<(what: SeenWhat) => void>();
+  /** FV2: the links sminos opened or ended, counted; a restatement's `done` is told only on the link it opened on. */
+  #links = 0;
   /** U9: what the spine's record says of each joined lane B app session's listing, by its appSessionId (read, or heard). */
   readonly #records = new Map<string, RecordSays>();
   /** The members held at the latest welcome, by engine session id, not restated since; null outside a restatement. */
@@ -333,6 +344,8 @@ export class Members implements RecordSource, CheckoutSource {
     this.#unrestated = new Set([...this.#members.keys(), ...this.#pins.held()]);
     this.#unreported = new Set(this.#ctx.listed());
     this.#deferred.clear(); // MAWS #974: the new restatement judges them again
+    this.#links += 1;
+    this.#see('opened');
   }
 
   /**
@@ -340,6 +353,8 @@ export class Members implements RecordSource, CheckoutSource {
    * a listing no restated member reported under is withdrawn. Nothing outside a restatement (a second `restated`).
    */
   async restated(): Promise<void> {
+    // FV2: done is told at the end, not as the flag drops: until the last withdrawal `recordOf` answers for what it left out
+    const link = this.#unrestated === null ? null : this.#links;
     const held = this.#unrestated ?? new Set<string>();
     const listed = this.#unreported ?? new Set<string>();
     this.#unrestated = null;
@@ -358,6 +373,7 @@ export class Members implements RecordSource, CheckoutSource {
       }
       await this.#withdraw(listing);
     }
+    if (link !== null && link === this.#links) this.#see('done');
   }
 
   /** MAWS #974: the listings a `restated` deferred, judged as it would have once no first member is held early. */
@@ -462,6 +478,7 @@ export class Members implements RecordSource, CheckoutSource {
     if (restates) this.#unrestated?.delete(member.session);
     const before = this.#members.get(member.session);
     this.#members.set(member.session, member);
+    if (before === undefined || JSON.stringify(before) !== JSON.stringify(member)) this.#see('frame');
     // P5 O12 M11: told before the join, which awaits the engine host, so a subscription the spawner holds by the bridge
     // is held at once (by its engine session) by a first record that grants it nothing; told again once joined
     this.#changed(member, before);
@@ -496,6 +513,7 @@ export class Members implements RecordSource, CheckoutSource {
       this.#apps.delete(session);
       this.#superseded.delete(session);
       this.#changed(member, member);
+      this.#see('gone');
     }
     // C6.3 (V21): a listing held for its sheet ends with the member
     for (const [kept, held] of [...this.#kept]) {
@@ -878,6 +896,15 @@ export class Members implements RecordSource, CheckoutSource {
     return () => this.#listeners.delete(listener);
   }
 
+  /**
+   * FV2 (M2's `watch`): told of every change of what sminos reported (`SeenWhat`), where `onChange` tells only of what
+   * authorization reads. Told synchronously, as the change is made; a listener must not await.
+   */
+  onSeen(listener: (what: SeenWhat) => void): () => void {
+    this.#seen.add(listener);
+    return () => this.#seen.delete(listener);
+  }
+
   known(path: string): boolean {
     return this.projectOfCheckout(path) !== null;
   }
@@ -887,6 +914,8 @@ export class Members implements RecordSource, CheckoutSource {
     this.#unrestated = null;
     this.#unreported = null;
     this.#deferred.clear(); // MAWS #974: what it deferred is the unfinished restatement's
+    this.#links += 1;
+    this.#see('ended');
   }
 
   // ---- Inside -----------------------------------------------------------------------------------------------------
@@ -912,6 +941,7 @@ export class Members implements RecordSource, CheckoutSource {
       this.#members.delete(session);
       this.#superseded.delete(session);
       this.#pins.hold(session, member as unknown as Record<string, unknown>);
+      this.#see('gone');
     } else if (!this.#pending.engines.has(session) && this.#marks()?.engines.has(session) !== true) return; // nothing of it kept
     this.#pending.engines.delete(session);
     const durable = this.#marks();
@@ -1142,9 +1172,15 @@ export class Members implements RecordSource, CheckoutSource {
     if (kept !== undefined && this.#members.get(session)?.lane === 'B' && !this.#apps.has(session)) this.#joinTo(session, kept);
   }
 
-  /** MAWS #974: `session` joined to `app`, the join kept on disk (the app session's latest engine session alone). */
-  #setApp(session: string, app: string): void {
+  /**
+   * FV2: a lane B member joined to `app`, `onSeen` told where that is new. MAWS #974: the join kept on disk (the app
+   * session's latest engine session alone), unless `keep` is false (a superseded engine session's join, `#bySpawn`).
+   */
+  #setApp(session: string, app: string, keep = true): void {
+    const before = this.#apps.get(session);
     this.#apps.set(session, app);
+    if (before !== app) this.#see('joined');
+    if (!keep) return;
     const joins = this.#keptJoins();
     if (joins === null || (joins.get(session) === app && [...joins].every(([other, to]) => to !== app || other === session))) return;
     for (const [other, to] of [...joins]) if (to === app && other !== session) joins.delete(other);
@@ -1290,7 +1326,7 @@ export class Members implements RecordSource, CheckoutSource {
     if (join && spawns.length === 1 && this.#members.get(session)?.lane === 'B' && !this.#apps.has(session)) {
       const current = spawned[0]!.engineSessionId;
       if (isId(current) && current !== session) {
-        this.#apps.set(session, spawns[0]!);
+        this.#setApp(session, spawns[0]!, false);
         this.#superseded.add(session); // MAWS #974: not kept, which is its app session's current engine session's
       } else this.#setApp(session, spawns[0]!); // MAWS #974: kept
     }
@@ -1413,6 +1449,16 @@ export class Members implements RecordSource, CheckoutSource {
     if (same) return;
     const app = this.#apps.get(now.session);
     this.#tell(now.lane === 'A' ? { lane: 'A', session: now.session } : { lane: 'B', session: now.session, appSessionId: app ?? '' });
+  }
+
+  #see(what: SeenWhat): void {
+    for (const listener of this.#seen) {
+      try {
+        listener(what);
+      } catch (error) {
+        this.#ctx.log(`endpoint: a member listener failed: ${(error as Error).message}`);
+      }
+    }
   }
 
   /** Tells the record's listeners that what authorization reads of `target` may have moved. */

@@ -146,6 +146,10 @@ function isAllowed(key: string): boolean {
 // src/services/sessions/launch-mapping.ts): a sheet whose record MAWS could not find is one nobody could answer.
 export const QUESTION_SHEET_ENV = 'MAWS_QUESTION_SHEET';
 export const QUESTION_SHEET_FORM = 2; // the delivery's form: the tool delivers, MAWS rings (composite §5.4)
+// The question sheet's C7: an engine started ahead of use (a prestart, ticket 851) is marked `1` under this name, so
+// sminos holds its sheet's start, and makes no record, until the engine's first prompt (an adoption's Send). It is set by
+// the launcher on a hidden launch's plan, never on the spec an adoption compares; it stays once the engine is adopted.
+export const PRESTART_ENV = 'MAWS_PRESTART';
 const SHEET_HOME_SETTING = 'SMINOS_HOME'; // the settings' env key the spine names the home under
 
 /** MAWS #974: the sminos home a launch's argument list names in its `--settings` env, or null where it names none. */

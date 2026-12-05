@@ -124,7 +124,9 @@ import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/clien
 import { ipcError } from '@shared/ipc/errors';
 import { HostCommandError } from '@shared/host/runtime';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { INTEREST_ATTENTION_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M14: INTEREST_ATTENTION_MINOR
+import { INTEREST_ATTENDED_MINOR, INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M12: INTEREST_SHOWN_MINOR; M14: INTEREST_ATTENDED_MINOR
+import { REGISTRY } from '@shared/ipc/registry'; // perf-under-load M12: host.interest read as the cross-build contract reads it
+import { codecOf } from '@shared/ipc/validate';
 import type { DaemonHost, DaemonStatus } from '@shared/ipc/schema/daemon';
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { WIRE_MINOR } from '@shared/ipc/wire';
@@ -151,6 +153,8 @@ import { watchHeldForSpine, type HeldWatch } from './held-watch'; // MAWS #974
 import { HELD_TAKEN_FILE, readHeldTaken } from '../services/sheet/held'; // MAWS #974: the held reader's record
 import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: what the held watch saw
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
+import { storeExtras } from './store-seam'; // the hosted store's H2: the kinds the machine keeps on the hub (none yet)
+import { fleetExtras } from './fleet-seam'; // Fleet View's FV2: its two kinds, behind MAWS_FLEET_STORE
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
 import { tellEngineHandover } from './engine-handover-event'; // P5 O16 M3c fix wave 2
@@ -196,6 +200,7 @@ export const SUCCESSOR_READY_MS = 30_000;
 export const ADOPTIONS_WAIT_MS = 60_000;
 const ADOPTIONS_POLL_MS = 250;
 const MAX_INTEREST = 10_000; // host.interest's bound
+const interestCodec = codecOf(REGISTRY); // perf-under-load M12: the tolerant reader (unknown keys dropped, known ones checked)
 
 export interface DaemonOptions {
   kind: 'unit' | 'private';
@@ -413,7 +418,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const sameDirectory = (a: string, b: string) => realpathOr(a) === realpathOr(b);
   const defaultProfile = sameDirectory(profileDir, defaultProfileDir(platform, env, homedir()));
   const sheetReach = sheetReachSink({ home: sheetHome, name: remoteRegistrationName(defaultProfile, profileDir), pid: process.pid, now: () => Date.now(), log: (line) => log(`[sheet reach] ${line}`) });
-  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach };
+  // The hosted store (store-seam.ts): the kinds the machine keeps on the hub, each reading through the spine loaded as
+  // an event. None yet, so the endpoint builds no store engine and its hello is what it was.
+  const store = storeExtras({ ensure: (reason) => spine.ensure(reason), root: () => spine.root() }, [], log);
+  // Fleet View (fleet-seam.ts, F2): its two kinds, only where `MAWS_FLEET_STORE` asks for them (off at landing)
+  const fleet = fleetExtras({ ensure: (reason) => spine.ensure(reason) }, env, log);
+  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet };
   const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects
   const enrollment = () => machineEnrollment(() => endpoint?.enrollment() ?? null);
@@ -713,11 +723,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const clientEngine = engineRequests({ hosts, clocks, log });
 
   // --- the interest union (OX5): the relay connection's set and the endpoint's remote viewers -------------------------
-  // perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Interfaces §G): with what
-  // the app shows and attends. A remote viewer's sessions are listed as shown and attended because no reader reports
-  // whether its page is visible, so a session a reader has open holds as it did. Each list goes upstream only while the
-  // app names it, the two independently (an app that names no attended list keeps today's hold for its whole set), and
-  // only to an engine host of their minor; otherwise the union alone, whose every session holds (today's rule).
+  // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): with what the
+  // app shows. A remote viewer's sessions are listed as shown, since no reader reports whether its page is visible, so a
+  // session a reader has open keeps its follow as it did. The list goes upstream only while the app names one, and only
+  // to an engine host of its minor; otherwise the union alone, all of it shown (today's reading). M14 (Design §3): with
+  // what the app attends, on the same terms: a remote viewer's sessions are listed as attended too, so a session a reader
+  // has open holds as it did; the list goes upstream only while the app names one, independently of `shown` (an app that
+  // names no attended list keeps today's hold for its whole set), and only to an engine host of its own minor.
   type Holding = { sessions: readonly AppSessionId[]; shown?: readonly AppSessionId[]; attended?: readonly AppSessionId[] };
   const interests = new Map<string, Holding>(); // 'app', or a remote viewer's `viewer:<id>`
   let interestSent = '';
@@ -726,36 +738,37 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const interestInput = (): CommandInput<'host.interest'> => {
     const sessions = union().slice(0, MAX_INTEREST);
     const app = interests.get('app');
-    const engineKnows = (hosts.peer('engine-host')?.minor ?? -1) >= INTEREST_ATTENTION_MINOR;
-    if (!engineKnows) return { sessions };
+    const minor = hosts.peer('engine-host')?.minor ?? -1;
+    if (app?.shown === undefined && app?.attended === undefined) return { sessions };
     const kept = new Set(sessions);
     // the app's own list, with every viewer's sessions beside it
     const list = (own: readonly AppSessionId[]) => union((holding, holder) => (holder === 'app' ? own : holding.sessions)).filter((id) => kept.has(id));
     return {
       sessions,
-      ...(app?.shown !== undefined && { shown: list(app.shown) }),
-      ...(app?.attended !== undefined && { attended: list(app.attended) }),
+      ...(app.shown !== undefined && minor >= INTEREST_SHOWN_MINOR && { shown: list(app.shown) }),
+      ...(app.attended !== undefined && minor >= INTEREST_ATTENDED_MINOR && { attended: list(app.attended) }), // M14
     };
   };
   const sendInterest = async (force = false): Promise<HostResponse> => {
     const all = union();
     clocks.interest(all.length === 0);
-    const input = interestInput();
-    const key = JSON.stringify(input);
     const ok: HostResponse = { t: 'res', id: 'interest', ok: true, value: undefined };
-    if ((!force && key === interestSent) || hosts.parked('engine-host')) return ok; // a parked host hears it at its next link
-    // M14: nor is a link with no welcome yet sent anything: what it would carry was read without the host's minor, and
-    // a send queued now would arrive after the link's ready sends the whole state (below, at each fresh link) and
-    // overwrite it. The state is kept and that send carries it; the asker is answered now, since the welcome may never
+    if (hosts.parked('engine-host')) return ok; // a parked host hears it at its next link
+    // M12 (M14's review): nor is a link with no welcome yet sent anything: what it would carry is read against the host's
+    // minor, and a send queued now would arrive after the link's ready sends the whole state (below, at each fresh link)
+    // and overwrite it. The state is kept and that send carries it; the asker is answered now, since the welcome may never
     // come (a relaunch that does not answer) and an answer waiting on it would hold the relay's work.
     if (hosts.peer('engine-host') === null) return ok;
+    const input = interestInput();
+    const key = JSON.stringify(input);
+    if (!force && key === interestSent) return ok;
     interestSent = key;
     if (all.length > MAX_INTEREST) log(`the interest union holds ${all.length} sessions; sending the first ${MAX_INTEREST}`);
     return hosts.forward('engine-host', { name: 'host.interest', input });
   };
-  const setInterest = (holder: string, sessions: readonly AppSessionId[] | null, attention: Omit<Holding, 'sessions'> = {}) => {
+  const setInterest = (holder: string, sessions: readonly AppSessionId[] | null, lists: Omit<Holding, 'sessions'> = {}) => {
     if (sessions === null) interests.delete(holder);
-    else interests.set(holder, { sessions, ...attention });
+    else interests.set(holder, { sessions, ...(lists.shown !== undefined && { shown: lists.shown }), ...(lists.attended !== undefined && { attended: lists.attended }) });
   };
 
   // --- browser work (P5 O17 M3; browser-work.ts): the fence's daemon side ----------------------------------------------
@@ -932,9 +945,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const input = (request.input ?? {}) as Record<string, unknown>;
     switch (request.name) {
       case 'host.interest': {
-        const ids = (value: unknown): value is AppSessionId[] => Array.isArray(value) && value.every((id) => typeof id === 'string');
-        if (!ids(input.sessions) || (input.shown !== undefined && !ids(input.shown)) || (input.attended !== undefined && !ids(input.attended))) return null; // the host refuses it as it is
-        setInterest('app', input.sessions, { ...(input.shown !== undefined && { shown: input.shown }), ...(input.attended !== undefined && { attended: input.attended }) }); // M14
+        // perf-under-load M12 (its reviews): read as the cross-build contract reads any command (a key this build does not
+        // know is dropped; a known key with a bad value is refused) and refused here when it fails. Never forwarded as it
+        // came: an older engine host would read its `sessions` alone and replace the union, dropping the readers' holds.
+        // The last accepted report stands. M14: with `attended`, read the same way.
+        const read = interestCodec.readCommandInput('host.interest', request.input);
+        if (!read.ok) return Promise.resolve({ t: 'res', id: request.id, ok: false, error: read.error });
+        setInterest('app', read.value.sessions as AppSessionId[], { shown: read.value.shown as AppSessionId[] | undefined, attended: read.value.attended as AppSessionId[] | undefined });
         return sendInterest();
       }
       case 'host.stopAll':

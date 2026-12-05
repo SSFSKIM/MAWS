@@ -8,10 +8,11 @@
 // maximized one does, and the floating card draws the shown session on screen while it is open (not as its pill).
 // P4-B3: likewise the main split's card, whose pane is not on screen while it floats. UX wave U7b (its execution
 // document, §N): behind a page nothing is on screen, of the main area, the side column or a card; behind the Settings
-// dialog everything is, as under any dialog. Performance under load M14 (board 951): what the page draws goes to main as
-// `attention.onScreen` too, for the engine host's idle release: `shown`, drawn while the page is not hidden, focused or
-// not; this machine's sessions alone. What is attended main reads from the native window's focus, which the browser
-// view holding the keys does not take away (src/main/sessions/on-screen.ts).
+// dialog everything is, as under any dialog. Performance under load M12 (board 951): what the page draws goes to main as
+// `attention.onScreen` too, for the engine host's release of a quiet follow: drawn while the page is not hidden, focused
+// or not; this machine's sessions alone. M14 (board 951) reads it for the idle release as well; what is attended main
+// reads from the native window's focus, which the browser view holding the keys does not take away
+// (src/main/sessions/on-screen.ts).
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -95,7 +96,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
     const { main } = layout;
     const windowActive = document.hasFocus() && document.visibilityState === 'visible';
     const next = visibleSessions(layout, stores.sessions.getState().records, windowActive, sideChildrenShown(stores.side.getState()));
-    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()))); // board 951
+    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()))); // board 951: focused or not
     // P5 O8 M6a (Task 3's review, H2): the set is published before any send, since a send can change what this follows (a
     // remote session shown read at once is a records change) and the nested update must find it reported already
     const before = reported;

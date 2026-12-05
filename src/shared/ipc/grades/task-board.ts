@@ -12,4 +12,7 @@ export const grades = {
   'taskBoard.closed': { floor: 'view', byEffect: true },
   'taskBoard.task': { floor: 'view', byEffect: true },
   'taskBoard.act': { floor: 'approve', byEffect: true },
+  // B7 (§32): a file's bytes are a read; a staging writes on the machine as an act does
+  'taskBoard.file': { floor: 'view', byEffect: true },
+  'taskBoard.stage': { floor: 'approve', byEffect: true },
 } as const satisfies CommandGrades<'taskBoard'>;

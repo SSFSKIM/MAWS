@@ -551,7 +551,7 @@ describe('the headers (§8.2’s rule 3; T12)', () => {
     expect(stalled.status).toBe(408);
   });
 
-  it('carry a content policy that names no source but the page’s own', async () => {
+  it('carry a content policy that names no source but the page’s own, and the frame host’s for a frame', async () => {
     const { port } = await served();
     const answer = await request(port, 'GET', '/', [HOST(port)]);
     const policy = answer.headers['content-security-policy']![0]!;
@@ -560,7 +560,7 @@ describe('the headers (§8.2’s rule 3; T12)', () => {
     expect(directives.get('default-src')).toEqual(["'none'"]);
     for (const [name, sources] of directives) {
       for (const source of sources) {
-        const allowed = ["'self'", "'none'", 'data:', 'blob:', `ws://sheet.localhost:${port}`, ...(name === 'style-src' ? ["'unsafe-inline'"] : [])];
+        const allowed = ["'self'", "'none'", 'data:', 'blob:', `ws://sheet.localhost:${port}`, ...(name === 'style-src' ? ["'unsafe-inline'"] : []), ...(name === 'frame-src' ? [`http://sealed-frame.localhost:${port}`] : [])]; // B7: the page frames the frame host alone
         expect(allowed, `${name} ${source}`).toContain(source);
       }
     }

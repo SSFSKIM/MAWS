@@ -32,7 +32,7 @@ export function registerShellActions(client: MawsBridge = ipc): () => void {
     registerAction('sidebar.toggle', toggleSidebar),
     // Hiding a maximized panel also un-maximizes it; maximizing a hidden one shows it.
     registerAction('panel.toggle', toggleSessionCards),
-    ...(['terminal', 'review', 'browser', 'files', 'source-control', 'subagents', 'background', 'session-info', 'ask-sheet'] as const).map((id) => registerAction(`surface.${id}`, () => toggleSurface(id))),
+    ...(['terminal', 'review', 'browser', 'files', 'source-control', 'subagents', 'peers', 'background', 'session-info', 'ask-sheet'] as const).map((id) => registerAction(`surface.${id}`, () => toggleSurface(id))),
     // UX wave U7b (M6, decision 6): with a page open, the side column's acts leave it first, then run as today.
     registerAction('panel.maximize', () => {
       layout().closeDestination();

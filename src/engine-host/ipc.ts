@@ -5,6 +5,7 @@
 // ControlTimeout answers the typed `timeout` HostCommandError), and operations (a receipt now, `session.operation`
 // later, through the OperationTable). Each live launch's events, statuses, queue and broker items leave through its
 // SessionStream. A command naming an `appSessionId` with no session answers the typed `internal` error.
+import { randomUUID } from 'node:crypto';
 import type { AgentId, AppSessionId, EventId, MessageUuid, RequestId } from '@shared/graph/ids';
 import { AUTO_MODE_REFUSAL_CODES, type AutoModeRefusalCode } from '@shared/graph/enums';
 import { assertSafeAppSessionId } from '@shared/engine/app-session-id';
@@ -52,7 +53,7 @@ import { queueTransaction } from './store/queue-transaction';
 import { MAX_LINE_CHARS, spawnEngine, type EngineTransport } from './transport';
 import { renderAnswerOf, rosterOf } from './surface-wire'; // R2
 // C4 start
-import { agentSlice, messageOf, type HistoryPage, type HistoryRequest } from './fs/follow';
+import { agentSlice, messageOf, SEAM_READING, UNKNOWN_CURSOR, type HistoryPage, type HistoryRequest } from './fs/follow'; // perf-under-load M12's review: SEAM_READING, UNKNOWN_CURSOR
 // C4 end
 // E1 start
 import type { commands as MawsCommands } from '@shared/ipc/schema/maws';
@@ -202,8 +203,12 @@ export interface EngineIpcDeps {
   // of it (follow.ts `snapshot`); `quiet`: the session's live process writes the transcript, read for older pages only.
   diskEvents?: (appSessionId: AppSessionId, request: HistoryRequest, quiet: boolean) => Promise<HistoryPage>;
   // UX wave, ticket 777: the cursor before a launch's seam in the session's transcript (FsService.historySeam), given the
-  // launch's message uuids in order; null when the transcript holds nothing before it. Absent, a live answer has none.
-  diskSeam?: (appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>) => Promise<EventId | null>;
+  // launch's message uuids in order; null when the transcript holds nothing before it; perf-under-load M12's review:
+  // SEAM_READING while the transcript is still being read. Absent, a live answer has none.
+  diskSeam?: (appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page?: 'first' | 'older') => Promise<EventId | null>; // page: perf-under-load M12's probe
+  // perf-under-load M12's confirming review: the transcript the session is bound to now (FsService.transcriptOf), which a
+  // still-reading cursor names. Absent, no transcript is named, and a rebind is not seen.
+  diskTranscript?: (appSessionId: AppSessionId) => string | null;
   // C4 end
   // W7: whether a foreign process holds the app session's engine session now, or held it at or after `since` (C4's
   // registry); absent, never
@@ -350,9 +355,14 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // reveal (`publishHidden`), which opens its stream and publishes that snapshot once.
   interface HiddenWire { plan: LaunchPlan; spec: LaunchSpec; stage: Stage; kept: SessionEvent[]; models: unknown[] | null; stream: SessionStream | null }
   const hiddenWires = new Map<EngineSession, HiddenWire>();
+  // perf-under-load M12's still-reading cursors, by session (`session.events` below): what the first page held until the
+  // seam is placed, then the seam, so the cursor names the same page whenever it is asked
+  type Reading = { launchId: string; transcript: string | null } & ({ held: readonly MessageUuid[]; complete: boolean } | { placed: EventId | null });
+  const readings = new Map<AppSessionId, Map<string, Reading>>();
   const openStream = (session: EngineSession, plan: LaunchPlan, spec: LaunchSpec, historyThrough?: number): SessionStream => {
     specs.set(spec.appSessionId, spec);
     streams.get(spec.appSessionId)?.dispose(); // the previous launch's stream: its events are that launch's
+    readings.delete(spec.appSessionId); // and its still-reading cursors (board 951, Landing 3's confirming review)
     const stream = new SessionStream({
       appSessionId: spec.appSessionId, launchId: plan.launchId, sessionId: plan.sessionId, journalPath: session.status().journalPath,
       emit, ringSize: deps.ringSize, batchMs: deps.batchMs, log, hasClient: deps.hasClient, // E10: the burst's tail_gap; a refused batch told from a client gone
@@ -511,6 +521,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   table.onDropped((id) => {
     streams.get(id)?.dispose();
     streams.delete(id);
+    readings.delete(id); // board 951, Landing 3's xhigh review: its still-reading cursors with it
     specs.delete(id);
     modelKeys.delete(id); // C10
   });
@@ -556,19 +567,87 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // `command_lifecycle`, which the transcript's prompt row carries the uuid of).
   const uuidsOf = (events: readonly SessionEvent[]): MessageUuid[] =>
     events.flatMap((event) => (event.agentId !== null ? [] : event.kind === 'command.lifecycle' ? [event.commandUuid] : (messageOf(event) ?? [])));
-  const withEarlier = async (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null): Promise<EventsSnapshot> => {
+  // the page's messages and those the ring holds once the transcript is read, never the journal past the ring; a page
+  // cut short that names none places the seam only while the ring holds the launch whole
+  const journalOf = (stream: SessionStream, held: readonly MessageUuid[], complete: boolean) => async (): Promise<readonly MessageUuid[] | null> => {
+    const now = stream.held;
+    if (held.length === 0 && !complete && !now.whole) return null;
+    return [...held, ...uuidsOf(now.events)];
+  };
+  // perf-under-load M12's reviews: a live first page whose transcript is still being read (a long one, read again after
+  // its follow was let go) carries a cursor of its own, `history-seam-reading:<run>:<n>`, the host's run named so that a
+  // host started again never reads another run's. Its record names the session, the launch and the transcript that
+  // issued it, and keeps what the first page held, so the seam is placed later from that and the ring, as the first page
+  // would have placed it, never by replaying the launch. The page before it is "still reading" (no events, not complete,
+  // the same cursor; the window's pager asks again) until the read is through, then the pages before the seam. A
+  // relaunch, a transcript rebind, another process taking the session after an exit, or the session's stop, before the
+  // read or during it, loses the cursor ("unknown history cursor"), and the window starts over from its newest page; so
+  // does a ring that let go of the launch's start when the first page named no message, whose first message only the
+  // ring held. Once placed (the seam's page answered, or none before it), a record keeps the seam alone, so a jump that
+  // took none of its page (a message in none of the history, a cancelled walk; older.ts `seek`) pages from the same
+  // cursor again. Records go at the session's stop and with its stream (a new launch's, a drop, an archive, a forget); at
+  // most READINGS_PER_SESSION per session, the oldest let go; a launch's with the session's next.
+  // A stream kept after its process exited still issues one (board 951, Landing 3's xhigh review): its newest page is that
+  // stream's while no other process holds the session, the case of every session Landing 4 releases.
+  const READING = 'history-seam-reading:';
+  const READINGS_PER_SESSION = 8;
+  const run = randomUUID();
+  let readingsIssued = 0;
+  const issueReading = (id: AppSessionId, record: Reading): EventId => {
+    const mine = readings.get(id) ?? new Map<string, Reading>();
+    for (const [cursor, other] of mine) if (other.launchId !== record.launchId) mine.delete(cursor);
+    for (const cursor of [...mine.keys()].slice(0, Math.max(0, mine.size - READINGS_PER_SESSION + 1))) mine.delete(cursor);
+    const cursor = `${READING}${run}:${++readingsIssued}`;
+    readings.set(id, mine.set(cursor, record));
+    return cursor as EventId;
+  };
+  const forgetReading = (id: AppSessionId, cursor: string) => {
+    const mine = readings.get(id);
+    if (mine?.delete(cursor) && mine.size === 0) readings.delete(id);
+  };
+  // the stream the session's newest page is read from (`session.events` below), still the launch that issued `launchId`
+  // and bound to `transcript`
+  const issuing = (id: AppSessionId, launchId: string, transcript: string | null): SessionStream | null => {
+    const stream = streams.get(id);
+    if (!stream || stream.launchId !== launchId || (deps.diskTranscript?.(id) ?? null) !== transcript) return null;
+    const row = table.get(id);
+    if (row === undefined || (row.lifecycle === 'exited' && deps.heldElsewhere?.(id, row.status().exit?.at ?? null))) return null;
+    return stream;
+  };
+  const beforeReading = async (id: AppSessionId, cursor: EventId, request: HistoryRequest): Promise<EventsSnapshot> => {
+    const lost = () => new HostCommandError({ code: 'invalid_input', message: `${UNKNOWN_CURSOR}: ${cursor}` });
+    const record = readings.get(id)?.get(cursor);
+    const still = () => (record !== undefined && readings.get(id)?.has(cursor) ? issuing(id, record.launchId, record.transcript) : null);
+    const stream = still();
+    if (!record || !stream || !deps.diskSeam || !deps.diskEvents) throw lost();
+    let seam: EventId | null;
+    if ('placed' in record) seam = record.placed;
+    else {
+      // with no message held, the launch's first is the ring's first only while the ring holds the launch whole
+      let rolled = false;
+      const journal = journalOf(stream, record.held, record.complete);
+      const placed = () => (record.held.length === 0 && !stream.held.whole ? ((rolled = true), Promise.resolve(null)) : journal());
+      seam = await deps.diskSeam(id, placed, 'older').catch(() => null);
+      if (still() === null || rolled) {
+        forgetReading(id, cursor);
+        throw lost();
+      }
+      if (seam === SEAM_READING) return { events: [], lastSeq: 0, complete: false, earlier: cursor };
+      readings.get(id)!.set(cursor, { launchId: record.launchId, transcript: record.transcript, placed: seam }); // its uuids let go
+    }
+    if (seam === null) return { events: [], lastSeq: 0, complete: true };
+    const page = await deps.diskEvents(id, { ...request, before: seam }, true);
+    if (still() === null) throw lost();
+    return { ...page, lastSeq: 0 };
+  };
+  // `stream` and `transcript`: what the page was read from and against, taken before its read (the confirming review)
+  const withEarlier = async (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null, stream: SessionStream, transcript: string | null): Promise<EventsSnapshot> => {
     if (!deps.diskSeam || page.historyUnavailable === true) return page;
     const held = uuidsOf(page.events);
-    const stream = streamOf(id);
-    // the page's messages and those the ring holds once the transcript is read, never the journal past the ring; a page
-    // cut short that names none places the seam only while the ring holds the launch whole
-    const journal = async (): Promise<readonly MessageUuid[] | null> => {
-      const now = stream.held;
-      if (held.length === 0 && !page.complete && !now.whole) return null;
-      return [...held, ...uuidsOf(now.events)];
-    };
-    const earlier = await deps.diskSeam(id, journal).catch(() => null);
-    if (earlier === null) return page;
+    const seam = await deps.diskSeam(id, journalOf(stream, held, page.complete), 'first').catch(() => null);
+    // a relaunch or a rebind during the reads: the seam is no longer this page's, and the page carries none
+    if (seam === null || streams.get(id) !== stream || (deps.diskTranscript?.(id) ?? null) !== transcript) return page;
+    const earlier = seam === SEAM_READING ? issueReading(id, { launchId: stream.launchId, transcript, held, complete: page.complete }) : seam;
     const answer = { ...page, earlier };
     return maxBytes === null || utf8Length(JSON.stringify(answer)) <= maxBytes ? answer : page;
   };
@@ -585,6 +664,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     // P5 O7 M4: `maxBytes`, the answer's UTF-8 JSON bound for a reader behind a bounded channel (acceptance 12)
     // 2026-11-24, tail-first: `provisional`, a newest window from the transcript's end while the follow reads it (fs service)
     const request: HistoryRequest = { before: (before ?? null) as EventId | null, limit, agentId: (agentId ?? null) as AgentId | null, ...(seek !== undefined && { seek: seek as MessageUuid }), ...(maxBytes !== undefined && { maxBytes }), ...(provisional === true && { provisional }) };
+    if (request.before?.startsWith(READING)) return beforeReading(id, request.before, request); // perf-under-load M12's reviews
     if (deps.diskEvents && request.before !== null) return { ...(await deps.diskEvents(id, request, streams.has(id))), lastSeq: 0 };
     if (deps.diskEvents && !streams.has(id)) return { ...(await deps.diskEvents(id, request, false)), lastSeq: 0 };
     // C4 end
@@ -597,10 +677,12 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     }
     // A live stream's answer is bounded by its ring and journal; one agent's slice of it is the same filter as disk's,
     // uncapped: the page is bounded already, and a cap would cut the child's own events once they pass it.
-    const page = await streamOf(appSessionId).snapshot(afterSeq, limit, maxBytes ?? null);
+    const stream = streamOf(appSessionId);
+    const transcript = deps.diskTranscript?.(id) ?? null; // perf-under-load M12: the page's, before its read (withEarlier)
+    const page = await stream.snapshot(afterSeq, limit, maxBytes ?? null);
     const agent = request.agentId ?? null;
     if (agent !== null) return { ...page, events: agentSlice(page.events, agent, null) };
-    return afterSeq === null ? withEarlier(id, page, maxBytes ?? null) : page;
+    return afterSeq === null ? withEarlier(id, page, maxBytes ?? null, stream, transcript) : page;
   });
   handle('session.stop', async ({ appSessionId, reason, ifIdle }) => {
     if (reason === 'archive') assertSafeAppSessionId(appSessionId); // archive deletes a directory named after it (M5 review)
@@ -609,6 +691,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const session = sessionOf(appSessionId);
     // W7: the yield's stop, decided against the process as it is now, with no await between the check and the stop
     if (ifIdle === true && !canYield(session.status())) return { exited: false, code: null, signal: null, skipped: true as const };
+    readings.delete(appSessionId as AppSessionId); // board 951, Landing 3's xhigh review: a stop loses its still-reading cursors
     const result = await session.stop(reason);
     if (reason === 'archive') {
       const id = appSessionId as AppSessionId;
@@ -622,6 +705,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
         if (table.get(id) !== session || !table.release(id)) return; // relaunched meanwhile: the new launch owns them
         streams.get(id)?.dispose();
         streams.delete(id);
+        readings.delete(id); // board 951, Landing 3's xhigh review
         specs.delete(id);
         modelKeys.delete(id); // C10
       };
@@ -941,6 +1025,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     table.release(id);
     streams.get(id)?.dispose();
     streams.delete(id);
+    readings.delete(id); // board 951, Landing 3's xhigh review: its still-reading cursors with it
     specs.delete(id);
     modelKeys.delete(id);
     // P2-A: the observed facts go with the conversation (an archive keeps them); no recovery from the journal can

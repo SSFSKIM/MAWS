@@ -14,7 +14,10 @@
 // P-heap), which repeats the whole scene (`e2e:load-ab`). `same`: anything else. `void`: an arm's window failed a validity
 // check or the machine's other work passed the limit in it, so it is run again and says nothing meanwhile. `unavailable`:
 // an arm could not read the metric (a base without the probe reads only what the outside can see). `missing`: the base
-// arms read a metric the tested arm did not, so the comparison has no tested reading for it.
+// arms read a metric the tested arm did not, so the comparison has no tested reading for it. `probe`: a CPU row where any
+// arm ran with the probe on, whose own cost (its loop histogram's 10 ms timer, its counters) lands in that arm's CPU even
+// when every arm carries it (DL-54): the row prints its readings and why, and gives no verdict. An A/B/A runs every arm
+// without the probe (probeOffReason), so only an older summary prints one.
 //
 // The verdict is exported for test/support/load.ts, which re-exports it (Interfaces §B); the summary's shape is that
 // file's LoadSummary, with `baseline.spreads` keyed `<window>/<metric>`.
@@ -75,6 +78,9 @@ export const PRIMARY = [
   { id: 'P-switch', windows: ['stream'], metric: /^switch\.median$/ },
 ];
 
+// The metrics the probe's own work lands in: an arm that ran it reads its cost there (DL-54)
+const PROBE_COSTS = /^cpu\./;
+
 // The process a metric names: what follows its family for CPU and memory; the renderer for the renderer's own readings.
 const processOf = (metric) => (/^(cpu|mem)\./.test(metric) ? metric.slice(metric.indexOf('.') + 1) : 'renderer');
 
@@ -122,6 +128,11 @@ export function compare(summary) {
           rows.push({ ...row, verdict: 'unavailable' });
           continue;
         }
+        const probed = arms.flatMap((arm, i) => (arm.probe ? [ARM_LABELS[i]] : []));
+        if (PROBE_COSTS.test(metric) && probed.length > 0) {
+          rows.push({ ...row, verdict: 'probe', reasons: [`${probed.join(', ')} ran with the probe on, whose own cost is in ${probed.length === 1 ? 'its' : 'their'} CPU (DL-54)`] });
+          continue;
+        }
         const judged = verdict({ a1: row.a1, a2: row.a2, b: row.b, better: 'lower', baselineSpread: spreads[`${name}/${metric}`] ?? 0, floor: floorOf(metric) });
         rows.push({ ...row, ...judged, ...(judged.verdict === 'flagged' && { repeat: repeatGroupOf(name, metric) }) });
       }
@@ -151,7 +162,7 @@ export function lines(summary) {
       continue;
     }
     const cells = [row.a1, row.a2, row.b].map((v) => number(v, row.unit).padStart(9)).join('');
-    const tail = row.verdict === 'void' ? `void  ${row.reasons.join('; ')}` : row.verdict === 'unavailable' ? 'unavailable' : row.verdict === 'missing' ? 'missing  head did not read it' : `${`tol ${number(row.tolerance, row.unit)}`.padEnd(10)}${row.verdict}${row.repeat ? `  repeat ${row.repeat}` : ''}`;
+    const tail = row.verdict === 'void' ? `void  ${row.reasons.join('; ')}` : row.verdict === 'probe' ? `no verdict  ${row.reasons.join('; ')}` : row.verdict === 'unavailable' ? 'unavailable' : row.verdict === 'missing' ? 'missing  head did not read it' : `${`tol ${number(row.tolerance, row.unit)}`.padEnd(10)}${row.verdict}${row.repeat ? `  repeat ${row.repeat}` : ''}`;
     out.push(`${lead}${cells}  ${tail}`);
   }
   return out;

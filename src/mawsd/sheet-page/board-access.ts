@@ -3,12 +3,12 @@
 // imports types and the spine seam's refusal and nothing else: the service is the spine's, loaded with it. A spine that
 // cannot be had, or a root with no board's service, is sheets.ts's `SheetsUnavailable`, which a request for the board's
 // data answers 503 with its reason, as a sheet's.
-import type { TaskBoardService } from '../../services/task-board/service';
+import type { TaskBoardFiles, TaskBoardService } from '../../services/task-board/service';
 import { SpineUnavailable, type LazySpine } from '../spine-seam';
 import { SheetsUnavailable } from './sheets';
 
 export interface BoardAccess {
-  service(): Promise<TaskBoardService>; // rejects with SheetsUnavailable
+  service(): Promise<TaskBoardService & TaskBoardFiles>; // rejects with SheetsUnavailable; B7's file routes use its files
 }
 
 // The stand-in a page with no spine is given: every request for the board's data is unavailable.

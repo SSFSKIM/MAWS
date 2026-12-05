@@ -61,6 +61,7 @@ import { createProjectRegistry } from './org/project-registry'; // the project r
 import { startProjectActs } from './org/project-acts'; // the project registry's M12: maws aimed at another machine
 import { orgFiles } from './org/files'; // P5 O8 M1
 import { createRemoteRows } from './org/rows'; // P5 O8 M2
+import { startPeers } from './peers'; // the Peers spec's M1
 import { createOrgPolicies } from './org/policy'; // P5 O8 M6b
 import type { GrantDoor } from './org/grants'; // P5 O8 M4b
 import { installOrgPageFixture } from './org/page-fixture'; // P5 O8 M4a Task 8: a harness build's only
@@ -108,8 +109,8 @@ import { saveTextFile } from './files/save-text';
 import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
-import { appInterest, attentionKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; M14: attentionKnownBy
-import { createOnScreen } from './sessions/on-screen'; // perf-under-load M14
+import { appInterest, attendedKnownBy, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy; M14: attendedKnownBy
+import { createOnScreen } from './sessions/on-screen'; // perf-under-load M12, M14
 import { revealPath } from './settings/reveal';
 import { skillFile } from './customization/skill-file'; // UX wave U11: a skill's Open in
 import { CUSTOMIZATION_INVENTORY_COVERAGE } from '@shared/ipc/schema/customization';
@@ -700,8 +701,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   shutdown.add('file frames', fileFrames.stop);
   // E2's frame policies on the window's session and the capture partition, before any window loads (P3-L M6b: the
   // artifact scheme's, `installStorePolicies`; the deliverable store's reader, scheme and IPC are gone). UX wave U6b-2:
-  // with the file frames' owner's check first
-  installStorePolicies(process.env, appUrl, fileFrames.tokens.ownerOf);
+  // with the file frames' owner's check first. The Task Board's B7 (§34, J6): and their sealed tokens' passage to the web
+  installStorePolicies(process.env, appUrl, fileFrames.tokens.ownerOf, fileFrames.tokens.sealedOf);
 
   // P5 O8 M2: the roster of other machines (declared above), for the org rows composed over the spine's view below
   machines.onRemote((refs) => {
@@ -771,6 +772,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   registerProjectsHandlers({ register: registerMainHandler, registry });
   const projectActs = startProjectActs({ hosts, registry, roster: () => roster, link: (ref) => machines.remote(ref), send: (link, name, input) => remoteLaneB.dispatch(link, name, input, { client: mainClient, target: link.machine }), register: registerMainHandler, emit: (value) => void emit('org.projectActs.changed', value), log: (line) => console.log(line) });
   shutdown.add('project acts', projectActs.stop);
+  const rowsListeners = new Set<() => void>(); // the Peers spec's M1
   const remoteRows = createRemoteRows({
     session,
     feed: orgFeed,
@@ -783,6 +785,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       if (!rowsHeld) void emit('org.rows.changed', rows);
       remoteLaneB.refresh(); // P5 O7 M2: a row's lane decides whether its tab is remote lane B's
       registry.refresh(); // the project registry: a project the member sees only through a session
+      for (const listener of [...rowsListeners]) listener(); // the Peers spec's M1: the reader's held listings moved
     },
     log: (line) => console.log(`[org-rows] ${line}`),
   });
@@ -790,6 +793,23 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   othersRow = (machine, session) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === session && !row.mine); // board #525
   void remoteRows.loaded.then(() => remoteLaneB.refresh());
   registerRowsHandler({ register: registerMainHandler, rows: remoteRows });
+  // The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §3, §5): the reader's projection of
+  // this Mac's listing, which mawsd's spine keeps (`peers.*`, main's alone across the boundary), over the mirror's records,
+  // the reader's held listings, the remote lane B records and the org state's names; `peers.changed` to every window
+  const peers = startPeers({
+    local,
+    invoke: (name, input) => bus.invoke(name, input, { client: mainClient }) as never,
+    onListingChanged: (listener) => bus.onEmitted('peers.listingChanged', () => listener()),
+    onStreaming: (listener) => hosts.onStreaming('machine', listener),
+    view,
+    rows: { rows: () => remoteRows.rows(), onRows: (listener) => (rowsListeners.add(listener), () => void rowsListeners.delete(listener)) },
+    session,
+    remote: { records: () => remoteLaneB.records(), onRecords: (listener) => remoteLaneB.onRecords(listener) },
+    emit: (payload) => void emit('peers.changed', payload),
+    register: registerMainHandler,
+    log: (line) => console.log(line),
+  });
+  shutdown.add('peers', () => peers.stop());
   // P5 O8 M6b: a session's reach (src/main/org/policy.ts): another machine's over its link, this Mac's over its own
   // endpoint's local door (mawsd's main-only endpoint.local.*, through main's own route); after each act the rows read
   // that machine's channel listings again, and org.policies.changed tells the windows a machine's whole read
@@ -866,9 +886,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // C11 start: the plumbing of settings v3 (C11 execution document, M1): ClaudeUsage's hand-off and status; the reveal
   // guard; the export's Save as…. (P5 O3-C: the engine host's configure relays, which follow the machine half, are the
   // spine's.)
-  // P5 O2 M2: the sessions this app holds open, which the engine host's idle release never stops. perf-under-load M14:
-  // with what the pages draw and attend (on-screen.ts), to a mawsd of their minor
-  // the M14 panel's scalpel-3#2: attention is the native window's focus, which the browser view does not take
+  // P5 O2 M2: the sessions this app holds open, which the engine host's idle release never stops. perf-under-load M12:
+  // with what the pages draw (on-screen.ts), to a mawsd of its minor, for the engine host's release of a quiet follow;
+  // M14: and what they attend, to a mawsd of its own minor, for the idle release. The M14 panel's scalpel-3#2:
+  // attention is the native window's focus, which the browser view does not take
   const onScreen = createOnScreen({
     focused: (page) => {
       const contents = pageOf(page);
@@ -887,14 +908,16 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const stopInterest = startInterest({
     sessions: () => interest.set(),
     onChange: (listener) => {
-      const offs = [interest.onChange(listener), onScreen.onChange(listener), hosts.onState('machine', () => listener())]; // M14: mawsd's welcome decides the lists
+      const offs = [interest.onChange(listener), onScreen.onChange(listener), hosts.onState('machine', () => listener())]; // M12, M14: mawsd's welcome decides the lists
       return () => offs.forEach((off) => off());
     },
     streaming: () => hosts.streaming('engine-host'),
     onStreaming: (listener) => hosts.onStreaming('engine-host', listener),
     dispatch: (input) => hosts.dispatch('engine-host', 'host.interest', input) as Promise<CommandResult<'host.interest'>>,
-    onScreen: () => ({ shown: onScreen.shown(), attended: onScreen.attended() }),
-    attentionKnown: () => attentionKnownBy(hosts.peer('machine')), // M14: the receiving mawsd's own minor, not the relayed engine host's
+    shown: () => onScreen.shown(),
+    shownKnown: () => shownKnownBy(hosts.peer('machine')), // M12: the receiving mawsd's own minor, not the relayed engine host's
+    attended: () => onScreen.attended(), // M14
+    attendedKnown: () => attendedKnownBy(hosts.peer('machine')), // M14: the same, at attended's minor
   });
   shutdown.add('interest', () => {
     stopInterest();

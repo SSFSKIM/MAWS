@@ -39,7 +39,8 @@
 // the later of its own due time and the end of attention plus ATTENTION_GRACE_MS, so the person never watches the
 // session in front of them stop and looking does not buy another idle time. A holder that names none (an older client)
 // keeps the rule above for its whole set. A server keeps its use of interest whatever a holder names. Each holder's
-// `shown` set is kept for the readers that slow what nobody shows (`shownUnion`).
+// `shown` set is kept for the fs service's release of a quiet follow (`shownUnion`; M12, DL-52), and holds no row; a
+// holder that names none shows its whole set (an older client).
 import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { ClientRef } from '@shared/ipc/client';

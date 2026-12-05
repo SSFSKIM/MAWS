@@ -752,6 +752,7 @@ describe('the telling through the door: the pin’s `tell` steps, replayed', { t
       shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: installedStandIn(join(dir, 'plugin'), 5), FAKE_SMINOS_TARGETS: targets, FAKE_SMINOS_BOARD_HEARD: heard }),
       env: {},
       configHome: Promise.resolve(join(dir, 'no-config')),
+      copies: join(dir, 'copies'),
       locate: { underTest: true },
       timing: { doorAgainMs: 20 },
     });

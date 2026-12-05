@@ -181,9 +181,13 @@ export async function settle(ctx: EnrollContext, age: CredentialAge): Promise<Pr
     throw new CertRefused(`the hub refused the machine's certificate: ${posted.status} ${await refusalOf(posted)}`, posted.status === 401 || posted.status === 403);
   }
   await posted.body?.cancel();
-  await writeProvisionedSet(state, ctx.org, p, () => ctx.recordsMoved());
-  state.removeProvisioning();
-  ctx.keyChanged(await importSigningKey(p.machineKey.jwk));
+  // the key imported before the set is written: the writes, the record's removal and `keyChanged` run in one step, so
+  // nothing that awaits sees the new enrollment written with the old key, link or store still in place
+  const key = await importSigningKey(p.machineKey.jwk);
+  await writeProvisionedSet(state, ctx.org, p, () => ctx.recordsMoved(), () => {
+    state.removeProvisioning();
+    ctx.keyChanged(key);
+  });
   ctx.log(`endpoint: certified under the delegation ${p.cert.body.delegation} as ${p.redeemed.machine} in ${p.redeemed.org} (use ${p.redeemed.use})`);
   return null;
 }
@@ -207,9 +211,9 @@ export async function completeProvisioning(state: EndpointState, org: EndpointOr
  * The set `enrollAttended`'s writer writes, from the record alone: the machine key, the ledger holding its id, the
  * enrollment `hub-confirmed` with the certificate and the redemption's enrollment id, the org file's pins. Each file is
  * atomic and the set idempotent (what already holds its value is not written again, so a listed enrollment stays
- * listed), run in the org view's queue as an enrollment's writes are.
+ * listed), run in the org view's queue as an enrollment's writes are. `written` runs in the same step as the last write.
  */
-function writeProvisionedSet(state: EndpointState, org: EndpointOrg, p: ProvisioningFile, recordsMoved: () => void): Promise<void> {
+function writeProvisionedSet(state: EndpointState, org: EndpointOrg, p: ProvisioningFile, recordsMoved: () => void, written?: () => void): Promise<void> {
   return org.exclusive(async () => {
     refuseOtherOrg(state, p.redeemed.org, p.pins);
     if (state.claimRecords({ org: p.redeemed.org, hub: p.hub, recoveryPub: p.pins.recoveryPub }, Date.now())) recordsMoved();
@@ -232,5 +236,6 @@ function writeProvisionedSet(state: EndpointState, org: EndpointOrg, p: Provisio
       });
     }
     pinOrg(state, p.redeemed.org, p.pins);
+    written?.();
   });
 }

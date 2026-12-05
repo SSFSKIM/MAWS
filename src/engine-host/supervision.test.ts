@@ -353,8 +353,9 @@ describe('the idle release’s policy', () => {
     const connection = endableClientRef('3');
     await h.call('host.interest', { sessions: ['a', 'b'] }, connection);
     await h.call('host.interest', { sessions: [] }, connection);
+    await h.call('host.interest', { sessions: ['a', 'b'], shown: ['a'] }, connection); // perf-under-load M12
     await h.call('host.interest', { sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] }, connection); // M14
-    expect(h.interest.map(({ holder, sessions, attention }) => [holder.id, sessions, attention])).toEqual([['3', ['a', 'b'], {}], ['3', [], {}], ['3', ['a', 'b'], { shown: ['a', 'b'], attended: ['a'] }]]);
+    expect(h.interest.map(({ holder, sessions, attention }) => [holder.id, sessions, attention])).toEqual([['3', ['a', 'b'], {}], ['3', [], {}], ['3', ['a', 'b'], { shown: ['a'] }], ['3', ['a', 'b'], { shown: ['a', 'b'], attended: ['a'] }]]);
   });
 });
 

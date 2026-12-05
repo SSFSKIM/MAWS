@@ -1,5 +1,5 @@
-// perf-under-load M14: what the app's pages draw now (on-screen.ts), the shown and attended sets main's interest
-// report sends beside its set.
+// perf-under-load M12 and M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-52, Design §3): what
+// the app's pages draw now (on-screen.ts), the shown and attended sets main's interest report sends beside its set.
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef } from '@shared/ipc/client';

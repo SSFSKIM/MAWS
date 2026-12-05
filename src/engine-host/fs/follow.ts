@@ -142,6 +142,10 @@ export const UNKNOWN_CURSOR = 'unknown history cursor';
 // in this log alone (a follow of another transcript, after a rebind, refuses it as unknown). Event ids derive from
 // transcript uuids and never take this form.
 const SEAM = 'history-seam:';
+// perf-under-load M12's review: what `historySeam` answers while the transcript is still being read, so the seam is not
+// known yet. The engine host turns it into a cursor of its own (ipc.ts, `history-seam-reading:<n>`) tied to the launch
+// and transcript that issued it. Not prefixed `history-seam:`, so no seam lookup ever reads it.
+export const SEAM_READING = 'history-seam-reading' as EventId;
 
 // The message uuid an event belongs to (`ofMessage`'s two fields), or null.
 export const messageOf = (event: SessionEvent): MessageUuid | null => (event.kind === 'turn.started' ? event.userMessageUuid : 'messageUuid' in event ? (event.messageUuid as MessageUuid | null) : null);
@@ -437,5 +441,14 @@ export class Follow {
       end += 1;
     }
     return this.delivered.slice(0, end);
+  }
+}
+
+// perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-52): a quiet follow under its own
+// class name, so a heap snapshot's owners (M1's *owners* diagnostic, scripts/heap-owners.mjs) count the quiet follows,
+// which the engine host lets go once their session is unshown, apart from the ones that send events. Nothing else.
+export class QuietFollow extends Follow {
+  constructor(options: Omit<FollowOptions, 'quiet'>) {
+    super({ ...options, quiet: true });
   }
 }

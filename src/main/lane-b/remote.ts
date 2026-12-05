@@ -275,7 +275,16 @@ export interface RemoteLaneB {
   spawnsKept(): Array<{ key: string; state: 'out' | 'said' | 'unresolved' }>;
   /** The UX wave, U9 (M5): one of New chat's chooser reads of a machine answered (`routeLaneB` times them), for its timing line. */
   chooserRead(machine: MachineRef, read: ChooserRead, startedAt: number, answeredAt: number): void;
+  /**
+   * The Peers spec's M1 (§3, §4): the record of each session this adapter holds now, with the engine ids it binds its
+   * `appSessionId` to; a lane let go takes its record with it. `onRecords` is told at each record read and each lane let go.
+   */
+  records(): readonly RemoteLaneBRecord[];
+  onRecords(listener: () => void): () => void;
 }
+
+/** A held lane's record, as Peers reads it. */
+export type RemoteLaneBRecord = { machine: MachineRef; appSessionId: string; engineSessionId: string | null; continuedFrom: readonly string[] };
 
 /** The engine-host acts §L offers for lane B, each sealed for the session's live launch. */
 export const ENGINE_HOST_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
@@ -441,6 +450,10 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
   const machines = new Map<MachineRef, { link: RemoteLink; lanes: Map<string, Lane> }>();
   let revision = 0;
   const sessionOf = (machine: MachineRef, app: string) => machines.get(machine)?.lanes.get(app)?.session;
+  const recordListeners = new Set<() => void>(); // the Peers spec's M1
+  const recordsChanged = () => {
+    for (const listener of [...recordListeners]) listener();
+  };
   // P5 O7 M6: one machine-wide attention feed per link; once it is fed (fix wave 5), the sessions' streams say no attention of
   // their own, and when it stops (no feed on the channel) they say theirs again (fix wave 1)
   const attention = createRemoteAttention({
@@ -647,7 +660,10 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
         machine,
         app,
         link,
-        emit: deps.emit,
+        emit: <N extends EventName>(on: MachineRef, name: N, payload: EventPayload<N>) => {
+          deps.emit(on, name, payload);
+          if (name === 'session.changed') recordsChanged(); // the Peers spec's M1
+        },
         timing,
         revision: () => (revision = Math.max(revision + 1, now())),
         subscribed: () => checkout.open(link, app), // P5 O7 M4: the checkout feed beside the stream
@@ -695,6 +711,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     const round = rounds.get(machine);
     if (round !== undefined) settleRound(round); // a lane let go waits for nothing
     if (lane.session.attentionItems().length > 0) attention.streamsChanged(machine, app); // fix wave 4: its items leave the streams'
+    if (lane.session.state.record !== null) recordsChanged(); // the Peers spec's M1: its record goes with it
   }
 
   const interest = createRemoteInterest({
@@ -1057,6 +1074,17 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
   }
 
   return {
+    records: () =>
+      [...machines.entries()].flatMap(([machine, held]) =>
+        [...held.lanes.entries()].flatMap(([app, lane]) => {
+          const record = lane.session.state.record;
+          return record === null ? [] : [{ machine, appSessionId: app, engineSessionId: record.engineSessionId ?? null, continuedFrom: record.continuedFrom ?? [] }];
+        }),
+      ),
+    onRecords: (listener) => {
+      recordListeners.add(listener);
+      return () => void recordListeners.delete(listener);
+    },
     handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name),
     async dispatch(link, name, input, ctx) {
       try {

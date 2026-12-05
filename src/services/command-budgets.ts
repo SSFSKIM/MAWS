@@ -16,6 +16,7 @@ import { COMMIT_TIMEOUT_MS, LOCAL_TIMEOUT_MS, SCM_ADMIT_MS } from './scm/service
 import { BRIDGE_SLACK_MS, LANE_A_TIMING } from './lane-a/driver';
 import { SHEET_PUT_BUDGET_MS } from './sheet/timing'; // the question sheet's C3 M2
 import { BOARD_TIMING } from './task-board/timing'; // the Task Board's B3 M1
+import { PEERS_TIMING } from './peers/timing'; // the Peers spec's M1
 import { CONFIGURE_WAIT_MS } from './settings/engine-configure';
 import { EXIT_WAIT_MS, STOP_WAIT_MS, WATCHDOG_MS } from './sessions/context';
 import { CLEAR_WAIT_MS, PAUSE_WAIT_MS } from './sessions/pause-take-over';
@@ -163,4 +164,13 @@ export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> 
   'taskBoard.board': 2 * BOARD_TIMING.readMs + 5_000,
   'taskBoard.closed': 2 * BOARD_TIMING.readMs + 5_000,
   'taskBoard.task': BOARD_TIMING.readMs + 5_000,
+  // the Peers spec's M1: a read is bound by the service's own timing, finding the command included; an ask can wait for
+  // the read under way and the one queued behind it, so two of them and five seconds for the answer's way back
+  'peers.listing': 2 * PEERS_TIMING.readMs + 5_000,
+  'peers.fresh': 2 * PEERS_TIMING.readMs + 5_000,
+  'peers.history': PEERS_TIMING.readMs + 5_000,
+  // B7 (§32): a file's first page runs `sminos task file` once, a reader's bound; a staging's commit runs `sminos task
+  // stage`, an act's
+  'taskBoard.file': BOARD_TIMING.readMs + 5_000,
+  'taskBoard.stage': BOARD_TIMING.actMs + 5_000,
 };

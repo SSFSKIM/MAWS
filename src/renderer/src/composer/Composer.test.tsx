@@ -649,7 +649,7 @@ describe("composer DOM under C5's dispatcher", () => {
     mount([{ index: 0, id: A }]);
     await waitFor(() => expect(invoked('engine.models')).toContainEqual({ refresh: false, gateway: 'direct', cwd: `${W1}/src` }));
     expect(invoked('engine.models')).not.toContainEqual(expect.objectContaining({ cwd: '/work/app-a' }));
-    expect(invoked('git.watch')).toContainEqual({ directory: `${W1}/src` });
+    expect(invoked('git.watch')).toContainEqual({ directory: `${W1}/src`, shown: true }); // perf-under-load M19: shown, its host drawn
   });
 
   // P2-F wave S (S-chip; the sitting's A1.6): after a set_model on a live session the chip names the model asked for,

@@ -174,7 +174,7 @@ export function toggleSessionCards() {
 
 const SURFACE_ACTIONS: Readonly<Record<string, ActionId>> = {
   terminal: 'surface.terminal', review: 'surface.review', browser: 'surface.browser', files: 'surface.files',
-  'source-control': 'surface.source-control', subagents: 'surface.subagents', background: 'surface.background',
+  'source-control': 'surface.source-control', subagents: 'surface.subagents', peers: 'surface.peers', background: 'surface.background',
   'session-info': 'surface.session-info', 'ask-sheet': 'surface.ask-sheet',
 };
 

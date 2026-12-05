@@ -151,7 +151,7 @@ export class Supervision {
     });
     // P5 O2 M2: the asking connection's full set (main-only; `mawsd` will send the union of its clients'); it ends with
     // the connection, ready or not (the connection's own ClientRef, which the runtime ends at a detach or a new serve)
-    // perf-under-load M14: with what it shows and attends, where it says (Interfaces §G)
+    // perf-under-load M12 and M14: with what it shows and attends, where it says (Interfaces §G)
     on('host.interest', async ({ sessions, shown, attended }, { client: holder }) => {
       this.deps.table.setInterest(holder, sessions as AppSessionId[], { ...(shown && { shown: shown as AppSessionId[] }), ...(attended && { attended: attended as AppSessionId[] }) });
     });
