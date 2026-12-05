@@ -159,7 +159,7 @@ export function answered(memory: BoardMemory, key: string, result: BoardActResul
   if (!result.ok) return result.why === 'refused' ? withTask(memory, task, { pending: null }) : withTask(memory, task, { pending: { ...pending!, state: 'not-sent' } });
   const verdict = verdictFor(result, key);
   const act = pending!.line.act;
-  if (verdict === undefined && result.fileMissing?.includes(key) && act !== 'seen' && act !== 'reopen') {
+  if (verdict === undefined && result.fileMissing?.includes(key) && (act === 'done' || act === 'decline' || act === 'comment')) {
     const missing: BoardFileMissing = { v: 1, key, act, verdict: 'refused', reason: 'file-missing' };
     return withTask(memory, task, { pending: null, files: [], verdict: missing });
   }

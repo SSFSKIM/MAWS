@@ -875,11 +875,11 @@ export function pinnedSet(provenance: string): { set: number; digest: string } {
 
 /**
  * The sets after the pinned one that keep every act of it, each taken only under its own digest: B7's steps run on one
- * as on the pin. Set 8 is the Task Board's B8, M1 (doperpowers pull request #747, sminos 1.79.0): it adds the human's
- * deferral and changes nothing B7's steps use. A set is added here by its digest, never by a range of
- * versions, since a later set may drop or change an act.
+ * as on the pin. None since B8's M2 moved the pin to set 8 (doperpowers pull request #747, sminos 1.79.0), which B7's
+ * steps ran on as a later set before. A set is added here by its digest, never by a range of versions, since a later
+ * set may drop or change an act.
  */
-export const LATER_SETS: readonly { set: number; digest: string }[] = [{ set: 8, digest: 'e6aa0063ec784e88f82d027e030aac5a989d22744e1a63381dd8077fd161173c' }];
+export const LATER_SETS: readonly { set: number; digest: string }[] = [];
 
 /**
  * Why the installed board is not one the run holds it to, or null (M8's refusal): its reader (`sminos task list
