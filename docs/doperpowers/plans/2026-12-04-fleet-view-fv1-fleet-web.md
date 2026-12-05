@@ -29,8 +29,8 @@ It is the first part of Fleet Web. The fleet and the message inbox are FV4's and
 - [x] (2026-12-04) M2 — The app, its two Workers, and the gates' wiring. `1490c2138`..`495162282`, review fix `e274a0e18`; gate run 47467656402 green on `static,unit,e2e:fleet-web`; reviewed clean.
 - [x] (2026-12-04) M3 — Pairing, and the Mac that refuses a passkey already listed. `0d4228652`..`963531dac`; gate run 47471003909 green on `static,unit,e2e:fleet-web`; reviewed clean, its three display findings logged in `docs/tech-debt-tracker.md`. `e2e:desk-web-hub` (the real `admin pair` under desk-web's `cards-device`) green on the hosted Macs at `2a137a67c`, run 47480245795.
 - [x] (2026-12-04) M4 — Signing in, and the store as the page reads it. `e50dbbe65`, review fix `0c1797667`; gate run 47485008464 green on `static,unit,e2e:fleet-web`; reviewed clean, its logged findings in `docs/tech-debt-tracker.md`.
-- [ ] M5 — The shell, its places, push and install. Built (`d15c40299`; gate run 47488027591 green on `static,unit,e2e:fleet-web`); in review.
-- [ ] M6 — The deploy's part, and the first landing.
+- [ ] M5 — The shell, its places, push and install. Built (`d15c40299`), review fixes and ux-wave's word pass `724502b40`..`78eefa8e1` (gate run 47534523734 green); its re-review's three retirement findings in their fix, which the first landing's branch review reads.
+- [ ] M6 — The deploy's part, and the first landing. The deploy's part built (`baa22ac59`..`b7af0c284`; gate run 47545423632 green); in review.
 - [ ] The first landing's branch review (doperpowers:review-code, high), its gates, its pull request, whose number goes to CI-opt for the gate's lines. The merge is the landing session's.
 - [ ] The owner's staging acts 1 to 4 ("What the owner does").
 - [ ] M7 — Tasks and Questions mounted. Blocked: H7 on master, with H3 for tasks and H4 for questions.
@@ -287,6 +287,8 @@ What H1 does that its plan did not say, read from its landing and binding here; 
 - **Limits accepted,** each with a line in `docs/tech-debt-tracker.md`. In both, the site then serves only its manifest and icons (M2: no verified assertion reaches it), and the hub still guards every byte of the store, so the cost is the site's availability and never exposure; deploys are rare and run by one owner.
   - *Two hub deploys at once.* The reconciler replaces the application whole, by its id. A deploy that read the destinations before another deploy added a site can write the older list back and drop that site. The read-back above catches it in the deploy that ran last; the next deploy lists the host again.
   - *A hub deploy from a checkout older than this change* writes the application back to the hub's host alone, and knows nothing of the read-back.
+
+- **As built in M6.** The runner's core is tested in Fleet Web's `test/deploy/runner.test.ts`, the hub's own runner suite standing unedited. The JSONC reader is a small string-aware one of the hub's, not a package. Each runner's configuration check runs before the guard reads Access; `guardFleetDeploy` stays `Promise<void>`, and Access's three values come from `accessValues`. Every Access application is read by id before its destinations are judged. A production run asks at `/dev/tty` for the site's host to be typed back. The check after the site's deploy that Access fronts it is one request, not retried. `withdraw-site` writes nothing for a host the application does not list, and refuses on any resolver error but not-found. Fleet Web's `staging-deploy.sh` runs the hub script's own line for the secrets directory, so both follow `DESK_STAGING_SECRETS` with one default (a suite pins it with the variable unset).
 
 **What it does not touch.** Any deploy. `apps/desk-hub/deploy/config.json` and `staging.json`. DNS, the Access account, production: the owner's.
 
