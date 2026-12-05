@@ -8,7 +8,7 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
+import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
 import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
 
 /** What failed in a run's setup, its step 0's: the run stops there and says so, which proves nothing of the board. */
@@ -133,18 +133,21 @@ const PROVENANCE = join(__dirname, '../fixtures/task-board/PROVENANCE.md');
 const pluginVersion = (plugin: string): unknown => (JSON.parse(readFileSync(join(plugin, '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: unknown }).version;
 
 /**
- * M8's refusal: the installed command's reader at the pinned set's version, and the set its plugin ships under the pinned
- * digest (releasedSetProblem), else a SetupFault and the run goes no further; with the versions of the two plugins it
- * runs, which the evidence records.
+ * M8's refusal: the installed command's reader at the pinned set's version or a later set's that keeps its acts
+ * (LATER_SETS), and the set its plugin ships of that version under that set's digest (releasedSetProblem), else a
+ * SetupFault and the run goes no further; with the set it found and the versions of the two plugins it runs, which the
+ * evidence records.
  */
-export async function releasedSetOk(s: SminosScratch & { task: string }): Promise<{ set: number; digest: string; versions: { sminos: unknown; task: unknown } }> {
+export async function releasedSetOk(s: SminosScratch & { task: string }): Promise<{ set: number; digest: string; pin: { set: number; digest: string }; versions: { sminos: unknown; task: unknown } }> {
   const pin = pinnedSet(readFileSync(PROVENANCE, 'utf8'));
+  const held = [pin, ...LATER_SETS];
   const plugin = dirname(dirname(s.sminos));
   const manifest = join(plugin, 'types', 'tasks', 'MANIFEST.json');
   const r = await boardSminos(s, ['task', 'list', '--json']);
-  const why = r.status !== 0 ? `sminos task list --json exited ${r.status}: ${r.stderr.slice(-500)}` : releasedSetProblem(r.stdout, existsSync(manifest) ? readFileSync(manifest, 'utf8') : '', pin);
-  if (why !== null) throw new SetupFault(`B7’s steps run on the installed board at the pinned set (version ${pin.set}, digest ${pin.digest}) alone: ${why}`);
-  return { ...pin, versions: { sminos: pluginVersion(plugin), task: pluginVersion(dirname(dirname(s.task))) } };
+  const why = r.status !== 0 ? `sminos task list --json exited ${r.status}: ${r.stderr.slice(-500)}` : releasedSetProblem(r.stdout, existsSync(manifest) ? readFileSync(manifest, 'utf8') : '', held);
+  if (why !== null) throw new SetupFault(`B7’s steps run on the installed board at the pinned set (version ${pin.set}, digest ${pin.digest}) or a later set that keeps its acts (${LATER_SETS.map((l) => `version ${l.set}, digest ${l.digest}`).join('; ')}) alone: ${why}`);
+  const set = (JSON.parse(r.stdout) as { set: number }).set;
+  return { ...held.find((h) => h.set === set)!, pin, versions: { sminos: pluginVersion(plugin), task: pluginVersion(dirname(dirname(s.task))) } };
 }
 
 /**

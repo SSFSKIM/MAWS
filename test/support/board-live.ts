@@ -874,11 +874,21 @@ export function pinnedSet(provenance: string): { set: number; digest: string } {
 }
 
 /**
- * Why the installed board is not the one the run holds it to, or null (M8's refusal): its reader (`sminos task list
- * --json`'s output) gives the pinned set's version, and the set its plugin ships (`types/tasks/MANIFEST.json`) is of
- * that version under the pinned digest. Never a plugin's version: a later release may ship the same set.
+ * The sets after the pinned one that keep every act of it, each taken only under its own digest: B7's steps run on one
+ * as on the pin. Set 8 is the Task Board's B8, M1 (doperpowers pull request #747, sminos 1.79.0): it adds the human's
+ * deferral and changes nothing B7's steps use. A set is added here by its digest, never by a range of
+ * versions, since a later set may drop or change an act.
  */
-export function releasedSetProblem(reader: string, manifest: string, pin: { set: number; digest: string }): string | null {
+export const LATER_SETS: readonly { set: number; digest: string }[] = [{ set: 8, digest: 'e6aa0063ec784e88f82d027e030aac5a989d22744e1a63381dd8077fd161173c' }];
+
+/**
+ * Why the installed board is not one the run holds it to, or null (M8's refusal): its reader (`sminos task list
+ * --json`'s output) gives the version of one of the `held` sets (the pin, then LATER_SETS), and the set its plugin
+ * ships (`types/tasks/MANIFEST.json`) is of that version under that set's digest. Never a plugin's version: a later
+ * release may ship the same set.
+ */
+export function releasedSetProblem(reader: string, manifest: string, held: readonly { set: number; digest: string }[]): string | null {
+  const names = held.map((h) => h.set).join(' or ');
   let read: unknown;
   try {
     read = JSON.parse(reader);
@@ -887,15 +897,16 @@ export function releasedSetProblem(reader: string, manifest: string, pin: { set:
   }
   const set = (read as { set?: unknown } | null)?.set;
   if (typeof set !== 'number' || !Number.isInteger(set)) return 'the installed reader gives no set';
-  if (set !== pin.set) return `the installed reader gives set ${set}, not the pinned set’s ${pin.set}`;
+  const want = held.find((h) => h.set === set);
+  if (want === undefined) return `the installed reader gives set ${set}, not ${names}`;
   let shipped: { version?: unknown; digest?: unknown } | null;
   try {
     shipped = JSON.parse(manifest) as { version?: unknown; digest?: unknown } | null;
   } catch {
     return 'the installed plugin’s types/tasks/MANIFEST.json is not JSON';
   }
-  if (shipped?.version !== pin.set) return `the installed set is of version ${String(shipped?.version)}, not the pinned set’s ${pin.set}`;
-  if (shipped.digest !== pin.digest) return `the installed set’s digest ${String(shipped.digest)}, not the pin’s ${pin.digest}`;
+  if (shipped?.version !== want.set) return `the installed set is of version ${String(shipped?.version)}, not the reader’s ${want.set}`;
+  if (shipped.digest !== want.digest) return `the installed set’s digest ${String(shipped.digest)}, not set ${want.set}’s ${want.digest}`;
   return null;
 }
 
