@@ -1,10 +1,10 @@
 // What the list and the card say of a task (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The look",
 // K4 to K14), from the pin's own examples changed only where a case needs it.
 import { formatClock, formatDayTime, formatShortDate } from '@shared/app/date-format';
-import type { BoardOutcome } from '@shared/task-board/model';
+import type { BoardCloser, BoardOutcome, BoardTask } from '@shared/task-board/model';
 import { describe, expect, it } from 'vitest';
 import { pinTask } from './test-support/pin';
-import { askerName, askerSentence, closedOrder, closingOf, cutTo, dayOf, deferDays, dueOf, historyOf, laterDay, sentLine, shortDayOf, stateWord, subagentOf, weekdayOf, whenOf } from './words';
+import { askerName, askerSentence, closedHowOf, closedOrder, closerOf, closingOf, cutTo, dayOf, deferDays, dueOf, historyOf, laterDay, sentLine, shortDayOf, stateWord, subagentOf, weekdayOf, whenOf } from './words';
 
 const AGENT = { session: '5eed0000-0000-4000-8000-0000000000a1', alias: 'importer', agent: null };
 const outcome = (changes: Partial<BoardOutcome> = {}): BoardOutcome => ({ key: 't1.1', seq: 4, kind: 'done', at: '2026-11-27T16:15:00.000Z', revision: 2, text: 'logged in', wake: false, shown: null, send: null, endedLine: null, ...changes });
@@ -204,6 +204,101 @@ describe('a deferral (B8)', () => {
     ]);
     // an outcome whose deferral the service dropped (a reader under the set's version 8; L14) is drawn nowhere, as before
     expect(historyOf(pinTask({ comments: [], outcomes: [{ ...told, deferred: undefined }, { ...again, deferred: null }] }), 0)).toEqual([]);
+  });
+});
+
+describe('who closed a task (B8, M6; L38, K54 to K56, K59)', () => {
+  const RELAY: BoardCloser = { thread: '7d000000-0000-4000-8000-0000000000b2', session: '5eed0000-0000-4000-8000-0000000000a2', alias: 'relay-fix', project: '1c0de000-0000-5000-8000-0000000000aa' };
+  const OWN: BoardCloser = { thread: '7d000000-0000-4000-8000-0000000000b1', session: '5eed0000-0000-4000-8000-0000000000a1', alias: 'alpha', project: null };
+  const NAMELESS: BoardCloser = { ...RELAY, alias: null };
+  const at = (minute: number) => `2026-11-27T16:${String(minute).padStart(2, '0')}:00.000Z`;
+  // the pin's t14: another session's done, told by an outcome of form 5 that names it
+  const toldDone = outcome({ key: 't1.1', seq: 34, kind: 'done', text: 'ran the migration', form: 5, by: RELAY, at: at(15), revision: 1 });
+  const byRelay = pinTask({ state: 'done', comments: [], outcomes: [toldDone], closed: { how: 'done', seq: 34, at: at(15), text: 'ran the migration', by: RELAY } });
+  // the pin's t15's first closing: a session's own done, which made no outcome and stands in `closings`
+  const ownEntry = { how: 'done' as const, seq: 35, at: at(16), text: 'merged it myself', by: OWN };
+  const byItself = pinTask({ state: 'done', comments: [], outcomes: [], closed: { how: 'done', seq: 35, at: at(16), text: 'merged it myself', by: OWN }, closings: [ownEntry] });
+  // the pin's t16: the human's dismissal
+  const dismissal = { how: 'done' as const, seq: 38, at: at(20), text: 'already merged', dismissed: true as const };
+  const dismissed = pinTask({ state: 'done', comments: [], outcomes: [], closed: { how: 'done', seq: 38, at: at(20), text: 'already merged', dismissed: true }, closings: [dismissal] });
+  const byYou = pinTask({ state: 'done', comments: [], outcomes: [outcome({ key: 't1.1', seq: 4 })], closed: { how: 'done', seq: 4, at: at(15), text: 'logged in' } });
+  // reopened, by the human (B6's reopens, with the closing in `was`) or by a session (a comment; nothing in `reopens`)
+  const humanReopen = (task: BoardTask, seq: number): BoardTask => ({ ...task, state: 'open', closed: null, revision: 2, reopens: [{ seq, at: at(40), text: 'not yet', was: task.closed! }] });
+  const reopenOutcome = outcome({ key: 't1.2', seq: 50, kind: 'comment', text: '', form: 6, by: { ...OWN, session: '5eed0000-0000-4000-8000-0000000000a3', alias: 'gamma' }, at: at(45), revision: 2, wake: false });
+  const sessionReopen = (task: BoardTask, key: string | null): BoardTask => ({
+    ...task,
+    state: 'open',
+    closed: null,
+    revision: 2,
+    comments: [{ n: 1, seq: 50, by: { session: '5eed0000-0000-4000-8000-0000000000a3', alias: 'gamma', agent: null }, at: at(45), text: 'the migration did not run', outcome: key }],
+    outcomes: key === null ? task.outcomes : [...task.outcomes, reopenOutcome],
+  });
+
+  it('closerOf: a session by its alias, else "session" and the first eight of its id; a dismissal; the person where neither is there', () => {
+    expect(closerOf({ by: RELAY })).toEqual({ who: 'session', name: 'relay-fix', session: RELAY.session });
+    expect(closerOf({ by: NAMELESS })).toEqual({ who: 'session', name: 'session 5eed0000', session: RELAY.session });
+    expect(closerOf({ dismissed: true })).toEqual({ who: 'dismissed' });
+    expect(closerOf({ dismissed: true, by: RELAY })).toEqual({ who: 'dismissed' });
+    expect(closerOf({})).toEqual({ who: 'person' });
+    expect(closerOf({ dismissed: false })).toEqual({ who: 'person' });
+  });
+
+  it('what a Closed row and a closing say (K54): "Done by" the name, "Dismissed", "Done by you", and the other closings as before', () => {
+    expect(closedHowOf(byRelay.closed!)).toBe('Done by relay-fix');
+    expect(closedHowOf({ how: 'done', by: NAMELESS })).toBe('Done by session 5eed0000');
+    expect(closedHowOf(byItself.closed!)).toBe('Done by alpha');
+    expect(closedHowOf(dismissed.closed!)).toBe('Dismissed');
+    expect(closedHowOf(byYou.closed!)).toBe('Done by you');
+    expect(closedHowOf({ how: 'declined' })).toBe('Declined by you');
+    expect(closedHowOf({ how: 'withdrawn' })).toBe('Withdrawn by its session');
+  });
+
+  it('closingOf names the closer of a done, with the outcome that told of another session’s, and none for a session’s own or a dismissal', () => {
+    expect(closingOf(byRelay)).toMatchObject({ how: 'done', text: 'ran the migration', closer: { who: 'session', name: 'relay-fix' }, outcome: { key: 't1.1' } });
+    expect(closingOf(byItself)).toMatchObject({ how: 'done', closer: { who: 'session', name: 'alpha' }, outcome: null });
+    expect(closingOf(dismissed)).toMatchObject({ how: 'done', text: 'already merged', closer: { who: 'dismissed' }, outcome: null });
+    expect(closingOf(byYou)).toMatchObject({ closer: { who: 'person' }, outcome: { key: 't1.1' } });
+    // the closing that stands is the closing's, not the history's: nothing of it twice
+    expect(historyOf(byRelay, 0)).toEqual([]);
+    expect(historyOf(byItself, 0)).toEqual([]);
+    expect(historyOf(dismissed, 0)).toEqual([]);
+  });
+
+  it('a closing a reopen undid is one entry of the history (K56), by the human’s reopen or by a session’s, told or not', () => {
+    const relayEntry = { kind: 'closed', seq: 34, at: at(15), closer: { who: 'session', name: 'relay-fix', session: RELAY.session }, text: 'ran the migration', outcome: toldDone, files: [] };
+    const ownClosed = { kind: 'closed', seq: 35, at: at(16), closer: { who: 'session', name: 'alpha', session: OWN.session }, text: 'merged it myself', outcome: null, files: [] };
+    const dismissedEntry = { kind: 'closed', seq: 38, at: at(20), closer: { who: 'dismissed' }, text: 'already merged', outcome: null, files: [] };
+    // the human's reopen: the closing, then the reopen; nothing read from `was`
+    expect(historyOf(humanReopen(byRelay, 40), 0, 9)).toEqual([relayEntry, { kind: 'person', seq: 40, at: at(40), act: 'reopen', text: 'not yet', outcome: null }]);
+    expect(historyOf(humanReopen(byItself, 40), 0, 9)).toEqual([ownClosed, { kind: 'person', seq: 40, at: at(40), act: 'reopen', text: 'not yet', outcome: null }]);
+    expect(historyOf(humanReopen(dismissed, 40), 0, 9)).toEqual([dismissedEntry, { kind: 'person', seq: 40, at: at(40), act: 'reopen', text: 'not yet', outcome: null }]);
+    // a session's reopen: the closing, then that session's comment, carrying its outcome where it was told (K59)
+    const gamma = { kind: 'agent', seq: 50, at: at(45), who: 'gamma', session: '5eed0000-0000-4000-8000-0000000000a3', text: 'the migration did not run', isNew: true, files: [] };
+    expect(historyOf(sessionReopen(byRelay, 't1.2'), 0, 9)).toEqual([relayEntry, { ...gamma, outcome: reopenOutcome }]);
+    expect(historyOf(sessionReopen(dismissed, 't1.2'), 0, 9)).toEqual([dismissedEntry, { ...gamma, outcome: reopenOutcome }]);
+    // a reopen of the session's own task tells nobody: its comment names no outcome, and carries none
+    expect(historyOf(sessionReopen(byItself, null), 0, 9)).toEqual([ownClosed, { ...gamma, outcome: null }]);
+    // through a reader that gives no `set` the closings are drawn all the same: they are facts of a step no reader judges (L35)
+    expect(historyOf(sessionReopen(dismissed, 't1.2'), 0)).toEqual([dismissedEntry, { ...gamma, outcome: reopenOutcome }]);
+  });
+
+  it('closed again after a reopen: each closing once, the one that stands the closing’s, the others the history’s', () => {
+    const reopened = sessionReopen(byItself, null);
+    const again = { ...dismissal, seq: 52 };
+    const closedAgain = { ...reopened, state: 'done' as const, revision: 2, closed: again, closings: [ownEntry, again] };
+    expect(historyOf(closedAgain, 0, 9).map((entry) => [entry.kind, entry.seq])).toEqual([
+      ['closed', 35],
+      ['agent', 50],
+    ]);
+    expect(closingOf(closedAgain)).toMatchObject({ closer: { who: 'dismissed' } });
+  });
+
+  it('the person’s own done a reopen undid stays the person’s act, as before; an agent’s comment that names no outcome carries none', () => {
+    const reopened = humanReopen(byYou, 40);
+    expect(historyOf(reopened, 0, 9).map((entry) => (entry.kind === 'person' ? [entry.kind, entry.act] : [entry.kind]))).toEqual([
+      ['person', 'done'],
+      ['person', 'reopen'],
+    ]);
   });
 });
 

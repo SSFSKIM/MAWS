@@ -3,11 +3,11 @@
 // wake word is the board's last read's, and a key is a lower-case UUID made without a secure context's API (T21).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StageAnswer } from '@shared/attached-files/stage';
-import { commentLine, deferLine, doneLine, lineText, reopenLine, undeferLine } from '@shared/task-board/lines';
+import { commentLine, deferLine, dismissLine, doneLine, lineText, reopenLine, undeferLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import type { BoardApi } from '../api';
 import { BOARD_WORDS } from '../../../../src/renderer/src/task-board';
-import { pageBoardHost, withDefers } from './host';
+import { pageBoardHost, withDefers, withDismisses } from './host';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -194,6 +194,58 @@ describe('the page’s board host', () => {
       answer = DEFERRED;
       expect(await deferring.act({ ...DEFER, text: 'something else' })).toEqual(DEFERRED);
       expect(sent, 'the line kept under its key, byte for byte').toEqual([[DEFER], [DEFER]]);
+    });
+  });
+
+  // The Task Board's B8 (§47, L36, L39): the board's view hands the page's host on with the store's word on dismissals too
+  describe('a dismissal (B8, M6)', () => {
+    const DISMISS = dismissLine({ key: KEY, task: 't1', revision: 2, text: 'already merged' });
+    const DISMISSED: BoardActResult = { ok: true, verdicts: [], dismissed: [{ v: 1, key: KEY, act: 'dismiss', verdict: 'applied', task: 't1', revision: 2, state: 'done' }] };
+
+    it('says whether the door and the service take one from the store, each time it is asked; everything else is the host’s own, its word on deferrals among it', () => {
+      let takes = false;
+      const { host } = harness();
+      const dismissing = withDismisses(withDefers(host, () => true), () => takes);
+      expect(dismissing.takesDismiss).toBe(false);
+      takes = true;
+      expect(dismissing.takesDismiss).toBe(true);
+      expect([dismissing.takesDefer, dismissing.takesReopen, dismissing.current('t1')]).toEqual([true, true, true]);
+      expect(dismissing.file).toBe(host.file);
+    });
+
+    it('sends one only while the store says so, a new one only for a task that is current, and makes no request otherwise', async () => {
+      let takes = false;
+      let current = true;
+      const { host, api, sent } = harness(() => current, undefined, () => DISMISSED);
+      const dismissing = withDismisses(host, () => takes);
+      expect(await dismissing.act(DISMISS)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead });
+      expect(api.act).not.toHaveBeenCalled();
+      takes = true;
+      current = false;
+      expect(await dismissing.act(DISMISS), 'a card not current sends no new line (L39)').toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).not.toHaveBeenCalled();
+      current = true;
+      expect(await dismissing.act(DISMISS)).toEqual(DISMISSED);
+      expect(sent).toEqual([[DISMISS]]);
+      const done = doneLine({ key: '5eed0000-0000-4000-8000-00000000c002', task: 't1', revision: 2, text: '', wake: null });
+      takes = false;
+      await dismissing.act(done);
+      expect(sent.at(-1), 'every other line is the host’s own to send').toEqual([done]);
+    });
+
+    it('holds one it sent before and not yet answered while the store does not say so, then sends it again as it was, under its key (P11)', async () => {
+      let takes = true;
+      let answer: BoardActResult = BUSY;
+      const { host, api, sent } = harness(() => true, undefined, () => answer);
+      const dismissing = withDismisses(host, () => takes);
+      await dismissing.act(DISMISS);
+      takes = false;
+      expect(await dismissing.act(DISMISS)).toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).toHaveBeenCalledTimes(1);
+      takes = true;
+      answer = DISMISSED;
+      expect(await dismissing.act({ ...DISMISS, text: 'something else' })).toEqual(DISMISSED);
+      expect(sent, 'the line kept under its key, byte for byte').toEqual([[DISMISS], [DISMISS]]);
     });
   });
 

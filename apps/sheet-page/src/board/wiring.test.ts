@@ -4,7 +4,7 @@
 // the board's routes. No new press goes out on a card older than its connection; a line sent before goes again as the
 // bytes it was.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { commentLine, deferLine, doneLine, reopenLine } from '@shared/task-board/lines';
+import { commentLine, deferLine, dismissLine, doneLine, reopenLine } from '@shared/task-board/lines';
 import type { BoardTask } from '@shared/task-board/model';
 import { pinTask } from '../../../../src/renderer/src/task-board/test-support/pin';
 import { createApi } from '../api';
@@ -12,7 +12,7 @@ import { connect, RETRY_MS, type LiveSocket } from '../live';
 import { pageLive } from '../page-live';
 import { macOf, proofKeyOf } from '../proof';
 import { createStore } from '../store';
-import { pageBoardHost, withDefers } from './host';
+import { pageBoardHost, withDefers, withDismisses } from './host';
 import { createBoardStore, wakesMawsOf } from './store';
 
 const PAIRING = { id: '0a1b2c3d', credential: Buffer.alloc(32, 7).toString('base64url') };
@@ -286,5 +286,30 @@ describe('the board’s live wiring (P21)', () => {
     await going;
     sockets[0]!.end(1006);
     expect(deferring.takesDefer, 'the connection that read it is gone').toBe(false);
+  });
+
+  // The Task Board's B8 (§47, L36): and with the store's word on dismissals
+  it('takes a dismissal only on a board read of the present connection at the set’s version 9 with the service’s word, and none goes otherwise', async () => {
+    const { board, host } = wired();
+    const dismissing = withDismisses(host, board.takesDismiss);
+    sockets[0]!.serve();
+    const nine = (dismisses: boolean) => json({ ok: true, board: { v: 1, seq: 3, tasks: [pinTask()], set: 9 }, defers: true, ...(dismisses && { dismisses: true }) });
+    reads()[0]!.done(nine(false));
+    await flush();
+    expect(dismissing.takesDismiss, 'set 9 and no word of the service: a daemon of B8a').toBe(false);
+    const line = dismissLine({ key: '5eed0000-0000-4000-8000-00000000c071', task: 't1', revision: 2, text: '' });
+    expect(await dismissing.act(line)).toMatchObject({ ok: false, why: 'failed' });
+    expect(acts()).toHaveLength(0);
+    sockets[0]!.say({ t: 'board', stamp: '+' });
+    reads()[1]!.done(nine(true));
+    await flush();
+    expect(dismissing.takesDismiss).toBe(true);
+    const going = dismissing.act(line);
+    await flush();
+    expect(acts()).toHaveLength(1);
+    acts()[0]!.done(json({ ok: true, verdicts: [], dismissed: [{ v: 1, key: line.key, act: 'dismiss', verdict: 'applied', task: 't1', revision: 2, state: 'done' }] }));
+    await going;
+    sockets[0]!.end(1006);
+    expect(dismissing.takesDismiss, 'the connection that read it is gone').toBe(false);
   });
 });

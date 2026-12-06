@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatDateTime, formatShortDate } from '@shared/app/date-format';
-import type { BoardActLine, BoardActResult, BoardDeferVerdict, BoardRead, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import type { BoardActLine, BoardActResult, BoardCloser, BoardDeferVerdict, BoardDismissVerdict, BoardOutcome, BoardRead, BoardTask, BoardVerdict } from '@shared/task-board/model';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
 import { attach, checked, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, staged, type BoardMemory } from './memory';
@@ -30,7 +30,7 @@ const applied = (line: BoardActLine): BoardVerdict => {
 };
 
 // What the door answers a line by default: applied, a reopen's in `reopened` beside the verdicts (B6's W12), a defer's
-// and an undefer's in `deferred` (B8's L15)
+// and an undefer's in `deferred` (B8's L15), a dismissal's in `dismissed` (B8's L36)
 const appliedResult = (line: BoardActLine): BoardActResult =>
   line.act === 'reopen'
     ? { ok: true, verdicts: [], reopened: [{ v: 1, key: line.key, act: 'reopen', verdict: 'applied', task: line.task, revision: line.revision + 1, state: 'open' }] }
@@ -38,7 +38,9 @@ const appliedResult = (line: BoardActLine): BoardActResult =>
       ? { ok: true, verdicts: [], deferred: [{ v: 1, key: line.key, act: 'defer', verdict: 'applied', task: line.task, revision: line.revision, state: 'open', outcome: `${line.task}.1`, told: 'now' }] }
       : line.act === 'undefer'
         ? { ok: true, verdicts: [], deferred: [{ v: 1, key: line.key, act: 'undefer', verdict: 'applied', task: line.task, revision: 2, state: 'open' }] }
-        : { ok: true, verdicts: [applied(line)] };
+        : line.act === 'dismiss'
+          ? { ok: true, verdicts: [], dismissed: [{ v: 1, key: line.key, act: 'dismiss', verdict: 'applied', task: line.task, revision: line.revision, state: 'done' }] }
+          : { ok: true, verdicts: [applied(line)] };
 
 function recordingHost(changes: Partial<TaskBoardHost> = {}) {
   const lines: BoardActLine[] = [];
@@ -1336,5 +1338,204 @@ describe('Later, Defer and Move to Open (B8)', () => {
     expect(rows()).toEqual(['t9', 't13']);
     expect(within(cardOf('t9')).queryByRole('button', { name: 'Defer' })).toBeNull();
     expect(within(cardOf('t9')).queryByRole('button', { name: 'Move to Open' })).toBeNull();
+  });
+});
+
+describe('Dismiss, and who closed a task (B8, M6)', () => {
+  const RELAY: BoardCloser = { thread: '7d000000-0000-4000-8000-0000000000b2', session: '5eed0000-0000-4000-8000-0000000000a2', alias: 'relay-fix', project: null };
+  const at = (minute: number) => `2026-11-27T16:${String(minute).padStart(2, '0')}:00.000Z`;
+  // a read as the service of B8's M5 answers it over a sminos of version 9: its `set`, and its words on deferrals and dismissals
+  const at9 = (tasks: BoardTask[], seq = 3): BoardRead => ({ ok: true, board: { v: 1, seq, tasks, set: 9 }, defers: true, dismisses: true });
+  const OPEN = TASKS.map((task) => ({ ...task, updated: false }));
+  const acts = (id: string) => [...cardOf(id).querySelectorAll('[data-task-acts] button')].map((button) => button.textContent);
+  const dismissButton = (id: string) => within(cardOf(id)).getByRole('button', { name: 'Dismiss' }) as HTMLButtonElement;
+  const dismissals = (host: { lines: BoardActLine[] }) => host.lines.filter((line) => line.act === 'dismiss');
+  const type = (id: string, text: string) => fireEvent.change(screen.getByLabelText(`Your note on ${id}`), { target: { value: text } });
+  const told = (changes: Partial<BoardOutcome> = {}): BoardOutcome => ({ key: 't8.1', seq: 4, kind: 'done', at: at(15), revision: 1, text: 'Ran the migration, see `notes/run.md`.', wake: false, shown: null, send: { state: 'sent', how: 'notice', at: at(16), session: '5eed0000-0000-4000-8000-0000000000a1', agent: null, liveOnly: true, project: null, answer: 'sent' }, endedLine: null, form: 5, by: RELAY, ...changes });
+  const closedBy = (id: string, closed: NonNullable<BoardTask['closed']>, more: Partial<BoardTask> = {}) => pinTask({ id, state: 'done', updated: false, comments: [], outcomes: [], closed, ...more });
+  const BY_RELAY = closedBy('t8', { how: 'done', seq: 4, at: at(15), text: 'Ran the migration, see `notes/run.md`.', by: RELAY }, { outcomes: [told()] });
+  const BY_NAMELESS = closedBy('t6', { how: 'done', seq: 5, at: at(17), text: 'checked', by: { ...RELAY, alias: null } }, { closings: [{ how: 'done', seq: 5, at: at(17), text: 'checked', by: { ...RELAY, alias: null } }] });
+  const DISMISSED = closedBy('t5', { how: 'done', seq: 6, at: at(20), text: 'already merged', dismissed: true }, { closings: [{ how: 'done', seq: 6, at: at(20), text: 'already merged', dismissed: true }] });
+  const BY_YOU = closedBy('t2', { how: 'done', seq: 3, at: at(10), text: 'Paid.' }, { outcomes: [told({ key: 't2.1', seq: 3, text: 'Paid.', form: undefined, by: null })] });
+
+  it('an open card’s row of acts is Decline, Defer, Comment, Dismiss, Done where the host takes a dismissal, and Dismiss is pressable with the field empty (K53)', () => {
+    wide();
+    render(<Surface host={recordingHost({ takesDefer: true, takesDismiss: true })} board={at9(OPEN)} chosen="t7" />);
+    expect(acts('t7')).toEqual(['Decline', 'Defer', 'Comment', 'Dismiss', 'Done']);
+    expect(dismissButton('t7').disabled).toBe(false);
+    expect(dismissButton('t7').title).toBe('Close it as done. Nobody is told.');
+  });
+
+  it('pressed with a note, hands the door exactly one dismiss line: the task, its revision, the note, a fresh key, no wake and no file; applied, the note goes and the list stays on its tab (L39)', async () => {
+    const host = recordingHost({ takesDismiss: true });
+    wide();
+    render(<Surface host={host} board={at9(OPEN)} />);
+    fireEvent.click(row('t7'));
+    type('t7', 'already merged');
+    fireEvent.click(dismissButton('t7'));
+    await settle();
+    expect(dismissals(host)).toEqual([{ v: 1, key: expect.stringMatching(/^[0-9a-f-]{36}$/), act: 'dismiss', task: 't7', revision: 2, text: 'already merged' }]);
+    expect(Object.keys(dismissals(host)[0]!)).toEqual(['v', 'key', 'act', 'task', 'revision', 'text']);
+    expect((screen.getByLabelText('Your note on t7') as HTMLTextAreaElement).value).toBe('');
+    expect(screen.getByRole('tab', { name: /^Open/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('a deferred task’s card offers Dismiss too, directly before Done', () => {
+    wide();
+    const deferred = OPEN.map((task) => (task.id === 't9' ? { ...task, deferred: { seq: 9, at: at(20), until: null, text: '', outcome: 't9.1' } } : task));
+    render(<Surface host={recordingHost({ takesDefer: true, takesDismiss: true })} board={at9(deferred)} chosen="t9" />);
+    expect(acts('t9').slice(-2)).toEqual(['Dismiss', 'Done']);
+  });
+
+  it('the wake box is not Dismiss’s: on a stopped asker’s blocking card, ticked, the dismiss line carries no wake and a Done still carries true (L39)', async () => {
+    const host = recordingHost({ takesDismiss: true });
+    wide();
+    render(<Surface host={host} board={at9(OPEN)} chosen="t9" />);
+    expect((within(cardOf('t9')).getByRole('checkbox') as HTMLElement).getAttribute('data-state')).toBe('checked');
+    fireEvent.click(dismissButton('t9'));
+    await settle();
+    expect(dismissals(host)[0]).not.toHaveProperty('wake');
+    // the board not read again, the card is still open: a Done pressed on it carries the box, unmoved
+    fireEvent.click(within(cardOf('t9')).getByRole('button', { name: 'Done' }));
+    await settle();
+    expect(host.lines.filter((line) => line.act === 'done').at(-1)).toMatchObject({ task: 't9', wake: true });
+  });
+
+  it('no file is dropped in silence: with a file attached Dismiss is disabled and its title says why; removed, it is pressable (L39, K53)', () => {
+    wide();
+    const SHOT = { id: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', kind: 'image/png' as const, bytes: 28 };
+    const withFile = staged(checked(attach(EMPTY_BOARD_MEMORY, 't7', 'r1', 'shot.png'), 't7', 'r1', { ok: true, kind: 'image/png' }), 't7', 'r1', { ok: true, file: SHOT });
+    const { unmount } = render(<Surface host={recordingHost({ takesDismiss: true })} board={at9(OPEN)} chosen="t7" memory={withFile} />);
+    expect(dismissButton('t7').disabled).toBe(true);
+    expect(dismissButton('t7').title).toBe('A dismissal carries no file. Remove it, or choose Done.');
+    unmount();
+    render(<Surface host={recordingHost({ takesDismiss: true })} board={at9(OPEN)} chosen="t7" memory={{ ...withFile, tasks: { t7: { ...withFile.tasks.t7!, files: [] } } }} />);
+    expect(dismissButton('t7').disabled).toBe(false);
+  });
+
+  it('what the door refused is said on the card: stale with the note kept (K57); closed at the list’s head; one not answered is offered again byte for byte (P11)', async () => {
+    const host = recordingHost({ takesDismiss: true });
+    const refused = (verdict: Partial<BoardDismissVerdict>) => (line: BoardActLine): BoardActResult => ({ ok: true, verdicts: [], dismissed: [{ v: 1, key: line.key, act: 'dismiss', ...verdict } as BoardDismissVerdict] });
+    wide();
+    render(<Surface host={host} board={at9(OPEN)} chosen="t7" />);
+    type('t7', 'already merged');
+    host.answer(refused({ verdict: 'stale', task: 't7', revision: 3, state: 'open' }));
+    fireEvent.click(dismissButton('t7'));
+    await settle();
+    expect(cardOf('t7').querySelector('[data-task-stale]')!.textContent).toBe('The task changed before your Dismiss arrived, so nothing was applied. Your note is kept. Read it again, then choose Dismiss.');
+    expect((screen.getByLabelText('Your note on t7') as HTMLTextAreaElement).value).toBe('already merged');
+    host.answer(refused({ verdict: 'closed', task: 't7', revision: 2, state: 'declined' }));
+    fireEvent.click(dismissButton('t7'));
+    await settle();
+    expect(document.querySelector('[data-task-second="t7"]')!.textContent).toBe('t7 was already declined');
+    host.answer(() => ({ ok: false, why: 'failed', message: 'no answer' }));
+    fireEvent.click(dismissButton('t7'));
+    await settle();
+    expect(within(cardOf('t7')).queryByRole('button', { name: 'Dismiss' }), 'Send again is the card’s only action').toBeNull();
+    fireEvent.click(within(cardOf('t7')).getByRole('button', { name: 'Send again' }));
+    await settle();
+    const [, , first, second] = dismissals(host);
+    expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+  });
+
+  it('no Dismiss where the host does not say the connection takes one; not pressable on a card that is not current (L36, L39)', () => {
+    wide();
+    const { rerender } = render(<Surface host={recordingHost({ takesDefer: true })} board={at9(OPEN)} chosen="t7" />);
+    expect(acts('t7')).toEqual(['Decline', 'Defer', 'Comment', 'Done']);
+    rerender(<Surface host={recordingHost({ takesDismiss: true, current: () => false })} board={at9(OPEN)} chosen="t7" />);
+    expect(dismissButton('t7').disabled).toBe(true);
+  });
+
+  it('is asked of the host again at the press: one that no longer takes a dismissal sends nothing', async () => {
+    let takes = true;
+    const host = recordingHost();
+    Object.defineProperty(host, 'takesDismiss', { get: () => takes });
+    wide();
+    render(<Surface host={host} board={at9(OPEN)} chosen="t7" />);
+    takes = false;
+    fireEvent.click(dismissButton('t7'));
+    await settle();
+    expect(dismissals(host)).toEqual([]);
+  });
+
+  it('a Closed row says who closed it: "Done by" the session’s name, "Dismissed", and "Done by you" as before (K54)', async () => {
+    render(<Surface host={recordingHost()} board={at9(OPEN)} closed={at9([BY_RELAY, BY_NAMELESS, DISMISSED, BY_YOU], 8)} />);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Closed' }));
+    const who = (id: string) => document.querySelector(`[data-task-row="${id}"] [data-task-who]`)!;
+    expect(who('t8').textContent).toMatch(/^Done by relay-fix · /);
+    expect(who('t6').textContent).toMatch(/^Done by session 5eed0000 · /);
+    expect(who('t5').textContent).toMatch(/^Dismissed · /);
+    expect(who('t2').textContent).toMatch(/^Done by you · /);
+    expect(['t8', 't6', 't5', 't2'].map((id) => who(id).getAttribute('data-task-closer'))).toEqual(['session', 'session', 'dismissed', 'person']);
+  });
+
+  it('a closed card’s closing says the same in its head, a session’s note as Markdown with the line on what was sent, a dismissal’s plain with "Nobody was told." (K55)', () => {
+    wide();
+    const { unmount } = render(<Surface host={recordingHost()} board={at9([])} closed={at9([BY_RELAY])} chosen="t8" />);
+    const closing = () => cardOf(document.querySelector('[data-task-card]')!.getAttribute('data-task-card')!).querySelector('[data-task-closing="done"]')!;
+    expect(closing().getAttribute('data-task-closer')).toBe('session');
+    expect(closing().textContent).toMatch(/^Done by relay-fix/);
+    expect(closing().querySelector('code')!.textContent, 'the note drawn as Markdown').toBe('notes/run.md');
+    expect(closing().querySelector('[data-task-sent]')!.textContent).toBe('Sent to session 5eed0000');
+    expect(closing().querySelector('[data-task-nobody-told]')).toBeNull();
+    unmount();
+    const second = render(<Surface host={recordingHost()} board={at9([])} closed={at9([DISMISSED])} chosen="t5" />);
+    expect(closing().getAttribute('data-task-closer')).toBe('dismissed');
+    expect(closing().textContent).toMatch(/^Dismissed/);
+    expect(closing().querySelector('p')!.textContent).toBe('already merged');
+    expect(closing().querySelector('[data-task-nobody-told]')!.textContent).toBe('Nobody was told.');
+    expect(closing().querySelector('[data-task-sent]')).toBeNull();
+    second.unmount();
+    const third = render(<Surface host={recordingHost()} board={at9([])} closed={at9([BY_NAMELESS])} chosen="t6" />);
+    expect(closing().textContent).toMatch(/^Done by session 5eed0000/);
+    expect(closing().querySelector('[data-task-sent]'), 'a session’s own done told nobody').toBeNull();
+    third.unmount();
+    render(<Surface host={recordingHost()} board={at9([])} closed={at9([BY_YOU])} chosen="t2" />);
+    expect(closing().getAttribute('data-task-closer')).toBe('person');
+    expect(closing().textContent).toMatch(/^Done by you/);
+  });
+
+  it('under a done card that offers no Reopen, K58’s sentence where the card’s set is 9 or more, and today’s where it is 8', () => {
+    wide();
+    const { unmount } = render(<Surface host={recordingHost()} board={at9([])} closed={at9([BY_YOU])} chosen="t2" />);
+    expect(cardOf('t2').textContent).toContain('Any session can reopen it. It is kept for 30 days.');
+    unmount();
+    render(<Surface host={recordingHost()} board={at9([])} closed={{ ok: true, board: { v: 1, seq: 3, tasks: [BY_YOU], set: 8 }, defers: true }} chosen="t2" />);
+    expect(cardOf('t2').textContent).toContain('The asker can reopen it. It is kept for 30 days.');
+    expect(cardOf('t2').textContent).not.toContain('Any session');
+  });
+
+  it('after a reopen the history keeps each closing: "‹name› marked it done" and "You dismissed it", each with its note (K56), and a session’s told reopen its line on what was sent (K59)', () => {
+    wide();
+    const GAMMA = '5eed0000-0000-4000-8000-0000000000a3';
+    const reopen = told({ key: 't8.2', seq: 7, kind: 'comment', text: '', form: 6, at: at(30), revision: 2, by: { ...RELAY, session: GAMMA, alias: 'gamma' }, send: null });
+    const reopened = { ...BY_RELAY, state: 'open' as const, closed: null, revision: 2, outcomes: [told(), reopen], comments: [{ n: 1, seq: 7, by: { session: GAMMA, alias: 'gamma', agent: null }, at: at(30), text: 'the migration did not run', outcome: 't8.2' }, { n: 2, seq: 9, by: { session: GAMMA, alias: 'gamma', agent: null }, at: at(35), text: 'still checking', outcome: null }] };
+    const dismissedAgain = { ...DISMISSED, state: 'open' as const, closed: null, revision: 2, reopens: [{ seq: 8, at: at(31), text: 'not yet', was: DISMISSED.closed! }] };
+    render(<Surface host={recordingHost()} board={at9([reopened, dismissedAgain])} chosen="t8" />);
+    const events = () => [...document.querySelectorAll('[data-task-card] [data-task-event]')];
+    expect(events().map((event) => [event.getAttribute('data-task-event'), event.getAttribute('data-task-closer')])).toEqual([
+      ['closed', 'session'],
+      ['agent', null],
+      ['agent', null],
+    ]);
+    expect(events()[0]!.textContent).toMatch(/^relay-fix\s?marked it done/);
+    expect(events()[0]!.querySelector('code')!.textContent).toBe('notes/run.md');
+    expect(events()[0]!.querySelector('[data-task-sent]')!.textContent).toBe('Sent to session 5eed0000');
+    expect(events()[1]!.querySelector('[data-task-sent]')!.textContent, 'the reopen that was told').toBe('session 5eed0000 reads it at its next start');
+    expect(events()[2]!.querySelector('[data-task-sent]'), 'an agent’s comment that told nobody').toBeNull();
+    fireEvent.click(row('t5'));
+    expect(events().map((event) => [event.getAttribute('data-task-event'), event.getAttribute('data-task-closer')])).toEqual([
+      ['closed', 'dismissed'],
+      ['person', null],
+    ]);
+    expect(events()[0]!.textContent).toMatch(/^You\s?dismissed it/);
+    expect(events()[0]!.textContent).toContain('already merged');
+  });
+
+  it('through a daemon that dropped a closing’s maker, the card and the row read "Done by you", and no card offers Dismiss (L38)', () => {
+    wide();
+    const dropped = { ...BY_RELAY, closed: { how: 'done' as const, seq: 4, at: at(15), text: 'Ran the migration.' }, outcomes: [told({ by: undefined })] };
+    render(<Surface host={recordingHost({ takesDefer: true })} board={{ ok: true, board: { v: 1, seq: 3, tasks: OPEN, set: 9 }, defers: true }} closed={{ ok: true, board: { v: 1, seq: 3, tasks: [dropped], set: 9 }, defers: true }} chosen="t8" />);
+    expect(cardOf('t8').querySelector('[data-task-closing="done"]')!.textContent).toMatch(/^Done by you/);
   });
 });

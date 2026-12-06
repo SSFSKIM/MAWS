@@ -3,7 +3,7 @@
 // and when a `seen` goes. Over the pin's own list and lines, so a line here is one the door reads.
 import { describe, expect, it } from 'vitest';
 import { readLine } from '@shared/task-board/lines';
-import type { BoardActResult, BoardDeferVerdict, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import type { BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 import { lineText } from '@shared/task-board/lines';
 import type { AttachedCheck } from '@shared/attached-files/stage';
 import { again, answered, attach, carriesFiles, checked, detach, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
@@ -550,6 +550,68 @@ describe('a deferral and a Move to Open (B8)', () => {
   it('verdictFor finds a deferral’s verdict in `deferred`', () => {
     const result = deferred(NEXT);
     expect(verdictFor(result, NEXT)).toBe(result.ok ? result.deferred![0] : undefined);
+    expect(verdictFor(result, KEY)).toBeUndefined();
+  });
+});
+
+describe('a dismissal (B8, M6; §47, L39, K57)', () => {
+  const OPEN = pinTask({ revision: 2 });
+  const DEFERRED = pinTask({ revision: 2, deferred: { seq: 7, at: '2026-11-27T16:20:00.000Z', until: null, text: '', outcome: 't1.1' } });
+  const dismissed = (key: string, verdict: Partial<BoardDismissVerdict> = {}): BoardActResult => ({ ok: true, verdicts: [], dismissed: [{ v: 1, key, act: 'dismiss', verdict: 'applied', task: 't1', revision: 2, state: 'done', ...verdict } as BoardDismissVerdict] });
+
+  it('builds its line from the task’s revision and the note, with no wake and no file, whatever the wake and the draft hold, and keeps it pending', () => {
+    const { memory, line } = press(withNote('already merged'), OPEN, 'dismiss', KEY, true);
+    expect(line).toEqual({ v: 1, key: KEY, act: 'dismiss', task: 't1', revision: 2, text: 'already merged' });
+    expect(lineText(line)).toBe('{"v":1,"key":"5eed0000-0000-4000-8000-00000000c001","act":"dismiss","task":"t1","revision":2,"text":"already merged"}');
+    expect(readLine(lineText(line))).toEqual(line);
+    expect(carriesFiles(line)).toBe(false);
+    expect(taskMemory(memory, 't1').pending).toEqual({ key: KEY, line, state: 'sending' });
+    expect(press(EMPTY_BOARD_MEMORY, DEFERRED, 'dismiss', KEY, null).line, 'with no note, of a deferred task').toEqual({ v: 1, key: KEY, act: 'dismiss', task: 't1', revision: 2, text: '' });
+  });
+
+  it('a press while a dismissal is pending answers that line', () => {
+    const first = press(withNote('x'), OPEN, 'dismiss', KEY, null);
+    expect(press(first.memory, OPEN, 'done', NEXT, null).line).toBe(first.line);
+  });
+
+  it('applied, found in `dismissed`: the note and the pending line go, the verdict stays to be read, and the list’s head says nothing', () => {
+    const memory = answered(press(withNote('already merged'), OPEN, 'dismiss', KEY, null).memory, KEY, dismissed(KEY));
+    expect(taskMemory(memory, 't1')).toMatchObject({ note: '', pending: null, verdict: { act: 'dismiss', verdict: 'applied' } });
+    expect(memory.second).toEqual([]);
+  });
+
+  it('stale, unknown and key-reused: the pending line goes, the note and the verdict stay (K57)', () => {
+    for (const verdict of [
+      { v: 1, key: KEY, act: 'dismiss', verdict: 'stale', task: 't1', revision: 3, state: 'open' },
+      { v: 1, key: KEY, act: 'dismiss', verdict: 'unknown', task: 't1' },
+      { v: 1, key: KEY, act: 'dismiss', verdict: 'refused', reason: 'key-reused' },
+    ] as BoardDismissVerdict[]) {
+      const memory = answered(press(withNote('already merged'), OPEN, 'dismiss', KEY, null).memory, KEY, { ok: true, verdicts: [], dismissed: [verdict] });
+      expect(taskMemory(memory, 't1'), JSON.stringify(verdict)).toMatchObject({ note: 'already merged', pending: null, verdict });
+      expect(memory.second).toEqual([]);
+    }
+  });
+
+  it('closed: the pending line goes, the note stays, and the list’s head says what the task had become (K15)', () => {
+    const memory = answered(press(withNote('x'), OPEN, 'dismiss', KEY, null).memory, KEY, dismissed(KEY, { verdict: 'closed', state: 'declined' }));
+    expect(taskMemory(memory, 't1')).toMatchObject({ note: 'x', pending: null });
+    expect(memory.second).toEqual([{ task: 't1', state: 'declined' }]);
+  });
+
+  it('no verdict for its key, busy or failed: not sent under the same key, offered again as the same bytes (P11)', () => {
+    for (const result of [{ ok: true, verdicts: [] }, { ok: true, verdicts: [], dismissed: [] }, { ok: false, why: 'busy', message: 'no' }, { ok: false, why: 'failed', message: 'no' }] as BoardActResult[]) {
+      const { memory, line } = press(withNote('already merged'), OPEN, 'dismiss', KEY, null);
+      const after = answered(memory, KEY, result);
+      expect(taskMemory(after, 't1').pending, JSON.stringify(result)).toEqual({ key: KEY, line, state: 'not-sent' });
+      const offered = again(after, 't1')!;
+      expect(lineText(offered.line)).toBe(lineText(line));
+      expect(offered.line.key).toBe(KEY);
+    }
+  });
+
+  it('verdictFor finds a dismissal’s verdict in `dismissed`', () => {
+    const result = dismissed(NEXT);
+    expect(verdictFor(result, NEXT)).toBe(result.ok ? result.dismissed![0] : undefined);
     expect(verdictFor(result, KEY)).toBeUndefined();
   });
 });

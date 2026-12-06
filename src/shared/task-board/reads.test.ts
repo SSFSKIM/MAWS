@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BoardSnapshotSchema, type BoardRead, type BoardTask, type TaskRead } from './model';
-import { cardOf, chosenOf, createReader, takesDeferOf, takesFilesOf, takesReopenOf, type CardReads, type ReadMark, type ReadTrouble } from './reads';
+import { cardOf, chosenOf, createReader, takesDeferOf, takesDismissOf, takesFilesOf, takesReopenOf, type CardReads, type ReadMark, type ReadTrouble } from './reads';
 
 const LIST = BoardSnapshotSchema.parse(JSON.parse(readFileSync(join(__dirname, '../../../test/fixtures/task-board/set/examples/list.json'), 'utf8')));
 const T1 = LIST.tasks.find((task) => task.id === 't1')!;
@@ -333,5 +333,32 @@ describe('the reader', () => {
     expect(s.answers()).toEqual(['after']);
     s.read();
     expect(s.asks, 'the kind is free once its read lands').toHaveLength(3);
+  });
+});
+
+describe('takesDismissOf (B8’s L36, §47)', () => {
+  const at = (set: number | undefined, dismisses?: true): BoardRead => ({ ok: true, board: { v: 1, seq: 3, tasks: [T1], ...(set !== undefined && { set }) }, defers: true, ...(dismisses && { dismisses }) });
+  const fresh = { board: mark(1), closed: null, tasks: {} };
+
+  it('is true once a snapshot read carrying the set’s version 9 or more and the service’s word was started and applied in the present generation', () => {
+    expect(takesDismissOf(reads({ board: at(9, true), marks: fresh }))).toBe(true);
+    expect(takesDismissOf(reads({ board: at(10, true), marks: fresh }))).toBe(true);
+  });
+
+  it('is false where the door is older, or the service did not say it sends a dismissal (a daemon of B8a over a version 9 sminos)', () => {
+    expect(takesDismissOf(reads({ board: at(8, true), marks: fresh }))).toBe(false);
+    expect(takesDismissOf(reads({ board: at(undefined, true), marks: fresh }))).toBe(false);
+    expect(takesDismissOf(reads({ board: at(9), marks: fresh }))).toBe(false);
+  });
+
+  it('is false for a read of an earlier generation, while no connection is open, and before any snapshot was had', () => {
+    expect(takesDismissOf(reads({ live: 2, board: at(9, true), marks: { ...fresh, board: mark(1, 1) } })), 'kept from before a reconnect').toBe(false);
+    expect(takesDismissOf(reads({ live: null, board: at(9, true), marks: { ...fresh, board: mark(1, null) } }))).toBe(false);
+    expect(takesDismissOf(reads())).toBe(false);
+    expect(takesDismissOf(reads({ board: UNREAD, marks: fresh }))).toBe(false);
+  });
+
+  it('is decided by the snapshot alone: a task’s own read of a door at 9 does not vouch for the connection', () => {
+    expect(takesDismissOf(reads({ board: at(8, true), tasks: { t1: { ok: true, seq: 4, task: T1, set: 9, defers: true, dismisses: true } }, marks: { board: mark(1), closed: null, tasks: { t1: mark(2) } } }))).toBe(false);
   });
 });
