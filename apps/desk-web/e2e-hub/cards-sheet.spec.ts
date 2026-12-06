@@ -26,7 +26,7 @@ import { join, resolve } from 'node:path';
 import { expect, test, type Browser, type BrowserContext, type CDPSession, type Page, type WebSocketRoute } from '@playwright/test';
 import { runnerImport } from 'vite';
 import { fixtureSession, SHEET_FIXTURES } from '../../../test/support/sheet-records';
-import { CONTEXT_BLOCK, dashboardQuestion, MARKDOWN_BLOCK, MOCKUP_TITLES, settingsQuestion } from '../../../test/support/sheet-html';
+import { CONTEXT_BLOCK, dashboardQuestion, MARKDOWN_BLOCK, MOCKUPS, settingsQuestion } from '../../../test/support/sheet-html';
 import type { World, WorldOptions } from '../test/local/endpoint';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -416,13 +416,14 @@ test.describe('the sheet on the cards screen', () => {
     await expect(card(page, 'q1')).toBeVisible({ timeout: 20_000 });
     const preview = (id: string) => card(page, id).locator('[data-sheet-preview]');
     const notRun = (id: string) => preview(id).locator('[data-sheet-not-run]');
-    const [sidebar, tabs, dashboard] = MOCKUP_TITLES as [string, string, string];
+    // a preview's text is the whole document as the record holds it, byte for byte: nothing of it cut, read or dropped
+    const source = (id: string) => notRun(id).locator('code').evaluate((code) => code.textContent);
     // the recommended options' previews, each its text under the sentence
     await expect(preview('q1')).toHaveAttribute('data-sheet-preview', 'Sidebar');
     await expect(notRun('q1')).toContainText('Not run here.');
-    await expect(notRun('q1').locator('code')).toContainText(`<title>${sidebar}</title>`);
+    expect(await source('q1')).toBe(MOCKUPS.sidebar);
     await expect(preview('q2')).toHaveAttribute('data-sheet-preview', 'Chart first');
-    await expect(notRun('q2').locator('code')).toContainText(`<title>${dashboard}</title>`);
+    expect(await source('q2')).toBe(MOCKUPS.dashboard);
     // the other mockup, and the Markdown preview, each as its text; the context's block as its text
     await card(page, 'q1').getByRole('radio', { name: /^Keep/ }).click();
     await expect(preview('q1')).toContainText(MARKDOWN_BLOCK);
@@ -430,7 +431,8 @@ test.describe('the sheet on the cards screen', () => {
     await expect(card(page, 'q1')).toContainText(CONTEXT_BLOCK.slice(0, CONTEXT_BLOCK.indexOf('<script>')));
     await card(page, 'q1').getByRole('radio', { name: /^Tabs/ }).click();
     await expect(preview('q1')).toHaveAttribute('data-sheet-preview', 'Tabs');
-    await expect(notRun('q1').locator('code')).toContainText(`<title>${tabs}</title>`);
+    await expect(notRun('q1').locator('code')).toBeVisible();
+    expect(await source('q1')).toBe(MOCKUPS.tabs);
     // no frame anywhere, nothing of a mockup's or a block's made an element, and no script of the context ran
     expect(page.frames()).toHaveLength(1);
     await expect(page.locator('iframe')).toHaveCount(0);

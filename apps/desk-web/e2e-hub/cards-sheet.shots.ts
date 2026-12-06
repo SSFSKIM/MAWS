@@ -37,6 +37,7 @@ import { join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { runnerImport } from 'vite';
+import { dashboardQuestion, settingsQuestion } from '../../../test/support/sheet-html';
 import { fixtureSession, seedRecord, SHEET_FIXTURES } from '../../../test/support/sheet-records';
 import type { World } from '../test/local/endpoint';
 
@@ -58,6 +59,7 @@ const S = {
   index: '5eed0000-0000-4000-8000-0000000000e8',
   newer: '5eed0000-0000-4000-8000-0000000000e9',
   pricing: '5eed0000-0000-4000-8000-0000000000ea',
+  html: '5eed0000-0000-4000-8000-0000000000eb', // the question sheet's C9: options whose previews are HTML mockups
   nowhere: '5eed0000-0000-4000-8000-0000000000ff',
 } as const;
 
@@ -165,6 +167,9 @@ function stage(world: World): void {
   terminal(world, S.newer, 'Build cache');
   questionRecord(home, S.pricing, [question(1, 'Pricing', 'Which plan names should the pricing page show?', [{ label: 'Starter, Team, Business', recommended: true }, { label: 'Free, Pro, Enterprise' }])]);
   terminal(world, S.pricing, 'Pricing page');
+  // The question sheet's C9 (§I7, picture 8): the settings and usage questions, their previews HTML mockups as an agent marks them
+  questionRecord(home, S.html, [settingsQuestion(1), dashboardQuestion(2)] as unknown as Question[]);
+  terminal(world, S.html, 'Settings mockups');
   // The release session also waits on a permission, so its cards hold a request card above the sheet
   world.sminos.restate([{ request: 'toolu_01ShotPermission', session: S.release, tool: 'Bash', input: { command: 'pnpm test --filter upload' } }]);
 }
@@ -509,5 +514,13 @@ test.describe('the sheet on the phone, for the owner’s look', () => {
     await expect(sheetOf(page).getByText('Not sent: The sheet changed since this was shown. Nothing was sent.')).toBeVisible({ timeout: 30_000 });
     await expect(card(page, 'q1').getByText('You wrote this before the question changed.')).toBeVisible();
     await show(sheetOf(page));
+  });
+
+  shot('html-preview-text', 'A question whose previews are HTML mockups: each preview is its text under “Not run here.” (C9)', async () => {
+    await openCards(page, world, S.html);
+    const notRun = card(page, 'q1').locator('[data-sheet-preview="Sidebar"] [data-sheet-not-run]');
+    await expect(notRun).toContainText('Not run here.', { timeout: 30_000 });
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await show(card(page, 'q1').getByRole('radiogroup'));
   });
 });

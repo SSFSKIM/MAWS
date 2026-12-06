@@ -44,7 +44,7 @@ import * as look from './support/sheet-look'; // the question sheet's C3 M6: the
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
 import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
-import { AGAIN_PATH, AGAIN_SENT, dashboardQuestion, MARKDOWN_BLOCK, MOCKUP_RAN, MOCKUP_TITLES, longQuestion, reportingPreview, reportingQuestion, settingsQuestion } from '../test/support/sheet-html'; // the question sheet's C9 M2
+import { AGAIN_PATH, AGAIN_SENT, dashboardQuestion, frameTimes, MARKDOWN_BLOCK, MOCKUP_RAN, MOCKUP_TITLES, longQuestion, reportingPreview, reportingQuestion, settingsQuestion } from '../test/support/sheet-html'; // the question sheet's C9 M2 and M4
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
@@ -3053,6 +3053,63 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       rmSync(hookDir, { recursive: true, force: true });
       rmSync(openLog, { force: true });
     }
+  });
+
+  // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md §I7, pictures 1 to 6, and the
+  // figure): the built card with two HTML previews, as the owner is shown it, each state reached by the steps of
+  // e2e/support/sheet-look.ts, asserted, and attached as the look's rig takes a picture (the window at its size); and the
+  // time from a pick to its frame's first height, five times a mockup, its medians attached. Every word is invented.
+  test('the question sheet’s HTML previews, the built look: a wide card and a narrow one with each of two mockups picked, the same beside its options as the standing rule would draw it, in the dark theme; and the time from a pick to its frame’s first height (C9: §I7 1 to 6, E15)', async () => {
+    test.setTimeout(300_000);
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    const { page, maws } = c;
+    await htmlSheet(c, look.htmlLookQuestions());
+    await look.asTheRigDraws(maws);
+    await look.closeNotices(page);
+    const picture = async (name: string) => test.info().attach(name, { body: await look.lookShot(page), contentType: 'image/png' });
+
+    // 1 and 2: a wide card, the first option picked, then the second
+    await look.cardWidth(page, 'q1', 'wide');
+    await look.pickOption(page, 'q1', 'Sidebar');
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    await picture('c9-1-wide-sidebar');
+    await look.pickOption(page, 'q1', 'Tabs');
+    await look.mockupShown(page, 'q1', 'Tabs');
+    await picture('c9-2-wide-tabs');
+    // 3 and 4: the same on a narrow card
+    await look.cardWidth(page, 'q1', 'narrow');
+    await look.pickOption(page, 'q1', 'Sidebar');
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    await picture('c9-3-narrow-sidebar');
+    await look.pickOption(page, 'q1', 'Tabs');
+    await look.mockupShown(page, 'q1', 'Tabs');
+    await picture('c9-4-narrow-tabs');
+    // 5: picture 1 with the preview beside the options, as the standing rule would draw it (set in the page alone)
+    await look.cardWidth(page, 'q1', 'wide');
+    await look.pickOption(page, 'q1', 'Sidebar');
+    await look.previewBeside(page, 'q1', true);
+    await look.mockupShown(page, 'q1', 'Sidebar', { beside: true });
+    await picture('c9-5-wide-sidebar-beside');
+    await look.previewBeside(page, 'q1', false);
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    // 6: picture 1 in the dark theme, its frame made again for the theme's colors
+    const light = await previewIn(sheetOf(page)).locator('iframe').getAttribute('src');
+    await look.themeOf(maws, 'dark');
+    await expect(previewIn(sheetOf(page)).locator('iframe')).not.toHaveAttribute('src', light!, { timeout: 15_000 });
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    const colors = await frameColors(page);
+    expect(await previewIn(sheetOf(page)).locator('iframe').contentFrame().locator('body').evaluate((body) => getComputedStyle(body).color), 'the mockup’s text in the dark theme’s --fg').toBe(colors.fg);
+    await picture('c9-6-wide-sidebar-dark');
+    await look.themeOf(maws, 'light');
+
+    // the figure: from a pick to its frame's first height, each mockup five times, on the timing question's card
+    await look.cardWidth(page, 'q3', 'wide');
+    await look.mockupShown(page, 'q3', 'Sidebar');
+    const figure = await frameTimes(sheetOf(page).locator('[data-sheet-question="q3"]'));
+    test.info().annotations.push({ type: 'C9: from a pick to its frame’s first height in the app, ms (median of five)', description: JSON.stringify(figure) });
+    await test.info().attach('c9-frame-times-app', { body: JSON.stringify(figure, null, 1), contentType: 'application/json' });
+    for (const values of Object.values(figure.times)) expect(values).toHaveLength(5);
+    expect(c.maws.consoleErrors()).toEqual([]);
   });
 
   // The Task Board's B6, M5 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §28; F.g, F.h; K26 to
