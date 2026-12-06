@@ -114,7 +114,7 @@ The design states the recommended answer to each; an answer the other way change
 
 - **M1, the fleet.** The package and Fleet Web's host for it; `/` as the channel list; a channel, its threads and machines; Unchanneled; the picker; the six acts and their states; the shell's order, trail and way back; the leads to Questions and Tasks with the channel cuts. Proves Acceptance 1, 2, 5 and 8. *Needs* FV1's second part on master (the two views mounted) for the leads.
 - **M2, the inbox.** Messages and a conversation; the mark; a reply and its fate; the numbers, the badge and the line about Macs that do not sync; `message` among the push kinds. Proves Acceptance 3, 4, 6 and 7. *Needs* H5's second part on master.
-- **M3, the sitting and the switch-on.** Staging deployed; the sitting's steps written into `apps/fleet-web/deploy/README.md` in the order a phone meets them; each accepted limit written into `docs/tech-debt-tracker.md`. After the owner's sitting, one change turns `FLEET_STORE_DEFAULT_ON` and `MESSAGE_STORE_DEFAULT_ON` to `true` (R38; H5's MS2). The sitting and production are the owner's.
+- **M3, the sitting and the switch-on.** Staging deployed; the sitting's steps written into `apps/fleet-web/deploy/README.md` in the order a phone meets them; each accepted limit written into `docs/tech-debt-tracker.md`. After the owner's sitting, one change turns `FLEET_STORE_DEFAULT_ON` and `MESSAGE_STORE_DEFAULT_ON` to `true` (R38; H5's MS2), once the store's holder has been told and has no switch-on blocker open on either kind. The sitting and production are the owner's.
 
 ## Acceptance & Verification
 
