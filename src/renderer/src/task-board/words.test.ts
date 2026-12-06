@@ -4,7 +4,7 @@ import { formatClock, formatDayTime, formatShortDate } from '@shared/app/date-fo
 import type { BoardOutcome } from '@shared/task-board/model';
 import { describe, expect, it } from 'vitest';
 import { pinTask } from './test-support/pin';
-import { askerName, askerSentence, closedOrder, closingOf, cutTo, dayOf, dueOf, historyOf, sentLine, stateWord, subagentOf, whenOf } from './words';
+import { askerName, askerSentence, closedOrder, closingOf, cutTo, dayOf, deferDays, dueOf, historyOf, laterDay, sentLine, shortDayOf, stateWord, subagentOf, weekdayOf, whenOf } from './words';
 
 const AGENT = { session: '5eed0000-0000-4000-8000-0000000000a1', alias: 'importer', agent: null };
 const outcome = (changes: Partial<BoardOutcome> = {}): BoardOutcome => ({ key: 't1.1', seq: 4, kind: 'done', at: '2026-11-27T16:15:00.000Z', revision: 2, text: 'logged in', wake: false, shown: null, send: null, endedLine: null, ...changes });
@@ -164,6 +164,46 @@ describe('days and times, in the one display locale', () => {
     expect(whenOf(earlier, now)).toBe(formatDayTime(Date.parse(earlier)));
     expect(dayOf(today, now)).toBe('today');
     expect(dayOf(earlier, now)).toBe(formatShortDate(Date.parse(earlier), now));
+  });
+});
+
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, K45, K47 to K49).
+describe('a deferral (B8)', () => {
+  const now = new Date(2026, 11, 4, 15, 0).getTime(); // a Friday
+  const deferral = (until: string | null) => ({ seq: 7, at: '2026-11-27T16:20:00.000Z', until, text: 'after the release', outcome: 't1.1' });
+
+  it('the menu’s days, from the surface’s clock: tomorrow, and the first Monday after today, a Monday’s the Monday a week on', () => {
+    expect(deferDays(now)).toEqual({ tomorrow: '2026-12-05', nextWeek: '2026-12-07' });
+    expect(deferDays(new Date(2026, 11, 7, 9, 0).getTime()), 'a Monday').toEqual({ tomorrow: '2026-12-08', nextWeek: '2026-12-14' });
+    expect(deferDays(new Date(2026, 11, 6, 23, 59).getTime()), 'a Sunday').toEqual({ tomorrow: '2026-12-07', nextWeek: '2026-12-07' });
+    expect(deferDays(new Date(2026, 11, 31, 0, 0).getTime()), 'across a year').toEqual({ tomorrow: '2027-01-01', nextWeek: '2027-01-04' });
+  });
+
+  it('a day by its weekday, as the menu and the card name it, its year where it is not this one’s; a row’s by its short date', () => {
+    expect(weekdayOf('2026-12-05', now)).toBe('Sat, Dec 5');
+    expect(weekdayOf('2026-12-10', now)).toBe('Thu, Dec 10');
+    expect(weekdayOf('2099-12-10', now)).toBe('Thu, Dec 10, 2099');
+    expect(shortDayOf('2026-12-10', now)).toBe(formatShortDate(new Date(2026, 11, 10).getTime(), now));
+  });
+
+  it('what a row and a card say of a deferred task, and nothing of one that is not', () => {
+    expect(laterDay(pinTask({ deferred: deferral('2026-12-10') }), now)).toEqual({ row: `until ${formatShortDate(new Date(2026, 11, 10).getTime(), now)}`, card: 'Deferred until Thu, Dec 10' });
+    expect(laterDay(pinTask({ deferred: deferral(null) }), now)).toEqual({ row: 'no date', card: 'Deferred, no date' });
+    expect(laterDay(pinTask({ deferred: null }), now)).toBeNull();
+    expect(laterDay(pinTask({ deferred: undefined }), now)).toBeNull();
+  });
+
+  it('the history draws each deferral by the outcome that told of it, with its day and its note (K49), and no other comment’s outcome', () => {
+    const told = outcome({ key: 't1.1', seq: 4, kind: 'comment', text: 'after the release', form: 4, deferred: { until: '2099-12-10' } });
+    const again = outcome({ key: 't1.2', seq: 6, kind: 'comment', text: '', form: 4, deferred: { until: null } });
+    const plain = outcome({ key: 't1.3', seq: 8, kind: 'comment', text: 'a comment whose entry is gone' });
+    const task = pinTask({ comments: [], outcomes: [told, again, plain], deferred: deferral(null) });
+    expect(historyOf(task, 0)).toEqual([
+      { kind: 'deferred', seq: 4, at: told.at, until: '2099-12-10', text: 'after the release', outcome: told },
+      { kind: 'deferred', seq: 6, at: again.at, until: null, text: '', outcome: again },
+    ]);
+    // an outcome whose deferral the service dropped (a reader under the set's version 8; L14) is drawn nowhere, as before
+    expect(historyOf(pinTask({ comments: [], outcomes: [{ ...told, deferred: undefined }, { ...again, deferred: null }] }), 0)).toEqual([]);
   });
 });
 

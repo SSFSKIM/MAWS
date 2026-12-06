@@ -3,11 +3,11 @@
 // wake word is the board's last read's, and a key is a lower-case UUID made without a secure context's API (T21).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StageAnswer } from '@shared/attached-files/stage';
-import { commentLine, doneLine, lineText, reopenLine } from '@shared/task-board/lines';
+import { commentLine, deferLine, doneLine, lineText, reopenLine, undeferLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import type { BoardApi } from '../api';
 import { BOARD_WORDS } from '../../../../src/renderer/src/task-board';
-import { pageBoardHost } from './host';
+import { pageBoardHost, withDefers } from './host';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -137,6 +137,63 @@ describe('the page’s board host', () => {
       takes = false;
       expect(await host.act(REOPEN)).toMatchObject({ ok: false, why: 'failed' });
       expect(api.act).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // The Task Board's B8 (§42, L16, L20): the board's view hands the page's host on with the store's word on deferrals
+  describe('a deferral and a Move to Open (B8)', () => {
+    const DEFER = deferLine({ key: KEY, task: 't1', revision: 2, text: 'after the release', until: '2099-12-10', wake: null });
+    const UNDEFER = undeferLine({ key: KEY, task: 't1' });
+    const DEFERRED: BoardActResult = { ok: true, verdicts: [], deferred: [{ v: 1, key: KEY, act: 'defer', verdict: 'applied', task: 't1', revision: 2, state: 'open', outcome: 't1.1', told: 'now' }] };
+
+    it('says whether the door and the service take one from the store, each time it is asked; everything else is the host’s own', () => {
+      let takes = false;
+      let wakes = false;
+      const { host } = harness(undefined, () => wakes);
+      const deferring = withDefers(host, () => takes);
+      expect(deferring.takesDefer).toBe(false);
+      takes = true;
+      expect(deferring.takesDefer).toBe(true);
+      wakes = true;
+      expect([deferring.wakesMawsSessions, deferring.takesReopen, deferring.takesFiles, deferring.current('t1')]).toEqual([true, true, true, true]);
+      expect(deferring.file).toBe(host.file);
+      expect(deferring.newKey()).toMatch(UUID);
+    });
+
+    it('sends either only while the store says so, a new one only for a task that is current, and makes no request otherwise', async () => {
+      let takes = false;
+      let current = true;
+      const { host, api, sent } = harness(() => current, undefined, () => DEFERRED);
+      const deferring = withDefers(host, () => takes);
+      expect(await deferring.act(DEFER)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead });
+      expect(await deferring.act(UNDEFER)).toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).not.toHaveBeenCalled();
+      takes = true;
+      current = false;
+      expect(await deferring.act(DEFER), 'a card not current sends no new line (L20)').toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).not.toHaveBeenCalled();
+      current = true;
+      expect(await deferring.act(DEFER)).toEqual(DEFERRED);
+      expect(sent).toEqual([[DEFER]]);
+      const done = doneLine({ key: '5eed0000-0000-4000-8000-00000000c002', task: 't1', revision: 2, text: '', wake: null });
+      takes = false;
+      await deferring.act(done);
+      expect(sent.at(-1), 'every other line is the host’s own to send').toEqual([done]);
+    });
+
+    it('holds one it sent before and not yet answered while the store does not say so, then sends it again as it was, under its key (P11)', async () => {
+      let takes = true;
+      let answer: BoardActResult = BUSY;
+      const { host, api, sent } = harness(() => true, undefined, () => answer);
+      const deferring = withDefers(host, () => takes);
+      await deferring.act(DEFER);
+      takes = false;
+      expect(await deferring.act(DEFER)).toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).toHaveBeenCalledTimes(1);
+      takes = true;
+      answer = DEFERRED;
+      expect(await deferring.act({ ...DEFER, text: 'something else' })).toEqual(DEFERRED);
+      expect(sent, 'the line kept under its key, byte for byte').toEqual([[DEFER], [DEFER]]);
     });
   });
 

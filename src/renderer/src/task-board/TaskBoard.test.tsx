@@ -5,14 +5,15 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { formatDateTime } from '@shared/app/date-format';
-import type { BoardActLine, BoardActResult, BoardRead, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import { formatDateTime, formatShortDate } from '@shared/app/date-format';
+import type { BoardActLine, BoardActResult, BoardDeferVerdict, BoardRead, BoardTask, BoardVerdict } from '@shared/task-board/model';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
-import { EMPTY_BOARD_MEMORY, type BoardMemory } from './memory';
+import { attach, checked, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, staged, type BoardMemory } from './memory';
 import { keptMemory, useKeptMemory } from './test-support/kept-memory';
 import { TaskBoard, type TaskBoardProps } from './TaskBoard';
 import { PIN_LIST, pinTask } from './test-support/pin';
+import { deferDays, weekdayOf } from './words';
 
 afterEach(() => {
   cleanup();
@@ -27,9 +28,16 @@ const applied = (line: BoardActLine): BoardVerdict => {
     : { v: 1, key: line.key, act: line.act, verdict: 'applied', task: line.task, revision: 2, state: line.act === 'comment' ? 'open' : line.act === 'done' ? 'done' : 'declined', outcome: `${line.task}.1`, told: 'now' };
 };
 
-// What the door answers a line by default: applied, a reopen's in `reopened` beside the verdicts (B6's W12)
+// What the door answers a line by default: applied, a reopen's in `reopened` beside the verdicts (B6's W12), a defer's
+// and an undefer's in `deferred` (B8's L15)
 const appliedResult = (line: BoardActLine): BoardActResult =>
-  line.act === 'reopen' ? { ok: true, verdicts: [], reopened: [{ v: 1, key: line.key, act: 'reopen', verdict: 'applied', task: line.task, revision: line.revision + 1, state: 'open' }] } : { ok: true, verdicts: [applied(line)] };
+  line.act === 'reopen'
+    ? { ok: true, verdicts: [], reopened: [{ v: 1, key: line.key, act: 'reopen', verdict: 'applied', task: line.task, revision: line.revision + 1, state: 'open' }] }
+    : line.act === 'defer'
+      ? { ok: true, verdicts: [], deferred: [{ v: 1, key: line.key, act: 'defer', verdict: 'applied', task: line.task, revision: line.revision, state: 'open', outcome: `${line.task}.1`, told: 'now' }] }
+      : line.act === 'undefer'
+        ? { ok: true, verdicts: [], deferred: [{ v: 1, key: line.key, act: 'undefer', verdict: 'applied', task: line.task, revision: 2, state: 'open' }] }
+        : { ok: true, verdicts: [applied(line)] };
 
 function recordingHost(changes: Partial<TaskBoardHost> = {}) {
   const lines: BoardActLine[] = [];
@@ -785,8 +793,8 @@ it('the tabs are tabs: arrow keys move between them, and the list is the panel e
 });
 
 it('the pin’s own list draws as the command orders it', () => {
-  render(<Surface host={recordingHost()} board={{ ok: true, board: PIN_LIST }} />);
-  expect([...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't4', 't3']); // t4 the pin's deferred task (needed), under Open until B8's M3
+  render(<Surface host={recordingHost()} board={{ ok: true, board: PIN_LIST, defers: true }} />);
+  expect([...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't3']); // t4, the pin's deferred task (needed), is Later's (B8's M3)
 });
 
 // The Task Board's B6, M4 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §27, K19 to K25; W15 to
@@ -1013,5 +1021,285 @@ describe('the toolbar (K19 to K21, K24, K25; W15, W16)', () => {
     expect(groups()).toEqual([['blocking', ['t2', 't9']], ['needed', ['t10', 't3']], ['optional', ['t4']]]);
     expect(await items(user, 'Sort')).toEqual(['Board order', 'Newest', 'Oldest', 'Due date']);
     expect(views, 'the kept sort is not rewritten').toEqual([]);
+  });
+});
+
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, M3's Proves; K43 to K52; L16 to
+// L20, L23): the Later tab, Defer and its menu, a deferred card and Move to Open, over a host that records every line.
+describe('Later, Defer and Move to Open (B8)', () => {
+  const NOW = Date.now();
+  const deferral = (until: string | null, text = 'after the release') => ({ seq: 9, at: '2026-11-27T16:20:00.000Z', until, text, outcome: 't9.1' });
+  const told = (until: string | null) => ({ key: 't9.1', seq: 9, kind: 'comment' as const, at: '2026-11-27T16:20:00.000Z', revision: 2, text: 'after the release', wake: false, shown: null, send: null, endedLine: null, form: 4, deferred: { until } });
+  // a read as the service of B8 answers it over a sminos of version 8: its `set` and its word that it takes deferrals
+  const at8 = (tasks: BoardTask[], seq = 3): BoardRead => ({ ok: true, board: { v: 1, seq, tasks, set: 8 }, defers: true });
+  const DEFERRED = TASKS.map((task) => (task.id === 't9' ? { ...task, updated: false, deferred: deferral('2099-12-10'), outcomes: [told('2099-12-10')] } : task.id === 't13' ? { ...task, deferred: deferral(null, '') } : { ...task, updated: false }));
+  const OPEN = TASKS.map((task) => ({ ...task, updated: false }));
+  const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
+  const rows = () => [...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'));
+  const deferButton = (id: string) => within(cardOf(id)).getByRole('button', { name: 'Defer' }) as HTMLButtonElement;
+  const menu = () => screen.getByRole('menu');
+  const defers = (host: { lines: BoardActLine[] }) => host.lines.filter((line) => line.act === 'defer' || line.act === 'undefer');
+  const type = (id: string, text: string) => fireEvent.change(screen.getByLabelText(`Your note on ${id}`), { target: { value: text } });
+  const SHOT = { id: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', kind: 'image/png' as const, bytes: 28 };
+  // a task's draft: the note, and shot.png chosen and staged
+  const drafted = (task: string, note: string): BoardMemory => {
+    const noted = { ...EMPTY_BOARD_MEMORY, tasks: { [task]: { ...EMPTY_TASK_MEMORY, note } } };
+    return staged(checked(attach(noted, task, 'r1', 'shot.png'), task, 'r1', { ok: true, kind: 'image/png' }), task, 'r1', { ok: true, file: SHOT });
+  };
+  const attachedTo = (id: string) => cardOf(id).querySelector('[data-attaching-file="shot.png"]');
+
+  it('with the door at 8 the tabs are Open, Later and Closed, Open and Later each with its count; a deferred task is listed under Later with its day, alone (K43, K47)', async () => {
+    const user = userEvent.setup();
+    render(<Surface host={recordingHost({ takesDefer: true })} board={at8(DEFERRED)} />);
+    expect(tabs()).toEqual(['Open3', 'Later2', 'Closed']);
+    expect(rows()).toEqual(['t7', 't3', 't4']);
+    await user.click(screen.getByRole('tab', { name: /Later/ }));
+    expect(rows()).toEqual(['t9', 't13']);
+    expect(document.querySelector('[data-task-row="t9"] [data-task-until]')!.textContent).toBe(`until ${formatShortDate(new Date(2099, 11, 10).getTime(), NOW)}`);
+    expect(document.querySelector('[data-task-row="t13"] [data-task-until]')!.textContent).toBe('no date');
+    expect(document.querySelector('[data-task-row="t7"]')).toBeNull();
+  });
+
+  it('Later with nothing under it says so; over a read that does not carry deferrals the tabs are the two they were and a picked Later reads as Open (K43, L16)', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Surface host={recordingHost({ takesDefer: true })} board={at8(OPEN)} />);
+    await user.click(screen.getByRole('tab', { name: /Later/ }));
+    expect(screen.getByText('Nothing is deferred.')).toBeTruthy();
+    rerender(<Surface host={recordingHost()} board={snapshot(OPEN, 3, 7)} />);
+    expect(tabs()).toEqual(['Open5', 'Closed']);
+    expect(screen.getByRole('tab', { name: /Open/ }).getAttribute('aria-selected')).toBe('true');
+    expect(rows()).toEqual(['t7', 't9', 't3', 't4', 't13']);
+    rerender(<Surface host={recordingHost()} board={{ ok: true, board: { v: 1, seq: 3, tasks: OPEN, set: 8 } }} />);
+    expect(tabs(), 'a daemon of before B8: set 8, no word').toEqual(['Open5', 'Closed']);
+  });
+
+  it('a card reached by an address whose task is deferred opens under Later, with its day, its note and Move to Open (K48, K52)', () => {
+    wide();
+    render(<Surface host={recordingHost({ takesDefer: true })} board={at8(DEFERRED)} chosen="t9" />);
+    expect(screen.getByRole('tab', { name: /Later/ }).getAttribute('aria-selected')).toBe('true');
+    const line = cardOf('t9').querySelector('[data-task-deferred]')!;
+    expect(line.textContent).toContain(`Deferred until ${weekdayOf('2099-12-10', NOW)}`);
+    expect(line.textContent).toContain('after the release');
+    expect(within(cardOf('t9')).getByRole('button', { name: 'Move to Open' })).toBeTruthy();
+    const event = cardOf('t9').querySelector('[data-task-event="deferred"]')!;
+    expect(event.textContent).toContain(`You`);
+    expect(event.textContent).toContain(`deferred it until ${formatShortDate(new Date(2099, 11, 10).getTime(), NOW)}`);
+    expect(event.textContent).toContain('after the release');
+    expect(event.querySelector('[data-task-sent]')!.textContent).toBe('proof-layout reads it at its next start');
+  });
+
+  it('Defer stands after Decline and opens its menu: Tomorrow and Next week with their days, Pick a date…, No date (K44, K45)', async () => {
+    const user = userEvent.setup();
+    wide();
+    render(<Surface host={recordingHost({ takesDefer: true })} board={at8(OPEN)} chosen="t7" />);
+    expect(within(cardOf('t7')).getAllByRole('button').map((button) => button.textContent).filter((name) => ['Decline', 'Defer', 'Comment', 'Done'].includes(name!))).toEqual(['Decline', 'Defer', 'Comment', 'Done']);
+    expect(deferButton('t7').disabled, 'pressable with the field empty').toBe(false);
+    await user.click(deferButton('t7'));
+    const days = deferDays(Date.now());
+    expect(within(menu()).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([`Tomorrow${weekdayOf(days.tomorrow, Date.now())}`, `Next week${weekdayOf(days.nextWeek, Date.now())}`, 'Pick a date…', 'No date']);
+    expect(within(menu()).queryByRole('menuitemcheckbox'), 'a running asker: no box').toBeNull();
+  });
+
+  it('Tomorrow and Next week each send one defer line naming the day the menu showed beside it; No date, `until` null (§42)', async () => {
+    const user = userEvent.setup();
+    const host = recordingHost({ takesDefer: true });
+    wide();
+    render(<Surface host={host} board={at8(OPEN)} chosen="t7" />);
+    type('t7', 'after the release');
+    await user.click(deferButton('t7'));
+    const days = deferDays(Date.now());
+    await user.click(within(menu()).getByRole('menuitem', { name: /Tomorrow/ }));
+    await settle();
+    expect(defers(host)).toEqual([{ v: 1, key: expect.stringMatching(/^0{8}-/), act: 'defer', task: 't7', revision: 2, text: 'after the release', until: days.tomorrow, wake: null }]);
+    expect((screen.getByLabelText('Your note on t7') as HTMLTextAreaElement).value, 'applied: the note goes').toBe('');
+    await user.click(deferButton('t7'));
+    await user.click(within(menu()).getByRole('menuitem', { name: /Next week/ }));
+    await settle();
+    await user.click(deferButton('t7'));
+    await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    expect(defers(host).map((line) => (line.act === 'defer' ? [line.until, line.text] : null))).toEqual([
+      [days.tomorrow, 'after the release'],
+      [days.nextWeek, ''],
+      [null, ''],
+    ]);
+    expect(new Set(defers(host).map((line) => line.key)).size, 'a fresh key each').toBe(3);
+  });
+
+  it('Pick a date… shows the date field, its earliest day tomorrow, and sends nothing until Defer is pressed; then exactly one line', async () => {
+    const user = userEvent.setup();
+    const host = recordingHost({ takesDefer: true });
+    wide();
+    render(<Surface host={host} board={at8(OPEN)} chosen="t7" />);
+    type('t7', 'after the release');
+    await user.click(deferButton('t7'));
+    await user.click(within(menu()).getByRole('menuitem', { name: 'Pick a date…' }));
+    const field = within(menu()).getByLabelText('The day it comes back') as HTMLInputElement;
+    expect(field.type).toBe('date');
+    expect(field.min).toBe(deferDays(Date.now()).tomorrow);
+    const go = within(menu()).getByRole('button', { name: 'Defer' }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: '2099-12-10' } });
+    expect(defers(host)).toEqual([]);
+    await user.click(go);
+    await settle();
+    expect(defers(host)).toEqual([{ v: 1, key: expect.any(String), act: 'defer', task: 't7', revision: 2, text: 'after the release', until: '2099-12-10', wake: null }]);
+  });
+
+  it('the wake is Defer’s own: on a stopped asker’s blocking card, its box clear at each opening and the card’s box neither read nor moved (L19, K46)', async () => {
+    const user = userEvent.setup();
+    const host = recordingHost({ takesDefer: true });
+    wide();
+    render(<Surface host={host} board={at8(OPEN)} chosen="t9" />);
+    const cardBox = within(cardOf('t9')).getByRole('checkbox', { name: 'Wake proof-layout' });
+    expect(cardBox.getAttribute('aria-checked')).toBe('true');
+    await user.click(deferButton('t9'));
+    const box = within(menu()).getByRole('menuitemcheckbox', { name: 'Wake proof-layout to tell it' });
+    expect(box.getAttribute('aria-checked')).toBe('false');
+    await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    await user.click(deferButton('t9'));
+    await user.click(within(menu()).getByRole('menuitemcheckbox', { name: 'Wake proof-layout to tell it' }));
+    expect(within(menu()).getByRole('menuitemcheckbox').getAttribute('aria-checked'), 'the menu stays, its box ticked').toBe('true');
+    await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    await user.click(deferButton('t9'));
+    expect(within(menu()).getByRole('menuitemcheckbox').getAttribute('aria-checked'), 'clear again at the next opening').toBe('false');
+    await user.keyboard('{Escape}');
+    expect(cardBox.getAttribute('aria-checked'), 'the card’s box unmoved').toBe('true');
+    fireEvent.click(within(cardOf('t9')).getByRole('button', { name: 'Done' }));
+    await settle();
+    expect(host.lines.filter((line) => line.act !== 'seen').map((line) => [line.act, 'wake' in line ? line.wake : undefined])).toEqual([
+      ['defer', false],
+      ['defer', true],
+      ['done', true],
+    ]);
+  });
+
+  it('on a card with no box a deferral carries what any act’s line carries there: null, or false for a MAWS-run asker MAWS does not wake', async () => {
+    const user = userEvent.setup();
+    const maws = pinTask({ id: 't12', updated: false, askers: [{ ...pinTask().askers[0]!, alias: 'tide-parser' }], target: { state: 'gone', runner: 'maws' } });
+    const host = recordingHost({ takesDefer: true });
+    wide();
+    render(<Surface host={host} board={at8([maws])} chosen="t12" />);
+    await user.click(deferButton('t12'));
+    expect(within(menu()).queryByRole('menuitemcheckbox')).toBeNull();
+    await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    expect(defers(host)[0]).toMatchObject({ act: 'defer', wake: false });
+  });
+
+  it('Move to Open hands the door one undefer line and nothing else, and keeps the note and the attached file (L23)', async () => {
+    const host = recordingHost({ takesDefer: true });
+    wide();
+    render(<Surface host={host} board={at8(DEFERRED)} chosen="t9" memory={drafted('t9', 'a note kept')} />);
+    fireEvent.click(within(cardOf('t9')).getByRole('button', { name: 'Move to Open' }));
+    await settle();
+    expect(defers(host)).toEqual([{ v: 1, key: expect.any(String), act: 'undefer', task: 't9' }]);
+    expect((screen.getByLabelText('Your note on t9') as HTMLTextAreaElement).value).toBe('a note kept');
+    expect(attachedTo('t9')).not.toBeNull();
+    expect(screen.getByRole('tab', { name: /Later/ }).getAttribute('aria-selected'), 'the list stays on the tab it was on').toBe('true');
+  });
+
+  it('a deferral takes the note and no file: the menu says so while one is attached, and the file stays once it is applied (L23)', async () => {
+    const user = userEvent.setup();
+    const host = recordingHost({ takesDefer: true });
+    wide();
+    render(<Surface host={host} board={at8(OPEN)} chosen="t7" memory={drafted('t7', 'after the release')} />);
+    await user.click(deferButton('t7'));
+    expect(menu().querySelector('[data-task-files-stay]')!.textContent).toBe('Attached files stay on the card.');
+    await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    expect(defers(host)).toEqual([{ v: 1, key: expect.any(String), act: 'defer', task: 't7', revision: 2, text: 'after the release', until: null, wake: null }]);
+    expect((screen.getByLabelText('Your note on t7') as HTMLTextAreaElement).value).toBe('');
+    expect(attachedTo('t7'), 'the file stays staged on the card').not.toBeNull();
+  });
+
+  it('a task deferred under a card picked from the Open tab leaves the list on Open, its row gone and its card on screen (K52)', async () => {
+    const user = userEvent.setup();
+    const host = recordingHost({ takesDefer: true });
+    wide();
+    const { rerender } = render(<Surface host={host} board={at8(OPEN)} />);
+    await user.click(row('t7'));
+    await user.click(deferButton('t7'));
+    await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    // the surface reads the task again (`onActed`), and its board shows it deferred
+    rerender(<Surface host={host} board={at8(OPEN.map((task) => (task.id === 't7' ? { ...task, deferred: deferral(null, '') } : task)))} />);
+    expect(screen.getByRole('tab', { name: /Open/ }).getAttribute('aria-selected')).toBe('true');
+    expect(rows()).not.toContain('t7');
+    expect(cardOf('t7').querySelector('[data-task-deferred]')!.textContent).toContain('Deferred, no date');
+  });
+
+  it('what the door refused is said on the card: stale with the note kept, until-past; closed at the list’s head (K50)', async () => {
+    const user = userEvent.setup();
+    const host = recordingHost({ takesDefer: true });
+    const refused = (verdict: Partial<BoardDeferVerdict>) => (line: BoardActLine): BoardActResult => ({ ok: true, verdicts: [], deferred: [{ v: 1, key: line.key, act: 'defer', ...verdict } as BoardDeferVerdict] });
+    wide();
+    render(<Surface host={host} board={at8(OPEN)} chosen="t7" />);
+    type('t7', 'after the release');
+    host.answer(refused({ verdict: 'stale', task: 't7', revision: 3, state: 'open' }));
+    await user.click(deferButton('t7'));
+    await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    expect(cardOf('t7').querySelector('[data-task-stale]')!.textContent).toBe('The task changed before your Defer arrived, so nothing was applied. Read it again, then choose Defer.');
+    expect((screen.getByLabelText('Your note on t7') as HTMLTextAreaElement).value).toBe('after the release');
+    host.answer(refused({ verdict: 'refused', reason: 'until-past' }));
+    await user.click(deferButton('t7'));
+    await user.click(within(menu()).getByRole('menuitem', { name: /Tomorrow/ }));
+    await settle();
+    expect(cardOf('t7').querySelector('[data-task-stale]')!.textContent).toBe('That day has already come. Pick a later one.');
+    host.answer(refused({ verdict: 'closed', task: 't7', revision: 2, state: 'done' }));
+    await user.click(deferButton('t7'));
+    await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    expect(document.querySelector('[data-task-second="t7"]')!.textContent).toBe('t7 was already completed');
+  });
+
+  it('a deferral the door did not answer is offered again, and its second line is byte for byte the first (P11)', async () => {
+    const user = userEvent.setup();
+    const host = recordingHost({ takesDefer: true });
+    wide();
+    render(<Surface host={host} board={at8(OPEN)} chosen="t7" />);
+    host.answer(() => ({ ok: false, why: 'failed', message: 'no answer' }));
+    await user.click(deferButton('t7'));
+    await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    expect(within(cardOf('t7')).queryByRole('button', { name: 'Defer' }), 'Send again is the card’s only action').toBeNull();
+    fireEvent.click(within(cardOf('t7')).getByRole('button', { name: 'Send again' }));
+    await settle();
+    const [first, second] = defers(host);
+    expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+  });
+
+  it('a Done pressed on a deferred task’s card closes it as from Open', async () => {
+    const host = recordingHost({ takesDefer: true });
+    wide();
+    render(<Surface host={host} board={at8(DEFERRED)} chosen="t9" />);
+    type('t9', 'paid');
+    fireEvent.click(within(cardOf('t9')).getByRole('button', { name: 'Done' }));
+    await settle();
+    expect(host.lines.filter((line) => line.act !== 'seen')).toEqual([{ v: 1, key: expect.any(String), act: 'done', task: 't9', revision: 2, text: 'paid', wake: true }]);
+  });
+
+  it('no Defer and no Move to Open where the host does not say the connection takes them; neither pressable on a card that is not current (L16, L20)', () => {
+    wide();
+    const { rerender } = render(<Surface host={recordingHost({ takesDefer: false })} board={at8(DEFERRED)} chosen="t9" />);
+    expect(within(cardOf('t9')).queryByRole('button', { name: 'Defer' })).toBeNull();
+    expect(within(cardOf('t9')).queryByRole('button', { name: 'Move to Open' })).toBeNull();
+    expect(cardOf('t9').querySelector('[data-task-deferred]'), 'it still says it is deferred').not.toBeNull();
+    rerender(<Surface host={recordingHost({ takesDefer: true, current: () => false })} board={at8(DEFERRED)} chosen="t9" />);
+    expect(deferButton('t9').disabled).toBe(true);
+    expect((within(cardOf('t9')).getByRole('button', { name: 'Move to Open' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a lost connection hides nothing: the read on screen keeps its three tabs and its deferred task under Later, and offers neither act (L16)', () => {
+    wide();
+    const { rerender } = render(<Surface host={recordingHost({ takesDefer: true })} board={at8(DEFERRED)} chosen="t9" />);
+    rerender(<Surface host={recordingHost({ takesDefer: false, current: () => false })} board={at8(DEFERRED)} trouble="unavailable" chosen="t9" />);
+    expect(tabs()).toEqual(['Open3', 'Later2', 'Closed']);
+    expect(rows()).toEqual(['t9', 't13']);
+    expect(within(cardOf('t9')).queryByRole('button', { name: 'Defer' })).toBeNull();
+    expect(within(cardOf('t9')).queryByRole('button', { name: 'Move to Open' })).toBeNull();
   });
 });

@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BoardActLineSchema, BoardActResultSchema, BoardDeferVerdictSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isCalendarDay, isDeferred, isFileId, readTakesFiles, SET_DEFERS, SET_FILES, SET_REOPENS, setTakesDefer, setTakesFiles, setTakesReopen, TaskReadSchema, type BoardTask } from './model';
+import { BoardActLineSchema, BoardActResultSchema, BoardDeferVerdictSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isCalendarDay, isDeferred, isFileId, readTakesFiles, SET_DEFERS, SET_FILES, SET_REOPENS, setTakesDefer, setTakesFiles, setTakesReopen, showsLater, TaskReadSchema, type BoardTask } from './model';
 
 const SET = join(__dirname, '../../../test/fixtures/task-board/set');
 const list = JSON.parse(readFileSync(join(SET, 'examples/list.json'), 'utf8')) as { v: number; set?: number; seq: number; tasks: Record<string, unknown>[] };
@@ -340,6 +340,13 @@ describe('a reader of either side of the set’s version 8', () => {
   it('tells a deferred task by its `deferred` alone: there and not null', () => {
     const parsed = BoardTaskSchema.parse(deferredTask());
     expect([isDeferred(parsed), isDeferred({ ...parsed, deferred: null }), isDeferred(BoardTaskSchema.parse(deferralsOff(deferredTask())))]).toEqual([true, false, false]);
+  });
+
+  it('draws Later from a read that carries the service’s word and a set of 8 or more, whatever the connection (B8’s L16, M3)', () => {
+    const read = (set: number | undefined, defers?: true) => ({ ok: true as const, board: { ...list, set }, ...(defers && { defers }) });
+    expect([showsLater(read(8, true)), showsLater(read(9, true))]).toEqual([true, true]);
+    expect([showsLater(read(7, true)), showsLater(read(undefined, true)), showsLater(read(8))], 'an older door, or a daemon of before B8').toEqual([false, false, false]);
+    expect([showsLater(null), showsLater({ ok: false, why: 'failed', detail: '' })]).toEqual([false, false]);
   });
 
   it('reads a waiting row’s `deferred`, and a row of version 7 with none', () => {
