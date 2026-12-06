@@ -9,9 +9,12 @@
 // the work folder under one scratch root in /tmp; the environment built from nothing (`env -i`). The preflight refuses
 // the run unless tmux is there, the route is the stand-in's alone and both mods load.
 // Cells (QC9_ONLY=<cell>[,...], default all): preflight, auth, prov-a, prov-b, wd (the live addition by /add-dir),
-// wd-allow (a broad allow rule for Read), wd-bypass (launched in the bypass mode), compact.
-import {BIN,ENGINE_VERSION,PROVENANCE,env0,delay,until,scratchRoot,pluginDirs,settingsFor,routeCheck,script,record,logs,related,observed,loaded,setGuard,setSpec,
- sweep,debugLines,transcriptAttachments,cellAuth,cellProv,cellWd,cellCompact,preflight} from './qsheet-c9.mjs';
+// wd-allow (a broad allow rule for Read), wd-bypass (launched in the bypass mode), compact, wd-launch (a directory given
+// with --add-dir; recorded, and judged by nothing).
+// The output root is the MAWS-run half's: $PROBE_FIXTURE_ROOT/fixtures/qsheet/ where it is set, else this directory's
+// fixtures/qsheet/. A cell that throws is recorded (`scenario_error`), the next cell runs, and the run exits non-zero.
+import {BIN,ENGINE_VERSION,PROVENANCE,env0,delay,until,scratchRoot,pluginDirs,launchDirs,settingsFor,routeCheck,script,record,logs,related,observed,loaded,setGuard,setSpec,
+ sweep,debugLines,transcriptAttachments,cellAuth,cellProv,cellWd,cellCompact,cellWdLaunch,preflight} from './qsheet-c9.mjs';
 import {startStubApi} from '../../stub-api.mjs';
 import {redact} from '../../harness.mjs';
 import {execFileSync} from 'node:child_process';
@@ -21,12 +24,12 @@ import {hostname} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
-const FIXTURES=join(dirname(fileURLToPath(import.meta.url)),'../../fixtures/qsheet');
+const FIXTURES=env0.PROBE_FIXTURE_ROOT?join(env0.PROBE_FIXTURE_ROOT,'fixtures/qsheet'):join(dirname(fileURLToPath(import.meta.url)),'../../fixtures/qsheet');
 const HOST=hostname().split('.')[0];
 const scrub=t=>t.split(HOST).join('<host>').replace(/\/tmp\/cc-socks\/[^"\s]*/g,'<socket>');
 const READY=/❯|\? for shortcuts|bypass|accept edits|plan mode/m;
 
-async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},mode='default',question}){
+async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},mode='default',addDir=false,question}){
  const s=script();
  const stub=await startStubApi({record,respond:s.respond,side:s.side});
  writeFileSync(join(r.config,'settings.json'),JSON.stringify(settingsFor(r,settings))+'\n');
@@ -38,7 +41,7 @@ async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},mode
  const file=join(FIXTURES,name+'.ndjson');mkdirSync(FIXTURES,{recursive:true});writeFileSync(file,'');
  let seq=0;const note=o=>appendFileSync(file,scrub(redact(JSON.stringify({seq:++seq,at:new Date().toISOString(),...o})))+'\n');
  const tmux=(...a)=>execFileSync('tmux',['-L',sock,...a],{encoding:'utf8'});
- const argv=['env','-i',...Object.entries(vars).map(([k,v])=>`${k}=${v}`),BIN,...pluginDirs(r,order),'--model','haiku','--permission-mode',mode,...(mode==='bypassPermissions'?['--allow-dangerously-skip-permissions']:[]),'--session-id',sid,'--debug-file',debug];
+ const argv=['env','-i',...Object.entries(vars).map(([k,v])=>`${k}=${v}`),BIN,...pluginDirs(r,order),...launchDirs(r,addDir),'--model','haiku','--permission-mode',mode,...(mode==='bypassPermissions'?['--allow-dangerously-skip-permissions']:[]),'--session-id',sid,'--debug-file',debug];
  note({event:'provenance',...PROVENANCE,surface:'terminal (tmux)',cell:name.replace(/^qsheet-c9-t-/,''),question,order,permissionMode:mode,settings:settingsFor(r,settings),routeCheck:route,envKeys:Object.keys(vars).sort(),
   argv:argv.slice(2).map(a=>a===BIN?'<QC9_ENGINE>':a.startsWith('ANTHROPIC_BASE_URL=')?'ANTHROPIC_BASE_URL=http://127.0.0.1:<port>':a),root:r.root});
  try{tmux('kill-server');}catch{}
@@ -117,7 +120,7 @@ async function termCell(name,r,opts,body){
  try{
   if(!await d.started())throw new Error(`${name}: the prompt did not come up or the two mods did not both load`);
   out=await body(d);
- }catch(e){d.note({event:'scenario_error',error:e.stack});console.error(name,e.message);}
+ }catch(e){d.note({event:'scenario_error',error:e.stack});console.error(name,e.message);process.exitCode=1;}
  await d.finish();
  console.log(scrub(JSON.stringify({cell:'t-'+name})));
  return out;
@@ -151,6 +154,7 @@ const CELLS={
  'wd-allow':async()=>{const r=scratchRoot('twa',{terminal:true});await termCell('wd-allow',r,{settings:{allowRead:true},question:'the working directories under a broad allow rule for Read (terminal)'},d=>outsideChecks(d,'allow rule'));},
  'wd-bypass':async()=>{const r=scratchRoot('twb',{terminal:true});await termCell('wd-bypass',r,{mode:'bypassPermissions',question:'the working directories in the bypass mode, launched in it (terminal)'},d=>outsideChecks(d,'bypass mode'));},
  compact:async()=>{const r=scratchRoot('tcp',{terminal:true});await termCell('compact',r,{question:'compaction (terminal)'},cellCompact);},
+ 'wd-launch':async()=>{const r=scratchRoot('twl',{terminal:true});await termCell('wd-launch',r,{addDir:true,question:'a directory given at launch with --add-dir (terminal): does $.settings.read() name it (V3)? Recorded, judged by nothing'},cellWdLaunch);},
 };
 
 export default async()=>{
