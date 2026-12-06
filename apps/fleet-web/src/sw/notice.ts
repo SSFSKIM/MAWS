@@ -19,6 +19,8 @@ const PRIVATE_KEYS = ['count', 'kind', 'machine', 'name', 'store', 'v'];
 /** What a push may carry beside its keys of before (H5): what waits on the member, on either shape; a notice's alias. */
 const NOTICE_MORE = ['alias', 'waiting'];
 const PRIVATE_MORE = ['waiting'];
+/** A notice's alias, at most 64 UTF-16 units (`StoreNotice`). */
+const ALIAS_MAX = 64;
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
@@ -41,7 +43,8 @@ export function parseStorePush(value: unknown): StorePush | null {
   }
   if (p.store === 'notice' && hasExactly(p, NOTICE_KEYS, NOTICE_MORE)) {
     if (!isText(p.record) || !isText(p.notice) || typeof p.line !== 'string' || (p.session !== null && !isText(p.session))) return null;
-    if (p.alias !== undefined && !isText(p.alias)) return null;
+    // The protocol's bound on an alias (`isStoreText(alias, 64)`): the worker takes no wider a shape than the hub sends.
+    if (p.alias !== undefined && (!isText(p.alias) || p.alias.length > ALIAS_MAX)) return null;
     const alias = p.alias === undefined ? {} : { alias: p.alias };
     return { v: 1, store: 'notice', machine: p.machine, name: p.name, kind: p.kind, record: p.record, notice: p.notice, line: p.line, session: p.session, ...alias, ...waiting };
   }

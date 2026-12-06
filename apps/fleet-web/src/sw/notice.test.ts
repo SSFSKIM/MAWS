@@ -34,6 +34,7 @@ describe('parseStorePush', () => {
     for (const push of [
       notice('message', { session: 's-1', alias: 'release-train', waiting: 5 }),
       notice('message', { session: 's-1', alias: 'release-train' }),
+      notice('message', { session: 's-1', alias: 'x'.repeat(64) }),
       notice('task', { waiting: 0 }),
       { ...count('question', 2), waiting: 7 },
     ]) {
@@ -43,6 +44,7 @@ describe('parseStorePush', () => {
     const bad: unknown[] = [
       { ...notice('message'), alias: '' },
       { ...notice('message'), alias: 7 },
+      { ...notice('message'), alias: 'x'.repeat(65) },
       { ...notice('message'), waiting: -1 },
       { ...notice('message'), waiting: 1.5 },
       { ...notice('message'), waiting: '5' },
