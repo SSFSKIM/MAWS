@@ -134,14 +134,21 @@ describe('the watch, on', { timeout: 30_000 }, () => {
   it('tells the windows it is on as soon as the switch answers, while its first read is still held: a window that read `{ on: false }` before is not left there', async () => {
     const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') });
     let release: (read: BoardRead) => void = () => {};
+    let asked = 0;
     const emitted: BoardState[] = [];
-    const board = (): Promise<BoardRead> => new Promise<BoardRead>((resolve) => (release = resolve));
+    const board = (): Promise<BoardRead> => {
+      asked += 1;
+      return new Promise<BoardRead>((resolve) => (release = resolve));
+    };
     const watch = watchBoard({ service: { board }, home: Promise.resolve(at.home), on: Promise.resolve(true), wakes: () => false, emit: (s) => void emitted.push(s), clock: manualClock() });
     watches.push(watch);
     expect(watch.state()).toEqual({ on: false });
     await vi.waitFor(() => expect(emitted).toEqual([ON]), { timeout: 10_000 });
     expect(watch.state()).toEqual(ON);
-    release(await at.service.board());
+    // ON is told before the store's stat and the first read begin: the read is released only once it is asked
+    await vi.waitFor(() => expect(asked).toBe(1), { timeout: 10_000 });
+    const read = await at.service.board();
+    release(read);
     await vi.waitFor(() => expect(emitted).toEqual([ON, state(3, { open: 2, blocking: 1 })]), { timeout: 10_000 });
   });
 
@@ -353,7 +360,8 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     await vi.waitFor(() => expect(asked).toHaveLength(2)); // the second read under way
     watch.stop();
     expect(clock.timers()).toBe(0);
-    release(await at.service.board());
+    const late = await at.service.board();
+    release(late);
     await sleep(100);
     expect(held).toHaveLength(1);
     expect(emitted).toEqual([ON, state(3, { open: 2, blocking: 1 })]);
