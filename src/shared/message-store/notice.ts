@@ -11,13 +11,20 @@
 //
 // Pure: no Node builtin and no DOM, so Fleet Web can mark the same words. Whether a message is news, and its alias, are
 // the journal's caller's, not this module's.
-import type { Nodes, Parents, Root } from 'mdast';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 
 /** What a notice's line is cut to (`isStoreNotice`): UTF-16 units. */
 export const NOTICE_LINE_MAX = 240;
 
 const NO_HTML = [{ disable: { null: ['htmlFlow', 'htmlText'] } }];
+
+/**
+ * A node as this module reads it. Not mdast's own union: a project that builds this module may add node types of its
+ * own to mdast's content maps (the renderer's task tags do), which no walk over the union can name.
+ */
+type MdNode = { type: string; value?: unknown; alt?: unknown; children?: MdNode[] };
+type MdText = MdNode & { value: string };
+
 const WHITE = /\s/;
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
 
@@ -29,19 +36,19 @@ export function cutUnits(text: string, max: number): string {
 }
 
 /** The first `text` node in document order that is not all white space under a `strong` and an `emphasis`, with its block. */
-function firstBoldItalic(root: Root): { node: Nodes & { value: string }; block: Nodes } | null {
-  const ancestors: Parents[] = [];
-  let found: { node: Nodes & { value: string }; block: Nodes } | null = null;
-  const walk = (node: Nodes): void => {
+function firstBoldItalic(root: MdNode): { node: MdText; block: MdNode } | null {
+  const ancestors: MdNode[] = [];
+  let found: { node: MdText; block: MdNode } | null = null;
+  const walk = (node: MdNode): void => {
     if (found !== null) return;
     if (node.type === 'text') {
-      if (/\S/.test(node.value) && ancestors.some((a) => a.type === 'strong') && ancestors.some((a) => a.type === 'emphasis')) {
-        const block = ancestors.findLast((a) => a.type === 'paragraph' || a.type === 'heading') ?? node;
-        found = { node, block };
+      const { value } = node;
+      if (typeof value === 'string' && /\S/.test(value) && ancestors.some((a) => a.type === 'strong') && ancestors.some((a) => a.type === 'emphasis')) {
+        found = { node: node as MdText, block: ancestors.findLast((a) => a.type === 'paragraph' || a.type === 'heading') ?? node };
       }
       return;
     }
-    if (!('children' in node)) return;
+    if (node.children === undefined) return;
     ancestors.push(node);
     for (const child of node.children) walk(child);
     ancestors.pop();
@@ -55,15 +62,15 @@ function firstBoldItalic(root: Root): { node: Nodes & { value: string }; block: 
  * else by its children; runs of white space made one space and the ends trimmed. `at` is where the node's first
  * character that is not white space lands in that text.
  */
-function flatten(block: Nodes, node: Nodes & { value: string }): { text: string; at: number } {
+function flatten(block: MdNode, node: MdText): { text: string; at: number } {
   let raw = '';
   let target = -1;
-  const walk = (n: Nodes): void => {
+  const walk = (n: MdNode): void => {
     if (n === node) target = raw.length + node.value.search(/\S/);
-    if (n.type === 'text' || n.type === 'inlineCode') raw += n.value;
-    else if (n.type === 'image' || n.type === 'imageReference') raw += n.alt ?? '';
+    if ((n.type === 'text' || n.type === 'inlineCode') && typeof n.value === 'string') raw += n.value;
+    else if (n.type === 'image' || n.type === 'imageReference') raw += typeof n.alt === 'string' ? n.alt : '';
     else if (n.type === 'break') raw += ' ';
-    else if ('children' in n) for (const child of n.children) walk(child);
+    else if (n.children !== undefined) for (const child of n.children) walk(child);
   };
   walk(block);
   let text = '';
@@ -84,7 +91,7 @@ function flatten(block: Nodes, node: Nodes & { value: string }): { text: string;
 
 /** MS6: the line of the sentence that holds the text's first bold italics; null where it holds none. */
 export function messageNotice(text: string): { line: string } | null {
-  const found = firstBoldItalic(fromMarkdown(text, { extensions: NO_HTML }));
+  const found = firstBoldItalic(fromMarkdown(text, { extensions: NO_HTML }) as unknown as MdNode);
   if (found === null) return null;
   const block = flatten(found.block, found.node);
   for (const { segment, index } of sentences.segment(block.text)) {
