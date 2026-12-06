@@ -5,13 +5,14 @@
 // `previewFormat` is in it as stored, and it equals the case's `show.*`, which the walkers of the set hold this reader
 // (one of version 4, since the hosted store's H4) to (read.test.ts, reader.test.ts, cards.test.ts). Nothing here is a
 // reader of the marker.
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HandlerContext, HandlerOp } from '@shared/ipc/client';
-import { validateCommandInput } from '@shared/ipc/validate';
-import { cardsPage, lookup, registerSheetRemote, viewPage } from '../../services/sheet/remote';
+import type { CommandName, CommandOutput } from '@shared/ipc/schema';
+import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
+import { registerSheetRemote } from '../../services/sheet/remote';
 import { createSheetService, registerSheet, type SheetService } from '../../services/sheet/service';
 import { FAKE_SMINOS, seedRecord } from '../../../test/support/sheet-records';
 import { questionDigest, type SheetBound } from './bind';
@@ -100,62 +101,121 @@ describe('the digest of a question whose option carries the marker', () => {
   });
 });
 
-// §S8, rows 1 and 2, and L12: on `mixed`, a read and then an answer to each of its two questions, by each of the three
-// ways an answer is made, through the wire's handlers over the real service and the stand-in door. Each act reaches the
-// door's client with its lines whole; none is refused before it, the phone's for a digest that does not meet among the
-// refusals that must not happen. What the door then does with such a put is the sminos side's row 7.
-describe('the mixed record, answered by each of the three ways', () => {
-  const SESSION = '5eed0000-0000-4000-8000-000000000041';
-  const AT = '2026-12-06T10:00:00.000Z';
-  const PICKS: Record<string, string> = { q1: 'Sidebar', q2: 'No' }; // q1's pick an option marked html
+// The ways a sheet is read and answered, through the wire's handlers over the real service and the stand-in door. Each
+// reply crosses the IPC boundary as it does in production: serialized, read back, and parsed by its command's own output
+// schema (a validator that refused, or cut, a marked or long preview fails here); the parsed value is what each client
+// is handed: this machine's window (`sheet.read`), a native device (`sheet.view` and `sheet.lookup`, made back into a
+// model by `modelOfView`), and the phone (`sheet.cards`, whose page desk-web's part parses again in its envelope).
+const SESSION = '5eed0000-0000-4000-8000-000000000041'; // mixed's
+const AT = '2026-12-06T10:00:00.000Z';
+// The stand-in door behind a static shell script that writes down each run's arguments, one run a line, tab between
+// them; where it writes and what it runs are its environment's, which the service hands every run of the door
+const RECORDING_DOOR = '#!/bin/sh\nprintf \'%s\\t\' "$@" >> "$C9_DOOR_RUNS"\nprintf \'\\n\' >> "$C9_DOOR_RUNS"\nexec "$C9_STAND_IN" "$@"\n';
 
-  function start() {
-    const home = tempDir();
-    // The stand-in door behind a shell that writes down each run's arguments, one run a line, tab between them
-    const cli = join(tempDir(), 'sminos');
-    const runs = join(tempDir(), 'runs');
-    writeFileSync(cli, `#!/bin/sh\nprintf '%s\\t' "$@" >> "${runs}"\nprintf '\\n' >> "${runs}"\nexec "${FAKE_SMINOS}" "$@"\n`);
-    chmodSync(cli, 0o755);
-    const service = createSheetService({
-      home: Promise.resolve(home),
-      shell: Promise.resolve({ PATH: process.env.PATH ?? '' }),
-      env: { MAWS_SMINOS_CLI: cli },
-      configHome: Promise.resolve(join(home, 'no-config')),
-      sessionOf: () => null,
-      onSessionsChanged: () => () => {},
-      emit: () => {},
-      timing: { pollMs: 40, debounceMs: 10, putMs: 10_000 },
-    });
-    services.push(service);
-    expect(seedRecord(home, 'mixed')).toBe(SESSION); // the record before its step: both questions open, nothing queued
-    const handlers = new Map<string, (input: unknown, context: HandlerContext) => unknown>();
-    const register = ((name: string, handler: (input: unknown, context: HandlerContext) => unknown) => void handlers.set(name, handler)) as never;
-    registerSheet(service, register);
-    registerSheetRemote(service, register, { bindings: { ready: () => true, of: () => null } });
-    const client = { id: 'endpoint/device', onGone: () => () => {} } as unknown as HandlerContext['client'];
-    const claim = (clientClass: HandlerOp['clientClass']): HandlerContext => ({ client, remote: true, op: { opId: 'op-1', opCreated: AT, member: 'member-a', device: 'device-1', fingerprint: 'fp', clientClass } });
-    const inbox = () =>
-      readFileSync(join(home, 'sheet', SESSION, 'inbox.jsonl'), 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line) as Record<string, unknown>);
-    // The arguments of every put the door was run with, in order
-    const puts = () =>
-      (existsSync(runs) ? readFileSync(runs, 'utf8').split('\n') : [])
-        .map((run) => run.split('\t').filter(Boolean))
-        .filter((args) => args[1] === 'put');
-    return { service, handlers, client, claim, inbox, puts };
+function wired<N extends CommandName>(name: N, reply: unknown): CommandOutput<N> {
+  const parsed = validateCommandOutput(name, JSON.parse(JSON.stringify(reply)));
+  if (!parsed.ok) throw new Error(`invalid output of ${name}: ${JSON.stringify(parsed.error.issues)}`);
+  return parsed.value as CommandOutput<N>;
+}
+
+/** A service over a scratch home that `seed` fills, the wire's handlers over it, and the three clients' reads. */
+function start(seed: (home: string) => void) {
+  const home = tempDir();
+  const cli = join(tempDir(), 'sminos');
+  const runs = join(tempDir(), 'runs');
+  writeFileSync(cli, RECORDING_DOOR);
+  chmodSync(cli, 0o755);
+  const service = createSheetService({
+    home: Promise.resolve(home),
+    shell: Promise.resolve({ PATH: process.env.PATH ?? '', C9_DOOR_RUNS: runs, C9_STAND_IN: FAKE_SMINOS }),
+    env: { MAWS_SMINOS_CLI: cli },
+    configHome: Promise.resolve(join(home, 'no-config')),
+    sessionOf: () => null,
+    onSessionsChanged: () => () => {},
+    emit: () => {},
+    timing: { pollMs: 40, debounceMs: 10, putMs: 10_000 },
+  });
+  services.push(service);
+  seed(home);
+  const handlers = new Map<string, (input: unknown, context: HandlerContext) => unknown>();
+  const register = ((name: string, handler: (input: unknown, context: HandlerContext) => unknown) => void handlers.set(name, handler)) as never;
+  registerSheet(service, register);
+  registerSheetRemote(service, register, { bindings: { ready: () => true, of: () => null } });
+  const client = { id: 'endpoint/device', onGone: () => () => {} } as unknown as HandlerContext['client'];
+  const claim = (clientClass: HandlerOp['clientClass']): HandlerContext => ({ client, remote: true, op: { opId: 'op-1', opCreated: AT, member: 'member-a', device: 'device-1', fingerprint: 'fp', clientClass } });
+  const ask = async <N extends CommandName>(name: N, input: unknown, context: HandlerContext): Promise<CommandOutput<N>> => wired(name, await handlers.get(name)!(input, context));
+
+  const windowRead = async (session: string) => (await ask('sheet.read', { session }, { client })).model;
+  const nativeRead = async (session: string): Promise<SheetModel> => {
+    let held: HeldPages = null;
+    let whole: SheetViewWhole | null = null;
+    for (let page = 0; whole === null; page += 1) ({ held, whole } = takePage(held, await ask('sheet.view', { session, page }, claim('native-mac'))));
+    const remade = modelOfView(whole!, await ask('sheet.lookup', { session, keys: [], ids: [] }, claim('native-mac')))!;
+    expect(remade.tooLarge).toEqual({ questions: new Set(), outcomes: new Set() });
+    return remade.model;
+  };
+  const phoneRead = async (session: string): Promise<SheetQuestion[]> => {
+    const shown: SheetQuestion[] = [];
+    const first = await ask('sheet.cards', { session, page: 0 }, claim('web-cards'));
+    for (let page = 0; page < first.page.pages; page += 1) {
+      const cards = page === 0 ? first : await ask('sheet.cards', { session, page }, claim('web-cards'));
+      // As desk-web's part parses a page (apps/desk-web/src/cards/sheet-part.ts), in its envelope
+      const body = SheetCardsBodySchema.parse(JSON.parse(JSON.stringify({ sheet: { state: 'page', page: cards.page, unreadable: cards.unreadable, fresh: cards.fresh } })));
+      if (body.sheet.state === 'page') shown.push(...body.sheet.page.items.flatMap((item) => (item.part === 'open' ? [item.question] : [])));
+    }
+    expect(first.unreadable).toBe(false);
+    return shown;
+  };
+  const inbox = () =>
+    readFileSync(join(home, 'sheet', SESSION, 'inbox.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  // The arguments of every put the door was run with, in order
+  const puts = () =>
+    (existsSync(runs) ? readFileSync(runs, 'utf8').split('\n') : [])
+      .map((run) => run.split('\t').filter(Boolean))
+      .filter((args) => args[1] === 'put');
+  return { service, handlers, client, claim, windowRead, nativeRead, phoneRead, inbox, puts };
+}
+
+// §S8, rows 1 and 2; M1's "the view and the cards of those records parse, and their open questions equal the earlier
+// model's": each side of each new case, its record as the set holds it (its inbox whole), read by each of the three
+describe('each new case, read by the window, a native device and the phone', () => {
+  for (const name of NEW) {
+    for (const side of SIDES) {
+      it(`${name}, ${side}: each read is the earlier model's, its open questions whole`, async () => {
+        const session = (readJson(join(FIXTURES, name, 'case.json')) as { session: string }).session;
+        const { windowRead, nativeRead, phoneRead } = start((home) => cpSync(join(FIXTURES, name, side), home, { recursive: true }));
+        const want = earlierOf(name, side)!;
+        expect(await windowRead(session)).toStrictEqual(want);
+        expect((await nativeRead(session)).open).toStrictEqual(want.open);
+        expect(await phoneRead(session)).toStrictEqual(want.open);
+        if (want.open.length > 0) expect(longestOf(want.open)).toBeGreaterThan(LONG);
+      });
+    }
   }
+});
+
+// §S8, rows 1 and 2, and L12: on `mixed`, a read and then an answer to each of its two questions, by each of the three
+// ways an answer is made. Each act reaches the door's client with its lines whole; none is refused before it, the
+// phone's for a digest that does not meet among the refusals that must not happen. What the door then does with such a
+// put is the sminos side's row 7.
+describe('the mixed record, answered by each of the three ways', () => {
+  const PICKS: Record<string, string> = { q1: 'Sidebar', q2: 'No' }; // q1's pick an option marked html
+  // The record before its step: both questions open, nothing queued
+  const clean = (home: string) => expect(seedRecord(home, 'mixed')).toBe(SESSION);
   const PUT = ['sheet', 'put', '--session', SESSION];
   const JUDGED = [...PUT, '--keeper', SESSION, '--keeper-gen', '0']; // the record's keeper, as the endpoint judged the put
   const answerOf = (question: SheetQuestion, key: string): SheetLine => ({ v: 1, key, kind: 'answer', id: question.id, revision: question.revision, picks: [PICKS[question.id]!], by: 'maws' });
   // What the door appended: the line as sent with its `by` stamped, and the door's own `at`
   const appended = (line: SheetLine, by: SheetLine['by']) => ({ ...line, by, at: expect.any(String) });
+  const cleanOpen = () => earlierOf('mixed', 'before')!.open.map((question) => without(question, 'queued'));
 
   it('this machine’s window: reads the model, and its two answers reach the door whole', async () => {
-    const { handlers, client, inbox, puts } = start();
-    const { model } = (await handlers.get('sheet.read')!({ session: SESSION }, { client })) as { model: SheetModel };
-    expect(model).toStrictEqual({ ...earlierOf('mixed', 'before')!, open: earlierOf('mixed', 'before')!.open.map((question) => without(question, 'queued')), sent: [] });
+    const { handlers, client, windowRead, inbox, puts } = start(clean);
+    const model = (await windowRead(SESSION))!;
+    expect(model).toStrictEqual({ ...earlierOf('mixed', 'before')!, open: cleanOpen(), sent: [] });
     expect(model.open.map(formatsOf)[0]).toEqual(MARKED);
     expect(model.open.map(previewsOf)).toEqual(storedPreviews('mixed', 'before'));
     expect(longestOf(model.open)).toBeGreaterThan(LONG);
@@ -163,7 +223,7 @@ describe('the mixed record, answered by each of the three ways', () => {
     for (const [n, question] of model.open.entries()) {
       const line = answerOf(question, `maws-0c9a000${n + 1}`);
       expect(validateCommandInput('sheet.put', { session: SESSION, lines: [line] }).ok).toBe(true);
-      expect(await handlers.get('sheet.put')!({ session: SESSION, lines: [line] }, { client })).toEqual({ ok: true, results: [{ key: line.key, state: 'queued' }] });
+      expect(wired('sheet.put', await handlers.get('sheet.put')!({ session: SESSION, lines: [line] }, { client }))).toEqual({ ok: true, results: [{ key: line.key, state: 'queued' }] });
       sent.push(line);
     }
     expect(inbox()).toEqual(sent.map((line) => appended(line, 'maws')));
@@ -171,22 +231,18 @@ describe('the mixed record, answered by each of the three ways', () => {
   });
 
   it('a native device: reads the view, and its two answers, judged on the record’s keeper, reach the door whole', async () => {
-    const { service, handlers, claim, inbox, puts } = start();
-    let held: HeldPages = null;
-    let whole: SheetViewWhole | null = null;
-    const first = await viewPage(service, SESSION, 0);
-    for (let page = 0; page < first.pages; page += 1) ({ held, whole } = takePage(held, JSON.parse(JSON.stringify(page === 0 ? first : await viewPage(service, SESSION, page))) as typeof first));
-    const remade = modelOfView(whole!, await lookup(service, SESSION, [], []))!;
-    expect(remade.tooLarge).toEqual({ questions: new Set(), outcomes: new Set() });
-    expect(remade.model.open.map(formatsOf)[0]).toEqual(MARKED);
-    expect(remade.model.open.map(previewsOf)).toEqual(storedPreviews('mixed', 'before'));
-    expect(longestOf(remade.model.open)).toBeGreaterThan(LONG);
+    const { service, handlers, claim, nativeRead, inbox, puts } = start(clean);
+    const model = await nativeRead(SESSION);
+    expect(model.open).toStrictEqual(cleanOpen());
+    expect(model.open.map(formatsOf)[0]).toEqual(MARKED);
+    expect(model.open.map(previewsOf)).toEqual(storedPreviews('mixed', 'before'));
+    expect(longestOf(model.open)).toBeGreaterThan(LONG);
     const judged = await service.current(SESSION); // what the endpoint judges a put on: the record's keeper and generation
     expect(judged).toEqual({ keeper: SESSION, keeperGen: 0 });
     const sent: SheetLine[] = [];
-    for (const [n, question] of remade.model.open.entries()) {
+    for (const [n, question] of model.open.entries()) {
       const line = { ...answerOf(question, `desk-0c9b000${n + 1}`), by: 'desk' as const };
-      expect(await handlers.get('sheet.put')!({ session: SESSION, lines: [line], judged }, claim('native-mac'))).toEqual({ ok: true, results: [{ key: line.key, state: 'queued' }] });
+      expect(wired('sheet.put', await handlers.get('sheet.put')!({ session: SESSION, lines: [line], judged }, claim('native-mac')))).toEqual({ ok: true, results: [{ key: line.key, state: 'queued' }] });
       sent.push(line);
     }
     expect(inbox()).toEqual(sent.map((line) => appended(line, 'maws')));
@@ -194,13 +250,9 @@ describe('the mixed record, answered by each of the three ways', () => {
   });
 
   it('the phone: reads the cards, and its two answers, bound by the digest of the question as its cards gave it, reach the door whole', async () => {
-    const { service, handlers, claim, inbox, puts } = start();
-    const cards = await cardsPage(service, SESSION, 0);
-    expect(cards.page.pages).toBe(1);
-    // As desk-web's part parses a page (apps/desk-web/src/cards/sheet-part.ts), after the wire
-    const body = SheetCardsBodySchema.parse(JSON.parse(JSON.stringify({ sheet: { state: 'page', page: cards.page, unreadable: cards.unreadable, fresh: cards.fresh } })));
-    const shown = body.sheet.state === 'page' ? body.sheet.page.items.flatMap((item) => (item.part === 'open' ? [item.question] : [])) : [];
-    expect(shown.map((question) => question.id)).toEqual(['q1', 'q2']);
+    const { service, handlers, claim, phoneRead, inbox, puts } = start(clean);
+    const shown = await phoneRead(SESSION);
+    expect(shown).toStrictEqual(cleanOpen());
     expect(shown.map(formatsOf)[0]).toEqual(MARKED);
     expect(shown.map(previewsOf)).toEqual(storedPreviews('mixed', 'before'));
     expect(longestOf(shown)).toBeGreaterThan(LONG);
@@ -210,7 +262,7 @@ describe('the mixed record, answered by each of the three ways', () => {
       const line = { ...answerOf(question, `desk-0c9c000${n + 1}`), by: 'desk' as const };
       const bound: SheetBound[] = [{ key: line.key, id: question.id, revision: question.revision, digest: await questionDigest(question) }];
       expect(validateCommandInput('sheet.put', { session: SESSION, lines: [line], bound }).ok).toBe(true);
-      expect(await handlers.get('sheet.put')!({ session: SESSION, lines: [line], bound, judged }, claim('web-cards'))).toEqual({ ok: true, results: [{ key: line.key, state: 'queued' }] });
+      expect(wired('sheet.put', await handlers.get('sheet.put')!({ session: SESSION, lines: [line], bound, judged }, claim('web-cards')))).toEqual({ ok: true, results: [{ key: line.key, state: 'queued' }] });
       sent.push(line);
     }
     expect(inbox()).toEqual(sent.map((line) => appended(line, 'desk')));
