@@ -208,7 +208,8 @@ export type BoardSend = z.infer<typeof BoardSendSchema>;
  * its state, the time sminos's receipt or the sending's own push gives (null for one still owed or no longer owed with
  * nothing kept), and sminos's own word for the settlement (`sent?` and `woken?` among them; null where none is kept).
  */
-export const BoardDeliverySchema = z.object({ state: z.enum(['delivered', 'woken', 'owed', 'not-delivered', 'unknown']), at: nullable(Time), answer: nullable(z.string()) });
+// its time one the calendar and the clock have, since the line formats it (a shape alone lets `2026-13-01T…` through to a NaN)
+export const BoardDeliverySchema = z.object({ state: z.enum(['delivered', 'woken', 'owed', 'not-delivered', 'unknown']), at: nullable(Time.refine(isStoreTime, 'a time the calendar and the clock have')), answer: nullable(z.string()) });
 export type BoardDelivery = z.infer<typeof BoardDeliverySchema>;
 // An outcome's `delivery` (the set's version 10): the reader's judgment, or null; one that does not read is read as absent
 const OutcomeDelivery = z.preprocess((value) => (value === undefined || value === null || BoardDeliverySchema.safeParse(value).success ? value : undefined), nullable(BoardDeliverySchema).optional());

@@ -2262,7 +2262,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
       expect(shown.stdout, '`sminos task show` says it was delivered, at the receipt’s time').toContain(`delivered ${showTime(at)}`);
       const task = await taskOf(scratch, id);
       const sentLines = card(page, id).locator('[data-task-event="person"] [data-task-sent]');
-      await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, whoOf(task), at), { timeout: 15_000 });
+      const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone); // the card's time in the page's zone
+      await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, whoOf(task), at, Date.now(), zone), { timeout: 15_000 });
       expect((await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq, 'the store holds nothing of the delivery: its seq as when the sending was recorded').toBe(seq);
       await picture(page, '46-delivered');
       return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), frames: inbox.frames().length };

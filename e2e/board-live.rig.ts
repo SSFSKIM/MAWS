@@ -2390,7 +2390,9 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const task = await taskOf(scratch, id);
       const who = task.askers[0]?.alias ?? BOARD_WORDS.session(task.askers[0]!.session);
       const sentLines = taskCard(page(), id).locator('[data-task-event="person"] [data-task-sent]');
-      await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, who, at), { timeout: 15_000 });
+      // the card's time in the renderer's zone (the app runs under step 28's second zone); `task show`'s above is the CLI's own
+      const zone = await page().evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+      await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, who, at, Date.now(), zone), { timeout: 15_000 });
       expect((await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq, 'the store holds nothing of the delivery: its seq as when the sending was recorded').toBe(seq);
       await picture('39-delivered');
       return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), carried, session: sess.sid };

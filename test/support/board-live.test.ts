@@ -1211,4 +1211,15 @@ describe('B10’s step: a notice delivered, as `task show` and the card say it',
     expect(later.test('Delivered to session 5eed0010 at Dec 6, 2:02 PM')).toBe(true);
     expect(later.test('Delivered to session 5eed0010 at 2:02 PM')).toBe(false);
   });
+
+  it('draws the time in the renderer’s zone where one is named: the app relaunched under another zone (step 28) draws its own', () => {
+    const delivered = (who: string, at: string) => `Delivered to ${who} at ${at}`;
+    const at = '2026-12-06T23:30:00.000Z';
+    const now = Date.parse('2026-12-06T23:40:00.000Z');
+    expect(deliveredLine(delivered, 'S10', at, now, 'Pacific/Kiritimati').test('Delivered to S10 at 1:30 PM'), 'UTC+14: the next day there, and today').toBe(true);
+    expect(deliveredLine(delivered, 'S10', at, now, 'UTC').test('Delivered to S10 at 11:30 PM')).toBe(true);
+    expect(deliveredLine(delivered, 'S10', at, now, 'UTC').test('Delivered to S10 at 1:30 PM')).toBe(false);
+    expect(deliveredLine(delivered, 'S10', at, Date.parse('2026-12-07T09:00:00.000Z'), 'Pacific/Honolulu').test('Delivered to S10 at 1:30 PM'), 'UTC−10, the same day').toBe(true);
+    expect(deliveredLine(delivered, 'S10', at, Date.parse('2026-12-07T12:00:00.000Z'), 'Pacific/Honolulu').test('Delivered to S10 at Dec 6, 1:30 PM'), 'UTC−10, a day later').toBe(true);
+  });
 });

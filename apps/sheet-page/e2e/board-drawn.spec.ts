@@ -12,7 +12,7 @@ import { media, PLACING_BODY, pinStaged, recordOf, storeWithFiles } from '../../
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE, TO_HUMAN } from '../../../test/support/task-board-html';
 import { httpServer, httpsServer } from './sealed-frame';
 import { drawnToolbar, toolbarRowsProblems } from '../../../test/support/task-toolbar';
-import { DELIVERY_STEP, PICTURE_ASKER, pictureStore, pinDeliveries } from '../../../test/support/task-board-delivery';
+import { deliveredTo, DELIVERY_STEP, MASTER_LINES, PIN_WHO, pictureLines, pictureStore, pinDeliveries, pinLines, waitingLine } from '../../../test/support/task-board-delivery';
 import { BAR } from './fixtures';
 import { ASKER, boardRead, expect, test } from './board';
 import type { Mawsd } from './rig';
@@ -3113,18 +3113,7 @@ test.describe('the pictures for the owner (B8, M6)', () => {
 // own reads find it.
 test.describe('what became of a notice (B10, M2)', () => {
   test.use({ boardSet: 11, boardOptions: { store: DELIVERY_STEP, side: 'before', targets: { [ASKER]: RUNNING } } });
-  const WHO = 'session 5eed0000'; // t1's asker, which has no alias
-  const OWED = `A notice to ${WHO} was recorded; its delivery was not confirmed then`; // master's line for an answer `owed`
-  // A time as the line draws it: the clock alone where it is today's, else its day and clock (en-US, the machine's zone);
-  // a pattern, since the space before AM or PM is a narrow one in some ICU builds
-  const timeRe = (iso: string) => {
-    const ms = Date.parse(iso);
-    const today = new Date(ms).toDateString() === new Date().toDateString();
-    const text = new Intl.DateTimeFormat('en-US', today ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ms);
-    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s/g, '\\s');
-  };
-  const exactly = (pattern: string) => new RegExp(`^${pattern}$`);
-  const plain = (text: string) => exactly(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  // what each line reads: the one table both suites share (test/support/task-board-delivery.ts)
   const lines = (page: Page, id: string) => card(page, id).locator('[data-task-event="person"] [data-task-sent]');
   /** The store put in place as the door replaces it. */
   const seedText = (mawsd: Mawsd, text: string) => {
@@ -3134,27 +3123,12 @@ test.describe('what became of a notice (B10, M2)', () => {
     renameSync(`${path}.next`, path);
   };
   const pin = pinDeliveries();
-  // t1's nine lines as the pin's reader judged each notice: receipts sent, woken and recorded; a sending pushed at once;
-  // an answer owed with no event (no delivery: master's line); settled with nothing kept; owed; a session this machine
-  // cannot judge (none: master's line); a `tell`, which no delivery bears on
-  const judged = () => [
-    exactly(`Delivered to ${WHO} at ${timeRe(pin['t1.1']!.at!)}`),
-    exactly(`${WHO} was woken for it at ${timeRe(pin['t1.2']!.at!)}`),
-    plain(`Not delivered to ${WHO}; it reads it at its next start`),
-    exactly(`Delivered to ${WHO} at ${timeRe(pin['t1.4']!.at!)}`),
-    plain(OWED),
-    plain(`A notice to ${WHO} is no longer waiting; what became of it was not recorded`),
-    plain(`A notice to ${WHO} is waiting to be delivered`),
-    plain(OWED),
-    plain('Sent to a1b2c3d4e5f60718'),
-  ];
 
   test('each act’s line says what the reader’s `delivery` gives: delivered and woken with the time, not delivered, no longer waiting, waiting; and what it said before where the read carries none (C.g)', async ({ page, board, playReceipts }) => {
     playReceipts(pin);
     await open(page, board, '/tasks/t1');
     await expect(lines(page, 't1')).toHaveCount(9, { timeout: 20_000 });
-    const want = judged();
-    for (const [i, line] of want.entries()) await expect(lines(page, 't1').nth(i), `t1.${i + 1}`).toHaveText(line);
+    for (const [i, line] of pinLines(pin).entries()) await expect(lines(page, 't1').nth(i), `t1.${i + 1}`).toHaveText(line);
   });
 
   test('a notice not delivered whose act a start has shown says the start showed it; delivered and woken still say so with a start beside them', async ({ page, board, playReceipts }) => {
@@ -3163,16 +3137,14 @@ test.describe('what became of a notice (B10, M2)', () => {
     playReceipts(pictures.receipts);
     await open(page, board, '/tasks/t2');
     await expect(lines(page, 't2')).toHaveCount(3, { timeout: 20_000 });
-    await expect(lines(page, 't2').nth(0)).toHaveText(exactly(`Delivered to ${PICTURE_ASKER} at ${timeRe(pictures.receipts['t2.1']!.at!)}`));
-    await expect(lines(page, 't2').nth(1)).toHaveText(exactly(`${PICTURE_ASKER} was woken for it at ${timeRe(pictures.receipts['t2.2']!.at!)}`));
-    await expect(lines(page, 't2').nth(2)).toHaveText(plain(`Shown to ${PICTURE_ASKER} at its start`));
+    for (const [i, line] of pictureLines(pictures.receipts).t2.entries()) await expect(lines(page, 't2').nth(i), `t2.${i + 1}`).toHaveText(line);
   });
 
   test('a notice owed reads waiting; once the receipt says delivered, the line says so with its time within the page’s reading interval, with no press and no request but the page’s own reads (C.g, A18)', async ({ page, board, playReceipts }) => {
     playReceipts(pin);
     await open(page, board, '/tasks/t1');
     const owed = lines(page, 't1').nth(6); // t1.7: an event not settled
-    await expect(owed).toHaveText(plain(`A notice to ${WHO} is waiting to be delivered`), { timeout: 20_000 });
+    await expect(owed).toHaveText(waitingLine(PIN_WHO), { timeout: 20_000 });
     const acts = board.board.acts().length;
     const store = board.board.store();
     const sent: string[] = [];
@@ -3183,7 +3155,7 @@ test.describe('what became of a notice (B10, M2)', () => {
     const at = new Date(Date.now() - 30_000).toISOString().replace(/\.\d{3}Z$/, '.000Z');
     playReceipts({ ...pin, 't1.7': { state: 'delivered', at, answer: 'sent' } });
     // a liveness bound, not a measurement: the page's reading interval (4 s) and a read's own time
-    await expect(owed, 'redrawn at a read of the page’s, with no press').toHaveText(exactly(`Delivered to ${WHO} at ${timeRe(at)}`), { timeout: 10_000 });
+    await expect(owed, 'redrawn at a read of the page’s, with no press').toHaveText(deliveredTo(PIN_WHO, at), { timeout: 10_000 });
     expect(sent, 'no request but the page’s own reads').toEqual([]);
     expect(board.board.acts().length, 'nothing sent to the door').toBe(acts);
     expect(board.board.store(), 'the store as it was: a delivery writes none').toBe(store);
@@ -3196,8 +3168,7 @@ test.describe('what became of a notice (B10, M2)', () => {
       playReceipts(pin);
       await open(page, board, '/tasks/t1');
       await expect(lines(page, 't1')).toHaveCount(9, { timeout: 20_000 });
-      const master = [OWED, OWED, OWED, `Sent to ${WHO}`, OWED, OWED, OWED, OWED, 'Sent to a1b2c3d4e5f60718'];
-      for (const [i, line] of master.entries()) await expect(lines(page, 't1').nth(i), `t1.${i + 1}`).toHaveText(plain(line));
+      for (const [i, line] of MASTER_LINES.entries()) await expect(lines(page, 't1').nth(i), `t1.${i + 1}`).toHaveText(line);
     });
   });
 
@@ -3215,15 +3186,14 @@ test.describe('what became of a notice (B10, M2)', () => {
     await open(page, board, '/tasks');
     await page.setViewportSize({ width: 480, height: 900 });
     await page.goto(`${board.url}/tasks/t2`);
-    await expect(lines(page, 't2').nth(0)).toHaveText(exactly(`Delivered to ${PICTURE_ASKER} at ${timeRe(pictures.receipts['t2.1']!.at!)}`), { timeout: 20_000 });
-    await expect(lines(page, 't2').nth(2)).toHaveText(plain(`Shown to ${PICTURE_ASKER} at its start`));
+    const want = pictureLines(pictures.receipts);
+    await expect(lines(page, 't2')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of want.t2.entries()) await expect(lines(page, 't2').nth(i), `t2.${i + 1}`).toHaveText(line);
     await card(page, 't2').locator('[data-task-event="person"]').first().scrollIntoViewIfNeeded();
     await shot('1-delivered-woken-shown');
     await page.goto(`${board.url}/tasks/t3`);
     await expect(lines(page, 't3')).toHaveCount(3, { timeout: 20_000 });
-    await expect(lines(page, 't3').nth(0)).toHaveText(plain(`A notice to ${PICTURE_ASKER} is no longer waiting; what became of it was not recorded`));
-    await expect(lines(page, 't3').nth(1)).toHaveText(plain(`Not delivered to ${PICTURE_ASKER}; it reads it at its next start`));
-    await expect(lines(page, 't3').nth(2)).toHaveText(plain(`A notice to ${PICTURE_ASKER} is waiting to be delivered`));
+    for (const [i, line] of want.t3.entries()) await expect(lines(page, 't3').nth(i), `t3.${i + 1}`).toHaveText(line);
     await card(page, 't3').locator('[data-task-event="person"]').first().scrollIntoViewIfNeeded();
     await shot('2-waiting-not-delivered-no-longer-waiting');
   });

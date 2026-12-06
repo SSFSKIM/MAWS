@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
-import { formatClock, formatDateTime, formatDayTime, formatShortDate } from '../../src/shared/app/date-format';
+import { DISPLAY_LOCALE, formatDateTime, formatShortDate } from '../../src/shared/app/date-format';
 import { budgetVerdict, type MachineLoad } from './latency-budget';
 import { noticeIs, readNotice, type NoticeWant } from './task-notice';
 
@@ -1408,12 +1408,16 @@ export function showTime(iso: string): string {
 
 /**
  * The line a card draws under an act whose notice was delivered at `at` to `who` (B10's K68), as a pattern of the whole
- * line: its clock time where `at` is `now`'s day, else its day and clock time, as the history's times are drawn; any
- * space in the time matched by any space, since an ICU build may write a narrow one before AM or PM.
+ * line: its clock time where `at` is `now`'s day, else its day and clock time, as the history's times are drawn, both in
+ * `timeZone` (the drawing renderer's; this process's where none is given); any space in the time matched by any space,
+ * since an ICU build may write a narrow one before AM or PM.
  */
-export function deliveredLine(line: (who: string, at: string) => string, who: string, at: string, now: number = Date.now()): RegExp {
+export function deliveredLine(line: (who: string, at: string) => string, who: string, at: string, now: number = Date.now(), timeZone?: string): RegExp {
   const ms = Date.parse(at);
-  const time = new Date(ms).toDateString() === new Date(now).toDateString() ? formatClock(ms) : formatDayTime(ms);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const today = day.format(ms) === day.format(now);
+  // date-format.ts's clock and dayTime, in the zone asked
+  const time = new Intl.DateTimeFormat(DISPLAY_LOCALE, { timeZone, ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(ms);
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const [head, tail] = line(who, '\u0000').split('\u0000') as [string, string];
   return new RegExp(`^${escape(head)}${escape(time).replace(/\s/g, '\\s')}${escape(tail)}$`);

@@ -580,7 +580,7 @@ describe('a reader of either side of the set’s version 10', () => {
 
   it('reads a `delivery` that does not read as absent, and the board still reads', () => {
     const good = { state: 'delivered', at: '2026-11-27T16:40:00.000Z', answer: 'sent' };
-    for (const delivery of [{ ...good, state: 'pushed' }, { ...good, at: '2026-11-27T16:40:00Z' }, { ...good, at: 7 }, { ...good, answer: 1 }, without(good, 'at'), without(good, 'answer'), without(good, 'state'), 'delivered', 1, []]) {
+    for (const delivery of [{ ...good, state: 'pushed' }, { ...good, at: '2026-11-27T16:40:00Z' }, { ...good, at: '2026-13-01T14:02:00.000Z' }, { ...good, at: '2026-02-30T14:02:00.000Z' }, { ...good, at: 7 }, { ...good, answer: 1 }, without(good, 'at'), without(good, 'answer'), without(good, 'state'), 'delivered', 1, []]) {
       const task = t6();
       const parsed = BoardTaskSchema.safeParse({ ...task, outcomes: task.outcomes.map((outcome) => ({ ...outcome, delivery })) });
       expect(parsed.error, JSON.stringify(delivery)).toBeUndefined();
@@ -596,5 +596,6 @@ describe('a reader of either side of the set’s version 10', () => {
     for (const state of ['delivered', 'woken', 'owed', 'not-delivered', 'unknown']) expect(BoardDeliverySchema.safeParse({ state, at: null, answer: null }).success, state).toBe(true);
     expect(BoardDeliverySchema.safeParse({ state: 'delivered', at: '2026-11-27T16:40:00.000Z', answer: 'sent?' }).success).toBe(true);
     expect(BoardDeliverySchema.safeParse({ state: 'delivered', at: '2026-11-27', answer: 'sent' }).success).toBe(false);
+    expect(BoardDeliverySchema.safeParse({ state: 'delivered', at: '2026-13-01T14:02:00.000Z', answer: 'sent' }).success, 'a time of the store’s shape no calendar has').toBe(false);
   });
 });
