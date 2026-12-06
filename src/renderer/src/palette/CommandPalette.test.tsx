@@ -446,7 +446,7 @@ describe('conversation search across machines', () => {
     const opened: AppSessionId[] = [];
     offs.push(registerRemoteOpener('B', (listed) => opened.push(listed.appId)));
     useSessions.setState({
-      records: new Map([...useSessions.getState().records, [at('d1'), record(at('d1'), { title: { text: 'Ship it', source: 'user' }, directory: '/work/zephyr-tools' })]]),
+      records: new Map(useSessions.getState().records).set(at('d1') as AppSessionId, record(at('d1'), { title: { text: 'Ship it', source: 'user' }, directory: '/work/zephyr-tools' })),
       listed: new Map([listedOn(OTHER_MACHINE, 'z1', 'Zephyr checklist')]),
     });
     const user = await openAndType('zephyr');
