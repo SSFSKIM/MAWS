@@ -74,7 +74,7 @@ async function admitted(w: KindWorld, press: Press): Promise<Extract<KindAdmit, 
 async function through(w: KindWorld, press: Press): Promise<DoorAnswer> {
   const admit = await admitted(w, press);
   expect(admit.stands()).toBe(true);
-  return w.kind.door(press, { recorded: RECORDED, files: new Map() });
+  return w.kind.door(press, { recorded: RECORDED, files: new Map(), holds: () => true });
 }
 
 describe('admit (T7)', () => {
@@ -214,7 +214,7 @@ describe('the door’s step (T7)', () => {
       const press = pressOf(lineOf('done'));
       await admitted(w, press);
       move(w);
-      expect(await w.kind.door(press, { recorded: RECORDED, files: new Map() }), what).toEqual({ is: 'wait', why: 'board-moved' });
+      expect(await w.kind.door(press, { recorded: RECORDED, files: new Map(), holds: () => true }), what).toEqual({ is: 'wait', why: 'board-moved' });
       expect(w.source.calls.hand, what).toBe(0);
       const again = await through(w, press);
       if (what === 'a session turned private') expect(again).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
@@ -245,6 +245,21 @@ describe('the door’s step (T7)', () => {
       expect(w.source.handed).toEqual([]);
     }
   });
+
+  it('launches nothing where the engine’s judgment of the press no longer holds at the launch, and waits board-moved (MAWS #1074)', async () => {
+    const w = kindWorld();
+    const press = pressOf(lineOf('done'));
+    const held = gate();
+    w.source.handGate = held.promise;
+    expect((await admitted(w, press)).stands()).toBe(true);
+    let judged = true; // the link's `sites` or the press's age, which only the engine holds
+    const answer = w.kind.door(press, { recorded: RECORDED, files: new Map(), holds: () => judged });
+    await until(() => w.source.calls.hand === 1, 'the hand-over begun');
+    judged = false;
+    held.open();
+    expect(await answer).toEqual({ is: 'wait', why: 'board-moved' });
+    expect(w.source.handed).toEqual([]);
+  });
 });
 
 describe('the owners’ head (T7, the branch review)', () => {
@@ -262,7 +277,7 @@ describe('the owners’ head (T7, the branch review)', () => {
     const press = pressOf(lineOf('done'));
     await admitted(w, press);
     w.authority.head += 1;
-    expect(await w.kind.door(press, { recorded: RECORDED, files: new Map() })).toEqual({ is: 'wait', why: 'board-moved' });
+    expect(await w.kind.door(press, { recorded: RECORDED, files: new Map(), holds: () => true })).toEqual({ is: 'wait', why: 'board-moved' });
     expect(w.source.calls.hand).toBe(0);
   });
 });

@@ -6,7 +6,9 @@
 // own gives `frame`, and the card runs an option's HTML preview there through B7's frame part, whose opening of a pressed
 // web link is the host's `openLink`; one that gives none draws such a preview as its text under "Not run here.".
 import type { SealedFrameLoad } from '@shared/sealed-frame/host';
-import type { SheetBodyRequest, SheetImageType, SheetLine, SheetPutResult } from '@shared/sheet/model';
+import type { SheetBodyRequest, SheetImageType, SheetLine, SheetPutResult, SheetSummary } from '@shared/sheet/model';
+import type { SheetShown } from '@shared/sheet/store-host';
+import type { PartCopy, PressHost, Pressed, StoreMachine } from '@shared/store-host/host';
 import type { RemoteSheetBody } from '@shared/sheet/view';
 
 export interface SheetHost {
@@ -30,4 +32,22 @@ export interface SheetHost {
   // C9: an address that serves a frame's document as it is handed, under the sealed frame's policy, with its release; one a
   // call, none kept. Absent: this surface runs no HTML preview.
   frame?(document: string): Promise<SealedFrameLoad>;
+}
+
+// The hosted store's H7 (Z7, S1, S16; docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The sheet"): a
+// surface that draws a machine's sheets from a store's copy has no door that answers a put; the hub records a press, and
+// each line's verdict comes with the copy. So its host is this one, the door's without `send`, and the components tell
+// the two by `'press' in host`. What each member holds to on a store's host is that document's table under "The sheet".
+export interface StoreSheetHost extends Omit<SheetHost, 'send'>, PressHost {
+  /** One Send: one press of these lines, which the door appends together. `session` is the record's storage session;
+   *  `shown` is what the sheet drew, and every bound the press signs is read from it (S16). */
+  press(session: string, lines: SheetLine[], shown: SheetShown): Promise<Pressed>;
+}
+
+/** One machine's sheets in an overview of several. `stubs`: records too large to send, by storage session. */
+export interface SheetPart {
+  machine: StoreMachine;
+  sessions: readonly SheetSummary[];
+  stubs: readonly { session: string; title: string }[];
+  copy: PartCopy | null;
 }

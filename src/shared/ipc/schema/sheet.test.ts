@@ -8,6 +8,8 @@ import { MACHINE_EVENTS } from '../schema';
 import { classifyWireChange, type WireManifest } from '../wire';
 import { validateCommandInput, validateCommandOutput, validateEventPayload } from '../validate';
 import { commands, events } from './sheet';
+import { SheetModelSchema } from '../../sheet/model';
+import { wireModel } from '../../sheet/read';
 import { readerModel } from '../../../../test/support/sheet-records';
 
 const FIXTURES = join(__dirname, '../../../../test/fixtures/sheet/set/fixtures');
@@ -65,7 +67,8 @@ describe('the sheet namespace on the wire', () => {
     expect(validateCommandOutput('sheet.list', { sessions: [], door: { known: true } }).ok).toBe(false);
     for (const name of readdirSync(FIXTURES)) {
       for (const side of ['before', 'after'] as const) {
-        const model = readerModel(name, side); // C10 (§W11): the model this build's reader computes
+        const raw = readerModel(name, side); // the model this build's reader computes, as the handler carries it (H4)
+        const model = raw === null ? null : wireModel(SheetModelSchema.parse(raw));
         expect(validateCommandOutput('sheet.read', { model, door: { known: false } }).ok, `${name} ${side}`).toBe(true);
       }
     }

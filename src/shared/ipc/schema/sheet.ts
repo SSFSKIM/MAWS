@@ -38,7 +38,7 @@ import {
   SheetJudgedSchema,
   SheetKeptShape,
   SheetLineSchema,
-  SheetModelSchema,
+  SheetWireModelSchema,
   SheetProvenanceSchema,
   SheetPutResultSchema,
   SheetSessionIdSchema,
@@ -65,7 +65,7 @@ const SheetBodyAnswerSchema = z.discriminatedUnion('kind', [textBody.extend(Shee
 
 export const commands = {
   'sheet.list': { input: z.strictObject({}), output: z.strictObject({ sessions: z.array(SheetSummarySchema), door: DoorStateSchema }), owner: 'machine' },
-  'sheet.read': { input: z.strictObject(session), output: z.strictObject({ model: SheetModelSchema.nullable(), door: DoorStateSchema }), owner: 'machine' },
+  'sheet.read': { input: z.strictObject(session), output: z.strictObject({ model: SheetWireModelSchema.nullable() /* H4: a reader of version 4's model less a dismissal's stale */, door: DoorStateSchema }), owner: 'machine' },
   'sheet.put': {
     input: z.strictObject({ ...session, lines: z.array(SheetLineSchema), bound: z.array(SheetBoundSchema).max(SHEET_BOUND_MAX).optional() /* C6.3 */, judged: SheetJudgedSchema.optional() /* C8 */ }),
     output: SheetPutResultSchema,

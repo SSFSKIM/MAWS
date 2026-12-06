@@ -19,6 +19,7 @@ const CALL = /\.(door|stage|known)\s*(?:!|\?\.)?\s*\(/g;
 const NOT_A_KIND: Record<string, { count: number; why: string }> = {
   'src/endpoint/policy.ts': { count: 1, why: 'a checkout source’s `known(path)`' },
   'src/endpoint/projects.ts': { count: 1, why: 'the projects context’s `known()`, the candidates it holds' },
+  'src/endpoint/question/press.ts': { count: 1, why: 'the `question` kind’s source’s `stage(storage, name, from)`, mawsd’s named upload, called from the kind’s own `stage`' },
   'src/endpoint/sources.ts': { count: 1, why: 'a checkout source’s `known(path)`, in the union of sources' },
 };
 

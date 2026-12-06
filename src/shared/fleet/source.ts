@@ -18,8 +18,11 @@ export interface FleetSource {
   fresh(): Promise<FleetListing>;
   /** `sminos channel show <id> --json`, parsed and not interpreted. */
   channel(id: string): Promise<{ ok: true; shown: unknown } | { ok: false }>;
-  /** One line to `sminos channel act`, run only where the installed sminos is the one `token` (`doorSet`'s) names; else not started. */
-  act(line: string, token: string): Promise<FleetActRun>;
+  /**
+   * One line to `sminos channel act`, run only where the installed sminos is the one `token` (`doorSet`'s) names and
+   * `stands`, asked synchronously once the command is found and before it is spawned, is true; else not started.
+   */
+  act(line: string, token: string, stands: () => boolean): Promise<FleetActRun>;
   /** `sminos channel act --set`. */
   doorSet(): Promise<FleetDoorSet>;
 }

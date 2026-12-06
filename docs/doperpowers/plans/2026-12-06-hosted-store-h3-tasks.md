@@ -456,7 +456,7 @@ Each is a row of `docs/tech-debt-tracker.md`, written at M5 with its reason and 
 - A task whose asking session was cleared, has ended, or is a member of no project, or on which such a session or a private one commented or (after R49) closed it, is counted as private and not shown (T4). Kept by ruling, and closed by the durable mark of privacy that must land before any hosted page shows tasks.
 - A press that brings a file is `old-door` until M7, and the pressed time is not given to the door until then (T7, T8).
 - With more than 32 private blocking tasks, one that leaves the count's notices and returns is announced again as a count (T4).
-- A change of the engine's link `sites` while a press is being handed over is not seen by the kind's launch look, so a browser-certified press judged before it can still launch (As fixed at the branch review). Closed by MAWS #1074, the engine's `DoorContext.holds()` asked last by a kind's launch look; the switch waits on it.
+- A change of the engine's link `sites` while a press is being handed over is not seen by the kind's launch look, so a browser-certified press judged before it can still launch (As fixed at the branch review). Closed by MAWS #1074, the engine's `DoorContext.holds()` asked last by a kind's launch look; the switch waits on it. *Built (2026-12-05, branch `store-switch-blockers`):* the door's step passes `ctx.holds()` last in `hand`'s `stands`.
 
 ## For the composite's writer
 

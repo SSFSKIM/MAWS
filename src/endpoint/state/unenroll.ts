@@ -22,8 +22,8 @@ export const STALE_DIRECTORY = (now: number) => `stale-${new Date(now).toISOStri
 const PRIVATE = ['provisioning.json', 'machine-key.json', 'delegation.json'] as const;
 /** The records RL10 keeps by project and position, and the marker naming the authority they were made under. */
 const RECORDS = ['signatures', 'inbound', 'records-authority.json'] as const;
-/** The hosted store's files (H2), Fleet View's reader's (FV2) and the board kind's notice key (H3), each made under one enrollment: moved aside at an unenrolment and under another authority. */
-const STORE = ['store-synced.json', 'store-answered.json', 'fleet-kept.json', 'store-task-key.json'] as const;
+/** The hosted store's files (H2), Fleet View's reader's (FV2), the board kind's notice key (H3) and the question kind's secret (H4), each made under one enrollment: moved aside at an unenrolment and under another authority. */
+const STORE = ['store-synced.json', 'store-answered.json', 'fleet-kept.json', 'store-task-key.json', 'question-secret.json'] as const;
 /** The enrollment's other files and directories, moved aside. */
 const MOVED = ['grants.json', 'enrollment.json', 'org.json', 'legacy.json', 'listings.json', 'notified.json', 'sheet-counted.json', 'retirement.json', 'projects-held.json', ...STORE] as const;
 
