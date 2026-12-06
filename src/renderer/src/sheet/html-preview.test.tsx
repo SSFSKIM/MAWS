@@ -240,6 +240,43 @@ describe('focus into a preview that is not the picked one’s (E10)', () => {
     });
   });
 
+  // The review of M2: focus in a frame the part then unmounts away from the view falls to the body with no event, and the
+  // hold must not outlive it, or the frame scrolled back would be the unpicked option's though nothing holds focus
+  it('lets the hold go when the focused frame is unmounted away from the view: back in view, the recommended option’s preview is shown', async () => {
+    const watching = new Set<{ callback: IntersectionObserverCallback }>();
+    class Observer {
+      constructor(readonly callback: IntersectionObserverCallback) {}
+      observe() {
+        watching.add(this);
+      }
+      disconnect() {
+        watching.delete(this);
+      }
+    }
+    vi.stubGlobal('IntersectionObserver', Observer);
+    const see = (near: boolean) => act(() => [...watching].forEach((each) => each.callback([{ isIntersecting: near } as IntersectionObserverEntry], each as unknown as IntersectionObserver)));
+    const host = fixtureHost({ frame: true });
+    render(<Consumer host={host} />);
+    see(true);
+    await waitFor(() => expect(host.frames).toHaveLength(1));
+    act(() => option('Tabs').focus());
+    await settle();
+    see(true);
+    await waitFor(() => expect(host.frames).toHaveLength(2));
+    const frame = frameOf()!;
+    act(() => frame.focus());
+    await settle();
+    expect(shown()).toBe('Tabs');
+    see(false); // scrolled far away: the part unmounts the focused frame
+    await waitFor(() => expect(frameOf()).toBeNull());
+    await waitFor(() => expect(shown()).toBe('Sidebar'));
+    see(true); // and back
+    await waitFor(() => expect(host.frames).toHaveLength(3));
+    expect(shown()).toBe('Sidebar');
+    expect(host.frames[2]!.document).toBe(sealedDocument(SIDEBAR, theme(), 1));
+    expect(kept.drafts.size).toBe(0);
+  });
+
   it('leaves the preview for the option’s own row and back: still that option’s, its frame the same', async () => {
     const host = fixtureHost({ frame: true });
     render(<Consumer host={host} />);
