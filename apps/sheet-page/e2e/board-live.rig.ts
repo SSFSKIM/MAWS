@@ -1789,32 +1789,32 @@ test('the board live: a terminal session assigns the human tasks and is answered
     // ---- 37 (B8's 8): `sminos task defer` and `undefer` from the rig's shell; stale after a revise, and a past day ------
     await step(37, 'b8-terminal', async () => {
       const later = dayInZone(Date.now() + 30 * 86_400_000, 0); // after today in every zone
-      const ran: Record<string, { status: number | null; verdict: Record<string, unknown> | null }> = {};
+      const ran: Record<string, { status: number | null; answer: Record<string, unknown> | null }> = {};
       const run = async (name: string, args: string[], extra: Record<string, string> = {}) => {
         const r = await shell(args, extra);
-        ran[name] = { status: r.status, verdict: verdictLine(r.stdout) };
-        return { ...r, verdict: ran[name]!.verdict };
+        ran[name] = { status: r.status, answer: verdictLine(r.stdout) };
+        return { ...r, answer: ran[name]!.answer };
       };
       const deferred = await run('defer', ['task', 'defer', `${b8.first}@1`, '--until', later]);
       const returnedAt = Date.now();
       expect(deferred.status, deferred.stderr).toBe(0);
-      expect(deferred.verdict).toMatchObject({ act: 'defer', verdict: 'applied', task: b8.first });
+      expect(deferred.answer).toMatchObject({ act: 'defer', verdict: 'applied', task: b8.first });
       await b8Counts({ open: 1, blocking: 1, later: 1 });
       const underLater = twoSeconds8('the task under Later from the command’s return', returnedAt);
       const undeferred = await run('undefer', ['task', 'undefer', b8.first]);
       expect(undeferred.status, undeferred.stderr).toBe(0);
-      expect(undeferred.verdict).toMatchObject({ act: 'undefer', verdict: 'applied', task: b8.first });
+      expect(undeferred.answer).toMatchObject({ act: 'undefer', verdict: 'applied', task: b8.first });
       const again = await run('undefer-again', ['task', 'undefer', b8.first]);
       expect(again.status, 'the same command again: exit 3').toBe(3);
-      expect(again.verdict).toMatchObject({ act: 'undefer', verdict: 'open', task: b8.first });
+      expect(again.answer).toMatchObject({ act: 'undefer', verdict: 'open', task: b8.first });
       const revised = await run('revise', ['task', 'revise', b8.first, '--title', B8_TYPED.revised], as8);
       expect(revised.status, revised.stderr).toBe(0);
       const stale = await run('stale', ['task', 'defer', `${b8.first}@1`]);
       expect(stale.status, 'stale: exit 3').toBe(3);
-      expect(stale.verdict).toMatchObject({ act: 'defer', verdict: 'stale', task: b8.first, revision: 2 });
+      expect(stale.answer).toMatchObject({ act: 'defer', verdict: 'stale', task: b8.first, revision: 2 });
       const past = await run('until-past', ['task', 'defer', `${b8.first}@2`, '--until', '2020-01-01']);
       expect(past.status, 'until-past: exit 3').toBe(3);
-      expect(past.verdict).toMatchObject({ act: 'defer', verdict: 'refused', reason: 'until-past' });
+      expect(past.answer).toMatchObject({ act: 'defer', verdict: 'refused', reason: 'until-past' });
       await b8Counts({ open: 2, blocking: 2, later: 0 });
       await openTab().click();
       await expect(row(page, b8.first), 'still under Open').toBeVisible({ timeout: 15_000 });
