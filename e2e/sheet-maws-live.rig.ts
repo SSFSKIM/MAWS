@@ -273,6 +273,7 @@ const test = base.extend<{ w: World }, { worldW: World }>({
             MAWS_RELAY_URL: stub.url,
             MAWS_E2E_PRESTART: '1',
             MAWS_SHEET_PAGE: '0',
+            MAWS_MACHINE_NAME: 'studio', // a picture names no runner
             MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS),
             MAWS_SPINE_QUIET_MS: String(3 * 60 * 60_000), // the spine stays loaded through the run, as an owner's does while a session runs
           },

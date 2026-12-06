@@ -3062,7 +3062,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // time from a pick to its frame's first height, five times a mockup, its medians attached. Every word is invented.
   test('the question sheet’s HTML previews, the built look: a wide card and a narrow one with each of two mockups picked, the same beside its options as the standing rule would draw it, in the dark theme; and the time from a pick to its frame’s first height (C9: §I7 1 to 6, E15)', async () => {
     test.setTimeout(300_000);
-    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    // the pictures go to the owner: the machine's name an invented one, not the runner's
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: (store) => ({ ...sheetDoor()(store), MAWS_MACHINE_NAME: 'studio' }) });
     const { page, maws } = c;
     await htmlSheet(c, look.htmlLookQuestions());
     await look.asTheRigDraws(maws);

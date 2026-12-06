@@ -487,7 +487,8 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
     let maws: MawsLaunch | null = null;
     let id = '';
     await step('asked', async () => {
-      const launched = await launchMaws({ env: { CLAUDE_CONFIG_DIR: scratch.config, SMINOS_HOME: scratch.sminosHome, MAWS_SMINOS_CLI: scratch.sminos } });
+      // its pictures go to the owner: the machine's name an invented one, not the runner's
+      const launched = await launchMaws({ env: { CLAUDE_CONFIG_DIR: scratch.config, SMINOS_HOME: scratch.sminosHome, MAWS_SMINOS_CLI: scratch.sminos, MAWS_MACHINE_NAME: 'studio' } });
       own('the app', () => launched.cleanup());
       maws = launched;
       await asTheRigDraws(launched);
