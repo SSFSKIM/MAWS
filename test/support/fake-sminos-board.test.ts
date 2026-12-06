@@ -9,7 +9,10 @@
 // unless told otherwise (each task's `deferred` judged by the date FAKE_SMINOS_BOARD_TODAY names, each outcome's and
 // waiting row's, and the door's `defer` and `undefer` replayed), and version 7 as a sminos of before B8. B8's M5 (§46): it
 // plays the set's version 9 unless told otherwise (a closing's `by` and `dismissed` as they read, an outcome's and a waiting
-// row's `by`, a task's `closings`, and the door's `dismiss` replayed), and version 8 as a sminos of before M4.
+// row's `by`, a task's `closings`, and the door's `dismiss` replayed), and version 8 as a sminos of before M4. The Task
+// Board's B10 (M2, docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54): it plays the set's version 11
+// unless told otherwise (an outcome's `delivery` from 10, from FAKE_SMINOS_BOARD_RECEIPTS or a sending's own push, and a
+// task's and a comment's `links` from 11), and version 9 as a sminos of before B10.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,6 +22,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema } from '@shared/task-board/model';
 import { boardStamp } from '../../src/services/task-board/stamp';
 import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES, boardStep, doorSteps, heardCalls, seedStore, stageStep, storeOf } from './task-board-records';
+import { DELIVERY_STEP, pinDeliveries } from './task-board-delivery';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -682,5 +686,78 @@ describe('the board’s stand-in, at the set’s version 9 and playing version 8
     writeFileSync(knobs.FAKE_SMINOS_BOARD_SET!, '9\n');
     expect(act(home, `${line}\n`, knobs)).toMatchObject({ code: 0, stdout: boardStep('dismiss').stdout });
     expect(store(home)).toBe(storeOf('dismiss', 'after'));
+  });
+});
+
+// The Task Board's B10 (M2, §54): the set's version 10, an outcome's `delivery`, and 11, B9's `links`; and a sminos of
+// before B10 played at 9
+describe('the board’s stand-in, at the set’s version 11 and playing versions 10 and 9', { timeout: 30_000 }, () => {
+  const knob = (name: 'FAKE_SMINOS_BOARD_SET' | 'FAKE_SMINOS_BOARD_RECEIPTS' | 'FAKE_SMINOS_TARGETS', value: unknown): Record<string, string> => {
+    const file = join(tempDir(), name);
+    writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+    return { [name]: file };
+  };
+  const noName = () => knob('FAKE_SMINOS_TARGETS', { '5eed0000-0000-4000-8000-0000000000a1': { project_name: null } });
+  type Shown = { set?: number; task: { links?: unknown; comments: { links?: unknown }[]; outcomes: { key: string; delivery?: unknown }[] } };
+  const shownOf = (home: string, knobs: Record<string, string> = {}) => json(standIn(home, ['task', 'show', 't1', '--json'], '', knobs).stdout) as Shown;
+
+  it('prints the pin’s reader step `show-delivery` as the pin’s reader does, given the deliveries it judged', () => {
+    const home = tempDir();
+    seedStore(home, DELIVERY_STEP);
+    const step = boardStep(DELIVERY_STEP);
+    const ran = standIn(home, step.argv, '', { ...noName(), ...knob('FAKE_SMINOS_BOARD_RECEIPTS', pinDeliveries()) });
+    expect(ran.code).toBe(step.exit);
+    expect(json(ran.stdout)).toEqual(json(step.stdout));
+    expect(BoardShownSchema.safeParse(json(ran.stdout)).error).toBeUndefined();
+    expect(store(home)).toBe(storeOf(DELIVERY_STEP, 'after')); // a reader writes nothing
+  });
+
+  it('with no receipts, says delivered or woken only for a sending whose own answer was a push, at its time, and null for every other outcome', () => {
+    const home = tempDir();
+    seedStore(home, DELIVERY_STEP);
+    const stored = json(store(home)) as { tasks: { t1: { outcomes: Record<string, unknown>[] } } };
+    const sends = stored.tasks.t1.outcomes.map((outcome) => outcome.send as Record<string, unknown>);
+    for (const [i, answer] of ['sent?', 'woken', 'woken?'].entries()) sends[i]!.answer = answer;
+    writeFileSync(join(home, 'tasks', 'state.json'), JSON.stringify(stored));
+    const at = sends[0]!.at;
+    expect(shownOf(home).task.outcomes.map((outcome) => outcome.delivery)).toEqual([
+      { state: 'delivered', at, answer: 'sent?' },
+      { state: 'woken', at, answer: 'woken' },
+      { state: 'woken', at, answer: 'woken?' },
+      { state: 'delivered', at, answer: 'sent' },
+      null,
+      null,
+      null,
+      null,
+      null, // a `tell`
+    ]);
+  });
+
+  it('reads the receipts’ file at each call, so a notice moves from owed to delivered with the store unwritten; a waiting row carries none', () => {
+    const home = tempDir();
+    seedStore(home, DELIVERY_STEP);
+    const before = store(home);
+    const receipts = knob('FAKE_SMINOS_BOARD_RECEIPTS', { 't1.7': { state: 'owed', at: null, answer: 'owed' } });
+    expect(shownOf(home, receipts).task.outcomes[6]!.delivery).toEqual({ state: 'owed', at: null, answer: 'owed' });
+    writeFileSync(receipts.FAKE_SMINOS_BOARD_RECEIPTS!, JSON.stringify({ 't1.7': { state: 'delivered', at: '2026-11-27T16:40:00.000Z', answer: 'sent' } }));
+    expect(shownOf(home, receipts).task.outcomes[6]!.delivery).toEqual({ state: 'delivered', at: '2026-11-27T16:40:00.000Z', answer: 'sent' });
+    expect(store(home)).toBe(before);
+    const listed = json(standIn(home, ['task', 'list', '--json'], '', receipts).stdout) as { tasks: { outcomes: { delivery?: unknown }[] }[] };
+    expect(listed.tasks[0]!.outcomes[6]!.delivery).toEqual({ state: 'delivered', at: '2026-11-27T16:40:00.000Z', answer: 'sent' });
+    const waiting = json(standIn(home, ['task', 'waiting', '--json'], '', receipts).stdout) as { waiting: Record<string, unknown>[] };
+    expect(waiting.waiting.some((row) => 'delivery' in row)).toBe(false);
+  });
+
+  it('gives every task and comment its `links` at 11, `[]` where the store holds none; at 10 `delivery` and no `links`; at 9 neither, the receipts unread', () => {
+    const home = tempDir();
+    seedStore(home, DELIVERY_STEP);
+    const receipts = knob('FAKE_SMINOS_BOARD_RECEIPTS', pinDeliveries());
+    const eleven = shownOf(home, receipts);
+    expect([eleven.set, eleven.task.links, eleven.task.comments.every((comment) => Array.isArray(comment.links))]).toEqual([11, [], true]);
+    const ten = shownOf(home, { ...receipts, ...knob('FAKE_SMINOS_BOARD_SET', '10\n') });
+    expect([ten.set, 'links' in ten.task, ten.task.comments.some((comment) => 'links' in comment), ten.task.outcomes[0]!.delivery]).toEqual([10, false, false, pinDeliveries()['t1.1']]);
+    const nine = shownOf(home, { ...receipts, ...knob('FAKE_SMINOS_BOARD_SET', '9\n') });
+    expect([nine.set, 'links' in nine.task, nine.task.outcomes.some((outcome) => 'delivery' in outcome)]).toEqual([9, false, false]);
+    expect(BoardShownSchema.safeParse(nine).error).toBeUndefined();
   });
 });
