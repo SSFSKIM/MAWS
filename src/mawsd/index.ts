@@ -9,7 +9,7 @@
 // codes: 0 done, 1 failed, 3 the lock held by another private daemon, 75 a requested restart; the command line's: 0
 // done, 1 failed, 2 not available here, 3 not running, 4 enrolled with the hub but not yet listed in the org state.
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { format } from 'node:util';
@@ -57,6 +57,11 @@ function run({ kind, dir }: RunArgs, profileDir: string): void {
   // which e2e:daemon-idle reads at a cold start and at idle
   if (process.env.MAWS_E2E === '1') {
     process.on('SIGUSR2', () => {
+      if (existsSync(join(dir, 'acc14-request'))) {
+        rmSync(join(dir, 'acc14-request'), { force: true }); // acc14 (diagnostic): the idle heap's statistics and snapshot
+        void import('./acc14-diag').then(({ writeAcc14 }) => writeAcc14(dir)).catch((error: unknown) => log(`acc14: ${error instanceof Error ? error.message : String(error)}`));
+        return;
+      }
       try {
         writeE2eResources(join(dir, 'e2e-resources.json'), daemon?.e2eBrowser() ?? null);
       } catch (error) {

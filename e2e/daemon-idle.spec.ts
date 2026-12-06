@@ -122,6 +122,7 @@ import { supervisorEnv } from '@shared/host/detached-transport';
 import { cuaSocketDir } from '@shared/daemon/files';
 import { answered, BEFORE_M7, ENGINE_HOST_BROWSER_WORK, startHeadlessScene, startPages, type HeadlessScene } from './support/headless-browser';
 import { browserWindowProblems, o17IdleProblems, type E2eResources } from '../test/support/daemon-idle';
+import { acc14Diag } from './support/acc14-diag';
 // P5 O17 M8 end
 
 test.skip(process.env.MAWS_DAEMON_IDLE_PERF !== '1', 'the idle-cost measurement runs under pnpm e2e:daemon-idle, e2e:daemon-idle-floor, e2e:daemon-idle-mawsd, e2e:daemon-idle-enrolled, e2e:daemon-idle-spine, e2e:daemon-idle-mawsd-spine, e2e:daemon-idle-render and e2e:daemon-idle-session-host (MAWS_DAEMON_IDLE_PERF=1)');
@@ -323,6 +324,7 @@ test('daemon idle: the physical footprint and CPU of what stays behind holding o
     const line = footprintKiB === null || rssKiB === null || cpuS === null ? null : idleLine({ footprintKiB, rssKiB, samples: measurement.whole, cpuS, processes: measurement.perProcess, bound, electron, load, loadPair: measurement.loadPair });
     const misses = footprintKiB === null || cpuS === null ? [] : boundMisses({ footprintKiB, cpuS }, bound);
     report('daemon-idle.json', line, reasons, { shape: 'daemon', electron, bound, misses, ...measurement.record, sessionEnded });
+    await acc14Diag(userData, held.daemon!); // acc14 (diagnostic): after the window, what the idle mawsd holds
     expect(misses, `the daemon shape's processes together are within DAEMON_IDLE_BOUND (${line})`).toEqual([]);
   } finally {
     held.endUnit?.();
