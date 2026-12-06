@@ -28,26 +28,43 @@ export async function frameReading(frame: Locator): Promise<FrameReading> {
 export const readingAgrees = (r: FrameReading): boolean => r.place === Math.min(FRAME_HEIGHT_MAX, Math.max(FRAME_HEIGHT_MIN, r.content)) && r.element === r.place && r.inner === r.place;
 
 /**
- * How much of the document's lowest line of text is painted in a capture of the frame's element: the pixels of that
- * line's band that differ from the capture's most common colour (its background). Zero where the frame's paint stops
- * above the line.
+ * How much of the lowest line of text the frame shows is painted: the line is the document's lowest whose box lies in
+ * the part of the frame on screen (its scroller, a tall document, may show only its top), and its band is captured from
+ * the window as drawn; the ink is the band's pixels that differ from its most common colour (the background). Zero where
+ * the frame's paint stops above the line.
  */
 export async function lowestLineInk(frame: Locator): Promise<{ line: { top: number; bottom: number } | null; ink: number }> {
-  const line = await frame.contentFrame().locator('html').evaluate(() => {
+  // the frame's box on screen, cut by every ancestor that clips and by the window, in the window's coordinates
+  const shown = await frame.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    let [top, bottom, left, right] = [Math.max(box.top, 0), Math.min(box.bottom, innerHeight), Math.max(box.left, 0), Math.min(box.right, innerWidth)];
+    for (let at = element.parentElement; at !== null; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+      const clip = at.getBoundingClientRect();
+      [top, bottom, left, right] = [Math.max(top, clip.top), Math.min(bottom, clip.bottom), Math.max(left, clip.left), Math.min(right, clip.right)];
+    }
+    return { frameTop: box.top, top, bottom, left, right };
+  });
+  if (shown.bottom <= shown.top || shown.right <= shown.left) return { line: null, ink: 0 };
+  const line = await frame.contentFrame().locator('html').evaluate((_, within: { top: number; bottom: number }) => {
     let lowest: { top: number; bottom: number } | null = null;
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
       if ((node.textContent ?? '').trim() === '') continue;
       const range = document.createRange();
       range.selectNodeContents(node);
-      for (const rect of range.getClientRects()) if (rect.height > 0 && (lowest === null || rect.bottom > lowest.bottom)) lowest = { top: rect.top, bottom: rect.bottom };
+      const rects = range.getClientRects();
+      for (let i = 0; i < rects.length; i++) {
+        const rect = rects[i]!;
+        if (rect.height > 0 && rect.top >= within.top && rect.bottom <= within.bottom && (lowest === null || rect.bottom > lowest.bottom)) lowest = { top: rect.top, bottom: rect.bottom };
+      }
     }
     return lowest;
-  });
+  }, { top: shown.top - shown.frameTop, bottom: shown.bottom - shown.frameTop });
   if (line === null) return { line, ink: 0 };
-  const box = (await frame.boundingBox())!;
-  const { width, height, channels, pixels } = decodePng(await frame.screenshot({ animations: 'disabled', caret: 'hide' }));
-  const scale = height / box.height;
+  const clip = { x: shown.left, y: shown.frameTop + line.top, width: shown.right - shown.left, height: line.bottom - line.top };
+  const { width, height, channels, pixels } = decodePng(await frame.page().screenshot({ clip, animations: 'disabled', caret: 'hide' }));
   const counts = new Map<number, number>();
   for (let at = 0; at < pixels.length; at += channels) {
     const key = (pixels[at]! << 16) | (pixels[at + 1]! << 8) | pixels[at + 2]!;
@@ -56,11 +73,8 @@ export async function lowestLineInk(frame: Locator): Promise<{ line: { top: numb
   const background = [...counts].reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0];
   const bg = [(background >> 16) & 0xff, (background >> 8) & 0xff, background & 0xff];
   let ink = 0;
-  for (let y = Math.max(0, Math.floor(line.top * scale)); y < Math.min(height, Math.ceil(line.bottom * scale)); y++) {
-    for (let x = 0; x < width; x++) {
-      const at = (y * width + x) * channels;
-      if (Math.max(Math.abs(pixels[at]! - bg[0]!), Math.abs(pixels[at + 1]! - bg[1]!), Math.abs(pixels[at + 2]! - bg[2]!)) > 48) ink++;
-    }
+  for (let at = 0; at < width * height * channels; at += channels) {
+    if (Math.max(Math.abs(pixels[at]! - bg[0]!), Math.abs(pixels[at + 1]! - bg[1]!), Math.abs(pixels[at + 2]! - bg[2]!)) > 48) ink++;
   }
   return { line, ink };
 }
