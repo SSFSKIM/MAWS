@@ -2,7 +2,7 @@
 // projection" and "the target"): main's peers over stand-ins for what it reads (the listing `mawsd` answers, the mirror's
 // records, the reader's held listings, main's remote lane B records, the org state's names). Rows of another machine,
 // and a machine's name, are shapes one machine's sminos cannot print: written here by hand (`row`).
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientRef } from '@shared/ipc/client';
 import type { OrgRows, RemoteRow } from '@shared/ipc/schema/org';
 import type { MachineRef } from '@shared/machine/ref';
@@ -14,6 +14,7 @@ import { RECORDED } from '@shared/peers/fixtures';
 import { cutRow, PeersReadSchema } from '@shared/peers/model';
 
 const LOCAL = 'local-machine-ref-0001' as MachineRef;
+const STREAM_WAIT_MS = 125_000; // the listing read's own budget, as main gives it
 const VM = 'vm-machine-ref-000002' as MachineRef;
 const MAC2 = 'mac2-machine-ref-0003' as MachineRef;
 const ids = (n: number) => `6d000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -90,6 +91,7 @@ function scene() {
     onListingChanged: (l) => (listingListeners.add(l), () => void listingListeners.delete(l)),
     onStreaming: (l) => (streamingListeners.add(l), () => void streamingListeners.delete(l)),
     streaming: () => connected,
+    streamWaitMs: STREAM_WAIT_MS,
     view: {
       records: () => records,
       on: ((event: string, l: (id: string, r: SessionRecord | null) => void) => {
@@ -559,6 +561,33 @@ describe('the hold and the signals', () => {
     expect((await asked).revision).toBeLessThan(s.emitted.at(-1)!.revision);
     expect(await s.list(LOCAL, 'app-lead')).toMatchObject({ ok: true });
     expect(s.calls.filter((c) => c.name === 'peers.listing')).toHaveLength(1);
+  });
+
+  // The fix check on scalpel-2#5: a `mawsd` that never streams again leaves no ask waiting for good (the window keeps the
+  // key as asking, and would ask nothing more); past the listing read's own budget it is a failure the window draws with
+  // Try again, and the streaming, when it comes, raises and the next ask reads.
+  describe('with a `mawsd` that does not stream again', () => {
+    afterEach(() => void vi.useRealTimers());
+
+    it('answers a failure, stamped at its revision, once the listing read’s budget has passed, having sent nothing', async () => {
+      vi.useFakeTimers();
+      const s = scene();
+      s.setLive([row({ session: LEAD, alias: 'lead' })]);
+      s.addRecord(record('app-lead', LEAD));
+      s.disconnect();
+      const before = s.peers.revision();
+      let read: Awaited<ReturnType<typeof s.list>> | null = null;
+      void s.list(LOCAL, 'app-lead').then((answer) => void (read = answer));
+      await vi.advanceTimersByTimeAsync(STREAM_WAIT_MS - 1);
+      expect(read).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toEqual({ ok: false, revision: before, why: 'failed', detail: 'MAWS could not reach the listing.' });
+      expect(s.calls.filter((c) => c.name === 'peers.listing')).toEqual([]);
+      s.streaming();
+      expect(s.emitted.at(-1)!.revision).toBeGreaterThan(before); // the window asks again
+      expect(await s.list(LOCAL, 'app-lead')).toMatchObject({ ok: true });
+      expect(s.calls.filter((c) => c.name === 'peers.listing')).toHaveLength(1);
+    });
   });
 
   it('starts no history read once the link went down under the listing’s read', async () => {

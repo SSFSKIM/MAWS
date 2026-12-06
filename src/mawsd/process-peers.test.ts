@@ -115,6 +115,7 @@ function mainPeers(first: RawApp) {
     onListingChanged: (l) => (listing.add(l), () => void listing.delete(l)),
     onStreaming: (l) => (streaming.add(l), () => void streaming.delete(l)),
     streaming: () => true, // a request goes to the app linked now
+    streamWaitMs: 60_000,
     view: { records: () => records, on: ((_: string, l: (id: string, r: SessionRecord | null) => void) => (recordListeners.add(l), () => void recordListeners.delete(l))) as PeersDeps['view']['on'] },
     rows: { rows: () => ({ machines: [], rows: [], complete: false, pending: [], members: [], member: null }), onRows: () => () => {} },
     session: { current: () => null, onChanged: () => () => {} },
