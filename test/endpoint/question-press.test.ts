@@ -926,15 +926,32 @@ describe('M4: what else a press meets', () => {
     expect(w.source.puts()).toHaveLength(1);
   });
 
-  it('waits through an exit 5 whose successor is no session id, said once, nothing appended', async () => {
+  for (const [what, fallback] of [
+    ['whose successor is no session id', { successor: 'not-a-session', why: 'today' }],
+    ['that names no successor', { why: 'today' }],
+  ] as const) {
+    it(`waits through an exit 5 ${what}, said once, nothing appended`, async () => {
+      const w = await world();
+      w.source.knobs({ put: { exit: 5, stdout: `${JSON.stringify({ session: R, fallback })}\n` } });
+      const { key } = await w.press([await w.answer(1)]);
+      w.start();
+      await until(() => w.source.puts().length >= 2, 'the door run twice');
+      await stillHanded(w, key);
+      expect(w.logs.filter((l) => l.includes(`press ${key}`) && l.includes('exit 5'))).toHaveLength(1);
+      expect(pressFile(w.home)).toEqual([]);
+    });
+  }
+
+  it('answers an exit 5 consumed after sminos’s link ended fell-back with its why and no successor, the successor last reported owned and public', async () => {
     const w = await world();
-    w.source.knobs({ put: { exit: 5, stdout: `${JSON.stringify({ session: R, fallback: { successor: 'not-a-session', why: 'today' } })}\n` } });
+    rewriteState(w.home, R, (state) => ({ ...state, fallback: { successor: K2, at: AT, why: 'today' } }));
+    w.records.put(keeper(K2));
     const { key } = await w.press([await w.answer(1)]);
+    w.source.beforePut = () => w.records.tell('ended'); // the link ends while the door runs: its records are kept
     w.start();
-    await until(() => w.source.puts().length >= 2, 'the door run twice');
-    await stillHanded(w, key);
-    expect(w.logs.filter((l) => l.includes(`press ${key}`) && l.includes('exit 5'))).toHaveLength(1);
-    expect(pressFile(w.home)).toEqual([]);
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(w.records.recordOf(K2)).not.toBeNull();
+    expect(receipt(w.fate(key))).toEqual({ sheet: 'fell-back', fallback: { why: 'today' } });
   });
 
   it('refuses a press out of the kind’s shape malformed, with no stage and no door', async () => {

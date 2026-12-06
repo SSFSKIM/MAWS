@@ -256,9 +256,14 @@ export class QuestionPresses {
     return found === 'queued' ? null : found;
   }
 
-  /** Whether a session a receipt would name is one whose record the endpoint holds, not `private`. */
+  /**
+   * Whether a session a receipt would name is one whose record the endpoint holds, not `private`, read while sminos's link
+   * is whole: the records of a link that ended are kept, and prove nothing of the session's privacy now (RL10).
+   */
   #named(session: string): boolean {
-    const record = this.#deps.records.recordOf(session);
+    const { records } = this.#deps;
+    if (!records.linked()) return false;
+    const record = records.recordOf(session);
     return record !== null && record.access !== 'private';
   }
 
@@ -278,13 +283,15 @@ export class QuestionPresses {
     return new Set(named).size === keys.length && keys.every((key) => named.includes(key));
   }
 
-  /** Exit 5's standard output: `{ session, fallback: { successor?, why } }` naming the record asked, a successor a session id; null otherwise. */
-  #fallbackOf(stdout: string, storage: string): { why: 'asked' | 'today'; successor?: string } | null {
+  /**
+   * Exit 5's standard output: `{ session, fallback: { successor, why } }` naming the record asked, its successor a session
+   * id (the pinned `examples/door/fell-back.json` always names one; only the receipt drops it, at `#named`); null otherwise.
+   */
+  #fallbackOf(stdout: string, storage: string): { why: 'asked' | 'today'; successor: string } | null {
     const printed = parsed(stdout);
     if (!isObject(printed) || printed.session !== storage || !isObject(printed.fallback)) return null;
     const { why, successor } = printed.fallback;
     if (why !== 'asked' && why !== 'today') return null;
-    if (successor === undefined) return { why };
     return typeof successor === 'string' && isSheetSession(successor) ? { why, successor } : null;
   }
 }
