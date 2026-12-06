@@ -4,7 +4,7 @@
 // a video, by the hash's being a video's and not by the lookup's finding no reference. The service is the real one over a
 // scratch home seeded from the pin's `mixed-video`, through the wire's handlers.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
@@ -13,6 +13,7 @@ import type { SheetFileRead } from '@shared/sheet/model';
 import { startSheet, stopSheets, wired } from '../../../test/support/sheet-clients';
 import { SHEET_FIXTURES, seedRecord, type StoredState } from '../../../test/support/sheet-records';
 import { readVideo } from './files';
+import { readRecord } from './reader';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -145,6 +146,31 @@ describe('sheet.file for a window of this machine', () => {
     replaced.write('RIFF', 0, 'latin1'); // no longer an MP4's first bytes, the same length
     writeFileSync(join(record(home), 'videos', LONG_HASH), replaced);
     expect(await file(LONG_HASH, ATTACHED_PAGE_BYTES)).toEqual({ ok: false, why: 'gone' });
+  });
+});
+
+describe('a video’s changed, as the reader reads it', () => {
+  it('is false while the file the video was captured from has its size and time, and true once either moves', async () => {
+    const { home } = startSheet((home) => {
+      const recording = join(home, 'recording.mov');
+      writeFileSync(recording, pinned(MOV));
+      const { size, mtimeMs } = statSync(recording);
+      const captured = (state: StoredState): StoredState => ({
+        ...state,
+        questions: state.questions.map((q) => (q.id === 'q3' ? { ...q, videos: videosOf(state).map((v) => (v.sha256 === MOV ? { ...v, abs: recording, size, mtimeMs: Math.trunc(mtimeMs) } : v)) } : q)),
+      });
+      utimesSync(recording, new Date(Math.trunc(mtimeMs)), new Date(Math.trunc(mtimeMs))); // a whole millisecond, as the record keeps it
+      expect(seedRecord(home, 'mixed-video', 'before', undefined, captured)).toBe(SESSION);
+    });
+    // the reader's own read of the record, made again at each call (`changesOf` stats each file then)
+    const changedOf = async () => {
+      const read = await readRecord(home, SESSION);
+      const q3 = read !== null && 'model' in read ? read.model.open.find((q) => q.id === 'q3') : undefined;
+      return Object.fromEntries(((q3?.videos ?? []) as Video[]).map((v) => [v.sha256, v.changed]));
+    };
+    expect(await changedOf()).toEqual({ [MP4]: true, [MOV]: false, [WEBM]: true }); // the other two were captured on no machine
+    writeFileSync(join(home, 'recording.mov'), Buffer.concat([pinned(MOV), Buffer.from([0])]));
+    expect(await changedOf()).toEqual({ [MP4]: true, [MOV]: true, [WEBM]: true });
   });
 });
 
