@@ -354,6 +354,13 @@ Where the composite's clauses are seen: a message from a terminal session and fr
 - H4's scene retires each case's machines after it, so a push's `waiting` is a number of that case's own machine; H3's scene needs the same.
 - `src/shared/sheet/store.ts` is not edited: `waitingIds` already gives the count.
 
+**As built, the task kind** (after Task Board B8, `af2a1fd27` merging master; `cee74b96e`, the review's `2196161e5`).
+
+- `StoreTask.deferred` is true only where a reader of the board's `SET_DEFERS` or later printed a deferral object, its own judgment by the machine's date. A reader older says none, so a deferred task is counted: the count can read high there, never low.
+- The private count (T4's notice) is unchanged: it still counts an open blocking task that is deferred. Only `waits` leaves it out.
+- `waitsOf` gives no `waits` at all where any owner set with something waiting is one H0 does not take (`isStoreOwners`), rather than a list that silently loses that set.
+- H3's scene reads the count on each push, and keeps one case on a hub with no `store-waits` whose payload is that of before, byte for byte.
+
 ### M7 — The acceptance on the hub's local runtime
 
 **What exists at its end.** `test/endpoint/message-store.local.test.ts`, which runs what the Acceptance section gives the scene: clauses 5, 6, 8's push and index, 9's sentences on a hub whose copy was removed and on a switch unset, 10, 11, 13's `words` and its last sentence, and 15, with 7's outcome; the limits written where they are kept; and this document's last sections current. H5 is whole.
@@ -568,6 +575,12 @@ export interface WordsDoor {
 
 The status: `on` by MS2; `set` by MS8; `private` by MS7.
 
+**As built, from the branch review** (`e16fb45c1`, `0947d4e92`, `705406abf`).
+
+- **A receipt leaves only while its session is carried.** The road (`store/road.ts`) gained an optional, kind-agnostic `StoreKind.leaves(about)`. A receipt given with `about` keeps it in its entry, across a restart, and the road asks the kind in the step of each send of it, a retry's included; a receipt with no `about` sends as before. The message kind gives the line's session as `about`, and its `leaves` is sminos's link whole and the session carried under the owners last read. A tagged entry whose kind is not built, or gives no `leaves`, or throws, stays queued and is logged once (`is held`). H3's and H4's kinds give no `about` and are unchanged.
+- **A press recorded ahead of this machine's clock waits** (`recorded-ahead`, logged once a press): the door's `press.at` is the hub's `recorded`, so a time later than now plus `STORE_CLOCK_MS` is not handed on.
+- **The journal prunes whether or not a hub is linked**: at each take, and every `PRUNE_EVERY_MS` (an hour) from the kind's start, so text past its thirty days leaves the disk of a machine that is offline too.
+
 ### The converse standing, and the two entries of the judge (`src/endpoint/`, M4 and M5)
 
 ```ts
@@ -677,6 +690,7 @@ Each is a staleness, a miss or a refusal the owner can see, accepted here with i
 - **A registered words door whose executable cannot be read reads as none** (the branch review): during a sminos update the sheet's locator answers `not-installed` for an enabled installation it cannot stat, so a reply is `old-door` (`no-door`) rather than a wait. The owner presses again. *Closes with:* the locator's change named in the settings' limit above.
 - **A journal directory swapped for a link while the daemon runs is followed by a prune's rewrite** (the branch review): appends check both directory levels, a prune's or a bound's rewrite and removal use the directory as cached. It needs write access to the daemon's private state directory. *Closes with:* the same checks before a rewrite and a removal.
 - **`Members.linked()` can be true while a stale listing stands** during Landing 4's early hold (`#deferred` in `members.ts`, #1097): a session sminos has not reported again is kept rather than withdrawn, so the kind can send its stream for that while. The kind builds against `linked()` meaning a whole listing and adds no guard of its own. *Closes with:* MAWS #1098, which makes `linked()` false while `#deferred` holds anything.
+- **A reply's receipt waits while the message switch is off at its Mac** (the branch review): a receipt kept with its session as `about` leaves only where the message kind is built and says yes, so with `MAWS_MESSAGE_STORE` unset or `0` after the door took the reply, the press waits until the switch is on again or the hub expires it. Sending it would tell a session's alias and state with nobody to judge whether the session is still carried. *Closes with:* the switch turned on again within the press's life.
 - **The status's `set` says nothing of a sminos with no door** (MS8): the page offers Reply, and the press is refused `old-door`.
 - **The gate proves the reply against a scripted door and a scripted `press?`.** A real `sminos words act` taking a line from MAWS, and a real sminos asking `press?`, are first met when the switch is first turned on at a Mac.
 
