@@ -2978,14 +2978,30 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(previewIn(sheet).locator('iframe')).toHaveCount(0);
     // back on a mockup by a press, as the live scenes take their picture: read the moment its script has run, then drawn
     // whole, its window at its place's height and its lowest line painted (the live scene's picture, a strip of 16 px)
-    await q1.getByRole('radio', { name: /^Sidebar/ }).click();
-    await expect(frame).toHaveCount(1, { timeout: 15_000 });
-    await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
-    const atOnce = { reading: await frameReading(frame), ink: (await lowestLineInk(frame)).ink };
-    await test.info().attach('c9-repick-at-once', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
-    const drawn = await frameDrawn(frame, 'Sidebar picked again');
-    await test.info().attach('c9-repick-drawn', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
-    test.info().annotations.push({ type: 'C9: a re-picked frame, at once and drawn', description: JSON.stringify({ atOnce, drawn }) });
+    // THROWAWAY: the re-pick's timeline, three times
+    const timelines: unknown[] = [];
+    for (let round = 1; round <= 3; round++) {
+      if (round > 1) {
+        await q1.getByRole('radio', { name: /^Tabs/ }).click();
+        await frameDrawn(frame, 'Tabs between');
+      }
+      await q1.getByRole('radio', { name: /^Sidebar/ }).click();
+      await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+      const t0 = Date.now();
+      const first = await frameReading(frame);
+      const shot = await page.screenshot({ animations: 'disabled', caret: 'hide' });
+      const afterShot = { t: Date.now() - t0, ...(await frameReading(frame)) };
+      await test.info().attach(`repick-${round}-window-at-once`, { body: shot, contentType: 'image/png' });
+      const line: unknown[] = [{ t: 0, ...first }, afterShot];
+      while (Date.now() - t0 < 1500) line.push({ t: Date.now() - t0, ...(await frameReading(frame)) });
+      const inkAt = { t: Date.now() - t0, ink: (await lowestLineInk(frame)).ink };
+      const drawn = await frameDrawn(frame, 'Sidebar picked again');
+      await test.info().attach(`repick-${round}-window-drawn`, { body: await page.screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
+      timelines.push({ round, line, inkAt, drawn });
+    }
+    await test.info().attach('repick-timelines', { body: JSON.stringify(timelines, null, 1), contentType: 'application/json' });
+    console.log(`THROWAWAY repick timelines ${JSON.stringify(timelines)}`);
+    expect(false, 'THROWAWAY: fail to upload the evidence').toBe(true);
     // L6: scrolled well away the frame is unmounted, and back it is made again under a new token
     const before = await frame.getAttribute('src');
     await sheet.locator('[data-sheet-question="q10"]').scrollIntoViewIfNeeded();
