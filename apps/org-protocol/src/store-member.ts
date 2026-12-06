@@ -50,9 +50,18 @@ export type StoreMark = { v: 1; seq: number };
 /** `kinds`: 1 to 16 store kinds, none twice. */
 export type StorePushCall = { v: 1; endpoint: string; keys: { p256dh: string; auth: string }; kinds: string[] };
 export type StoreFeedFrame = { t: 'store'; machine: string; kinds: string[] } | { t: 'press'; machine: string; key: string };
+/**
+ * A push's payload. `alias` (H5): the notice's own, who it is from where the Mac's name does not say. `waiting` (H5):
+ * what waits on the member this push goes to, across their machines (open questions and blocking tasks); absent where
+ * it cannot be told, never sent low. A push of before carries neither, and a worker of before reads it by its exact
+ * keys, so the hub adds each only where it has one.
+ */
 export type StorePush =
-  | { v: 1; store: 'notice'; machine: string; name: string; kind: string; record: string; notice: string; line: string; session: string | null }
-  | { v: 1; store: 'private'; machine: string; name: string; kind: string; count: number };
+  | { v: 1; store: 'notice'; machine: string; name: string; kind: string; record: string; notice: string; line: string; session: string | null; alias?: string; waiting?: number }
+  | { v: 1; store: 'private'; machine: string; name: string; kind: string; count: number; waiting?: number };
+/** A member's read of their own count (`STORE_MEMBER_PATHS.waiting`): the `waiting` a push to them would carry now, or
+ * null where a push would carry none. */
+export type StoreWaiting = { v: 1; waiting: number | null };
 
 /** Each refusal of a member's store route, with the status it is answered under. */
 export const STORE_MEMBER_REFUSALS = {
@@ -86,6 +95,8 @@ export const STORE_MEMBER_PATHS = {
   machines: '/api/store/machines',
   push: '/api/store/push',
   socket: '/api/store/socket',
+  /** GET: the caller's own count, `StoreWaiting` (H5). */
+  waiting: '/api/store/waiting',
 } as const;
 
 /** `<m>`, a machine's routes' root. Throws for what is no machine ref. */
@@ -256,17 +267,23 @@ export function isStoreFeedFrame(value: unknown): value is StoreFeedFrame {
 }
 
 export function isStorePush(value: unknown): value is StorePush {
-  const head = (v: Record<string, unknown>) => v.v === 1 && isMachineRef(v.machine) && typeof v.name === 'string' && isMachineName(v.name) && isStoreKind(v.kind);
-  if (exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'count'])) return value.store === 'private' && head(value) && isStoreCount(value.count, 1);
+  const head = (v: Record<string, unknown>) =>
+    v.v === 1 && isMachineRef(v.machine) && typeof v.name === 'string' && isMachineName(v.name) && isStoreKind(v.kind) && (v.waiting === undefined || isStoreCount(v.waiting, 0));
+  if (exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'count'], ['waiting'])) return value.store === 'private' && head(value) && isStoreCount(value.count, 1);
   return (
-    exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'record', 'notice', 'line', 'session']) &&
+    exactly(value, ['v', 'store', 'machine', 'name', 'kind', 'record', 'notice', 'line', 'session'], ['alias', 'waiting']) &&
     value.store === 'notice' &&
     head(value) &&
     isStoreId(value.record) &&
     isStoreNoticeId(value.notice) &&
     isStoreText(value.line, 240) &&
-    isSessionName(value.session)
+    isSessionName(value.session) &&
+    (value.alias === undefined || isStoreText(value.alias, 64))
   );
+}
+
+export function isStoreWaiting(value: unknown): value is StoreWaiting {
+  return exactly(value, ['v', 'waiting']) && value.v === 1 && (value.waiting === null || isStoreCount(value.waiting, 0));
 }
 
 export function isStoreMemberRefused(value: unknown): value is StoreMemberRefused {

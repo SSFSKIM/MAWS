@@ -2,7 +2,7 @@
 // two forms, the hub's answers, the records call, the refusals, the transcripts both sides replay, and RL1's two nudges.
 import { describe, expect, it } from 'vitest';
 import { isCapabilities, isNotify, isStoreAsk, isStoreReady, RL1_CAPABILITIES } from '../src/relay.ts';
-import { isStoreRecord, PUSH_CAPABILITIES, recordDigest, recordFits, STORE_CALL_MAX_BYTES, STORE_LIST_MAX_ENTRIES, STORE_LIST_MAX_STREAMS, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_PRIVATE_NOTICES_MAX, STORE_RECORDS_MAX } from '../src/store.ts';
+import { isStoreRecord, PUSH_CAPABILITIES, recordDigest, recordFits, STORE_CALL_MAX_BYTES, STORE_LIST_MAX_ENTRIES, STORE_LIST_MAX_STREAMS, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_PRIVATE_NOTICES_MAX, STORE_RECORDS_MAX, STORE_WAITS_MAX } from '../src/store.ts';
 import { isStoreAnswersAnswer, isStoreAnswersCall, isStorePressesAnswer, isStorePressesCall } from '../src/store-answer.ts';
 import {
   isStoreBytesAnswer,
@@ -22,7 +22,7 @@ import { pressTranscripts, STORE_FIXTURES, STORE_OTHER, STORE_OWNER, STORE_TRANS
 import { StoreSigner } from '../test-support/store-signer.ts';
 import { expectExact, expectRefused } from './support/store-shapes.ts';
 
-const { wholeList, streamList, wholeAnswer, streamAnswer, recordsCall, recordsAnswer, bytesAnswer, status, task, file } = STORE_FIXTURES;
+const { wholeList, streamList, wholeAnswer, streamAnswer, recordsCall, recordsAnswer, bytesAnswer, status, statusWaits, task, file } = STORE_FIXTURES;
 const utf8Length = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 describe('a list', () => {
@@ -97,6 +97,36 @@ describe('a list', () => {
     const widest = { ...streamList, status: fullest, streams };
     expect(isStoreList(widest)).toBe(true);
     expect(utf8Length(widest)).toBeLessThan(STORE_CALL_MAX_BYTES);
+    // H5: `waits` at its bound is taken and fits a call by itself, but not beside every other bound at once. No list
+    // relies on the guard for that: a machine sends no list past `storeCallFits`, and the hub reads no call past it.
+    const waits = Array.from({ length: STORE_WAITS_MAX }, (_, g) => ({ owners: Array.from({ length: STORE_OWNERS_MAX }, (_, i) => member(g * STORE_OWNERS_MAX + i)), count: Number.MAX_SAFE_INTEGER }));
+    const counted = { ...fullest, waits };
+    expect(isStoreStatus(counted)).toBe(true);
+    expect(utf8Length(counted)).toBeLessThan(STORE_CALL_MAX_BYTES / 2);
+    expect(storeCallFits({ ...largest, status: counted })).toBe(false);
+  });
+
+  it('may say what waits on each owner set, and refuses a count out of its rule (H5, M1)', () => {
+    expectExact(isStoreStatus, statusWaits, ['waits']);
+    expect(isStoreStatus({ ...status, waits: [] }), 'nothing waits').toBe(true);
+    expect(isStoreList({ ...wholeList, status: statusWaits }), 'a list whose status says what waits').toBe(true);
+    const sets = (n: number) => Array.from({ length: n }, (_, i) => ({ owners: [i.toString(16).padStart(32, '0')], count: 1 }));
+    expect(isStoreStatus({ ...status, waits: sets(STORE_WAITS_MAX) }), 'as many owner sets as a status counts').toBe(true);
+    expectRefused(isStoreStatus, status, {
+      'a count of zero': { waits: [{ owners: [STORE_OWNER], count: 0 }] },
+      'a count that is no integer': { waits: [{ owners: [STORE_OWNER], count: 1.5 }] },
+      'one owner set twice': { waits: [{ owners: [STORE_OWNER], count: 1 }, { owners: [STORE_OWNER], count: 2 }] },
+      'owners out of order': { waits: [{ owners: [STORE_OTHER, STORE_OWNER], count: 1 }] },
+      'no owners': { waits: [{ owners: [], count: 1 }] },
+      'an entry with a key more': { waits: [{ owners: [STORE_OWNER], count: 1, notices: [] }] },
+      'one owner set more than a status counts': { waits: sets(STORE_WAITS_MAX + 1) },
+      'waits that is no list': { waits: { owners: [STORE_OWNER], count: 1 } },
+      'a kind that is off and says what waits': { on: false, private: [], waits: [] },
+    });
+    // A list whose kind is off names nothing, and says nothing of what waits: refused as one that names something is.
+    const off = { ...status, on: false, private: [] };
+    expect(isStoreList({ ...wholeList, status: off, entries: [] })).toBe(true);
+    expect(isStoreList({ ...wholeList, status: { ...off, waits: [{ owners: [STORE_OWNER], count: 1 }] }, entries: [] })).toBe(false);
   });
 });
 
@@ -179,6 +209,8 @@ describe('the transcripts', () => {
 describe('RL1’s part', () => {
   it('names the capability, and holds the two nudges to their exact keys', () => {
     expect(RL1_CAPABILITIES.store).toBe('store');
+    expect(RL1_CAPABILITIES.storeWaits).toBe('store-waits');
+    expect(isCapabilities([RL1_CAPABILITIES.store, RL1_CAPABILITIES.storeWaits])).toBe(true);
     expect(isCapabilities([RL1_CAPABILITIES.store, PUSH_CAPABILITIES.storeNotice])).toBe(true);
     expectExact(isStoreReady, { t: 'store-ready' });
     const ask = { t: 'store-ask', link: 12, lists: true, presses: false, sites: ['site.test'] };
