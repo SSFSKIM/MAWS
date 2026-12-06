@@ -343,7 +343,7 @@ describe('a reader of either side of the set’s version 8', () => {
   });
 
   it('draws Later from a read that carries the service’s word and a set of 8 or more, whatever the connection (B8’s L16, M3)', () => {
-    const read = (set: number | undefined, defers?: true) => ({ ok: true as const, board: { ...list, set }, ...(defers && { defers }) });
+    const read = (set: number | undefined, defers?: true) => BoardReadSchema.parse({ ok: true, board: { ...list, set }, ...(defers && { defers }) });
     expect([showsLater(read(8, true)), showsLater(read(9, true))]).toEqual([true, true]);
     expect([showsLater(read(7, true)), showsLater(read(undefined, true)), showsLater(read(8))], 'an older door, or a daemon of before B8').toEqual([false, false, false]);
     expect([showsLater(null), showsLater({ ok: false, why: 'failed', detail: '' })]).toEqual([false, false]);

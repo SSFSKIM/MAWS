@@ -346,10 +346,11 @@ function DeferMenu({ task, wakeBox, attached, disabled, onDefer }: { task: Board
     setOpen(false);
     onDefer({ until, wake });
   };
-  const choice = (label: string, until: string, name: string) => (
+  // `now` handed in, not read from `days` here: the compiler reads a closure's dependencies where it is made
+  const choice = (label: string, until: string, name: string, now: number) => (
     <DropdownMenu.Item data-task-defer={name} onSelect={() => defer(until)} className={ITEM}>
       <span className="flex-1">{label}</span>
-      <span className="text-ui-sm text-fg-muted tabular-nums">{weekdayOf(until, days!.now)}</span>
+      <span className="text-ui-sm text-fg-muted tabular-nums">{weekdayOf(until, now)}</span>
     </DropdownMenu.Item>
   );
   return (
@@ -366,8 +367,8 @@ function DeferMenu({ task, wakeBox, attached, disabled, onDefer }: { task: Board
           )}
           {days !== null && !picking && (
             <>
-              {choice(W.tomorrow, days.tomorrow, 'tomorrow')}
-              {choice(W.nextWeek, days.nextWeek, 'next-week')}
+              {choice(W.tomorrow, days.tomorrow, 'tomorrow', days.now)}
+              {choice(W.nextWeek, days.nextWeek, 'next-week', days.now)}
               <DropdownMenu.Item
                 data-task-defer="pick"
                 onSelect={(event) => {
