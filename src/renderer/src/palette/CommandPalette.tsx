@@ -5,6 +5,8 @@
 // P5 O7 M6 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M6 "Search"): "Conversations" asks this Mac and each
 // RL2 machine that is up (`search.ts`) and draws each machine's hits under its name ("Sessions" while only this Mac has
 // any); another machine's hit with no record is its listed row. A listed session opens through its lane's opener.
+// The All scope draws a typed session of another machine the same way: its listed row, by the sidebar's rule (the title),
+// under the machine's name, with no listed row where a record holds the address.
 // UX wave U11a M5 (S-10; its execution document's Interfaces §F): "Channels", after Projects, lists "<project> · channel"
 // for each project that has one, with what waits in it; Enter opens its tab or brings it forward.
 // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, M4; Interfaces §E; decisions 18
@@ -36,7 +38,7 @@ import { KindIcon } from '../library/icons'; // U6b-5a M4
 import { setLibraryView } from '../library/view'; // U6b-5a M4
 import { openArtifacts } from '../main/artifacts'; // U6b-5a M4
 import { lastActivity } from '../overview/derive'; // U6b-5a M4: Recent's fill
-import { sessionMatcher } from '../sidebar/derive';
+import { listedMatcher, sessionMatcher } from '../sidebar/derive';
 import { revealProject } from '../sidebar/reveal';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
@@ -49,6 +51,7 @@ import { displayTitle, listedTitle } from '../sessions/title';
 import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
 import { useMachines } from '../stores/machines'; // P5 O7 M6
 import { machineName } from '../stores/org-projects'; // P5 O7 M6
+import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { conversationSnippet } from './snippet';
 import { searchConversations, searchedMachines, type ConversationSearch } from './search'; // P5 O7 M6
@@ -70,6 +73,7 @@ export const openConversationSearch = (query = '') => usePalette.setState({ open
 
 export interface PaletteEntries {
   sessions: SessionRecord[];
+  listed: ListedSession[]; // another machine's listed sessions no record holds (the sidebar's rule: the title)
   projects: ProjectRecord[];
   channels: { project: string; name: string; waiting: number }[]; // U11a M5
   actions: ActionId[];
@@ -77,13 +81,16 @@ export interface PaletteEntries {
 
 export function paletteEntries(
   query: string,
-  input: { records: ReadonlyMap<AppSessionId, SessionRecord>; projects: ReadonlyMap<ProjectId, ProjectRecord>; channels?: PaletteEntries['channels'] },
+  input: { records: ReadonlyMap<AppSessionId, SessionRecord>; listed?: ReadonlyMap<AppSessionId, ListedSession>; projects: ReadonlyMap<ProjectId, ProjectRecord>; channels?: PaletteEntries['channels'] },
   table: ActionTable = ACTIONS,
 ): PaletteEntries {
   const q = query.trim().toLowerCase();
   const matches = sessionMatcher(query, input.projects);
+  const matchesListed = listedMatcher(query);
   return {
     sessions: ranked([...input.records.values()].filter((r) => !r.archived && matches(r)), query, (r) => r.title.text),
+    // a record at an address takes its listing's place, archived or not (the sidebar's yield rule)
+    listed: ranked([...(input.listed?.values() ?? [])].filter((l) => !input.records.has(l.appId) && matchesListed(l)), query, listedTitle),
     projects: ranked([...input.projects.values()].filter((p) => !p.hidden && (q === '' || p.name.toLowerCase().includes(q) || p.directory.toLowerCase().includes(q))), query, (p) => p.name), // W11: a hidden project is not revealed
     channels: (input.channels ?? []).filter((c) => CHANNEL.title(c.name).toLowerCase().includes(q)), // U11a M5: "<name> · channel"
     actions: ranked(idsOf(table).filter((id) => listable(id, table) && (q === '' || table[id].title.toLowerCase().includes(q))), query, (id) => table[id].title),
@@ -140,6 +147,25 @@ function hitGroups(search: ConversationSearch, records: ReadonlyMap<AppSessionId
       }),
     }))
     .filter((group) => group.entries.length > 0);
+}
+
+// The All scope's typed sessions, drawn as a search's hits are: this Mac's records and another machine's listed rows
+// ranked together by the title's score, then each machine's own group, this Mac's first and the rest in order of rank.
+function sessionGroups(entries: Pick<PaletteEntries, 'sessions' | 'listed'>, query: string, local: MachineRef): HitGroup[] {
+  const all = ranked<HitEntry>(
+    [
+      ...entries.sessions.map((record): HitEntry => ({ appId: record.appId, snippet: null, kind: 'record', record })),
+      ...entries.listed.map((row): HitEntry => ({ appId: row.appId, snippet: null, kind: 'listed', listed: row })),
+    ],
+    query,
+    (entry) => (entry.kind === 'record' ? entry.record.title.text : listedTitle(entry.listed)),
+  );
+  const byMachine = new Map<MachineRef, HitEntry[]>([[local, []]]);
+  for (const entry of all) {
+    const machine = entry.kind === 'record' ? machineOf(entry.appId) : entry.listed.machine;
+    byMachine.set(machine, [...(byMachine.get(machine) ?? []), entry]);
+  }
+  return [...byMachine].map(([machine, entries]) => ({ machine, entries })).filter((group) => group.entries.length > 0);
 }
 
 // The value cmdk selects each kind of row by (U6b-5a M4).
@@ -245,7 +271,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const projects = useSessions((s) => s.projects);
   const machines = useMachines((s) => s.machines); // P5 O7 M6
   const channels = usePaletteChannels(); // U11a M5
-  const entries = paletteEntries(query, { records, projects, channels });
+  const entries = paletteEntries(query, { records, listed, projects, channels });
   const handled = useHandled(); // U6b-5a M4: a row is listed while it has a handler
   const actions = entries.actions.filter((id) => handled.has(id));
   const recent = useRecent(scope === 'all' && !typed); // U6b-5a M4
@@ -253,8 +279,9 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const answered = scope === 'sessions' && !searching && content !== null ? content : null;
   const groups = answered === null ? [] : hitGroups(answered, records, listed);
   const local = ipc.localMachine;
+  const typedGroups = scope === 'all' && typed ? sessionGroups(entries, query, local) : [];
   // "Sessions" while only this Mac has hits, as before machines; each machine's name once another's are drawn
-  const headingOf = (machine: MachineRef) => (groups.every((g) => g.machine === local) ? 'Sessions' : machineName(machines, machine, local));
+  const headingOf = (machine: MachineRef, shown: HitGroup[]) => (shown.every((g) => g.machine === local) ? 'Sessions' : machineName(machines, machine, local));
   const errorOf = ({ machine, message }: ConversationSearch['errors'][number]) => (machine === local ? message : `${machineName(machines, machine, local)}: ${message}`);
   // U6b-5a M4 (decision 20): one group "Artifacts" while one machine has matches, else one per machine by its name
   const artifactGroups = scope === 'all' && typed && found?.query === query
@@ -272,7 +299,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
   // and a row the palette selected by itself is scrolled into view.
   const rowValues = [
     ...recent.map((row) => (row.kind === 'session' ? ROW.session(row.record.appId) : ROW.artifact(row.machine, row.artifactId))),
-    ...(scope === 'all' && typed ? entries.sessions.slice(0, RESULT_LIMIT).map((record) => ROW.session(record.appId)) : []),
+    ...typedGroups.flatMap((group) => group.entries.slice(0, RESULT_LIMIT).map((entry) => ROW.session(entry.appId))),
     ...artifactGroups.flatMap(({ machine, rows }) => rows.slice(0, RESULT_LIMIT).map((row) => ROW.artifact(machine, row.id))),
     ...groups.flatMap((group) => group.entries.slice(0, RESULT_LIMIT).map((entry) => ROW.session(entry.appId))),
     ...(scope === 'all'
@@ -322,6 +349,18 @@ function Palette({ run }: { run(id: ActionId): void }) {
     row.scrollIntoView({ block: 'nearest' });
   });
   const close = () => usePalette.setState({ open: false });
+  // one machine's sessions: hits of the Conversations scope, or the All scope's typed sessions (each of `of`'s groups)
+  const drawGroupOf = (of: HitGroup[]) => (group: HitGroup) => (
+    <Command.Group key={group.machine} heading={headingOf(group.machine, of)} data-search-machine={group.machine} className={GROUP}>
+      {group.entries.slice(0, RESULT_LIMIT).map((entry) =>
+        entry.kind === 'record' ? (
+          <SessionItem key={entry.appId} record={entry.record} snippet={entry.snippet} project={entry.record.projectId ? (projects.get(entry.record.projectId) ?? null) : null} onOpen={openSession} />
+        ) : (
+          <ListedItem key={entry.appId} listed={entry.listed} snippet={entry.snippet} onOpen={openSession} />
+        ),
+      )}
+    </Command.Group>
+  );
 
   const openSession = (appSessionId: AppSessionId, split: boolean) => {
     close();
@@ -377,7 +416,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
       {answered?.errors.map((error) => <p key={error.machine} role="alert" className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{errorOf(error)}</p>)}
       {(scope === 'sessions'
         ? groups.some((g) => g.entries.length >= RESULT_LIMIT)
-        : typed && (entries.sessions.length > RESULT_LIMIT || entries.projects.length > RESULT_LIMIT || entries.channels.length > RESULT_LIMIT || artifactGroups.some((g) => g.rows.length > RESULT_LIMIT))) && (
+        : typed && (typedGroups.some((g) => g.entries.length > RESULT_LIMIT) || entries.projects.length > RESULT_LIMIT || entries.channels.length > RESULT_LIMIT || artifactGroups.some((g) => g.rows.length > RESULT_LIMIT))) && (
         <p className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{PALETTE.firstShown(RESULT_LIMIT)}</p>
       )}
       <Command.List
@@ -398,13 +437,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
             )}
           </Command.Group>
         )}
-        {scope === 'all' && typed && entries.sessions.length > 0 && (
-          <Command.Group heading="Sessions" className={GROUP}>
-            {entries.sessions.slice(0, RESULT_LIMIT).map((record) => (
-              <SessionItem key={record.appId} record={record} project={record.projectId ? (projects.get(record.projectId) ?? null) : null} onOpen={openSession} />
-            ))}
-          </Command.Group>
-        )}
+        {typedGroups.map(drawGroupOf(typedGroups))}
         {artifactGroups.map(({ machine, rows }) => (
           <Command.Group key={machine} heading={artifactsHeading(machine)} data-artifact-machine={machine} className={GROUP}>
             {rows.slice(0, RESULT_LIMIT).map((row) => (
@@ -412,17 +445,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
             ))}
           </Command.Group>
         ))}
-        {groups.map((group) => (
-          <Command.Group key={group.machine} heading={headingOf(group.machine)} data-search-machine={group.machine} className={GROUP}>
-            {group.entries.slice(0, RESULT_LIMIT).map((entry) =>
-              entry.kind === 'record' ? (
-                <SessionItem key={entry.appId} record={entry.record} snippet={entry.snippet} project={entry.record.projectId ? (projects.get(entry.record.projectId) ?? null) : null} onOpen={openSession} />
-              ) : (
-                <ListedItem key={entry.appId} listed={entry.listed} snippet={entry.snippet} onOpen={openSession} />
-              ),
-            )}
-          </Command.Group>
-        ))}
+        {groups.map(drawGroupOf(groups))}
         {scope === 'all' && entries.projects.length > 0 && (
           <Command.Group heading="Projects" className={GROUP}>
             {entries.projects.slice(0, RESULT_LIMIT).map((project) => (
