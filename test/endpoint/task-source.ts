@@ -93,8 +93,11 @@ export class FakeTaskSource implements TaskSource {
   readonly files = new Map<string, Buffer>();
   /** The door's version (`doorSet`), and what each run of the door answers. */
   door: number | null = 7;
-  handAnswer: TaskHanded = { ran: true, code: 0, printed: [] };
-  /** Every text handed to the door, as handed. */
+  /** What each run of the door answers: a run, or one made from the text it was handed. */
+  handAnswer: TaskHanded | ((text: string) => TaskHanded) = { ran: true, code: 0, printed: [] };
+  /** Where set, `hand()` awaits it before it asks `stands` (the hand-over's own awaits: the spine, the command). */
+  handGate: Promise<void> | null = null;
+  /** Every text handed to the door, as handed: the runs that started. */
   readonly handed: string[] = [];
   /** Calls that fail: `whole` answers null, `file` answers `failed`, `doorSet` null, `stamp` null, `hand` a run that did not start. */
   readonly failing = new Set<Call>();
@@ -207,9 +210,10 @@ export class FakeTaskSource implements TaskSource {
   async hand(text: string, stands: () => boolean): Promise<TaskHanded> {
     this.calls.hand += 1;
     if (this.failing.has('hand')) return { ran: false, why: 'failed' };
+    if (this.handGate !== null) await this.handGate;
     if (!stands()) return { ran: false, why: 'moved' };
     this.handed.push(text);
-    return structuredClone(this.handAnswer);
+    return structuredClone(typeof this.handAnswer === 'function' ? this.handAnswer(text) : this.handAnswer);
   }
   async file(id: string, offset: number, length: number): Promise<BoardFileRead> {
     this.calls.file += 1;
