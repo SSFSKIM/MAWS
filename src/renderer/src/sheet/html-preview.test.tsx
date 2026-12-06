@@ -177,6 +177,28 @@ describe('a question with an HTML preview (E10, E11)', () => {
     expect(frameOf()!.getAttribute('src')).toBe(host.frames[1]!.url);
   });
 
+  // E11 on a surface that stays mounted out of view (the branch review of landing 2): the frame part measures inside the
+  // surface's scroller, so the surface says when it is unseen
+  it('runs no frame while its surface is out of view: none is asked for, one running is released, and one is minted anew in view', async () => {
+    const { host, redraw } = card(MOCKUPS, { inView: false });
+    await settle();
+    expect(host.frameAsks).toEqual([]);
+    expect(frameOf()).toBeNull();
+    expect(document.querySelector('[data-sheet-not-run]')).toBeNull();
+    expect(shown()).toBe('Sidebar'); // the label line stays
+
+    redraw({ inView: true });
+    await waitFor(() => expect(host.frames).toHaveLength(1));
+    redraw({ inView: false });
+    await settle();
+    expect(host.frames[0]!.released).toBe(true);
+    expect(frameOf()).toBeNull();
+
+    redraw({ inView: true });
+    await waitFor(() => expect(host.frames).toHaveLength(2));
+    expect(frameOf()!.getAttribute('src')).toBe(host.frames[1]!.url);
+  });
+
   it('with Markdown previews alone, pointing shows the pointed option’s preview as before', () => {
     card(CLASH, { host: fixtureHost({ frame: true }) });
     expect(shown()).toBe('Keep the earlier sailing');
