@@ -71,7 +71,7 @@ import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from 
 import { NamedGlyph } from '../ui/glyph';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
-import { DRAFT_FILES_MAX, type BoardMemory, type DraftFile, type TaskMemory, wakeChoice } from './memory';
+import { DRAFT_FILES_MAX, type DraftFile, type TaskMemory, wakeChoice } from './memory';
 import type { BoardStub } from './parts';
 import { actWord, closesTask, drawnPress, sentFiles, sentText, type DrawnPress } from './press-words';
 import { TaskMarkdown, TaskWords, useFileHost } from './TaskMarkdown';
@@ -118,7 +118,8 @@ export interface TaskCardProps {
   mac?: string | null;
   behind?: { text: string; title?: string } | null; // KS3: the part's line where its copy is behind
   presses?: readonly StorePress<BoardActLine>[]; // the part's presses of this task (S4); none for a door's host
-  kept?: BoardMemory['presses']; // what the memory keeps of each press (S4)
+  markOf?(press: string): 'folded' | 'closed' | undefined; // what the memory keeps of a press, by its key at the hub (S4)
+  scope?: string; // the task's key (S3): what the card's reads of files are kept under; the task's id where none is given
   onCancelPress?(press: string): void; // KS5's Cancel
   onAgainPress?(press: string): void; // KS6's Send again
   onClosePress?(press: string): void; // KS7's Close
@@ -753,20 +754,24 @@ function Body({ task, host, files }: { task: BoardTask; host: CardHost; files: r
 
 export function TaskCard(props: TaskCardProps) {
   return (
-    <AttachedFileScope key={props.task.id} grant={props.files === true}>
+    <AttachedFileScope key={props.scope ?? props.task.id} grant={props.files === true}>
       <Card {...props} />
     </AttachedFileScope>
   );
 }
 
 function Card(props: TaskCardProps) {
-  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, mac = null, behind = null, presses = [], kept, onCancelPress, onAgainPress, onClosePress } = props;
+  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, mac = null, behind = null, presses = [], markOf, onCancelPress, onAgainPress, onClosePress } = props;
   // H7: the task's presses as the card draws them, on a machine's part
-  const drawn = mac === null ? [] : presses.flatMap((press) => drawnPress(press, mac, task.id, kept?.[press.key]) ?? []);
+  const drawn = mac === null ? [] : presses.flatMap((press) => drawnPress(press, mac, task.id, markOf?.(press.key)) ?? []);
   const opens = drawn.filter((press): press is OpenPress => press.is === 'open');
   const unknown = drawn.filter((press): press is UnknownPress => press.is === 'unknown');
   const notes = drawn.filter((press): press is Extract<DrawnPress, { is: 'not-applied' }> => press.is === 'not-applied');
   const holding = opens.filter((press) => closesTask(press.line));
+  // What the presses leave the card to offer, read once by every part of it, the task open or closed: while an arrival
+  // is not known no other act is offered (KS6); while a done, a decline or a dismissal waits, no act that closes or puts
+  // off the task (KS5)
+  const held = unknown.length > 0 || holding.length > 0;
   const refusal = refusalOf(memory);
   // a Reopen's refusal is said on the closed card it was pressed on, any other act's on an open one
   const refused = refusal !== null && (memory.verdict?.act === 'reopen') === (task.state !== 'open');
@@ -774,7 +779,7 @@ function Card(props: TaskCardProps) {
   // alone, whatever the door is known to take; the field and Reopen are a new act's, where the door takes one and no
   // press waits for its files (B7)
   const pending = memory.pending;
-  const reopenable = pending === null && memory.queued === null && canReopen && opens.length === 0 && unknown.length === 0;
+  const reopenable = pending === null && memory.queued === null && canReopen && opens.length === 0 && !held;
   // the same sentence for the three closings wherever the card offers a Reopen, or holds one pressed (K26)
   const reopens = reopenable || pending?.line.act === 'reopen';
   return (
@@ -786,7 +791,7 @@ function Card(props: TaskCardProps) {
         <Times task={task} set={set} />
         <Behind behind={behind} />
       </div>
-      {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current} canDefer={props.canDefer} now={now} onAct={props.onAct} />}
+      {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current} canDefer={props.canDefer && !held} now={now} onAct={props.onAct} />}
       {refused && (
         <p role="status" data-task-stale="" className="m-0 rounded-sm border border-warning px-2.5 py-1.5 text-fg">
           {refusal}
@@ -802,10 +807,20 @@ function Card(props: TaskCardProps) {
       ) : (
         <>
           <Closing task={task} now={now} reopenable={reopens} files={files} set={set} host={host} />
-          {reopenable && <Reopen {...props} />}
+          {/* a closing pressed here may reach the copy before its receipt does: it stands until the press is answered */}
+          {holding.map((press) => (
+            <PressLine key={press.key} press={press} mac={mac ?? ''} onCancel={onCancelPress} />
+          ))}
           {unknown.map((press) => (
             <PressLine key={press.key} press={press} mac={mac ?? ''} onAgain={onAgainPress} />
           ))}
+          {reopenable && <Reopen {...props} />}
+          {/* KS10: a machine's part that takes no act says why on its closed cards as on its open ones */}
+          {mac !== null && !reopenable && pending === null && props.cannot !== null && (
+            <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
+              {props.cannot}
+            </p>
+          )}
           {pending?.state === 'held' && <Waiting />}
           {pending?.state === 'not-sent' && (
             <NotSent

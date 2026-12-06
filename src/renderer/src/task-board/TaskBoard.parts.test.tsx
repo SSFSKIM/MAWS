@@ -9,11 +9,12 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PartCopy, PressStanding, StorePress } from '@shared/store-host/host';
 import { doneLine, commentLine } from '@shared/task-board/lines';
-import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
+import type { AttachedFileLoad } from '@shared/attached-files/host';
+import type { BoardActLine, BoardActResult, BoardFile, BoardRead, BoardTask } from '@shared/task-board/model';
 import { taskKey } from '@shared/task-board/presses';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
-import { EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, taskMemory, type BoardMemory } from './memory';
+import { EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, pressMark, taskMemory, type BoardMemory } from './memory';
 import type { BoardPart, BoardStub, TaskRef } from './parts';
 import { TaskBoard } from './TaskBoard';
 import { keptMemory, useKeptMemory } from './test-support/kept-memory';
@@ -57,17 +58,17 @@ function doorHost(changes: Partial<TaskBoardHost> = {}) {
 // A fresh copy: heard a minute ago, on, not read-only, at set 9, nothing private
 const fresh = (changes: Partial<PartCopy> = {}): PartCopy => ({ listed: ago(60_000), heard: ago(60_000), gone: false, on: true, readOnly: false, set: 9, private: 0, ...changes });
 
-function part(machine: typeof STUDIO, tasks: BoardTask[], changes: Partial<BoardPart> = {}): BoardPart {
+function part(machine: typeof STUDIO, tasks: BoardTask[], changes: Partial<BoardPart> = {}, closedTasks: BoardTask[] = []): BoardPart {
   const board = snapshot(tasks);
   return {
     machine,
     board,
-    closed: null,
+    closed: closedTasks.length === 0 ? null : snapshot(closedTasks),
     card: (id) => {
       const stub = changes.stubs?.find((entry) => entry.id === id);
       if (stub !== undefined) return { stub };
-      const task = tasks.find((entry) => entry.id === id);
-      return task === undefined ? 'none' : { task, seq: 3, set: 9 };
+      const task = [...tasks, ...closedTasks].find((entry) => entry.id === id);
+      return task === undefined ? 'none' : { task, seq: 3, set: 9, files: true };
     },
     stubs: [],
     host: doorHost(),
@@ -298,7 +299,7 @@ describe('a press not applied (KS7)', () => {
   it('draws a folded answer as a note above the task, with the reason and what was sent, until it is closed', async () => {
     wide();
     const press = pressOf(done('paid it'), stale);
-    const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [press.key]: 'folded' } });
+    const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [pressMark(STUDIO.ref, press.key)]: 'folded' } });
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh(), presses: [press] }), part(LOFT, [T3_LOFT])]} kept={kept} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     const note = card().querySelector('[data-task-press-note]') as HTMLElement;
     expect(note.textContent).toContain('The task changed before your Done arrived, so nothing was applied.');
@@ -307,14 +308,14 @@ describe('a press not applied (KS7)', () => {
     expect(screen.getByRole('tab', { name: /Open/ }).textContent).toBe('Open2'); // the task counts again
     await userEvent.click(within(note).getByRole('button', { name: 'Close' }));
     expect(card().querySelector('[data-task-press-note]')).toBeNull();
-    expect(kept.get().presses).toEqual({ [press.key]: 'closed' });
+    expect(kept.get().presses).toEqual({ [pressMark(STUDIO.ref, press.key)]: 'closed' });
   });
 
   it('puts the sent note in place of other words in the field, and draws no note an answer the memory has not folded', async () => {
     wide();
     const press = pressOf(done('paid it'), stale);
     const other = pressOf(done('second try'), { key: 'q', state: 'answered', at: ago(1000), refusal: 'read-only' });
-    const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [press.key]: 'folded' }, tasks: { [taskKey(STUDIO.ref, 't7')]: { ...EMPTY_TASK_MEMORY, note: 'newer words' } } });
+    const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [pressMark(STUDIO.ref, press.key)]: 'folded' }, tasks: { [taskKey(STUDIO.ref, 't7')]: { ...EMPTY_TASK_MEMORY, note: 'newer words' } } });
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh(), presses: [press, other] }), part(LOFT, [T3_LOFT])]} kept={kept} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     expect(card().querySelectorAll('[data-task-press-note]')).toHaveLength(1);
     await userEvent.click(within(card()).getByRole('button', { name: 'Put it back' }));
@@ -362,5 +363,92 @@ describe('what a part says of itself (S17; KS9, KS10; clause 9)', () => {
     expect(document.querySelector(`[data-task-part="off"][data-task-machine="${STUDIO.ref}"]`)!.textContent).toBe('Tasks are switched off on studio.');
     expect(document.querySelector(`[data-task-part="gone"][data-task-machine="${LOFT.ref}"]`)!.textContent).toBe('Nothing is kept of loft: it has not been heard from for 30 days.');
     expect(document.querySelector(`[data-task-part="behind"][data-task-machine="${LOFT.ref}"]`)).toBeNull(); // gone says it all
+  });
+});
+
+describe('what the review asked of M2a (fix round 1)', () => {
+  const SHOT: BoardFile = { id: '1'.repeat(64), name: 'shot.png', kind: 'image/png', bytes: 445 };
+  const filesHost = (url: string) => doorHost({ file: () => Promise.resolve<AttachedFileLoad>({ ok: true, url, release: () => {} }) });
+
+  it('reads a file of one machine’s t7 through its own host, after the other machine’s t7 with the same file was drawn', async () => {
+    wide();
+    vi.stubGlobal('IntersectionObserver', undefined);
+    try {
+      const withShot = (task: BoardTask) => ({ ...task, body: '', files: [SHOT] });
+      render(<Surface parts={[part(STUDIO, [withShot(T7_STUDIO)], { host: filesHost('blob:studio/1') }), part(LOFT, [withShot(T7_LOFT)], { host: filesHost('blob:loft/1') })]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
+      await settle();
+      expect(card().querySelector('img')!.getAttribute('src')).toBe('blob:studio/1');
+      pressRow('t7', LOFT);
+      await settle();
+      expect(card().textContent).toContain('Renew the loft’s data key');
+      expect(card().querySelector('img')!.getAttribute('src')).toBe('blob:loft/1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps a press’s mark by its machine: the same key folded on loft draws no note on studio', () => {
+    wide();
+    const stale: PressStanding = { key: 'p', state: 'answered', at: ago(1000), receipt: { v: 1, key: KEY, act: 'done', verdict: 'stale', task: 't7', revision: 4, state: 'open' }, verdicts: {} };
+    const studioPress = { ...pressOf(done('paid it'), stale), key: 'press-shared' };
+    const loftPress = { ...pressOf(done('mine'), stale), key: 'press-shared' };
+    const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [pressMark(LOFT.ref, 'press-shared')]: 'folded' } });
+    render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh(), presses: [studioPress] }), part(LOFT, [T7_LOFT], { host: storeBoardHost(), copy: fresh(), presses: [loftPress] })]} kept={kept} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
+    expect(card().querySelector('[data-task-press-note]')).toBeNull();
+    pressRow('t7', LOFT);
+    expect(card().querySelector('[data-task-press-note]')).not.toBeNull();
+  });
+
+  it('settles a door’s answer on the task it was pressed for, though the other machine’s host minted the same key', async () => {
+    wide();
+    const line = commentLine({ key: '00000000-0000-4000-8000-000000000001', task: 't7', text: 'a note', wake: null });
+    const studio = doorHost();
+    const loft = doorHost({ newKey: () => line.key }); // the key studio's pending act is under
+    const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, tasks: { [taskKey(STUDIO.ref, 't7')]: { ...EMPTY_TASK_MEMORY, note: 'studio’s draft', pending: { key: line.key, line, state: 'not-sent' } } } });
+    render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: studio }), part(LOFT, [T7_LOFT], { host: loft })]} kept={kept} chosen={{ machine: LOFT.ref, task: 't7' }} />);
+    await userEvent.type(within(card()).getByRole('textbox'), 'loft’s');
+    await userEvent.click(button('Comment')!);
+    await settle();
+    expect(loft.lines.map((sent) => sent.key)).toEqual([line.key]);
+    expect(taskMemory(kept.get(), taskKey(LOFT.ref, 't7')).pending).toBeNull();
+    expect(taskMemory(kept.get(), taskKey(STUDIO.ref, 't7')).pending?.state).toBe('not-sent');
+    expect(taskMemory(kept.get(), taskKey(STUDIO.ref, 't7')).note).toBe('studio’s draft');
+  });
+
+  it('counts a deferred task with a waiting Done in neither Later nor its heading, and draws its row', () => {
+    const deferred = pinTask({ id: 't8', class: 'blocking', updated: false, deferred: { seq: 7, at: ago(1000), until: null, text: '', outcome: 't8.1' } });
+    const read: BoardRead = { ok: true, board: { v: 1, seq: 3, tasks: [T7_STUDIO, deferred], set: 9 }, defers: true };
+    render(<Surface parts={[part(STUDIO, [T7_STUDIO, deferred], { board: read, host: storeBoardHost(), copy: fresh(), presses: [pressOf(doneLine({ key: KEY, task: 't8', revision: 3, text: '', wake: null }), { state: 'waiting' })] }), part(LOFT, [T3_LOFT])]} />);
+    expect(screen.getByRole('tab', { name: /Later/ }).textContent).toBe('Later0');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Later/ }));
+    expect(document.querySelector('[data-task-group="blocking"] h3')!.textContent).toBe('□Blocking0');
+    expect(rowOf('t8', STUDIO).hasAttribute('data-task-waiting')).toBe(true);
+  });
+
+  it('offers no Move to Open while a press’s arrival is not known', () => {
+    wide();
+    const deferred = pinTask({ id: 't7', class: 'blocking', updated: false, deferred: { seq: 7, at: ago(1000), until: null, text: '', outcome: 't7.1' } });
+    const host = { ...storeBoardHost(), takesDefer: true };
+    render(<Surface parts={[part(STUDIO, [deferred], { host, copy: fresh(), presses: [pressOf(commentLine({ key: KEY, task: 't7', text: 'x', wake: null }), { state: 'unknown' })] }), part(LOFT, [T3_LOFT])]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
+    expect(card().querySelector('[data-task-deferred]')).not.toBeNull();
+    expect(button('Move to Open')).toBeNull();
+  });
+
+  it('draws a waiting Done on a card the copy already shows closed, and a read-only part’s reason on a closed card', () => {
+    wide();
+    const closedT7 = pinTask({ id: 't7', state: 'done', updated: false, closed: { how: 'done', at: ago(1000), seq: 4, text: '' } });
+    render(<Surface parts={[part(STUDIO, [], { host: storeBoardHost(), copy: fresh({ readOnly: true }), presses: [pressOf(done('paid it'), { state: 'handed' })] }, [closedT7]), part(LOFT, [T3_LOFT])]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
+    const line = card().querySelector('[data-task-press-is="open"]') as HTMLElement;
+    expect(line.querySelector('[data-task-press-standing]')!.textContent).toBe('Sent · waiting for studio');
+    expect(card().querySelector('[data-task-cannot]')!.textContent).toBe('Nothing can be sent to studio from here: it is set read-only.');
+  });
+
+  it('draws Closed’s stubs with no closed read, and says by machine that a first read failed beside the rows that read', async () => {
+    const closedStub: BoardStub = { id: 't15', title: 'A large closed one', state: 'done', blocking: false };
+    render(<Surface parts={[part(STUDIO, [T7_STUDIO], { stubs: [closedStub] }), part(LOFT, [], { board: null, trouble: 'failed' })]} />);
+    expect(document.querySelector(`[data-task-part="unreadable"][data-task-machine="${LOFT.ref}"]`)!.textContent).toBe('The tasks of loft could not be read.');
+    expect(rowOf('t7', STUDIO)).not.toBeNull();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Closed' }));
+    expect(document.querySelector('[data-task-stub="t15"]')!.textContent).toContain('A large closed one');
   });
 });

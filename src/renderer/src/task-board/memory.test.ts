@@ -6,7 +6,7 @@ import { readLine } from '@shared/task-board/lines';
 import type { BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 import { lineText } from '@shared/task-board/lines';
 import type { AttachedCheck } from '@shared/attached-files/stage';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, pressMark, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
 import { taskKey } from '@shared/task-board/presses';
 import { pinTask } from './test-support/pin';
 
@@ -659,10 +659,43 @@ describe('a task among several machines’ (H7: S3)', () => {
 });
 
 describe('what the memory keeps of a press (H7: S4)', () => {
-  it('marks a press’s note closed by the press’s key, and keeps nothing else of it', () => {
-    const folded: BoardMemory = { ...EMPTY_BOARD_MEMORY, presses: { 'press-1': 'folded' } };
-    expect(closePress(folded, 'press-1').presses).toEqual({ 'press-1': 'closed' });
-    expect(closePress(EMPTY_BOARD_MEMORY, 'press-2').presses).toEqual({ 'press-2': 'closed' });
-    expect(closePress(folded, 'press-1').tasks).toBe(folded.tasks);
+  it('marks a press’s note closed by its machine and its key, and keeps nothing else of it', () => {
+    const studio = pressMark('studio-0000000000a1', 'press-1');
+    const loft = pressMark('loft-00000000000000b2', 'press-1');
+    expect(studio).not.toBe(loft); // each machine's hub keys its own presses
+    const folded: BoardMemory = { ...EMPTY_BOARD_MEMORY, presses: { [studio]: 'folded', [loft]: 'folded' } };
+    expect(closePress(folded, studio).presses).toEqual({ [studio]: 'closed', [loft]: 'folded' });
+    expect(closePress(EMPTY_BOARD_MEMORY, loft).presses).toEqual({ [loft]: 'closed' });
+    expect(closePress(folded, studio).tasks).toBe(folded.tasks);
+  });
+});
+
+describe('an answer settles the task it was pressed for (H7: S3)', () => {
+  // two parts' hosts may mint one key: the task's key the line was pressed under says which pending act it answers
+  const STUDIO = taskKey('studio-0000000000a1', 't1');
+  const LOFT = taskKey('loft-00000000000000b2', 't1');
+  const both = (state: 'sending' | 'not-sent'): BoardMemory => {
+    const line = press(withNote('paid', STUDIO), pinTask(), 'done', KEY, null, null, STUDIO).line;
+    return { ...EMPTY_BOARD_MEMORY, tasks: { [STUDIO]: { ...taskMemory(EMPTY_BOARD_MEMORY, STUDIO), note: 'paid', pending: { key: KEY, line, state } }, [LOFT]: { ...taskMemory(EMPTY_BOARD_MEMORY, LOFT), note: 'mine', pending: { key: KEY, line, state } } } };
+  };
+
+  it('answers only the named task’s pending act', () => {
+    const settled = answered(both('sending'), KEY, verdicts(applied(KEY)), LOFT);
+    expect(taskMemory(settled, LOFT).pending).toBeNull();
+    expect(taskMemory(settled, LOFT).note).toBe('');
+    expect(taskMemory(settled, STUDIO).pending?.state).toBe('sending');
+    expect(taskMemory(settled, STUDIO).note).toBe('paid');
+  });
+
+  it('holds only the named task’s line', () => {
+    const held = hold(both('not-sent'), KEY, LOFT);
+    expect(taskMemory(held, LOFT).pending?.state).toBe('held');
+    expect(taskMemory(held, STUDIO).pending?.state).toBe('not-sent');
+  });
+
+  it('answers nothing where the named task holds no act under the key, and the first holder where none is named', () => {
+    expect(answered(both('sending'), NEXT, verdicts(applied(NEXT)), LOFT)).toEqual(both('sending'));
+    const first = answered(both('sending'), KEY, verdicts(applied(KEY)));
+    expect(taskMemory(first, STUDIO).pending).toBeNull(); // a board of one: as before
   });
 });

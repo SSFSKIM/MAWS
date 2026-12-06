@@ -93,7 +93,7 @@ export interface TaskMemory {
 export interface BoardMemory {
   tasks: Readonly<Record<string, TaskMemory>>; // by the task's key (H7's S3): its id on a board of one with no machine
   second: readonly { task: string; state: 'done' | 'declined' | 'withdrawn' | 'open' }[]; // K15's notes, an act that came second (B6's K28: a Reopen of a task already open), by the task's key
-  // H7's S4: what was done with a store's press's answer, by the press's key: folded once, and its note closed by the person
+  // H7's S4: what was done with a store's press's answer, by its mark (`pressMark`): folded once, and its note closed by the person
   presses?: Readonly<Record<string, 'folded' | 'closed'>>;
 }
 
@@ -172,6 +172,10 @@ function actLine(act: FileAct, key: string, task: string, revision: number, text
   return act === 'done' ? doneLine({ ...fields, revision }) : act === 'decline' ? declineLine({ ...fields, revision }) : commentLine(fields);
 }
 
+// The task whose pending act is under `key`: the one at `at` where it is given, else the first that holds it
+const pendingAt = (memory: BoardMemory, key: string, at: string | undefined): string | undefined =>
+  at !== undefined ? (memory.tasks[at]?.pending?.key === key ? at : undefined) : Object.keys(memory.tasks).find((id) => memory.tasks[id]!.pending?.key === key);
+
 /**
  * The door's verdict for a key in an answered call: among the verdicts, a reopen's in `reopened` (B6's W12), a defer's
  * or an undefer's in `deferred` (B8's L15), or a dismiss's in `dismissed` (B8's L36).
@@ -191,9 +195,11 @@ export function verdictFor(result: BoardActResult, key: string): BoardVerdict | 
  * `closed` adds K15's note; so does a reopen's `open` (B6's K28), the task being open already. No verdict for the key
  * (busy, failed, nothing of it heard): the act reads `not-sent` under the same key, to be offered again. A call refused
  * whole (`refused`): the door will never take that line, so it goes with no verdict, and the note stays for a new press.
+ * `at`, where given, is the task's key the line was pressed under (H7's S3): only that task's pending act is answered,
+ * since two parts' hosts may mint one key.
  */
-export function answered(memory: BoardMemory, key: string, result: BoardActResult): BoardMemory {
-  const task = Object.keys(memory.tasks).find((id) => memory.tasks[id]!.pending?.key === key);
+export function answered(memory: BoardMemory, key: string, result: BoardActResult, at?: string): BoardMemory {
+  const task = pendingAt(memory, key, at);
   if (task === undefined) return memory;
   const { pending } = memory.tasks[task]!;
   if (!result.ok) return result.why === 'refused' ? withTask(memory, task, { pending: null }) : withTask(memory, task, { pending: { ...pending!, state: 'not-sent' } });
@@ -251,10 +257,10 @@ export function opened(memory: BoardMemory, task: BoardTask, seq: number, key: s
 
 /**
  * The pending line under `key` held (B7's Y35): it names files and the connection a line would go out on cannot take
- * them now, so it is not sent, and stays under its key, as it was, until one can.
+ * them now, so it is not sent, and stays under its key, as it was, until one can. `at`: as `answered`'s.
  */
-export function hold(memory: BoardMemory, key: string): BoardMemory {
-  const task = Object.keys(memory.tasks).find((id) => memory.tasks[id]!.pending?.key === key);
+export function hold(memory: BoardMemory, key: string, at?: string): BoardMemory {
+  const task = pendingAt(memory, key, at);
   if (task === undefined) return memory;
   return withTask(memory, task, { pending: { ...memory.tasks[task]!.pending!, state: 'held' } });
 }
@@ -357,5 +363,9 @@ export function pressQueued(memory: BoardMemory, at: string): { memory: BoardMem
 /** A waiting press let go. */
 export const unqueue = (memory: BoardMemory, task: string): BoardMemory => (taskMemory(memory, task).queued === null ? memory : withTask(memory, task, { queued: null }));
 
-/** H7's S4: a store's press's note closed by the person, by the press's key; it stays closed for the page's life. */
-export const closePress = (memory: BoardMemory, press: string): BoardMemory => ({ ...memory, presses: { ...memory.presses, [press]: 'closed' } });
+/** H7's S4: where the memory keeps what was done with a press: its machine's ref and the press's key at its hub, since
+ *  each machine's hub keys its own presses. A host is handed the press's own key. */
+export const pressMark = (machine: string, press: string): string => `${machine}/${press}`;
+
+/** H7's S4: a store's press's note closed by the person, by its mark (`pressMark`); it stays closed for the page's life. */
+export const closePress = (memory: BoardMemory, mark: string): BoardMemory => ({ ...memory, presses: { ...memory.presses, [mark]: 'closed' } });

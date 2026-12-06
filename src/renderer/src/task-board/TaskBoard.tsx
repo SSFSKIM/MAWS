@@ -49,7 +49,7 @@ import { awaiting, refOfKey, taskKey } from '@shared/task-board/presses';
 import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { StoreBoardHost, TaskBoardHost } from './host';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, hold, opened, press, pressMark, pressQueued, queue, queuedState, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import type { BoardPart, BoardPartsProps, BoardStub, TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
 import { behindOf, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart } from './TaskList';
@@ -267,13 +267,13 @@ export function TaskBoard(props: TaskBoardProps) {
     const { host } = part;
     const pairedAt = epoch(part);
     // a line with files goes only over a connection that takes them (Y35): held, it waits under its key as it was
-    if (carriesFiles(line) && !host.takesFiles) return onMemory((current) => hold(current, line.key));
+    if (carriesFiles(line) && !host.takesFiles) return onMemory((current) => hold(current, line.key, key));
     const result = await host.act(line);
     if (epoch(part) !== pairedAt) return; // the memory the line was pressed in is let go
     // not had while the connection stopped taking files: held, never let go as answered
-    if (carriesFiles(line) && !result.ok && result.why === 'failed' && !host.takesFiles) return onMemory((current) => hold(current, line.key));
+    if (carriesFiles(line) && !result.ok && result.why === 'failed' && !host.takesFiles) return onMemory((current) => hold(current, line.key, key));
     // what the door said, kept with the draft in the surface's memory, whichever board, if any, is mounted by then
-    onMemory((current) => actTrouble(answered(current, line.key, result), line, result, !result.ok && CANNOT.has(result.why), key));
+    onMemory((current) => actTrouble(answered(current, line.key, result, key), line, result, !result.ok && CANNOT.has(result.why), key));
     if (result.ok) onActed(key);
   }
 
@@ -405,7 +405,7 @@ export function TaskBoard(props: TaskBoardProps) {
       }
       const pending = kept.pending;
       if (pending === null || !carriesFiles(pending.line)) continue;
-      if (!takesFiles && pending.state === 'not-sent') onMemory((current) => (taskMemory(current, key).pending?.key === pending.key && taskMemory(current, key).pending?.state === 'not-sent' ? hold(current, pending.key) : current));
+      if (!takesFiles && pending.state === 'not-sent') onMemory((current) => (taskMemory(current, key).pending?.key === pending.key && taskMemory(current, key).pending?.state === 'not-sent' ? hold(current, pending.key, key) : current));
       if (takesFiles && pending.state === 'held') later(key, claimHeld(key, pending.key));
     }
   });
@@ -449,9 +449,11 @@ export function TaskBoard(props: TaskBoardProps) {
     const failed = kept.trouble;
     const boardCannot = board !== null && !board.ok && CANNOT.has(board.why) ? W.cannot[board.why as keyof typeof W.cannot] : null;
     const cannot = failed?.cannot ? failed.message : (partCannot(part.machine, part.copy) ?? boardCannot);
+    const machineRef = part.machine?.ref ?? null; // a press's mark is its machine's and its key (S4)
     return (
       <div className="min-w-0" onPointerDownCapture={() => see(key, memory)} onKeyDownCapture={() => see(key, memory)}>
         <TaskCard
+          scope={key}
           task={task}
           memory={kept}
           host={host}
@@ -471,8 +473,10 @@ export function TaskBoard(props: TaskBoardProps) {
           mac={part.machine?.name ?? null}
           behind={behindOfPart(part)}
           presses={part.presses.filter((entry) => entry.record === task.id)}
-          kept={memory.presses}
-          onClosePress={(pressKey) => onMemory((current) => closePress(current, pressKey))}
+          markOf={(pressKey) => (machineRef === null ? undefined : memory.presses?.[pressMark(machineRef, pressKey)])}
+          onClosePress={(pressKey) => {
+            if (machineRef !== null) onMemory((current) => closePress(current, pressMark(machineRef, pressKey)));
+          }}
           onNote={(note) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [key]: { ...taskMemory(current, key), note: cutTo(note, NOTE_MAX) } } }))}
           onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [key]: { ...taskMemory(current, key), wake } } }))}
           onAct={(kind, deferral) => act(key, task, kind, deferral)}

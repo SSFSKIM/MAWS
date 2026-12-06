@@ -2,8 +2,9 @@
 // components.md): a card hands the host's `markdown` to every Markdown it draws, so with `{ diagrams: false }` a closed
 // Mermaid fence in a task's body and in an agent's comment is drawn as code and the diagram's module is never requested,
 // and with a host that gives none each draws as a diagram, as today. A sealed HTML block of the body is a frame either
-// way. The mermaid plugin module is mocked, as the transcript's own suite mocks it: what is under test is which fences
-// reach it. The module loads once for the page, so the cases run in order: none loaded it before the first.
+// way. The mermaid plugin module is mocked, as the transcript's own suite mocks it: what is under test is whether it is
+// requested, which its mock's factory records. The module is requested once for the page, so one case runs the three
+// steps in order: off before anything requested it, on, and off again once it has been loaded.
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
@@ -13,18 +14,18 @@ import { EMPTY_TASK_MEMORY } from './memory';
 import { TaskCard } from './TaskCard';
 import { pinTask } from './test-support/pin';
 
-const loaded = vi.fn();
-vi.mock('@streamdown/mermaid', () => ({
-  createMermaidPlugin: () => (
-    loaded(),
-    {
+const requested = vi.hoisted(() => ({ count: 0 }));
+vi.mock('@streamdown/mermaid', () => {
+  requested.count += 1; // the module's factory runs at its first import, which is the request
+  return {
+    createMermaidPlugin: () => ({
       name: 'mermaid',
       type: 'diagram',
       language: 'mermaid',
       getMermaid: () => ({ initialize: () => {}, render: async () => ({ svg: '<svg data-fake-diagram="true"></svg>' }) }),
-    }
-  ),
-}));
+    }),
+  };
+});
 
 // Streamdown lays a diagram out once its block has been in view (an IntersectionObserver, which happy-dom never fires)
 class InView {
@@ -79,39 +80,40 @@ async function draw(markdown?: TaskBoardHost['markdown']) {
 
 const diagrams = (root: ParentNode) => root.querySelectorAll('.transcript-mermaid[data-drawn] [data-streamdown="mermaid-block"]').length;
 const mermaidCode = (root: ParentNode) => root.querySelectorAll('[data-streamdown="code-block"][data-language="mermaid"]').length;
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+const settle = () => act(() => vi.dynamicImportSettled()); // every dynamic import the drawing started has resolved
 
 describe('a card’s Markdown and the host’s diagrams (S19)', { timeout: 30_000 }, () => {
-  it('with `diagrams: false`, draws the body’s fence and the comment’s as code and never requests the module; the sealed block is still a frame', async () => {
-    const { view, minted } = await draw({ diagrams: false });
+  it('draws the body’s fence and the comment’s as code with `diagrams: false`, never requesting the module, then as diagrams with none, then as code again; the sealed block a frame each time', async () => {
+    // off, before anything requested the module
+    const cold = await draw({ diagrams: false });
     await settle();
-    const body = view.container.querySelector('[data-task-markdown]')!;
-    const comment = view.container.querySelector('[data-task-words]')!;
-    expect(mermaidCode(body)).toBe(1);
-    expect(mermaidCode(comment)).toBe(1);
-    expect(diagrams(view.container)).toBe(0);
-    expect(loaded).not.toHaveBeenCalled();
-    expect(view.container.querySelectorAll('iframe')).toHaveLength(1);
-    expect(minted).toHaveLength(1);
-    expect(minted[0]!.endsWith(BLOCK)).toBe(true);
-  });
-
-  it('with a host that gives none, draws each fence as a diagram, as today, and the sealed block as a frame', async () => {
-    const { view, minted } = await draw();
-    await waitFor(() => expect(diagrams(view.container)).toBe(2), { timeout: 10_000 });
-    expect(loaded).toHaveBeenCalledTimes(1);
-    expect(mermaidCode(view.container)).toBe(0);
-    expect(view.container.querySelectorAll('iframe')).toHaveLength(1);
-    expect(minted).toHaveLength(1);
-  });
-
-  it('with `diagrams: false`, draws each fence as code once the page has loaded the module too, and `diagrams: true` as a host that gives none', async () => {
-    const off = await draw({ diagrams: false });
-    await settle();
-    expect(mermaidCode(off.view.container)).toBe(2);
-    expect(diagrams(off.view.container)).toBe(0);
+    expect(mermaidCode(cold.view.container.querySelector('[data-task-markdown]')!)).toBe(1);
+    expect(mermaidCode(cold.view.container.querySelector('[data-task-words]')!)).toBe(1);
+    expect(diagrams(cold.view.container)).toBe(0);
+    expect(requested.count).toBe(0);
+    expect(cold.view.container.querySelectorAll('iframe')).toHaveLength(1);
+    expect(cold.minted).toHaveLength(1);
+    expect(cold.minted[0]!.endsWith(BLOCK)).toBe(true);
     cleanup();
-    const on = await draw({ diagrams: true });
+
+    // a host that gives none: diagrams, as today
+    const on = await draw();
     await waitFor(() => expect(diagrams(on.view.container)).toBe(2), { timeout: 10_000 });
+    expect(requested.count).toBe(1);
+    expect(mermaidCode(on.view.container)).toBe(0);
+    expect(on.view.container.querySelectorAll('iframe')).toHaveLength(1);
+    cleanup();
+
+    // off again, the module loaded for the page
+    const warm = await draw({ diagrams: false });
+    await settle();
+    expect(mermaidCode(warm.view.container)).toBe(2);
+    expect(diagrams(warm.view.container)).toBe(0);
+    expect(warm.view.container.querySelectorAll('iframe')).toHaveLength(1);
+    cleanup();
+
+    // `diagrams: true` draws as a host that gives none
+    const shown = await draw({ diagrams: true });
+    await waitFor(() => expect(diagrams(shown.view.container)).toBe(2), { timeout: 10_000 });
   });
 });
