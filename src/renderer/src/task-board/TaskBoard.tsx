@@ -82,6 +82,9 @@ export interface OneBoardProps {
   // what the surface keeps under one pairing, moved on when it lets that go (the page's store's `pairing()`): an answer
   // that lands under another is written nowhere, since the memory it would change is no longer the one it was sent from
   pairing?(): number;
+  // never given: it tells the union's two members apart, so a mount of one board, which names no `parts`, types its
+  // callbacks (`onChoose`, `hrefOf`) as this member's without an annotation of its own
+  parts?: never;
 }
 
 /** The board's props: one board, or several machines' parts (H7's S12). */
@@ -131,7 +134,7 @@ function partCannot(machine: StoreMachine | null, copy: PartCopy | null): string
 }
 
 export function TaskBoard(props: TaskBoardProps) {
-  const many = 'parts' in props;
+  const many = props.parts !== undefined;
   const { view, onView, memory, onMemory, onClosedShown } = props;
   const parts: readonly Part[] = many
     ? props.parts.map((part) => ({ ...part, trouble: part.trouble ?? null, closedTrouble: part.closedTrouble ?? null, unread: part.unread ?? 0 }))
