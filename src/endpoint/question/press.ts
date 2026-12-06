@@ -213,7 +213,10 @@ export class QuestionPresses {
     const lines = press.lines.map((line) => ({ ...line, by, press: { at: ctx.recorded } }));
     const keys = lines.map((line) => line.key);
     const { source } = this.#deps;
-    const ran = await source.put(storage, lines, { keeper: kept.keeper, keeperGen: kept.keeperGen }, token).catch(() => ({ started: false as const }));
+    // the launch look, asked once the command is found and before it is spawned: the keeper still carried, and the
+    // engine's judgment last (MAWS #1074)
+    const launch = () => this.carried(kept.keeper) && ctx.holds();
+    const ran = await source.put(storage, lines, { keeper: kept.keeper, keeperGen: kept.keeperGen }, token, launch).catch(() => ({ started: false as const }));
     if (!ran.started) return wait('not-started');
     if (ran.timedOut) return wait('timed-out');
     switch (ran.code) {

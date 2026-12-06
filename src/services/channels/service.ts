@@ -23,7 +23,7 @@ import { boardEnvironment, runBoard, type BoardRun } from '../task-board/cli';
 
 export interface ChannelsService {
   show(id: string): Promise<{ ok: true; shown: unknown } | { ok: false }>;
-  act(line: string, token: string): Promise<FleetActRun>;
+  act(line: string, token: string, stands: () => boolean): Promise<FleetActRun>;
   doorSet(): Promise<FleetDoorSet>;
   stop(): void;
 }
@@ -107,7 +107,7 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
       }
     },
 
-    async act(line, token) {
+    async act(line, token, stands) {
       if (stopped) return { started: false };
       const deadline = Date.now() + timing.actMs;
       try {
@@ -117,6 +117,7 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
           log('channels: `sminos channel act` not run: the installed sminos is not the one whose set admitted the line');
           return { started: false };
         }
+        if (!stands()) return { started: false }; // the caller's launch look, with no await from here to the spawn
         const ran = await run(found.at, ['channel', 'act'], line.endsWith('\n') ? line : `${line}\n`, deadline);
         if (ran === null || !ran.started) return { started: false };
         if (ran.timedOut) return { started: true, timedOut: true, code: null, stdout: '' };

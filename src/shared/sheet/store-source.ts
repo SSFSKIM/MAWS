@@ -65,6 +65,10 @@ export interface QuestionSource {
   keys(storage: string, keys: readonly string[]): Promise<QuestionKeys>;
   /** Loads the spine as an event. Saves a fetched file as the record's upload under `name` (M4, "The named upload"). */
   stage(storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<QuestionStaged>;
-  /** Loads the spine as an event. One call of the door with a press's lines, run only where the installed sminos has `token`. */
-  put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun>;
+  /**
+   * Loads the spine as an event. One call of the door with a press's lines, run only where the installed sminos has
+   * `token` and `stands`, asked synchronously once the command is found and before it is spawned, is true; false starts
+   * nothing.
+   */
+  put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string, stands: () => boolean): Promise<QuestionPutRun>;
 }

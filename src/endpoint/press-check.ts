@@ -28,6 +28,9 @@
 // a changed ledger), the standing is prepared again through `judgedOnce` and every check above is made again on its
 // continuation: re-reading the ranks is not re-proving the press. A thread's step does the same through
 // `channelJudgedOnce`, for the ranks and for the machine's sessions or sminos's link moved since the listing it read.
+// `holds` is that step asked where a kind launches its door's command (MAWS #1074): with no await and nothing prepared
+// again, so a standing that moved answers false, as everything else that moved does, and a sheet's on the pair the door
+// was given.
 //
 // A refusal reached after an await is the answer only where the link, the ref, the head and the certificates are still
 // those it began with; else it is a wait (`moved`), since a refusal ends the press and a state of before could refuse a
@@ -40,7 +43,7 @@
 import { checkPress, STORE_CLOCK_MS, STORE_PRESS_MAX_AGE_MS, type Certificates, type HandedPress, type Press, type PressRefusal, type SignedOrgState } from 'org-protocol';
 import type { SessionRanks } from './authorize';
 import { ChannelUnavailable, channelJudgedOnce, prepareChannelStanding, type ChannelStanding, type ChannelStandingContext } from './channel-standing';
-import { judgedOnce, keptPair, prepareSheetStanding, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { judgedOnce, keptPair, prepareSheetStanding, sameKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { KindAdmit, StoreKind } from './store/kind';
 import { STORE_TIMING } from './store/timing';
 import { SheetUnavailable } from './targets';
@@ -64,7 +67,11 @@ export type PressCheckContext = {
   judgedMs?: number;
 };
 export type PressHeld = { is: 'holds'; kept?: SheetKept; standing?: SheetStanding } | { is: 'moved' } | { is: 'refused'; refusal: PressRefusal; detail?: string } | { is: 'wait'; why: string };
-export type PressJudged = { ok: true; press: Press; kind: StoreKind; step(): PressHeld | Promise<() => PressHeld> } | { ok: false; refusal: PressRefusal; detail?: string } | { ok: false; wait: string };
+/**
+ * `holds`: the step asked again with no await and nothing prepared again (MAWS #1074), for a kind's launch look: true only
+ * where it answers `holds` now, and, for a sheet, on the pair `kept` the door was given.
+ */
+export type PressJudged = { ok: true; press: Press; kind: StoreKind; step(): PressHeld | Promise<() => PressHeld>; holds(kept?: SheetKept): boolean } | { ok: false; refusal: PressRefusal; detail?: string } | { ok: false; wait: string };
 
 // This module's own words. A refusal's `detail`: `not-given` (a kind the machine was not given), `no-session` (a sheet
 // target naming none, or a channel target naming no thread or no session), `machine`, `sheet` and `channel` (the
@@ -163,10 +170,14 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
   };
 
   let step: () => PressHeld | Promise<() => PressHeld>;
+  /** The step as it reads now, with nothing prepared again: null where the standing says `moved`. */
+  let now: () => PressHeld | null;
   if (target.of === 'machine') {
     const ranks = await ctx.ranks(press.member);
     // ranks no longer current are a new head, a new policy or a changed ledger: judged again from the top
-    step = () => unmoved() ?? (!ranks.current() ? MOVED : ranks.ownsMachine() ? { is: 'holds' } : refused('not-theirs', 'machine'));
+    const look = (): PressHeld => unmoved() ?? (!ranks.current() ? MOVED : ranks.ownsMachine() ? { is: 'holds' } : refused('not-theirs', 'machine'));
+    step = look;
+    now = look;
   } else if (target.of === 'channel') {
     const aim = target; // the thread and the session the press names, as the step reads them
     const channel = ctx.channel;
@@ -190,6 +201,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
       return { is: 'holds' };
     };
     step = () => channelJudgedOnce(latest, prepare, judge, () => CHANNEL_WAIT)();
+    now = () => judge(latest);
   } else {
     const { session } = target;
     let latest: SheetStanding;
@@ -215,11 +227,16 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
       return { is: 'holds', kept: keptPair(verdict), standing };
     };
     step = () => judgedOnce(latest, prepare, judge, () => SHEET_WAIT)();
+    now = () => judge(latest);
   }
+  const holds = (kept?: SheetKept): boolean => {
+    const held = now();
+    return held?.is === 'holds' && (kept === undefined || (held.kept !== undefined && sameKept(held.kept, kept)));
+  };
 
   let held = step();
   if (held instanceof Promise) held = (await held)();
-  if (held.is === 'holds') return { ok: true, press, kind, step };
+  if (held.is === 'holds') return { ok: true, press, kind, step, holds };
   if (held.is === 'refused') return refusing(held.refusal, held.detail);
   return wait(held.is === 'moved' ? 'moved' : held.why);
 }

@@ -261,7 +261,7 @@ describe('questionSource, a press’s calls (M4)', () => {
       start: async (storage: string) => (calls.push(['start', storage]), { keeper: storage, running: false, startSet: 4 }),
       keys: async (storage: string, keys: readonly string[]) => (calls.push(['keys', storage, keys]), { is: 'none' as const }),
       stage: async (storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }) => (calls.push(['stage', storage, name, from, judged]), 'staged' as const),
-      pressPut: async (storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string) => (calls.push(['put', storage, lines, judged, token]), { started: false as const }),
+      pressPut: async (storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string, stands: () => boolean) => (calls.push(['put', storage, lines, judged, token, stands()]), { started: false as const }),
     } satisfies Pick<SheetStoreCalls, 'doorSet' | 'start' | 'keys' | 'stage' | 'pressPut'>;
     const ensure = vi.fn(async (reason: string) => {
       void reason;
@@ -272,15 +272,15 @@ describe('questionSource, a press’s calls (M4)', () => {
     expect(await source.start(S)).toEqual({ keeper: S, running: false, startSet: 4 });
     expect(await source.keys(S, ['desk-00000001'])).toEqual({ is: 'none' });
     expect(await source.stage(S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 })).toBe('staged');
-    expect(await source.put(S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9')).toEqual({ started: false });
-    expect(calls).toEqual([['doorSet'], ['start', S], ['keys', S, ['desk-00000001']], ['stage', S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 }], ['put', S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9']]);
+    expect(await source.put(S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9', () => true)).toEqual({ started: false });
+    expect(calls).toEqual([['doorSet'], ['start', S], ['keys', S, ['desk-00000001']], ['stage', S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 }], ['put', S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9', true]]);
     expect(new Set(ensure.mock.calls.map(([reason]) => reason))).toEqual(new Set(['event']));
     for (const failing of [questionSource({ ensure: () => Promise.reject(new Error('refused')) }, async () => '/nowhere'), questionSource({ ensure: async () => ({ sheet: { ...sheet, doorSet: () => Promise.reject(new Error('x')), start: () => Promise.reject(new Error('x')), keys: () => Promise.reject(new Error('x')), stage: () => Promise.reject(new Error('x')), pressPut: () => Promise.reject(new Error('x')) } }) as unknown as SpineRoot }, async () => '/nowhere')]) {
       expect(await failing.doorSet()).toEqual({ is: 'unknown' });
       expect(await failing.start(S)).toBeNull();
       expect(await failing.keys(S, ['desk-00000001'])).toEqual({ is: 'busy' });
       expect(await failing.stage(S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 })).toBe('failed');
-      expect(await failing.put(S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9')).toEqual({ started: false });
+      expect(await failing.put(S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9', () => true)).toEqual({ started: false });
     }
   });
 

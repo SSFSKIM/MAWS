@@ -171,9 +171,9 @@ export function questionSource(spine: Pick<LazySpine, 'ensure'>, home: () => Pro
       const service = (await load())?.sheet;
       return (await service?.stage(storage, name, from, judged).catch(() => null)) ?? 'failed';
     },
-    async put(storage, lines, judged, token) {
+    async put(storage, lines, judged, token, stands) {
       const service = (await load())?.sheet;
-      return (await service?.pressPut(storage, lines, judged, token).catch(() => null)) ?? { started: false };
+      return (await service?.pressPut(storage, lines, judged, token, stands).catch(() => null)) ?? { started: false };
     },
   };
 }

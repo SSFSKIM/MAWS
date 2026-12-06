@@ -1149,3 +1149,86 @@ describe('MAWS #1070: a file is fenced by the stamp once it is open, immediately
     expect(hub.list('test')?.status.private).toEqual(kind.privates);
   });
 });
+
+describe('MAWS #1081: a list the hub answers stale-list or list-reused goes again from a fresh stamp', () => {
+  const named = (hub: StoreHub) => hub.calls('list').filter((s) => s.status === 200).map((s) => (s.body as Extract<StoreList, { form: 'whole' }>).entries.map((e) => e.id));
+  // a backoff no test waits out: what happens at once is not a failed pass
+  const slow = { retry: { firstMs: 60_000, capMs: 60_000 } };
+
+  for (const refused of ['stale-list', 'list-reused'] as const) {
+    it(`a record turned private between a list and its ${refused} answer is not named by the list sent again`, async () => {
+      const { hub, kind, start } = await world();
+      kind.write('t1', task());
+      kind.write('t2', task({ title: 'Ship it', owners: [OWNER] }));
+      const held = hub.hold('list');
+      hub.fault('list', { refused });
+      const d = start({ timing: slow });
+      d.connect();
+      await held.reached;
+      // t2 turns private while the list is on its way, and no watch tells of it
+      kind.remove('t2');
+      kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
+      held.release();
+      await until(() => mirrors(hub, kind) && Object.keys(hubHolds(hub, kind)).length === 1, 'the hub holding the new read');
+      await d.idle();
+      expect(hub.calls('list')[0].status).not.toBe(200);
+      expect(named(hub)).toEqual([['t1']]);
+      expect(hub.list('test')?.status.private).toEqual(kind.privates);
+      expect(hub.calls('records').flatMap((s) => (s.body as StoreRecordsCall).records.map((r) => r.envelope.id))).toEqual(['t1']);
+      expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
+    });
+  }
+
+  it('a hub that answers every list stale-list, the source still, is sent the list `repass` times again and then the backoff holds it', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    for (let i = 0; i < 10; i += 1) hub.fault('list', { refused: 'stale-list' });
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('the hub answered its list stale-list') && l.includes('tried again')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(lists(hub)).toBe(4);
+    expect(kind.reads).toBe(1);
+  });
+
+  it('a hub that answers every list stale-list while the source moves at every other retry falls to the backoff, the bound held across the passes it asks for', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    // the stamp asked at a pass's start, again before its first retry (unchanged), and again before its second (moved)
+    const stamp = kind.stamp.bind(kind);
+    let asked = 0;
+    kind.stamp = async () => {
+      if (++asked % 3 === 0) kind.file('churn.txt', `stamp ${asked}`);
+      return stamp();
+    };
+    for (let i = 0; i < 50; i += 1) hub.fault('list', { refused: 'stale-list' });
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('tried again')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(lists(hub)).toBeLessThanOrEqual(10);
+    expect(hub.calls('records')).toHaveLength(0);
+  });
+
+  it('a hub that answers every list stale-list while the source moves at each read falls to the backoff after `repass` fresh passes', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    const read = kind.read.bind(kind);
+    kind.read = async () => {
+      const answer = await read();
+      kind.file('churn.txt', `read ${kind.reads}`);
+      return answer;
+    };
+    for (let i = 0; i < 10; i += 1) hub.fault('list', { refused: 'stale-list' });
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('tried again')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(kind.reads).toBe(4);
+    expect(lists(hub)).toBe(4);
+    expect(hub.calls('records')).toHaveLength(0);
+  });
+});
