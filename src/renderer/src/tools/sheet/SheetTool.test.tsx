@@ -264,6 +264,82 @@ describe('the side sheet after a fallback (C8)', () => {
     await act(() => fake.reply('sheet.read', { model: OWN, door: { known: false } }));
     expect(entries()).toEqual([]);
   });
+
+  // The question sheet's C9 (E11), from the branch review of its landing 2: a running preview lives while the side sheet
+  // is in view, and for the record it was drawn on. Each record asks its q1 with the same option and the same mockup,
+  // and another view (the transcript's row) holds each record read, so the body keeps its model while unseen and a
+  // switch between the two draws the other at once.
+  describe('with a running preview on a record', () => {
+    const MOCKUP: SheetModel['open'][number] = {
+      ...CLASH, id: 'q1', handle: 'q1',
+      options: [{ label: 'Sidebar', recommended: true, preview: '<p id="mock">Direction A</p><script>document.title = "ran";</script>', previewFormat: 'html' }, { label: 'Tabs' }],
+    };
+    const THEIRS = sheetOf([MOCKUP], { session: X });
+    const MINE = sheetOf([MOCKUP], { session: Y });
+    const frameAt = (token: string) => ({ token, url: `maws-artifact://${token}/frame.html` });
+    const frame = () => document.querySelector('[data-sheet-preview] iframe');
+    const settings = (window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation;
+    let navigates = false;
+    let held: (() => void)[] = [];
+    beforeEach(() => {
+      navigates = settings.disableChildFrameNavigation;
+      settings.disableChildFrameNavigation = true; // a frame's address is taken, never loaded
+      vi.stubGlobal('IntersectionObserver', undefined); // a place is near the view at once
+      window.maws = preloadOf(fake); // the side sheet's host speaks through the app's client (`ipc`)
+    });
+    afterEach(() => {
+      held.forEach((off) => off());
+      held = [];
+      settings.disableChildFrameNavigation = navigates;
+      vi.unstubAllGlobals();
+    });
+    async function readElsewhere(...models: SheetModel[]) {
+      held = models.map((model) => watchSheet(model.session));
+      for (const model of models) await act(() => fake.reply('sheet.read', { model, door: { known: false } }));
+    }
+
+    it('unmounts the preview while the tab is out of view, the record still read, and mints it anew back in view', async () => {
+      await listed(summaryOf(MINE, facts));
+      await readElsewhere(MINE);
+      const { state, view } = mount();
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(1));
+      await act(() => fake.reply('layout.sealedFrame', frameAt('a1'.repeat(16))));
+      expect(frame()?.getAttribute('src')).toBe(frameAt('a1'.repeat(16)).url);
+
+      const Body = sheetTool.render;
+      view.rerender(<Body state={state} ctx={ctx({ visible: false })} />); // a destination page over the side column
+      expect(document.querySelector('[data-sheet-question="q1"]'), 'the sheet stays mounted unseen').not.toBeNull();
+      await waitFor(() => expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: 'a1'.repeat(16) }]));
+      expect(frame()).toBeNull();
+      expect(fake.invoked('layout.sealedFrame')).toHaveLength(1);
+
+      view.rerender(<Body state={state} ctx={ctx()} />); // and the sheet again
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(2));
+      await act(() => fake.reply('layout.sealedFrame', frameAt('a2'.repeat(16))));
+      expect(frame()?.getAttribute('src')).toBe(frameAt('a2'.repeat(16)).url);
+    });
+
+    it('runs each record’s preview for that record: a switch straight between two read records mints the other’s, and spends the ask', async () => {
+      await listed(summaryOf(THEIRS, facts), summaryOf(MINE, facts));
+      await readElsewhere(MINE, THEIRS);
+      mount({ at: 'q1' });
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(1));
+      await act(() => fake.reply('layout.sealedFrame', frameAt('b1'.repeat(16))));
+      expect(document.activeElement?.getAttribute('data-sheet-question')).toBe('q1');
+
+      fireEvent.click(document.querySelector(`[data-sheet-other="${X}"]`)!);
+      expect(entries().map(([session]) => session), 'the other record, drawn at once').toEqual([Y]);
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(2));
+      expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: 'b1'.repeat(16) }]);
+      expect(document.activeElement?.getAttribute('data-sheet-question') ?? null, 'the ask was used on the first record').toBeNull();
+      await act(() => fake.reply('layout.sealedFrame', frameAt('b2'.repeat(16))));
+
+      fireEvent.click(document.querySelector(`[data-sheet-other="${Y}"]`)!);
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(3));
+      expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: 'b1'.repeat(16) }, { token: 'b2'.repeat(16) }]);
+      expect(fake.invoked('sheet.read'), 'no read between: each record was read once').toHaveLength(2);
+    });
+  });
 });
 
 describe('the side sheet', () => {

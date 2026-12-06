@@ -168,12 +168,19 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
     },
     [appSessionId, tabId, spend],
   );
-  const others = <OtherSheets appSessionId={appSessionId} shown={'session' in sheet ? sheet.session : null} onShow={(session) => state.sheet.setState(session, true)} />;
+  // Another record shown is the person moving on: an ask that landed on this one is used (C9's branch review)
+  const show = (session: string) => {
+    spend();
+    state.sheet.setState(session, true);
+  };
+  const others = <OtherSheets appSessionId={appSessionId} shown={'session' in sheet ? sheet.session : null} onShow={show} />;
   if (sheet.shown === 'sheet') {
     return (
       <>
         {others}
-        <SessionSheet model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} />
+        {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
+            running preview are the record's they were drawn on (C9's branch review) */}
+        <SessionSheet key={sheet.session} model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} inView={visible} />
       </>
     );
   }
