@@ -8,8 +8,8 @@
 // The launch, as C7's: QC9_ENGINE and QC9_FEATURES named, never a bare `claude`; HOME, the configuration directory and
 // the work folder under one scratch root in /tmp; the environment built from nothing (`env -i`). The preflight refuses
 // the run unless tmux is there, the route is the stand-in's alone and both mods load.
-// Cells (QC9_ONLY=<cell>[,...], default all): preflight, auth, prov-a, prov-b, wd (the live addition by /add-dir; no
-// bypass), compact.
+// Cells (QC9_ONLY=<cell>[,...], default all): preflight, auth, prov-a, prov-b, wd (the live addition by /add-dir),
+// wd-allow (a broad allow rule for Read), wd-bypass (launched in the bypass mode), compact.
 import {BIN,ENGINE_VERSION,PROVENANCE,env0,delay,until,scratchRoot,pluginDirs,settingsFor,routeCheck,script,record,logs,related,observed,loaded,setGuard,setSpec,
  sweep,debugLines,transcriptAttachments,cellAuth,cellProv,cellWd,cellCompact,preflight} from './qsheet-c9.mjs';
 import {startStubApi} from '../../stub-api.mjs';
@@ -26,7 +26,7 @@ const HOST=hostname().split('.')[0];
 const scrub=t=>t.split(HOST).join('<host>').replace(/\/tmp\/cc-socks\/[^"\s]*/g,'<socket>');
 const READY=/❯|\? for shortcuts|bypass|accept edits|plan mode/m;
 
-async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},question}){
+async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},mode='default',question}){
  const s=script();
  const stub=await startStubApi({record,respond:s.respond,side:s.side});
  writeFileSync(join(r.config,'settings.json'),JSON.stringify(settingsFor(r,settings))+'\n');
@@ -38,8 +38,8 @@ async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},ques
  const file=join(FIXTURES,name+'.ndjson');mkdirSync(FIXTURES,{recursive:true});writeFileSync(file,'');
  let seq=0;const note=o=>appendFileSync(file,scrub(redact(JSON.stringify({seq:++seq,at:new Date().toISOString(),...o})))+'\n');
  const tmux=(...a)=>execFileSync('tmux',['-L',sock,...a],{encoding:'utf8'});
- const argv=['env','-i',...Object.entries(vars).map(([k,v])=>`${k}=${v}`),BIN,...pluginDirs(r,order),'--model','haiku','--permission-mode','default','--session-id',sid,'--debug-file',debug];
- note({event:'provenance',...PROVENANCE,surface:'terminal (tmux)',cell:name.replace(/^qsheet-c9-t-/,''),question,order,settings:settingsFor(r,settings),routeCheck:route,envKeys:Object.keys(vars).sort(),
+ const argv=['env','-i',...Object.entries(vars).map(([k,v])=>`${k}=${v}`),BIN,...pluginDirs(r,order),'--model','haiku','--permission-mode',mode,...(mode==='bypassPermissions'?['--allow-dangerously-skip-permissions']:[]),'--session-id',sid,'--debug-file',debug];
+ note({event:'provenance',...PROVENANCE,surface:'terminal (tmux)',cell:name.replace(/^qsheet-c9-t-/,''),question,order,permissionMode:mode,settings:settingsFor(r,settings),routeCheck:route,envKeys:Object.keys(vars).sort(),
   argv:argv.slice(2).map(a=>a===BIN?'<QC9_ENGINE>':a.startsWith('ANTHROPIC_BASE_URL=')?'ANTHROPIC_BASE_URL=http://127.0.0.1:<port>':a),root:r.root});
  try{tmux('kill-server');}catch{}
  execFileSync('tmux',['-L',sock,'new-session','-d','-s',sock,'-x','170','-y','50','-c',r.work,...argv]);
@@ -99,7 +99,10 @@ async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},ques
    sweep(note,r);
   },
   async started(){
-   const ok=await until(()=>READY.test(pane()),40000,400);snap('started');
+   // A launch in the bypass mode may first ask to accept it: the second choice accepts.
+   await until(()=>/I accept|❯/.test(pane()),40000,400);
+   if(/I accept/.test(pane())){snap('the bypass mode asks to be accepted');tmux('send-keys','-t',sock,'2');await delay(1200);if(/I accept/.test(pane())){tmux('send-keys','-t',sock,'Down');tmux('send-keys','-t',sock,'Enter');await delay(1200);}}
+   const ok=await until(()=>READY.test(pane())&&!/I accept/.test(pane()),40000,400);snap('started');
    const l=await until(()=>{const x=loaded(r);return x.probe&&x.guard&&x.registered?x:null;},30000);
    note({event:'qc9_mods',loaded:loaded(r)});
    return !!ok&&!!l;
@@ -120,6 +123,12 @@ async function termCell(name,r,opts,body){
  return out;
 }
 
+// The check outside the project, a recording and a text, and what a mod reads of the directories.
+async function outsideChecks(d,label){
+ for(const [what,path] of [['outside, a recording',join(d.r.outside,'wd-out.mp4')],['outside, a text',join(d.r.outside,'wd-out.txt')]])
+  d.note({event:'qc9_wd',step:`${label}: check ${what}`,observed:(await d.act({label:`wd ${label}: check ${what}`,path,check:true})).observed});
+ d.note({event:'qc9_wd',step:`${label}: dirs`,dirs:(await d.act({label:`wd ${label}: dirs`,dirs:true})).record?.dirs});
+}
 const CELLS={
  preflight:async()=>{
   const r=scratchRoot('tpf',{terminal:true});let pass=false;
@@ -139,6 +148,8 @@ const CELLS={
  'prov-a':async()=>{const r=scratchRoot('tpa',{terminal:true});await termCell('prov-a',r,{order:['qc9probe','qc9guard'],question:'provenance, qc9probe loaded first (terminal)'},cellProv);},
  'prov-b':async()=>{const r=scratchRoot('tpb',{terminal:true});await termCell('prov-b',r,{order:['qc9guard','qc9probe'],question:'provenance, qc9guard loaded first (terminal)'},cellProv);},
  wd:async()=>{const r=scratchRoot('twd',{terminal:true});await termCell('wd',r,{settings:{added:true},question:'the working directories (terminal): default mode, a directory the settings add, the model\'s cd, /add-dir while it runs'},cellWd);},
+ 'wd-allow':async()=>{const r=scratchRoot('twa',{terminal:true});await termCell('wd-allow',r,{settings:{allowRead:true},question:'the working directories under a broad allow rule for Read (terminal)'},d=>outsideChecks(d,'allow rule'));},
+ 'wd-bypass':async()=>{const r=scratchRoot('twb',{terminal:true});await termCell('wd-bypass',r,{mode:'bypassPermissions',question:'the working directories in the bypass mode, launched in it (terminal)'},d=>outsideChecks(d,'bypass mode'));},
  compact:async()=>{const r=scratchRoot('tcp',{terminal:true});await termCell('compact',r,{question:'compaction (terminal)'},cellCompact);},
 };
 
