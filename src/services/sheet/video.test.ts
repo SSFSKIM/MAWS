@@ -47,8 +47,14 @@ const seedLong = (home: string) => {
 const record = (home: string) => join(home, 'sheet', SESSION);
 
 const LOCAL = (client: HandlerContext['client']): HandlerContext => ({ client });
-const ask = (handlers: Map<string, (input: unknown, context: HandlerContext) => unknown>, context: HandlerContext) => async (video: string, offset = 0, length = ATTACHED_PAGE_BYTES, session = SESSION) =>
+// A page as its bytes: what a case compares, so a failure's diff is of a line and never of a page of base64
+type Shown = Exclude<SheetFileRead, { ok: true }> | { ok: true; kind: string; bytes: number; page: string };
+const pageOf = (bytes: Buffer) => `${bytes.length} bytes, sha256 ${sha(bytes)}`;
+const shown = (read: SheetFileRead): Shown => (read.ok ? { ok: true, kind: read.kind, bytes: read.bytes, page: pageOf(Buffer.from(read.content, 'base64')) } : read);
+const raw = (handlers: Map<string, (input: unknown, context: HandlerContext) => unknown>, context: HandlerContext) => async (video: string, offset = 0, length = ATTACHED_PAGE_BYTES, session = SESSION) =>
   wired('sheet.file', await handlers.get('sheet.file')!({ session, video, offset, length }, context));
+const ask = (handlers: Map<string, (input: unknown, context: HandlerContext) => unknown>, context: HandlerContext) => async (video: string, offset = 0, length = ATTACHED_PAGE_BYTES, session = SESSION) =>
+  shown(await raw(handlers, context)(video, offset, length, session));
 
 // Every page of a read joined, each page's kind and bytes the first's
 async function whole(read: (offset: number) => Promise<SheetFileRead>): Promise<{ kind: string; bytes: number; pages: number; content: Buffer }> {
@@ -60,6 +66,7 @@ async function whole(read: (offset: number) => Promise<SheetFileRead>): Promise<
     if (!next.ok) throw new Error(`page at ${at}: ${next.why}`);
     expect([next.kind, next.bytes]).toEqual([first.kind, first.bytes]);
     const page = Buffer.from(next.content, 'base64');
+    expect(page.length).toBeGreaterThan(0); // a page that moves nothing would read forever
     expect(page.length).toBeLessThanOrEqual(ATTACHED_PAGE_BYTES);
     parts.push(page);
     at += page.length;
@@ -71,17 +78,18 @@ describe('sheet.file for a window of this machine', () => {
   it('answers a video of an open question in pages of the same kind and length, which together are the record’s file', async () => {
     const { home, handlers, client } = startSheet(seedLong);
     const file = ask(handlers, LOCAL(client));
-    const long = await whole((offset) => file(LONG_HASH, offset));
-    expect(long).toMatchObject({ kind: 'video/mp4', bytes: LONG.length, pages: 3 });
+    const pages = raw(handlers, LOCAL(client));
+    const long = await whole((offset) => pages(LONG_HASH, offset));
+    expect([long.kind, long.bytes, long.pages]).toEqual(['video/mp4', LONG.length, 3]);
     expect(long.content.equals(readFileSync(join(record(home), 'videos', LONG_HASH)))).toBe(true);
     for (const [hash, kind] of [[MOV, 'video/quicktime'], [WEBM, 'video/webm']] as const) {
-      const small = await whole((offset) => file(hash, offset));
-      expect(small).toMatchObject({ kind, bytes: pinned(hash).length, pages: 1 });
+      const small = await whole((offset) => pages(hash, offset));
+      expect([small.kind, small.bytes, small.pages]).toEqual([kind, pinned(hash).length, 1]);
       expect(small.content.equals(pinned(hash))).toBe(true);
     }
     // a page asked shorter than the rest, and one at the last byte
-    expect(await file(LONG_HASH, 10, 7)).toEqual({ ok: true, kind: 'video/mp4', bytes: LONG.length, content: LONG.subarray(10, 17).toString('base64') });
-    expect(await file(LONG_HASH, LONG.length - 1)).toEqual({ ok: true, kind: 'video/mp4', bytes: LONG.length, content: LONG.subarray(LONG.length - 1).toString('base64') });
+    expect(await file(LONG_HASH, 10, 7)).toEqual({ ok: true, kind: 'video/mp4', bytes: LONG.length, page: pageOf(LONG.subarray(10, 17)) });
+    expect(await file(LONG_HASH, LONG.length - 1)).toEqual({ ok: true, kind: 'video/mp4', bytes: LONG.length, page: pageOf(LONG.subarray(LONG.length - 1)) });
   });
 
   it('is gone for a closed question’s video, a reference’s hash, no file’s, a session with no record, and an offset at or past the end', async () => {
@@ -103,7 +111,7 @@ describe('sheet.file for a window of this machine', () => {
     expect(await file(LONG_HASH, LONG.length + ATTACHED_PAGE_BYTES)).toEqual({ ok: false, why: 'gone' });
     // the service itself, as the page calls it: a name that is no session or no hash, a page out of bounds
     for (const [session, video, offset, length] of [['not-a-session', MOV, 0, 1], [SESSION, 'MOV', 0, 1], [SESSION, MOV, -1, 1], [SESSION, MOV, 0, 0], [SESSION, MOV, 0, ATTACHED_PAGE_BYTES + 1], [SESSION, MOV, 0.5, 1]] as const) {
-      expect(await service.file(session, video, offset, length), `${session} ${video} ${offset} ${length}`).toEqual({ ok: false, why: 'gone' });
+      expect(shown(await service.file(session, video, offset, length)), `${session} ${video} ${offset} ${length}`).toEqual({ ok: false, why: 'gone' });
     }
   });
 
@@ -178,10 +186,10 @@ describe('readVideo', () => {
   it('reads a page of a regular file under videos/ as the model names it, and nothing it does not name', async () => {
     const { home } = startSheet(seedLong);
     const named = { sha256: LONG_HASH, mediaType: 'video/mp4' as const, bytes: LONG.length };
-    expect(await readVideo(record(home), named, 3, 5)).toEqual({ ok: true, kind: 'video/mp4', bytes: LONG.length, content: LONG.subarray(3, 8).toString('base64') });
-    expect(await readVideo(record(home), { ...named, mediaType: 'video/webm' }, 0, 5)).toEqual({ ok: false, why: 'gone' });
-    expect(await readVideo(record(home), { ...named, bytes: LONG.length - 1 }, 0, 5)).toEqual({ ok: false, why: 'gone' });
-    expect(await readVideo(join(home, 'sheet', NONE), named, 0, 5)).toEqual({ ok: false, why: 'gone' });
+    expect(shown(await readVideo(record(home), named, 3, 5))).toEqual({ ok: true, kind: 'video/mp4', bytes: LONG.length, page: pageOf(LONG.subarray(3, 8)) });
+    expect(shown(await readVideo(record(home), { ...named, mediaType: 'video/webm' }, 0, 5))).toEqual({ ok: false, why: 'gone' });
+    expect(shown(await readVideo(record(home), { ...named, bytes: LONG.length - 1 }, 0, 5))).toEqual({ ok: false, why: 'gone' });
+    expect(shown(await readVideo(join(home, 'sheet', NONE), named, 0, 5))).toEqual({ ok: false, why: 'gone' });
   });
 });
 
