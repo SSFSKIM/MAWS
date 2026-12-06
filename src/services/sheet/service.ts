@@ -146,7 +146,7 @@ export interface SheetStoreCalls {
   // only where that record's directory is seen absent
   keys(storage: string, keys: readonly string[]): Promise<QuestionKeys>;
   // M4: a fetched file saved as the record's upload under `name` (./files.ts, `stageUpload`)
-  stage(storage: string, name: string, from: string): Promise<QuestionStaged>;
+  stage(storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<QuestionStaged>;
   // M4: one run of the door with a press's lines, at the sminos whose token is `token`, returned as it ran
   pressPut(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun>;
 }
@@ -559,7 +559,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
 
     doorSet: () => presses.doorSet(),
     start: (storage) => presses.start(storage),
-    stage: (storage, name, from) => presses.stage(storage, name, from),
+    stage: (storage, name, from, judged) => presses.stage(storage, name, from, judged),
     pressPut: (storage, lines, judged, token) => presses.put(storage, lines, judged, token),
 
     async readStatus(session) {

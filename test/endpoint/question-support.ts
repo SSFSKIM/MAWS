@@ -122,10 +122,10 @@ export class SheetSourceFake implements QuestionSource {
     const stored: StoredRead = read === null ? { fresh: true, is: 'none' } : 'busy' in read ? { fresh: false } : 'unreadable' in read ? { fresh: true, is: 'unreadable', kept: null } : { fresh: true, is: 'model', model: read.model };
     return storedKeys(join(sheetRoot(this.home), storage), stored, keys);
   }
-  async stage(storage: string, name: string, from: string): Promise<QuestionStaged> {
+  async stage(storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<QuestionStaged> {
     this.calls.push('stage');
     await this.beforeStage?.();
-    return this.#press.stage(storage, name, from);
+    return this.#press.stage(storage, name, from, judged);
   }
   async put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun> {
     this.calls.push('put');

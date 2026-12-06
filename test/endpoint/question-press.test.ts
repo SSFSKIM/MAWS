@@ -894,6 +894,46 @@ describe('M4: what else a press meets', () => {
     expect(w.source.puts()).toEqual([]);
   });
 
+  it('writes no picture into a record that moved on the disk to a private keeper while the inventory still names the one judged', async () => {
+    const w = await world();
+    const sha = w.hub.upload(PNG);
+    const { key } = await w.press([await w.answer(1, { images: [pressUploadName(sha, 'image/png')] })], { bytes: [sha] });
+    let held = 0;
+    w.source.beforeStage = async () => {
+      held += 1;
+      // the record moves on the disk; the endpoint's binding, the service's last inventory, still names R at 0
+      rewriteState(w.home, R, (state) => ({ ...state, keeper: K, keeperGen: 1, formerKeepers: [R] }));
+      w.records.put(keeper(K, { access: 'private' }));
+    };
+    w.start();
+    await until(() => held >= 1, 'the stage begun');
+    await stillHanded(w, key, 400);
+    expect(uploadsOf(w.home)).toEqual([]);
+    expect(fs.readdirSync(join(w.home, 'sheet', R, 'uploads')).filter((name) => name.includes('store-'))).toEqual([]); // no temporary file either
+    expect(w.source.puts()).toEqual([]);
+  });
+
+  it('judges each file’s write again: ownership moved from the signer to another member while the first is written stages no second, and the press is refused not-theirs', async () => {
+    const w = await world();
+    const first = w.hub.upload(PNG);
+    const second = w.hub.upload(OTHER_PNG);
+    const images = [pressUploadName(first, 'image/png'), pressUploadName(second, 'image/png')];
+    const { key } = await w.press([await w.answer(1, { images })], { bytes: [first, second] });
+    let held = 0;
+    w.source.beforeStage = async () => {
+      held += 1;
+      if (held === 1) w.records.put(keeper(R, { owners: [SIGNER_OTHER] })); // still public, its owners in bound
+    };
+    w.start();
+    await until(() => held >= 1, 'the first file staged');
+    // the stage waits, and the press judged again is no longer the signer's
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(refusal(w.fate(key))).toEqual({ refusal: 'not-theirs', detail: 'sheet' });
+    expect(held).toBe(1);
+    expect(uploadsOf(w.home)).toEqual([`store-${first}.png`]);
+    expect(w.source.puts()).toEqual([]);
+  });
+
   it('sends the verdict of a queued press whose record’s state is briefly absent, its directory there, once the state returns', async () => {
     const w = await world();
     const line = await w.answer(1);

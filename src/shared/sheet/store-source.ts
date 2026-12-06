@@ -32,7 +32,7 @@ export type QuestionKeys =
 /** What the door's one run on a press came to, uninterpreted. */
 export type QuestionPutRun = { started: false } | { started: true; timedOut: boolean; code: number | null; stdout: string };
 /** What saving a fetched file as a record's upload came to (M4, "The named upload"). */
-export type QuestionStaged = 'staged' | 'no-record' | 'refused' | 'failed';
+export type QuestionStaged = 'staged' | 'no-record' | 'refused' | 'failed' | 'moved';
 
 /** What a sync needs (M3) and what a press needs (M4). */
 export interface QuestionSource {
@@ -64,7 +64,7 @@ export interface QuestionSource {
    */
   keys(storage: string, keys: readonly string[]): Promise<QuestionKeys>;
   /** Loads the spine as an event. Saves a fetched file as the record's upload under `name` (M4, "The named upload"). */
-  stage(storage: string, name: string, from: string): Promise<QuestionStaged>;
+  stage(storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<QuestionStaged>;
   /** Loads the spine as an event. One call of the door with a press's lines, run only where the installed sminos has `token`. */
   put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun>;
 }

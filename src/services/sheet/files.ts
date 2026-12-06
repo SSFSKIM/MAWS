@@ -13,8 +13,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { SheetBody, SheetImageType } from '@shared/sheet/model';
+import { keptOfState } from './reader';
 
 export const GONE: SheetBody = { kind: 'gone' };
 export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024; // the composer's own bound after downscaleImage (R/composer/editor/attachments.ts)
@@ -171,13 +172,16 @@ const sha256Of = (bytes: Uint8Array): string => createHash('sha256').update(byte
  * directory, a write the disk refused). A file already under the name is kept only where its own SHA-256 is the
  * name's: the door checks only that the name is a regular file of the record. Anything else there, a link among it, is
  * replaced by a rename of a file written whole under a temporary name, so nothing is written through a link and a
- * death leaves no short file under the name.
+ * death leaves no short file under the name. `moved` (nothing put in place, the temporary file removed): the record's
+ * state on the disk, read before the write and again before the rename, does not name `judged` as its keeper and
+ * generation, the pair the caller judged the write on.
  */
-export async function stageUpload(record: string, name: string, from: string): Promise<'staged' | 'no-record' | 'refused' | 'failed'> {
+export async function stageUpload(record: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<'staged' | 'no-record' | 'refused' | 'failed' | 'moved'> {
   const named = STAGED_NAME.exec(name);
   if (named === null) return 'refused';
   const [, sha256, extension] = named as unknown as [string, string, string];
   if (!(await isRecord(record))) return 'no-record';
+  if (!(await keeps(record, judged))) return 'moved';
   const bytes = await regularBytes(from, UPLOAD_MAX_BYTES);
   if (bytes === 'large') return 'refused';
   if (bytes === null) return 'failed';
@@ -204,6 +208,11 @@ export async function stageUpload(record: string, name: string, from: string): P
     await handle.writeFile(bytes);
     await handle.close();
     handle = null;
+    // the record's own state, read at the write: moved since the judgment, nothing is put in place
+    if (!(await keeps(record, judged))) {
+      await unlink(temporary).catch(() => {});
+      return 'moved';
+    }
     await rename(temporary, target);
     return 'staged';
   } catch {
@@ -211,4 +220,21 @@ export async function stageUpload(record: string, name: string, from: string): P
     await unlink(temporary).catch(() => {});
     return 'failed';
   }
+}
+
+/**
+ * Whether the record's `state.json` on the disk names `judged` as its keeper and generation now (`keptOfState`, the
+ * reader's): false where it names another pair, or none, or cannot be read.
+ */
+async function keeps(record: string, judged: { keeper: string; keeperGen: number }): Promise<boolean> {
+  const raw = await regularBytes(join(record, 'state.json'), BODY_MAX_BYTES); // the reader reads a state whole; past this, none to judge
+  if (!(raw instanceof Buffer)) return false;
+  let state: unknown;
+  try {
+    state = JSON.parse(raw.toString('utf8')) as unknown;
+  } catch {
+    return false;
+  }
+  const kept = keptOfState(state, basename(record));
+  return kept !== null && kept.keeper === judged.keeper && kept.keeperGen === judged.keeperGen;
 }

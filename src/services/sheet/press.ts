@@ -43,7 +43,7 @@ export interface SheetPresses {
   doorSet(): Promise<QuestionDoorSet>;
   start(storage: string): Promise<QuestionStart | null>;
   put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun>;
-  stage(storage: string, name: string, from: string): Promise<QuestionStaged>;
+  stage(storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<QuestionStaged>;
   stop(): void;
 }
 
@@ -188,12 +188,12 @@ export function createSheetPresses(deps: SheetPressesDeps): SheetPresses {
       }
     },
 
-    async stage(storage, name, from) {
+    async stage(storage, name, from, judged) {
       if (stopped || !isSheetSession(storage)) return 'failed';
       const home = await deps.home.catch(() => null);
       if (home === null) return 'failed';
       // the record by its storage session exactly, never through an address a keeper is
-      return stageUpload(join(sheetRoot(home), storage), name, from).catch((): QuestionStaged => 'failed');
+      return stageUpload(join(sheetRoot(home), storage), name, from, judged).catch((): QuestionStaged => 'failed');
     },
 
     stop() {

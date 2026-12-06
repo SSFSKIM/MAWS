@@ -127,6 +127,21 @@ describe('refIn', () => {
     expect(await refIn(home, sha)).toBeNull();
   });
 
+  it('passes over a file under the hash whose bytes are another’s, of the same length, for the next record’s that are the hash’s', async () => {
+    const home = scratchHome();
+    const sha = model('references').open[0]!.references[0]!.sha256;
+    const first = '5eed0000-0000-4000-8000-000000000001'; // listed before S: a private record, say, with its own copy
+    seedRecord(home, 'references', 'before', first);
+    seedRecord(home, 'references');
+    const forged = join(home, 'sheet', first, 'refs', sha);
+    const bytes = fs.readFileSync(forged);
+    fs.writeFileSync(forged, Buffer.from(bytes.map((byte) => byte ^ 0xff)));
+    expect(await listSheets(home)).toEqual([first, S]);
+    expect(await refIn(home, sha)).toBe(join(home, 'sheet', S, 'refs', sha));
+    fs.rmSync(join(home, 'sheet', S), { recursive: true });
+    expect(await refIn(home, sha)).toBeNull(); // the forged copy alone: none
+  });
+
   it('finds nothing under a root that is a link, which still lists', async () => {
     const home = scratchHome();
     const elsewhere = join(home, 'elsewhere');
@@ -229,7 +244,7 @@ describe('questionSource, a press’s calls (M4)', () => {
       },
       start: async (storage: string) => (calls.push(['start', storage]), { keeper: storage, running: false, startSet: 4 }),
       keys: async (storage: string, keys: readonly string[]) => (calls.push(['keys', storage, keys]), { is: 'none' as const }),
-      stage: async (storage: string, name: string, from: string) => (calls.push(['stage', storage, name, from]), 'staged' as const),
+      stage: async (storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }) => (calls.push(['stage', storage, name, from, judged]), 'staged' as const),
       pressPut: async (storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string) => (calls.push(['put', storage, lines, judged, token]), { started: false as const }),
     } satisfies Pick<SheetStoreCalls, 'doorSet' | 'start' | 'keys' | 'stage' | 'pressPut'>;
     const ensure = vi.fn(async (reason: string) => {
@@ -240,15 +255,15 @@ describe('questionSource, a press’s calls (M4)', () => {
     expect(await source.doorSet()).toEqual({ is: 'set', set: 4, token: 'sminos 9' });
     expect(await source.start(S)).toEqual({ keeper: S, running: false, startSet: 4 });
     expect(await source.keys(S, ['desk-00000001'])).toEqual({ is: 'none' });
-    expect(await source.stage(S, 'uploads/store-x.png', '/scratch/x')).toBe('staged');
+    expect(await source.stage(S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 })).toBe('staged');
     expect(await source.put(S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9')).toEqual({ started: false });
-    expect(calls).toEqual([['doorSet'], ['start', S], ['keys', S, ['desk-00000001']], ['stage', S, 'uploads/store-x.png', '/scratch/x'], ['put', S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9']]);
+    expect(calls).toEqual([['doorSet'], ['start', S], ['keys', S, ['desk-00000001']], ['stage', S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 }], ['put', S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9']]);
     expect(new Set(ensure.mock.calls.map(([reason]) => reason))).toEqual(new Set(['event']));
     for (const failing of [questionSource({ ensure: () => Promise.reject(new Error('refused')) }, async () => '/nowhere'), questionSource({ ensure: async () => ({ sheet: { ...sheet, doorSet: () => Promise.reject(new Error('x')), start: () => Promise.reject(new Error('x')), keys: () => Promise.reject(new Error('x')), stage: () => Promise.reject(new Error('x')), pressPut: () => Promise.reject(new Error('x')) } }) as unknown as SpineRoot }, async () => '/nowhere')]) {
       expect(await failing.doorSet()).toEqual({ is: 'unknown' });
       expect(await failing.start(S)).toBeNull();
       expect(await failing.keys(S, ['desk-00000001'])).toEqual({ is: 'busy' });
-      expect(await failing.stage(S, 'uploads/store-x.png', '/scratch/x')).toBe('failed');
+      expect(await failing.stage(S, 'uploads/store-x.png', '/scratch/x', { keeper: S, keeperGen: 0 })).toBe('failed');
       expect(await failing.put(S, [{ key: 'desk-00000001' }], { keeper: S, keeperGen: 1 }, 'sminos 9')).toEqual({ started: false });
     }
   });

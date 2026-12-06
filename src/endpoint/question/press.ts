@@ -121,9 +121,11 @@ export class QuestionPresses {
 
   /**
    * Interfaces, `stage`: each image a line names saved under its name from the file fetched for its hash, each write in
-   * the step of a judgment of its own: the endpoint's binding for the record names the record pressed (`#bound`), and its
-   * keeper is carried, else a wait with nothing more written. A record whose directory is gone stages nothing, and its
-   * door answers `none`.
+   * the step of a judgment of its own: the endpoint's binding for the record names the record pressed (`#bound`), its
+   * keeper is carried, and the press's member is still among that keeper's owners, else a wait with nothing more written.
+   * The source is given the binding's pair and writes only where the record's state on the disk still names it: the
+   * binding is the service's last inventory, which can lag a move. A record whose directory is gone stages nothing, and
+   * its door answers `none`.
    */
   async stage(press: Press, files: ReadonlyMap<string, string>): ReturnType<NonNullable<StoreKind['stage']>> {
     const storage = press.record!;
@@ -136,31 +138,40 @@ export class QuestionPresses {
       if (bound === 'elsewhere') return (await this.#absent(storage)) ? { ok: true } : { ok: false, wait: 'moved' };
       if (bound === null) return { ok: false, wait: 'sheet-unavailable' };
       if (!this.carried(bound.keeper)) return { ok: false, wait: 'not-carried' };
+      if (!this.#owns(press.member, bound.keeper)) return { ok: false, wait: 'not-theirs' };
       if (at === names.length) return { ok: true };
       const name = names[at]!;
       const from = files.get(pressUploadHash(name) ?? '');
       if (from === undefined) return { ok: false, wait: 'file' };
-      const staged = await source.stage(storage, name, from).catch(() => 'failed' as const);
+      const staged = await source.stage(storage, name, from, { keeper: bound.keeper, keeperGen: bound.keeperGen }).catch(() => 'failed' as const);
       if (staged === 'no-record') return { ok: true }; // the door's exit 3 is the press's answer, which a wait would withhold
       if (staged === 'refused') return { ok: false, refusal: 'malformed', detail: 'image' };
       if (staged === 'failed') return { ok: false, wait: 'stage' };
+      if (staged === 'moved') return { ok: false, wait: 'moved' };
     }
   }
 
+  /** Whether `member` is among `keeper`'s owners as the endpoint resolves them now, the machine's by the head held (no await). */
+  #owns(member: string, keeper: string): boolean {
+    const record = this.#deps.records.recordOf(keeper);
+    const machine = this.#owners;
+    return record !== null && machine !== null && machine.stands() && resolveOwners(record.owners, machine.owners).includes(member);
+  }
+
   /**
-   * The record the endpoint's binding names for the storage session, read with no await: its keeper where the binding
-   * names that very record (the storage session itself where it names none); `elsewhere` where it names another record,
+   * The record the endpoint's binding names for the storage session, read with no await: its keeper and generation where
+   * the binding names that very record (the storage session itself, at 0, where it names none); `elsewhere` where it names another record,
    * which the session keeps or kept (`SheetService.resolve` prefers that one), whose address and pair must never carry
    * this press; null where the bindings cannot be read now.
    */
-  #bound(storage: string): { keeper: string } | 'elsewhere' | null {
+  #bound(storage: string): { keeper: string; keeperGen: number } | 'elsewhere' | null {
     const { bindings } = this.#deps;
     try {
       if (!bindings.ready()) return null;
       const record = bindings.record?.(storage) ?? null;
-      if (record === null) return { keeper: storage };
+      if (record === null) return { keeper: storage, keeperGen: 0 };
       if (record.storage !== storage) return 'elsewhere';
-      return record.unreadable === true ? null : { keeper: record.keeper };
+      return record.unreadable === true ? null : { keeper: record.keeper, keeperGen: record.keeperGen };
     } catch {
       return null;
     }

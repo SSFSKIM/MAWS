@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
-import { FAKE_SMINOS, readerModel, seedRecord } from '../../../test/support/sheet-records';
+import { FAKE_SMINOS, readerModel, rewriteState, seedRecord } from '../../../test/support/sheet-records';
 import { UPLOAD_MAX_BYTES } from './files';
 import { createSheetPresses, keysOf } from './press';
 
@@ -56,6 +56,9 @@ const pressFile = (home: string, session: string) => {
   return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>) : [];
 };
 /** A `press-answer-applied` record before its step, with no press file yet and an empty `uploads/`: q1 open at revision 1, kept by itself. */
+/** The pair a record that no move touched names: its storage session at generation 0. */
+const own = (session: string) => ({ keeper: session, keeperGen: 0 });
+const K = '5eed0000-0000-4000-8000-0000000000e1'; // a session a record moved to
 const pressable = (home: string): string => {
   const session = seedRecord(home, 'press-answer-applied');
   rmSync(join(home, 'sheet', session, 'press.jsonl'), { force: true });
@@ -194,12 +197,12 @@ describe('stage: the named upload', () => {
     const t = presses();
     const session = pressable(t.home);
     const name = NAME(PNG);
-    expect(await t.presses.stage(session, name, fetched(t.root, PNG))).toBe('staged');
+    expect(await t.presses.stage(session, name, fetched(t.root, PNG), own(session))).toBe('staged');
     const path = join(t.home, 'sheet', session, name);
     expect(readFileSync(path).equals(PNG)).toBe(true);
     expect(statSync(path).mode & 0o777).toBe(0o600);
     const before = statSync(path).ino;
-    expect(await t.presses.stage(session, name, fetched(t.root, PNG))).toBe('staged');
+    expect(await t.presses.stage(session, name, fetched(t.root, PNG), own(session))).toBe('staged');
     expect(statSync(path).ino).toBe(before);
     expect(uploads(t.home, session).filter((file) => file.startsWith('store-'))).toEqual([name.slice('uploads/'.length)]);
     expect(uploads(t.home, session).some((file) => file.startsWith('.'))).toBe(false); // nothing left under a temporary name
@@ -212,13 +215,13 @@ describe('stage: the named upload', () => {
     const path = join(t.home, 'sheet', session, name);
     writeFileSync(path, OTHER_PNG);
     expect(OTHER_PNG.length).toBe(PNG.length);
-    expect(await t.presses.stage(session, name, fetched(t.root, PNG))).toBe('staged');
+    expect(await t.presses.stage(session, name, fetched(t.root, PNG), own(session))).toBe('staged');
     expect(readFileSync(path).equals(PNG)).toBe(true);
     rmSync(path);
     const outside = join(t.root, 'outside.png');
     writeFileSync(outside, OTHER_PNG);
     symlinkSync(outside, path);
-    expect(await t.presses.stage(session, name, fetched(t.root, PNG))).toBe('staged');
+    expect(await t.presses.stage(session, name, fetched(t.root, PNG), own(session))).toBe('staged');
     expect(lstatSync(path).isFile()).toBe(true);
     expect(readFileSync(path).equals(PNG)).toBe(true);
     expect(readFileSync(outside).equals(OTHER_PNG)).toBe(true);
@@ -228,7 +231,7 @@ describe('stage: the named upload', () => {
     const t = presses();
     const session = pressable(t.home);
     rmSync(join(t.home, 'sheet', session, 'uploads'), { recursive: true, force: true });
-    expect(await t.presses.stage(session, NAME(PNG), fetched(t.root, PNG))).toBe('staged');
+    expect(await t.presses.stage(session, NAME(PNG), fetched(t.root, PNG), own(session))).toBe('staged');
     expect(statSync(join(t.home, 'sheet', session, 'uploads')).mode & 0o777).toBe(0o700);
   });
 
@@ -236,22 +239,32 @@ describe('stage: the named upload', () => {
     const t = presses();
     const session = pressable(t.home);
     const text = Buffer.from('not a picture');
-    expect(await t.presses.stage(session, NAME(text), fetched(t.root, text))).toBe('refused');
-    expect(await t.presses.stage(session, NAME(PNG, 'jpg'), fetched(t.root, PNG))).toBe('refused');
+    expect(await t.presses.stage(session, NAME(text), fetched(t.root, text), own(session))).toBe('refused');
+    expect(await t.presses.stage(session, NAME(PNG, 'jpg'), fetched(t.root, PNG), own(session))).toBe('refused');
     const large = Buffer.concat([PNG, Buffer.alloc(UPLOAD_MAX_BYTES)]);
-    expect(await t.presses.stage(session, NAME(large), fetched(t.root, large))).toBe('refused');
-    expect(await t.presses.stage(session, `uploads/maws-${sha(PNG)}.png`, fetched(t.root, PNG))).toBe('refused');
-    expect(await t.presses.stage(session, `uploads/../store-${sha(PNG)}.png`, fetched(t.root, PNG))).toBe('refused');
+    expect(await t.presses.stage(session, NAME(large), fetched(t.root, large), own(session))).toBe('refused');
+    expect(await t.presses.stage(session, `uploads/maws-${sha(PNG)}.png`, fetched(t.root, PNG), own(session))).toBe('refused');
+    expect(await t.presses.stage(session, `uploads/../store-${sha(PNG)}.png`, fetched(t.root, PNG), own(session))).toBe('refused');
     expect(uploads(t.home, session).filter((file) => file.startsWith('store-') || file.startsWith('.'))).toEqual([]);
   });
 
   it('answers no-record for a record that is not there, and fails for a fetched file that is not the name’s', async () => {
     const t = presses();
-    expect(await t.presses.stage('5eed0000-0000-4000-8000-0000000000aa', NAME(PNG), fetched(t.root, PNG))).toBe('no-record');
+    expect(await t.presses.stage('5eed0000-0000-4000-8000-0000000000aa', NAME(PNG), fetched(t.root, PNG), own('5eed0000-0000-4000-8000-0000000000aa'))).toBe('no-record');
     const session = pressable(t.home);
-    expect(await t.presses.stage(session, NAME(PNG), fetched(t.root, OTHER_PNG))).toBe('failed');
-    expect(await t.presses.stage(session, NAME(PNG), join(t.root, 'not-fetched'))).toBe('failed');
+    expect(await t.presses.stage(session, NAME(PNG), fetched(t.root, OTHER_PNG), own(session))).toBe('failed');
+    expect(await t.presses.stage(session, NAME(PNG), join(t.root, 'not-fetched'), own(session))).toBe('failed');
     expect(uploads(t.home, session).filter((file) => file.startsWith('store-'))).toEqual([]);
+  });
+
+  it('answers moved, writing nothing, where the record’s state on the disk names another keeper or generation than the one judged', async () => {
+    const t = presses();
+    const session = pressable(t.home);
+    rewriteState(t.home, session, (state) => ({ ...state, keeper: K, keeperGen: 1 }));
+    expect(await t.presses.stage(session, NAME(PNG), fetched(t.root, PNG), own(session))).toBe('moved');
+    expect(await t.presses.stage(session, NAME(PNG), fetched(t.root, PNG), { keeper: K, keeperGen: 2 })).toBe('moved');
+    expect(uploads(t.home, session)).toEqual([]); // no picture, and no temporary file left
+    expect(await t.presses.stage(session, NAME(PNG), fetched(t.root, PNG), { keeper: K, keeperGen: 1 })).toBe('staged');
   });
 });
 

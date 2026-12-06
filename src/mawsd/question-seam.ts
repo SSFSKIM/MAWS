@@ -15,7 +15,9 @@
 //
 // Types alone from the endpoint module and the protocol package: an unenrolled daemon loads none of that chunk
 // (endpoint-seam.ts's header). The sminos home is the one the daemon finds once for the sheet's watch.
-import { lstat, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { QuestionOptions } from '../endpoint/index';
 import { sheetCalm, type QuestionSheetRead, type QuestionSource } from '@shared/sheet/store-source';
@@ -51,8 +53,11 @@ export async function sheetStamps(home: string): Promise<Array<[string, string]>
 }
 
 /**
- * The path of `refs/<sha256>` in a record listed that holds it as a regular file, under a root, a record and a `refs` that
- * are each a real directory, never a link; null: none.
+ * The path of `refs/<sha256>` in a record listed that holds it as a regular file whose bytes are that hash, under a root,
+ * a record and a `refs` that are each a real directory, never a link; null: none. A file under the name with other bytes
+ * is passed over for the next record's: any record is searched, a private one among them, and the engine checks only the
+ * length of what it sends. The engine opens the path again to send it: a file replaced between this check and that
+ * read is sent as it is then.
  */
 export async function refIn(home: string, sha256: string): Promise<string | null> {
   if (!SHA256.test(sha256) || !(await isRealDirectory(sheetRoot(home)))) return null;
@@ -61,9 +66,30 @@ export async function refIn(home: string, sha256: string): Promise<string | null
     const refs = join(record, 'refs');
     if (!(await isRealDirectory(record)) || !(await isRealDirectory(refs))) continue;
     const path = join(refs, sha256);
-    if ((await lstat(path).catch(() => null))?.isFile() === true) return path;
+    if (await refBytesAre(path, sha256)) return path;
   }
   return null;
+}
+
+/** Whether `path`, opened once as itself (never through a link) and a regular file, hashes to `sha256` as read through that one handle. */
+async function refBytesAre(path: string, sha256: string): Promise<boolean> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+  if (handle === null) return false;
+  try {
+    if (!(await handle.stat()).isFile()) return false;
+    const hash = createHash('sha256');
+    const chunk = Buffer.alloc(64 * 1024);
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+    return hash.digest('hex') === sha256;
+  } catch {
+    return false;
+  } finally {
+    await handle.close().catch(() => {});
+  }
 }
 
 /** What `readSheets` asks of the spine's sheet service: a record read by its storage session exactly. */
@@ -132,9 +158,9 @@ export function questionSource(spine: Pick<LazySpine, 'ensure'>, home: () => Pro
       const service = (await load())?.sheet;
       return (await service?.keys(storage, keys).catch(() => null)) ?? { is: 'busy' };
     },
-    async stage(storage, name, from) {
+    async stage(storage, name, from, judged) {
       const service = (await load())?.sheet;
-      return (await service?.stage(storage, name, from).catch(() => null)) ?? 'failed';
+      return (await service?.stage(storage, name, from, judged).catch(() => null)) ?? 'failed';
     },
     async put(storage, lines, judged, token) {
       const service = (await load())?.sheet;
