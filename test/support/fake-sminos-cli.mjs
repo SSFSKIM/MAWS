@@ -37,7 +37,8 @@
 // - FAKE_SMINOS_PRINT_BARRIER: a put waits, after its append and before its print, until that file exists.
 // - The words door (the hosted store's H5, docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, "Test
 //   support"; the words set's README, pinned in src/shared/message-store/words/): `words act --set` prints the set's
-//   line, or exits 2 where FAKE_SMINOS_DOOR's `words` is `none` (a sminos with no door) and 1 where it is `fail`.
+//   line (or FAKE_SMINOS_DOOR's `wordsSet`, as it is), or exits 2 where its `words` is `none` (a sminos with no door) and
+//   1 where it is `fail`.
 //   `words act` logs `{args, stdin, parent}` to FAKE_SMINOS_LOG (`parent`: the session variable the run kept, which must
 //   be none), and exits 3 where it kept one, as the real door refuses a caller that is a session. `wordsAct: {exit,
 //   stdout}` prints `stdout` (where given) and exits `exit` (0 where not given) before anything is kept: a lock held (75),
@@ -262,7 +263,7 @@ async function words() {
     logRun('');
     if (knobs.words === 'none') die(2, "usage: sminos ...\nsminos: error: argument verb: invalid choice: 'words'");
     if (knobs.words === 'fail') die(1, 'stand-in door: the set could not be read, as FAKE_SMINOS_DOOR asks');
-    process.stdout.write('{"v":1,"door":"words","set":1,"acts":["reply"]}\n');
+    process.stdout.write(knobs.wordsSet ?? '{"v":1,"door":"words","set":1,"acts":["reply"]}\n');
     process.exit(0);
   }
   const parent = env.CLAUDE_CODE_SESSION_ID ?? null;

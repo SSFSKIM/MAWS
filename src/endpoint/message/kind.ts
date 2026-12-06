@@ -224,7 +224,7 @@ export class MessageKind {
     const kept = this.#journal;
     if (kept === null || kept.journal !== bound.journal || this.#deps.journalDir() !== kept.dir) return null;
     const held = kept.journal.held();
-    if (held === null || held.mark !== bound.mark) return null;
+    if (held === null || held.mark !== bound.mark || this.#set !== bound.set) return null;
     const streams = kept.journal.streams();
     if (this.#membership(streams, owners) !== bound.membership) return null;
     const now = this.#deps.now();

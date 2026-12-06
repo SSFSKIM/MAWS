@@ -79,6 +79,54 @@ describe('doorSet', () => {
   });
 });
 
+describe('doorSet, telling absence from what could not be read', () => {
+  /** The service finding sminos by the plugin registry under the scratch config home, as an installed MAWS does. */
+  const byRegistry = (): WordsService => {
+    service = createWordsService({
+      home: Promise.resolve(join(root, 'sminos')),
+      shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_LOG: join(root, 'runs.jsonl') }),
+      env: {},
+      configHome: Promise.resolve(join(root, 'claude')),
+      locate: { underTest: false, systemRoot: join(root, 'system') },
+      log: (l) => void logged.push(l),
+    });
+    return service;
+  };
+  const registry = (text: string) => {
+    mkdirSync(join(root, 'claude', 'plugins'), { recursive: true });
+    writeFileSync(join(root, 'claude', 'plugins', 'installed_plugins.json'), text);
+  };
+
+  it('answers none where no registry is there, or one that names no sminos; a wait (unknown) where the registry cannot be read; and the set once it reads', async () => {
+    const door = byRegistry();
+    expect(await door.doorSet()).toEqual({ is: 'none', token: 'not-installed' });
+    registry(JSON.stringify({ version: 2, plugins: {} }));
+    expect(await door.doorSet()).toEqual({ is: 'none', token: 'not-installed' });
+    registry('{"version": 2, "plugins": '); // torn mid-write
+    expect(await door.doorSet()).toEqual({ is: 'unknown' });
+    registry(JSON.stringify({ version: 3, plugins: {} })); // a shape this build does not read
+    expect(await door.doorSet()).toEqual({ is: 'unknown' });
+    expect(runs()).toEqual([]);
+    registry(JSON.stringify({ version: 2, plugins: { 'sminos@market': [{ scope: 'user', installPath: join(root, 'plugin') }] } }));
+    writeFileSync(join(root, 'claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
+    expect(await door.doorSet()).toEqual({ is: 'set', set: 1, acts: ['reply'], token: 'sminos 1.93.0' });
+  });
+
+  it('answers a wait (unknown) for a command named that is not absolute, or that does not resolve', async () => {
+    expect(await make('sminos').doorSet()).toEqual({ is: 'unknown' });
+    expect(await make(join(root, 'nowhere', 'sminos')).doorSet()).toEqual({ is: 'unknown' });
+    expect(runs()).toEqual([]);
+  });
+
+  it('takes a `--set` line naming a set below 1 for no answer: a wait (unknown), never kept', async () => {
+    knobs({ wordsSet: '{"v":1,"door":"words","set":0,"acts":["reply"]}\n' });
+    const door = make();
+    expect(await door.doorSet()).toEqual({ is: 'unknown' });
+    knobs({});
+    expect(await door.doorSet()).toMatchObject({ is: 'set', set: 1 });
+  });
+});
+
 describe('act', () => {
   const TOKEN = 'sminos 1.93.0';
 

@@ -12,7 +12,12 @@
 // is not kept. `act` is given the token whose set admitted its line and runs the door only where the sminos it finds is
 // that one: a sminos changed between the admission and the run (an older door rolled back in) runs nothing, and the
 // press is admitted again against the door there now.
-import { realpath } from 'node:fs/promises';
+//
+// Absence is told from what could not be read (`Found`): a door's `none` can end a press (`old-door`), so it is said
+// only where nothing is installed for certain, or where `--set` exits 2; an installation that could not be read is
+// `unknown` to the words door, a wait (the channel door keeps FV2's `none`, `DoorSpec.unreadable`).
+import { readFile, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import { locateCommand, sminosToken, type LocateDeps } from './sheet/locate';
 import { boardEnvironment, runBoard, type BoardRun } from './task-board/cli';
 
@@ -31,11 +36,20 @@ export interface SminosDoorDeps {
   log?: (line: string) => void;
 }
 
-/** Which door: its verb (`['channel', 'act']`), the name its `--set` line gives (`door`), the log's label, and its bounds. */
-export type DoorSpec = { verb: readonly [string, string]; name: string; label: string; actMs: number; setMs: number };
+/**
+ * Which door: its verb (`['channel', 'act']`), the name its `--set` line gives (`door`), the log's label, and its bounds.
+ * `unreadable`: what `doorSet` answers where the installation could not be read (`Found`'s `unreadable`); the words door
+ * waits (`unknown`), the channel door keeps FV2's `none`.
+ */
+export type DoorSpec = { verb: readonly [string, string]; name: string; label: string; actMs: number; setMs: number; unreadable: 'unknown' | 'none' };
 
 export type Located = { path: string; env: Record<string, string>; token: string };
-export type Found = { is: 'found'; at: Located } | { is: 'none' } | { is: 'unknown' };
+/**
+ * `none`: confirmed absence, the locator positively finding nothing installed (no plugin registry, or one that names no
+ * enabled sminos). `unreadable`: what is installed could not be told (a command named that is not absolute, a registry
+ * that cannot be read or is out of shape, a path that does not resolve). `unknown`: the inputs could not be had.
+ */
+export type Found = { is: 'found'; at: Located } | { is: 'none' } | { is: 'unreadable' } | { is: 'unknown' };
 
 export interface SminosDoor {
   /** The command as it is installed now, resolved once, with the environment it runs under and its token. */
@@ -60,6 +74,21 @@ export const parsed = (text: string): unknown => {
 };
 export const why = (run: BoardRun): string => (!run.started ? 'not started' : run.timedOut ? 'timed out' : run.overflowed ? 'output too large' : run.code === null ? 'no exit code' : `exit ${run.code}`);
 
+/**
+ * Whether the locator's "not installed" is confirmed: the plugin registry is not there, or reads as the registry it
+ * reads (version 2, with its `plugins`). A registry there that cannot be read, or reads out of shape, proves nothing.
+ */
+async function registryAbsentOrRead(configHome: string): Promise<boolean> {
+  let text: string;
+  try {
+    text = await readFile(join(configHome, 'plugins', 'installed_plugins.json'), 'utf8');
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+  }
+  const registry = parsed(text);
+  return isObj(registry) && registry.version === 2 && isObj(registry.plugins);
+}
+
 export function sminosDoor(deps: SminosDoorDeps, door: DoorSpec): SminosDoor {
   const log = deps.log ?? (() => {});
   const command = `\`sminos ${door.verb.join(' ')}\``;
@@ -74,10 +103,10 @@ export function sminosDoor(deps: SminosDoorDeps, door: DoorSpec): SminosDoor {
     const [shell, configHome, home] = inputs;
     const env = boardEnvironment(shell);
     const found = await locateCommand({ env: deps.env, shell: env, configHome, ...deps.locate });
-    if ('reason' in found) return { is: 'none' };
+    if ('reason' in found) return found.reason === 'not-installed' && (deps.locate?.underTest === true || (await registryAbsentOrRead(configHome))) ? { is: 'none' } : { is: 'unreadable' };
     // resolved once, so the file whose token is proved is the file run: a link retargeted after this runs nothing new
     const path = await realpath(found.path).catch(() => null);
-    if (path === null) return { is: 'none' };
+    if (path === null) return { is: 'unreadable' };
     return { is: 'found', at: { path, env: { ...env, SMINOS_HOME: home }, token: await sminosToken(path) } };
   }
 
@@ -119,7 +148,11 @@ export function sminosDoor(deps: SminosDoorDeps, door: DoorSpec): SminosDoor {
       try {
         const found = await find();
         if (found.is === 'unknown') return { is: 'unknown' };
-        if (found.is === 'none') return { is: 'none', token: NOT_INSTALLED };
+        if (found.is === 'none' || (found.is === 'unreadable' && door.unreadable === 'none')) return { is: 'none', token: NOT_INSTALLED };
+        if (found.is === 'unreadable') {
+          log(`${door.label}: ${setCommand} not run: the installed sminos could not be read`);
+          return { is: 'unknown' };
+        }
         const { token } = found.at;
         if (kept?.token === token) return kept;
         const ran = await run(found.at, [...door.verb, '--set'], '', deadline);

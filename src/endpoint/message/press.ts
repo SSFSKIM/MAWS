@@ -13,8 +13,9 @@
 // may not carry its session** (MS12): carried is MS5's first case, the endpoint holding the session's record, not
 // private, its owners resolving to between one and `STORE_OWNERS_MAX`; the door's verdict says more of a session than a
 // count, so a reply to a session that is not carried waits, and is applied if it is made public again. Carried is asked
-// once the machine's owners are read, and again with the engine's judgment (`DoorContext.holds()`) in the step the
-// command starts. The line written is the signed line serialised again with `press` added (`doorLine`): `at`
+// once the machine's owners are read, again with the engine's judgment (`DoorContext.holds()`) in the step the command
+// starts, and once more in the step that makes a verdict the receipt: a session no longer carried by then gets no
+// receipt, and the press waits, the door keeping its verdict for the next try. The line written is the signed line serialised again with `press` added (`doorLine`): `at`
 // the time the hub recorded the press, `proof` the press as proved. The run is bound to the door the admission proved:
 // the token last read goes with the line, and the service runs nothing where the installed sminos is another by then.
 //
@@ -108,10 +109,11 @@ export function messagePresses(deps: MessagePressDeps): { admit(press: Press): P
         const resolved = resolveOwners(record.owners, owners);
         return resolved.length >= 1 && resolved.length <= STORE_OWNERS_MAX;
       };
-      if (!carried()) {
+      const notCarried = (): DoorAnswer => {
         once(`${press.key}:carried`, `endpoint: the store's message press ${press.key} waits: its session is not one the store may carry now`);
         return wait('not-carried');
-      }
+      };
+      if (!carried()) return notCarried();
       const written = doorLine(line, { at: ctx.recorded, proof: proofOf(press) });
       // the engine's judgment and the session's carriage, asked last, in the step the command starts (MAWS #1074)
       const ran = await deps.door.act(written, token, () => ctx.holds() && carried());
@@ -128,6 +130,10 @@ export function messagePresses(deps: MessagePressDeps): { admit(press: Press): P
         once(`${press.key}:0`, `endpoint: the store's words door printed no verdict of press ${press.key}'s line (exit 0); it waits`);
         return wait('no-verdict');
       }
+      // asked again in the step that makes the receipt, with no await between: a verdict says more of a session than a
+      // count, so none goes for a session that turned private (or was withdrawn) while the door ran; the door keeps it
+      // for the next try, should the session be carried again
+      if (!carried()) return notCarried();
       return { is: 'receipt', receipt: verdict };
     },
   };

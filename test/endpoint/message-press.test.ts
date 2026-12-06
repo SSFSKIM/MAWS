@@ -83,7 +83,7 @@ class Records {
 type Run = { args: string[]; stdin: string; parent: string | null };
 
 /** A machine enrolled with the hub's double, its records, the scripted door behind a counted spine; no daemon until `start`. */
-async function world() {
+async function world(options: { registry?: string } = {}) {
   const s = await storeSigner();
   const root = scratch(cleanups as Array<() => void>, 'maws-message-press-');
   const stateDir = join(root, 'endpoint');
@@ -107,12 +107,19 @@ async function world() {
   writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: '1.93.0' }));
   const files = { log: join(root, 'runs.jsonl'), knobs: join(root, 'door.json'), barrier: join(root, 'print'), die: join(root, 'die'), kept: join(root, 'sminos', 'words', 'kept.json') };
   writeFileSync(files.barrier, ''); // a run prints at once, unless a test takes the barrier away
+  // `registry`: sminos found as an installed MAWS finds it, by the plugin registry, which holds this text
+  const registry = (text: string) => {
+    mkdirSync(join(root, 'claude', 'plugins'), { recursive: true });
+    writeFileSync(join(root, 'claude', 'plugins', 'installed_plugins.json'), text);
+    writeFileSync(join(root, 'claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
+  };
+  if (options.registry !== undefined) registry(options.registry);
   const service = createWordsService({
     home: Promise.resolve(join(root, 'sminos')),
     shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_LOG: files.log, FAKE_SMINOS_DOOR: files.knobs, FAKE_SMINOS_PRINT_BARRIER: files.barrier, FAKE_SMINOS_DIE: files.die, CLAUDE_CODE_SESSION_ID: PARENT }),
-    env: { MAWS_SMINOS_CLI: command },
+    env: options.registry === undefined ? { MAWS_SMINOS_CLI: command } : {},
     configHome: Promise.resolve(join(root, 'claude')),
-    locate: { underTest: true },
+    locate: options.registry === undefined ? { underTest: true } : { underTest: false, systemRoot: join(root, 'system') },
   });
   cleanups.push(() => service.stop());
   /** The spine, as mawsd's seam loads it: every load counted. `beforeAct` runs as the service is asked to run the door. */
@@ -215,7 +222,9 @@ async function world() {
   /** The door's runs of a line: `words act` with no `--set`. */
   const acts = () => runs().filter((r) => r.args.join(' ') === 'words act');
   const kept = (): Record<string, { signed: string; verdict: Record<string, unknown> }> => (existsSync(files.kept) ? (JSON.parse(readFileSync(files.kept, 'utf8')) as never) : {});
-  return { s, hub, records, owners, readOnly, spine, files, logs, now, start, press, fate, knobs, runs, acts, kept };
+  /** The registry an installed sminos is read from, naming the scripted door's plugin. */
+  const installed = () => registry(JSON.stringify({ version: 2, plugins: { 'sminos@market': [{ scope: 'user', installPath: plugin }] } }));
+  return { s, hub, records, owners, readOnly, spine, files, logs, now, start, press, fate, knobs, runs, acts, kept, installed };
 }
 
 const receipt = (fate: PressFate | undefined) => (fate !== undefined && 'receipt' in fate ? fate.receipt : undefined);
@@ -415,6 +424,40 @@ describe('M4: a reply between its judgment and the door', () => {
     expect(w.acts()).toHaveLength(1);
   });
 
+  it('sends no receipt for a session made private while the door ran: the press waits, and the door’s kept verdict is the receipt once it is public again', async () => {
+    const w = await world();
+    rmSync(w.files.barrier); // the run keeps the reply, then waits to print
+    const { key, line } = await w.press();
+    const d = w.start();
+    await until(() => w.kept()[line.key] !== undefined, 'the reply kept');
+    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+    writeFileSync(w.files.barrier, ''); // the run prints its verdict now, after the launch's look held
+    await until(() => w.logs.some((l) => l.includes('is not one the store may carry')), 'the wait said');
+    await sleep(200);
+    expect(w.fate(key)).toEqual({ key, state: 'handed' });
+    expect(w.logs.filter((l) => l.includes(key))).toHaveLength(1);
+    expect(w.acts()).toHaveLength(1); // and no try since: not carried, the door is not run
+    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
+    expect(Object.keys(w.kept())).toEqual([line.key]);
+    expect(w.acts()).toHaveLength(2);
+  });
+
+  it('waits where the installed sminos cannot be read, never old-door, and is applied once it reads', async () => {
+    const w = await world({ registry: '{"version": 2, "plugins": ' }); // a registry torn mid-write
+    const { key } = await w.press();
+    const d = w.start();
+    await sleep(300);
+    expect(w.fate(key)).toEqual({ key, state: 'handed' });
+    expect(w.runs()).toEqual([]);
+    w.installed();
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toMatchObject({ verdict: 'applied', delivery: 'running' });
+  });
+
   it('waits while sminos’s link is not whole, and is applied once it is', async () => {
     const w = await world();
     const { key } = await w.press();
@@ -500,7 +543,7 @@ describe('the door’s run, as the kind reads it', () => {
     const presses = messagePresses({ on: true, door: scripted, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), setRead: () => {}, log: (l) => void lines.push(l) });
     const admission = (await presses.admit(signed)) as Extract<KindAdmit, { ok: true }>;
     const ctx: DoorContext = { recorded: '2026-12-04T09:00:12.345Z', files: new Map(), holds: () => true };
-    return { signed, presses, admission, ctx, lines, runs, setDoor: (next: typeof set) => (set = next) };
+    return { signed, presses, admission, ctx, lines, runs, records, setDoor: (next: typeof set) => (set = next) };
   }
   const run = (code: number | null, stdout = '', timedOut = false): WordsDoor['act'] => async () => ({ started: true, timedOut, code, stdout });
 
@@ -534,14 +577,29 @@ describe('the door’s run, as the kind reads it', () => {
     expect(a.runs).toEqual([]);
   });
 
-  it('no longer stands once a later probe reads another sminos, and refuses old-door for a set below 1 or without `reply`', async () => {
+  it('no longer stands once a later probe reads another sminos; refuses old-door (set-1) for a set without `reply`; waits on a probe that could not be read', async () => {
     const a = await admitted();
     a.setDoor({ is: 'set', set: 1, acts: ['reply'], token: 'tok-2' });
     await a.presses.admit(a.signed);
     expect(a.admission.stands()).toBe(false);
     a.setDoor({ is: 'set', set: 2, acts: ['say'], token: 'tok-3' });
     expect(await a.presses.admit(a.signed)).toEqual({ ok: false, refusal: 'old-door', detail: 'set-1' });
+    // a `--set` line naming a set below 1 is no set: the service answers it `unknown` (its own suite), which waits
     a.setDoor({ is: 'unknown' });
     expect(await a.presses.admit(a.signed)).toEqual({ ok: false, wait: 'door-unknown' });
+  });
+
+  it('sends no receipt where the session is no longer carried when the run ends, and waits', async () => {
+    let turnPrivate = () => {};
+    const a = await admitted({
+      act: async (line) => {
+        turnPrivate(); // the session turned private while the door ran
+        const { key } = JSON.parse(line) as { key: string };
+        return { started: true, timedOut: false, code: 0, stdout: `${JSON.stringify({ v: 1, key, act: 'reply', verdict: 'applied', delivery: 'running', words: 'recorded' })}\n` };
+      },
+    });
+    turnPrivate = () => a.records.held.set(SESSION, { session: SESSION, lane: 'A', owners: ['@machine'], access: 'private' });
+    expect(await a.presses.run(a.signed, a.ctx)).toEqual({ is: 'wait', why: 'not-carried' });
+    expect(a.lines).toEqual([`endpoint: the store's message press ${a.signed.key} waits: its session is not one the store may carry now`]);
   });
 });
