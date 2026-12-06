@@ -313,18 +313,20 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
 
     // 10: a restart of the daemon: its kept list taken by the hub on the new link, and no push
     let link = await listLink(t);
+    expect(link).not.toBeNull();
     mark = deliveries();
     await t.machine.stop();
     await t.machine.start();
-    await until(async () => (await listLink(t)) !== link, 'the kept list taken on the new link');
+    await until(async () => ((now) => now !== null && now > link!)(await listLink(t)), 'the kept list taken on the new link');
     expect(await deliveredSince(t, mark)).toBe(0);
     // 10: a second sync with nothing changed: the hub away a moment, the same list taken on the link after
     link = await listLink(t);
+    expect(link).not.toBeNull();
     mark = deliveries();
     t.machine.proxy.cut();
     await sleep(2_000);
     t.machine.proxy.mend();
-    await until(async () => (await listLink(t)) !== link, 'the same list taken on a new link', 90_000);
+    await until(async () => ((now) => now !== null && now > link!)(await listLink(t)), 'the same list taken on a new link', 90_000);
     expect(await deliveredSince(t, mark)).toBe(0);
     // 10: an agent's comment, with a picture
     mark = deliveries();
