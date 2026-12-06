@@ -334,6 +334,23 @@ describe('acts', () => {
       expect(l.link.acts[1].request.args).toEqual({ appSessionId: APP, content: 'hi' });
     });
 
+    it('`standing`: a read past its share of the send’s bound is taken as unread and refused, leaving the resume its time, and the next send begins', async () => {
+      const standing = vi.fn(() => new Promise<'stopped'>(() => {})); // a read queued behind another listing on a loaded Mac
+      const l = lab({ standing, timing: { sendPendingMs: 60_000, resumeReserveMs: 25_000 } });
+      await vi.advanceTimersByTimeAsync(0);
+      l.link.open()[0].sink.ended('unavailable');
+      l.link.onAct = ready;
+      let first: CommandResult<CommandName> | undefined;
+      void l.cmd('session.send', { appSessionId: APP, content: 'one', resume: 'standing' }).then((r) => (first = r));
+      const second = l.cmd('session.send', { appSessionId: APP, content: 'two', resume: 'never' });
+      await vi.advanceTimersByTimeAsync(34_999);
+      expect(first).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first).toEqual({ ok: false, error: { code: 'internal', message: 'Could not check it with sminos', issues: { standing: 'unknown' } } });
+      expect(await second).toMatchObject({ ok: false, error: { issues: { refusal: 'not-running' } } }); // its turn came at once
+      expect(acquires(l)).toEqual([]);
+    });
+
     it('`standing`: with no way to read the standing it is refused; a live launch is sent to with nothing read', async () => {
       const l = lab();
       const sub = await live(l);
