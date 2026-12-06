@@ -6,6 +6,7 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { GitStatus } from '@shared/ipc/schema/git';
 import type { SessionRecord } from '@shared/graph/session';
 import { addressOf, bareOf } from '@shared/machine/address';
+import type { OrgKey } from '@shared/machine/org-key';
 import { digest, item, project, record, remoteRow, status, T0 } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at, OTHER_MACHINE } from '../../../../../test/support/machine';
@@ -14,13 +15,14 @@ import { queryClient } from '../../ipc/query';
 import { useAttention } from '../../stores/attention';
 import { useComposerStore } from '../../stores/composer';
 import { useGit } from '../../stores/git';
+import { useMachines } from '../../stores/machines';
 import { storedLayout, useLayout } from '../../stores/layout';
-import { useSessions } from '../../stores/sessions';
+import { useSessions, type ListedSession } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
 import { loadSyntheticJournal } from '../../../../../test/support/fixtures';
 import { journalToEvents } from '../../transcript/dev/journal';
 import type { SessionEvent } from '@shared/graph/events';
-import { accessibleDescription } from '../../test-support/accessible-text';
+import { accessibleDescription, accessibleText } from '../../test-support/accessible-text';
 import { A, B, probeTool, resetPanelStores } from '../../test-support/panel';
 import { SUMMARY_COPY } from '../copy';
 import { panelHost, registerPanelTool } from '../host';
@@ -223,15 +225,16 @@ describe('floating session cards', () => {
     expect([...list().children].map((child) => child.getAttribute('aria-label'))).toEqual(['Environment', 'Context', 'Connectors']);
   });
 
-  // UX wave U8b (UC-9): another machine's terminal session that is only listed has no record, so no record card.
-  it('gives a listed terminal session without a record the column and its slots, and no record card', () => {
+  // UX wave U8b (UC-9): another machine's terminal session that is only listed has no record, so no record card; the
+  // owner's decision (2026-12-06): its listing's thin card in their place.
+  it('gives a listed terminal session without a record the column and its slots, and its listing’s card for the record cards', () => {
     const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
     const LANE_B = addressOf(OTHER_MACHINE, 'eng-b' as AppSessionId);
     useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A' }), appId: REMOTE }], [LANE_B, { ...remoteRow(OTHER_MACHINE, 'eng-b'), appId: LANE_B }]]) });
     registerSlot('sessionCardFoot', ({ appSessionId }) => <div data-testid="card-foot">{appSessionId}</div>);
     const view = render(summaryOf(REMOTE));
     expect(list()).toBeTruthy();
-    expect(cardNames()).toEqual([]);
+    expect(cardNames()).toEqual(['Session']);
     expect(screen.getByTestId('card-foot').textContent).toBe(REMOTE);
     expect(fake.invoked('git.watch')).toEqual([]);
     view.rerender(summaryOf(LANE_B)); // a listed session of the other lane has its record or nothing
@@ -395,6 +398,53 @@ describe('floating session cards', () => {
     expect(screen.queryByRole('region', { name: 'Environment' })).toBeNull();
     expect(fake.invoked('git.watch')).toEqual([]);
     expect(fake.invoked('library.list')).toEqual([]);
+  });
+});
+
+// The owner's decision (2026-12-06): a session started outside MAWS on another machine reaches this window as a listed
+// lane A row and no record, and its column draws one thin card of what that row holds, where the record cards stand.
+describe('the card of another machine’s session that runs outside MAWS', () => {
+  const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
+  const ORG = 'repo:maws' as OrgKey;
+  const maws = project(at('maws' as ProjectId), 2, { name: 'MAWS', org: { key: ORG, name: 'MAWS', source: 'remote', smnsId: null } });
+  const listing = (over: Partial<ListedSession> = {}): ListedSession => ({ ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held', orgKey: ORG, state: 'busy' }), appId: REMOTE, ...over });
+  const setListing = (over: Partial<ListedSession> = {}) => act(() => useSessions.setState({ listed: new Map([[REMOTE, listing(over)]]) }));
+  // each fact's label and its words as the accessibility tree reads them (the state's glyph is the word's picture)
+  const facts = () => [...region('Session').querySelectorAll('dd')].map((dd) => [dd.previousElementSibling!.textContent, accessibleText(dd)]);
+  beforeEach(() => {
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Mac mini', local: false, state: 'up', since: '2026-12-05T10:00:00Z', generation: 1 }]);
+    useSessions.setState((s) => ({ projects: new Map([...s.projects, [maws.id, maws]]) }));
+    setListing();
+  });
+  afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() }));
+
+  it('names its machine, its project, its state as the sidebar words it, and that this window holds no record of it', () => {
+    render(summaryOf(REMOTE));
+    expect(cardNames()).toEqual(['Session']);
+    expect(facts()).toEqual([['Machine', 'Mac mini'], ['Project', 'MAWS'], ['State', 'Working']]);
+    expect(within(region('Session')).getByText('Runs outside MAWS on Mac mini, so this window holds no record of it.')).toBeTruthy();
+    expect(within(region('Session')).queryAllByRole('button'), 'it has no actions').toEqual([]);
+    expect(fake.invoked('git.watch')).toEqual([]);
+  });
+
+  it('follows its row: a new state, a project the sidebar files it under no longer, an offline machine', () => {
+    render(summaryOf(REMOTE));
+    setListing({ state: 'idle' });
+    expect(facts()).toEqual([['Machine', 'Mac mini'], ['Project', 'MAWS'], ['State', 'Idle']]);
+    setListing({ state: 'stopped' });
+    expect(facts().at(-1)).toEqual(['State', 'Stopped']);
+    // filed under its machine's own row (its project not a row here), it names no project: the machine line names the row
+    setListing({ state: 'stopped', orgKey: null });
+    expect(facts()).toEqual([['Machine', 'Mac mini'], ['State', 'Stopped']]);
+    act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Mac mini', local: false, state: 'down', since: '2026-10-28T10:00:00Z', generation: 1 }]));
+    expect(facts()[0]).toEqual(['Machine', 'Mac mini · offline']);
+  });
+
+  it('is not drawn for a session with a record: the record’s cards are', () => {
+    act(() => useSessions.setState((s) => ({ records: new Map([...s.records, [REMOTE, record(REMOTE, { projectId: maws.id })]]) })));
+    render(summaryOf(REMOTE));
+    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors']);
+    expect(screen.queryByRole('region', { name: 'Session' })).toBeNull();
   });
 });
 
