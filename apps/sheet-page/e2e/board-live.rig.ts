@@ -1666,7 +1666,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await expect(openTab(), 'the list stays on Open').toHaveAttribute('aria-selected', 'true');
       await expect(row(page, b8.first), 'gone from Open').toHaveCount(0);
       await laterTab().click();
-      await expect(row(page, b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(b8Tomorrow, Date.now()), { timeout: MEASURED });
+      await expect(row(page, b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(b8Tomorrow, Date.now(), BOARD_WORDS.untilRow), { timeout: MEASURED });
       const underLater = twoSeconds8('the task under Later with its day, from the press', pressedAt);
       await row(page, b8.first).click();
       await expect(card(page, b8.first).locator('[data-task-deferred]'), 'the card says so, its day').toHaveAttribute('data-task-deferred', b8Tomorrow, { timeout: 15_000 });
@@ -1818,7 +1818,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
         afterDefer: async (returnedAt) => {
           await b8Counts({ open: 1, blocking: 1, later: 1 });
           await laterTab().click();
-          await expect(row(page, b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(later, Date.now()), { timeout: MEASURED });
+          await expect(row(page, b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(later, Date.now(), BOARD_WORDS.untilRow), { timeout: MEASURED });
           return twoSeconds8('the task under Later with its day, from the command’s return', returnedAt);
         },
       });

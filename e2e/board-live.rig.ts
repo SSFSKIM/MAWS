@@ -1790,7 +1790,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await expect(await markOf(s8()), 'S’s row shows no task’s mark').toHaveCount(0, { timeout: MEASURED });
       await expect(await needsYou(s8()), 'S has left Needs you').toHaveCount(0, { timeout: MEASURED });
       await laterTab().click();
-      await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(b8Tomorrow, Date.now()), { timeout: MEASURED });
+      await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(b8Tomorrow, Date.now(), BOARD_WORDS.untilRow), { timeout: MEASURED });
       const underLater = twoSeconds8('the task under Later with its day, S unmarked, from the press', pressedAt);
       await pick(b8.first);
       await expect(taskCard(page(), b8.first).locator('[data-task-deferred]'), 'the card says so, its day').toHaveAttribute('data-task-deferred', b8Tomorrow, { timeout: 15_000 });
@@ -1942,7 +1942,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         afterDefer: async (returnedAt) => {
           await b8Counts({ open: 1, blocking: 1, later: 1 });
           await laterTab().click();
-          await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(later, Date.now()), { timeout: MEASURED });
+          await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(later, Date.now(), BOARD_WORDS.untilRow), { timeout: MEASURED });
           return twoSeconds8('the task under Later with its day, from the command’s return', returnedAt);
         },
       });
