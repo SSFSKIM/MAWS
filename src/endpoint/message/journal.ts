@@ -151,6 +151,20 @@ export class MessageJournal {
   /** A digest of every message kept, by project, writer and number; null while not readable. The same for the same content. */
   mark(): string | null {
     if (!this.readable()) return null;
+    return this.#markHeld();
+  }
+
+  /**
+   * What memory holds now, with nothing read, dropped or tried: the mark, and the earliest moment a message held lapses
+   * (Infinity: none). Null where nothing readable is held, or a drop of what lapsed is owed. For a reader that must
+   * change nothing (the kind's read, MS8), which leaves loading and dropping to the next `mark()` or `prune()`.
+   */
+  held(): { mark: string; nextLapse: number } | null {
+    if (this.#held === null || this.#nextLapse <= this.#prunedTo) return null;
+    return { mark: this.#markHeld(), nextLapse: this.#nextLapse };
+  }
+
+  #markHeld(): string {
     this.#mark ??= createHash('sha256')
       .update(JSON.stringify(this.streams().map((s) => [s.project, s.writer, s.messages.map((m) => m.seq)])))
       .digest('hex');

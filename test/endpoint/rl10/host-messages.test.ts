@@ -75,16 +75,17 @@ async function served(given = true) {
   const sminos = await FakeSminos.open(info.socket);
   closers.push(() => sminos.close());
   sminos.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities: [], token: info.token, sminos: { version: 'host-messages' }, policy: { read_only: false, ceiling: 'settings' } });
-  await sminos.next((f) => f.t === 'welcome', 'the welcome');
+  const welcome = await sminos.next((f) => f.t === 'welcome', 'the welcome');
   const host = (seq: number, event: Record<string, unknown> = {}, sub: string | null = null) =>
     sminos.send({ t: 'session', message: { project: P, machine: NAME, session: S, kind: 'host', sub, n: null, body: { id: { writer: WRITER, seq }, event: { writer: WRITER, seq, kind: 'message', text: `Report ${seq}.`, from: 'seat', ts: new Date().toISOString(), ...event } } } });
   const member = (record: Record<string, unknown>) => sminos.send({ t: 'member', session: S, alias: 'seat', project: P, lane: 'A', state: 'idle', cwd: '/w', owners: ['@machine'], ownersProof: [], origin: { kind: 'terminal' }, ...record });
-  return { rl10, sminos, state, taken, wrote, logs, host, member };
+  return { rl10, sminos, state, taken, wrote, logs, host, member, welcome };
 }
 
 describe('the hand-over of a host message to the message journal', () => {
   it('hands each message over as news above the older road’s mark, before that road is asked, and whether or not its `wrote` goes', async () => {
-    const { state, taken, wrote, host } = await served();
+    const { state, taken, wrote, host, welcome } = await served();
+    expect(welcome.capabilities).not.toContain('press'); // the journal fed, and no `press?` asked for (M5's)
     state.setHosts({ [P]: { [WRITER]: 2 } });
     host(2); // at the mark: no `wrote`, and not news
     host(3); // above it: news, and its `wrote` asked for, which never goes here
@@ -122,7 +123,9 @@ describe('the hand-over of a host message to the message journal', () => {
   });
 
   it('with nothing to hand it to, is today’s: the older road is asked, and a `press?` is a frame it does not know, said once', async () => {
-    const { wrote, host, sminos, logs } = await served(false);
+    const { wrote, host, sminos, logs, welcome } = await served(false);
+    expect(Array.isArray(welcome.capabilities)).toBe(true);
+    expect(welcome.capabilities).not.toContain('press');
     host(1);
     await expect.poll(() => wrote.length).toBe(1);
     const ask = { t: 'press?', id: 'ask-1', project: P, session: S, reply: { key: 'k', text: 'yes', at: new Date().toISOString(), proof: 'x' } };

@@ -457,6 +457,32 @@ describe('a drop that fails', () => {
     expect(journal.readable()).toBe(true); // the fifth try
     expect(seqs(journal)).toEqual([[PROJECT, writer(SESSION), [2]]]);
   });
+
+  it('says what memory holds with nothing read, dropped or tried (`held`): none while a drop is owed, and the earliest lapse', async () => {
+    const w = await world();
+    w.journal.take(host(1, { ts: new Date(T0 - 10 * DAY).toISOString() }), NEWS, T0);
+    w.journal.take(host(2, { ts: new Date(T0 - DAY).toISOString() }), NEWS, T0);
+    expect(w.journal.held()).toEqual({ mark: w.journal.mark(), nextLapse: T0 - 10 * DAY + MESSAGE_KEPT_MS });
+    const failing = { on: true };
+    const journal = new MessageJournal({
+      dir: w.journalDir,
+      log: () => {},
+      files: {
+        writeAtomic: (into, name, text) => {
+          if (failing.on) throw Object.assign(new Error('the disk is full'), { code: 'ENOSPC' });
+          writeAtomic(into, name, text);
+        },
+      },
+    });
+    const before = journal.held();
+    journal.prune(T0 + 20 * DAY); // the drop fails: owed
+    failing.on = false;
+    expect(journal.held()).toBeNull(); // and is not tried by `held`
+    expect(seqs(journal)).toEqual([]);
+    expect(journal.readable()).toBe(true); // tried here, and made
+    expect(journal.held()).toEqual({ mark: journal.mark(), nextLapse: T0 - DAY + MESSAGE_KEPT_MS });
+    expect(journal.held()!.mark).not.toBe(before!.mark);
+  });
 });
 
 describe('a journal that cannot be read', () => {

@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { STORE_LIST_MAX_STREAMS, type StoreRecord } from 'org-protocol';
 import { journalFileName, type HostMessage } from '../../src/endpoint/message/journal';
 import { MessageKind } from '../../src/endpoint/message/kind';
+import { EndpointState } from '../../src/endpoint/state/store';
 import type { MessageBody } from '../../src/shared/message-store/records';
 import { OTHER, OWNER, type FakeMember } from './fleet-support';
 import { QuestionRecordsFake } from './question-support';
@@ -419,6 +420,30 @@ describe('the stamp and the read (MS8)', () => {
     expect(await read).toBeNull();
   });
 
+  it('makes the read null, and drops nothing, where a message’s thirty days end while it awaits the owners', async () => {
+    const m = await machine();
+    m.records.put(seat(TERMINAL));
+    const { kind, d } = await synced(m);
+    const at = m.clock.value;
+    m.take(kind, host(at, TERMINAL, 1, { ts: new Date(at - 30 * DAY + HOUR).toISOString() })); // lapses in an hour; no notice
+    await until(() => held(m.hub).length === 1, 'the message');
+    await d.idle();
+    expect(heldOf(m.hub, idOf(TERMINAL, 1))!.envelope.notice).toBeUndefined();
+    expect(await kind.kind.stamp()).not.toBeNull();
+    const state = d.state.current;
+    const file = join(state.messageJournalDir(state.storeOf()!), journalFileName(PROJECT));
+    const before = fs.readFileSync(file, 'utf8');
+    let release!: () => void;
+    m.owners.gate = new Promise<void>((resolve) => (release = resolve));
+    const read = kind.kind.read();
+    m.clock.value += 2 * HOUR;
+    release();
+    expect(await read).toBeNull();
+    expect(fs.readFileSync(file, 'utf8')).toBe(before); // the read changed nothing: the next stamp call drops it
+    await until(() => streamsOf(m.hub).length === 0, 'the stream dropped at the next pass');
+    await d.idle();
+  });
+
   it('binds nothing to a stamp call begun before a newer one, finishing during the newer one’s read', async () => {
     const m = await machine();
     m.records.put(seat(TERMINAL));
@@ -461,6 +486,27 @@ describe('acceptance 7, the engine’s word: the kind syncs once a list of it se
 });
 
 describe('a kind built off (MS2)', () => {
+  it('sends nothing to a hub whose welcome does not list `store-waits`, and empties its journal all the same', async () => {
+    const hub = new StoreHub();
+    hub.readsWaits = false;
+    const m = await machine({ hub });
+    const state = EndpointState.open(m.stateDir);
+    const dir = state.messageJournalDir(state.storeOf()!);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(join(m.stateDir, 'messages'), 0o700);
+    fs.writeFileSync(join(dir, journalFileName(PROJECT)), '', { mode: 0o600 });
+    const off = m.start(false);
+    expect(fs.existsSync(join(m.stateDir, 'messages'))).toBe(false);
+    m.records.link();
+    off.connect();
+    await sleep(100);
+    await off.d.idle();
+    expect(await off.kind.kind.stamp()).toBeNull();
+    expect(await off.kind.kind.read()).toBeNull();
+    expect(lists(hub)).toBe(0);
+    expect(hub.list(KIND)).toBeNull();
+  });
+
   it('sends a list that says so, the hub drops what it held, and its journal holds no message', async () => {
     const m = await machine();
     m.records.put(seat(TERMINAL));

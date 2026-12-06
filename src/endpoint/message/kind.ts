@@ -16,11 +16,14 @@
 // stamp call drops what has lapsed before it digests.
 //
 // **A read** is bound to a stamp call of its own (H3's and H4's form): it takes the binding of the latest stamp call
-// begun, awaits the owners, and in one synchronous step answers null where anything that call took has moved, else makes
-// its records with the notices that call's moment gave them. More sent streams than a list may name give no list.
+// begun, awaits the owners, and in one synchronous step answers null where anything that call took has moved, or a
+// message's thirty days or a notice's day ended since, else makes its records with the notices that call's moment gave
+// them. It changes nothing: what lapsed is dropped by the next stamp call. More sent streams than a list may name give
+// no list.
 //
-// **A kind that is off** (MS2's `0`) answers a constant stamp and a read of no streams whose status says off, journals
-// nothing, hears nothing, and empties the journal once the endpoint's state is open (`start`).
+// **A kind that is off** (MS2's `0`) answers, to a hub whose welcome lists `store-waits`, a constant stamp and a read of
+// no streams whose status says off, and to any other hub nothing (MS1); it journals nothing, hears only the welcome, and
+// empties the journal once the endpoint's state is open (`start`), whatever the hub reads.
 //
 // **A press** is M4's. Until then `admit` refuses every press `malformed`, and `door` answers a wait no press can reach.
 //
@@ -145,9 +148,9 @@ export class MessageKind {
     return journal;
   }
 
-  /** MS8's stamp; `off` for a kind that is off; null where a read could give no list now. */
+  /** MS8's stamp; `off` for a kind that is off; null where a read could give no list now, and to a hub that does not read `store-waits` (MS1). */
   async stamp(): Promise<string | null> {
-    if (!this.#deps.on) return 'off';
+    if (!this.#deps.on) return this.#deps.hubReads() ? 'off' : null;
     const call = ++this.#calls;
     const bound: Binding = { filled: false };
     this.#bound = bound; // a read begun now is bound to this call, whatever it finds
@@ -170,7 +173,11 @@ export class MessageKind {
 
   /** The journal's telling, every change of what sminos reported, a change of the head, and of the hub's welcome. */
   watch(changed: () => void): () => void {
-    if (!this.#deps.on) return () => {};
+    if (!this.#deps.on) {
+      // off, only the hub's welcome moves what it sends
+      this.#watchers.add(changed);
+      return () => void this.#watchers.delete(changed);
+    }
     const stopSeen = this.#deps.records.onSeen(() => changed());
     this.#watchers.add(changed);
     return () => {
@@ -179,9 +186,13 @@ export class MessageKind {
     };
   }
 
-  /** MS8's read: the sent streams and the private counts, from one moment, or null. */
+  /**
+   * MS8's read: the sent streams and the private counts, from one moment, or null. It changes nothing: it reads the
+   * journal as memory holds it (`held()`), and leaves loading the files and dropping what lapsed to the next stamp call.
+   * Off, it sends nothing to a hub that does not read `store-waits` (MS1): the engine reads even after a null stamp.
+   */
   async read(): Promise<KindRead | null> {
-    if (!this.#deps.on) return OFF_READ;
+    if (!this.#deps.on) return this.#deps.hubReads() ? OFF_READ : null;
     const bound = this.#bound;
     if (bound === null || !bound.filled) return null;
     const ownersRead = this.#deps.machineOwners();
@@ -189,12 +200,16 @@ export class MessageKind {
     if (owners === null) return null;
     // the synchronous step
     if (!this.#deps.records.linked() || !this.#deps.hubReads() || !ownersRead.stands()) return null;
-    const journal = this.#journalNow();
-    if (journal !== bound.journal || journal.mark() !== bound.mark) return null;
-    const streams = journal.streams();
+    const kept = this.#journal;
+    if (kept === null || kept.journal !== bound.journal || this.#deps.journalDir() !== kept.dir) return null;
+    const held = kept.journal.held();
+    if (held === null || held.mark !== bound.mark) return null;
+    const streams = kept.journal.streams();
     if (this.#membership(streams, owners) !== bound.membership) return null;
-    if (noticesAt(streams, this.#deps.now()) !== bound.notices) {
-      // a notice's day ended since that stamp: the next one moves, and nothing else would ask for it before the slow pass
+    const now = this.#deps.now();
+    if (held.nextLapse <= now || noticesAt(streams, now) !== bound.notices) {
+      // a message's thirty days or a notice's day ended since that stamp: the next one drops or moves it, and nothing
+      // else would ask for it before the slow pass
       queueMicrotask(() => this.#tell());
       return null;
     }
