@@ -12,6 +12,15 @@ afterEach(cleanup);
 
 // The document's own elements, and every element that could run or hold one
 const DOCUMENT_ELEMENTS = 'iframe, frame, object, embed, script, style, nav, aside, main, button, input, label';
+// The document's own words: the text between its tags, outside its script and its style, each run of whitespace one space
+// (the Markdown the card draws it with keeps the words, not the lines)
+const spaced = (text: string) => text.replace(/\s+/g, ' ').trim();
+const wordsOf = (html: string) =>
+  html
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .split(/<[^<>]*>/)
+    .map(spaced)
+    .filter((words) => words !== '');
 
 describe.each([['html-preview', 'after'], ['mixed', 'before'], ['mixed', 'after']] as [string, PinSide][])('%s, %s: the marked question', (name, side) => {
   it('draws each option’s preview, focused in turn, as its text, with no frame', () => {
@@ -27,6 +36,10 @@ describe.each([['html-preview', 'after'], ['mixed', 'before'], ['mixed', 'after'
       expect(preview!.querySelectorAll(DOCUMENT_ELEMENTS), option.label).toHaveLength(0);
       // Each tag of the preview stands in the card as its literal text
       for (const tag of option.preview!.match(/<\/?[a-z!][^<>]*>/gi)!) expect(preview!.textContent, `${option.label}: ${tag}`).toContain(tag);
+      // and the words of its body stand there too, as text
+      const words = wordsOf(option.preview!);
+      expect(words.length, option.label).toBeGreaterThan(3);
+      for (const run of words) expect(spaced(preview!.textContent ?? ''), `${option.label}: ${run}`).toContain(run);
       fireEvent.blur(card.getByRole('radio', { name: option.label }));
     }
     expect(container.querySelectorAll('iframe')).toHaveLength(0);

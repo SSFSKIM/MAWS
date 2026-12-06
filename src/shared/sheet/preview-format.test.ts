@@ -4,7 +4,7 @@
 // `earlier.<side>.json`, the model a reader of version 4 computes, which copies a stored question whole: an option's
 // `previewFormat` is in it as stored. Nothing here is a reader of the marker; that every walker of the set holds these
 // cases to `earlier.*` is press.test.ts's and the walkers' own (read.test.ts, reader.test.ts, cards.test.ts).
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -110,10 +110,15 @@ describe('the mixed record, answered by each of the three ways', () => {
 
   function start() {
     const home = tempDir();
+    // The stand-in door behind a shell that writes down each run's arguments, one run a line, tab between them
+    const cli = join(tempDir(), 'sminos');
+    const runs = join(tempDir(), 'runs');
+    writeFileSync(cli, `#!/bin/sh\nprintf '%s\\t' "$@" >> "${runs}"\nprintf '\\n' >> "${runs}"\nexec "${FAKE_SMINOS}" "$@"\n`);
+    chmodSync(cli, 0o755);
     const service = createSheetService({
       home: Promise.resolve(home),
       shell: Promise.resolve({ PATH: process.env.PATH ?? '' }),
-      env: { MAWS_SMINOS_CLI: FAKE_SMINOS },
+      env: { MAWS_SMINOS_CLI: cli },
       configHome: Promise.resolve(join(home, 'no-config')),
       sessionOf: () => null,
       onSessionsChanged: () => () => {},
@@ -133,14 +138,21 @@ describe('the mixed record, answered by each of the three ways', () => {
         .split('\n')
         .filter(Boolean)
         .map((line) => JSON.parse(line) as Record<string, unknown>);
-    return { service, handlers, client, claim, inbox };
+    // The arguments of every put the door was run with, in order
+    const puts = () =>
+      (existsSync(runs) ? readFileSync(runs, 'utf8').split('\n') : [])
+        .map((run) => run.split('\t').filter(Boolean))
+        .filter((args) => args[1] === 'put');
+    return { service, handlers, client, claim, inbox, puts };
   }
+  const PUT = ['sheet', 'put', '--session', SESSION];
+  const JUDGED = [...PUT, '--keeper', SESSION, '--keeper-gen', '0']; // the record's keeper, as the endpoint judged the put
   const answerOf = (question: SheetQuestion, key: string): SheetLine => ({ v: 1, key, kind: 'answer', id: question.id, revision: question.revision, picks: [PICKS[question.id]!], by: 'maws' });
   // What the door appended: the line as sent with its `by` stamped, and the door's own `at`
   const appended = (line: SheetLine, by: SheetLine['by']) => ({ ...line, by, at: expect.any(String) });
 
   it('this machine’s window: reads the model, and its two answers reach the door whole', async () => {
-    const { handlers, client, inbox } = start();
+    const { handlers, client, inbox, puts } = start();
     const { model } = (await handlers.get('sheet.read')!({ session: SESSION }, { client })) as { model: SheetModel };
     expect(model).toStrictEqual({ ...earlierOf('mixed', 'before')!, open: earlierOf('mixed', 'before')!.open.map((question) => without(question, 'queued')), sent: [] });
     expect(model.open.map(formatsOf)[0]).toEqual(MARKED);
@@ -154,10 +166,11 @@ describe('the mixed record, answered by each of the three ways', () => {
       sent.push(line);
     }
     expect(inbox()).toEqual(sent.map((line) => appended(line, 'maws')));
+    expect(puts(), 'a local put names no keeper').toEqual([PUT, PUT]);
   });
 
   it('a native device: reads the view, and its two answers, judged on the record’s keeper, reach the door whole', async () => {
-    const { service, handlers, claim, inbox } = start();
+    const { service, handlers, claim, inbox, puts } = start();
     let held: HeldPages = null;
     let whole: SheetViewWhole | null = null;
     const first = await viewPage(service, SESSION, 0);
@@ -176,10 +189,11 @@ describe('the mixed record, answered by each of the three ways', () => {
       sent.push(line);
     }
     expect(inbox()).toEqual(sent.map((line) => appended(line, 'maws')));
+    expect(puts(), 'the judged pair reached the door').toEqual([JUDGED, JUDGED]);
   });
 
   it('the phone: reads the cards, and its two answers, bound by the digest of the question as its cards gave it, reach the door whole', async () => {
-    const { service, handlers, claim, inbox } = start();
+    const { service, handlers, claim, inbox, puts } = start();
     const cards = await cardsPage(service, SESSION, 0);
     expect(cards.page.pages).toBe(1);
     // As desk-web's part parses a page (apps/desk-web/src/cards/sheet-part.ts), after the wire
@@ -199,5 +213,6 @@ describe('the mixed record, answered by each of the three ways', () => {
       sent.push(line);
     }
     expect(inbox()).toEqual(sent.map((line) => appended(line, 'desk')));
+    expect(puts(), 'the judged pair reached the door').toEqual([JUDGED, JUDGED]);
   });
 });
