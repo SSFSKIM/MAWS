@@ -27,7 +27,7 @@
 // caller judges again from the top. Where a sheet's step says `moved` (ranks no longer current: a new head, a new policy,
 // a changed ledger), the standing is prepared again through `judgedOnce` and every check above is made again on its
 // continuation: re-reading the ranks is not re-proving the press. A thread's step does the same through
-// `channelJudgedOnce`, for the ranks and for the machine's sessions or sminos's link moved since the listing it read.
+// the same `judgedOnce` (judged-once.ts), for the ranks and for the machine's sessions or sminos's link moved since the listing it read.
 // `holds` is that step asked where a kind launches its door's command (MAWS #1074): with no await and nothing prepared
 // again, so a standing that moved answers false, as everything else that moved does, and a sheet's on the pair the door
 // was given.
@@ -42,8 +42,9 @@
 // reads. A kind that changed a press in place could otherwise have a press reach its door that no signature covers.
 import { checkPress, STORE_CLOCK_MS, STORE_PRESS_MAX_AGE_MS, type Certificates, type HandedPress, type Press, type PressRefusal, type SignedOrgState } from 'org-protocol';
 import type { SessionRanks } from './authorize';
-import { ChannelUnavailable, channelJudgedOnce, prepareChannelStanding, type ChannelStanding, type ChannelStandingContext } from './channel-standing';
-import { judgedOnce, keptPair, prepareSheetStanding, sameKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { ChannelUnavailable, prepareChannelStanding, type ChannelStanding, type ChannelStandingContext } from './channel-standing';
+import { judgedOnce } from './judged-once';
+import { keptPair, prepareSheetStanding, sameKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { KindAdmit, StoreKind } from './store/kind';
 import { STORE_TIMING } from './store/timing';
 import { SheetUnavailable } from './targets';
@@ -200,7 +201,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
       if (verdict.is === 'unavailable') return CHANNEL_WAIT;
       return { is: 'holds' };
     };
-    step = () => channelJudgedOnce(latest, prepare, judge, () => CHANNEL_WAIT)();
+    step = () => judgedOnce(latest, prepare, judge, () => CHANNEL_WAIT, ChannelUnavailable)();
     now = () => judge(latest);
   } else {
     const { session } = target;
@@ -226,7 +227,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
       unreadLogged.get(ctx)?.delete(session);
       return { is: 'holds', kept: keptPair(verdict), standing };
     };
-    step = () => judgedOnce(latest, prepare, judge, () => SHEET_WAIT)();
+    step = () => judgedOnce(latest, prepare, judge, () => SHEET_WAIT, SheetUnavailable)();
     now = () => judge(latest);
   }
   const holds = (kept?: SheetKept): boolean => {
