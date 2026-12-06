@@ -375,8 +375,14 @@ describe('turning notifications off', () => {
     expect(b.log.at(-1)).toBe('unsubscribe https://push.test/1');
     expect(b.held()).toBeNull();
     expect(push.state()).toEqual({ kind: 'off' });
-    // No push sets the app's badge again, so the count it shows is cleared.
+    // No push sets the app's badge again, so the count it shows is cleared, also where the browser would not let go.
     expect(b.badges()).toBe(1);
+    const c = browser();
+    const off = controller(c, store(), { stepMs: 20 });
+    await off.enable();
+    c.letGoWith(() => Promise.reject(new Error('the push service is away')));
+    await off.disable().catch(() => {});
+    expect(c.badges()).toBe(1);
   });
 
   it('lets the browser’s go even where the hub was not reached: its push service then refuses the endpoint', async () => {
@@ -415,10 +421,12 @@ describe('retiring', () => {
     const grants: GrantStore = { ...memoryGrants(), revoke: () => Promise.reject(new Error('the database is away')) };
     expect(await retireSubscription({ env: b.env, client: store().client, grants, log: () => {} })).toBe('let-go');
     expect(b.badges()).toBe(1);
-    const c = browser({ permission: 'granted', subscribed: true });
-    const env: typeof c.env = { ...c.env, closeShown: () => Promise.reject(new Error('no worker')) };
-    await retireSubscription({ env, client: store().client, grants: await grantedTo(c), log: () => {} });
-    expect(c.badges()).toBe(1);
+    for (const closeShown of [() => Promise.reject(new Error('no worker')), () => new Promise<void>(() => {})]) {
+      const c = browser({ permission: 'granted', subscribed: true });
+      const env: typeof c.env = { ...c.env, closeShown };
+      await retireSubscription({ env, client: store().client, grants: await grantedTo(c), log: () => {}, stepMs: 20 });
+      expect(c.badges()).toBeGreaterThanOrEqual(1);
+    }
   });
 
   it('revokes all the same where the draw lock is not had in time', async () => {

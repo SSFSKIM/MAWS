@@ -247,10 +247,13 @@ export async function closeShown(deps: { env?: PushEnv; log?: (line: string, err
     .catch((error: unknown) => log('closing the notifications shown', error));
 }
 
-/** Closes what the worker shows and clears the app's badge, each whatever came of the other; never rejects. */
+/** Closes what the worker shows and clears the app's badge, both begun at once so neither waits on the other (a worker
+ * that never comes up leaves `closeShown` pending); never rejects. */
 async function takeShownOff(env: PushEnv, log: (line: string, error?: unknown) => void): Promise<void> {
-  await env.closeShown().catch((error: unknown) => log('closing the notifications shown', error));
-  await env.clearBadge().catch((error: unknown) => log('clearing the app’s badge', error));
+  await Promise.all([
+    env.closeShown().catch((error: unknown) => log('closing the notifications shown', error)),
+    env.clearBadge().catch((error: unknown) => log('clearing the app’s badge', error)),
+  ]);
 }
 
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -393,12 +396,20 @@ export class PushController {
     if (this.#busy || this.#retired || this.#blocked() !== null) return;
     await this.#run(async () => {
       const held = await this.#held();
-      if (held !== null) {
-        await this.deps.client.dropPush(held.endpoint).catch((error: unknown) => this.#log('dropping the subscription', error));
-        await held.unsubscribe();
+      try {
+        if (held !== null) {
+          await this.deps.client.dropPush(held.endpoint).catch((error: unknown) => this.#log('dropping the subscription', error));
+          await held.unsubscribe();
+        }
+      } finally {
+        // No push will set it again, so a count left on the icon would stand for good. Under the draw lock, after any
+        // push the worker was already drawing; a lock not had in time is not waited on.
+        const ms = this.deps.stepMs ?? RETIRE_STEP_MS;
+        const clear = () => this.#env.clearBadge();
+        await within(this.#env.drawing(clear, ms), ms)
+          .catch(() => within(clear(), ms))
+          .catch((error: unknown) => this.#log('clearing the app’s badge', error));
       }
-      // No push will set it again: a count left on the icon would stand for good.
-      await this.#env.clearBadge().catch((error: unknown) => this.#log('clearing the app’s badge', error));
       return { kind: 'off' };
     });
   };
