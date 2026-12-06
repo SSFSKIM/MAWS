@@ -8,16 +8,17 @@
 // sent is noted when its call starts: the hub installs a list before its records, so a list that may have reached it is
 // its list whether or not the answer came back. (3) The list goes under the link's next number. (4) Records it wants
 // are sent from a read (the pass's own, or one made now). (5) In the kind's order, in batches within a call. (6) Each
-// file a taken record lacks, one at a time, yielding to a pass asked for meanwhile. Before each batch and each file the
-// stamp is asked again, and once more for a file once it is open, immediately before its PUT (opening it awaits):
-// nothing more goes from a read the source has moved on from (a record turned private, or its owners narrowed, would
-// reach the hub as it was read). This holds only for a kind whose read is bound to its stamp (kind.ts, on `read`): a
-// stamp that is the same again proves nothing of a moment between. A stamp moved asks for a pass, which reads again at
-// once and is no failure, up to `repass` times in a row with nothing sent between; past that, and for a stamp that
-// cannot be told (null), the pass fails, so the backoff paces a source that moves faster than a round trip and a kind
-// that keeps answering null. (7) A whole list has finished when everything wanted was taken and every file was sent or
-// is a hole; a stream list only once it was answered with nothing wanted, sent again for that after its records went,
-// at most `repass` times. (8) A finished list becomes the held list, in memory and on disk.
+// file a taken record lacks, one at a time, yielding to a pass asked for meanwhile. Before each list sent again, each
+// batch and each file the stamp is asked again, and once more for a file once it is open, immediately before its PUT
+// (opening it awaits): nothing more goes from a read the source has moved on from (a record turned private, or its
+// owners narrowed, would reach the hub as it was read). This holds only for a kind whose read is bound to its stamp
+// (kind.ts, on `read`): a stamp that is the same again proves nothing of a moment between. A stamp moved asks for a
+// pass, which reads again at once and is no failure, up to `repass` times in a row with nothing sent between; past
+// that, and for a stamp that cannot be told (null), the pass fails, so the backoff paces a source that moves faster
+// than a round trip and a kind that keeps answering null. (7) A whole list has finished when everything wanted was
+// taken and every file was sent or is a hole; a stream list only once it was answered with nothing wanted, sent again
+// for that after its records went, at most `repass` times. (8) A finished list becomes the held list, in memory and on
+// disk.
 //
 // The spine is loaded only for a difference: `read` is called only where the stamp is not the held list's, or the hub
 // wants a record the machine has no reason of its own to lack. A unit daemon re-executes after every release of the
@@ -405,7 +406,14 @@ export class KindSync {
       this.#fail(stamp, why);
       return false;
     };
-    for (;;) {
+    for (let again = false; ; again = true) {
+      // a list sent again (after `stale-list` or `list-reused`, a record not taken, a stream that still differs) goes only
+      // while the stamp is the one its read was made at: one the source moved on from would name a record as it was read,
+      // a private one among them (MAWS #1081); moved, a fresh pass reads, as before an upload
+      if (again) {
+        const moved = await this.#moved(epoch, stamp, flags);
+        if (moved !== null) return;
+      }
       const at = this.#ctx.link();
       const target = this.#ctx.target();
       if (at === null || at.epoch !== epoch || target === null) return;
@@ -563,7 +571,7 @@ export class KindSync {
   }
 
   /**
-   * Before a batch or a file goes from a read made at `stamp`: null where the kind's stamp is still that one. Where it
+   * Before a list sent again, a batch or a file goes from a read made at `stamp`: null where the kind's stamp is still that one. Where it
    * moved, a pass (with this one's reasons) is asked for and the upload yields to it, at most `repass` times in a row.
    * Where it cannot be told, whatever the pass's own stamp was, nothing more goes (a null that clears at once costs one
    * backoff; one that persists never turns into a pass at once after another). Either limit fails the pass for `stamp`.
