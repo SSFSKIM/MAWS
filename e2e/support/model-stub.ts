@@ -17,6 +17,13 @@
 // reserved and its own bound stay within the cap; otherwise the stand-in answers an error. Its answer books its cost by
 // its usage numbers. An error answer books nothing (the API bills none). A success whose usage cannot be accounted (no
 // usage, a stream without its final count, an answer broken off) books its whole bound, and no request goes on after it.
+//
+// The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16): the live run's guard under a
+// cap of a few cents. With `forward.count` a request is bounded by the upstream's own count of its prompt (count_tokens,
+// which bills nothing) with a margin, and by its bytes where the count cannot be had: an engine's prompt is a hundred
+// thousand bytes or more and a third of that in tokens, so its bytes alone pass the long-context line and bound it five
+// times over. With `forward.served` a price is held to the model it is for: an answer whose model is not that books its
+// whole bound and no request goes on after it.
 import { createServer, request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -53,7 +60,7 @@ export interface ModelRequest {
   raw: string;
   main: boolean; // the engine's main loop (it sends the tool list), not a side request such as a title
   answered: 'fixed' | 'script' | 'forwarded' | 'refused';
-  forwarded?: { model: string; servedBy: string | null; status: number; usage: StubUsage | null; boundUsd: number; costUsd: number };
+  forwarded?: { model: string; servedBy: string | null; status: number; usage: StubUsage | null; boundUsd: number; boundBy: 'count' | 'bytes'; costUsd: number };
   error?: string;
 }
 
@@ -63,7 +70,8 @@ export type StubAnswer = StubTurn | Promise<StubTurn | { forward: true }> | { fo
 export interface ModelStubOptions {
   sideText?: string;
   script?: (request: ModelRequest) => StubAnswer;
-  forward?: { url: string; model: string; price: StubPrice; capUsd: number };
+  // count: bound a request by the upstream's count of its prompt; served: the models the price is for
+  forward?: { url: string; model: string; price: StubPrice; capUsd: number; count?: boolean; served?: RegExp };
 }
 
 export interface ModelStub {
@@ -139,6 +147,43 @@ export function boundOf(body: string, maxTokens: number, price: StubPrice): numb
   const prompt = Buffer.byteLength(body) + FRAMING_TOKENS;
   const long = prompt > 100_000 ? 5 : 1;
   return (prompt * Math.max(price.input * 2, price.cacheWrite, price.cacheRead) + maxTokens * price.output) * long / 1_000_000;
+}
+
+// The count's margin: count_tokens is the API's estimate, and a message may use a little more
+const COUNT_MARGIN = 1.1;
+const COUNT_SLACK_TOKENS = 1_024;
+
+/** The most a request can cost, its prompt the upstream's count of it (with a margin), as `boundOf` prices a prompt. */
+export function countedBoundOf(tokens: number, maxTokens: number, price: StubPrice): number {
+  const prompt = Math.ceil(tokens * COUNT_MARGIN) + COUNT_SLACK_TOKENS;
+  const long = prompt > 100_000 ? 5 : 1;
+  return (prompt * Math.max(price.input * 2, price.cacheWrite, price.cacheRead) + maxTokens * price.output) * long / 1_000_000;
+}
+
+// What count_tokens takes of a Messages request
+const COUNTED = ['messages', 'system', 'tools', 'tool_choice', 'thinking'] as const;
+
+/** The upstream's count of a request's prompt under `model`, or null where it gives none (an error, a timeout, a shape). */
+function countOf(url: string, headers: Record<string, string>, body: Record<string, unknown>, model: string): Promise<number | null> {
+  const counted = JSON.stringify({ model, ...Object.fromEntries(COUNTED.flatMap((key) => (body[key] === undefined ? [] : [[key, body[key]]]))) });
+  return new Promise((resolve) => {
+    const req = httpRequest(new URL('/v1/messages/count_tokens', url), { method: 'POST', headers: { ...headers, 'content-length': String(Buffer.byteLength(counted)) }, timeout: 30_000 }, (answer) => {
+      const chunks: Buffer[] = [];
+      answer.on('data', (chunk: Buffer) => chunks.push(chunk));
+      answer.on('end', () => {
+        try {
+          const tokens = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { input_tokens?: unknown }).input_tokens;
+          resolve(answer.statusCode === 200 && typeof tokens === 'number' && Number.isInteger(tokens) && tokens >= 0 ? tokens : null);
+        } catch {
+          resolve(null);
+        }
+      });
+      answer.on('error', () => resolve(null));
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(null));
+    req.end(counted);
+  });
 }
 
 // The usage a streamed answer reports: message_start's, its output count replaced by message_delta's (cumulative); null
@@ -227,27 +272,43 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     });
   });
 
+  // A request the stand-in sends nothing on for: answered an error, which the engine reads as the API's
+  function refused(record: ModelRequest, res: import('node:http').ServerResponse, message: string): void {
+    record.answered = 'refused';
+    record.error = message;
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }));
+  }
+
   // A request sent on to the real Messages API under the forward's model, its bound reserved first; its answer streamed
   // back as it arrives and booked once, when it ends or breaks off
   function forward(record: ModelRequest, headers: IncomingHttpHeaders, res: import('node:http').ServerResponse): void {
     const f = opts.forward;
-    const refuse = (message: string) => {
-      record.answered = 'refused';
-      record.error = message;
-      res.writeHead(400, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message } }));
-    };
+    const refuse = (message: string) => refused(record, res, message);
     if (!f) return refuse('the model stub has no real model to forward to');
     if (halted !== null) return refuse(`no request goes on to the real model: ${halted}`);
     const maxTokens = record.body.max_tokens;
     if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens <= 0) return refuse('the request names no max_tokens, so nothing bounds what it would cost');
     const body = JSON.stringify({ ...record.body, model: f.model });
-    const bound = boundOf(body, maxTokens, f.price);
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(headers)) if (typeof value === 'string' && !['host', 'content-length', 'connection', 'accept-encoding'].includes(key)) out[key] = value;
+    if (!f.count) return send(f, record, res, body, out, boundOf(body, maxTokens, f.price), 'bytes');
+    void countOf(f.url, out, record.body, f.model).then((tokens) => {
+      if (res.destroyed || res.socket?.destroyed === true) return void (record.error = 'the engine gave up on it while it was counted, so it was not sent on');
+      send(f, record, res, body, out, tokens === null ? boundOf(body, maxTokens, f.price) : countedBoundOf(tokens, maxTokens, f.price), tokens === null ? 'bytes' : 'count');
+    });
+  }
+
+  // The request sent on once its bound is known: reserved first where what was spent, the reservations in flight and the
+  // bound stay within the cap, and refused otherwise (checked and reserved in one turn, so two never pass on one margin)
+  function send(f: NonNullable<ModelStubOptions['forward']>, record: ModelRequest, res: import('node:http').ServerResponse, body: string, out: Record<string, string>, bound: number, boundBy: 'count' | 'bytes'): void {
+    const refuse = (message: string) => refused(record, res, message);
+    if (halted !== null) return refuse(`no request goes on to the real model: ${halted}`);
     const reserved = reservedUsd();
-    if (spent + reserved + bound > f.capUsd) return refuse(`the live run's cap of US$${f.capUsd} would be passed (spent ${spent.toFixed(4)}, in flight ${reserved.toFixed(4)}, this request at most ${bound.toFixed(4)})`);
+    if (spent + reserved + bound > f.capUsd) return refuse(`the live run's cap of US$${f.capUsd} would be passed (spent ${spent.toFixed(4)}, in flight ${reserved.toFixed(4)}, this request at most ${bound.toFixed(4)}, by its ${boundBy === 'count' ? 'counted tokens' : 'bytes'})`);
     inFlight.set(record.n, bound);
     record.answered = 'forwarded';
-    record.forwarded = { model: f.model, servedBy: null, status: 0, usage: null, boundUsd: bound, costUsd: 0 };
+    record.forwarded = { model: f.model, servedBy: null, status: 0, usage: null, boundUsd: bound, boundBy, costUsd: 0 };
     // booked once: its cost, and why nothing goes on after it when its usage could not be accounted
     const book = (cost: number, unaccounted: string | null) => {
       if (!inFlight.delete(record.n)) return;
@@ -259,10 +320,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       }
     };
     const target = new URL('/v1/messages', f.url);
-    const out: Record<string, string> = {};
-    for (const [key, value] of Object.entries(headers)) if (typeof value === 'string' && !['host', 'content-length', 'connection', 'accept-encoding'].includes(key)) out[key] = value;
-    out['content-length'] = String(Buffer.byteLength(body));
-    const upstream = httpRequest(target, { method: 'POST', headers: out }, (answer) => {
+    const upstream = httpRequest(target, { method: 'POST', headers: { ...out, 'content-length': String(Buffer.byteLength(body)) } }, (answer) => {
       const status = answer.statusCode ?? 0;
       record.forwarded!.status = status;
       const kept: Buffer[] = [];
@@ -294,6 +352,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
           return book(usage === null ? 0 : costOf(usage, f.price), null);
         }
         if (usage === null) return book(bound, `its answer (${status}) carried no usage that can be accounted`);
+        if (f.served && (servedBy === null || !f.served.test(servedBy))) return book(bound, `its answer was served by ${servedBy ?? 'a model it does not name'}, which the price is not for`);
         book(costOf(usage, f.price), null);
       });
       answer.on('close', () => {
