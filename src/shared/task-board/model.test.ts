@@ -73,7 +73,7 @@ describe('a reader of either side of the set’s version 6', () => {
 
   it('keeps all three from a sminos of version 6, and says it takes a reopen', () => {
     const snapshot = BoardSnapshotSchema.parse(list);
-    expect(snapshot.set).toBe(8); // the pin's readers are of version 8, which takes a reopen too
+    expect(snapshot.set).toBe(9); // the pin's readers are of version 9, which takes a reopen too
     const t3 = snapshot.tasks.find((entry) => entry.id === 't3')!;
     expect([t3.updatedAt, t3.reopens]).toEqual([v6.updatedAt, v6.reopens]);
     expect(setTakesReopen(snapshot.set)).toBe(true);
@@ -436,7 +436,7 @@ const sessionsDone = (): Record<string, unknown> & { closed: Record<string, unkn
 const AT = '2026-11-27T16:20:00.000Z';
 const own = { how: 'done', seq: 5, at: '2026-11-27T16:15:00.000Z', text: 'ran the migration', by: closer(A1) };
 const dismissal = { how: 'done', seq: 7, at: AT, text: 'already merged', dismissed: true };
-// What a reader of the set's version 8 prints of a task: no `closings`, and no `by` on its outcomes; its `closed` as stored
+// What a reader of the set's version 8 prints of a task a version 9 command never touched: no `closings`, no outcome's `by`
 const asOfEight = (value: Record<string, unknown>): Record<string, unknown> => ({ ...without(value, 'closings'), outcomes: (value.outcomes as Record<string, unknown>[]).map((outcome) => without(outcome, 'by')) });
 const closingsOf = (closings: unknown[]) => BoardTaskSchema.parse({ ...sessionsDone(), closings }).closings;
 
@@ -458,10 +458,10 @@ describe('a reader of either side of the set’s version 9', () => {
   });
 
   it('reads a version 8 reader over a store a version 9 command wrote and keeps all of it: no reader judges who closed a task (L35)', () => {
-    // A reader of version 8 hands on the store's own: `closings` as stored, a closing's members as stored
+    // A reader of version 8 hands on the store's own: `closings`, a closing's members and an outcome's `by` as stored
     const stored = { ...sessionsDone(), closed: { ...dismissal, by: closer(A1) }, closings: [own, { ...dismissal, by: closer(A1) }] };
-    const older = BoardSnapshotSchema.parse({ ...list, set: 8, tasks: [asOfEight(stored)] });
-    expect([older.tasks[0]!.closed, older.tasks[0]!.closings]).toEqual([{ ...dismissal, by: closer(A1) }, [own, dismissal]]);
+    const older = BoardSnapshotSchema.parse({ ...list, set: 8, tasks: [stored] });
+    expect([older.tasks[0]!.closed, older.tasks[0]!.closings, older.tasks[0]!.outcomes.map((outcome) => outcome.by)]).toEqual([{ ...dismissal, by: closer(A1) }, [own, dismissal], [closer()]]);
     expect(setTakesDismiss(older.set)).toBe(false);
   });
 

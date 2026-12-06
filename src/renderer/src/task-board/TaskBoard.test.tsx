@@ -23,6 +23,7 @@ afterEach(() => {
 const applied = (line: BoardActLine): BoardVerdict => {
   if (line.act === 'reopen') throw new Error('a reopen’s verdict is answered in `reopened`, not among the verdicts (B6)');
   if (line.act === 'defer' || line.act === 'undefer') throw new Error('a deferral’s verdict is answered in `deferred`, not among the verdicts (B8)');
+  if (line.act === 'dismiss') throw new Error('a dismissal’s verdict is answered in `dismissed`, not among the verdicts (B8’s M5)');
   return line.act === 'seen'
     ? { v: 1, key: line.key, act: 'seen', verdict: 'applied', task: line.task, revision: 2, state: 'open' }
     : { v: 1, key: line.key, act: line.act, verdict: 'applied', task: line.task, revision: 2, state: line.act === 'comment' ? 'open' : line.act === 'done' ? 'done' : 'declined', outcome: `${line.task}.1`, told: 'now' };
