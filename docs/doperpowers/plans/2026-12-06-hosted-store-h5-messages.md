@@ -38,7 +38,7 @@ A session that wants the owner's eye sends a message. Today the text stays on it
 - [x] (2026-12-06 17:30Z) M2 — what a message's notice is, its record, and the journal. Reviewed clean after two fix rounds (memory and files agree after a failed write or drop; no recursive walk; the nesting cap, found at review; logs by code; owed directory fsyncs).
 - [x] (2026-12-06 19:10Z) M3 — the message kind syncs. Reviewed clean after one fix round (the off kind asks the welcome too; a read changes nothing and sees the thirty days).
 - [x] (2026-12-06 23:20Z) M4 — a reply is a press, with MS17 (a reply's words kept). Reviewed clean after five fix rounds (no receipt for a session not carried or with sminos's link not whole; an unreadable install waits; a reply journaled before its receipt; a reply stream numbered by recorded time above a durable high-water, and not dropped by the project's bound).
-- [ ] M5 — held words: the endpoint answers `press?`.
+- [x] (2026-12-07 01:30Z) M5 — held words: the endpoint answers `press?`. Reviewed clean after one fix round (an ask looks at the store's link through a look that changes nothing).
 - [ ] M6 — the board's and the sheet's kinds say what waits.
 - [ ] M7 — the acceptance on the hub's local runtime.
 - [ ] The branch review (doperpowers:review-code, high), and the second pull request (M2 to M7), behind `MAWS_MESSAGE_STORE`, off.
@@ -318,6 +318,14 @@ Where the composite's clauses are seen: a message from a terminal session and fr
 **What it does not touch.** `words.ts` and its `words?`, which no reply is asked through; `reach.ts`. The store: no call, no answer, no fate.
 
 **What it proves.** Acceptance 13 but for its last sentence, which is M7's. Beyond it: the three answers of the set's `examples/asks.json` are frames this endpoint sends; a proof that does not decode is not answered before the state is fresh and is `refuse` after; a press signed thirty-one days ago is `refuse`, and is still sent as `refuse` at the frame's writing; a press for another machine whose line also differs from the ask is not answered; a certificate whose passkey's site is no longer one of the hub's is `refuse`; an unreadable door (`sminos words act --set` failing) changes no answer; a session's record that leaves between the judgment and the frame's writing: no answer goes; an answer is never sent to a connection that replaced the asking one; the same ask sent twice is judged twice.
+
+**As built** (`54ac325db`, `6ef949512`, and the review's `b6b846287`).
+
+- *The judge's two entries share one body* (`opened`, `proved`, `signedAt`, `judgedTooLong`, `converseOn` in `press-check.ts`); `judgePress` behaves as before.
+- *An ask looks at the store's link without moving it.* `StoreEngine.link()` is not read-only: the first look after a paused link's target is eligible again resumes it and starts sync passes and a press sweep. So `press?` is judged on `heldCheck`, whose link is `StoreEngine.peekLink()`: the same checks (named, the enrollment it was named under, listed now), ending, pausing and resuming nothing, and answering a link that is paused but listed again as `link()` would once it resumed.
+- *Every word, not only `words`, is written only where,* at the frame's writing, the judgment is no older than `judgedMs` and the clock is not behind it, sminos's link is whole and the session's record is still held. `HeldAsk.recorded` is carried and judged by nothing: it is the hub's time, outside the signature.
+- *The welcome* lists `press` after `record`, `channels` staying last, and only where `options.message?.on === true`. A `press?` out of shape is logged once a context; other no-answers log nothing, since sminos asks again at each deadline.
+- *The `peer` frame's spelling* (`[sminos message from press id=…]`) is inferred from sminos's `compose_frame`; MAWS reads any alias other than `human` as a peer's, so the spelling does not change the outcome.
 
 ### M6 — The board's and the sheet's kinds say what waits
 
