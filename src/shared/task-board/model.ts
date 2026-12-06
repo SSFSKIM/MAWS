@@ -27,6 +27,16 @@
 // date, and an outcome its own `deferred`, the day a deferral named; the door takes a `defer` and an `undefer`, whose
 // verdicts ride `deferred` beside the others. A reader older than 8 hands on a stored `deferred` unjudged, so the board's
 // service drops both from a read whose `set` is under 8 (L14), and a read says the service takes deferrals (`defers`).
+//
+// The Task Board's B8 (M5; the same document's §46, L35 and L36): from the set's version 9 a closing says who made it, a
+// session's done its closer (`by`) and the human's dismissal `dismissed`; an outcome another session made names it
+// (`by`); a task keeps in `closings` the closings that made no outcome, which no reopen touches; and the door takes a
+// `dismiss`, whose verdicts ride `dismissed` beside the others. Each is a fact of a step that no reader judges and no
+// later step changes, so a reader older than 9 hands it on as stored and the service drops none of it. Because such a
+// reader hands on what the store holds unchecked, a `by` that does not read is read as none (absent on a closing, null
+// on an outcome) and an entry of `closings` that does not read is left out, where any other malformed member still
+// fails the parse: who closed a task is never worth an unreadable board. Each is read exactly as the pin's readers read
+// it (`closer_reads`, `closing_entry`), so a store reads alike through either.
 import * as z from 'zod';
 import { ATTACHED_KINDS } from '@shared/attached-files/kinds';
 import { codePoints, hasLoneSurrogate } from '@shared/sheet/text';
@@ -100,6 +110,21 @@ export const isCalendarDay = (value: string): boolean => {
   return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value;
 };
 
+/** The set's version from which the door takes a `dismiss` and a reader gives who closed a task (B8's M5). */
+export const SET_DISMISS = 9;
+
+/** Whether a read whose answer carried `set` is of a command that says who closed a task and takes a `dismiss`. */
+export const setTakesDismiss = (set: number | undefined): boolean => set !== undefined && set >= SET_DISMISS;
+
+// A time in the store's form that the calendar and the clock have, as the pin's `_stamp_reads` reads one: year one onward,
+// a day its month has, no hour past 23 and no second past 59 (the round trip refuses each; the year is checked apart,
+// since year zero round-trips)
+const isStoreTime = (value: string): boolean => {
+  if (!TIME.test(value) || Number(value.slice(0, 4)) < 1) return false;
+  const at = new Date(value);
+  return !Number.isNaN(at.getTime()) && at.toISOString() === value;
+};
+
 const AgentSchema = z.object({ id: z.string().regex(AGENT_ID), name: nullable(z.string().regex(AGENT_NAME)) });
 const AskerSchema = z.object({ thread: nullable(Uuid), session: Uuid, alias: nullable(z.string()), agent: nullable(AgentSchema) });
 const CommentSchema = z.object({
@@ -112,7 +137,36 @@ const CommentSchema = z.object({
   files: ActFiles.optional(), // the set's version 7: an agent's own, a human's those of its outcome
   wordless: z.boolean().optional(), // the set's version 7: the text is the store's "(1 file)", not the human's words (Y13)
 });
-const ClosedSchema = z.object({ how: z.enum(['done', 'declined', 'withdrawn']), seq: Int1, at: Time, text: text(0, 10_000) });
+/**
+ * The set's version 9: the session a session's done or reopen records (§43's `closer_reads`): its thread or null, the
+ * session, and its alias and project each a string or null, every member there.
+ */
+export const BoardCloserSchema = z.object({ thread: nullable(Uuid), session: Uuid, alias: nullable(z.string()), project: nullable(z.string()) });
+export type BoardCloser = z.infer<typeof BoardCloserSchema>;
+const closerReads = (value: unknown): boolean => BoardCloserSchema.safeParse(value).success;
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+// A closing as stored and as a reader gives it; from the set's version 9 with its closer (`by`), a session's done's, and
+// `dismissed`, the human's dismissal's. A `by` that does not read is the human's: it is read as absent (L35)
+const ClosedSchema = z.preprocess(
+  (value) => (isRecord(value) && 'by' in value && !closerReads(value.by) ? Object.fromEntries(Object.entries(value).filter(([name]) => name !== 'by')) : value),
+  z.object({ how: z.enum(['done', 'declined', 'withdrawn']), seq: Int1, at: Time, text: text(0, 10_000), by: BoardCloserSchema.optional(), dismissed: z.boolean().optional() }),
+);
+// An outcome's and a waiting row's `by` (the set's version 9): the closer of another session's done or reopen, null for
+// the human's acts and wherever it does not read (L35)
+const OutcomeBy = z.preprocess((value) => (value === undefined || value === null || closerReads(value) ? value : null), nullable(BoardCloserSchema).optional());
+// A text of the store that a reader's schema admits: at most 10,000 code points, with no lone surrogate
+const wellFormedText = text(0, 10_000).refine((value) => !hasLoneSurrogate(value), 'a lone surrogate');
+const entryOf = { how: z.literal('done'), seq: Int1, at: Time.refine(isStoreTime, 'a time the calendar and the clock have'), text: wellFormedText };
+/**
+ * An entry of a task's `closings` (the set's version 9), read as the pin's `closing_entry` reads it, a decoder of its own
+ * and not ClosedSchema: a done's closing with a positive `seq`, an `at` that is a real time and a well formed note, that is
+ * the human's dismissal (`dismissed` true; a `by` beside it dropped, its note being the human's) or a session's done (a
+ * `by` that reads; given without `dismissed`). A dismissal wins where both are there.
+ */
+export const BoardClosingEntrySchema = z.union([z.object({ ...entryOf, dismissed: z.literal(true) }), z.object({ ...entryOf, by: BoardCloserSchema })]);
+export type BoardClosingEntry = z.infer<typeof BoardClosingEntrySchema>;
+// A task's `closings`: every entry that does not read as one is left out, never failing the board (L35)
+const Closings = z.preprocess((value) => (Array.isArray(value) ? value.filter((entry) => BoardClosingEntrySchema.safeParse(entry).success) : value), z.array(BoardClosingEntrySchema));
 /**
  * The set's version 8: the deferral that stands on a task (§38): the step's `seq` and time, the day it returns or null,
  * the note, and the key of the outcome that told of it.
@@ -160,6 +214,7 @@ const OutcomeSchema = z.object({
   form: Int1.optional(), // the set's version 6: the notice's form its telling takes (1 where the store has none)
   files: ActFiles.optional(), // the set's version 7: the files the human attached to the act
   deferred: OutcomeDeferred, // the set's version 8: a deferral's day; dropped by the service from a read under 8 (L14)
+  by: OutcomeBy, // the set's version 9: who made another session's done or reopen; null for the human's and where it does not read
 });
 export type BoardOutcome = z.infer<typeof OutcomeSchema>;
 
@@ -204,6 +259,7 @@ export const BoardTaskSchema = z.object({
   reopens: z.array(ReopenSchema).optional(), // the set's version 6: the human's reopens, oldest first; likewise
   files: TaskFiles.optional(), // the set's version 7: the task's files; read only under readTakesFiles
   deferred: nullable(BoardDeferralSchema).optional(), // the set's version 8: the deferral that stands; the service drops it from a read under 8 (L14)
+  closings: Closings.optional(), // the set's version 9: the closings that made no outcome, oldest first; an entry that does not read left out (L35)
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
 
@@ -242,6 +298,7 @@ export const BoardWaitingSchema = z.object({
       target: BoardTargetSchema,
       form: Int1.optional(), // the set's version 6
       deferred: OutcomeDeferred, // the set's version 8
+      by: OutcomeBy, // the set's version 9
     }),
   ),
   set: Int1.optional(), // the set's version 6
@@ -282,6 +339,10 @@ export const BoardActLineSchema = z.discriminatedUnion('act', [
   // whole call that holds either.
   z.strictObject({ ...head, act: z.literal('defer'), revision: Int1, text: actText(0), until: nullable(Day.refine(isCalendarDay, 'a day the calendar has')), wake: Wake }),
   z.strictObject({ ...head, act: z.literal('undefer') }),
+  // The set's version 9 (§43): the human's dismissal, closing an open task as done with nobody told, naming the revision
+  // the card showed, with a note that may be empty, and no wake and no files. A door older than 9 refuses the whole call
+  // that holds one.
+  z.strictObject({ ...head, act: z.literal('dismiss'), revision: Int1, text: actText(0) }),
 ]);
 export type BoardActLine = z.infer<typeof BoardActLineSchema>;
 
@@ -346,6 +407,21 @@ export const BoardDeferVerdictSchema = z.union([
 export type BoardDeferVerdict = z.infer<typeof BoardDeferVerdictSchema>;
 
 /**
+ * The door's verdicts on a `dismiss` (the set's version 9, §43): applied, the task `done` at its revision, with no outcome
+ * and nobody told; `stale` names an open task at another revision; `closed` a closed one; `unknown`; and `key-reused`. They
+ * stand apart from BoardVerdictSchema, as a reopen's and a defer's do, since a changed member of that union would break the
+ * wire (L36): they ride `dismissed`, beside the verdicts.
+ */
+export const BoardDismissVerdictSchema = z.union([
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('applied'), task: TaskId, revision: Int1, state: z.literal('done') }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('stale'), task: TaskId, revision: Int1, state: z.literal('open') }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('closed'), task: TaskId, revision: Int1, state: z.enum(['done', 'declined', 'withdrawn']) }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('unknown'), task: TaskId }),
+  z.object({ v: z.literal(1), key: Uuid, act: z.literal('dismiss'), verdict: z.literal('refused'), reason: z.literal('key-reused') }),
+]);
+export type BoardDismissVerdict = z.infer<typeof BoardDismissVerdictSchema>;
+
+/**
  * The door's refusal of a line that names a file the store does not hold (the set's version 7, Y12), kept by its key. It
  * stands apart from BoardVerdictSchema as a reopen's verdict does, since a changed member of that union would break the
  * wire (Y21): a line answered so is named by its key in `fileMissing`, beside the verdicts.
@@ -371,14 +447,16 @@ const cannot = { ok: z.literal(false), why: BoardUnreadableSchema, detail: z.str
 const takesFiles = z.literal(true).optional();
 // B8's L16: the service that answered judges and sends deferrals; absent from a service of before B8
 const takesDefers = z.literal(true).optional();
+// B8's L36: the service that answered sends dismissals; absent from a service of before B8's M5
+const takesDismisses = z.literal(true).optional();
 
 /**
  * The board, or why it cannot be read. `wakesMaws`: MAWS on this machine starts a MAWS-run session an act asked to
  * wake (P12); absent in everything B2 builds, and read as no. B3's service fills it. `files` (B7): the service reads and
  * stages files. `defers` (B8): the service hands on a task's deferral only from a reader that judged it, and sends a
- * `defer` and an `undefer`.
+ * `defer` and an `undefer`. `dismisses` (B8's M5): the service sends a `dismiss`.
  */
-export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional(), files: takesFiles, defers: takesDefers }), z.object(cannot)]);
+export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional(), files: takesFiles, defers: takesDefers, dismisses: takesDismisses }), z.object(cannot)]);
 export type BoardRead = z.infer<typeof BoardReadSchema>;
 
 /**
@@ -390,7 +468,7 @@ export type BoardRead = z.infer<typeof BoardReadSchema>;
 export const showsLater = (read: BoardRead | null): boolean => read !== null && read.ok && read.defers === true && setTakesDefer(read.board.set);
 
 /** One task, none (the store holds no such task), or why it cannot be read. */
-export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional(), files: takesFiles, defers: takesDefers }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
+export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional(), files: takesFiles, defers: takesDefers, dismisses: takesDismisses }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
 export type TaskRead = z.infer<typeof TaskReadSchema>;
 
 /**
@@ -398,10 +476,11 @@ export type TaskRead = z.infer<typeof TaskReadSchema>;
  * and every other in `verdicts`, each list in its lines' order; `reopened` is absent where the call held no reopen (W12).
  * B7's Y21: the keys of the lines the door refused `file-missing` are in `fileMissing`, in their lines' order, and absent
  * where none was. B8's L15: a `defer`'s and an `undefer`'s verdicts are in `deferred`, in their lines' order, absent where
- * the call held neither.
+ * the call held neither. B8's L36: a `dismiss`'s verdicts are in `dismissed`, in their lines' order, absent where the
+ * call held none.
  */
 export const BoardActResultSchema = z.union([
-  z.object({ ok: z.literal(true), verdicts: z.array(BoardVerdictSchema), reopened: z.array(BoardReopenVerdictSchema).optional(), fileMissing: z.array(Uuid).optional(), deferred: z.array(BoardDeferVerdictSchema).optional() }),
+  z.object({ ok: z.literal(true), verdicts: z.array(BoardVerdictSchema), reopened: z.array(BoardReopenVerdictSchema).optional(), fileMissing: z.array(Uuid).optional(), deferred: z.array(BoardDeferVerdictSchema).optional(), dismissed: z.array(BoardDismissVerdictSchema).optional() }),
   z.object({ ok: z.literal(false), why: z.enum(['refused', 'busy', 'failed', 'not-installed', 'not-runnable', 'old-sminos']), message: z.string() }),
 ]);
 export type BoardActResult = z.infer<typeof BoardActResultSchema>;

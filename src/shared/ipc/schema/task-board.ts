@@ -15,7 +15,9 @@
 //
 // The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41, L14 to L16): what crosses gains
 // a task's and an outcome's `deferred`, a read's `defers` and `taskBoard.act`'s `deferred`, each an optional property of
-// the model's answers; a defer and an undefer are lines like any, strings the service reads.
+// the model's answers; a defer and an undefer are lines like any, strings the service reads. B8's M5 (the same document's
+// §46, L35 and L36): a closing's `by` and `dismissed`, an outcome's `by`, a task's `closings`, a read's `dismisses` and
+// `taskBoard.act`'s `dismissed`, each optional likewise; a dismiss is a line like any.
 import * as z from 'zod';
 import { ATTACHED_PAGE_BYTES } from '../../attached-files/kinds';
 import { BoardActResultSchema, BoardFileReadSchema, BoardReadSchema, BoardStageSchema, BoardUnreadableSchema, TaskReadSchema } from '../../task-board/model';

@@ -32,11 +32,17 @@
 // come, a task an older door closed and the human reopened), so every task of a read whose `set` is absent or under 8
 // loses its `deferred`, and so does each of its outcomes, here, where the reader's answer is parsed and before anything
 // reads it; every read answered says the service does so (`defers: true`).
+//
+// The Task Board's B8 (M5; the same document's §46, L35 and L36): a `dismiss` goes to the door as its bytes like any
+// line, and its verdict is read under its own schema and answered in `dismissed`. Who closed a task (a closing's `by` and
+// `dismissed`, an outcome's `by`, a task's `closings`) passes as the model parsed it, whatever the reader's `set`: no reader
+// judges it, so an older one hands on what the store holds; every read answered says the service sends a dismissal
+// (`dismisses: true`).
 import { readFile, realpath, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ATTACHED_PAGE_BYTES, VIDEO_MAX } from '@shared/attached-files/kinds';
 import { BOARD_ACT_MAX, readLine, readTellLine } from '@shared/task-board/lines';
-import { BoardDeferVerdictSchema, BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStagedSchema, BoardVerdictSchema, BoardWaitingSchema, isFileId, isTaskId, setTakesDefer, type BoardActLine, type BoardActResult, type BoardDeferVerdict, type BoardFileRead, type BoardRead, type BoardReopenVerdict, type BoardStageRefusal, type BoardStaged, type BoardTask, type BoardUnreadable, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
+import { BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStagedSchema, BoardVerdictSchema, BoardWaitingSchema, isFileId, isTaskId, setTakesDefer, type BoardActLine, type BoardActResult, type BoardDeferVerdict, type BoardDismissVerdict, type BoardFileRead, type BoardRead, type BoardReopenVerdict, type BoardStageRefusal, type BoardStaged, type BoardTask, type BoardUnreadable, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
 import { locateCommand, locateSminos, type LocateDeps, type Located, type ProofCache, type SminosCli } from '../sheet/locate';
 import { SHEET_TIMING } from '../sheet/timing';
 import { boardEnvironment, runBoard, type BoardInput, type BoardRun, type BoardSink } from './cli';
@@ -108,9 +114,9 @@ export interface TaskBoardFiles {
 
 type Cannot = { ok: false; why: BoardUnreadable; detail: string };
 // A line handed to the door, as its verdict is matched and read: by its key, under a reopen's schema, a defer's or an
-// undefer's (B8, which keeps the act so a verdict of the other one is no answer), or the others'; one that names files
-// may be answered `file-missing` (B7)
-type ActLine = { key: string; reopen: boolean; defer?: 'defer' | 'undefer'; files?: boolean };
+// undefer's (B8, which keeps the act so a verdict of the other one is no answer), a dismiss's (B8's M5), or the others';
+// one that names files may be answered `file-missing` (B7)
+type ActLine = { key: string; reopen: boolean; defer?: 'defer' | 'undefer'; dismiss?: true; files?: boolean };
 const namesFiles = (line: BoardActLine): boolean => (line.act === 'done' || line.act === 'decline' || line.act === 'comment') && line.files !== undefined;
 
 // B8's L14: a task of a reader older than the set's version 8, with no `deferred` of its own nor on any outcome
@@ -282,12 +288,13 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   }
 
   // B7's Y23: every read this service answers says it reads and stages files; B8's L16, that it judges and sends
-  // deferrals, a reader older than the set's version 8 losing every `deferred` it handed on (L14)
+  // deferrals, a reader older than the set's version 8 losing every `deferred` it handed on (L14); and B8's L36, that it
+  // sends dismissals
   const snapshot = (printed: unknown): BoardRead | null => {
     const parsed = BoardSnapshotSchema.safeParse(printed);
     if (!parsed.success) return null;
     const board = setTakesDefer(parsed.data.set) ? parsed.data : { ...parsed.data, tasks: parsed.data.tasks.map(unjudged) };
-    return { ok: true, board, files: true, defers: true };
+    return { ok: true, board, files: true, defers: true, dismisses: true };
   };
   const board = coalesced(() => read<BoardRead>(['task', 'list', '--json'], snapshot));
   const closed = coalesced(() => read<BoardRead>(['task', 'list', '--closed', '--json'], snapshot));
@@ -299,9 +306,9 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   );
 
   // Exit 0's standard output: one verdict a line, matched to the lines by key, each read under the schema of its line's
-  // act (a reopen's under its own, a defer's and an undefer's under theirs and of that act), and returned in the lines'
-  // order, a reopen's in `reopened`, a defer's and an undefer's in `deferred` and every other in `verdicts`; anything
-  // else is not an answer to this call.
+  // act (a reopen's under its own, a defer's and an undefer's under theirs and of that act, a dismiss's under its own),
+  // and returned in the lines' order, a reopen's in `reopened`, a defer's and an undefer's in `deferred`, a dismiss's in
+  // `dismissed` and every other in `verdicts`; anything else is not an answer to this call.
   function verdictsOf(stdout: string, lines: readonly ActLine[]): BoardActResult {
     const unreadable: BoardActResult = { ok: false, why: 'failed', message: MESSAGE.answer };
     const printed = stdout.split('\n').filter((line) => line.trim() !== '');
@@ -310,9 +317,10 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
     const verdicts: BoardVerdict[] = [];
     const reopened: BoardReopenVerdict[] = [];
     const deferred: BoardDeferVerdict[] = [];
+    const dismissed: BoardDismissVerdict[] = [];
     const fileMissing: string[] = [];
     const taken = new Set<number>();
-    for (const { key, reopen, defer, files } of lines) {
+    for (const { key, reopen, defer, dismiss, files } of lines) {
       const at = answers.findIndex((answer, i) => !taken.has(i) && typeof answer === 'object' && answer !== null && (answer as { key?: unknown }).key === key);
       if (at < 0) return unreadable;
       taken.add(at);
@@ -324,6 +332,10 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
         const parsed = BoardDeferVerdictSchema.safeParse(answers[at]);
         if (!parsed.success || parsed.data.act !== defer) return unreadable;
         deferred.push(parsed.data);
+      } else if (dismiss === true) {
+        const parsed = BoardDismissVerdictSchema.safeParse(answers[at]);
+        if (!parsed.success) return unreadable;
+        dismissed.push(parsed.data);
       } else {
         const parsed = BoardVerdictSchema.safeParse(answers[at]);
         if (parsed.success) verdicts.push(parsed.data);
@@ -331,7 +343,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
         else return unreadable;
       }
     }
-    return { ok: true, verdicts, ...(reopened.length > 0 && { reopened }), ...(fileMissing.length > 0 && { fileMissing }), ...(deferred.length > 0 && { deferred }) };
+    return { ok: true, verdicts, ...(reopened.length > 0 && { reopened }), ...(fileMissing.length > 0 && { fileMissing }), ...(deferred.length > 0 && { deferred }), ...(dismissed.length > 0 && { dismissed }) };
   }
 
   // Each line's verdict among what the door printed, by its key, or null: a reply cut short, or one with a line that
@@ -447,7 +459,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
           const parsed = BoardShownSchema.safeParse(printed);
           if (!parsed.success) return null;
           const { seq, task, set } = parsed.data;
-          return { ok: true, seq, task: setTakesDefer(set) ? task : unjudged(task), ...(set !== undefined && { set }), files: true, defers: true };
+          return { ok: true, seq, task: setTakesDefer(set) ? task : unjudged(task), ...(set !== undefined && { set }), files: true, defers: true, dismisses: true };
         },
         { 3: { ok: true, task: null } },
       );
@@ -463,7 +475,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       for (const [i, text] of texts.entries()) {
         const line = readLine(text);
         if (line === null) return { ok: false, why: 'refused', message: MESSAGE.line(i + 1) };
-        read.push({ key: line.key, reopen: line.act === 'reopen', ...((line.act === 'defer' || line.act === 'undefer') && { defer: line.act }), ...(namesFiles(line) && { files: true }) });
+        read.push({ key: line.key, reopen: line.act === 'reopen', ...((line.act === 'defer' || line.act === 'undefer') && { defer: line.act }), ...(line.act === 'dismiss' && { dismiss: true as const }), ...(namesFiles(line) && { files: true }) });
       }
       return door(texts, read, allowed);
     },

@@ -41,8 +41,8 @@
 // (exit 2), and a call of the door that holds a line with `files` exit 2 with nothing applied. At 5, as at 6 and as
 // above.
 //
-// The set's version 8 (the Task Board's B8, docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41), what it plays
-// unless told otherwise: every reader's answer says `set` 8, every task carries `deferred`, the stored record where its
+// The set's version 8 (the Task Board's B8, docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41): every reader's
+// answer says `set` 8 or more, every task carries `deferred`, the stored record where its
 // deferral stands by the pin's rule (the task open, the record whole, no done's or decline's outcome and no reopen after
 // it, its day null or after today) and null otherwise, and every outcome and waiting row its own, `{ until }` where a
 // deferral's outcome holds a day that reads and null otherwise; nothing is written when a day comes. Today is the date
@@ -50,6 +50,15 @@
 // `undefer-*` step is replayed as any door step. Played at 7 (or 6, or 5), it is an older sminos as it really reads: a
 // task's and an outcome's stored `deferred` handed on exactly as the store holds them, none on a waiting row, and a call
 // of the door that holds a `defer` or an `undefer` exits 2 with nothing applied.
+//
+// The set's version 9 (the same document's §46), what it plays unless told otherwise: every reader's answer says `set` 9,
+// every outcome and waiting row carries `by`, the stored closer where it reads (the pin's `closer_reads`: every member
+// there, a session id, a thread id or null, an alias and a project each a string or null) and null otherwise, every task
+// its `closings`, each stored entry as the pin's `closing_entry` reads it and the others left out (`[]` where none), and
+// its `closed` as stored but with `by` only where it reads and `dismissed` only where it is true. A staged `dismiss-*` step
+// is replayed as any door step. Played at 8 (or below), it is an older sminos as it really reads: each of those members
+// handed on exactly as the store holds it, none on a waiting row, and a call of the door that holds a `dismiss` exits 2
+// with nothing applied.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
 // step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
@@ -76,8 +85,8 @@
 // - FAKE_SMINOS_BOARD_EXIT: a file; while it exists, the next `act` takes the exit code it holds, removes it, and
 //   exits with that code having applied nothing.
 // - FAKE_SMINOS_TARGETS: the targets above.
-// - FAKE_SMINOS_BOARD_SET: a file holding the set's version to play, 8, 7, 6 or 5, read at each call, so that a test
-//   moves a running daemon's door between them; no file is 8.
+// - FAKE_SMINOS_BOARD_SET: a file holding the set's version to play, 9, 8, 7, 6 or 5, read at each call, so that a test
+//   moves a running daemon's door between them; no file is 9.
 // - FAKE_SMINOS_BOARD_TODAY: a file holding the date, YYYY-MM-DD, the readers judge a deferral's day by, read at each
 //   call; no file is the process's own local date.
 // And it exits 3 from `act` whenever CLAUDE_CODE_SESSION_ID is in its environment, as the door does.
@@ -91,8 +100,8 @@ import process from 'node:process';
 const env = process.env;
 const argv = process.argv.slice(2);
 const stdin = argv[0] === 'task' && argv[1] === 'act' ? readFileSync(0, 'utf8') : '';
-// The set's version this call plays: 8, or 7, 6 or 5 (an older sminos), as FAKE_SMINOS_BOARD_SET's file says
-const playing = process.env.FAKE_SMINOS_BOARD_SET && existsSync(process.env.FAKE_SMINOS_BOARD_SET) ? Number(readFileSync(process.env.FAKE_SMINOS_BOARD_SET, 'utf8').trim()) : 8;
+// The set's version this call plays: 9, or 8, 7, 6 or 5 (an older sminos), as FAKE_SMINOS_BOARD_SET's file says
+const playing = process.env.FAKE_SMINOS_BOARD_SET && existsSync(process.env.FAKE_SMINOS_BOARD_SET) ? Number(readFileSync(process.env.FAKE_SMINOS_BOARD_SET, 'utf8').trim()) : 9;
 if (env.FAKE_SMINOS_BOARD_HEARD) appendFileSync(env.FAKE_SMINOS_BOARD_HEARD, `${JSON.stringify({ argv, stdin })}\n`);
 
 if (argv[0] !== 'task') {
@@ -145,10 +154,11 @@ const replaceStore = (text) => {
 const number = (id) => BigInt(id.slice(1));
 const byNumber = (a, b) => (number(a.id) < number(b.id) ? -1 : number(a.id) > number(b.id) ? 1 : 0);
 const targets = () => (env.FAKE_SMINOS_TARGETS && existsSync(env.FAKE_SMINOS_TARGETS) ? readJson(env.FAKE_SMINOS_TARGETS) : {});
-if (![5, 6, 7, 8].includes(playing)) die(1, `stand-in board: FAKE_SMINOS_BOARD_SET names version ${playing}, not 5, 6, 7 or 8`);
+if (![5, 6, 7, 8, 9].includes(playing)) die(1, `stand-in board: FAKE_SMINOS_BOARD_SET names version ${playing}, not 5, 6, 7, 8 or 9`);
 const SIX = playing >= 6; // a reader's `set`, a task's times and reopens, an outcome's form, and the door's reopen
 const SEVEN = playing >= 7; // a line's files, the readers' files, `stage` and `file`
 const EIGHT = playing >= 8; // the readers' judged `deferred`, and the door's `defer` and `undefer`
+const NINE = playing >= 9; // the readers' `by` and `closings`, a closing's `by` and `dismissed` as they read, and the door's `dismiss`
 
 // The set's version 8: the date the readers judge a deferral's day by, YYYY-MM-DD
 function today() {
@@ -177,6 +187,26 @@ function deferredOf(task, day) {
 }
 // An outcome's `deferred` as the readers give it: `{ until }` where a deferral's outcome holds one that reads, else null
 const deferralOf = (outcome) => (isRecord(outcome.deferred) && 'until' in outcome.deferred && (outcome.deferred.until === null || aDay(outcome.deferred.until)) ? { until: outcome.deferred.until } : null);
+// The set's version 9: a closer as the pin's `closer_reads` reads one, and an outcome's or a closing's `by` where it reads
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const closerReads = (x) =>
+  isRecord(x) && ['thread', 'session', 'alias', 'project'].every((name) => name in x) && typeof x.session === 'string' && UUID.test(x.session) && (x.thread === null || (typeof x.thread === 'string' && UUID.test(x.thread))) && ['alias', 'project'].every((name) => x[name] === null || typeof x[name] === 'string');
+const byOf = (x) => (isRecord(x) && closerReads(x.by) ? x.by : null);
+// A task's `closed` as the readers give it: as stored, its `by` only where it reads and its `dismissed` only where it is true
+const readerClosed = (closed) => (isRecord(closed) ? Object.fromEntries(Object.entries(closed).filter(([name, value]) => !(name === 'by' && !closerReads(value)) && !(name === 'dismissed' && value !== true))) : closed);
+// A time in the store's form that the calendar and the clock have, as the pin's `_stamp_reads` reads one
+const STAMP = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
+const stampReads = (value) => typeof value === 'string' && STAMP.test(value) && Number(value.slice(0, 4)) >= 1 && !Number.isNaN(new Date(value).getTime()) && new Date(value).toISOString() === value;
+const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+// An entry of `closings` as the pin's `closing_entry` gives it, or null: a dismissal (without `by`) or a session's done
+// (without `dismissed`), a dismissal winning where both are there
+function closingEntry(x) {
+  if (!(isRecord(x) && x.how === 'done' && Number.isInteger(x.seq) && x.seq >= 1 && stampReads(x.at) && typeof x.text === 'string' && [...x.text].length <= 10_000 && !loneSurrogate.test(x.text))) return null;
+  const out = { how: 'done', seq: x.seq, at: x.at, text: x.text };
+  if (x.dismissed === true) return { ...out, dismissed: true };
+  return closerReads(x.by) ? { ...out, by: x.by } : null;
+}
+const closingsOf = (task) => (Array.isArray(task.closings) ? task.closings.map(closingEntry).filter((entry) => entry !== null) : []);
 // When a task last changed, as a reader of the set's version 6 gives it: the later of the stored time and every time
 // the task carries (each is the set's one form of a time, so the later is the greater string)
 const changedAt = (task) =>
@@ -200,11 +230,12 @@ function readerTask(task, given, day) {
   // From version 7 each outcome, comment and task also carries its `files`, `[]` where the store has none, and a
   // human's comment those of the outcome it names.
   const filesOf = (holder) => (Array.isArray(holder?.files) ? holder.files : []);
-  // From version 8 each outcome carries its `deferred`, and the task the deferral that stands on `day`.
-  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}) }));
+  // From version 8 each outcome carries its `deferred`, and the task the deferral that stands on `day`; from version 9
+  // each outcome its `by`, and the task its `closings` and its `closed` as they read.
+  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}) }));
   const comments = SEVEN ? (task.comments ?? []).map((comment) => ({ ...comment, files: comment.by === 'human' ? filesOf((task.outcomes ?? []).find((o) => o.key === comment.outcome)) : filesOf(comment) })) : task.comments;
   const times = SIX ? { updatedAt: changedAt(task), reopens: task.reopens ?? [] } : {};
-  return { ...task, ...(EIGHT ? { deferred: deferredOf(task, day) } : {}), outcomes, comments, ...times, ...(SEVEN ? { files: filesOf(task) } : {}), ...named, target, updated: task.agentSeq > task.seenSeq };
+  return { ...task, ...(EIGHT ? { deferred: deferredOf(task, day) } : {}), outcomes, comments, ...times, ...(SEVEN ? { files: filesOf(task) } : {}), ...(NINE ? { closed: readerClosed(task.closed), closings: closingsOf(task) } : {}), ...named, target, updated: task.agentSeq > task.seenSeq };
 }
 
 const [, verb, ...rest] = argv;
@@ -232,7 +263,7 @@ if (verb === 'list' || verb === 'show' || verb === 'waiting') {
         const retold = outcome.retold ?? null;
         const owed = outcome.wake === true && retold === null && (outcome.send === null || outcome.send.state === 'none');
         if (outcome.shown !== null && !owed) continue;
-        rows.push({ key: outcome.key, task: task.id, state: task.state, kind: outcome.kind, seq: outcome.seq, at: outcome.at, wake: outcome.wake, shown: outcome.shown, send: outcome.send, retold, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), target: targetOf(task, given) });
+        rows.push({ key: outcome.key, task: task.id, state: task.state, kind: outcome.kind, seq: outcome.seq, at: outcome.at, wake: outcome.wake, shown: outcome.shown, send: outcome.send, retold, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}), target: targetOf(task, given) });
       }
     }
     rows.sort((a, b) => a.seq - b.seq || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -268,6 +299,8 @@ if (!SIX && texts.some((text) => parse(text)?.act === 'reopen')) die(2, 'stand-i
 if (!SEVEN && texts.some((text) => parse(text)?.files !== undefined)) die(2, `stand-in board: a sminos of the set’s version ${playing} takes no line with files`);
 // One older than 8 knows no `defer` and no `undefer`: likewise
 if (!EIGHT && texts.some((text) => ['defer', 'undefer'].includes(parse(text)?.act))) die(2, `stand-in board: a sminos of the set’s version ${playing} knows no defer or undefer`);
+// One older than 9 knows no `dismiss`: likewise
+if (!NINE && texts.some((text) => parse(text)?.act === 'dismiss')) die(2, `stand-in board: a sminos of the set’s version ${playing} knows no dismiss`);
 
 const staged = existsSync(next)
   ? readdirSync(next)
