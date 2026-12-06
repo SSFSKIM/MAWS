@@ -9,11 +9,12 @@ import { readNotice } from './task-notice';
 
 /**
  * The rig's last step that a run may stop after (BOARD_APP_UNTIL): Concrete Steps' M5 list to step 8, the switch, then
- * the Task Board's B6 steps 9 to 14 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6) and its B7
- * steps 15 to 22 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8), the dry run's alone.
+ * the Task Board's B6 steps 9 to 14 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6), its B7
+ * steps 15 to 22 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8) and its B8 steps 23 to 30
+ * (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3), the dry run's alone.
  */
-export const APP_LAST_STEP = 22;
-/** A paid run's last step: B6's steps (9 to 14) and B7's (15 to 22) never run in one (each one's M6 and M8), so a paid run that reaches 8 is whole. */
+export const APP_LAST_STEP = 30;
+/** A paid run's last step: B6's steps (9 to 14), B7's (15 to 22) and B8's (23 to 30) never run in one (each one's M6, M8 and M3), so a paid run that reaches 8 is whole. */
 export const APP_LIVE_LAST_STEP = 8;
 /** The variable of a dry run, which spends nothing: never `MAWS_*LIVE*`, which the gate tool refuses without --live. */
 export const APP_DRY = 'BOARD_APP_DRY';

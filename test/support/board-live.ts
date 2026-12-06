@@ -25,8 +25,8 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
-/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's and 20 to 29 B7's, the dry run's alone. */
-export const LAST_STEP = 29;
+/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, 20 to 29 B7's and 30 to 37 B8's, the dry run's alone. */
+export const LAST_STEP = 37;
 /** A live run's last step: B6's steps never run in one (M6's Decisions), so a live run that reaches 11 is whole. */
 export const LIVE_LAST_STEP = 11;
 
@@ -646,8 +646,11 @@ export function outcomeProblems(outcome: Outcome | undefined, want: { key: strin
  */
 export const SET_B6 = 6;
 
-/** Why the installed command's reader (`sminos task list --json`'s output) is no set the B6 steps can run on; null when it is. */
-export function readerSetProblem(stdout: string): string | null {
+/**
+ * Why the installed command's reader (`sminos task list --json`'s output) is no set the steps can run on, `floor` or
+ * later (B6's, or B8's SET_B8); null when it is.
+ */
+export function readerSetProblem(stdout: string, floor = SET_B6): string | null {
   let read: unknown;
   try {
     read = JSON.parse(stdout);
@@ -656,7 +659,7 @@ export function readerSetProblem(stdout: string): string | null {
   }
   const set = (read as { set?: unknown } | null)?.set;
   if (typeof set !== 'number' || !Number.isInteger(set)) return 'the installed reader gives no set: it is older than the set’s version 6';
-  return set >= SET_B6 ? null : `the installed reader gives set ${set}, older than the set’s version ${SET_B6}`;
+  return set >= floor ? null : `the installed reader gives set ${set}, older than the set’s version ${floor}`;
 }
 
 /**
@@ -937,3 +940,77 @@ export function shownFilePath(text: string, home: string, id: string): string | 
   const escaped = `${home}/tasks/files/${id}.`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?:^|\\s)(${escaped}[a-z0-9]+)(?=\\s|$)`, 'm').exec(text)?.[1] ?? null;
 }
+
+// ---- B8's steps (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3's Concrete Steps) ---------------------
+/**
+ * The set's version from which B8's steps run: the board's SET_DEFERS (src/shared/task-board/model.ts, held equal by
+ * the test), the door that takes `defer` and `undefer` and readers that give a deferral.
+ */
+export const SET_B8 = 8;
+
+/**
+ * The two zones of the day's turn (L22), each a whole number of hours from UTC with no summer time: a deferral made
+ * from the rig's shell under the first, until the day after its date, stands while the daemon reads under the first,
+ * and has come under the second, whose date is always at least one day on (26 hours ahead of the first).
+ */
+export const ZONES = { behind: { name: 'Etc/GMT+12', hours: -12 }, ahead: { name: 'Pacific/Kiritimati', hours: 14 } } as const;
+
+/** The date, YYYY-MM-DD, at the moment `now` in the zone `hours` from UTC. */
+export const dayInZone = (now: number, hours: number): string => new Date(now + hours * 3_600_000).toISOString().slice(0, 10);
+
+/** How long from `now` until the date turns in the zone `hours` from UTC: a step that must not see it turn waits that out. */
+export const msToZoneMidnight = (now: number, hours: number): number => 86_400_000 - ((((now + hours * 3_600_000) % 86_400_000) + 86_400_000) % 86_400_000);
+
+/** The calendar day after `day` (YYYY-MM-DD). */
+export const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The day's turn at `now` (L22): the date under each zone, and the day the deferral names, the day after the first
+ * zone's. `turns`: the deferral stands under the first zone (its day after that zone's date) and has come under the
+ * second (its day not after that zone's date), which a 26 hours' lead always gives.
+ */
+export function zoneTurn(now: number): { behind: string; ahead: string; until: string; turns: boolean } {
+  const behind = dayInZone(now, ZONES.behind.hours);
+  const ahead = dayInZone(now, ZONES.ahead.hours);
+  const until = dayAfter(behind);
+  return { behind, ahead, until, turns: until > behind && until <= ahead };
+}
+
+/** An outcome of a deferral, as `sminos task show --json` holds it (§38). */
+export interface DeferOutcome extends Outcome {
+  form?: number;
+  deferred?: { until: string | null } | null;
+}
+
+/**
+ * What is wrong with the outcome a `defer` made (§38): a comment's kind with the note, form 4, its `deferred` naming
+ * the day; and what was sent for it, as `sent` says: `live`, a notice sent to the asker for the live alone (a running
+ * asker told `now`, the line's wake not true); `none`, nothing sent and nothing due (an asker told at its next start).
+ */
+export function deferOutcomeProblems(outcome: DeferOutcome | undefined, want: { key: string; until: string | null; text: string; session: string; sent: 'live' | 'none' }): string[] {
+  if (outcome === undefined) return [`no outcome ${want.key}`];
+  const problems: string[] = [];
+  if (outcome.kind !== 'comment' || outcome.text !== want.text) problems.push(`${want.key} is a ${outcome.kind} with ${JSON.stringify(outcome.text)}, not a deferral’s comment with ${JSON.stringify(want.text)}`);
+  if (outcome.form !== 4) problems.push(`${want.key} is of form ${JSON.stringify(outcome.form ?? null)}, not 4`);
+  if (outcome.deferred?.until !== want.until) problems.push(`${want.key}’s deferral names ${JSON.stringify(outcome.deferred ?? null)}, not until ${JSON.stringify(want.until)}`);
+  if (want.sent === 'none') {
+    if (outcome.send !== null && outcome.send !== undefined) problems.push(`${want.key} has a sending, ${JSON.stringify(outcome.send)}, where nothing is sent or due`);
+    return problems;
+  }
+  const send = outcome.send ?? {};
+  const expected: Record<string, unknown> = { state: 'sent', how: 'notice', liveOnly: true, session: want.session };
+  for (const [key, value] of Object.entries(expected)) if (send[key] !== value) problems.push(`${want.key}'s send has ${key} ${JSON.stringify(send[key])}, not ${JSON.stringify(value)}`);
+  return problems;
+}
+
+/**
+ * What is wrong with a start line's text (the plugin's start hooks' output, or a session's start context): each act it
+ * must name named whole (`deferred t9`, `marked t7 done`: not a longer id's), and none of `forbidden` (titles, notes).
+ */
+export function startNamesProblems(text: string, named: readonly string[], forbidden: readonly string[]): string[] {
+  const whole = (act: string) => new RegExp(`(?<![\\w])${act.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`).test(text);
+  return [...named.filter((act) => !whole(act)).map((act) => `it does not name “${act}”`), ...forbidden.filter((words) => words !== '' && text.includes(words)).map((words) => `it holds “${words}”`)];
+}
+
+/** The page's title over `blocking` open blocking tasks (K18): `(2) Tasks`, or `Tasks` alone over none. */
+export const pageTitleOf = (blocking: number): string => (blocking > 0 ? `(${blocking}) Tasks` : 'Tasks');

@@ -23,13 +23,16 @@
 // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8) adds steps 20 to 29, the dry
 // run's alone too: files the installed sminos copied, drawn and attached on the built page, a block run in a sealed frame,
 // the hourly sweep, and the sminos released before B7 over the store, after a refusal to run on any installed board but
-// the pinned set's or a later set's that keeps its acts (LATER_SETS).
+// the pinned set's or a later set's that keeps its acts (LATER_SETS). The Task Board's B8 (docs/doperpowers/plans/
+// 2026-12-04-task-board-b8-defer.md, M3) adds steps 30 to 37, the dry run's alone too: Defer and Move to Open on the built
+// page against the installed plugin's door, a deferral read as running by the door while its asker's stand-in runs (the
+// composite's A15), the day's turn by the daemon's zone (L22), and `sminos task defer` and `undefer` from the rig's shell.
 //
 // This file is no *.spec.ts, so the page's suite never collects it; its own config,
 // board-live.config.ts, is its whole selection. Every variable has a default (test/support/board-live.ts,
 // BoardLiveConfig): BOARD_LIVE_DOPERPOWERS (the git source cloned, the public repository), BOARD_LIVE_DOPERPOWERS_REF
 // (main), BOARD_LIVE_OUT (test-results/board-live, a new directory), BOARD_LIVE_CLAUDE (`claude` on PATH, else
-// ~/.local/bin/claude), BOARD_LIVE_BUDGET (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (29, the last step; a
+// ~/.local/bin/claude), BOARD_LIVE_BUDGET (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (37, the last step; a
 // run that stops before it says it is partial and fails). The model is Haiku, pinned. It comes from the run's own
 // variables where its environment carries a credential (MODEL_KEYS), else from ClaudeUsage's relay, looked at first
 // from this process; step 0 says which. No file names a credential. The package script installs Playwright's pinned
@@ -75,6 +78,7 @@ import {
   bashCallsFrom, boundFrom, commandProblems, CREDENTIAL_KEYS, rowsDiagnostic, daemonEntryChanges, daemonLogNames, doneNoticeProblems, engineDaemonEntry, pinnedModelProblems, preWakeDaemonProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, reopenMadeProblems, sendingsOf, spendBreach, taskLine, tasksNotices, textsOf, type BoardLiveConfig, type LogEvent,
   cardTimesOf, doneFromCard, latencyVerdict, logControlProblems, reopenEvidence, showHistoryProblem, softFailure, withdrawnThenReopenedProblem, writerAliases,
   OLDER_SMINOS, shownFilePath,
+  dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, SET_B8, startNamesProblems, ZONES, zoneTurn, type DeferOutcome,
 } from '../../../test/support/board-live';
 import { media, pinStaged } from '../../../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../../../test/support/task-board-html';
@@ -86,6 +90,7 @@ import {
   BOARD_BARRIER, boardConfig, boardSminos, daemonLogOf, wokenSessionProblems, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
   gitEnv, hookMember, logControl, nothingStarted, readerSetOk, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
   filesHeld, hourlyDuty, olderSminos, PROBE_NAME, releasedSetOk,
+  storeDigest, type StandIn,
 } from './board-live';
 import { Daemon, haltWaitsWhen, idle, ping, presences, refuseOnceHalted, removeScratch, Terminals, until } from './live';
 import { observe } from './observe';
@@ -114,6 +119,12 @@ const B6_TYPED = { done: 'Signed and scanned.', decline: 'The pass is not mine t
 // tasks it assigns
 const B7_ASKER = '5eed0000-0000-4000-8000-0000000000c7';
 const B7_TITLES = { shown: 'Rotate the signing key', plain: 'Check the old key' };
+// B8's steps (30 to 37): S, the asker whose stand-in runs while the door must read it running, and S2, a second member;
+// the tasks they assign, and what the person and the shell type
+const B8_ASKER = '5eed0000-0000-4000-8000-0000000000d8';
+const B8_SECOND = '5eed0000-0000-4000-8000-0000000000d9';
+const B8_TITLES = { first: 'Sign the berth contract', needed: 'Check the tide tables', second: 'Pay the harbour dues' };
+const B8_TYPED = { deferred: 'After the hull inspection.', done: 'Checked, all clear.', revised: 'Sign the berth contract for the winter' };
 // the clause of every notice the run expects: the session the scratch launched assigned each task itself
 const ASKER = { clause: 'asker', agent: null } as const;
 const ONE_CALL = (command: string, reply: string) => `Run exactly this in one Bash call, changing nothing, then reply with only ${reply}: ${command}`;
@@ -191,8 +202,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
   let failure: unknown = null;
   let cfg: BoardLiveConfig | null = null;
   // what the steps make, which the steps after them, a failure's evidence and the teardown read
-  const made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; guard: SpendGuard | null; stranger: { close(): Promise<void> } | null; probes: { close(): Promise<void> }[]; woken: Held | null; sid: string; asker: Held | null; daemonBefore: string[] | null } = {
-    s: null, daemon: null, terminals: null, browser: null, guard: null, stranger: null, probes: [], woken: null, sid: '', asker: null, daemonBefore: null,
+  const made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; guard: SpendGuard | null; stranger: { close(): Promise<void> } | null; probes: { close(): Promise<void> }[]; woken: Held | null; sid: string; asker: Held | null; daemonBefore: string[] | null; standIns: StandIn[] } = {
+    s: null, daemon: null, terminals: null, browser: null, guard: null, stranger: null, probes: [], woken: null, sid: '', asker: null, daemonBefore: null, standIns: [],
   };
   // the run's stop: the steps' deadline, the spend's cap passed, or the run's end. Every step races it, and from then
   // on every start refuses (the daemon, a terminal, a prompt, the browser, an act) and every wait stops (live.ts,
@@ -246,15 +257,16 @@ test('the board live: a terminal session assigns the human tasks and is answered
     // `session`: the step needs the terminal's session (each model step does), so a dry run logs it as skipped
     // `b6Step`: one of the Task Board's B6 steps (12 to 19), the dry run's alone (M6's Decisions): a live run's board holds B2's tasks
     // `b7Step`: one of the Task Board's B7 steps (20 to 29), the dry run's alone as B6's are (B7's M8)
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, session = model, b6Step = false, b7Step = false }: { model?: boolean; session?: boolean; b6Step?: boolean; b7Step?: boolean } = {}) => {
+    // `b8Step`: one of the Task Board's B8 steps (30 to 37), the dry run's alone as B6's are (B8's M3)
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, session = model, b6Step = false, b7Step = false, b8Step = false }: { model?: boolean; session?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
       if (dry && session) {
         log(label, { skipped: 'DRY: the step needs the terminal’s session' });
         return false;
       }
-      if (!dry && (b6Step || b7Step)) {
-        log(label, { skipped: `${b6Step ? 'B6' : 'B7'}’s steps are the dry run’s: a live run’s board holds B2’s tasks` });
+      if (!dry && (b6Step || b7Step || b8Step)) {
+        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : 'B8'}’s steps are the dry run’s: a live run’s board holds B2’s tasks` });
         return false;
       }
       try {
@@ -1518,6 +1530,298 @@ test('the board live: a terminal session assigns the human tasks and is answered
         await d.start(daemonEnv(scratch));
       }
     }, { b7Step: true });
+
+    // ---- 30 to 37: the Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3's Concrete Steps,
+    // the page's 1 to 8), the dry run's alone: Defer and Move to Open on the built page against the installed plugin's
+    // door, with no model. S and S2 are sessions the rig made members of the scratch project by the plugin's own start
+    // hooks (hookMember); S's stand-in is kept running until step 33, so the door reads S as running and tells it `now`
+    // (the composite's A15), and is stopped by the teardown whatever the run did. Every agent's act is run from the rig's
+    // shell. The board holds the open tasks the steps before left, so each count is read as theirs (B8's base) and B8's
+    // own on top; what an act did not make is read as B6's steps read it. The daemon stays under the second zone from
+    // step 35 on, so no deferral of a day that has come stands again.
+    const as8 = { CLAUDE_CODE_SESSION_ID: B8_ASKER };
+    const b8 = { first: '', needed: '', second: '' };
+    let b8Since = '';
+    let b8Base = { open: 0, blocking: 0 };
+    let b8Live: StandIn | null = null;
+    const plugin = dirname(dirname(scratch.sminos));
+    const laterTab = () => page.getByRole('tab', { name: new RegExp(`^${BOARD_WORDS.later}`) });
+    const boardTabs = () => page.locator('[data-task-list] [role="tab"]');
+    /** The board's counts as drawn: the Open tab's and the title's over B8's base, and the Later tab's. */
+    const b8Counts = async (want: { open: number; blocking: number; later: number }, timeout = MEASURED) => {
+      await expect(openTab(), 'the Open tab’s count').toHaveText(`${BOARD_WORDS.open}${b8Base.open + want.open}`, { timeout });
+      await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
+      await expect(page, 'the title’s count of open blocking tasks').toHaveTitle(pageTitleOf(b8Base.blocking + want.blocking), { timeout });
+    };
+    /** The last line of a command's output, read as its verdict. */
+    const verdictLine = (stdout: string) => JSON.parse(stdout.trim().split('\n').at(-1) ?? 'null') as Record<string, unknown> | null;
+    /** A choice of a card's Defer menu pressed, its own wake box left as it opens: the line sent, and the door's verdict on it. */
+    const deferFrom = async (id: string, item: 'tomorrow' | 'next-week' | 'no-date') => {
+      await press(page, id, BOARD_WORDS.defer).click(); // opens the menu: no act
+      const menu = page.locator(`[data-task-defer-menu="${id}"]`);
+      await expect(menu).toBeVisible({ timeout: 15_000 });
+      const wakeRow = menu.locator('[data-task-defer-wake]');
+      const wakeDrawn = (await wakeRow.count()) > 0;
+      if (wakeDrawn) await expect(wakeRow, 'the menu’s own wake box, clear at its opening').toHaveAttribute('data-state', 'unchecked');
+      const sent = page.waitForRequest((r) => isAct(r) && /"act":"defer"/.test(r.postData() ?? ''), WAIT);
+      const pressedAt = Date.now();
+      await act(menu.locator(`[data-task-defer="${item}"]`));
+      const request = await sent;
+      const line = JSON.parse(request.postData()!.trim()) as { act: string; task: string; revision: number; text: string; until: string | null; wake: boolean | null };
+      const answer = (await (await request.response())!.json()) as { deferred?: { act: string; verdict: string; told?: string; outcome?: string; revision?: number }[] };
+      return { line, verdict: answer.deferred?.[0], pressedAt, wakeDrawn };
+    };
+    /** A deferral's outcome, once what was sent for it has settled (`sent` true: a sending made; false: none, at once). */
+    const deferOutcomeOf = async (id: string, key: string, sent: boolean) =>
+      until(`${key}’s sending settled`, 30_000, async () => {
+        const o = ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key) as DeferOutcome | undefined;
+        return o !== undefined && (!sent || o.send?.state === 'sent') ? o : null;
+      }).catch(async () => ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key) as DeferOutcome | undefined);
+    /** The plugin's start hooks run for S as at its next start (its stand-in started for them and ended after): what they printed. */
+    const startLineOf = async (sid: string) => {
+      const started = await hookMember(scratch, plugin, sid);
+      return started.hooks.map((h) => h.stdout).join('\n');
+    };
+    const b8Forbidden = [...Object.values(B8_TITLES), B8_TYPED.deferred, B8_TYPED.done];
+    // B8's two seconds, judged as B6's are on the machine as it was when B8's steps began
+    const b8Load = machineLoad();
+    const b8Started = Date.now();
+    const twoSeconds8 = (label: string, from: number) => {
+      const verdict = latencyVerdict(label, Date.now() - from, 2_000, b8Load, b8Started);
+      expect(verdict.problem, label).toBeNull();
+      return verdict;
+    };
+
+    // ---- 30 (B8's 1): the installed reader at 8 or more; S (its stand-in running) and S2 members; three tasks assigned --
+    await step(30, 'b8-assigned', async () => {
+      b8Since = new Date(Date.now() - 1_000).toISOString();
+      const { set } = await readerSetOk(scratch, SET_B8); // a SetupFault: the run stops here
+      const standing = await openTasks(scratch);
+      expect(standing.filter((t) => t.deferred).map((t) => t.id), 'no deferral before B8’s steps').toEqual([]);
+      b8Base = { open: standing.length, blocking: standing.filter((t) => t.class === 'blocking').length };
+      const member = await hookMember(scratch, plugin, B8_ASKER, scratch.work, { keep: true });
+      made.standIns.push(member.standIn!);
+      b8Live = member.standIn;
+      const second = await hookMember(scratch, plugin, B8_SECOND);
+      const hooked = (m: typeof member) => ({ hooks: m.hooks.map((h) => ({ command: h.command, status: h.status })), member: m.member, after: m.after });
+      put('30-member.json', JSON.stringify({ S: hooked(member), S2: hooked(second) }, null, 2));
+      expect.soft(await stoppedMemberProblem(scratch, B8_SECOND), 'S2 a stopped member').toBeNull();
+      const assign = async (args: string[], asker: string) => {
+        const r = await shell(['task', 'assign', ...args], { CLAUDE_CODE_SESSION_ID: asker });
+        expect(r.status, r.stderr).toBe(0);
+        return /^(t[0-9]+) /.exec(r.stdout)![1]!;
+      };
+      b8.first = await assign(['--class', 'blocking', '--title', B8_TITLES.first], B8_ASKER);
+      b8.needed = await assign(['--class', 'needed', '--title', B8_TITLES.needed], B8_ASKER);
+      b8.second = await assign(['--class', 'blocking', '--title', B8_TITLES.second], B8_SECOND);
+      const tasks = await openTasks(scratch);
+      const target = (id: string) => tasks.find((t) => t.id === id)?.target;
+      // A15's first half: the door reads S, its stand-in running, as running, so an act on its tasks tells it now
+      for (const id of [b8.first, b8.needed]) expect(target(id), `${id} asked by S, running`).toMatchObject({ session: B8_ASKER, state: 'running' });
+      expect(target(b8.second), `${b8.second} asked by S2, stopped`).toMatchObject({ session: B8_SECOND, state: 'stopped' });
+      put('30-list.txt', (await shell(['task', 'list'])).stdout);
+      return { set, base: b8Base, ids: b8, member: member.member, second: { member: second.member, after: second.after }, targets: tasks.filter((t) => Object.values(b8).includes(t.id)).map((t) => ({ id: t.id, class: t.class, state: t.target.state })) };
+    }, { b8Step: true });
+
+    // ---- 31 (B8's 2): the three under Open, the tabs reading Open, Later, Closed; the title counts two more -----------
+    await step(31, 'b8-open', async () => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await page.goto(board);
+      await expect(boardTabs(), 'three tabs').toHaveText([new RegExp(`^${BOARD_WORDS.open}\\d+$`), new RegExp(`^${BOARD_WORDS.later}\\d+$`), BOARD_WORDS.closed], { timeout: 30_000 });
+      await openTab().click();
+      for (const id of Object.values(b8)) await expect(row(page, id), `${id} under Open`).toBeVisible({ timeout: 15_000 });
+      await b8Counts({ open: 3, blocking: 2, later: 0 });
+      await picture(page, '31-open');
+      return { tabs: await boardTabs().allInnerTexts(), title: await page.title() };
+    }, { b8Step: true });
+
+    // ---- 32 (B8's 3): Defer's Tomorrow on the first blocking task, a note typed: under Later; told now; one notice -----
+    let b8Tomorrow = '';
+    await step(32, 'b8-tomorrow', async () => {
+      const before = await chatSince(scratch, b8Since);
+      await row(page, b8.first).click();
+      await field(page, b8.first).fill(B8_TYPED.deferred);
+      const { line, verdict, pressedAt, wakeDrawn } = await deferFrom(b8.first, 'tomorrow');
+      expect(line, 'one defer of the card’s task at its revision, the note, a day').toMatchObject({ act: 'defer', task: b8.first, revision: 1, text: B8_TYPED.deferred, until: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+      b8Tomorrow = line.until!;
+      // A15: applied and told now, the door reading S running while its stand-in runs
+      expect(verdict, 'applied, told now').toMatchObject({ act: 'defer', verdict: 'applied', told: 'now' });
+      await b8Counts({ open: 2, blocking: 1, later: 1 });
+      const underLater = twoSeconds8('the task under Later from the press', pressedAt);
+      await expect(openTab(), 'the list stays on Open').toHaveAttribute('aria-selected', 'true');
+      await expect(row(page, b8.first), 'gone from Open').toHaveCount(0);
+      await laterTab().click();
+      await expect(row(page, b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(/^until /, { timeout: 15_000 });
+      await row(page, b8.first).click();
+      await expect(card(page, b8.first).locator('[data-task-deferred]'), 'the card says so, its day').toHaveAttribute('data-task-deferred', b8Tomorrow, { timeout: 15_000 });
+      const shown = await taskOf(scratch, b8.first);
+      expect({ state: shown.state, revision: shown.revision, until: shown.deferred?.until }, 'open at revision 1, deferred to that day').toEqual({ state: 'open', revision: 1, until: b8Tomorrow });
+      const outcome = await deferOutcomeOf(b8.first, verdict!.outcome!, true);
+      expect(deferOutcomeProblems(outcome, { key: verdict!.outcome!, until: b8Tomorrow, text: B8_TYPED.deferred, session: B8_ASKER, sent: 'live' }), 'form 4, sent for the live alone').toEqual([]);
+      const fresh = await until('the deferral’s notice in the project’s log', 30_000, async () => {
+        const got = tasksNotices(newEvents(before, await chatSince(scratch, b8Since)));
+        return got.length > 0 ? got : null;
+      }).catch(async () => tasksNotices(newEvents(before, await chatSince(scratch, b8Since))));
+      expect(doneNoticeProblems(fresh, { notice: { kind: 'deferred', task: b8.first, words: B8_TYPED.deferred, clause: 'asker', agent: null, until: b8Tomorrow }, session: B8_ASKER }).map(writers.text), 'one new tasks notice: the deferral, its day and its note, to S').toEqual([]);
+      await picture(page, '32-later');
+      return { line: { act: line.act, task: line.task, revision: line.revision, until: line.until, wake: line.wake }, wakeDrawn, verdict, underLater, notices: fresh.length };
+    }, { b8Step: true });
+
+    // ---- 33 (B8's 4): S's stand-in stopped; "No date" on the needed task: nothing sent, nothing due, no notice; S's
+    // start line names both deferrals ----------------------------------------------------------------------------------
+    await step(33, 'b8-no-date', async () => {
+      await b8Live?.stop();
+      await until('S a stopped member', 15_000, async () => (await stoppedMemberProblem(scratch, B8_ASKER)) === null);
+      const before = await chatSince(scratch, b8Since);
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 33, ${b8.needed}`);
+      await openTab().click();
+      await row(page, b8.needed).click();
+      await expect(card(page, b8.needed)).toBeVisible({ timeout: 15_000 });
+      const { line, verdict, pressedAt, wakeDrawn } = await deferFrom(b8.needed, 'no-date');
+      expect(line, 'a defer with no day and no note').toMatchObject({ act: 'defer', task: b8.needed, revision: 1, text: '', until: null });
+      expect(verdict, 'applied, told at the next start').toMatchObject({ act: 'defer', verdict: 'applied', told: 'next-start' });
+      await b8Counts({ open: 1, blocking: 1, later: 2 });
+      const underLater = twoSeconds8('the needed task under Later from the press', pressedAt);
+      expect(deferOutcomeProblems(await deferOutcomeOf(b8.needed, verdict!.outcome!, false), { key: verdict!.outcome!, until: null, text: '', session: B8_ASKER, sent: 'none' }), 'nothing sent, nothing due').toEqual([]);
+      expect(await nothingStarted(scratch, B8_ASKER, 5_000), 'nothing started for S').toBeNull();
+      const after = await chatSince(scratch, b8Since);
+      expect(logControlProblems(before, after, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(writers.events(tasksNotices(newEvents(before, after))), 'no notice added').toEqual([]);
+      await laterTab().click();
+      await expect(row(page, b8.needed).locator('[data-task-until]'), 'no date on its row').toHaveText(BOARD_WORDS.noDateRow, { timeout: 15_000 });
+      await picture(page, '33-later-two');
+      const startLine = await startLineOf(B8_ASKER);
+      put('33-start-line.txt', startLine);
+      expect(startNamesProblems(startLine, [`deferred ${b8.first}`, `deferred ${b8.needed}`], b8Forbidden), 'S’s start line names both deferrals').toEqual([]);
+      return { line: { until: line.until, wake: line.wake }, wakeDrawn, verdict, underLater, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 34 (B8's 5): Move to Open on the first task: under Open and counted; nothing made but the deferral's end ------
+    await step(34, 'b8-move-to-open', async () => {
+      const before = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b8Since) };
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 34, ${b8.first}`);
+      await laterTab().click();
+      await row(page, b8.first).click();
+      const sent = page.waitForRequest((r) => isAct(r) && /"act":"undefer"/.test(r.postData() ?? ''), WAIT);
+      const pressedAt = Date.now();
+      await act(press(page, b8.first, BOARD_WORDS.moveToOpen));
+      const request = await sent;
+      expect(JSON.parse(request.postData()!.trim()), 'one undefer, nothing else').toEqual({ v: 1, key: expect.any(String), act: 'undefer', task: b8.first });
+      const answer = (await (await request.response())!.json()) as { deferred?: { verdict: string }[] };
+      expect(answer.deferred?.[0], 'applied').toMatchObject({ act: 'undefer', verdict: 'applied' });
+      await b8Counts({ open: 2, blocking: 2, later: 1 });
+      const underOpen = twoSeconds8('the task under Open from the press', pressedAt);
+      await openTab().click();
+      await expect(row(page, b8.first), 'its row under Open').toBeVisible({ timeout: 15_000 });
+      expect((await taskOf(scratch, b8.first)).deferred ?? null, 'no deferral stands').toBeNull();
+      const after = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b8Since) };
+      put('34-sendings.json', reopenEvidence(writers, before, after, ownLine));
+      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(reopenMadeProblems(before, after).map(writers.text), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      await picture(page, '34-moved-to-open');
+      return { underOpen, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 35 (B8's 6): S2's task deferred from the shell by the zone (L22): under Later while the daemon reads under the
+    // first zone; under Open once it reads under the second; the store byte for byte the same -----------------------------
+    await step(35, 'b8-zones', async () => {
+      // the first zone's date must not turn while the step runs: a turn close ahead is waited out
+      const close = msToZoneMidnight(Date.now(), ZONES.behind.hours);
+      if (close < 5 * 60_000) await sleep(close + 5_000);
+      const turn = zoneTurn(Date.now());
+      await d.stop();
+      await d.start(daemonEnv(scratch, { TZ: ZONES.behind.name }));
+      const revision = (await taskOf(scratch, b8.second)).revision;
+      const deferred = await shell(['task', 'defer', `${b8.second}@${revision}`, '--until', turn.until], { TZ: ZONES.behind.name });
+      expect(deferred.status, deferred.stderr).toBe(0);
+      expect(verdictLine(deferred.stdout), 'applied under the first zone').toMatchObject({ act: 'defer', verdict: 'applied', task: b8.second });
+      await page.goto(board);
+      await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 30_000 });
+      await b8Counts({ open: 1, blocking: 1, later: 2 }, 30_000);
+      await laterTab().click();
+      await expect(row(page, b8.second), 'S2’s task under Later').toBeVisible({ timeout: 15_000 });
+      await picture(page, '35a-behind');
+      const digest = storeDigest(scratch);
+      await d.stop();
+      await d.start(daemonEnv(scratch, { TZ: ZONES.ahead.name }));
+      await page.goto(board);
+      await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 30_000 });
+      await b8Counts({ open: 2, blocking: 2, later: 1 }, 30_000);
+      await openTab().click();
+      await expect(row(page, b8.second), 'S2’s task under Open, its day come').toBeVisible({ timeout: 15_000 });
+      expect(storeDigest(scratch), 'the store’s file as it was').toBe(digest);
+      await picture(page, '35b-ahead');
+      put('35-zones.json', JSON.stringify({ zones: ZONES, turn, digest, verdict: verdictLine(deferred.stdout) }, null, 2));
+      return { turn, digest };
+    }, { b8Step: true });
+
+    // ---- 36 (B8's 7): the needed task, under Later, marked done from its card with a note: closed as from Open --------
+    await step(36, 'b8-done', async () => {
+      await laterTab().click();
+      await row(page, b8.needed).click();
+      await field(page, b8.needed).fill(B8_TYPED.done);
+      const box = card(page, b8.needed).getByRole('checkbox');
+      const boxDrawn = (await box.count()) > 0;
+      if (boxDrawn && (await box.isChecked())) await box.click();
+      const sent = page.waitForRequest((r) => isAct(r) && /"act":"done"/.test(r.postData() ?? ''), WAIT);
+      await act(press(page, b8.needed, BOARD_WORDS.done));
+      const request = await sent;
+      const line = JSON.parse(request.postData()!.trim()) as Record<string, unknown>;
+      expect(line, 'a done of the deferred task, with the note').toMatchObject({ act: 'done', task: b8.needed, text: B8_TYPED.done });
+      const answer = (await (await request.response())!.json()) as { verdicts?: { verdict: string; told?: string; outcome?: string }[] };
+      expect(answer.verdicts?.[0], 'applied, told at the next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
+      await b8Counts({ open: 2, blocking: 2, later: 0 });
+      await closedTab().click();
+      await expect(row(page, b8.needed), 'under Closed').toBeVisible({ timeout: 15_000 });
+      const shown = await taskOf(scratch, b8.needed);
+      expect({ state: shown.state, deferred: shown.deferred ?? null }, 'done, no deferral').toEqual({ state: 'done', deferred: null });
+      const done = (shown.outcomes ?? []).find((o) => o.key === answer.verdicts![0]!.outcome);
+      expect({ kind: done?.kind, text: done?.text, send: done?.send ?? null, deferred: done?.deferred ?? null }, 'a done’s outcome, as any done’s').toEqual({ kind: 'done', text: B8_TYPED.done, send: null, deferred: null });
+      expect(done?.form, 'not a deferral’s form').not.toBe(4);
+      expect(await nothingStarted(scratch, B8_ASKER, 5_000), 'nothing started for S').toBeNull();
+      await picture(page, '36-closed');
+      const startLine = await startLineOf(B8_ASKER);
+      put('36-start-line.txt', startLine);
+      expect(startNamesProblems(startLine, [`marked ${b8.needed} done`], b8Forbidden), 'S’s start line names the done').toEqual([]);
+      return { boxDrawn, line: { act: line.act, task: line.task, wake: line.wake }, verdict: answer.verdicts![0] };
+    }, { b8Step: true });
+
+    // ---- 37 (B8's 8): `sminos task defer` and `undefer` from the rig's shell; stale after a revise, and a past day ------
+    await step(37, 'b8-terminal', async () => {
+      const later = dayInZone(Date.now() + 30 * 86_400_000, 0); // after today in every zone
+      const ran: Record<string, { status: number | null; verdict: Record<string, unknown> | null }> = {};
+      const run = async (name: string, args: string[], extra: Record<string, string> = {}) => {
+        const r = await shell(args, extra);
+        ran[name] = { status: r.status, verdict: verdictLine(r.stdout) };
+        return { ...r, verdict: ran[name]!.verdict };
+      };
+      const deferred = await run('defer', ['task', 'defer', `${b8.first}@1`, '--until', later]);
+      const returnedAt = Date.now();
+      expect(deferred.status, deferred.stderr).toBe(0);
+      expect(deferred.verdict).toMatchObject({ act: 'defer', verdict: 'applied', task: b8.first });
+      await b8Counts({ open: 1, blocking: 1, later: 1 });
+      const underLater = twoSeconds8('the task under Later from the command’s return', returnedAt);
+      const undeferred = await run('undefer', ['task', 'undefer', b8.first]);
+      expect(undeferred.status, undeferred.stderr).toBe(0);
+      expect(undeferred.verdict).toMatchObject({ act: 'undefer', verdict: 'applied', task: b8.first });
+      const again = await run('undefer-again', ['task', 'undefer', b8.first]);
+      expect(again.status, 'the same command again: exit 3').toBe(3);
+      expect(again.verdict).toMatchObject({ act: 'undefer', verdict: 'open', task: b8.first });
+      const revised = await run('revise', ['task', 'revise', b8.first, '--title', B8_TYPED.revised], as8);
+      expect(revised.status, revised.stderr).toBe(0);
+      const stale = await run('stale', ['task', 'defer', `${b8.first}@1`]);
+      expect(stale.status, 'stale: exit 3').toBe(3);
+      expect(stale.verdict).toMatchObject({ act: 'defer', verdict: 'stale', task: b8.first, revision: 2 });
+      const past = await run('until-past', ['task', 'defer', `${b8.first}@2`, '--until', '2020-01-01']);
+      expect(past.status, 'until-past: exit 3').toBe(3);
+      expect(past.verdict).toMatchObject({ act: 'defer', verdict: 'refused', reason: 'until-past' });
+      await b8Counts({ open: 2, blocking: 2, later: 0 });
+      await openTab().click();
+      await expect(row(page, b8.first), 'still under Open').toBeVisible({ timeout: 15_000 });
+      put('37-terminal.json', JSON.stringify({ later, ran }, null, 2));
+      await picture(page, '37-terminal');
+      return { later, underLater, ran };
+    }, { b8Step: true });
     expect(said.filter((text) => /error/i.test(text) && !/ERR_CONNECTION_REFUSED|WebSocket connection to .* failed|Failed to load resource/.test(text)), 'no console errors on the person’s tab beyond the daemon’s absences').toEqual([]);
   } catch (error) {
     failure = error;
@@ -1545,7 +1849,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
  * of the scratch swept, the spend counted, and the scratch removed only when a scan shows nothing of it left. Each wait
  * is bounded. Answers what it could not do, which fails the run.
  */
-async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; stranger: { close(): Promise<void> } | null; probes: { close(): Promise<void> }[]; guard: SpendGuard | null; woken: Held | null; sid: string; daemonBefore: string[] | null }, cfg: BoardLiveConfig | null, record: (line: Record<string, unknown>) => unknown, active: Promise<void> | null): Promise<string[]> {
+async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; terminals: Terminals | null; browser: BrowserContext | null; stranger: { close(): Promise<void> } | null; probes: { close(): Promise<void> }[]; guard: SpendGuard | null; woken: Held | null; sid: string; daemonBefore: string[] | null; standIns: StandIn[] }, cfg: BoardLiveConfig | null, record: (line: Record<string, unknown>) => unknown, active: Promise<void> | null): Promise<string[]> {
   const faults: string[] = [];
   const attempt = async (what: string, ms: number, work: () => unknown) => {
     try {
@@ -1571,6 +1875,8 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
   const acts = await quiesce(processOps, heldPids(s), s.marks, 30_000);
   if (acts.length > 0) faults.push(`acts released at the barrier still run: ${acts.join(', ')}`);
   if (made.daemon) await attempt('the daemon', 40_000, () => made.daemon!.stop());
+  // a session's stand-in a step left running (B8's S), ended and its record removed, whatever the steps did
+  for (const standIn of made.standIns) await attempt(`the stand-in ${standIn.pid}`, 20_000, () => standIn.stop());
   // the door's environment record holds the run's credentials: gone once its writer, D, has stopped, kept scratch or not
   await attempt('removing the door’s environment record', 5_000, () => removeDoorRecords(s));
   if (made.terminals) await attempt('the terminals', 45_000, () => made.terminals!.closeAll());

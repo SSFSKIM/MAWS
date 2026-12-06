@@ -17,8 +17,9 @@ import {
   LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
   reopenEvidence, softFailure, writerAliases, doneFromCard, namingProcesses,
   LATER_SETS, OLDER_SMINOS, olderSminosProblem, pinnedSet, releasedSetProblem, shownFilePath,
+  dayAfter, dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, SET_B8, startNamesProblems, ZONES, zoneTurn,
 } from './board-live';
-import { SET_REOPENS } from '@shared/task-board/model';
+import { SET_DEFERS, SET_REOPENS } from '@shared/task-board/model';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
   root: '/work/maws',
@@ -121,7 +122,7 @@ describe('the run’s variables', () => {
     [{ BOARD_LIVE_BUDGET: '0' }, /positive/],
     [{ BOARD_LIVE_BUDGET: 'lots' }, /positive/],
     [{ BOARD_LIVE_UNTIL: '2.5' }, /whole number/],
-    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 29/],
+    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 37/],
     [{ BOARD_LIVE_OUT: '/home/someone/evidence' }, /test-results\/ \(ignored by git\) or a temporary directory/],
     [{ BOARD_LIVE_OUT: 'docs/evidence' }, /test-results/],
     [{ BOARD_LIVE_OUT: '/tmp' }, /test-results/],
@@ -879,5 +880,64 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     expect(shownFilePath(text, '/tmp/b2l.y/s', id), 'another home').toBeNull();
     expect(shownFilePath(text, '/tmp/b2l.x/s', 'f'.repeat(64)), 'a file it does not print').toBeNull();
     expect(shownFilePath(`${text}\n  again.png  image/png  445 bytes  /tmp/b2l.x/s/tasks/files/${id}.png`, '/tmp/b2l.x/s', id), 'printed twice, the one path').toBe(`/tmp/b2l.x/s/tasks/files/${id}.png`);
+  });
+});
+
+describe('B8’s steps: the reader at 8, the day’s turn by the zone, a deferral’s outcome, the start line, the page’s title', () => {
+  it('holds the installed reader to the set’s version 8, the board’s own for a door that takes a deferral', () => {
+    expect(SET_B8).toBe(SET_DEFERS);
+    expect(readerSetProblem('{"v":1,"set":8,"seq":0,"tasks":[]}', SET_B8)).toBeNull();
+    expect(readerSetProblem('{"v":1,"set":9,"seq":0,"tasks":[]}', SET_B8), 'a later set keeps the deferral').toBeNull();
+    expect(readerSetProblem('{"v":1,"set":7,"seq":0,"tasks":[]}', SET_B8)).toMatch(/set 7, older than the set’s version 8/);
+    expect(readerSetProblem('{"v":1,"set":7,"seq":0,"tasks":[]}'), 'B6’s floor still 6').toBeNull();
+  });
+
+  it('turns the day between the two zones at every hour of a day, across a month’s and a year’s end', () => {
+    expect(ZONES.behind.hours - ZONES.ahead.hours).toBe(-26);
+    for (const start of ['2026-12-31T00:00:00Z', '2026-02-28T00:00:00Z', '2028-02-28T00:00:00Z']) {
+      for (let minutes = 0; minutes < 24 * 60; minutes += 17) {
+        const at = Date.parse(start) + minutes * 60_000;
+        const turn = zoneTurn(at);
+        expect(turn.turns, new Date(at).toISOString()).toBe(true);
+        expect(turn.until > turn.behind && turn.until <= turn.ahead).toBe(true);
+      }
+    }
+    // 11:00 UTC: 23:00 the day before under the first zone, 01:00 two days on under the second
+    expect(zoneTurn(Date.parse('2026-12-31T11:00:00Z'))).toEqual({ behind: '2026-12-30', ahead: '2027-01-01', until: '2026-12-31', turns: true });
+    expect(zoneTurn(Date.parse('2026-12-31T13:00:00Z'))).toEqual({ behind: '2026-12-31', ahead: '2027-01-01', until: '2027-01-01', turns: true });
+    expect(dayInZone(Date.parse('2026-12-05T10:00:00Z'), 14)).toBe('2026-12-06');
+    expect(dayAfter('2028-02-28')).toBe('2028-02-29');
+    expect(dayAfter('2026-12-31')).toBe('2027-01-01');
+    // the first zone's date turns at noon UTC
+    expect(msToZoneMidnight(Date.parse('2026-12-05T11:58:00Z'), ZONES.behind.hours)).toBe(120_000);
+    expect(msToZoneMidnight(Date.parse('2026-12-05T12:00:00Z'), ZONES.behind.hours)).toBe(86_400_000);
+    expect(msToZoneMidnight(Date.parse('2026-12-05T09:30:00Z'), ZONES.ahead.hours)).toBe(30 * 60_000);
+  });
+
+  it('reads a deferral’s outcome: form 4, its day, and sent for the live alone or not at all', () => {
+    const sent = { state: 'sent', how: 'notice', liveOnly: true, session: 'S' };
+    const outcome = { key: 't1.1', kind: 'comment', text: 'after the release', form: 4, deferred: { until: '2099-12-10' }, send: sent };
+    const want = { key: 't1.1', until: '2099-12-10', text: 'after the release', session: 'S', sent: 'live' as const };
+    expect(deferOutcomeProblems(outcome, want)).toEqual([]);
+    expect(deferOutcomeProblems(undefined, want)).toEqual(['no outcome t1.1']);
+    expect(deferOutcomeProblems({ ...outcome, form: 1 }, want)).toEqual(['t1.1 is of form 1, not 4']);
+    expect(deferOutcomeProblems({ ...outcome, deferred: { until: null } }, want)).toEqual(['t1.1’s deferral names {"until":null}, not until "2099-12-10"']);
+    expect(deferOutcomeProblems({ ...outcome, send: { ...sent, liveOnly: false } }, want)).toEqual(["t1.1's send has liveOnly false, not true"]);
+    expect(deferOutcomeProblems({ ...outcome, kind: 'done' }, want)[0]).toMatch(/is a done/);
+    const quiet = { ...outcome, deferred: { until: null }, text: '', send: null };
+    expect(deferOutcomeProblems(quiet, { ...want, until: null, text: '', sent: 'none' })).toEqual([]);
+    expect(deferOutcomeProblems({ ...quiet, send: { state: 'due' } }, { ...want, until: null, text: '', sent: 'none' })[0]).toMatch(/where nothing is sent or due/);
+  });
+
+  it('holds a start line to each act named whole, and to none of the titles and notes', () => {
+    const line = 'tasks: the human acted on 3 of your tasks: deferred t2; deferred t12; marked t7 done. Read one: sminos task show t2';
+    expect(startNamesProblems(line, ['deferred t2', 'deferred t12', 'marked t7 done'], ['Sign the lease', 'after the release'])).toEqual([]);
+    expect(startNamesProblems('…: deferred t12. Read one', ['deferred t1'], [])).toEqual(['it does not name “deferred t1”']);
+    expect(startNamesProblems(line, [], ['t12; marked'])).toEqual(['it holds “t12; marked”']);
+  });
+
+  it('writes the page’s title over its open blocking tasks', () => {
+    expect(pageTitleOf(2)).toBe('(2) Tasks');
+    expect(pageTitleOf(0)).toBe('Tasks');
   });
 });
