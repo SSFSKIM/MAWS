@@ -395,9 +395,9 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     sent = lists();
     const connected = () => q.log().split('\n').filter((line) => line.includes('endpoint: connected to the hub')).length;
     const links = connected();
-    q.proxy.refuse(true);
+    q.proxy.cut();
     await sleep(1_500);
-    q.proxy.refuse(false);
+    q.proxy.mend();
     await until(() => connected() > links && lists() > sent, 'a list after the reconnect');
     expect(await storeOf(from)).toEqual([]);
     // the sheet that was waiting when the kind first synced raised none at any time
@@ -430,7 +430,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const lists = () => q.proxy.bodies.filter((b) => b.path === '/machine/store/list').length;
     const connected = () => q.log().split('\n').filter((line) => line.includes('endpoint: connected to the hub')).length;
     const outage = async () => {
-      q.proxy.refuse(true);
+      q.proxy.cut();
       await until(() => q.log().lastIndexOf('endpoint: the hub connection') > q.log().lastIndexOf('endpoint: connected to the hub'), 'the hub link down');
       return { uploads: q.proxy.bodies.length, links: connected(), lists: lists() };
     };
@@ -447,7 +447,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const restored = async (before: { uploads: number; links: number; lists: number }) => {
       await sleep(2_000);
       expect(q.proxy.bodies.length).toBe(before.uploads); // nothing reached the hub
-      q.proxy.refuse(false);
+      q.proxy.mend();
       await until(() => connected() > before.links && lists() > before.lists, 'the link back, and a list on it');
     };
 

@@ -7,6 +7,7 @@
 // directory until its write set is whole: while it is held nothing is moved aside, and the endpoint's start completes the
 // set from it (provision.ts). `unenroll` takes the directory back to unenrolled: the private keys destroyed, their ids
 // kept, the enrollment's other files moved to a `stale-<time>/` of its own (state/unenroll.ts).
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
@@ -244,6 +245,14 @@ const FleetKeptSchema = FleetPaceSchema.extend({ of: StoreOfSchema });
 const QuestionSecretSchema = z.strictObject({ v: z.literal(1), of: StoreOfSchema, secret: Hex64Text });
 
 /**
+ * The board kind's notice key (the hosted store's H3, T5; src/endpoint/tasks/kind.ts): 32 random bytes under which a
+ * private count's notice ids are keyed, so they name no task to whoever tries each number. Made at its first need under
+ * one enrollment (`of`, as `store-synced.json`). Absent, out of shape or another enrollment's, a new one is made: each
+ * private count is then announced once more, as a number.
+ */
+const StoreTaskKeySchema = z.strictObject({ v: z.literal(1), of: StoreOfSchema, key: Hex64Text });
+
+/**
  * The hosted store's record of answers (the H2 plan, M3; src/endpoint/store/answered.ts): each press this machine
  * answered, by its key, with the answer's parts as they were sent and when the hub confirmed each. A press in shape is
  * kept with its fingerprint, kind, record and signing time, and its lines whose verdict follows (null: not read yet); one
@@ -350,6 +359,7 @@ export type StoreOf = StoreSyncedFile['of'];
 export type StoreAnsweredFile = z.infer<typeof StoreAnsweredSchema>;
 export type FleetKeptFile = z.infer<typeof FleetKeptSchema>;
 export type QuestionSecretFile = z.infer<typeof QuestionSecretSchema>;
+export type StoreTaskKeyFile = z.infer<typeof StoreTaskKeySchema>;
 export type WebAuthnFile = z.infer<typeof WebAuthnSchema>;
 export type LegacyFile = z.infer<typeof LegacySchema>;
 export type HostsFile = z.infer<typeof HostsSchema>;
@@ -379,6 +389,7 @@ export const FILES = {
   storeAnswered: 'store-answered.json', // the hosted store's H2: what this machine answered of each press
   fleetKept: 'fleet-kept.json', // Fleet View's FV2: the reader's pace and copies
   questionSecret: 'question-secret.json', // the hosted store's H4: what a private count's notice ids are keyed under
+  storeTaskKey: 'store-task-key.json', // the hosted store's H3: the board kind's notice key
   webauthn: 'webauthn.json',
   hosts: 'hosts.json',
   delegation: 'delegation.json',
@@ -413,6 +424,8 @@ export class EndpointState {
   #fleetKept: FleetKeptFile | null | undefined = undefined;
   /** The same for the `question` kind's secret (read only where that kind is given). */
   #questionSecret: QuestionSecretFile | null | undefined = undefined;
+  /** The same for the board kind's notice key (read only where that kind asks). */
+  #storeTaskKey: StoreTaskKeyFile | null | undefined = undefined;
   #uid: number | undefined = undefined;
   #log: (line: string) => void = () => {};
   #now: () => number = Date.now;
@@ -632,6 +645,28 @@ export class EndpointState {
     const held = this.#questionSecret;
     return held !== null && sameStoreOf(held.of, of) ? Uint8Array.from(Buffer.from(held.secret, 'hex')) : null;
   }
+  /**
+   * The board kind's notice key under `of`, which must be the enrollment held now (`storeOf`): the one kept under it, or
+   * one made now and kept. Throws where `of` is not the enrollment held or the key cannot be written.
+   */
+  taskNoticeKey(of: StoreOf): Uint8Array {
+    if (this.#storeTaskKey === undefined) {
+      const path = join(this.dir, FILES.storeTaskKey);
+      try {
+        this.#storeTaskKey = checkPrivateFile(path, this.#uid) ? (StoreTaskKeySchema.safeParse(parseJson(fs.readFileSync(path, 'utf8'))).data ?? null) : null;
+      } catch {
+        this.#storeTaskKey = null;
+      }
+    }
+    const held = this.#storeTaskKey;
+    if (held !== null && sameStoreOf(held.of, of)) return Buffer.from(held.key, 'hex');
+    const now = this.storeOf();
+    if (now === null || !sameStoreOf(now, of)) throw new Error('store-task-key.json is not written: it would be made under another enrollment than the one held');
+    const value = StoreTaskKeySchema.parse({ v: 1, of, key: randomBytes(32).toString('hex') });
+    this.#write(FILES.storeTaskKey, value);
+    this.#storeTaskKey = value;
+    return Buffer.from(value.key, 'hex');
+  }
   /** What the hosted store answered of each press, where it was made under `of`; null otherwise (or when nothing is). */
   storeAnswered(of: StoreOf): StoreAnsweredFile['presses'] | null {
     const held = this.#readStoreAnswered();
@@ -813,6 +848,7 @@ export class EndpointState {
       this.#storeAnswered = null;
       this.#fleetKept = null;
       this.#questionSecret = null;
+      this.#storeTaskKey = null;
     }
     this.#setAuthority(authority);
     return moved;
@@ -860,6 +896,7 @@ export class EndpointState {
     this.#storeAnswered = null;
     this.#fleetKept = null;
     this.#questionSecret = null;
+    this.#storeTaskKey = null;
     this.#projectsHeld = {};
     this.#delegation = null;
     this.#provisioning = null;

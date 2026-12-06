@@ -6,10 +6,20 @@
 // alone, so a refused link carries no destination that a middle click, a context menu or a drag could follow, and a path
 // is decoded once, by the same code for the policy and for the drawn link. The actions provider names every action the
 // transcript's own parts can reach, so none falls through to the app's.
+//
+// MAWS issue 1073 (as a task card's links since B7c, ../task-board/TaskLink.tsx): a path link naming no reference, and an image
+// whose source is such a path, where the host opens paths (`openPath`, the app), is the transcript's own path link or
+// image chip, which reads its line (`#L42`, `:42`) and opens the file as it is now through the actions provider's
+// `openFile`, for the session the sheet is of and, for a subagent's question, naming the subagent (`agent`), so the open
+// meets the same gates as that link in the transcript; elsewhere it is refused, its title saying it opens in the app. A
+// relative path where the window does not hold that session (`sessionHeld`) is refused too, its title saying so: it
+// resolves against that session's folder alone. A link naming a reference opens the captured copy in the card, as before.
 import { createContext, useContext, useMemo, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import type { SheetReference } from '@shared/sheet/model';
 import { Markdown } from '../transcript/view/markdown/Markdown';
-import { OwnTranscriptActionsProvider } from '../transcript/view/context';
+import { pathOf as transcriptPathOf, TranscriptLink } from '../transcript/view/markdown/Link';
+import { OwnTranscriptActionsProvider, type TranscriptActions } from '../transcript/view/context';
+import { SHEET_WORDS as W } from './copy';
 import type { SheetHost } from './host';
 import { Tip } from '../ui/tip';
 
@@ -17,24 +27,31 @@ export type SheetLinkAction = { kind: 'open'; url: string } | { kind: 'reference
 
 const WEB = /^https?:/i;
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-const LINE = /(?:#L\d+|:\d+)$/; // `src/x.ts#L42` and `src/x.ts:42` name a line of the file
+const PATH = 'maws-path:';
+const IMAGE = 'maws-image:';
+// Whether a path stands alone, as B7c's task links read one: absolute, or the machine's home (`~`, `~/…`, which the open
+// expands under it); a relative one resolves against the session's folder. Not @shared/files/named's own rule, which
+// would load the daemon's reader into the page and desk-web.
+const standsAlone = (path: string) => path.startsWith('/') || path === '~' || path.startsWith('~/');
 
-/** The file a path link names: its destination decoded once (as written, or as `maws-path:<path>`), a line suffix aside. */
+// The path a link stands for, as written: a path link's (`maws-path:<path>`, or a destination with no scheme), or an image
+// chip's source that has none (`maws-image:<source>`); null for any other link
+function pathOf(url: string): string | null {
+  if (url.startsWith(PATH)) return url.slice(PATH.length);
+  if (url.startsWith(IMAGE)) return SCHEME.test(url.slice(IMAGE.length)) ? null : url.slice(IMAGE.length);
+  return SCHEME.test(url) ? null : url;
+}
+
+/** The file a path link names: its path (`pathOf`) as the transcript's link reads it, decoded once, its line (a range, a column) aside. */
 function linkedPath(url: string): string | null {
-  const path = url.startsWith('maws-path:') ? url.slice('maws-path:'.length) : SCHEME.test(url) ? null : url;
-  if (path === null || path === '') return null;
-  let decoded = path;
-  try {
-    decoded = decodeURI(path);
-  } catch {
-    // an undecodable path is matched as written
-  }
-  return decoded.replace(LINE, '');
+  const path = pathOf(url);
+  return path === null || path === '' ? null : transcriptPathOf(path).path;
 }
 
 /**
- * What a link of a card's Markdown does: an `http` or `https` link opens through the host; a path that is one of the
- * question's references (its `path` or its `abs`) opens that reference; anything else is refused (null).
+ * What a link of a card's Markdown does: an `http` or `https` link opens through the host; a path (a path link's, or an
+ * image's source) that is one of the question's references (its `path` or its `abs`) opens that reference; anything else
+ * is refused (null), save the path the card's link opens where its host opens paths (MAWS issue 1073, `SheetLink`).
  */
 export function sheetLinkAction(url: string, references: readonly SheetReference[]): SheetLinkAction {
   if (WEB.test(url)) return { kind: 'open', url };
@@ -49,6 +66,15 @@ interface LinkScope {
   onReference(reference: SheetReference): void;
 }
 const LinkScopeContext = createContext<LinkScope | null>(null);
+
+// A link refused, with no destination; `title`, why, where a path link is refused (MAWS issue 1073)
+function Refused({ title, children }: { title?: string; children?: ReactNode }) {
+  return (
+    <a aria-disabled="true" data-link-refused="" {...(title !== undefined && { title })}>
+      {children}
+    </a>
+  );
+}
 
 function activateOnKey(event: KeyboardEvent<HTMLElement>, run: () => void): void {
   if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -79,19 +105,37 @@ function SheetLink({ href, children }: ComponentProps<'a'>): ReactNode {
   }
   if (action?.kind === 'reference') {
     const open = () => scope?.onReference(action.reference);
+    // an image inside a link's text (`[![shot](ref.png)](b.md)`): its press is the image's alone, as the transcript's image chip's
+    const own = href?.startsWith(IMAGE) === true;
     return (
       <Tip content={action.reference.path} description={action.reference.path}>
-        <span role="button" tabIndex={0} className="transcript-inline-link" data-chip="path" onClick={open} onKeyDown={(event) => activateOnKey(event, open)}>
+        <span
+          role="button"
+          tabIndex={0}
+          className="transcript-inline-link"
+          data-chip="path"
+          onClick={(event) => {
+            if (own) event.stopPropagation();
+            open();
+          }}
+          onKeyDown={(event) => {
+            if (own && (event.key === 'Enter' || event.key === ' ')) event.stopPropagation();
+            activateOnKey(event, open);
+          }}
+        >
           {children}
         </span>
       </Tip>
     );
   }
-  return (
-    <a aria-disabled="true" data-link-refused="">
-      {children}
-    </a>
-  );
+  // MAWS issue 1073: a path naming no reference, a path link's or an image's, opened as the transcript's own where the host opens paths
+  const path = href?.startsWith(PATH) || href?.startsWith(IMAGE) ? pathOf(href) : null;
+  if (path !== null) {
+    if (scope?.host.openPath === undefined) return <Refused title={W.opensInApp}>{children}</Refused>;
+    if (scope.host.sessionHeld === false && !standsAlone(path)) return <Refused title={W.sessionNotHere}>{children}</Refused>;
+    return <TranscriptLink href={href}>{children}</TranscriptLink>;
+  }
+  return <Refused>{children}</Refused>;
 }
 
 export interface SheetMarkdownProps {
@@ -99,14 +143,24 @@ export interface SheetMarkdownProps {
   references: readonly SheetReference[];
   host: SheetHost;
   onReference(reference: SheetReference): void;
+  agent?: string; // MAWS issue 1073: the subagent that asked the question, whose text a path link stands in; absent: the session
+  conversation?: string; // with `agent`: the engine session it asked in (the sheet's own), whose subagent's transcript names the link
 }
 
-export function SheetMarkdown({ markdown, references, host, onReference }: SheetMarkdownProps) {
+export function SheetMarkdown({ markdown, references, host, onReference, agent, conversation }: SheetMarkdownProps) {
   const scope = useMemo((): LinkScope => ({ references, host, onReference }), [references, host, onReference]);
+  const { openPath } = host;
+  const actions = useMemo(
+    (): Partial<TranscriptActions> | undefined =>
+      openPath === undefined
+        ? undefined
+        : { openFile: (path, line, _session, options) => openPath(path, line, { main: options?.main === true, ...(agent !== undefined && { agent, ...(conversation !== undefined && { conversation }) }) }) },
+    [openPath, agent, conversation],
+  );
   return (
     <div className="min-w-0" data-sheet-markdown="">
       <LinkScopeContext.Provider value={scope}>
-        <OwnTranscriptActionsProvider>
+        <OwnTranscriptActionsProvider actions={actions}>
           <Markdown markdown={markdown} live={false} link={SheetLink} />
         </OwnTranscriptActionsProvider>
       </LinkScopeContext.Provider>

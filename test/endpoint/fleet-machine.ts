@@ -67,39 +67,32 @@ net.Server.prototype.listen = function (...args) {
   );
 }
 
+/** A request body sent under `/machine/store/`: its path, its text, its bytes as sent, and when the proxy had it whole. */
+export type CapturedBody = { path: string; body: string; raw: Buffer; at: number };
+
 /** An HTTP proxy to `upstream` that keeps every request body sent under `/machine/store/`; upgrades are piped as they come. */
 export class CaptureProxy {
-  /** While true, every connection is ended as it comes, and none open is kept: the hub cannot be reached. */
-  #refusing = false;
-
   private constructor(
     private readonly server: Server,
     readonly url: string,
-    readonly bodies: Array<{ path: string; body: string }>,
+    readonly bodies: CapturedBody[],
     private readonly sockets: Set<Socket>,
-  ) {
-    server.on('connection', (s: Socket) => {
-      if (this.#refusing) s.destroy();
-    });
-  }
-
-  /** The hub unreachable (`true`: every open connection ended, each new one ended as it comes) or reachable again. */
-  refuse(on: boolean): void {
-    this.#refusing = on;
-    if (on) for (const s of this.sockets) s.destroy();
-  }
+    private readonly away: { cut: boolean },
+  ) {}
 
   static async start(upstream: string): Promise<CaptureProxy> {
     const target = new URL(upstream);
     const host = `${target.hostname}:${target.port}`;
-    const bodies: Array<{ path: string; body: string }> = [];
+    const bodies: CapturedBody[] = [];
     const sockets = new Set<Socket>();
+    const away = { cut: false };
     const server = createServer((req, res) => {
+      if (away.cut) return void req.socket.destroy();
       const chunks: Buffer[] = [];
       req.on('data', (chunk: Buffer) => chunks.push(chunk));
       req.on('end', () => {
         const body = Buffer.concat(chunks);
-        if ((req.url ?? '').startsWith('/machine/store/')) bodies.push({ path: req.url!, body: body.toString('utf8') });
+        if ((req.url ?? '').startsWith('/machine/store/')) bodies.push({ path: req.url!, body: body.toString('utf8'), raw: body, at: Date.now() });
         const up = httpRequest({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: { ...req.headers, host }, agent: false }, (answer) => {
           res.writeHead(answer.statusCode ?? 502, answer.headers);
           answer.pipe(res);
@@ -112,6 +105,7 @@ export class CaptureProxy {
       });
     });
     server.on('upgrade', (req, socket: Socket, head: Buffer) => {
+      if (away.cut) return void socket.destroy();
       const up = connect(Number(target.port), target.hostname, () => {
         const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
         for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i]!.toLowerCase() === 'host' ? host : req.rawHeaders[i + 1]}`);
@@ -131,7 +125,22 @@ export class CaptureProxy {
       s.on('close', () => sockets.delete(s));
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-    return new CaptureProxy(server, `http://127.0.0.1:${(server.address() as { port: number }).port}`, bodies, sockets);
+    return new CaptureProxy(server, `http://127.0.0.1:${(server.address() as { port: number }).port}`, bodies, sockets, away);
+  }
+
+  /** The hub away from this machine (the hosted store's H3, M5): every connection ended, and each new one, until `mend`. */
+  cut(): void {
+    this.away.cut = true;
+    for (const s of this.sockets) s.destroy();
+  }
+
+  mend(): void {
+    this.away.cut = false;
+  }
+
+  /** The bytes uploaded from the `from`th body on, joined: what a search for a file's bytes reads. */
+  uploadedBytes(from = 0): Buffer {
+    return Buffer.concat(this.bodies.slice(from).map((b) => b.raw));
   }
 
   /** The bodies uploaded from the `from`th on, joined: what a search for a literal string reads. */

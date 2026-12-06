@@ -25,6 +25,12 @@
 // an upload in pieces, handed whole to `sminos task stage -`. Both copies live under the daemon's own directory
 // (`copies`), never under the sminos home, which nothing here opens. A line's files go to the door as the bytes given,
 // like any line, and a `file-missing` verdict is read under its own schema and answered by its key in `fileMissing`.
+//
+// The hosted store's H3 (M2; docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T3, T7, T9): what the board's
+// kind syncs and presses through, apart from the two interfaces above (`TaskBoardStore`). `whole` is one run of
+// `sminos task list --all --json`, each task handed on as the parsed object the reader printed, never under the
+// model, which drops what it does not know and is pinned at an older version of the set than an installed sminos prints.
+// `handLine` is one run of the door with one line, never sent again and unread: its exit and what it printed.
 import { readFile, realpath, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ATTACHED_PAGE_BYTES, VIDEO_MAX } from '@shared/attached-files/kinds';
@@ -36,6 +42,7 @@ import { boardEnvironment, runBoard, type BoardInput, type BoardRun, type BoardS
 import { createHeldCopies, createUploads, FILE_TIMING, UPLOAD_WORDS, writeAll, type Fetched, type OpenCopy } from './files';
 import { BOARD_TIMING, type BoardTiming } from './timing';
 import { WAKE } from './waker';
+import type { TaskHanded, TaskWhole } from '@shared/task-store/source';
 
 export interface TaskBoardServiceDeps {
   home: Promise<string>; // the sminos home, as the sheet's service gets it
@@ -97,6 +104,22 @@ export interface TaskBoardFiles {
   stageCommit(upload: string, allowed?: () => boolean): Promise<BoardStageCommit>;
   stageDrop(upload: string): void;
   stageBytes(bytes: Uint8Array, allowed?: () => boolean): Promise<BoardStageCommit>; // the three in one, for the page's route
+}
+
+/**
+ * The hosted store's H3 (M2): what the board's kind reads and presses through, apart from TaskBoardService so that
+ * nothing that serves the board's surfaces is handed it.
+ */
+export interface TaskBoardStore {
+  // sminos task list --all --json: the open tasks and the closed ones its store keeps, from one read at one `seq`, each
+  // as the parsed object the reader printed. Coalesced as the other readers are, and read by §8's table of exits; an
+  // answer past BOARD_OUTPUT_MAX is unreadable, so a board too large for its reader gives no list
+  whole(): Promise<({ ok: true } & TaskWhole) | { ok: false; why: BoardUnreadable; detail: string }>;
+  // One run of the door with `text` as its one line, bounded by `actMs`, never sent again: its exit and every JSON object
+  // it printed on standard output, one a line, unread. A text that holds a line break runs nothing. `stands` is asked
+  // immediately before the door is started, once the command is found (T7: the kind's look, which the waits for the
+  // spine and the command must not outlast); false there, and nothing runs, answered `moved`
+  handLine(text: string, stands: () => boolean): Promise<TaskHanded>;
 }
 
 type Cannot = { ok: false; why: BoardUnreadable; detail: string };
@@ -193,7 +216,20 @@ const parsedJson = (text: string): unknown => {
   }
 };
 
-export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles {
+// H3 (M2): what the kind is handed of what a command printed: plain JSON objects, each as parsed
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const wholeOf = (printed: unknown): ({ ok: true } & TaskWhole) | null => {
+  if (!isPlainObject(printed) || printed.v !== 1 || !Number.isSafeInteger(printed.seq) || (printed.seq as number) < 0) return null;
+  const { tasks, set } = printed;
+  if (!Array.isArray(tasks) || !tasks.every(isPlainObject)) return null;
+  if (set !== undefined && !(Number.isSafeInteger(set) && (set as number) > 0)) return null;
+  return { ok: true, seq: printed.seq as number, set: set === undefined ? null : (set as number), tasks };
+};
+// Every line of the door's standard output that is a JSON object, in order; any other line is passed over
+const printedObjects = (stdout: string): Record<string, unknown>[] => stdout.split('\n').map(parsedJson).filter(isPlainObject);
+
+/** The board's service, with what the hosted store's board kind reads and presses through (H3); the spine holds it whole. */
+export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles & TaskBoardStore {
   const timing: ServiceTiming = { ...BOARD_TIMING, doorAgainMs: WAKE.doorAgainMs, ...FILE_TIMING, ...deps.timing };
   const proofs: ProofCache = new Set();
   let stopped = false;
@@ -274,6 +310,9 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       return parsed.success ? { ok: true, waiting: parsed.data } : null;
     }),
   );
+  // H3 (M2): the whole board held to `{ v: 1, seq, tasks: [objects], set? }` and nothing more; `set` null where the
+  // reader printed none (a sminos before the set's version 6), never 0
+  const whole = coalesced(() => read<{ ok: true } & TaskWhole>(['task', 'list', '--all', '--json'], wholeOf));
 
   // Exit 0's standard output: one verdict a line, matched to the lines by key, each read under the schema of its line's
   // act (a reopen's under its own), and returned in the lines' order, a reopen's in `reopened` and every other in
@@ -492,6 +531,18 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       if (!isFileId(id)) return { ok: false, why: 'gone' };
       if (stopped || !Number.isInteger(offset) || offset < 0 || !Number.isInteger(length) || length < 1 || length > ATTACHED_PAGE_BYTES) return { ok: false, why: 'failed' };
       return held.page(id, offset, length);
+    },
+
+    whole,
+
+    async handLine(text, stands) {
+      if (/[\r\n]/.test(text)) return { ran: false, why: 'not-one-line' };
+      if (stopped) return { ran: false, why: 'stopped' };
+      const ran = await run(['task', 'act'], `${text}\n`, timing.actMs, stands);
+      if (ran === 'not-allowed') return { ran: false, why: 'moved' };
+      if ('ok' in ran) return { ran: false, why: ran.why };
+      if (ran.timedOut || ran.overflowed) return { ran: true, code: null, printed: [] };
+      return { ran: true, code: ran.code, printed: printedObjects(ran.stdout) };
     },
 
     stageBegin: () => uploads.begin(),

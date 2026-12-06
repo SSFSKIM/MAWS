@@ -10,9 +10,10 @@ import { MACHINE_ORG_STATE_PATH } from 'desk-hub/protocol';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createEndpoint, type Endpoint, type FleetOptions, type QuestionOptions } from '../../src/endpoint';
+import { createEndpoint, type Endpoint, type EndpointOptions } from '../../src/endpoint';
 import { fleetExtras } from '../../src/mawsd/fleet-seam';
 import { questionExtras } from '../../src/mawsd/question-seam';
+import { STORE_TASKS_MARKER, taskExtras } from '../../src/mawsd/task-store-seam';
 import { delegationLapsed, writeEnrollment } from '../../src/endpoint/enroll';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState } from '../../src/endpoint/state/store';
@@ -32,7 +33,7 @@ afterEach(async () => {
 });
 
 /** An endpoint enrolled with the stand-in hub, listed in its org's state; `kind`: the store's one kind, or none. */
-async function world(options: { store: boolean; welcome: string[]; fetch?: typeof fetch; extras?: { fleet?: FleetOptions; question?: QuestionOptions } }) {
+async function world(options: { store: boolean; welcome: string[]; fetch?: typeof fetch; extras?: Pick<EndpointOptions, 'fleet' | 'tasks' | 'question'> }) {
   const owner = memberId();
   const device = await newDevice('a1');
   const recovery = await generateSigningKey();
@@ -118,6 +119,38 @@ describe('the hosted store on the hub link', () => {
       const { hub, endpoint } = await world({ store: false, welcome: ['audience', 'store'], extras: fleetExtras(spine, { MAWS_FLEET_STORE: value }, () => {}) });
       expect(endpoint.store).not.toBeNull();
       expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
+    }
+  });
+
+  // The hosted store's H3 switch (T2): unset where it was never on, as at landing, the daemon's extras hold nothing of the
+  // board and the endpoint is today's; at 1 or 0 the board's kind is in the engine, and at 0 it says it is off
+  it('with MAWS_STORE_TASKS unset where it was never on, builds no store engine and says in its hello what it said before', async () => {
+    const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
+    const profile = scratch(closers as Array<() => void>);
+    const own = { home: async () => null, boardOn: async () => true, wakeOn: async () => true, profile };
+    const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: taskExtras(spine, own, {}, () => {}) });
+    expect(endpoint.store).toBeNull();
+    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience']);
+    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
+    await sleep(300);
+    expect(hub.frames('store-ready')).toEqual([]);
+    expect(storeCalls()).toEqual([]);
+    expect(fs.existsSync(join(profile, STORE_TASKS_MARKER))).toBe(false);
+  });
+
+  it('with MAWS_STORE_TASKS at 1 or 0, builds the store engine with the board’s kind, which at 0 sends the list that says off', async () => {
+    const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
+    for (const value of ['1', '0']) {
+      const own = { home: async () => null, boardOn: async () => true, wakeOn: async () => true, profile: scratch(closers as Array<() => void>) };
+      const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: taskExtras(spine, own, { MAWS_STORE_TASKS: value }, () => {}) });
+      expect(endpoint.store).not.toBeNull();
+      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
+      if (value === '1') continue; // on, it sends nothing before sminos restated its sessions, which this suite's sminos never does
+      await until(() => hub.frames('store-ready').length === 1, 'store-ready');
+      hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: false, sites: [] }));
+      await until(() => storeCalls().some((r) => r.url === STORE_PATHS.list), 'the list');
+      const list = JSON.parse(storeCalls().find((r) => r.url === STORE_PATHS.list)!.body.toString('utf8')) as { kind: string; status: { on: boolean }; entries: unknown[] };
+      expect(list).toMatchObject({ kind: 'task', status: { on: false }, entries: [] });
     }
   });
 

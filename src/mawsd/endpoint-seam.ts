@@ -23,7 +23,7 @@ import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { NewHostEntry } from '@shared/ipc/schema/channel';
 import type { MachineRef } from '@shared/machine/ref';
 import { enrollmentOnDisk, unloadedAnswer, UNENROLLED_STATUS } from '../endpoint/presence';
-import type { CheckoutSource, FleetOptions, QuestionOptions, SheetBindingSource, SheetReachSink, SheetWaitingSource, StoreKind } from '../endpoint/index';
+import type { CheckoutSource, FleetOptions, QuestionOptions, SheetBindingSource, SheetReachSink, SheetWaitingSource, StoreKind, TaskStoreOptions } from '../endpoint/index';
 import type { ProjectsSource, RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from './client-port';
 import { lazyRegistry } from './projects-seam';
@@ -155,10 +155,11 @@ export function loadEndpointModule(build: string, extras: EndpointExtras = {}, r
  * (C6.3) what the sheet service holds with the watch outside the spine (sheet-seam.ts), beside the bindings, (C6.4)
  * where the cards registration goes (sheet-reach.ts), (the hosted store, H2) the kinds the machine keeps on the
  * hub (store-seam.ts; none, and the store's engine does not exist), (Fleet View, FV2) the source of its two kinds,
- * where `MAWS_FLEET_STORE` asks for them (fleet-seam.ts), and (the hosted store, H4) the `question` kind's source, where
+ * where `MAWS_FLEET_STORE` asks for them (fleet-seam.ts), (H3) the board kind's source, where `MAWS_STORE_TASKS`
+ * asks for it or asked for it once (task-store-seam.ts), and (H4) the `question` kind's source, where
  * `MAWS_QUESTION_STORE` asks for it (question-seam.ts).
  */
-export type EndpointExtras = { projects?: CheckoutSource; projectsSource?: ProjectsSource; sheetBindings?: SheetBindingSource; sheets?: SheetWaitingSource; sheetReach?: SheetReachSink; store?: { kinds: readonly StoreKind[] }; fleet?: FleetOptions; question?: QuestionOptions };
+export type EndpointExtras = { projects?: CheckoutSource; projectsSource?: ProjectsSource; sheetBindings?: SheetBindingSource; sheets?: SheetWaitingSource; sheetReach?: SheetReachSink; store?: { kinds: readonly StoreKind[] }; fleet?: FleetOptions; tasks?: TaskStoreOptions; question?: QuestionOptions };
 export type { CheckoutSource };
 
 type Loaded = { createEndpoint(options: { build?: string } & EndpointExtras): EndpointModule };
