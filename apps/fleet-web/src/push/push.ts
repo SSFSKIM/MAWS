@@ -61,7 +61,11 @@ export type PushEnv = {
   kindsDrawn(): Promise<string[]>;
   /** Told when another service worker takes the page over. */
   onWorkerChange(listener: () => void): () => void;
-  /** Closes every notification the service worker shows now. */
+  /**
+   * Closes every notification the service worker shows now, and clears the app's badge (the Badging API, where the
+   * browser has it). The badge is the installation's, not an account's: the worker sets it from a push's count (the
+   * hosted store's H5, MS14), so whatever retires a subscription takes it off with what is shown (H5's MS1).
+   */
   closeShown(): Promise<void>;
   /**
    * Runs `work` holding the lock this origin's tabs share for the subscription (Web Locks), waiting `waitMs` at most to
@@ -127,6 +131,7 @@ export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> 
     },
     closeShown: async () => {
       for (const shown of await (await ready()).getNotifications()) shown.close();
+      await (navigator as Navigator & { clearAppBadge?: () => Promise<void> }).clearAppBadge?.();
     },
     exclusive: webLock(LOCK),
     drawing: webLock(DRAW_LOCK),

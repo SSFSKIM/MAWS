@@ -6,11 +6,11 @@
 // written only after the hub took a registration, under the epoch its session began in, and revoked first by any
 // retirement, in this tab or another sharing the browser.
 import { base64urlEncode, type StorePushCall } from 'org-protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { StoreRefused, StoreUnreachable } from '../store/client';
 import { authorizedNow, memoryGrants, type GrantStore } from '../sw/grant';
 import { onPush, type WorkerScope } from '../sw/handlers';
-import { memoryPushMarks, PushController, retireSubscription, type PushDeps, type PushEnv, type PushStoreClient } from './push';
+import { browserPushEnv, memoryPushMarks, PushController, retireSubscription, type PushDeps, type PushEnv, type PushStoreClient } from './push';
 
 const KEY = base64urlEncode(Uint8Array.from({ length: 65 }, (_, i) => i + 1));
 const P256DH = base64urlEncode(Uint8Array.from({ length: 65 }, () => 4));
@@ -530,6 +530,28 @@ describe('retiring', () => {
     a.answerAsk();
     expect([a.asked(), other.asked()]).toEqual([true, false]);
     return a.retire({ forgetAsk: true }).then(() => expect(a.asked()).toBe(false));
+  });
+});
+
+describe('the browser’s pieces', () => {
+  it('close what the worker shows and clear the app’s badge, which is the installation’s and not an account’s', async () => {
+    const closed: string[] = [];
+    let cleared = 0;
+    const registration = { getNotifications: async () => [{ close: () => void closed.push('a') }, { close: () => void closed.push('b') }] };
+    const env = () => browserPushEnv(Promise.resolve(registration as unknown as ServiceWorkerRegistration));
+    vi.stubGlobal('Notification', function Notification() {});
+    vi.stubGlobal('PushManager', function PushManager() {});
+    try {
+      vi.stubGlobal('navigator', { serviceWorker: { ready: Promise.resolve(registration) }, clearAppBadge: async () => void cleared++ });
+      await env().closeShown();
+      expect([closed, cleared]).toEqual([['a', 'b'], 1]);
+      // A browser with no Badging API closes what is shown all the same.
+      vi.stubGlobal('navigator', { serviceWorker: { ready: Promise.resolve(registration) } });
+      await env().closeShown();
+      expect([closed, cleared]).toEqual([['a', 'b', 'a', 'b'], 1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
