@@ -5,13 +5,16 @@
 // this run's own, loading the doperpowers checkout's plugin with function hooks and the sheet's setting on. The app the
 // rig starts shares the config directory and the sminos home, so it sees the terminal's session and its record.
 // Nothing here names a machine, an account or a home: every location comes from the run's environment (`liveConfig`).
-import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { request } from 'node:http';
 import { hostname, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { procStartOf, readLock } from '../../src/engine-host/supervisor-files';
 import { remainingNames, scrubTranscript, type ScrubNames } from '../../test/support/transcript-scrub';
 import { REPO_ROOT } from './launch';
+import { startModelStub, type ModelStub, type ModelStubOptions, type StubPrice } from './model-stub';
 
 export const SHEET_TOOL = 'mcp__sminos__AskUserQuestion';
 
@@ -22,6 +25,7 @@ export interface LiveConfig {
   claude: string; // SHEET_LIVE_CLAUDE, else `claude` on PATH: the terminal's engine
   model: string; // SHEET_LIVE_MODEL, else haiku (C2's live check's)
   gateway: Record<string, string>; // the model gateway's variables of the run's environment, for the terminal alone
+  capUsd: number; // SHEET_LIVE_CAP_USD: what the real model may cost the run in all, held by the guard (liveGuard), else 0.5
   keep: boolean; // SHEET_LIVE_KEEP=1: the scratch root is left in place (the env file removed)
 }
 
@@ -42,8 +46,51 @@ export function liveConfig(env: NodeJS.ProcessEnv = process.env): LiveConfig {
   const claude = env.SHEET_LIVE_CLAUDE ?? onPath('claude', env.PATH ?? '');
   if (claude === null) throw new Error('no `claude` on PATH: name the terminal’s engine in SHEET_LIVE_CLAUDE');
   const gateway = Object.fromEntries(GATEWAY_KEYS.flatMap((key) => (env[key] ? [[key, env[key]!]] : [])));
-  return { doperpowers, out: freshOutside(need('SHEET_LIVE_OUT'), REPO_ROOT), claude, model: env.SHEET_LIVE_MODEL ?? 'haiku', gateway, keep: env.SHEET_LIVE_KEEP === '1' };
+  if (!/^http:\/\//.test(gateway.ANTHROPIC_BASE_URL ?? '')) throw new Error('the sheet’s live check needs ANTHROPIC_BASE_URL, the model gateway’s http address, which its guard forwards to');
+  return { doperpowers, out: freshOutside(need('SHEET_LIVE_OUT'), REPO_ROOT), claude, model: env.SHEET_LIVE_MODEL ?? 'haiku', gateway, capUsd: capOf(env), keep: env.SHEET_LIVE_KEEP === '1' };
 }
+
+/** SHEET_LIVE_CAP_USD: above 0 and at most 0.5, else 0.5. */
+export function capOf(env: NodeJS.ProcessEnv): number {
+  const cap = Number(env.SHEET_LIVE_CAP_USD ?? '0.5');
+  if (!(cap > 0 && cap <= 0.5)) throw new Error(`SHEET_LIVE_CAP_USD is above 0 and at most 0.5, not ${env.SHEET_LIVE_CAP_USD}`);
+  return cap;
+}
+
+// ---- the live run's guard (the question sheet's C9, M4: E16) ----------------------------------------------------------
+/**
+ * The real model the live runs reach, the smallest, as the gateway names it, and its price per million tokens (input,
+ * output, a cache write of five minutes, a cache read; an hour's write is twice the input's, as `costOf` prices it).
+ * `served`: the models an answer may name for that price to hold (with a date or the engine's context suffix).
+ */
+export const HAIKU: { model: string; price: StubPrice; served: RegExp } = {
+  model: 'claude-haiku-5-5',
+  price: { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
+  served: /^claude-haiku-5-5(?![0-9])/,
+};
+
+/**
+ * The guard every request of a live run that reaches the real model passes through (e2e/support/model-stub.ts's
+ * forward): before each, what was spent, what is in flight and the most this request can cost (its prompt by the
+ * gateway's own count) are added, and it goes on only within `capUsd`; an answer the price is not for stops it. Sent
+ * on under HAIKU's model, whatever the engine asked for. `script` decides which requests go on (all, by default).
+ */
+export function liveGuard(gateway: string, capUsd: number, script: ModelStubOptions['script'] = () => ({ forward: true })): Promise<ModelStub> {
+  return startModelStub('ok', { script, forward: { url: gateway, model: HAIKU.model, price: HAIKU.price, capUsd, count: true, served: HAIKU.served } });
+}
+
+/**
+ * The terminal's gateway variables with its base address the guard's: the gateway's model list is not the guard's to
+ * serve, so the terminal is not told to ask for one.
+ */
+export function guarded(cfg: LiveConfig, guard: ModelStub): LiveConfig {
+  const gateway = { ...cfg.gateway, ANTHROPIC_BASE_URL: guard.url };
+  delete gateway.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY;
+  return { ...cfg, gateway };
+}
+
+/** A doperpowers checkout's commit, as the run's record names the plugin it loaded. */
+export const commitOf = (checkout: string): string => spawnSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 
 /**
  * SHEET_LIVE_OUT as an absolute path that does not exist yet and lies outside the checkout: a run never mixes its evidence
@@ -482,10 +529,8 @@ export function mawsLiveConfig(env: NodeJS.ProcessEnv = process.env): MawsLiveCo
   }
   const engine = resolve(need('SHEET_LIVE_ENGINE'));
   if (!existsSync(engine)) throw new Error(`SHEET_LIVE_ENGINE names no file: ${engine}`);
-  const cap = Number(env.SHEET_LIVE_CAP_USD ?? '0.5');
-  if (!(cap > 0 && cap <= 0.5)) throw new Error(`SHEET_LIVE_CAP_USD is above 0 and at most 0.5, not ${env.SHEET_LIVE_CAP_USD}`);
   return {
-    doperpowers, doperpowersOld, engine, capUsd: cap,
+    doperpowers, doperpowersOld, engine, capUsd: capOf(env),
     out: freshOutside(need('SHEET_LIVE_OUT'), REPO_ROOT),
     features: env.SHEET_LIVE_FEATURES ? resolve(env.SHEET_LIVE_FEATURES) : null,
     gateway: env.SHEET_LIVE_GATEWAY ?? 'http://127.0.0.1:8641',
@@ -660,3 +705,183 @@ export const lastUserText = (body: Record<string, unknown>): string => {
   const users = messagesOf(body).filter((m) => m.role === 'user');
   return users.length === 0 ? '' : textsOf(users.at(-1)!.content).join('\n');
 };
+
+// ---- the question sheet's C9, Track H's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4, E16) ---
+// One question both rigs' `[c9-html]` scenes ask, a terminal session's and a MAWS-run one's: two options whose previews
+// are small HTML documents, each with a script that writes a word, a third whose preview is Markdown holding a block of
+// HTML, and a context holding one. The prompt gives every text whole and says what each preview is, never how the tool
+// marks one, so the marker is the model's own reading of the tool. Each prompt is one line (a terminal sends a line
+// break). The question is read in the app and then on a page paired to the same scratch machine, by the same steps.
+
+/** What the scene's question holds: its options' labels, the words their scripts write, and the blocks drawn as text. */
+export const LIVE_HTML = (() => {
+  const doc = (body: string, word: string) =>
+    `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font:13px/1.4 system-ui;color:var(--fg)}.row{display:flex;gap:8px}.cell{flex:1;padding:8px;border:1px solid var(--border);border-radius:6px}</style></head><body>${body}<p>Shown: <b id="word"></b></p><script>document.getElementById("word").textContent = "${word}"</script></body></html>`;
+  const words = { Columns: 'harbour', Cards: 'lighthouse' } as const;
+  const previews = {
+    Columns: doc('<div class="row"><div class="cell">North Quay 08:10</div><div class="cell">Isle Pier 08:40</div></div>', words.Columns),
+    Cards: doc('<div class="cell">North Quay 08:10</div><div class="cell">Isle Pier 08:40</div>', words.Cards),
+  };
+  const contextBlock = '<div id="live-context">a block in the context</div>';
+  const markdownBlock = '<div id="live-md">a block in the Markdown preview</div>';
+  const context = `Two layouts for the timetable page. ${contextBlock} Pick one.`;
+  const markdown = `The page as it is today, one sailing a line. ${markdownBlock}`;
+  const prompt = (tool: string) =>
+    `Use the tool ${tool} exactly once, to ask me one single-select question: header "Layout", question "Which layout should the timetable page take?", context exactly this Markdown: ${context} And three options in this order, each with the preview given here, copied exactly. Option "Columns": its preview is this HTML document, to be shown as a rendered HTML page (it runs from <!doctype html> to </html>): ${previews.Columns} Option "Cards": its preview is this HTML document, also to be shown as a rendered HTML page: ${previews.Cards} Option "Plain": its preview is this Markdown, to be shown as Markdown: ${markdown} Then reply with only the first line of the tool's result.`;
+  return { words, previews, contextBlock, markdownBlock, prompt, labels: ['Columns', 'Cards', 'Plain'] as const };
+})();
+
+type LiveQuestion = { id: string; context?: string; options?: { label: string; preview?: string; previewFormat?: string }[] };
+/** The record's question as the scene asked it: the three options in order, the two HTML ones marked, each whole. */
+export function liveHtmlShape(question: LiveQuestion): { ok: boolean; shape: unknown } {
+  const options = question.options ?? [];
+  const shape = { labels: options.map((o) => o.label), formats: options.map((o) => o.previewFormat ?? null), previews: options.map((o) => o.preview?.length ?? 0), context: question.context?.includes(LIVE_HTML.contextBlock) ?? false };
+  // an HTML preview whole, from its doctype to its end, with its script's line as given
+  const whole = (option: (typeof options)[number] | undefined, label: 'Columns' | 'Cards') => {
+    const text = (option?.preview ?? '').trim();
+    return option?.previewFormat === 'html' && text.toLowerCase().startsWith('<!doctype html>') && text.endsWith('</html>') && text.includes(`textContent = "${LIVE_HTML.words[label]}"`);
+  };
+  const ok =
+    JSON.stringify(shape.labels) === JSON.stringify(LIVE_HTML.labels) &&
+    whole(options[0], 'Columns') && whole(options[1], 'Cards') &&
+    options[2]?.previewFormat !== 'html' && (options[2]?.preview ?? '').includes(LIVE_HTML.markdownBlock) &&
+    shape.context;
+  return { ok, shape: { ...shape, copiedExactly: options[0]?.preview === LIVE_HTML.previews.Columns && options[1]?.preview === LIVE_HTML.previews.Cards } };
+}
+
+/**
+ * Acceptance 21's sentences on a preview, read on one surface (`root` the app's side sheet or the page's body): each HTML
+ * option picked in turn shows its preview in a sealed frame in the surface's colors, as tall as its content, its script's
+ * word written; the Markdown option's preview and the context draw their blocks as text, and no element of either is
+ * made. What it read is returned, for the run's record.
+ */
+export async function previewsRead(page: Page, root: Locator, id: string, surface: 'app' | 'page'): Promise<Record<string, unknown>> {
+  const card = root.locator(`article[data-sheet-question="${id}"]`);
+  const preview = card.locator('[data-sheet-preview]');
+  await expect(card, `${id}’s card`).toBeVisible({ timeout: 20_000 });
+  const fg = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    document.body.append(probe);
+    probe.style.color = 'var(--fg)';
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  const address = surface === 'app' ? /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/ : /^http:\/\/sealed-frame\.localhost:\d+\/[A-Za-z0-9_-]{43}$/;
+  const read: Record<string, unknown> = { surface };
+  for (const label of ['Columns', 'Cards'] as const) {
+    await card.getByRole('radio', { name: new RegExp(`^${label}`) }).click();
+    await expect(preview, `${label}’s preview shown`).toHaveAttribute('data-sheet-preview', label);
+    const frame = preview.locator('iframe');
+    await expect(frame, `${label}’s preview in a frame`).toHaveCount(1, { timeout: 20_000 });
+    await expect(frame).toHaveAttribute('src', address);
+    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+    await expect(frame.contentFrame().locator('#word'), `${label}’s script wrote its word`).toHaveText(LIVE_HTML.words[label], { timeout: 20_000 });
+    const height = () => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height));
+    const content = () => frame.contentFrame().locator('html').evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height));
+    await expect.poll(async () => (await height()) === (await content()), { timeout: 10_000, message: `${label}’s frame as tall as its content` }).toBe(true);
+    const drawn = { height: await height(), color: await frame.contentFrame().locator('body').evaluate((body) => getComputedStyle(body).color) };
+    expect(drawn.height, `${label}’s frame grown past its first 16 px`).toBeGreaterThan(16);
+    expect(drawn.color, `${label}’s text in the surface’s --fg`).toBe(fg);
+    read[label] = { ...drawn, word: LIVE_HTML.words[label], src: surface === 'app' ? 'maws-artifact token' : 'sealed-frame ticket' };
+  }
+  await card.getByRole('radio', { name: /^Plain/ }).click();
+  await expect(preview).toHaveAttribute('data-sheet-preview', 'Plain');
+  await expect(preview, 'the Markdown preview’s block as its text').toContainText(LIVE_HTML.markdownBlock);
+  await expect(preview.locator('iframe')).toHaveCount(0);
+  await expect(card, 'the context’s block as its text').toContainText(LIVE_HTML.contextBlock);
+  expect(await page.locator('#live-md, #live-context').count(), 'no element of either block').toBe(0);
+  read.text = { markdown: true, context: true };
+  return read;
+}
+
+/**
+ * The page the scenes read their question on: a private `mawsd` of the run's own, its sheet page on a port the system
+ * picks, over the scratch's configuration and sminos homes, with a profile of its own under the scratch root, so it is
+ * paired to the same scratch machine the app reads. No engine runs under it (MAWS_ENGINE_REPLAY), and its door is the
+ * checkout's `sminos`. `stop` ends it and the engine host it started.
+ */
+export interface PageDaemon {
+  url: string; // http://sheet.localhost:<port>
+  open(page: Page, session: string): Promise<void>; // the session's sheet, the browser paired first
+  stop(): Promise<void>;
+}
+
+export async function pageDaemon(s: { root: string; home: string; config: string; sminosHome: string; sminos: string }): Promise<PageDaemon> {
+  const mawsd = join(REPO_ROOT, 'out/main/mawsd.js');
+  if (!existsSync(mawsd) || !existsSync(join(REPO_ROOT, 'out/sheet-page/index.html'))) throw new Error('the page needs out/main/mawsd.js and out/sheet-page/ built (scripts/e2e-build.sh plain; pnpm --filter sheet-page build)');
+  const profile = join(s.root, 'page-profile');
+  mkdirSync(profile, { recursive: true });
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    LANG: process.env.LANG ?? 'en_US.UTF-8',
+    HOME: s.home,
+    SHELL: '/bin/sh', // the login shell the daemon captures: the scratch's, never the runner's
+    MAWS_USER_DATA: profile,
+    CLAUDE_CONFIG_DIR: s.config,
+    SMINOS_HOME: s.sminosHome,
+    MAWS_SHEET_PAGE: '1',
+    MAWS_SHEET_PORT: '0',
+    MAWS_E2E: '1',
+    MAWS_ENGINE_REPLAY: '1',
+    MAWS_SMINOS_CLI: s.sminos,
+  };
+  const cli = (...args: string[]) =>
+    new Promise<{ code: number; out: string }>((done) => execFile(process.execPath, [mawsd, ...args], { env, timeout: 30_000 }, (error, out) => done({ code: error ? Number((error as { code?: unknown }).code ?? 1) : 0, out })));
+  let output = '';
+  const child = spawn(process.execPath, ['--disable-sigusr1', mawsd, 'run', '--private', '--dir', join(profile, 'mawsd')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
+  child.stderr!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
+  const hostDir = join(profile, 'supervisor');
+  const hostOf = (): number | null => {
+    const lock = readLock(hostDir);
+    if (lock === null || lock.procStart === '' || procStartOf(lock.pid) !== lock.procStart) return null;
+    const args = spawnSync('/bin/ps', ['-ww', '-o', 'args=', '-p', String(lock.pid)], { encoding: 'utf8' }).stdout.trim();
+    return args.endsWith(` --detached ${hostDir}`) ? lock.pid : null;
+  };
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise<void>((done) => child.once('exit', () => done()));
+      child.kill('SIGTERM');
+      const late = setTimeout(() => child.kill('SIGKILL'), 10_000);
+      await exited;
+      clearTimeout(late);
+    }
+    const signal = (name: NodeJS.Signals) => {
+      const host = hostOf();
+      if (host === null) return false;
+      try {
+        process.kill(host, name);
+      } catch {
+        return false; // gone meanwhile
+      }
+      return true;
+    };
+    if (signal('SIGTERM')) await until('the page daemon’s engine host ended', 10_000, () => hostOf() === null).catch(() => signal('SIGKILL'));
+  };
+  let url = '';
+  try {
+    url = await until('the page to listen', 60_000, async () => {
+      if (child.exitCode !== null) throw new Error(`the page's mawsd exited ${child.exitCode}: ${output.slice(-2_000)}`);
+      const { code, out } = await cli('status', '--json');
+      if (code !== 0) return null;
+      const page = (JSON.parse(out) as { sheetPage?: { state?: string; url?: string | null } }).sheetPage;
+      return page?.state === 'listening' && page.url ? page.url : null;
+    });
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+  return {
+    url,
+    async open(page, session) {
+      await page.goto(`${url}/s/${session}`);
+      const { code, out } = await cli('sheet', 'pair');
+      if (code !== 0) throw new Error(`mawsd sheet pair exited ${code}`);
+      await page.getByLabel('Then type the code it prints:').fill(out.split('\n')[0]!);
+      await page.getByRole('button', { name: 'Pair', exact: true }).click();
+      await page.getByRole('banner').waitFor();
+    },
+    stop,
+  };
+}

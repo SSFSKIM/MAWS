@@ -11,7 +11,13 @@
 //   SHEET_LIVE_ENGINE=<the pinned engine's binary> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_FEATURES=<a feature-gate cache for the scratch config>] [SHEET_LIVE_GATEWAY=<the real model's Messages API,
 //   else the relay's loopback address>] [SHEET_LIVE_CAP_USD=<at most 0.5>] [SHEET_LIVE_KEEP=1] \
-//     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts
+//     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts [-g '\[c9-html\]']
+//
+// The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16) adds the `[c9-html]` scene, a
+// session of its own on the real model that rests on no scene before it: `-g '\[c9-html\]'` runs it alone (the world
+// still needs SHEET_LIVE_DOPERPOWERS_OLD, which that scene never loads; the same checkout serves). It reads its question
+// in the app and then on a page paired to the same scratch machine, which needs `pnpm --filter sheet-page build` and
+// Playwright's Chromium.
 //
 // Every scene but 12 and 13 is answered by the scripted model (e2e/support/model-stub.ts's script, below), so it spends
 // nothing and every request the model was sent is on record; 12 and 13 go on to the gateway's real model under the
@@ -44,15 +50,16 @@ import { reachMachine } from '../src/mawsd/machine-client';
 import { sheetOfSrc } from '../src/shared/ipc/schema/channel';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
+import { textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
 import { processesNaming } from './support/processes';
 import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
-  deliveriesIn, inboxLines, lastUserText, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, recordState, ringLines, ringRows, settingsOfSpawn, spawnRows, textsOf, transcriptRows,
-  spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig, type MawsScratch, type RecordState, type Scratch,
+  commitOf, deliveriesIn, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
+  settingsOfSpawn, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
+  type MawsScratch, type RecordState, type Scratch,
 } from './support/sheet-live';
 
 const TURN_MS = 180_000; // a scripted turn and what follows it on a loaded Mac
@@ -65,9 +72,6 @@ const PASS_SLACK_MS = 1_000; // past a pass's due time, for the pass itself on a
 // project's files): a wait past a teller's pass that wrote no line covers that retry
 const TELLER_QUIET_MS = 5_000 + PASS_SLACK_MS;
 const SEND_LINE = 'From the human, through the question tool, not from your coordinator'; // the tool's send to a running subagent opens with it (M2's W10)
-// The real model: the smallest, priced per million tokens (input, output, cache write, cache read) for its usage numbers
-const REAL_MODEL = 'claude-haiku-5-5';
-const REAL_PRICE = { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 };
 const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 type Entry = { question: string; header?: string; options: { label: string }[] };
@@ -253,7 +257,9 @@ const test = base.extend<{ w: World }, { worldW: World }>({
       const cfg = mawsLiveConfig();
       mkdirSync(cfg.out, { recursive: true });
       const s = writeMawsScratch(cfg);
-      const stub = await startModelStub('ok', { script, forward: { url: cfg.gateway, model: REAL_MODEL, price: REAL_PRICE, capUsd: cfg.capUsd } });
+      // the real model's requests through the run's guard: the smallest model, each priced from its own usage numbers,
+      // its prompt bounded by the gateway's count (e2e/support/sheet-live.ts's liveGuard)
+      const stub = await liveGuard(cfg.gateway, cfg.capUsd, script);
       const launch = () =>
         launchMaws({
           userData: s.userData,
@@ -1530,5 +1536,49 @@ test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS
     const resultText = textsOf(result?.content).join('\n');
     expect(resultText, 'the chosen answer reached the model').toMatch(/\bYes\b/);
     note('channel and ask', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind), askResult: resultText.slice(0, 400), envKeys: spawn.envKeys?.filter((k) => /SHEET|SMINOS/.test(k)), settingsEnv: Object.keys(settingsEnv).filter((k) => /SHEET|SMINOS/.test(k)) });
+  });
+});
+
+// The question sheet's C9, Track H's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4 and E16): a
+// MAWS-run session on the real model asks one question whose two options' previews are HTML (e2e/support/sheet-live.ts's
+// LIVE_HTML), in a folder of its own; the record keeps the marker on the two; the app's side sheet runs each in a frame
+// and draws the Markdown preview's and the context's blocks as text; then a page paired to the same scratch machine does
+// the same, by the same steps (previewsRead). It rests on no scene before it.
+test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML previews; each runs in a frame in the app and on the page (C9: L2, Acceptance 21)', async ({ w, browser }) => {
+  await scene(w, 'c9-html', async (note) => {
+    // before its first request: the plugin it loads and what it was given
+    const given = { doperpowers: commitOf(w.cfg.doperpowers), sminos: pluginVersion(w.s.plugins.main), capUsd: w.cfg.capUsd, engine: versionOf(w.cfg.engine) };
+    console.log(`[sheet-maws-live c9-html] plugin ${given.doperpowers}, cap US$${given.capUsd}`);
+    note('given', { ...given, ...spend(w) });
+    w.real.add(w.s.projects[17]!);
+    const h = await startSession(w, 'C9', 18, LIVE_HTML.prompt(SHEET_TOOL));
+    await until('C9 asked', TURN_MS, () => state(w, h).questions.length >= 1 || null);
+    await idle(w, h);
+    const question = state(w, h).questions[0]! as Parameters<typeof liveHtmlShape>[0];
+    const shape = liveHtmlShape(question);
+    note('asked', { ...spend(w), question: question.id, shape: shape.shape });
+    expect(shape.ok, `the two HTML previews marked, each whole, and the Markdown one and the context as given: ${JSON.stringify(shape.shape)}`).toBe(true);
+
+    await openCard(w, h, question.id);
+    const app = await previewsRead(w.page, sheetTool(w.page), question.id, 'app');
+    await cardOf(w.page, question.id).getByRole('radio', { name: /^Columns/ }).click();
+    await expect(cardOf(w.page, question.id).locator('[data-sheet-preview] iframe').contentFrame().locator('#word')).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
+    await w.page.screenshot({ path: join(w.cfg.out, 'c9-html-app.png'), animations: 'disabled', caret: 'hide' });
+    note('app', { ...app, ...spend(w) });
+
+    const daemon = await pageDaemon({ ...w.s, sminos: join(w.cfg.doperpowers, 'sminos/bin/sminos') });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await daemon.open(page, h.sid);
+      const read = await previewsRead(page, page.locator('body'), question.id, 'page');
+      await page.locator(`[data-sheet-question="${question.id}"]`).getByRole('radio', { name: /^Columns/ }).click();
+      await expect(page.locator(`[data-sheet-question="${question.id}"] [data-sheet-preview] iframe`).contentFrame().locator('#word')).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
+      await page.screenshot({ path: join(w.cfg.out, 'c9-html-page.png'), animations: 'disabled', caret: 'hide' });
+      note('page', { ...read, ...spend(w) });
+    } finally {
+      await context.close();
+      await daemon.stop();
+    }
   });
 });
