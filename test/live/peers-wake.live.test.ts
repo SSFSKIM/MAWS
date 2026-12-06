@@ -18,7 +18,8 @@
 //
 // The seats run under an engine config made for the run in the scratch directory (support/engine-config.ts), which
 // trusts the scratch repository (`claude --bg` launches only in a trusted directory) and keeps the person's sign-in; the
-// person's own config is never written. Everything the run's engines write (their supervisor's state, session records,
+// person's own config is never written. The sign-in is the person's keychain entry, shared as their own engines share
+// it: a token refresh during a run is written back there, as any of their engines' would be. Everything the run's engines write (their supervisor's state, session records,
 // transcripts) lands in that config, read back from it here; the teardown retires every seat, waits for their engines
 // to exit and removes the scratch directory, and a run stopped before its teardown leaves nothing outside it. The seats
 // load sminos's plugin from where the sminos found is installed, with its mods, as on the person's machines; nothing
