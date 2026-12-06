@@ -39,7 +39,7 @@ import type { SessionRank } from '@shared/ipc/grades';
 import type { SessionRanks } from './authorize';
 import type { EndpointServices } from './services';
 import type { RecordSource } from './sources';
-import { askSheetSession, sheetPlacement, SheetUnavailable, type SheetBindingSource, type SheetIndexed, type SheetRecordOf } from './targets';
+import { askSheetSession, sheetPlacement, type SheetBindingSource, type SheetIndexed, type SheetRecordOf } from './targets';
 
 /** What a sheet path is judged at: a session rank, or (C6.3's V1, the phone's class) ownership of the session. */
 export type SheetFloor = SessionRank | 'own';
@@ -150,25 +150,5 @@ export function standingOver(ranks: SessionRanks, ctx: Pick<SheetStandingContext
     if (placement === null || !(floor === 'own' ? ranks.owns?.(placement) === true : ranks.holds(placement, floor))) return { is: 'lost' };
     const { target } = placement;
     return target.lane === 'A' ? { is: 'holds', lane: 'A', ...keptPair(kept) } : { is: 'holds', lane: 'B', appSessionId: target.appSessionId, ...keptPair(kept) };
-  };
-}
-
-/**
- * §P4's rule 2 for a hand-over made in a later step than the preparation's: `judge` is called in the step of the
- * hand-over with the prepared step, and answers what goes, or null for `moved`; on null the check is prepared again and
- * `judge` called once more, and a second null (or a preparation's SheetUnavailable) is `unavailable()`. What it answers
- * is either what goes now, or a promise of the next step, so the hand-over itself stays in the step `judge` ran in.
- */
-export function judgedOnce<T>(standing: SheetStanding, prepare: () => Promise<SheetStanding>, judge: (standing: SheetStanding) => T | null, unavailable: () => T): () => T | Promise<() => T> {
-  return () => {
-    const first = judge(standing);
-    if (first !== null) return first;
-    return prepare().then(
-      (again) => () => judge(again) ?? unavailable(),
-      (error: unknown) => {
-        if (!(error instanceof SheetUnavailable)) throw error;
-        return () => unavailable();
-      },
-    );
   };
 }

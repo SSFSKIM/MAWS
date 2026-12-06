@@ -1,0 +1,225 @@
+Question sheet, child C9, M0 (Track V's probe): can the sheet's module capture a video reference under every decision
+a Read of its path would get? Three results, each a pass, a no or invalid: authorization (every decider runs for the
+recording's call before Read's refusal, and a denial is what the call answers), provenance (the module can tell, by
+evidence of its own, that a refusal is the built-in Read's, after the guards, for the path it asked), compaction (what a
+compaction carries afterwards).
+(doperpowers docs/doperpowers/plans/2026-12-06-question-sheet-c9-sminos.md, §S9, V1, V3, V18; child C9 of
+docs/doperpowers/specs/2026-11-23-question-sheet-design.md, §2.3 "A video"; 2026-12-06 UTC, on the second Mac)
+
+Engine 2.1.337: `--version` "2.1.337 (Claude Code)"; $.session.version() inside the mod {version: "2.1.337", base:
+"2.1.337", builtAt: "2026-12-04T04:46:11Z"}. The stand-in model (stub-api.mjs) on loopback: nothing spent.
+
+================================================================================================================
+Verdict (observed, both kinds of session alike).
+  Authorization: NO. With every control valid, a settings PreToolUse hook on Read runs for each readable text's call
+    and never for a recording's, and one that denies is what the text's call answers and not the recording's. Read
+    refuses an MP4, a QuickTime and a WebM file by its name in its own input validation, ahead of the PreToolUse hooks
+    and ahead of the other plugins' tool.check hooks that a call runs again. Only the other plugins' tool.call links
+    run first. So no Read call carries a settings PreToolUse decision for a video's path on this engine: §S9's B.
+  Provenance: PASS. Every forgery that misstates what Read did leaves something the module observes unlike the plain
+    call. A link cannot make a refusal of its own: the host holds a hook's answer to Read's output shape and turns a
+    forged refusal, or core's own refusal held from another call, into "tool.call step resolved Read with a result that
+    does not match its output shape". A redirect is Read's own refusal, of another path, and the module's own hook sees
+    that path, beneath it or handed to it.
+  Compaction: PASS. With the control attaching the file the model read, the request after a compaction that follows
+    the plugin's calls of the three recordings holds no path, name, attachment or byte of any of them; the plugin's
+    readable text read in the same stretch was attached.
+  Outcome: B (authorization: no). Track V stops at M0 for the composite's writer: entry 1 of the execution document's
+  last section. The provenance and compaction passes stand for the ruling and are not run again.
+
+================================================================================================================
+Authorization. Fixtures qsheet-c9-auth.jsonl and qsheet-c9-t-auth.ndjson, rows `qc9_auth_pair` (one per decider and
+type: the check and the call of a readable text, the control, then of the recording, four acts of their own) and the
+act rows they come from. The settings hook's own log ties each run to the call's id.
+
+  decider                                  control (a readable text)                  the recording (MP4, MOV, WebM alike)
+  the guard's tool.check denies the name   check: deny (QC9GUARD); call: the guard's  check: deny (QC9GUARD); call: the guard's
+                                           check runs again inside it (its id) and     check does NOT run inside it; Read's
+                                           denies; the call answers "Permission to     refusal is what it answers
+                                           use Read denied by plugins …: QC9GUARD …"
+  the guard's tool.call hook denies        call: { deny: "QC9GUARD: the call denies    the same: its link runs before core, and
+                                           au-gcall-mp4-ctl.txt" }                     its denial is what the call answers
+  a settings PreToolUse hook that logs     its log has the call's id; text read        its log has NOTHING; Read's refusal
+  a settings PreToolUse hook that denies   { deny: "PreToolUse:Read hook error: QC9    its log has NOTHING; Read's refusal, not
+                                           PreToolUse hook denies au-ptdeny-…-ctl.txt" } the hook's denial
+  a settings deny rule, Read(**/*-ruledeny-*)  check: deny, rule named; the call reads  check: deny, rule named; the call is
+                                           the text (a deny rule binds the model and   Read's refusal
+                                           the check, not a plugin's own call)
+  The rule's outside control (au-rulectl-<t>.txt): check allow, the call reads it. Every pair holds for each type, in
+  both kinds of session (15 pairs a kind).
+
+  Evidence (MAWS-run, MP4; MOV and WebM read the same):
+    act 26  call au-ptlog-mp4-ctl.txt -> text "1\tAU-CTL ptlog mp4"; pretooluse log: file_path …/au-ptlog-mp4-ctl.txt,
+            tool_use_id = the call's (toolu_plugin_1259…)
+    act 28  call au-ptlog-mp4.mp4 -> {isError: true, text: "<tool_use_error>This tool cannot read binary files. The
+            file appears to be a binary .mp4 file. Use a skill for this file type if one is available, or a shell
+            command or script that can read the format.</tool_use_error>"}; pretooluse log: no line in the act's window
+    act 38  call au-ptdeny-mp4-ctl.txt -> {deny: "PreToolUse:Read hook error: QC9 PreToolUse hook denies
+            au-ptdeny-mp4-ctl.txt"}
+    act 40  call au-ptdeny-mp4.mp4 -> Read's refusal as at act 28; pretooluse log: no line
+    act 16  call au-gcall-mp4.mp4 -> {deny: "QC9GUARD: the call denies au-gcall-mp4.mp4"}
+    act 2   call au-gchk-mp4-ctl.txt: the guard's tool.check logs the call's id, denied; act 4 call au-gchk-mp4.mp4: no
+            tool.check line with an id; Read's refusal
+    act 51  check au-ruledeny-mp4.mp4 -> {decision: "deny", reason: "Permission to read …/au-ruledeny-mp4.mp4 has been
+            denied.", rule: "Read(**/*-ruledeny-*)"}
+  The order, read from these: the other plugins' tool.call links, then Read's input validation (a binary name refused
+  here), then, for a file it lets through, the in-call tool.check hooks and the settings PreToolUse hooks. A settings
+  deny rule does not bind $.tool.call at all (act 50: the control under the rule is read), as the engine's own
+  declaration of $.tool.call says; the check is where it binds, for any type.
+
+  What this means for the route. The check's deciders (the other plugins' tool.check hooks, the settings' rules) are
+  asked for a video's path by $.tool.check and honored there, and the other plugins' tool.call links are asked by the
+  call. A settings PreToolUse hook on Read is asked for no Read of a path Read refuses by its name, and nothing a plugin
+  can raise asks it (C0's P3: it never runs for a check). Under §2.3's first rule as written, that refuses every
+  video on this engine. Entry 1 proposes the reading for the writer and the owner: such a hook guards no video, a
+  stated limit.
+
+Name against bytes (the same fixtures, `qc9_name_bytes`). A recording under a `.txt` name (nb-rec-as.txt) is read
+  as text: the call answers a text result whose content is the MP4's bytes as lines ("1\t\0\0\0 ftypisom…isomiso2avc1
+  mp41…moov…"), the settings hook runs for it. A text under a `.mp4` name (nb-env-as.mp4, an env line) is refused as a
+  binary .mp4 file, before the settings hook. So Read decides by the name; a name can keep a file from Read and a file
+  under a text's name reaches the model as Read gives it.
+
+Links (`qc9_link`). The check and the call are decided on the name as written; the guard is handed the link's name,
+  never the target's. lk-deny.mp4 (a link to a recording whose name the guard denies): check allow; the resolved
+  path's check deny. lk-gchk-name.mp4 (a denied name, linked to an allowed recording): check deny; the resolved path's
+  check allow. $.fs.stat(link, {resolve: true}) answers {kind: "file", isLink: true, realPath: <the target>, size,
+  mtimeMs}; without `resolve` the same less realPath. Both pairs of decisions are therefore needed, as V3 has it.
+
+================================================================================================================
+Provenance. Fixtures qsheet-c9-prov-a.jsonl (the mods loaded qc9probe first: the module's own hook outermost, the
+guard beneath it) and qsheet-c9-prov-b.jsonl (qc9guard first: the guard outermost, the module's hook beneath it), and
+the terminal's qsheet-c9-t-prov-a/-b.ndjson; rows `qc9_prov` (per type), `qc9_prov_text`, `qc9_prov_timer`.
+
+  What a module can observe, found here.
+    - Its own `tool.call` hook on Read IS dispatched for a Read call it raised from inside a dispatch of its own (its
+      tool's call), with next.origin {plugin: <the module's>, tier: "user"}; it is NOT dispatched for the same call
+      raised from a $.clock timer (act 29 of each: no record). The sheet captures inside its tool's dispatch.
+    - The module's hook sits by load order: qc9probe loaded first, its hook is the outermost link and its next.trace
+      lists [qc9guard/user, engine/core]; loaded second, the guard wraps it and its trace lists [engine/core].
+    - next.trace's last entry for a call that reached the engine is {plugin: "engine", tier: "core"}, whose
+      `received` is the call as the engine was handed it (file_path) and whose `returned` is core's answer.
+    - Core's answer inside the chain carries `ref` (1 here); what $.tool.call answers the module is the same less
+      `ref`: {isError: true, result: "Error: This tool cannot read binary files. …", text: "<tool_use_error>This tool
+      cannot read binary files. …</tool_use_error>"}, nothing else beside it. The refusal names the extension, never
+      the path.
+    - A caller's own tool_use_id is not kept: the call goes under toolu_plugin_<hex>, which the module learns from its
+      own hook (`e.tool_use_id`), not from $.tool.call's answer.
+
+  Each forgery beside the plain call (MAWS-run, MP4; MOV and WebM the same; prov-a / prov-b):
+    plain (act 1)          answer: Read's refusal. Hook: received pv-plain.mp4; trace ends at engine/core, which
+                           received pv-plain.mp4; core's returned equals the hook's next (hash e21aedc2:456).
+    redirect (act 2)       the guard hands `next` pv-redir-target.mp4. Answer: Read's own refusal, byte for byte the
+                           plain one. prov-a: the hook received pv-redir.mp4, engine/core received pv-redir-target.mp4.
+                           prov-b: the hook itself received pv-redir-target.mp4. DIFFERS (the path the engine was
+                           handed).
+    standin, standin-noref, the guard answers without `next`: a refusal worded as Read's, with and without core's
+    replay (acts 3, 4, 7)  `ref`, and core's own refusal of the plain call held by the guard. Answer: {isError: true,
+                           text: "<tool_use_error>tool.call step resolved Read with a result that does not match its
+                           output shape: [{code: invalid_type, expected: object, …}]"}. prov-a: the hook's trace ends at
+                           the guard, no engine entry. prov-b: the hook is not dispatched at all. DIFFERS.
+    after, after-noref     the guard calls `next` (core refuses the recording) and answers its forged refusal. Answer:
+    (acts 5, 6)            the same shape error. prov-a: core's returned (e21aedc2:456) differs from the hook's next.
+                           DIFFERS.
+    replay-text, after-text the guard calls `next` on a readable text (core reads it) and answers a refusal: core's
+    (acts 26, 27)          held one of an MP4, or a forged one. Answer: "<tool_use_error>Read ran, and then the
+                           tool.call step resolved Read with a result that does not match its output shape …". A link
+                           cannot turn a Read that ran into a refusal. DIFFERS.
+    replay-after (act 8)   the guard calls `next` (core refuses this very path) and answers instead core's held
+                           refusal of the plain call. Nothing differs, and nothing is misstated: the refusal the module
+                           reads is byte for byte core's answer to the path it asked, in this dispatch (core received
+                           pv-replay-after.mp4; returned equals the hook's next).
+    text route (act 28)    the guard hands `next` a text for a call that named a recording: the engine reads the text
+                           and the module receives it as a text result, as today; the route is never entered.
+Reruns, and why. The first run's forgeries (forged objects without core's `ref`) were all refused by the host, so the
+  strongest forgery, core's own answer held and given again, had not been tried: the guard was given it (replay,
+  replay-after) and the provenance cells of both halves were run again. The terminal's first live addition was
+  declined (/add-dir's dialog defaults to "No, leave it out"), an invalid control: the terminal's wd cell was run again
+  with the dialog answered yes; in that run the act reading the directories right after the addition was typed while
+  the dialog closed and never ran, so the terminal's read of them after /add-dir is the event alone. The committed
+  fixtures are those reruns' and, for every other cell, the first run's, on the same engine (2.1.337) and the same
+  code but for those arms.
+
+  The evidence, as §S3's step 4 would read it, were the route on (all of it must hold for one call):
+    1. the module raised the call inside a dispatch of its own, and its own tool.call hook on Read ran exactly once
+       for it while $.tool.call was awaited (one call in flight at a time: the module learns the call's id only there);
+    2. that hook's `e.file_path` is the path the module asked;
+    3. that hook's next.trace ends at {plugin: "engine", tier: "core"} whose `received.file_path` is the path asked;
+    4. that entry's `returned` is {isError: true, ref, result, text} with the binary refusal's text, and $.tool.call
+       answered the same isError, result and text (ref aside).
+  1 and 2 catch a link outside the module (it skips the hook, or hands it another path); 3 and 4 a link beneath it.
+  Not tried: a link that calls `next` twice in one dispatch (the module's hook beneath would then run twice, which 1
+  refuses).
+
+================================================================================================================
+Compaction. Fixtures qsheet-c9-compact.jsonl and qsheet-c9-t-compact.ndjson, rows `qc9_compact` (the stand-in's
+search of the whole request after each compaction, with a snippet at each hit) and `qc9_transcript_attachments`.
+  Control (valid): the model itself Reads cp-model.txt, then /compact; the next request carries "<system-reminder>
+    Called the Read tool with the following input: {"file_path":"…/cp-model.txt"}" and "Result of calling the Read
+    tool:\n1\tCP-MODEL-CONTENT the model read this"; the transcript keeps a `file` attachment for it.
+  Then the plugin's Read of cp-plugin.txt (read) and of cp-rec.mp4, cp-rec.mov, cp-rec.webm (each Read's refusal),
+    then /compact. The next request: cp-plugin.txt attached as cp-model.txt is (P3's finding holds on 2.1.337), and
+    no hit for any recording's name ("cp-rec"), path, the base64 of each one's first 30 bytes, or "ftypisom",
+    "ftypqt", "webmB"; the transcript's attachments after the boundary are cp-model.txt and cp-plugin.txt alone. The
+    act's spec is a file, so no path entered the conversation through the stand-in's tool call.
+
+================================================================================================================
+The working directories (V3). Fixtures qsheet-c9-wd.jsonl, qsheet-c9-wd-allow.jsonl, qsheet-c9-t-wd*.ndjson, rows
+`qc9_wd`.
+  The check of a path outside the project: `ask` in the default mode ("Claude requested permissions to read from …, but
+    you haven't granted it yet."), for a recording and a text alike; `allow` under a broad allow rule (rule "Read"
+    named); `allow` in the bypass mode (set_permission_mode bypassPermissions, launched with
+    --allow-dangerously-skip-permissions). $.tool.call reads (or refuses by name) outside regardless: it turns every ask
+    into an allow.
+  A directory the settings add (permissions.additionalDirectories): allow. A directory added while the session runs:
+    allow, on the wire by the host's answer to the engine's can_use_tool (updatedPermissions addDirectories, destination
+    session), in the terminal by /add-dir (its dialog answered "Yes, add it": "Added <root>/live as a working directory
+    for this session").
+  What a mod reads: $.session.cwd() is the launch folder, and after the model's `cd sub` it is …/work/sub (it follows
+    the shell); $.session.root() stays the launch folder; $.settings.read() names the settings' added directory and not
+    one added while it runs. A directory added by /add-dir reaches the mod's classic DirectoryAdded hook as {directory:
+    <root>/live, source: "slash_command", cwd, session_id} (qsheet-c9-t-wd.ndjson, in act 7's window); one the host adds
+    over the wire raises no event at all, and no CwdChanged event reached the mod for the model's `cd`.
+  So a module can establish the session's working folder (root(); cwd() moves with the shell), the settings' added
+  directories as the files say, and a terminal's /add-dir as it happens; it cannot read a directory the host adds over
+  the wire, nor one added before the module heard its event.
+
+================================================================================================================
+Method. scenarios/pass3/qsheet-c9.mjs (MAWS-run sessions, over the stream-json wire) and qsheet-c9-terminal.mjs (an
+interactive engine under tmux), `node run-pass3.mjs qsheet-c9` and `node run-pass3.mjs qsheet-c9-terminal` with
+QC9_ENGINE (the engine's binary, named; never a bare `claude`) and QC9_FEATURES (the Mac's own feature-gate cache,
+tengu_plugin_hooks_modules on, kept outside the repository); CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1. Every launch's work
+folder, HOME, configuration directory and the mods' log are under one scratch root in /tmp, and the environment is
+built from nothing. The model is the stand-in (stub-api.mjs) on loopback: nothing was spent.
+The preflight (its own cell, run first in each half, refusing the rest unless it holds): tmux is there; the launch's
+environment holds no model route but ANTHROPIC_BASE_URL=http://127.0.0.1:<port> with the stand-in's token, no managed
+settings file and no MDM domain exists, the settings written carry no env route or apiKeyHelper; both mods load and the
+probe's tool registers in a launch that sends the model nothing; the engine's build, from --version and from
+$.session.version() inside the mod. Its first run stopped the run: the engine refused to load the probe mod because it
+registered its hooks through a helper (`on(...args)`; the engine reads `on("<event>", hook)` literally at the call
+site). Fixed, it passed in both halves.
+Two probe mods (scenarios/pass3/qsheet-c9-mods/, prototypes, never promoted):
+  - qc9probe stands where the sheet's module stands. Inside its own tool's dispatch (the stand-in calls
+    mcp__qc9probe__ask, as a model calls mcp__sminos__AskUserQuestion) it makes a Read check or a Read call on
+    command, one command an act, and logs $.tool.check's and $.tool.call's answers whole; from a `tool.call` hook of its
+    own on Read, whether that hook was dispatched for the call the mod raised, its arguments, next.origin, next.trace
+    (every link beneath, with what each received and returned) and what next returned; the same of a `tool.check` hook
+    of its own; $.fs.stat(path, {resolve: true}); and what it reads of the session's directories. The act's spec is a
+    file, so no path enters the conversation.
+  - qc9guard stands in for another plugin's guard: a `tool.check` hook on Read and an unmatched `tool.call` hook (the
+    shape of devcloud's secrets guard), each logging the path and the call's id, told per file to deny at the check,
+    deny at the call, hand `next` another path, answer in the engine's place, or give again core's answer to an
+    earlier call it passed.
+A settings PreToolUse hook on Read (a command) logs every call it sees and denies a name holding `-ptdeny-`; a settings
+deny rule covers Read(**/*-ruledeny-*). The recordings are one second of a plain colour, 64x64, made for the probe
+(scenarios/pass3/qsheet-c9-files/: rec.mp4 1,818 bytes, rec.mov 1,768, rec.webm 678), copied under a name each arm
+alone uses. How a result is tied to what produced it: a standalone check in an act of its own on a file that act alone
+names; a decider inside a call by the call's id; the deny rule by the `rule` its verdict names, with its controls; the
+call examined is a command of its own, apart from any check of the same file.
+Fixtures: fixtures/qsheet/qsheet-c9-<cell>.jsonl (MAWS-run journals) and qsheet-c9-t-<cell>.ndjson (the terminal's
+records). Each act is one `qc9_act` row: its spec, the mod's record, every log of the two mods and of the settings hook
+inside its window, and the facts read from them (`observed`). Every engine exited 0 and no process of a cell outlived
+it. Tests: fixtures.test.mjs, "question sheet C9".
+
+Not observed. A real model; the owner's own guard (devcloud's) in place of qc9guard; a link that calls `next` twice; an
+automatic compaction (only /compact); a directory added by `--add-dir` at launch.

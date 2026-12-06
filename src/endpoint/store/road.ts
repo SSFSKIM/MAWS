@@ -69,7 +69,7 @@ import type { HubTarget } from '../hub-link';
 import { judgePress, type PressCheckContext, type PressHeld, type PressJudged } from '../press-check';
 import type { AnswerBook, AnsweredEntry } from './answered';
 import { getFile, storeCall } from './calls';
-import type { DoorAnswer, StoreKind } from './kind';
+import type { DoorAnswer, DoorContext, StoreKind } from './kind';
 import { backoffMs, jittered, type StoreTiming } from './timing';
 
 export type RoadDeps = {
@@ -260,6 +260,14 @@ export class PressRoad {
     return !this.#stopped && this.#deps.link()?.epoch === sweep.epoch;
   }
 
+  /**
+   * What a door is given in the step that judged it: the pair and the step the verdict named, and `holds`, that judgment
+   * asked again on the sweep's link, which a kind's launch look asks last (MAWS #1074).
+   */
+  #doorContext(handed: HandedPress, sweep: Sweep, files: ReadonlyMap<Hex64, string>, judged: Judged, held: Holds): DoorContext {
+    return { recorded: handed.recorded, files, ...pairOf(held), holds: () => this.#on(sweep) && judged.holds(held.kept) };
+  }
+
   #once(key: string, line: string): void {
     if (this.#logged.has(key)) return;
     this.#logged.add(key);
@@ -385,7 +393,7 @@ export class PressRoad {
     if (judged.press.bytes.length > 0 && kind.stage === undefined) return this.#answer(handed, shaped, fingerprint, at, refusalOf('malformed', 'takes-no-file'));
     if (kind.known === undefined) {
       // the door is the lookup: run in the step of the first judgment
-      const ran = await this.#handOver(handed, sweep, judged, (j, h) => kind.door(j.press, { recorded: handed.recorded, files: new Map(), ...pairOf(h) }));
+      const ran = await this.#handOver(handed, sweep, judged, (j, h) => kind.door(j.press, this.#doorContext(handed, sweep, new Map(), j, h)));
       return this.#doorDone(handed, shaped, fingerprint, at, kind, ran);
     }
     // ...then at the door, by `known`, in the step of the first judgment, handed the same pair and step
@@ -437,7 +445,7 @@ export class PressRoad {
           return this.#answer(handed, shaped, fingerprint, at, refusalOf(result.refusal, plain(result.detail)));
         }
       }
-      const ran = await this.#handOver(handed, sweep, null, (j, h) => kind.door(j.press, { recorded: handed.recorded, files, ...pairOf(h) }));
+      const ran = await this.#handOver(handed, sweep, null, (j, h) => kind.door(j.press, this.#doorContext(handed, sweep, files, j, h)));
       return await this.#doorDone(handed, shaped, fingerprint, at, kind, ran);
     } finally {
       if (dir !== null) fs.rmSync(dir, { recursive: true, force: true });

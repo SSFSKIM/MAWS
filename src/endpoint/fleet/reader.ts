@@ -162,7 +162,7 @@ export class FleetReader implements ThreadSource {
   /** sminos's channel door, which the `channel` kind presses through (M3, press.ts): its set, one line to it, `acted`, the log. */
   readonly channelDoor: ChannelDoor = {
     doorSet: () => this.#deps.source.doorSet(),
-    act: (line, token) => this.#deps.source.act(line, token),
+    act: (line, token, stands) => this.#deps.source.act(line, token, stands),
     acted: (channel) => this.acted(channel),
     log: (line) => this.#deps.log(line),
   };
