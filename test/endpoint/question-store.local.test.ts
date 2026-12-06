@@ -10,6 +10,11 @@
 // browser, and the older road's of the owner's phone. A search for what must be absent is shown to find it in a control.
 // Skipped without a build, as the endpoint's process scene is; class 1a builds first.
 //
+// H5's M6 (its acceptance 14): the hub reads a status's `waits`, so each push to the owner carries `waiting`, the sum of
+// what the `question` lists of the owner's machines say; each case's machines leave the org at its end, as an admin
+// retires a machine, so the count a later case reads is its own machines' alone. One case keeps a hub whose welcome
+// lists no `store-waits`, and its push is the payload of before, byte for byte.
+//
 // A clause, or a part of one, that needs a seam only H2's double has is seen there alone, as the Acceptance says (the
 // cause before a list's answer and after a link's end, a file the hub no longer holds); so is a press whose standing
 // rests on a spawner's bridge, which needs a session MAWS runs (test/endpoint/question-press.test.ts).
@@ -17,7 +22,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { storeFilePath, storeIndexPath, storeRecordsPath, type Hex64, type PressFate, type StoreIndex, type StoreIndexKind, type StoreRead } from 'org-protocol';
+import { keyId, storeFilePath, storeIndexPath, storeRecordsPath, type Hex64, type PressFate, type StoreIndex, type StoreIndexKind, type StoreRead } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { questionDigest } from '@shared/sheet/bind';
 import type { SheetQuestion } from '@shared/sheet/model';
@@ -73,7 +78,17 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
-  for (const m of machines.splice(0)) await m.fleet.dispose();
+  const done = machines.splice(0);
+  for (const m of done) await m.fleet.dispose();
+  // H5's M6: retired as an admin retires a machine, so the hub asks it no more for a push's count
+  const refs = new Set(done.map((m) => m.ref).filter((ref) => ref !== ''));
+  const listed = org?.head.state.machines.filter((m) => refs.has(m.ref)) ?? [];
+  if (listed.length === 0) return;
+  const retired = await Promise.all(listed.map(async ({ ref, pub }) => ({ keyId: await keyId(pub), pub, notAfter: new Date().toISOString(), holder: { machine: ref } })));
+  await org.accept((s) => {
+    s.retired.push(...retired);
+    s.machines = s.machines.filter((m) => !refs.has(m.ref));
+  });
 });
 
 afterAll(async () => {
@@ -169,10 +184,29 @@ async function settledPushes(q: QuestionMachine, from: number): Promise<Pushed[]
   await sleep(1_000);
   return pushesOf(q, from);
 }
-const notice = (q: QuestionMachine, record: string, id: string, line: string, keeper = record): Pushed => ({
+/** A notice's push to the owner's store subscription; `waiting` the owner's count it carries (H5's M6), null for none. */
+const notice = (q: QuestionMachine, record: string, id: string, line: string, waiting: number | null, keeper = record): Pushed => ({
   to: 'store',
-  payload: { v: 1, store: 'notice', machine: q.ref, name: q.fleet.name, kind: KIND, record, notice: id, line, session: keeper },
+  payload: { v: 1, store: 'notice', machine: q.ref, name: q.fleet.name, kind: KIND, record, notice: id, line, session: keeper, ...(waiting === null ? {} : { waiting }) },
 });
+/** The store road's pushes of machine `q` from the `from`th on, once settled, as the text each decrypts to. */
+async function storeTexts(q: QuestionMachine, from: number): Promise<string[]> {
+  await settled(q);
+  await sleep(1_000);
+  const out: string[] = [];
+  for (const push of hub.pushes.slice(from)) {
+    if (push.endpoint !== ownerStore.endpoint) continue;
+    const text = new TextDecoder().decode(await decrypt(ownerStore, push.body));
+    if ((JSON.parse(text) as { machine?: string }).machine === q.ref) out.push(text);
+  }
+  return out;
+}
+/** The `question` lists machine `q` sent, in order. */
+const questionLists = (q: QuestionMachine) =>
+  q.proxy.bodies
+    .filter((b) => b.path === '/machine/store/list')
+    .map((b) => JSON.parse(b.body) as { kind: string; status: Record<string, unknown> })
+    .filter((l) => l.kind === KIND);
 
 /** The last thing the daemon's log says of the spine is that it was released. */
 const spineCold = (q: QuestionMachine) => q.log().split('\n').filter((line) => /\[spine\] (loading|released)/.test(line)).at(-1)?.includes('[spine] released') === true;
@@ -292,7 +326,9 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     expect(typeof served.body === 'string' ? served.body : JSON.stringify(served.body)).toBe(onDisk);
     expect(q.proxy.bodies.find((b) => b.path === `/machine/store/bytes/${text.sha256}`)?.body).toBe(onDisk);
     // one push, for the question
-    expect(await settledPushes(q, from.pushes)).toEqual([notice(q, S, 'q1', 'Session check', K)]);
+    expect(await settledPushes(q, from.pushes)).toEqual([notice(q, S, 'q1', 'Session check', 1, K)]);
+    // H5's M6: the list says what waits on the keeper's owners, and the push carries the owner's part of it
+    expect(questionLists(q).at(-1)!.status.waits).toEqual([{ owners: [owner.id, other.id].sort(), count: 1 }]);
     // the spine loaded for it as an event, and no engine host ran
     expect(q.log().slice(from.log)).toContain('[spine] loading (event)');
     expect(readLock(join(q.fleet.profile, 'supervisor'))).toBeNull();
@@ -339,11 +375,12 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     let from = hub.pushes.length;
     q.rewrite(S, askedAll(storedQuestion(1, 'First', 'The first?')));
     await copyWhen(q, (c) => noticeOn(S)(c) === 'q1', 'q1 announced');
-    expect(await storeOf(from)).toEqual([notice(q, S, 'q1', 'First')]);
+    // H5's M6: what waits on the owner, W's two among it
+    expect(await storeOf(from)).toEqual([notice(q, S, 'q1', 'First', 3)]);
     from = hub.pushes.length;
     q.rewrite(S, askedAll(storedQuestion(2, 'Second', 'The second?')));
     await copyWhen(q, (c) => noticeOn(S)(c) === 'q2', 'q2 announced');
-    expect(await storeOf(from)).toEqual([notice(q, S, 'q2', 'Second')]);
+    expect(await storeOf(from)).toEqual([notice(q, S, 'q2', 'Second', 4)]);
     // rewritten: none
     from = hub.pushes.length;
     const digest = bodyOf((await copyOf(owner, q)).records.get(S))!.digests.q2;
@@ -365,7 +402,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     from = hub.pushes.length;
     q.rewrite(S, askedAll(storedQuestion(3, 'Third', 'The third?'), storedQuestion(4, 'Fourth', 'The fourth?')));
     await copyWhen(q, (c) => noticeOn(S)(c) === 'q4', 'q4 announced');
-    expect(await storeOf(from)).toEqual([notice(q, S, 'q4', 'Fourth')]);
+    expect(await storeOf(from)).toEqual([notice(q, S, 'q4', 'Fourth', 5)]); // q1, q3 and q4 of S's, and W's two
 
     // 7: a question answered at the Mac is pending on the copy, where the item search finds it; delivered, it is in no item
     // at the next sync
@@ -393,7 +430,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     from = hub.pushes.length;
     q.rewrite(A, (state) => closedAnswered('q2', ['Yes'], 'maws-0000a002', AT)(askedAll(storedQuestion(1, 'Older', 'The older?'), storedQuestion(2, 'Newer', 'The newer?'))(state)));
     await copyWhen(q, (c) => noticeOn(A)(c) === 'q2', 'the sheet on the copy');
-    expect(await storeOf(from)).toEqual([notice(q, A, 'q2', 'Older')]);
+    expect(await storeOf(from)).toEqual([notice(q, A, 'q2', 'Older', 3)]); // A's q1, and W's two
 
     // a daemon started again, a reconnect, and the list each sends again: none
     from = hub.pushes.length;
@@ -428,7 +465,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     await until(() => counted(q, S)?.ids.includes('q1'), 'the older frame told and confirmed');
     let pushed = await settledPushes(q, from);
     expect(deliveries(from)).toEqual({ store: 1, phone: 0 });
-    expect(pushed).toEqual([notice(q, S, 'q1', 'First')]);
+    expect(pushed).toEqual([notice(q, S, 'q1', 'First', 1)]);
     // the baseline: answered at the Mac, the sheet calm, the hub told so
     q.rewrite(S, closedAnswered('q1', ['Yes'], 'maws-00000001', AT));
     await copyWhen(q, (c) => !c.records.has(S), 'the calm sheet gone from the copy');
@@ -483,7 +520,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     await until(() => counted(q, S)?.ids.includes('q4'), 'the older frame told and confirmed');
     pushed = await settledPushes(q, from);
     expect(deliveries(from)).toEqual({ store: 1, phone: 1 });
-    expect(pushed.filter((p) => p.to === 'store')).toEqual([notice(q, S, 'q4', 'Still waiting')]);
+    expect(pushed.filter((p) => p.to === 'store')).toEqual([notice(q, S, 'q4', 'Still waiting', 1)]);
     expect(pushed.filter((p) => p.to === 'phone')).toEqual([{ to: 'phone', payload: { project: PROJECT_ID, machine: q.ref, session: S, kind: 'waiting' } }]);
     expect(JSON.stringify(pushed)).not.toContain('Meanwhile');
   });
@@ -525,7 +562,8 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     // one push, a private count naming the machine and the kind alone
     const pushed = await settledPushes(q, from);
     expect(deliveries(from)).toEqual({ store: 1, phone: 0 });
-    expect(pushed).toEqual([{ to: 'store', payload: { v: 1, store: 'private', machine: q.ref, name: q.fleet.name, kind: KIND, count: 1 } }]);
+    // H5's M6: and the owner's count, the private question and the public one
+    expect(pushed).toEqual([{ to: 'store', payload: { v: 1, store: 'private', machine: q.ref, name: q.fleet.name, kind: KIND, count: 1, waiting: 2 } }]);
 
     // The control: the same sheet under the session made public is sent, its reference's body served, and the same
     // search finds each string
@@ -856,6 +894,42 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     await copyWhen(q, (c) => c.kind?.form === 'whole' && c.kind.records.length === 0 && c.kind.status.on === false, 'the copy dropped');
     const off = await press(owner, q, R, [await answer(q, R, 3)]);
     expect(refusal(await answered(owner, q, off))).toEqual({ refusal: 'switched-off' });
+  });
+
+  it('H5’s 14: on a link whose hub lists no `store-waits`, the list says no `waits` and the push is the payload of before, byte for byte', async () => {
+    const S = session(0x1401);
+    const q = await machine('question-before', [held(S)], (m) => m.seed('answer-applied', S, calm));
+    await until(() => questionLists(q).some((l) => 'waits' in l.status), 'a list that says what waits');
+    expect(questionLists(q).at(-1)!.status.waits).toEqual([]);
+    const connected = () => q.log().split('\n').filter((line) => line.includes('endpoint: connected to the hub')).length;
+    /** A new link, its welcome as the hub's Store now makes it; settled once the kind's list on it says (or not) what waits. */
+    const relink = async (waits: boolean) => {
+      const links = connected();
+      const sent = questionLists(q).length;
+      q.proxy.cut();
+      await sleep(1_500);
+      q.proxy.mend();
+      await until(() => connected() > links && questionLists(q).length > sent && ('waits' in questionLists(q).at(-1)!.status) === waits, 'the kind’s list on the new link');
+      await settled(q);
+    };
+
+    // the machine's Store as one of before H5: the next welcome lists no `store-waits`, and the list goes as before
+    await hub.storeLacks(q.ref, 'reads');
+    await relink(false);
+    expect(Object.keys(questionLists(q).at(-1)!.status)).toEqual(['on', 'readOnly', 'set', 'private']);
+    let from = hub.pushes.length;
+    q.rewrite(S, askedAll(storedQuestion(1, 'First', 'The first?')));
+    await copyWhen(q, (c) => c.records.get(S)?.envelope.notice?.id === 'q1', 'q1 on the copy');
+    expect(await storeTexts(q, from)).toEqual([JSON.stringify({ v: 1, machine: q.ref, name: q.fleet.name, store: 'notice', kind: KIND, record: S, notice: 'q1', line: 'First', session: S })]);
+
+    // the control: the Store as deployed, a new link whose welcome lists it, and the next push carries the count
+    await hub.storeLacks(q.ref, null);
+    await relink(true);
+    expect(questionLists(q).at(-1)!.status.waits).toEqual([{ owners: [owner.id], count: 1 }]);
+    from = hub.pushes.length;
+    q.rewrite(S, askedAll(storedQuestion(2, 'Second', 'The second?')));
+    await copyWhen(q, (c) => c.records.get(S)?.envelope.notice?.id === 'q2', 'q2 on the copy');
+    expect(await storeTexts(q, from)).toEqual([JSON.stringify({ v: 1, machine: q.ref, name: q.fleet.name, store: 'notice', kind: KIND, record: S, notice: 'q2', line: 'Second', session: S, waiting: 2 })]);
   });
 
   it('16 and 5 with the switch unset: nothing in use changes', async () => {
