@@ -152,6 +152,23 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     await vi.waitFor(() => expect(emitted).toEqual([ON, state(3, { open: 2, blocking: 1 })]), { timeout: 10_000 });
   });
 
+  it('answers the windows’ state only once the switch has answered, however late: before, the answer waits rather than say off; then it is on with nothing read', async () => {
+    const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') });
+    let answer: (isOn: boolean) => void = () => {};
+    const on = new Promise<boolean>((resolve) => (answer = resolve)); // a login read that takes its time
+    const board = (): Promise<BoardRead> => new Promise<BoardRead>(() => {}); // the first read held throughout
+    const watch = watchBoard({ service: { board }, home: Promise.resolve(at.home), on, wakes: () => false, emit: () => {}, clock: manualClock() });
+    watches.push(watch);
+    const answered: BoardState[] = [];
+    void watch.answer().then((s) => void answered.push(s));
+    await sleep(300);
+    expect(answered, 'no answer before the switch’s').toEqual([]);
+    expect(watch.state()).toEqual({ on: false });
+    answer(true);
+    await vi.waitFor(() => expect(answered).toEqual([ON]), { timeout: 10_000 });
+    expect(await watch.answer(), 'a later ask answers the state as it stands').toEqual(ON);
+  });
+
   it('tells of a replace of the store within a second on the tests’ clock, by the poll alone, as one event with the new counts', async () => {
     const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') });
     await readsReach(at, 1);
@@ -384,5 +401,18 @@ describe('the watch, off', () => {
     expect(at.watch.state()).toEqual({ on: false });
     expect(at.reads).toEqual([]);
     expect(at.emitted).toEqual([]);
+  });
+
+  it('answers the windows `{ on: false }` once the switch says off, and not before', async () => {
+    let answer: (isOn: boolean) => void = () => {};
+    const on = new Promise<boolean>((resolve) => (answer = resolve));
+    const watch = watchBoard({ service: { board: () => new Promise<BoardRead>(() => {}) }, home: Promise.resolve('/nowhere'), on, wakes: () => false, emit: () => {}, clock: manualClock() });
+    watches.push(watch);
+    const answered: BoardState[] = [];
+    void watch.answer().then((s) => void answered.push(s));
+    await sleep(100);
+    expect(answered).toEqual([]);
+    answer(false);
+    await vi.waitFor(() => expect(answered).toEqual([{ on: false }]));
   });
 });

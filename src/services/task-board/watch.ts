@@ -36,7 +36,8 @@ export interface BoardWatchDeps {
 }
 
 export interface BoardWatch {
-  state(): BoardState; // what taskBoard.state answers; { on: false } while off or before `on` resolved
+  state(): BoardState; // the state as it stands: { on: false } while off or before `on` resolved
+  answer(): Promise<BoardState>; // what taskBoard.state answers: the state once the switch has answered, never an off it does not know
   snapshot(): BoardSnapshot | null; // the last one read; null before the first and while unreadable
   onRead(listener: (snapshot: BoardSnapshot | null) => void): () => void; // after every read the watch took; the feed (§19)
   onStamp(listener: () => void): () => void; // the stamp moved; the waker (§20)
@@ -154,6 +155,7 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
 
   return {
     state: () => state,
+    answer: () => Promise.resolve(state), // RED stub
     snapshot: () => snapshot,
     onRead(listener) {
       readListeners.add(listener);
