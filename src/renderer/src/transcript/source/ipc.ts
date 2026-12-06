@@ -51,8 +51,12 @@ const ownOf = (agentId: AgentId) => (event: SessionEvent) => event.agentId === a
 // read is asked again at each sign the host may now answer, the session's status, a batch of its events or a change
 // to its record, and the refusal stands once KNOWN_WAIT_MS pass with none that helps, or the subscription ends. The
 // signs are listened for before the first read, so one that arrives while the refusal is on its way is not missed.
+// A New chat whose engine was started ahead (ticket 851's prestart) is the same wait in other words: until its adopt
+// reveals the row the engine host holds hidden, the host refuses the read with `unknown session <id>`, naming the bare id
+// (docs/doperpowers/plans/2026-11-24-prestart-engine.md, Decision Log 11, finding 3), and the reveal says its status.
 export const KNOWN_WAIT_MS = 150_000; // C10's launch watchdog: a launch that reports nothing for this long has failed
 const UNKNOWN_SESSION = 'unknown app session';
+const notKnownYet = (appSessionId: AppSessionId, message: string) => message.startsWith(UNKNOWN_SESSION) || message === `unknown session ${bareOf(appSessionId)}`;
 // board 913: a session whose record names its engine id is an existing transcript, not a launch still wiring up. The engine
 // host refuses it only while it has not been told the binding yet (a successor or a restarted host before main's first
 // fs.scan, which gives no sign of this session and may come only after a resync of up to 30 s), so such a refusal is
@@ -266,7 +270,7 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
       signalled = false;
       const result = await reaskedWhileUnreachable(client, appSessionId, watch, read); // board 952
       const reading = result.ok && backfilling(result.value);
-      if (!reading && (result.ok || !result.error.message.startsWith(UNKNOWN_SESSION) || ended?.aborted)) return result;
+      if (!reading && (result.ok || !notKnownYet(appSessionId, result.error.message) || ended?.aborted)) return result;
       const until = reading ? (backfillDeadline ??= Date.now() + BACKFILL_WAIT_MS) : deadline;
       if (reading && (ended?.aborted || Date.now() >= until)) return result;
       if (signalled) continue;

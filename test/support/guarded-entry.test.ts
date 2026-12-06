@@ -1,7 +1,7 @@
 // The guarded-entry rule (guarded-entry.ts) both ways, over a scratch `out/` of hand-written CommonJS: a chunk the
-// build emitted beside the entry is admitted, deferred or not; a bare specifier deferred, a path out of `out/`, a chunk
-// that isn't there, a computed specifier and an external no list allows are refused, and so is any deferred load where
-// the entry admits none.
+// build emitted beside the entry is admitted, deferred or not, and a Node builtin deferred or not; a bare specifier
+// deferred, a path out of `out/`, a chunk that isn't there, a computed specifier and an external no list allows are
+// refused, and so is any deferred load of a chunk where the entry admits none.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,13 +29,25 @@ const deferredLoad = (specifier: string) => `return new Lazy(() => Promise.resol
 
 describe('the guarded-entry rule', () => {
   it('reads each load as at start or deferred, and counts computed ones', () => {
-    const { loads, computed } = loadsOf('/o/e.js', ['const a = require("node:fs");', deferredLoad('./chunks/b.js'), 'import("./chunks/c.js");', ' * import("../in-a-comment.js")', 'const d = require(name);'].join('\n'));
+    const { loads, computed } = loadsOf('/o/e.js', ['const a = require("node:fs");', deferredLoad('./chunks/b.js'), 'import("./chunks/c.js");', '/**', ' * import("../in-a-comment.js")', ' */', 'const d = require(name);'].join('\n'));
     expect(loads).toEqual([
       { file: '/o/e.js', specifier: 'node:fs', deferred: false },
       { file: '/o/e.js', specifier: './chunks/b.js', deferred: true },
       { file: '/o/e.js', specifier: './chunks/c.js', deferred: true },
     ]);
     expect(computed).toBe(1);
+  });
+
+  // A minified build: one line, no spaces; and a code generator's text (bundled ajv's) that names a require is no load
+  it('reads loads the same in a minified file, and none in a string or a template', () => {
+    const text = 'const a=require("node:fs");const b=c?Promise.resolve().then(()=>require("./chunks/b.js")):null;x.code=\'require("ajv/dist/runtime/equal").default\';y=_`require("ajv-formats/dist/formats").${n}`;';
+    expect(loadsOf('/o/m.js', text)).toEqual({
+      loads: [
+        { file: '/o/m.js', specifier: 'node:fs', deferred: false },
+        { file: '/o/m.js', specifier: './chunks/b.js', deferred: true },
+      ],
+      computed: 0,
+    });
   });
 
   it('admits builtins, allowed externals and chunks the build emitted beside the entry, deferred ones and theirs included', () => {
@@ -48,6 +60,13 @@ describe('the guarded-entry rule', () => {
     expect(guardedEntryProblems({ ...out, externals: (name) => name === 'zod', deferred: true })).toEqual([]);
   });
 
+  // The MCP SDK's PKCE helper, bundled into the engine host, keeps `import("node:crypto")` for Node before 18: a builtin
+  // loads nothing from the app, so not even an entry that admits no deferred load refuses it
+  it('admits a deferred builtin where no deferred load is admitted', () => {
+    const out = built({ 'entry.js': 'const c=globalThis.crypto??import("node:crypto").then(m=>m.webcrypto);' });
+    expect(guardedEntryProblems({ ...out, deferred: false })).toEqual([]);
+  });
+
   it('refuses a deferred bare specifier, a path out of out/, a chunk that isn’t there, a computed load and an external not allowed', () => {
     const out = built({
       'entry.js': [deferredLoad('ws'), 'import("electron");', deferredLoad('../../elsewhere/x.js'), deferredLoad('./chunks/missing.js'), 'const m = require(name);', 'const pty = require("node-pty");'].join('\n'),
@@ -55,10 +74,10 @@ describe('the guarded-entry rule', () => {
     const problems = guardedEntryProblems({ ...out, externals: (name) => name === 'zod', deferred: true });
     expect(problems).toHaveLength(6);
     expect(problems).toContain("main/entry.js: 1 load(s) of a computed specifier, which can't be judged");
-    expect(problems).toContain('main/entry.js: a deferred load of ws: deferred, only a chunk beside the entry, by a relative path');
+    expect(problems).toContain('main/entry.js: a deferred load of ws: deferred, only a chunk beside the entry, by a relative path, or a Node builtin');
     expect(problems.filter((p) => p.startsWith('main/entry.js: a deferred load of ../../elsewhere/x.js: outside '))).toHaveLength(1);
     expect(problems).toContain('main/chunks/missing.js: not a file this build emitted');
-    expect(problems).toContain('main/entry.js: a deferred load of electron: deferred, only a chunk beside the entry, by a relative path');
+    expect(problems).toContain('main/entry.js: a deferred load of electron: deferred, only a chunk beside the entry, by a relative path, or a Node builtin');
     expect(problems).toContain('main/entry.js: a load of node-pty: neither a Node builtin nor an allowed external');
   });
 

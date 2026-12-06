@@ -168,6 +168,13 @@ describe('a row’s state', () => {
     expect(rowOf(H).querySelector('[data-part="waiting"]')).toBeNull();
   });
 
+  it('a session MAWS released to save memory reads Stopped, whatever the listing says (acceptance 19)', async () => {
+    await mount();
+    await answer(read(1, { spawned: [peer(H, 'helper')] }));
+    act(() => useSessions.setState({ digests: new Map([[H, digest(H, { phase: 'idle', released: { at: T0, reason: 'idle', limitKiB: null } })]]) }));
+    expect(stateOf(H)).toBe('Stopped');
+  });
+
   it('a session a terminal holds with no bridge driving it reads the listing’s word', async () => {
     await mount();
     await answer(read(1, { spawned: [peer(H, 'helper', { state: 'working' })] }));
