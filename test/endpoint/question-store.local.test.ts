@@ -276,7 +276,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     expect(received).toMatchObject({ id: 'q1', revision: 1, question: asked.question, header: asked.header, context: asked.context, options: asked.options });
     expect(received.references).toHaveLength(asked.references.length);
     asked.references.forEach((reference, i) => {
-      const { abs: _abs, mtimeMs: _mtime, ...meta } = reference;
+      const meta = Object.fromEntries(Object.entries(reference).filter(([field]) => field !== 'abs' && field !== 'mtimeMs')); // the Mac's own fields stay home
       expect(received.references[i]).toMatchObject(meta);
       expect(received.references[i]!.changed).toBeNull();
     });
@@ -456,7 +456,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const control = await outage();
     await askedAndAnswered(2, 'Only meanwhile');
     await restored(control);
-    pushed = await settledPushes(q, from);
+    await settledPushes(q, from);
     expect(deliveries(from)).toEqual({ store: 0, phone: 0 });
     expect((await copyOf(owner, q)).records.has(S)).toBe(false);
 
