@@ -183,6 +183,16 @@ function counted(q: QuestionMachine, sheet: string): { told: number; ids: string
   return (JSON.parse(readFileSync(path, 'utf8')) as { sheets: Record<string, { told: number; ids: string[] }> | null }).sheets?.[sheet] ?? null;
 }
 
+/**
+ * The older road's baseline is taken (sheet-tally.ts, V19): the first whole set of sheets was observed and written, so a
+ * question asked from now on is fresh to it. One asked before that is counted without a push.
+ */
+const baselined = (q: QuestionMachine) =>
+  until(() => {
+    const path = join(q.fleet.profile, 'mawsd', 'endpoint', 'sheet-counted.json');
+    return existsSync(path) && (JSON.parse(readFileSync(path, 'utf8')) as { sheets: unknown }).sheets !== null;
+  }, 'the older road’s baseline');
+
 // --- presses ------------------------------------------------------------------------------------------------------
 
 /** An answer to question `n` of `sheet` as the page drew it: bound to its revision and digest now. */
@@ -361,6 +371,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const q = await machine('question-roads', [held(S)], (m) => m.seed('answer-applied', S, calm), { project: PROJECT_ID, relay: true });
     await copyWhen(q, (c) => c.kind !== undefined, 'the kind’s first list');
     await listed(q, S);
+    await baselined(q);
 
     // 5: on a synced link a new question's older frame says `question`, so the owner, who reads the store, is pushed by it alone
     let from = hub.pushes.length;
@@ -726,6 +737,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const S = session(0x1601);
     const q = await machine('question-unset', [held(S)], (m) => m.seed('answer-applied', S, calm), { question: null, project: PROJECT_ID, relay: true });
     await listed(q, S);
+    await baselined(q);
     const from = hub.pushes.length;
     q.rewrite(S, askedAll(storedQuestion(1, 'First', 'The first?')));
     // the older road pushes the owner's phone, though the owner reads the store: the frame carries no cause
