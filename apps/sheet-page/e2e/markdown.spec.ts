@@ -65,6 +65,8 @@ test('an agent’s text is drawn as text, a refused link has no address, and not
   const refused = q1.locator('[data-link-refused]');
   await expect(refused).toHaveText(['a remote picture', 'write to us', 'a stray path']);
   for (const link of await refused.all()) expect(await link.getAttribute('href')).toBeNull();
+  // MAWS issue 1073: a path link naming no reference opens in the app alone, and says so; no other refused link has a title
+  expect(await refused.evaluateAll((all) => all.map((element) => element.getAttribute('title')))).toEqual([null, null, 'Opens in the MAWS app']);
   await expect(q1.getByText('run it')).toBeVisible();
   expect(await q1.locator('[href]').evaluateAll((all) => all.map((element) => element.getAttribute('href')))).toEqual(['https://example.com/page']);
   const pages = context.pages().length;

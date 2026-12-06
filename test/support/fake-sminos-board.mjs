@@ -14,8 +14,10 @@
 // given there is printed on the task and on its target; none is printed where none is given, as a sminos before the
 // set's version 3 prints none. Every outcome a reader prints carries `retold`, null where the store has none (the set's
 // version 4). `list --json` gives the open tasks by their ids' numbers, `list --closed --json` the closed ones (all of
-// them: the stand-in keeps no clock), `waiting --json` the outcomes no start has shown and, from the set's version 5,
-// the shown ones still owed a telling, by `seq`, each row with its `shown`, its `retold` and its task's target. No store
+// them: the stand-in keeps no clock), `list --all --json` both from one read of the store, by their ids' numbers (the
+// hosted store's H3, M2: docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md), `waiting --json` the outcomes no
+// start has shown and, from the set's version 5, the shown ones still owed a telling, by `seq`, each row with its
+// `shown`, its `retold` and its task's target. No store
 // is `{"v":1,"set":6,"seq":0,"tasks":[]}`; a store that cannot be read is exit 1; `show` of an id the store does not
 // hold is exit 3.
 //
@@ -68,6 +70,12 @@
 // - FAKE_SMINOS_TARGETS: the targets above.
 // - FAKE_SMINOS_BOARD_SET: a file holding the set's version to play, 7, 6 or 5, read at each call, so that a test moves
 //   a running daemon's door between them; no file is 7.
+// - FAKE_SMINOS_BOARD_SHIFT (the hosted store's H3, M5): a file holding a number of milliseconds, read at each call,
+//   added to every time its readers print (each string that is the set's one form of a time), so that a pinned step's
+//   store reads as of the day a suite runs; no file is 0.
+// - FAKE_SMINOS_BOARD_HOLD (the same): a file; while it exists, a door's run that met its staged step, having put the
+//   step's store in place, writes the first line's key to `<file>.at` and waits before it prints its verdict, so that a
+//   suite ends MAWS between the door's application and MAWS hearing of it.
 // And it exits 3 from `act` whenever CLAUDE_CODE_SESSION_ID is in its environment, as the door does.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -143,7 +151,7 @@ const changedAt = (task) =>
     .filter((at) => typeof at === 'string')
     .reduce((latest, at) => (at > latest ? at : latest));
 // A reader's answer: `set` beside `v` from the set's version 6, none before it
-const answer = (rest) => JSON.stringify(SIX ? { v: 1, set: playing, ...rest } : { v: 1, ...rest });
+const answer = (rest) => JSON.stringify(shiftTimes(SIX ? { v: 1, set: playing, ...rest } : { v: 1, ...rest }));
 
 function targetOf(task, given) {
   const asker = task.askers[0];
@@ -172,7 +180,8 @@ if (verb === 'list' || verb === 'show' || verb === 'waiting') {
   const given = targets();
   const tasks = Object.values(store.tasks).sort(byNumber);
   if (verb === 'list') {
-    const listed = tasks.filter((task) => (rest.includes('--closed') ? task.state !== 'open' : task.state === 'open'));
+    // `--all` (the hosted store's H3, M2): the open tasks and every closed one, from the one read, by their ids' numbers
+    const listed = rest.includes('--all') ? tasks : tasks.filter((task) => (rest.includes('--closed') ? task.state !== 'open' : task.state === 'open'));
     process.stdout.write(`${answer({ seq: store.seq, tasks: listed.map((task) => readerTask(task, given)) })}\n`);
   } else if (verb === 'show') {
     const id = rest.find((word) => word !== '--json');
@@ -299,8 +308,34 @@ function replay(dir) {
   const unwritten = existsSync(before) && readFileSync(before, 'utf8') === readFileSync(join(dir, 'after', 'tasks', 'state.json'), 'utf8');
   if (!unwritten && (!existsSync(storePath) || readFileSync(storePath, 'utf8') !== after)) replaceStore(after);
   rmSync(dir, { recursive: true });
+  holdAfterApplying(texts);
   process.stdout.write(stdout);
   process.exit(0);
+}
+
+// FAKE_SMINOS_BOARD_SHIFT: every time in a reader's answer moved by the file's milliseconds (none without the file).
+function shiftTimes(value) {
+  const file = env.FAKE_SMINOS_BOARD_SHIFT;
+  const by = file && existsSync(file) ? Number(readFileSync(file, 'utf8').trim()) : 0;
+  if (!Number.isFinite(by)) die(1, 'stand-in board: FAKE_SMINOS_BOARD_SHIFT holds no number');
+  const move = (inner) => {
+    if (typeof inner === 'string') return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(inner) ? new Date(Date.parse(inner) + by).toISOString() : inner;
+    if (Array.isArray(inner)) return inner.map(move);
+    if (inner === null || typeof inner !== 'object') return inner;
+    return Object.fromEntries(Object.entries(inner).map(([name, held]) => [name, move(held)]));
+  };
+  return by === 0 ? value : move(value);
+}
+
+// FAKE_SMINOS_BOARD_HOLD: a run that applied its step waits here, its first line's key said, while the file exists (at
+// most two minutes, so that no run outlives a suite that never removes it).
+function holdAfterApplying(lines) {
+  const file = env.FAKE_SMINOS_BOARD_HOLD;
+  if (!file || !existsSync(file)) return;
+  writeFileSync(`${file}.at`, parse(lines[0])?.key ?? '');
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const until = Date.now() + 120_000;
+  while (existsSync(file) && Date.now() < until) Atomics.wait(pause, 0, 0, 20);
 }
 
 // With nothing staged: each line a `seen`, applied as the set's README reads it, which holds no decision.

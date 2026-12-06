@@ -49,7 +49,7 @@ const closed = record(
   { title: 'Check the recording', revision: 5, state: 'done' },
 );
 const question = record(
-  { v: 1, kind: 'question', id: SESSION, whose: session, lapses: null, bytes: [], notice: { id: 'question-q3-r1', line: 'Which branch ships?' } },
+  { v: 1, kind: 'question', id: SESSION, whose: session, lapses: null, bytes: [], notice: { id: 'q3', line: 'Which branch ships?' } },
   { keeper: SESSION, generation: 1, questions: [{ id: 'q3', revision: 1, header: 'Which branch ships?' }] },
 );
 const message = record(
@@ -229,7 +229,7 @@ const mark: StoreMark = { v: 1, seq: 41 };
 const pushCall: StorePushCall = { v: 1, endpoint: 'https://push.test/endpoint-1', keys: { p256dh: `B${'A'.repeat(86)}`, auth: 'A'.repeat(22) }, kinds: ['task', 'question'] };
 const feedStore: StoreFeedFrame = { t: 'store', machine: STORE_MACHINE, kinds: ['task'] };
 const feedPress: StoreFeedFrame = { t: 'press', machine: STORE_MACHINE, key: KEY };
-const pushNotice: StorePush = { v: 1, store: 'notice', machine: STORE_MACHINE, name: 'mini', kind: 'question', record: SESSION, notice: 'question-q3-r1', line: 'Which branch ships?', session: SESSION };
+const pushNotice: StorePush = { v: 1, store: 'notice', machine: STORE_MACHINE, name: 'mini', kind: 'question', record: SESSION, notice: 'q3', line: 'Which branch ships?', session: SESSION };
 const pushPrivate: StorePush = { v: 1, store: 'private', machine: STORE_MACHINE, name: 'mini', kind: 'question', count: 2 };
 const memberRefused: StoreMemberRefused = { error: 'press-refused', message: 'the press is not proven', refusal: 'not-proven', detail: 'expired' };
 const challenge: StoreChallenge = { v: 1, challenge: CHALLENGE, expires: '2026-12-03T09:02:00.000Z' };

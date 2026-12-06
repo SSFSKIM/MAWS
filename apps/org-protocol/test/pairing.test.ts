@@ -22,7 +22,7 @@ import {
   type PairingFields,
   type PendingEntry,
 } from '../src/pairing.ts';
-import type { Device } from '../src/types.ts';
+import type { Device, OrgState } from '../src/types.ts';
 
 const ORG = 'org-pairing';
 const MEMBER = '0a1b2c3d4e5f60718293a4b5c6d7e8f9';
@@ -229,6 +229,24 @@ describe("the approving side's judges", () => {
   it('refuses an entry whose id the head already lists', async () => {
     const { mac } = await fixtures();
     expect(await judgeEntry(await entryOf(mac), pairing('native-mac', ['mac-2']))).toEqual({ ok: false, why: 'its id is a device the head already lists' });
+  });
+
+  it('names an entry whose passkey a device of the held head lists, by credential id or public key, with the devices that hold it', async () => {
+    const { phone } = await fixtures();
+    const holder = { ...phone, id: 'phone-0', channelPub: (await generateSigningKey()).pub };
+    const head = (devices: Array<Omit<Device, 'endorsement'>>) => ({ members: [{ id: MEMBER, devices }] }) as unknown as OrgState;
+    const why = 'its passkey is listed already, by device phone-0';
+    const byCredential = head([{ ...holder, passkey: { ...phone.passkey!, publicKey: (await generateSigningKey()).pub } }]);
+    const byKey = head([{ ...holder, passkey: { ...phone.passkey!, credentialId: 'AAAA' } }]);
+    for (const listed of [byCredential, byKey]) {
+      expect(await judgeEntry(await entryOf(phone), { ...pairing('web-cards'), head: listed })).toEqual({ ok: false, why, holders: ['phone-0'] });
+    }
+    // Only an entry that answers the code is named: under another secret it is the MAC's refusal.
+    expect(await judgeEntry(await entryOf(phone, Uint8Array.from(K, (b) => b ^ 1)), { ...pairing('web-cards'), head: byCredential })).toEqual({ ok: false, why: "its MAC is not under this code's secret" });
+    // A head that lists no such passkey, or none given, takes it.
+    const unrelated = head([{ ...holder, passkey: { credentialId: 'AAAA', publicKey: (await generateSigningKey()).pub, rpId: 'hub.example' } }]);
+    expect(await judgeEntry(await entryOf(phone), { ...pairing('web-cards'), head: unrelated })).toEqual({ ok: true, device: phone });
+    expect(await judgeEntry(await entryOf(phone), pairing('web-cards'))).toEqual({ ok: true, device: phone });
   });
 
   it('refuses an id outside base64url and a relying party that is not a host name, each MAC valid', async () => {

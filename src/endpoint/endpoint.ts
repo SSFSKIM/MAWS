@@ -126,6 +126,8 @@ import { keptIn } from './fleet/kept';
 import { fleetKinds } from './fleet/kinds';
 import { FleetReader } from './fleet/reader';
 import type { FleetSource } from '@shared/fleet/source';
+import type { TaskStoreOptions } from '@shared/task-store/source';
+import { taskKind, type TaskKind } from './tasks/kind';
 import type { FleetTiming } from '@shared/fleet/timing';
 import { STORE_TIMING, type StoreTiming } from './store/timing';
 import { Streams } from './streams';
@@ -192,6 +194,12 @@ export type EndpointOptions = {
    * join `store`'s; `on` false, both say they are off. None, and neither exists.
    */
   fleet?: FleetOptions;
+  /**
+   * The board's `task` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T1, T2): `mawsd` gives the source
+   * only where `MAWS_STORE_TASKS` asks for it, or asked for it here once (task-store-seam.ts). Given, the kind is built
+   * and joins `store`'s and Fleet View's; `on` false, it says it is off. None, and it does not exist.
+   */
+  tasks?: TaskStoreOptions;
 };
 
 /** Fleet View's kinds as `mawsd` gives them: the machine's source, and whether they are on (F2's `1`) or off (`0`). */
@@ -308,6 +316,8 @@ export class Endpoint implements EndpointModule {
   readonly store: StoreEngine | null;
   /** Fleet View's reader, where its kinds are given and on (FV2); else null. */
   readonly #fleet: FleetReader | null;
+  /** The board's kind (H3), where mawsd gave its source; else null. */
+  readonly #tasks: TaskKind | null;
   /** The machine's `defaultMode`, which a `settings` ceiling reads (the user's settings, or a suite's). */
   readonly #settingsMode: () => string;
   /** What `start` subscribed to on mawsd's seam, let go at `stop`. */
@@ -392,8 +402,42 @@ export class Endpoint implements EndpointModule {
             ...(fleet.timing === undefined ? {} : { timing: fleet.timing }),
           })
         : null;
+    // The board's kind (H3, T1), where mawsd gave its source: it reads privacy from the sessions as RL10 holds them, and
+    // the machine's owners as the head gives them
+    const tasks = options.tasks;
+    this.#tasks =
+      tasks === undefined
+        ? null
+        : taskKind({
+            ...tasks,
+            records: {
+              recordOf: (session) => this.rl10.members.recordOf(session),
+              get: (session) => this.rl10.members.get(session),
+              sessions: () => this.rl10.members.sessions(),
+              onSeen: (listener) => this.rl10.members.onSeen(listener),
+            },
+            // the guarded read, as Fleet View's reader has it: a head, certificates or org that moved unbinds what was read
+            machineOwners: () => this.#ownersRead(),
+            readOnly: () => this.policy.current().read_only,
+            scratch: () => {
+              if (this.#state === null) throw new Error('the endpoint has not started');
+              return this.#state.subdirectory('store-task-files');
+            },
+            noticeKey: () => {
+              const state = this.#state;
+              const of = state?.storeOf() ?? null;
+              if (state === null || of === null) return null;
+              try {
+                return state.taskNoticeKey(of);
+              } catch {
+                return null;
+              }
+            },
+            now: this.deps.now,
+            log,
+          });
     // The hosted store: its engine exists only where a kind was given, and the hello says `store` only then
-    const kinds = [...(options.store?.kinds ?? []), ...(fleet === undefined ? [] : fleetKinds(this.#fleet))];
+    const kinds = [...(options.store?.kinds ?? []), ...(fleet === undefined ? [] : fleetKinds(this.#fleet)), ...(this.#tasks === null ? [] : [this.#tasks])];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
     // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the
     // ranks every other decision reads, the sheet's standing over the same records and bindings, a thread's over Fleet
@@ -964,6 +1008,7 @@ export class Endpoint implements EndpointModule {
       void this.rl10.adopted();
       this.registry.adopted();
       this.#fleet?.headMoved(); // FV2: the machine's owners, which a session's `@machine` resolves to, may have moved
+      this.#tasks?.headMoved(); // H3: the machine's owners, whose the board's records are, may have moved
     });
     this.#state = state;
     this.#org = org;
@@ -1013,6 +1058,7 @@ export class Endpoint implements EndpointModule {
     await completeProvisioning(state, org, log, () => this.rl10.forgetRecords());
     // FV2: Fleet View's reader hears sminos's link from its first telling, so before RL10 can serve
     this.#fleet?.start();
+    this.#tasks?.start(); // H3: the board's kind hears sminos's link from its first telling too
     // C6.3 (the branch review): the hand-off mark read and placed against the index now, a trusted transition, so no
     // decision's read of a record starts a read of the spine or a write of the mark
     this.rl10.members.startMarks();
@@ -1075,6 +1121,7 @@ export class Endpoint implements EndpointModule {
     await this.hub.stop();
     await this.store?.stop();
     this.#fleet?.stop();
+    this.#tasks?.stop();
     this.registry.stop();
   }
 
@@ -1137,6 +1184,7 @@ export class Endpoint implements EndpointModule {
         // new key is listed. The hosted store's link ends with it, and nothing of the enrollment before is held.
         this.store?.enrollmentChanged();
         this.#fleet?.enrollmentChanged();
+        this.#tasks?.enrollmentChanged();
         void this.hub.stop();
         this.hub.reset();
         this.links.hub = { connected: false };
@@ -1185,6 +1233,7 @@ export class Endpoint implements EndpointModule {
     this.notifier.restore();
     this.store?.enrollmentChanged(); // the hosted store: its files moved aside with the rest, nothing of them held
     this.#fleet?.enrollmentChanged();
+    this.#tasks?.enrollmentChanged();
     this.#judgments++;
     this.#speaks = false;
     this.#key = null;
@@ -1471,6 +1520,7 @@ export class Endpoint implements EndpointModule {
     this.subscriptions.recheck();
     // FV2: the machine's owners, which a session's `@machine` resolves to, may have moved
     this.#fleet?.headMoved();
+    this.#tasks?.headMoved(); // H3: and the board's records are theirs
   }
 
   /**

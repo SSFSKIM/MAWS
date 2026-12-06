@@ -13,9 +13,27 @@
 // the door takes it (X2: an older door refuses the whole call, and the line's verdict would be lost); one held so stays
 // as it was under its key and goes again once that is so. A key is a UUID in
 // lower case from getRandomValues, which a page that is no secure context has (T21). A link opens in a new tab that has
-// no opener.
+// no opener. A task's file (the Task Board's B7, §35, Y18) is fetched with the credential and drawn from an object URL of
+// its bytes, which the card releases; bytes the service read as another kind than the record's, or past the kind's
+// bound, are `gone`. A block of HTML (§36, Y25, Y27) is framed at a ticket the page mints for its document with the
+// credential (`POST /api/frames`), one a mount and none reused: a ticket the frame host has dropped (its credential's 64
+// are shared with the sheet's frames, the oldest dropped first) answers 404, and the frame mints again. Releasing a
+// ticket forgets it; the frame host drops it in its turn. A frame's link, checked by the frame component, opens as a
+// body's link does: a new tab with no opener and no referrer.
+//
+// The person's files (the Task Board's B7, §33, §37, Y23, Y35): a file is staged with the credential as the body of
+// `POST /api/tasks/files`, one at a time, since the page server reads one such body a browser and answers a second
+// `busy`, which is waited out and sent again; and only under what admitted it at the choice (`admit`): the pairing and
+// the connection then, while the board's store says that connection takes files (`takesFiles`). A staging waiting its turn or
+// a busy wait when either moves is sent no more, so no byte of a file goes under a pairing or to a service it was not
+// chosen for: the credential is read at each request. A line with files, new or let go before, goes out only while the
+// connection takes files: one held stays as it was under its key.
+import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
+import type { SealedFrameHost } from '@shared/sealed-frame/host';
+import { inTurn } from '@shared/attached-files/stage';
+import { boundOf } from '@shared/attached-files/kinds';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
-import { BOARD_WORDS, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
+import { BOARD_WORDS, carriesFiles, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
 import type { BoardApi } from '../api';
 import { BOARD } from '../copy';
 
@@ -31,20 +49,36 @@ function newKey(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-// The door is done with a line once it gave its act a verdict, a reopen's among them, or refused the call whole (it
-// never will take it)
-const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined : result.why === 'refused');
+// The door is done with a line once it gave its act a verdict, a reopen's among them or a `file-missing` (B7's K39), or
+// refused the call whole (it never will take it)
+const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined || (result.fileMissing?.includes(key) ?? false) : result.why === 'refused');
 
 export function pageBoardHost(deps: {
-  api: Pick<BoardApi, 'act'>;
+  api: Pick<BoardApi, 'act' | 'file' | 'frame' | 'stage'>;
   current(task: string): boolean; // the board's store's P21
   pairing(): number; // the board's store's pairing, which a line is kept under
+  link(): number | null; // the board's store's connection generation (its `live`), which a staging is admitted under
   wakesMaws(): boolean; // the board's last snapshot read's word, false where absent (P12)
   takesReopen(): boolean; // the board's store's word that the door takes a reopen (B6's W19)
+  takesFiles(): boolean; // the board's store's word that the connection takes files (B7's Y23)
   open?: (url: string, target: string, features: string) => unknown;
-}): TaskBoardHost {
+  wait?: (ms: number) => Promise<void>; // a busy staging's wait; a timer by default
+}): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost {
+  const opening = (url: string) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer'));
   const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
   let under = deps.pairing();
+  const staging = inTurn((file) => deps.api.stage(file), deps.wait);
+  // what a file chosen now is staged under: this pairing and this connection, while that connection takes files
+  const admit = () => {
+    const pairing = deps.pairing();
+    const link = deps.link();
+    return () => deps.takesFiles() && deps.pairing() === pairing && deps.link() === link;
+  };
+  // a staging keeps to the admission it is handed, and always to this host's own grant besides
+  const stage = (file: Blob, admitted?: () => boolean) => {
+    const own = admit();
+    return staging(file, () => own() && (admitted?.() ?? true));
+  };
   return {
     newKey,
     async act(line): Promise<BoardActResult> {
@@ -57,6 +91,8 @@ export function pageBoardHost(deps: {
       // a reopen, new or let go before, goes only to a door known on this connection to take it (X2); held, a line let go
       // before stays under its key as it was, and goes again once the door is known to take it
       if (going.act === 'reopen' && !deps.takesReopen()) return { ok: false, why: 'failed', message: BOARD_WORDS.reopenNotRead };
+      // a line with files, new or let go before, goes only over a connection that takes them (Y35)
+      if (carriesFiles(going) && !deps.takesFiles()) return { ok: false, why: 'failed', message: BOARD_WORDS.filesWait };
       if (before === undefined && line.act !== 'reopen' && !deps.current(line.task)) return { ok: false, why: 'failed', message: BOARD.notRead };
       unanswered.set(going.key, going);
       const result = await deps.api.act([going]);
@@ -70,6 +106,23 @@ export function pageBoardHost(deps: {
     get takesReopen() {
       return deps.takesReopen();
     },
-    openLink: (url) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer')),
+    get takesFiles() {
+      return deps.takesFiles();
+    },
+    admit,
+    stage,
+    openLink: opening,
+    open: opening,
+    async frame(document) {
+      const answer = await deps.api.frame(document);
+      return answer.ok ? { ok: true, url: answer.url, release: () => {} } : { ok: false };
+    },
+    async file(id, kind, signal) {
+      const answer = await deps.api.file(id, signal);
+      if (!answer.ok) return answer;
+      if (answer.kind !== kind || answer.bytes.size > boundOf(kind)) return { ok: false, why: 'gone' };
+      const url = URL.createObjectURL(answer.bytes.type === kind ? answer.bytes : new Blob([answer.bytes], { type: kind }));
+      return { ok: true, url, release: () => URL.revokeObjectURL(url) };
+    },
   };
 }

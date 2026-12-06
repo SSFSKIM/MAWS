@@ -108,7 +108,7 @@ import {
   type FilesAdmitOutput, // U6b-4a
 } from '@shared/ipc/schema/files';
 import { isMarkdownName, MARKDOWN_RENDER_CAP } from '@shared/files/markdown'; // U6b-4c
-import { fileLinkSteps, PAUSE, resolveRelative } from '@shared/files/named'; // U6b-4c
+import { clickTarget, fileLinkSteps, linkNamesPath, PAUSE } from '@shared/files/named'; // U6b-4c
 import { HostCommandError } from '@shared/host/runtime';
 import { ipcError } from '@shared/ipc/errors';
 import { expandHome, type Home } from '@shared/machine/home-folders';
@@ -934,18 +934,26 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
     }
   }
 
+  // The home a `~/…` link of a followed file names, by its real path as the window and the transcript's search read it
+  // (`machineHome`): read once per service and never synchronously, so a slow mount holds no follow's turn of the loop.
+  let realHomeOnce: Promise<string> | null = null;
+  const canonicalHome = (): Promise<string> => (realHomeOnce ??= fs.promises.realpath(home()).catch(() => home()));
+
   // R3's two tests over the links of one text, giving the event loop back at every pause of the rule's scan and ending it
   // once the client has ended or the patience has run out. The second test is run on the link that passed the first, by
   // the path it writes, both resolutions made then. Answers the asked path's real path, or null.
   async function linkedFrom(text: string, spelled: string, confirmed: string, path: string, over: () => boolean): Promise<string | null> {
+    const followHome = await canonicalHome();
+    if (over()) return null;
     for (const step of fileLinkSteps(text, spelled)) {
       if (step === PAUSE) {
         await nextTurn();
         if (over()) return null;
         continue;
       }
-      if (step.path !== path) continue;
-      const [mine, asked] = await Promise.all([realOrNull(resolveRelative(confirmed, step.written)), realOrNull(path)]);
+      // a `~/…` link is the file under this machine's home by its real path, as the window and the search expand it
+      if (!linkNamesPath(step.path, path, followHome)) continue;
+      const [mine, asked] = await Promise.all([realOrNull(clickTarget(step.written, confirmed, followHome)), realOrNull(path)]);
       if (over()) return null;
       if (mine !== null && mine === asked) return mine;
     }

@@ -62,6 +62,12 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/fleet-sync.test.ts', // Fleet View's FV2: its two kinds' reads, pace and kept file on real timers against the hub's double
   'test/endpoint/fleet-presses.test.ts', // Fleet View's FV2: the channel kind's presses, pressed while the daemon is off, on real timers against the hub's double
   'test/endpoint/fleet-store.local.test.ts', // Fleet View's FV2 M4: its acceptance with built mawsd daemons, a scripted sminos and the store's scripted member, through desk-hub's Worker in Miniflare
+  'test/endpoint/store-file.local.test.ts', // the hosted store's H3 M1: the engine and desk-hub's Worker in Miniflare together with a file and a door, an endpoint in process given the kind made for H2's tests
+  'test/endpoint/task-store.local.test.ts', // the hosted store's H3 M5: its acceptance with built mawsd daemons, the board's stand-in and the store's scripted member, through desk-hub's Worker in Miniflare
+  'src/mawsd/task-store-seam.test.ts', // the hosted store's H3 M2: the board seam's watch of the store's directory on real file events
+  'test/endpoint/task-kind.test.ts', // the hosted store's H3 M3: the board kind's link wait and file copies on real timers
+  'test/endpoint/task-sync.test.ts', // the hosted store's H3 M3: the board kind's reads and files on real timers against the hub's double
+  'test/endpoint/task-presses.test.ts', // the hosted store's H3 M4: the board kind's presses, their retries on real timers against the hub's double
   'test/endpoint/hub-link.local.test.ts', // P5 O10 M3: RL1 against desk-hub's Worker in Miniflare (cuts, redeploys, leases)
   'test/endpoint/sheet-push.local.test.ts', // the question sheet's C6.3 M3: the sheet's count and push through desk-hub's Worker in Miniflare, its confirmation by the real hb-ack
   'test/endpoint/sheet-reach.local.test.ts', // the question sheet's C6.4 M2: the cards registration judged at the moments an endpoint enrolled on desk-hub's Worker in Miniflare meets, its beat a real one
@@ -253,6 +259,7 @@ export default defineConfig({
       'apps/desk-web/vitest.config.ts', // DC5: the web app's client, log, and key, against the DX3 double
       'apps/desk-web/vitest.local.config.ts', // P5 O13 M4: the cards client against the real endpoint on the local hub (a wrangler dev child)
       'apps/sheet-page/vitest.config.ts', // the question sheet's C4: the local page's client, its proof and its built shell
+      'apps/fleet-web/vitest.config.ts', // Fleet View FV1: Fleet Web's page, and its two Workers in front of the hub on workerd
       'apps/org-protocol/vitest.config.ts', // P5-O11 M1: the protocol package's vectors, in Node and in workerd
     ],
   },

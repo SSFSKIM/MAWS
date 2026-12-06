@@ -53,6 +53,8 @@ export const SHEET_WORDS = {
   },
   closeNote: 'Close',
   openFile: 'Open file', // a reference's file as it is now
+  opensInApp: 'Opens in the MAWS app', // MAWS issue 1073, B7c's words: the title of a path link on a surface that opens no file (C4's page, desk-web)
+  sessionNotHere: 'Its session isn’t on this Mac', // MAWS issue 1073, B7c's words: a relative path link whose session this window does not hold
   loading: 'Loading…',
   gone: 'No longer available', // a body the record no longer holds
   // The question sheet's C6.1 (the composite's §4, Y2): a body, a question or an outcome a remote view could not send to

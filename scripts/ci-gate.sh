@@ -39,8 +39,9 @@
 #                      run's other e2e groups collect
 #   --runner           the e2e lane, linux or macos (default: $MAWS_GATE_RUNNER, else the repository's variables)
 #   --class1a          class 1a's runner (static, unit, probes): linux, macos or pool, ci-kit's pool (default: the
-#                      repository's variable GATE_RUNNER, else linux). With pool, the POOL_E2E groups (desk-web)
-#                      run on the pool too, on either lane; otherwise they run on the hosted Linux runner, never a Mac
+#                      repository's variable GATE_RUNNER, else linux). With pool, the POOL_E2E groups (desk-web,
+#                      sheet-page, fleet-web) run on the pool too, on either lane; otherwise they run on the hosted
+#                      Linux runner, never a Mac
 #   --lane             where the run's MAC_VM_E2E groups (gate.yml) go on a Mac: vm, ci-kit's macOS guest alone
 #                      ([ci-kit-mac-vm]: a group's trial, a re-measurement, a host you know is held), or vm-trial, the
 #                      guest's trial slot ([ci-kit-mac-vm-trial], which only a candidate image's trial clone carries: the

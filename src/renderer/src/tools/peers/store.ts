@@ -69,12 +69,18 @@ const once = (release: () => void) => {
 /** The client the store asks through, subscribed to `peers.changed` from then on. A test connects its own; off resets. */
 export function connectPeers(given: MawsBridge = ipc): () => void {
   reset();
-  client = given;
-  offChanged = given.on('peers.changed', ({ revision, reader }) => raised(revision, reader));
+  attach(given);
   return reset;
 }
 
-const clientOf = (): MawsBridge => client ?? (connectPeers(), client!);
+function attach(given: MawsBridge): void {
+  client = given;
+  offChanged = given.on('peers.changed', ({ revision, reader }) => raised(revision, reader));
+}
+
+// The app connects none: the first use takes the window's own, and keeps what that use has registered (a reset here
+// emptied the first show's registration, so its answer was dropped and the first Peers opened stayed blank).
+const clientOf = (): MawsBridge => client ?? (attach(ipc), client!);
 
 function reset(): void {
   offChanged?.();

@@ -9,15 +9,16 @@ import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { chromium, type BrowserContext } from '@playwright/test';
-import { boardLiveConfig, CAPTURE_SHELL, CREDENTIAL_KEYS, envHas, redacted, pinnedCommit, scratchRefusal, type BoardLiveConfig } from '../../../test/support/board-live';
+import { boardLiveConfig, CAPTURE_SHELL, CREDENTIAL_KEYS, envHas, PROBE_NAME, redacted, pinnedCommit, scratchRefusal, type BoardLiveConfig } from '../../../test/support/board-live';
 import { processOps } from '../../../test/support/board-live-lifecycle';
 import { cloneDoperpowers, gitEnv, installPlugins, SetupFault } from '../../../test/support/board-live-run';
 import { BASE_KEYS, onPath, quote, refuseOnceHalted, ROOT, TEMP_ROOTS, type Scratch } from './live';
 
 // What both of the board's live runs do alike (the clone and the installs, the run's own `sminos` and its reads, the
 // spend's watch, the engine daemon's directory) is test/support/board-live-run.ts's; this rig takes it from here.
-export { allRows, boardSminos, chatSince, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, gitEnv, hookMember, logControl, logFileEvents, membersOf, nothingStarted, openTasks, readerSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, taskOf, type StoreTask } from '../../../test/support/board-live-run';
+export { allRows, boardSminos, chatSince, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, filesHeld, gitEnv, hookMember, hourlyDuty, logControl, logFileEvents, membersOf, nothingStarted, olderSminos, openTasks, readerSetOk, releasedSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, taskOf, type StoreTask } from '../../../test/support/board-live-run';
 
+export { PROBE_NAME };
 export const BOARD_BARRIER = join(ROOT, 'test/support/sminos-board-barrier.sh');
 /** The mode every session of the run runs in: one that asks for nothing, so the door may wake it (sminos_wake's ASKING). */
 export const PERMISSION_MODE = 'dontAsk';
@@ -193,13 +194,17 @@ export function chromiumMissing(): string | null {
 
 /**
  * The person's browser: Playwright's own Chromium, where Playwright installed it, launched with its HOME, its temporary
- * directory and its profile under the scratch, and an environment that holds nothing else (no model variable).
+ * directory and its profile under the scratch, and an environment that holds nothing else (no model variable). It maps
+ * PROBE_NAME to 127.0.0.1 and accepts the certificate the rig's server makes for it (B7's step 4), which moves nothing
+ * the board's own address reaches.
  */
 export function launchBrowser(s: BoardScratch): Promise<BrowserContext> {
   refuseOnceHalted('the browser');
   return chromium.launchPersistentContext(join(s.browser, 'profile'), {
     headless: true,
     viewport: { width: 1280, height: 860 },
+    args: [`--host-resolver-rules=MAP ${PROBE_NAME} 127.0.0.1`],
+    ignoreHTTPSErrors: true,
     env: { HOME: s.browser, TMPDIR: s.tmp, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: process.env.LANG ?? 'en_US.UTF-8' },
   });
 }

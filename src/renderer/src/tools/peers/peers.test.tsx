@@ -129,11 +129,13 @@ describe('the list', () => {
     expect(screen.queryByText('No peer sessions')).toBeNull();
   });
 
-  it('says so in words when there is no peer, and draws nothing before the first answer', async () => {
+  it('says it is reading before the first answer, and says so in words when there is no peer', async () => {
     await mount();
     expect(screen.queryByText('No peer sessions')).toBeNull();
     expect(document.querySelector('[data-view="list"]')!.getAttribute('aria-busy')).toBe('true');
+    expect(screen.getByText('Reading peers…')).toBeTruthy();
     await answer(read(1));
+    expect(screen.queryByText('Reading peers…')).toBeNull();
     expect(screen.getByText('No peer sessions')).toBeTruthy();
   });
 

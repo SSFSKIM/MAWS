@@ -13,6 +13,7 @@ export type { SheetHoldings, SheetRetry, SheetWaiting, SheetWaitingSource } from
 export type { SheetReach, SheetReachSink } from './sheet-reach'; // the question sheet's C6.4: mawsd's sheet-reach.ts
 export type { EndpointStatus } from './status';
 export type { DoorAnswer, DoorContext, KindAdmit, KindRead, KindStatus, PressTarget, StoreKind } from './store/kind'; // the hosted store (H2): a kind, which mawsd's store-seam.ts gives
+export type { TaskStoreOptions } from '@shared/task-store/source'; // the hosted store (H3): the board kind's source and switch, which mawsd's task-store-seam.ts gives
 export type { StoreTiming } from './store/timing';
 
 export function createEndpoint(options?: EndpointOptions): Endpoint {

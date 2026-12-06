@@ -4,7 +4,7 @@
 // choice does, and a place to keep the BoardMemory; for styles, the app's tokens, the Markdown's two stylesheets and a
 // Tailwind `@source` naming this directory.
 export type { TaskBoardHost } from './host';
-export { again, answered, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, opened, press, taskMemory, verdictFor, viewing, wakeChoice, type BoardMemory, type TaskMemory } from './memory';
+export { again, answered, carriesFiles, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, opened, press, taskMemory, verdictFor, viewing, wakeChoice, type BoardMemory, type DraftFile, type TaskMemory } from './memory';
 export { TaskBoard, BOARD_WIDE_PX, type TaskBoardProps } from './TaskBoard';
 export { TaskList, type BoardTab, type BoardUnreadableRead, type TaskListProps } from './TaskList';
 export { TaskCard, NOTE_MAX, type TaskAct, type TaskCardProps } from './TaskCard';
