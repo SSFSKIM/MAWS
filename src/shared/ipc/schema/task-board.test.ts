@@ -77,8 +77,8 @@ describe('the taskBoard namespace at the set’s version 6', () => {
   it('answers a reader of version 6, and one of version 5, and the door’s answer to a reopen beside the verdicts', () => {
     const list = example('list.json') as { set: number; seq: number; tasks: unknown[] };
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list }).ok).toBe(true);
-    const { set: nine, ...five } = list;
-    expect(nine).toBe(9); // the pin's example is of version 9 since B8's M5
+    const { set: pinned, ...five } = list;
+    expect(pinned).toBe(11); // the pin's example is of version 11 since B9's M2
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: { ...five, set: 6 } }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: five }).ok).toBe(true);
     const shown = example('show.json') as { set: number; seq: number; task: unknown };
@@ -239,7 +239,7 @@ describe('the taskBoard namespace at the set’s version 7', () => {
 describe('the taskBoard namespace at the set’s version 8', () => {
   it('answers a reader of version 8 with `defers: true`, a task’s and an outcome’s `deferred`, and `deferred` beside the verdicts', () => {
     const list = example('list.json') as { set: number; tasks: { deferred: unknown }[] };
-    expect([list.set, list.tasks.some((task) => task.deferred !== null)]).toEqual([9, true]);
+    expect([list.set, list.tasks.some((task) => task.deferred !== null)]).toEqual([11, true]);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, wakesMaws: false, files: true, defers: true }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, defers: false }).ok, '`defers` is said only as true').toBe(false);
     const shown = example('show.json') as { set: number; seq: number; task: unknown };
@@ -291,7 +291,7 @@ describe('the taskBoard namespace at the set’s version 8', () => {
 describe('the taskBoard namespace at the set’s version 9', () => {
   it('answers a reader of version 9 with `dismisses: true`, who closed each task, and `dismissed` beside the verdicts', () => {
     const list = example('list.json') as { set: number; tasks: { closings: unknown[] }[] };
-    expect([list.set, list.tasks.every((task) => Array.isArray(task.closings))]).toEqual([9, true]);
+    expect([list.set, list.tasks.every((task) => Array.isArray(task.closings))]).toEqual([11, true]);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, wakesMaws: false, files: true, defers: true, dismisses: true }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, dismisses: false }).ok, '`dismisses` is said only as true').toBe(false);
     const closings = JSON.parse((JSON.parse(readFileSync(join(FIXTURES, 'list-closings', 'case.json'), 'utf8')) as { stdout: string }).stdout) as unknown;

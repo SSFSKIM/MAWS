@@ -227,7 +227,7 @@ describe('the board’s stand-in, its readers', { timeout: 30_000 }, () => {
 
   it('answers no store with an empty board, a show with exit 3, and a store it cannot read with exit 1', () => {
     const home = tempDir();
-    expect(standIn(home, ['task', 'list', '--json'])).toMatchObject({ code: 0, stdout: '{"v":1,"set":9,"seq":0,"tasks":[]}\n' });
+    expect(standIn(home, ['task', 'list', '--json'])).toMatchObject({ code: 0, stdout: '{"v":1,"set":11,"seq":0,"tasks":[]}\n' });
     expect(standIn(home, ['task', 'show', 't1', '--json']).code).toBe(3);
     seedStore(home, 'done-current');
     writeFileSync(join(home, 'tasks', 'state.json'), '{"v":1,');

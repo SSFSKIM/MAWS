@@ -5,14 +5,13 @@
 // known, the order the window's own test reads it in), is among MAWS's own scan of the text (`linkPaths`). Where the
 // writer gives none, nothing is asked: the card may draw a link the writer passed over. M3 adds the second half, the
 // board's own drawing of each text finding the record by its path.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { clickTarget, linkPaths } from '@shared/files/named';
 
 type Case = { text: string; links: { path: string; written: string; image: boolean }[]; why: string };
-const TABLE = join(import.meta.dirname, '../../../../test/fixtures/task-board/set/examples/links.json');
-const CASES = JSON.parse(readFileSync(TABLE, 'utf8')) as Case[];
+// read through Vite's glob, as test-support/pin.ts reads the pin's list: the board's half takes no Node builtin
+const TABLE = import.meta.glob<string>('../../../../test/fixtures/task-board/set/examples/links.json', { query: '?raw', import: 'default', eager: true });
+const CASES = JSON.parse(Object.values(TABLE)[0]!) as Case[];
 
 describe('the table of the writer’s reading, against MAWS’s own scan', () => {
   it('is the pin’s, with cases the writer reads links in and cases it reads none in', () => {

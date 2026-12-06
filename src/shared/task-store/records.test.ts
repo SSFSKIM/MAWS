@@ -153,7 +153,7 @@ describe('taskRecord (T3)', () => {
   // B9 (J11): a linked copy's record as a reader of the set's version 11 gives it
   const link = (n: number, kind = 'text/plain') => ({ path: `notes/${n}.md`, id: fileId(n), kind, bytes: 100 + n, at: '2026-11-27T16:00:00.000Z' });
   const linkedBytes = (n: number, kind = 'text/plain') => ({ ...bytesOf(n), type: kind });
-  const agentComment = (seq: number, extra: Task) => ({ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: null, session: 'x' }, n: seq, outcome: null, text: 'c', ...extra });
+  const agentComment = (seq: number, extra: Task) => ({ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: null, session: 'x' }, n: seq - 1, outcome: null, seq, text: 'c', ...extra });
 
   it('names a task’s linked copies after every file, its own and then each comment’s from the newest back, from a reader of the links’ version (J11)', () => {
     const printed = {

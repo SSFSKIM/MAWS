@@ -68,8 +68,9 @@
 // file <id>` prints a linked copy, `<SMINOS_HOME>/tasks/files/<id>.linked`, where no file of the seven holds the id and
 // the copy is a regular file within its kind's bound (its kind read from its bytes, as the pin's `linked_kind` reads it).
 // Played at 10 (or below), it is a sminos of before B9 as it really reads: a stored `links` handed on as the store holds
-// it, none added, and `file` exit 3 for a linked copy. Version 10's own part (B10's `delivery` on every outcome) is not
-// played: no reader here judges a notice's delivery, and the model reads none.
+// it, none added, and `file` exit 3 for a linked copy. Version 10's own part (B10's `delivery`) is played only as far as
+// the pin's reader steps here need it: every outcome carries `delivery` null, what a sminos that holds no receipt and no
+// delivery record judges of a sending that was no push; a push's own answer and the receipts are not played.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
 // step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
@@ -113,6 +114,7 @@ import { Buffer } from 'node:buffer';
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
+import { TextDecoder } from 'node:util';
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -176,6 +178,7 @@ const SIX = playing >= 6; // a reader's `set`, a task's times and reopens, an ou
 const SEVEN = playing >= 7; // a line's files, the readers' files, `stage` and `file`
 const EIGHT = playing >= 8; // the readers' judged `deferred`, and the door's `defer` and `undefer`
 const NINE = playing >= 9; // the readers' `by` and `closings`, a closing's `by` and `dismissed` as they read, and the door's `dismiss`
+const TEN = playing >= 10; // every outcome's `delivery`, null here
 const ELEVEN = playing >= 11; // the readers' `links`, and `file` for a linked copy
 
 // The set's version 8: the date the readers judge a deferral's day by, YYYY-MM-DD
@@ -228,10 +231,10 @@ const closingsOf = (task) => (Array.isArray(task.closings) ? task.closings.map(c
 // The set's version 11: a linked copy's record as the pin's `is_link_record` reads one, and a holder's `links` as the
 // readers give them (`links_of`)
 const LINKED_KINDS = [...Object.keys(EXTENSION), 'text/plain', 'application/octet-stream'];
-// eslint-disable-next-line no-control-regex -- the control characters are what is refused
-const LINK_PATH_BAD = /[\x00-\x1f\x7f-\x9f]/;
+// a control character, C0 or C1, which a link's path never holds
+const controlIn = (text) => [...text].some((c) => c.charCodeAt(0) <= 0x1f || (c.charCodeAt(0) >= 0x7f && c.charCodeAt(0) <= 0x9f));
 const linkReads = (r) =>
-  isRecord(r) && typeof r.path === 'string' && [...r.path].length >= 1 && [...r.path].length <= 1024 && !LINK_PATH_BAD.test(r.path) && !loneSurrogate.test(r.path) && typeof r.id === 'string' && /^[0-9a-f]{64}$/.test(r.id) && LINKED_KINDS.includes(r.kind) && Number.isInteger(r.bytes) && r.bytes >= 0 && stampReads(r.at);
+  isRecord(r) && typeof r.path === 'string' && [...r.path].length >= 1 && [...r.path].length <= 1024 && !controlIn(r.path) && !loneSurrogate.test(r.path) && typeof r.id === 'string' && /^[0-9a-f]{64}$/.test(r.id) && LINKED_KINDS.includes(r.kind) && Number.isInteger(r.bytes) && r.bytes >= 0 && stampReads(r.at);
 const linksOf = (holder) => (Array.isArray(holder?.links) ? holder.links.filter(linkReads) : []);
 // When a task last changed, as a reader of the set's version 6 gives it: the later of the stored time and every time
 // the task carries (each is the set's one form of a time, so the later is the greater string)
@@ -258,7 +261,7 @@ function readerTask(task, given, day) {
   const filesOf = (holder) => (Array.isArray(holder?.files) ? holder.files : []);
   // From version 8 each outcome carries its `deferred`, and the task the deferral that stands on `day`; from version 9
   // each outcome its `by`, and the task its `closings` and its `closed` as they read.
-  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}) }));
+  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}), ...(TEN ? { delivery: null } : {}) }));
   // From version 11 each task and comment carries its `links`, a human's comment `[]`.
   const comments = SEVEN ? (task.comments ?? []).map((comment) => ({ ...comment, files: comment.by === 'human' ? filesOf((task.outcomes ?? []).find((o) => o.key === comment.outcome)) : filesOf(comment), ...(ELEVEN ? { links: comment.by === 'human' ? [] : linksOf(comment) } : {}) })) : task.comments;
   const times = SIX ? { updatedAt: changedAt(task), reopens: task.reopens ?? [] } : {};
@@ -546,7 +549,10 @@ function linkedKindOf(bytes) {
     return 'application/octet-stream';
   }
 }
-const linkedBoundOf = (kind) => (kind in EXTENSION ? boundOf(kind) : 16 * 1024 * 1024);
+// a function, not a const: `file` runs at the top level, above this line
+function linkedBoundOf(kind) {
+  return kind in EXTENSION ? boundOf(kind) : 16 * 1024 * 1024;
+}
 
 // `task file <id>`: a held copy's bytes on standard output and nothing else: a regular file, of its extension's kind
 // within its bound; from the set's version 11, where none of the seven holds it, a linked copy within its kind's bound.
