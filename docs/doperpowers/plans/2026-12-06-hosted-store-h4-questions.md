@@ -36,7 +36,7 @@ An agent on a Mac asks the owner a question on its sheet. Today the owner answer
 - [x] (2026-12-06 00:25Z) M3 — the question kind syncs. Reviewed clean after four fix rounds (the owners' `stands()` in the stamp; the read bound to the root listing and its files' stamps; a storage-exact read; a root that cannot be listed is no empty one; the secret's fingerprint in the stamp), with master's #1071 merged; one finding is a Limit (a read bound as a metadata stamp observes it). `static,unit,probes` green on its head.
 - [x] (2026-12-06 02:01Z) M4 — a Send is a press. Reviewed clean after two fix rounds (a press lands only on the record pressed; `carried` before each staged file; a successor named only where owned, public and linked; `keys`'s `none` only for a directory seen absent; the door's output held to its schema; the shared `sminosToken`); two findings are Limits, one of them closed by #1072. `static,unit,probes` green on its head.
 - [x] (2026-12-06 04:15Z) M5 — the acceptance on the hub's local runtime. `test/endpoint/question-store.local.test.ts` 11/11 on the hosted gate (run 47606482022, `static,unit,probes` green on `5df61587a`), with master's H3 merged (`7105c411d`); reviewed clean after two fix rounds that gave the suite the oracles and controls it lacked (an independent HMAC, a first-sync cursor taken before enrollment, every put counted, a move to a keeper the signer does not own, deliveries counted by subscription, the last sync's time bracketed). What it leaves to H2's double is ruled under "As built (M5)". Acceptance 16's diff prints nothing.
-- [ ] The branch review (doperpowers:review-code, high).
+- [x] (2026-12-06 04:55Z) The branch review (doperpowers:review-code, high, `reviewer-high`) on `c386280dc..e172756f8`: six findings. Three fixed (a staged picture checked against the record's keeper on disk and the signer's ownership before each write; a reference's bytes hashed locally before they leave, bounded at the store's file limit), with a re-review of the fixes that found three more: two fixed (provenance read by the record reader's own rules; the bound), one a Limit (staging races an adoption, doperpowers #785). The others went to the composite's writer: the door's address race a Limit with #1072 after doperpowers #783, the engine's list retry MAWS #1081, the key-only recovery a Limit.
 - [ ] The second part's pull request (M2 to M5), behind `MAWS_QUESTION_STORE`, off.
 
 ## Acceptance
@@ -548,9 +548,43 @@ Sentences of the composite at the parent pin that this child's work makes false 
 10. **Section 8, "Two limits are accepted", and acceptance 8** (accepted by the composite's writer on 2026-12-05). *Proposed:* name with the two: at a reconnect, a question asked while the link was down is announced by both roads to an owner subscribed on both the old phone page and the hosted site, until H9. And the three cases of a second push in this document's Limits, two of them a private session's alone.
 11. **Section 3, "The page offers an act only where the status says the door takes it".** For questions a status's `set` can be unknown, after a probe that failed. *Proposed:* add "or does not yet know: a page hides a sheet's acts only where the status names a set below the one a press needs."
 12. **Z6, the fourth target and #1052.** Nothing to change: H4 adds no target and no standing, and uses neither copy of the once-more rule directly.
+13. **`kind.ts`'s contract on `read()` (MAWS #1071), "exactly the inputs its last `stamp()` captured".** As the composite's writer ruled during the build (2026-12-05): the inputs as the stamp can observe them. A kind whose stamp is made of files' metadata meets it by re-stamping after its read; a byte-perfect swap and restore on the owner's own disk is outside the store's threat. *Proposed:* that wording, in section 3 and in `kind.ts`.
+14. **H4's edges: what the switch waits for.** *Proposed:* "No Mac's `MAWS_QUESTION_STORE` is turned on before the hub holds M1 (the owner's deploys), MAWS #1072 (a sheet press judged on its storage session, after doperpowers #783's storage-exact door) and MAWS #1081 (a list retried from a fresh stamp)."
+15. **Section 4, a sheet press's door.** The door takes an address, and a sheet's staging is the machine's own write. *Proposed:* add "A sheet press reaches the door by its storage session (doperpowers #783), and its pictures are staged by the sheet's own step under the record's lock (doperpowers #785); until then the machine holds its binding to the pressed record and checks the record's keeper on disk, and its Limits say what that leaves."
+
 
 For Fleet View's writer, through the dispatching session: FV1's M7 reads `QuestionBody`, `QuestionPressLine`, `QuestionPressBound` and `QuestionReceipt` from `src/shared/sheet/store.ts`; a question's record id is the storage session, as its document assumed; the worker's `q` is M1's; a sheet's acts are offered where the status's `set` is null or at least 4; and the sheet's place opens a sheet whose `q` names no card.
 
 ## Outcomes & Retrospective
 
-Pending: written at finish, after the branch review.
+**What H4 delivered** (2026-12-06), behind `MAWS_QUESTION_STORE`, off at landing:
+- The hub takes a question's id as a notice (#1066).
+- MAWS reads the sheet's set at version 4, the press file among it.
+- Each Mac keeps the hub's copy of its public sheets current, with their reference bodies, one push for a new ask, and a keyed private count.
+- A Send on the hosted page is one press through `sminos sheet put`, answered with what the door and the step did.
+
+All of clauses 1 to 16 are seen in the `unit` gate. The parts that need a seam only H2's double has are seen there, by the rulings under "As built (M5)".
+
+**What it cost and why.** The milestones' reviews took eleven fix rounds in all: M2 one, M3 four, M4 two, M5 two, the branch two. Nearly all of them were at the same two boundaries:
+- what binds a read, or a write, to the record and the moment it was judged;
+- what a test proves rather than what it merely observes.
+
+The specification foresaw the membership half of the first boundary (QS4) but not its file and storage halves. Four of those findings were closed by rules the build wrote into the document:
+- a read is bound to its own root listing and files' stamps;
+- a record is read by its storage session, never by address;
+- a press lands only on the record pressed;
+- a staged picture is checked against the record's keeper on disk.
+
+What remains is the door's to give, by its storage session and under its lock (doperpowers #783, #785).
+
+**What a later child should take from it.**
+- A git pathspec's `*` crosses `/`, so "the sheet's suites are not edited" reached a typed stand-in under `src/mawsd/sheet-page/`. A member added to a shared service type is then an edit to every such stand-in, which is why the store's service calls are an interface of their own (`SheetStoreCalls`).
+- The wire manifest reads a new union member as a breaking change, so a kind's new shapes stay out of every schema the wire carries.
+- An integration suite's absence checks prove nothing without a control and an oracle of their own. M5's first draft passed its acceptance while several of its checks could not have failed.
+
+**Before the switch turns on at any Mac:**
+- the hub's deploys of M1 (the owner's, board task t49);
+- MAWS #1072, after doperpowers #783;
+- MAWS #1081.
+
+`QUESTION_STORE_DEFAULT_ON` turns true at Fleet Web's M7 sitting (QS2).
