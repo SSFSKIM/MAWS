@@ -92,7 +92,7 @@ export class MessageKind {
       read: () => this.read(),
       stub: (record) => messageStub(record),
       open: async () => null, // a message names no file
-      admit: async () => ({ ok: false, refusal: 'malformed', detail: 'reply' }), // M4
+      admit: async () => ({ ok: false, refusal: 'malformed' }), // M4
       door: async () => ({ is: 'wait', why: 'no-door' }), // M4: never reached, since nothing is admitted
     };
   }
@@ -188,7 +188,7 @@ export class MessageKind {
     const owners = await ownersRead.owners.catch(() => null);
     if (owners === null) return null;
     // the synchronous step
-    if (this.#bound !== bound || !this.#deps.records.linked() || !this.#deps.hubReads() || !ownersRead.stands()) return null;
+    if (!this.#deps.records.linked() || !this.#deps.hubReads() || !ownersRead.stands()) return null;
     const journal = this.#journalNow();
     if (journal !== bound.journal || journal.mark() !== bound.mark) return null;
     const streams = journal.streams();
