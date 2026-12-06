@@ -4,10 +4,10 @@
 // holds" from the kind's directory, looked at without a read.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { recordDigest, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
+import { recordDigest, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, STORE_WAITS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EndpointState } from '../../src/endpoint/state/store';
-import { answers, listOf, prepare } from '../../src/endpoint/store/list';
+import { answers, listOf, prepare, waitsOf } from '../../src/endpoint/store/list';
 import { StoreHub } from './store-hub';
 import { OTHER, OWNER, TestKind, type KindFile } from './store-kind';
 import { daemon, enrolledState, ENROLLED, scratch, sleep, until } from './store-rig';
@@ -1230,5 +1230,46 @@ describe('MAWS #1081: a list the hub answers stale-list or list-reused goes agai
     expect(kind.reads).toBe(4);
     expect(lists(hub)).toBe(4);
     expect(hub.calls('records')).toHaveLength(0);
+  });
+});
+
+describe('H5’s M6: a status’s `waits`', () => {
+  const member = (n: number) => n.toString(16).padStart(32, '0');
+  const read = (on: boolean, waits?: Array<{ owners: string[]; count: number }>) => ({ form: 'whole' as const, status: { on, set: null, private: [], ...(waits === undefined ? {} : { waits }) }, records: [] });
+
+  it('is one entry an owner set, the set’s tallies summed, none of 0, in the order of the sets’ names; none past STORE_WAITS_MAX sets', () => {
+    expect(waitsOf([])).toEqual([]);
+    expect(
+      waitsOf([
+        { owners: [OTHER], count: 2 },
+        { owners: [OWNER], count: 0 },
+        { owners: [OWNER, OTHER].sort(), count: 1 },
+        { owners: [OTHER], count: 3 },
+      ]),
+    ).toEqual([
+      { owners: [OWNER, OTHER].sort(), count: 1 },
+      { owners: [OTHER], count: 5 },
+    ]);
+    const sets = (n: number) => Array.from({ length: n }, (_, i) => ({ owners: [member(i + 1)], count: 1 }));
+    expect(waitsOf(sets(STORE_WAITS_MAX))).toHaveLength(STORE_WAITS_MAX);
+    expect(waitsOf(sets(STORE_WAITS_MAX + 1))).toBeUndefined();
+    // sets with nothing waiting are not counted against the bound
+    expect(waitsOf([...sets(STORE_WAITS_MAX), { owners: [member(999)], count: 0 }])).toHaveLength(STORE_WAITS_MAX);
+  });
+
+  it('rides a list whose status says on, and is left out of one that says off and of one whose kind said none', () => {
+    const kind = new TestKind(join(scratch(cleanups as Array<() => void>), 'kind'));
+    const waits = [{ owners: [OWNER], count: 2 }];
+    const on = prepare(kind, read(true, waits));
+    if ('error' in on) throw new Error(on.error);
+    expect(JSON.stringify(on.body.status)).toBe(`{"on":true,"readOnly":false,"set":null,"private":[],"waits":[{"owners":["${OWNER}"],"count":2}]}`);
+    const off = prepare(kind, read(false, waits));
+    if ('error' in off) throw new Error(off.error);
+    expect(off.body.status).not.toHaveProperty('waits');
+    const none = prepare(kind, read(true));
+    if ('error' in none) throw new Error(none.error);
+    expect(JSON.stringify(none.body.status)).toBe('{"on":true,"readOnly":false,"set":null,"private":[]}');
+    // a count of 0 is no entry H0 takes: the list is not made
+    expect(prepare(kind, read(true, [{ owners: [OWNER], count: 0 }]))).toEqual({ error: 'a list past its bounds or out of shape' });
   });
 });

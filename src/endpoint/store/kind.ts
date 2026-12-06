@@ -21,10 +21,15 @@
 //     the machine's own listing and records;
 //   - `known` answers what running the door again would, for a key the door applied; `door` runs the door and nothing
 //     before it, and a door that awaits before its command starts asks `DoorContext.holds()` last, in the step it starts.
-import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
+import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWaits, StoreWhose } from 'org-protocol';
 import type { SheetKept, SheetStanding } from '../sheet-standing';
 
-export type KindStatus = { on: boolean; set: number | null; private: StorePrivate[] };
+/**
+ * `waits` (H5's MS14): for each owner set, how many of the kind's things wait on it now, sent and private alike, by
+ * `waitsOf`; given only where the hub said it reads them (the kind's own `hubReads`, in its stamp) and the kind counted
+ * everything it holds. Absent, the hub cannot tell what waits here. A kind that says it is off gives none.
+ */
+export type KindStatus = { on: boolean; set: number | null; private: StorePrivate[]; waits?: StoreWaits[] };
 export type KindRead =
   | { form: 'whole'; status: KindStatus; records: StoreRecord[] }
   | { form: 'streams'; status: KindStatus; streams: Array<{ project: string; writer: string; whose: StoreWhose; records: StoreRecord[] }> };

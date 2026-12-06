@@ -21,6 +21,13 @@
 // the head moved, or the membership part computed now is not the one that call took. The change that moved it has
 // already told the watch, so the update is late, never lost.
 //
+// **What waits** (H5's M6, MS14): on a link whose hub said it reads a status's `waits` (`hubReads`, which is in the
+// stamp and the read's binding, the watch told when it changes), the status says, for each owner set, how many questions
+// wait on it (`waitingIds`: open, with no queued line) across the sheets sent and the sheets counted private. Each record
+// is counted once, by its storage session, under its keeper's owners, however many sessions name it (its former
+// keepers), and whether its session runs or not. Whole or nothing: a sheet the read could not read, which a readable one
+// in its place would be counted for, or more owner sets than `STORE_WAITS_MAX`, and the status says no `waits` at all.
+//
 // **A press** (M4) is press.ts's: `admit`, `stage`, `known`, `door` and `verdict`. The read asks the door's version
 // (QS12) for the status's `set`, which runs no command while the installed sminos is the one last asked.
 //
@@ -36,6 +43,7 @@ import { resolveOwners } from '../fleet/select';
 import type { Member, SeenWhat } from '../rl10/members';
 import type { SessionRecord } from '../sources';
 import type { KindRead, StoreKind } from '../store/kind';
+import { waitsOf } from '../store/list';
 import type { SheetBindingSource } from '../targets';
 import { QuestionPresses, statusSet } from './press';
 import type { QuestionSecret } from './secret';
@@ -63,6 +71,8 @@ export type QuestionKindDeps = {
   /** M4: the class the head lists for a member's device now, which a press's lines are stamped by; null: none. */
   deviceClass(member: string, device: string): DeviceClass | null;
   log(line: string): void;
+  /** H5 (MS1, MS14): whether the hub on the present link reads a status's `waits`, asked with no await; `hubMoved` tells of a change. */
+  hubReads(): boolean;
   /** What the stamp carries as the revision of what a record holds; `QUESTION_PROJECTION` unless a suite says another. */
   projection?: number;
 };
@@ -78,10 +88,10 @@ const digest = (value: unknown): string => createHash('sha256').update(JSON.stri
 const fingerprint = (secret: Uint8Array | null): string => (secret === null ? 'none' : createHmac('sha256', secret).update('maws question-secret fingerprint').digest('hex'));
 
 /**
- * What a stamp call took: its membership part, its root's listing with the stamps, and the secret's fingerprint; null
- * while that call has not made them (or could not).
+ * What a stamp call took: its membership part, its root's listing with the stamps, the secret's fingerprint, and whether
+ * the hub read `waits`; null while that call has not made them (or could not).
  */
-type Binding = { membership: string | null; listed: string | null; secret: string | null };
+type Binding = { membership: string | null; listed: string | null; secret: string | null; waits: boolean | null };
 
 export class QuestionKind {
   readonly kind: StoreKind;
@@ -120,6 +130,11 @@ export class QuestionKind {
     this.#tell();
   }
 
+  /** A hub link was welcomed or ended: whether the hub reads `waits` (`hubReads`), which is in the stamp, may have moved. */
+  hubMoved(): void {
+    this.#tell();
+  }
+
   #tell(): void {
     for (const changed of [...this.#watchers]) changed();
   }
@@ -128,7 +143,7 @@ export class QuestionKind {
   async stamp(): Promise<string | null> {
     if (!this.#deps.on) return 'off';
     const call = ++this.#calls;
-    const bound: Binding = { membership: null, listed: null, secret: null };
+    const bound: Binding = { membership: null, listed: null, secret: null, waits: null };
     this.#bound = bound; // a read begun now is bound to this call, whatever it finds
     if (!this.#deps.records.linked()) return null;
     const ownersRead = this.#deps.machineOwners();
@@ -139,7 +154,8 @@ export class QuestionKind {
     bound.membership = this.#membership(owners);
     bound.listed = JSON.stringify(listed);
     bound.secret = fingerprint(this.#deps.secret.held());
-    return digest([QUESTION_KIND, this.#projection, true, listed, bound.membership, bound.secret]);
+    bound.waits = this.#deps.hubReads();
+    return digest([QUESTION_KIND, this.#projection, true, listed, bound.membership, bound.secret, bound.waits]);
   }
 
   /** The source's watch of the sheet's root, every change of what sminos reported, and a change of the org's head. */
@@ -180,28 +196,44 @@ export class QuestionKind {
     if (listed === null || bound.listed === null || JSON.stringify(listed) !== bound.listed) return null;
     // the synchronous step
     if (!this.#deps.records.linked() || !ownersRead.stands() || bound.membership === null || bound.membership !== this.#membership(owners)) return null;
-    return this.#records(sheets, digests, [...owners].sort(), bound.secret, set);
+    if (bound.waits === null || bound.waits !== this.#deps.hubReads()) return null;
+    return this.#records(sheets, digests, [...owners].sort(), bound.secret, set, bound.waits);
   }
 
-  /** The records of one read and the private counts, from the endpoint's records as they are in this step (QS4, QS5, QS8). */
-  #records(sheets: readonly QuestionSheetRead[], digests: ReadonlyMap<string, Record<string, string>>, machine: readonly string[], bound: string | null, set: number | null): KindRead | null {
+  /**
+   * The records of one read, the private counts and (`waits`) what waits, from the endpoint's records as they are in this
+   * step (QS4, QS5, QS8; H5's MS14).
+   */
+  #records(sheets: readonly QuestionSheetRead[], digests: ReadonlyMap<string, Record<string, string>>, machine: readonly string[], bound: string | null, set: number | null, waits: boolean): KindRead | null {
     const { records: held } = this.#deps;
     const sent: StoreRecord[] = [];
     const privates = new Map<string, { owners: string[]; count: number; ids: Set<string> }>();
+    // MS14: each record's waiting questions, once, under its keeper's owners; `whole` false once a sheet that would be
+    // counted could not be read
+    const waiting: Array<{ owners: string[]; count: number }> = [];
+    let whole = true;
     let secret: Uint8Array | null | undefined;
     for (const sheet of sheets) {
       const keeper = sheet.is === 'model' ? keeperOf(sheet.model) : sheet.keeper;
-      if (keeper === null) continue; // an unreadable record that names no keeper: nothing of it is handed to any remote caller
+      if (keeper === null) {
+        whole = false; // whose it would be counted for cannot be told
+        continue; // an unreadable record that names no keeper: nothing of it is handed to any remote caller
+      }
       const record = held.recordOf(keeper);
       if (record === null) continue; // nothing says whose it is or whether it is private: the store's rule is that it is
       const owners = resolveOwners(record.owners, machine);
       if (owners.length < 1 || owners.length > STORE_OWNERS_MAX) continue;
       if (record.access === 'private') {
-        if (sheet.is !== 'model') continue;
+        if (sheet.is !== 'model') {
+          whole = false;
+          continue;
+        }
         const key = owners.join(',');
         const counted = privates.get(key) ?? { owners, count: 0, ids: new Set<string>() };
         privates.set(key, counted);
-        counted.count += waitingIds(sheet.model).length;
+        const count = waitingIds(sheet.model).length;
+        counted.count += count;
+        waiting.push({ owners, count });
         if (liveIds(sheet.model).length === 0) continue;
         secret ??= this.#deps.secret.make();
         if (secret === null) return null; // no enrollment held: no id can be made that stays the same
@@ -220,10 +252,12 @@ export class QuestionKind {
       const project = held.get(keeper)?.project;
       const whose = { of: 'session' as const, session: keeper, project: isStoreName(project, 64) ? project : null, owners };
       if (sheet.is === 'unreadable') {
+        whole = false;
         const body: QuestionBody = { v: 1, session: sheet.storage, keeper, keeperGen: sheet.keeperGen, unreadable: true };
         sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: [] }, body });
         continue;
       }
+      waiting.push({ owners, count: waitingIds(sheet.model).length });
       const notice = questionNotice(sheet.model);
       const body = questionBody(sheet.model, keeper, digests.get(sheet.storage) ?? {});
       sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: questionBytes(sheet.model), ...(notice === undefined ? {} : { notice }) }, body: body as Record<string, unknown> });
@@ -235,7 +269,8 @@ export class QuestionKind {
       .map((set) => ({ owners: set.owners, count: set.count, notices: [...set.ids].sort().slice(0, STORE_PRIVATE_NOTICES_MAX) }))
       .sort((a, b) => b.count - a.count || (a.owners.join(',') < b.owners.join(',') ? -1 : 1))
       .slice(0, STORE_PRIVATE_MAX);
-    return { form: 'whole', status: { on: true, set, private: counted }, records: ordered };
+    const told = waits && whole ? waitsOf(waiting) : undefined;
+    return { form: 'whole', status: { on: true, set, private: counted, ...(told === undefined ? {} : { waits: told }) }, records: ordered };
   }
 
   /** QS9's membership part: every session held, its lane, access, resolved owners and project, with the machine's owners. */

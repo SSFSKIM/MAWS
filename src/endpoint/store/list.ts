@@ -12,6 +12,7 @@ import {
   recordDigest,
   recordFits,
   storeCallFits,
+  STORE_WAITS_MAX,
   streamDigest,
   whoseDigest,
   type StoreEntry,
@@ -21,6 +22,7 @@ import {
   type StoreStatus,
   type StoreStream,
   type StoreStub,
+  type StoreWaits,
 } from 'org-protocol';
 import type { KindRead, StoreKind } from './kind';
 
@@ -49,10 +51,30 @@ function sendable(kind: StoreKind, record: StoreRecord): StoreRecord | null {
 
 const entryOf = (record: StoreRecord): StoreEntry => ({ id: record.envelope.id, digest: recordDigest(record.envelope, record.body), whose: whoseDigest(record.envelope.whose) });
 
+/**
+ * A status's `waits` from a kind's tallies (H5's MS14): one entry an owner set, the tallies of one set summed, a set with
+ * nothing waiting left out, in the order of the sets' names; none (undefined) past `STORE_WAITS_MAX` sets, where the
+ * kind cannot count whole and says nothing rather than part.
+ */
+export function waitsOf(tallies: Iterable<StoreWaits>): StoreWaits[] | undefined {
+  const sets = new Map<string, StoreWaits>();
+  for (const { owners, count } of tallies) {
+    if (count === 0) continue;
+    const name = owners.join(',');
+    const set = sets.get(name);
+    sets.set(name, { owners, count: (set?.count ?? 0) + count });
+  }
+  if (sets.size > STORE_WAITS_MAX) return undefined;
+  return [...sets.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, set]) => set);
+}
+
 /** `read` made ready to send for `kind`, or why it makes no list (its shape, or a bound of H0's). */
 export function prepare(kind: StoreKind, read: KindRead): Prepared | { error: string } {
   if (read.form !== kind.form) return { error: `a read of form ${read.form}` };
-  const status: StoreStatus = { on: read.status.on, readOnly: false, set: read.status.set, private: read.status.private };
+  // `waits` rides only a status that says on (H0 refuses one that says off and holds it), and is absent where the kind
+  // gave none, so a list of before is the same bytes
+  const waits = read.status.on && read.status.waits !== undefined ? { waits: read.status.waits } : {};
+  const status: StoreStatus = { on: read.status.on, readOnly: false, set: read.status.set, private: read.status.private, ...waits };
   const records: StoreRecord[] = [];
   let body: ListBody;
   if (read.form === 'whole') {
