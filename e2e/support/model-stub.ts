@@ -347,6 +347,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
             return refuse(`no request goes on to the real model: ${halted ?? 'its preflight failed'}`);
           }
         }
+        if (closing) return closed(record, res); // the run finished during its preflight: nothing more is asked
         if (!f.count) return send(f, record, res, body, out, boundOf(body, maxTokens, f.price), 'bytes');
         const tokens = await countOf(f.url, out, record.body, f.model);
         if (res.destroyed || res.socket?.destroyed === true) return void (record.error = 'the engine gave up on it while it was counted, so it was not sent on');
@@ -457,7 +458,8 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     if (spent + reservedUsd() + bound > f.capUsd) throw new Error(`the live run's cap of US$${f.capUsd} leaves no room for its preflight`);
     const before = spent;
     let answered = 0;
-    const out = (preflightOut = { bound, booked: false });
+    const out: { bound: number; booked: boolean } = { bound, booked: false };
+    preflightOut = out;
     // charged once: by its answer, or by a settle that gave up waiting for it (at its bound)
     const charge = (cost: number) => {
       if (!out.booked) spent += cost;
