@@ -3181,10 +3181,9 @@ test.describe('what became of a notice (B10, M2)', () => {
       if (request.method() !== 'GET' && pathname.startsWith('/api/')) sent.push(`${request.method()} ${pathname}`);
     });
     const at = new Date(Date.now() - 30_000).toISOString().replace(/\.\d{3}Z$/, '.000Z');
-    const from = Date.now();
     playReceipts({ ...pin, 't1.7': { state: 'delivered', at, answer: 'sent' } });
-    await expect(owed).toHaveText(exactly(`Delivered to ${WHO} at ${timeRe(at)}`), { timeout: 15_000 });
-    expect(Date.now() - from, 'within the page’s reading interval (4 s) and a read’s own time').toBeLessThan(10_000);
+    // a liveness bound, not a measurement: the page's reading interval (4 s) and a read's own time
+    await expect(owed, 'redrawn at a read of the page’s, with no press').toHaveText(exactly(`Delivered to ${WHO} at ${timeRe(at)}`), { timeout: 10_000 });
     expect(sent, 'no request but the page’s own reads').toEqual([]);
     expect(board.board.acts().length, 'nothing sent to the door').toBe(acts);
     expect(board.board.store(), 'the store as it was: a delivery writes none').toBe(store);

@@ -4416,10 +4416,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const acts = board.acts().length;
     const bytes = board.bytes();
     const at = new Date(Date.now() - 30_000).toISOString().replace(/\.\d{3}Z$/, '.000Z');
-    const from = Date.now();
     board.receipts({ ...pin, ...pictures.receipts, 't1.7': { state: 'delivered', at, answer: 'sent' } });
-    await expect(lines('t1').nth(6)).toHaveText(exactly(`Delivered to ${WHO} at ${timeRe(at)}`), { timeout: 15_000 });
-    expect(Date.now() - from, 'within the window’s reading interval (4 s) and a read’s own time').toBeLessThan(10_000);
+    // a liveness bound, not a measurement: the window's reading interval (4 s) and a read's own time
+    await expect(lines('t1').nth(6), 'redrawn at a read of the window’s, with no press').toHaveText(exactly(`Delivered to ${WHO} at ${timeRe(at)}`), { timeout: 10_000 });
     expect(board.acts().length, 'nothing sent to the door').toBe(acts);
     expect(board.bytes(), 'the store as it was: a delivery writes none').toBe(bytes);
 

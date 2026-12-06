@@ -22,7 +22,7 @@
 // variable has a default (test/support/board-app-live.ts, BoardAppConfig): BOARD_APP_DOPERPOWERS (the git source cloned,
 // the public repository), BOARD_APP_DOPERPOWERS_REF (main), BOARD_APP_OUT (test-results/board-app-live, a new
 // directory), BOARD_APP_CLAUDE (`claude` on PATH, else ~/.local/bin/claude), BOARD_APP_BUDGET (US$1.00), BOARD_APP_UNTIL
-// (30, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
+// (39, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
 // it on its gateway route through a model stand-in of the run's (e2e/support/model-stub.ts, the sheet's C5 run's), the
 // only base URL the engine's wrapper lets a launch carry; in a paid run it forwards every request to ClaudeUsage's relay
 // under Haiku and refuses any whose bound would pass the cap, the relay looked at first, from this process. No file
@@ -49,7 +49,10 @@
 // task defer` and `undefer` from the rig's shell. Its M6 adds steps 31 to 38, the dry run's alone too: another session's
 // done, any session's reopen and the person's Dismiss in the built app against the installed plugin's door, another
 // session's done and reopen made from the rig's shell under that session's id and sent to an asker MAWS runs (the
-// composite's A16), and `sminos task dismiss` from the shell. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
+// composite's A16), and `sminos task dismiss` from the shell. The Task Board's B10 (docs/doperpowers/plans/2026-12-06-
+// task-board-b10-delivered.md, M2) adds step 39, the dry run's alone too: a comment pressed in the built app pushed by
+// the installed sminos to an app session MAWS runs, settled at the model request its bridge admits, and its delivery as
+// the reader, `sminos task show` and the card's line say it. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
 // hosts, sweeps every process that carries the scratch's marks, and removes the scratch only when a scan shows none left.
 // The engine daemon's directory outside the scratch (/tmp/cc-daemon-<uid>) is listed before and after: nothing of this
 // run should start one, so a new entry of the scratch's name is a fault, removed only once the run's last step settled,
@@ -69,6 +72,7 @@ import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, cardTimesOf, doneFromCard, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, OLDER_SMINOS, PROBE_NAME, reopenMadeProblems, rowsDiagnostic, sendingsOf, shownFilePath, spendBreach, tasksNotices, textsOf, reopenEvidence, softFailure, withdrawnThenReopenedProblem, writerAliases, type Row } from '../test/support/board-live';
 import { dayInZone, deferOutcomeProblems, msToZoneMidnight, SET_B8, untilRowOf, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome } from '../test/support/board-live';
+import { deliveredLine, deliveredProblems, SET_B10, showTime } from '../test/support/board-live';
 import { dismissedProblems, doneNoticeProblems, nothingMadeProblems, oneMadeKey, OTHERS_DONE, reopenedHistoryProblems, runShellSteps, sessionActMadeProblems, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer } from '../test/support/board-live';
 import { media, pinStaged } from '../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../test/support/task-board-html';
@@ -131,6 +135,9 @@ const M6_THIRD = '5eed0003-0000-4000-8000-0000000000e3';
 const M6_TITLES = { blocking: 'Clear the customs form', own: 'Book the harbour pilot', dismissed: 'File the crew list', later: 'Order the fenders' };
 const M6_TYPED = { done: 'Cleared it at the port office.', own: 'Booked for Tuesday.', reopen: 'The form came back unsigned.', dismissed: 'Already filed by the agent.', later: 'Ordered with the last batch.', reopenLater: 'The fenders are the wrong size.', ownReopen: 'The pilot cancelled.' };
 const DISMISS_TITLE = 'Close it as done. Nobody is told.'; // K53
+// B10's step (39): the task its asker, an app session the rig starts, assigns, and the person's comment
+const B10_TITLE = 'Confirm the pilot boarding time';
+const B10_TYPED = 'Boarding at six, at the outer buoy.';
 const NOBODY_TOLD = 'Nobody was told.'; // K55
 const doneOf = (task: string, note: string): NoticeWant => ({ kind: 'done', task, words: note, clause: 'asker', agent: null });
 
@@ -252,11 +259,12 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     // `b6Step`: one of the Task Board's B6 steps (9 to 14), the dry run's alone (M6's Decisions): the paid run's acceptance is B3's
     // `b7Step`: one of the Task Board's B7 steps (15 to 22), the dry run's alone as B6's are (B7's M8)
     // `b8Step`: one of the Task Board's B8 steps (23 to 30), the dry run's alone as B6's are (B8's M3)
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, b6Step = false, b7Step = false, b8Step = false }: { model?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean } = {}) => {
+    // `b10Step`: the Task Board's B10 step (39), the dry run's alone as B6's are (B10's M2): its one model turn is scripted
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, b6Step = false, b7Step = false, b8Step = false, b10Step = false }: { model?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean; b10Step?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
-      if (!dry && (b6Step || b7Step || b8Step)) {
-        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : 'B8'}’s steps are the dry run’s: they need no model, and the paid run’s acceptance is B3’s` });
+      if (!dry && (b6Step || b7Step || b8Step || b10Step)) {
+        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : b8Step ? 'B8' : 'B10'}’s steps are the dry run’s: they need no model, and the paid run’s acceptance is B3’s` });
         return false;
       }
       try {
@@ -2332,6 +2340,61 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await picture('38-terminal');
       return { closedIn, ran };
     }, { b8Step: true });
+
+    // ---- 39: the Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, M2's Gate), the dry
+    // run's alone: a comment pressed in the built app on a task an app session MAWS runs assigned, so the installed sminos
+    // pushes the notice to it, and the holder settles it at the model request the session's bridge admits with it (a
+    // `gate` process's receipt, O12 M4b), answered by the script. The reader then gives the outcome its delivery,
+    // `delivered` at the admission; `sminos task show` prints it; the card's line under the comment says it (K68) with no
+    // press, as the board's poll reads it; and the store holds nothing of it (T8), its seq as when the sending was recorded.
+    await step(39, 'b10-delivered', async () => {
+      const { set } = await readerSetOk(scratch, SET_B10); // a SetupFault: the run stops here
+      if (await boardPage(page()).isVisible()) await backToTabs(page()); // a New chat is made from the tabs, as step 0's S1 is
+      const sess = await startSession('S10', 'Reply with only OK.');
+      await idle(sess);
+      proven(sess);
+      const assigned = await shell(['task', 'assign', '--class', 'needed', '--title', B10_TITLE], { CLAUDE_CODE_SESSION_ID: sess.sid });
+      expect(assigned.status, assigned.stderr).toBe(0);
+      const id = /^(t[0-9]+) /.exec(assigned.stdout)![1]!;
+      expect((await taskOf(scratch, id)).target, `${id} asked by S10, MAWS’s and running`).toMatchObject({ session: sess.sid, runner: 'maws', state: 'running' });
+      await wide();
+      await openBoard();
+      await openTab().click();
+      await pick(id);
+      await noteField(page(), id).click();
+      await until('the card’s seen landed', 15_000, async () => !(await taskOf(scratch, id)).updated);
+      await noteField(page(), id).fill(B10_TYPED);
+      await noWake(id);
+      const pressedAt = Date.now();
+      const handed = await actWith(id, BOARD_WORDS.comment);
+      expect(handed, 'one comment of the card’s task').toMatchObject({ act: 'comment', task: id });
+      const answered = await verdict(handed);
+      expect(answered, 'applied by the door').toMatchObject({ verdict: 'applied' });
+      const key = answered!.outcome!;
+      const sent = await sentOutcome(id, key);
+      const seq = (await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq;
+      // delivered at the admission of the session's model request that carries it: read until the reader says so, bounded
+      const outcome = await until(`${key}’s delivery`, 120_000, async () => {
+        const o = ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key);
+        return o?.delivery?.state === 'delivered' ? o : null;
+      }).catch(async () => ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key));
+      const carried = made.stub!.requests.filter((r) => Date.parse(r.at) >= pressedAt && textsOf(r.body).some((text) => text.includes(`sminos task show ${id}`))).length;
+      put('39-outcome.json', JSON.stringify({ sent: sent?.send, outcome: outcome && { send: outcome.send, delivery: outcome.delivery }, carried }, null, 2));
+      expect(deliveredProblems(outcome, { asker: sess.sid }), 'a notice sent to S10, delivered at a time no earlier than the act').toEqual([]);
+      expect(carried, 'a model request of the session’s carried the notice').toBeGreaterThan(0);
+      const at = outcome!.delivery!.at!;
+      const shown = await shell(['task', 'show', id]);
+      expect(shown.status, shown.stderr).toBe(0);
+      put('39-show.txt', shown.stdout);
+      expect(shown.stdout, '`sminos task show` says it was delivered, at the admission’s time').toContain(`delivered ${showTime(at)}`);
+      const task = await taskOf(scratch, id);
+      const who = task.askers[0]?.alias ?? BOARD_WORDS.session(task.askers[0]!.session);
+      const sentLines = taskCard(page(), id).locator('[data-task-event="person"] [data-task-sent]');
+      await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, who, at), { timeout: 15_000 });
+      expect((await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq, 'the store holds nothing of the delivery: its seq as when the sending was recorded').toBe(seq);
+      await picture('39-delivered');
+      return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), carried, session: sess.sid };
+    }, { b10Step: true });
     // every step ran and passed, each containment check among them held; a partial run's later steps never ran, so it
     // proves nothing and leaves the shared entry
     made.contained = !config.partial;
