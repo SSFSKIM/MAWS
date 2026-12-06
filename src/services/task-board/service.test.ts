@@ -855,6 +855,15 @@ describe('the board’s service and deferrals', { timeout: 30_000 }, () => {
     expect(await service(printing({ ...undeferVerdict, key: REOPEN, act: 'reopen' })).board.act([undeferText.replace(UNDEFER, REOPEN)])).toMatchObject({ ok: false, why: 'failed' });
   });
 
+  it('reads a defer’s verdict only as a defer’s and an undefer’s only as an undefer’s: the other act’s verdict under the same key is no answer', async () => {
+    expect(await service(printing({ ...undeferVerdict, key: DEFER, task: 't3' })).board.act([deferText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...deferVerdict, key: UNDEFER, task: 't4' })).board.act([undeferText])).toMatchObject({ ok: false, why: 'failed' });
+    for (const verdict of [{ verdict: 'unknown', task: 't3' }, { verdict: 'refused', reason: 'key-reused' }]) {
+      expect(await service(printing({ v: 1, key: DEFER, act: 'undefer', ...verdict })).board.act([deferText]), verdict.verdict).toMatchObject({ ok: false, why: 'failed' });
+      expect(await service(printing({ v: 1, key: DEFER, act: 'defer', ...verdict })).board.act([deferText]), verdict.verdict).toMatchObject({ ok: true, deferred: [{ act: 'defer', ...verdict }] });
+    }
+  });
+
   it('refuses, and runs nothing for, a defer whose day the calendar does not have, and hands the door one whose day is long past', async () => {
     const heard = join(tempDir(), 'heard.jsonl');
     const refusing = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });

@@ -122,6 +122,7 @@ describe('the notice of the fourth form, a deferral’s, as the pinned grammar g
     expect(readNotice(deferral('until 2026-12-10', 't9', 'after the release'))).toEqual({ kind: 'deferred', task: 't9', until: '2026-12-10', words: 'after the release', clause: 'asker', agent: null, cut: false });
     expect(readNotice(deferral('until 2026-02-30', 't9', 'after the release'))).toBeNull();
     expect(readNotice(deferral('until 2026-13-01', 't9', null))).toBeNull();
+    expect(readNotice(deferral('until 0000-01-01', 't9', null)), 'year zero: the pinned composer writes no year before one').toBeNull();
   });
 
   it('holds a deferral to its day and words: a notice of another day, or none, is not the one a reader expects', () => {
