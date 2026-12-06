@@ -319,6 +319,34 @@ describe('the side sheet after a fallback (C8)', () => {
       expect(frame()?.getAttribute('src')).toBe(frameAt('a2'.repeat(16)).url);
     });
 
+    // the re-review: the tab's `visible` is the panel's (collapsed, a page over it); a minimized window hides the document
+    it('unmounts the preview while the document is hidden, the tab still the shown one, and mints it anew when the window shows again', async () => {
+      const setHidden = (hidden: boolean) => {
+        if (hidden) Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        else delete (document as { hidden?: unknown }).hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      try {
+        await listed(summaryOf(MINE, facts));
+        await readElsewhere(MINE);
+        mount();
+        await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(1));
+        await act(() => fake.reply('layout.sealedFrame', frameAt('c1'.repeat(16))));
+        expect(frame()).not.toBeNull();
+
+        act(() => setHidden(true)); // the window minimized
+        expect(document.querySelector('[data-sheet-question="q1"]'), 'the sheet stays mounted unseen').not.toBeNull();
+        await waitFor(() => expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: 'c1'.repeat(16) }]));
+        expect(frame()).toBeNull();
+        expect(fake.invoked('layout.sealedFrame')).toHaveLength(1);
+
+        act(() => setHidden(false));
+        await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(2));
+      } finally {
+        delete (document as { hidden?: unknown }).hidden;
+      }
+    });
+
     it('runs each record’s preview for that record: a switch straight between two read records mints the other’s, and spends the ask', async () => {
       await listed(summaryOf(THEIRS, facts), summaryOf(MINE, facts));
       await readElsewhere(MINE, THEIRS);

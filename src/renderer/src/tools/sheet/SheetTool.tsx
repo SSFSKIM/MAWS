@@ -27,6 +27,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import { Icon } from '../../app/IconButton';
+import { useShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { panelHost, setTitle, usePanelHost } from '../../panel/host';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/tool';
@@ -143,6 +144,9 @@ function OtherSheets({ appSessionId, shown, onShow }: { appSessionId: AppSession
 
 function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppSessionId; tabId: string; state: SheetToolState; visible: boolean }) {
   const sheet = useSessionSheet(appSessionId, visible, useStore(state.sheet));
+  // C9's E11: a running preview stops while the tab is out of view and while the window is hidden (minimized, another
+  // Space), which the panel's `visible` does not see
+  const inView = useShown() && visible;
   const focus = useStore(state.focus);
   // An ask is handed to the sheet while the tab shows, and the sheet puts the keyboard on its card once the card is
   // listed. It is used for the tab's lifetime when the tab goes out of view, whether the body goes with it (another tab
@@ -180,7 +184,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
         {others}
         {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
             running preview are the record's they were drawn on (C9's branch review) */}
-        <SessionSheet key={sheet.session} model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} inView={visible} />
+        <SessionSheet key={sheet.session} model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} inView={inView} />
       </>
     );
   }
