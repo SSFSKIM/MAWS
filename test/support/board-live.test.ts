@@ -19,9 +19,10 @@ import {
   LATER_SETS, OLDER_SMINOS, olderSminosProblem, pinnedSet, releasedSetProblem, shownFilePath,
   dayAfter, dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, runShellDeferrals, SET_B8, shellDeferralProblems, shellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn,
   dismissedProblems, movedSendingProblems, newOutcomeKeys, OTHERS_DONE, OTHERS_REOPENED, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type ClosedStoreTask,
-  nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems,
+  nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems, untilRowOf,
 } from './board-live';
 import { SET_DEFERS, SET_DISMISS, SET_REOPENS } from '@shared/task-board/model';
+import { laterDay } from '../../src/renderer/src/task-board/words';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
   root: '/work/maws',
@@ -940,6 +941,8 @@ describe('B8’s steps: the reader at 8, the day’s turn by the zone, a deferra
 
   it('writes the page’s title over its open blocking tasks', () => {
     expect(pageTitleOf(2)).toBe('(2) Tasks');
+    const now = Date.parse('2026-12-05T12:00:00Z');
+    for (const day of ['2026-12-06', '2026-12-31', '2027-01-04', '2099-12-10']) expect(untilRowOf(day, now), day).toBe(laterDay({ deferred: { seq: 1, at: '2026-12-05T12:00:00.000Z', until: day, text: '', outcome: 't1.1' } }, now)!.row);
     expect(pageTitleOf(0)).toBe('Tasks');
   });
 });

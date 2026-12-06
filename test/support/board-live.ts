@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
 import { formatDateTime } from '../../src/shared/app/date-format';
+import { BOARD_WORDS } from '../../src/renderer/src/task-board/copy';
 import { budgetVerdict, type MachineLoad } from './latency-budget';
 import { noticeIs, readNotice, type NoticeWant } from './task-notice';
 
@@ -1012,6 +1013,14 @@ export function deferOutcomeProblems(outcome: DeferOutcome | undefined, want: { 
 export function startNamesProblems(text: string, named: readonly string[], forbidden: readonly string[]): string[] {
   const whole = (act: string) => new RegExp(`(?<![\\w])${act.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`).test(text);
   return [...named.filter((act) => !whole(act)).map((act) => `it does not name “${act}”`), ...forbidden.filter((words) => words !== '' && text.includes(words)).map((words) => `it holds “${words}”`)];
+}
+
+/**
+ * What a row under Later says of a deferral to `day` (K47), as the surface draws it on this machine's clock and zone at
+ * `now`: "until Dec 10", its year where that is not `now`'s (the board's `laterDay`, held equal by the test).
+ */
+export function untilRowOf(day: string, now: number): string {
+  return BOARD_WORDS.untilRow(`${day} ${now}`); // RED: not yet built
 }
 
 /** The page's title over `blocking` open blocking tasks (K18): `(2) Tasks`, or `Tasks` alone over none. */

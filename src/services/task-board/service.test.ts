@@ -927,6 +927,23 @@ describe('the board’s service and deferrals', { timeout: 30_000 }, () => {
     }
   });
 
+  it('drops them before it reads the answer, so a deferral damaged in the store leaves an older reader’s board and task readable (L14)', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: knob('set', '7') });
+    seedStore(home, 'list-deferrals');
+    const path = join(home, 'tasks', 'state.json');
+    const store = JSON.parse(readFileSync(path, 'utf8')) as { tasks: Record<string, { deferred?: Record<string, unknown>; outcomes: { deferred?: unknown }[] }> };
+    delete store.tasks.t2!.deferred!.outcome; // a record no reader of version 8 would hand on
+    store.tasks.t3!.outcomes[0]!.deferred = { until: 7 };
+    writeFileSync(path, JSON.stringify(store));
+    const open = await board.board();
+    if (!open.ok) throw new Error(JSON.stringify(open));
+    expect(open.board.tasks.map((task) => [task.id, 'deferred' in task, task.outcomes.some((outcome) => 'deferred' in outcome)])).toEqual([['t1', false, false], ['t2', false, false], ['t3', false, false]]);
+    for (const id of ['t2', 't3']) {
+      const one = await board.task(id);
+      expect(one.ok && one.task !== null && [one.task.id, 'deferred' in one.task, one.task.outcomes.some((outcome) => 'deferred' in outcome)], id).toEqual([id, false, false]);
+    }
+  });
+
   it('drops them from the closed tasks of an older reader too', async () => {
     const { home, board } = service(FAKE_SMINOS_BOARD, { shell: knob('set', '7') });
     seedStore(home, 'done-on-a-deferred', 'after'); // an older door's done would have left the record on the closed task
