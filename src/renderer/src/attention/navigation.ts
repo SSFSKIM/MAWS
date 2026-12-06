@@ -16,7 +16,7 @@
 import { waits, waitsOnAnswer } from '@shared/attention/kinds';
 import { previewLine } from '@shared/owner/preview';
 import type { AttentionItem } from '@shared/graph/attention';
-import type { AppSessionId, AttentionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId, ToolUseId } from '@shared/graph/ids';
 import type { EventPayload, MawsBridge } from '@shared/ipc/schema';
 import { tabId } from '@shared/ipc/schema/layout';
 import { ASK_SHEET_TOOL_ID } from '@shared/maws/panes';
@@ -40,7 +40,9 @@ import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
 import { panelInMain } from '../app/regions'; // P3-G
 import { openCardSession } from '../shell/floating'; // P3-G
 import { showWaiting } from '../request-card/show-waiting'; // UX wave U1b
-import { localTaskOf } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { isBoardItem, localTaskOf } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { isSheetItem } from '@shared/attention/sheet-item'; // Peers, the closing review's sweep#7
+import { placeWaiting } from '@shared/attention/waiting'; // Peers, the closing review's sweep#7
 import { openTaskBoard } from '../main/task-board'; // the Task Board's B3 M3
 
 const openInFocusedPane = (appSessionId: AppSessionId) => {
@@ -94,7 +96,8 @@ function openItem(appSessionId: AppSessionId, item: AttentionItem | undefined, r
 // session's own composer (swap.ts), so the panel does not show it. Scale-review C scalpel-2#3: a side thread drawn in
 // the open panel's Side pane is its whole session pane, docked card included (visibility.ts counts it the same way).
 // UX wave U7b (§N): behind a page no request is on screen.
-function requestOnScreen(appSessionId: AppSessionId, item: AttentionItem | undefined): boolean {
+const NO_CALLS: ReadonlySet<ToolUseId> = new Set();
+function requestOnScreen(appSessionId: AppSessionId, attentionId: AttentionId, item: AttentionItem | undefined): boolean {
   const layout = useLayout.getState();
   if (pageOpen(layout)) return false;
   const { main, regions } = layout;
@@ -112,8 +115,10 @@ function requestOnScreen(appSessionId: AppSessionId, item: AttentionItem | undef
   // thread), as the Side pane shows a thread's
   if (useCommentCard.getState().shownThread?.child === appSessionId) return true;
   // P2-E1 end
-  // Peers M3: a Peers drill-in draws it with every waiting request it holds: a card on a live mount, words on a read-only one
-  if (useCommentCard.getState().shownPeers.has(appSessionId)) return true;
+  // Peers M3: a Peers drill-in draws the waiting requests its transcript places, a card on a live mount, words on a
+  // read-only one; a sheet question or a board item is placed nowhere in a transcript, and the drill-in mounts no sheet
+  // (the closing review's sweep#7). An item the list does not hold yet is judged by its id.
+  if (useCommentCard.getState().shownPeers.has(appSessionId) && (item !== undefined ? placeWaiting([item], NO_CALLS, null).length > 0 : !isSheetItem(attentionId) && !isBoardItem(attentionId))) return true;
   return item !== undefined && isMawsAsk(item) && toolOnScreen(ASK_SHEET_TOOL_ID) && context === appSessionId;
 }
 
@@ -157,7 +162,7 @@ function fallbackToast(toasted: ToastedItems, { appSessionId, attentionId, deliv
   }
   const id = appSessionId as AppSessionId;
   const item = itemOf(id, attentionId as AttentionId);
-  if (delivery === 'fallback' && requestOnScreen(id, item)) return;
+  if (delivery === 'fallback' && requestOnScreen(id, attentionId as AttentionId, item)) return;
   if (item && !waits(item)) return; // answered or settled before its notice arrived
   const record = useSessions.getState().records.get(id);
   const listed = record ? undefined : useSessions.getState().listed.get(id); // P5 O7 M6: another machine's, with no record
