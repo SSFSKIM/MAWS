@@ -125,6 +125,9 @@ import type { StoreKind } from './store/kind';
 import { keptIn } from './fleet/kept';
 import { fleetKinds } from './fleet/kinds';
 import { FleetReader } from './fleet/reader';
+import { QuestionKind } from './question/kind';
+import { secretIn } from './question/secret';
+import type { QuestionSource } from '@shared/sheet/store-source';
 import type { FleetSource } from '@shared/fleet/source';
 import type { TaskStoreOptions } from '@shared/task-store/source';
 import { taskKind, type TaskKind } from './tasks/kind';
@@ -195,6 +198,12 @@ export type EndpointOptions = {
    */
   fleet?: FleetOptions;
   /**
+   * The hosted store's `question` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS2, QS3): `mawsd`
+   * gives the source only where `MAWS_QUESTION_STORE` asks for it (question-seam.ts). Given, the kind is built and joins
+   * the others; `on` false, it says it is off. None, and it does not exist, and no `notify` carries a cause.
+   */
+  question?: QuestionOptions;
+  /**
    * The board's `task` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T1, T2): `mawsd` gives the source
    * only where `MAWS_STORE_TASKS` asks for it, or asked for it here once (task-store-seam.ts). Given, the kind is built
    * and joins `store`'s and Fleet View's; `on` false, it says it is off. None, and it does not exist.
@@ -204,6 +213,8 @@ export type EndpointOptions = {
 
 /** Fleet View's kinds as `mawsd` gives them: the machine's source, and whether they are on (F2's `1`) or off (`0`). */
 export type FleetOptions = { source: FleetSource; on: boolean; timing?: Partial<FleetTiming> };
+/** The `question` kind as `mawsd` gives it: the machine's sheets, and whether it is on (QS2's `1`) or off (`0`). */
+export type QuestionOptions = { source: QuestionSource; on: boolean };
 
 /** A read of the hub's org state: whether it listed the machine, and whether it caught up with the hub's head (org-sync.ts). */
 type SyncRead = Awaited<ReturnType<typeof syncAndPromote>>;
@@ -318,6 +329,8 @@ export class Endpoint implements EndpointModule {
   readonly #fleet: FleetReader | null;
   /** The board's kind (H3), where mawsd gave its source; else null. */
   readonly #tasks: TaskKind | null;
+  /** The `question` kind, where `mawsd` gave it (H4, QS2); else null. */
+  readonly #question: QuestionKind | null;
   /** The machine's `defaultMode`, which a `settings` ceiling reads (the user's settings, or a suite's). */
   readonly #settingsMode: () => string;
   /** What `start` subscribed to on mawsd's seam, let go at `stop`. */
@@ -437,7 +450,32 @@ export class Endpoint implements EndpointModule {
             log,
           });
     // The hosted store: its engine exists only where a kind was given, and the hello says `store` only then
-    const kinds = [...(options.store?.kinds ?? []), ...(fleet === undefined ? [] : fleetKinds(this.#fleet)), ...(this.#tasks === null ? [] : [this.#tasks])];
+    // H4: the `question` kind, where mawsd gave it: the machine's sheets, whose it is by the records RL10 holds
+    const question = options.question;
+    this.#question =
+      question === undefined
+        ? null
+        : new QuestionKind({
+            source: question.source,
+            on: question.on,
+            records: {
+              sessions: () => this.rl10.members.sessions(),
+              get: (session) => this.rl10.members.get(session),
+              recordOf: (session) => this.rl10.members.recordOf(session),
+              linked: () => this.rl10.members.linked(),
+              onSeen: (listener) => this.rl10.members.onSeen(listener),
+            },
+            machineOwners: () => this.#ownersRead(),
+            secret: secretIn(() => this.#state, log),
+            // M4: `stage` reads the binding the standing check reads, and a press's lines are stamped by the device's class
+            bindings: options.sheetBindings ?? NO_SHEET_BINDINGS,
+            deviceClass: (member, device) => {
+              const org = this.#org;
+              return org?.ready ? (org.head().state.members.find((m) => m.id === member)?.devices.find((d) => d.id === device)?.class ?? null) : null;
+            },
+            log,
+          });
+    const kinds = [...(options.store?.kinds ?? []), ...(fleet === undefined ? [] : fleetKinds(this.#fleet)), ...(this.#tasks === null ? [] : [this.#tasks]), ...(this.#question === null ? [] : [this.#question.kind])];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
     // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the
     // ranks every other decision reads, the sheet's standing over the same records and bindings, a thread's over Fleet
@@ -550,6 +588,8 @@ export class Endpoint implements EndpointModule {
       store: { read: () => this.#state?.notified ?? {}, write: (file) => this.#state?.setNotified(file) },
       // C6.3 (V17): what the hub holds of each sheet, only where this endpoint counts sheets (V10)
       ...(this.sheetCardsOffered() ? { sheets: { read: () => this.#state?.sheetCounted ?? null, write: (file: SheetCountedFile) => this.#state?.setSheetCounted(file) } } : {}),
+      // H4 (QS15): a sheet's new question says its cause while the store syncs the kind on the present link
+      ...(this.#question === null ? {} : { storeSyncs: (kind: 'question') => this.store?.syncs(kind) === true }),
       log,
     });
     this.laneB = new LaneBPending({
@@ -1009,6 +1049,7 @@ export class Endpoint implements EndpointModule {
       this.registry.adopted();
       this.#fleet?.headMoved(); // FV2: the machine's owners, which a session's `@machine` resolves to, may have moved
       this.#tasks?.headMoved(); // H3: the machine's owners, whose the board's records are, may have moved
+      this.#question?.headMoved(); // H4: likewise for whose a sheet is
     });
     this.#state = state;
     this.#org = org;
@@ -1521,6 +1562,7 @@ export class Endpoint implements EndpointModule {
     // FV2: the machine's owners, which a session's `@machine` resolves to, may have moved
     this.#fleet?.headMoved();
     this.#tasks?.headMoved(); // H3: and the board's records are theirs
+    this.#question?.headMoved(); // H4: likewise for whose a sheet is
   }
 
   /**
