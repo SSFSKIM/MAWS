@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Press, PressFate } from 'org-protocol';
 import type { TaskHanded } from '@shared/task-store/source';
-import type { DoorAnswer, KindAdmit } from '../../src/endpoint/store/kind';
+import type { DoorAnswer, KindAdmit, StoreKind } from '../../src/endpoint/store/kind';
+import { TASK_KIND } from '@shared/task-store/records';
 import { doorText, taskKind, type TaskKind } from '../../src/endpoint/tasks/kind';
 import { FakeRecords, member, OWNER, sid } from './fleet-support';
 import { answered, pressWorld, SIGNER_OWNER } from './store-press-rig';
@@ -28,7 +29,7 @@ let lineKeys = 0;
 const lineKey = () => `5eed0000-0000-4000-8000-${(0xd000 + ++lineKeys).toString(16).padStart(12, '0')}`;
 type Line = { v: 1; key: string; act: string; task: string; [field: string]: unknown };
 /** One line for the board's door: `act` on `task`, with `fields` laid over it. */
-const lineOf = (act: string, task = 't1', fields: Record<string, unknown> = {}): Line => ({ v: 1, key: lineKey(), act, task, ...(act === 'done' || act === 'decline' || act === 'reopen' ? { revision: 1 } : {}), ...fields });
+const lineOf = (act: string, task = 't1', fields: Record<string, unknown> = {}): Line => ({ v: 1, key: lineKey(), act, task, ...(act === 'done' || act === 'decline' || act === 'reopen' || act === 'defer' ? { revision: 1 } : {}), ...fields });
 /** The door's verdict for `line`, as the pinned set prints one: applied unless `fields` say otherwise. */
 const verdictFor = (line: Line, fields: Record<string, unknown> = {}): Record<string, unknown> => ({ v: 1, key: line.key, act: line.act, verdict: 'applied', task: line.task, revision: 2, state: 'done', outcome: `${line.task}.1`, told: 'next-start', ...fields });
 /** A door that answers each line it is handed with `verdictFor`, the fields laid over it. */
@@ -37,12 +38,12 @@ const answering =
   (text: string): TaskHanded => ({ ran: true, code: 0, printed: [verdictFor(JSON.parse(text) as Line, fields)] });
 
 /** A kind over a scripted source and the endpoint's records, linked: sid(1) listed, sid(2) private; t1 sent, t2 private, t3 unheld. */
-function kindWorld(options: { on?: boolean } = {}) {
+function kindWorld(options: { on?: boolean; now?: () => number } = {}) {
   const source = new FakeTaskSource();
   const records = new FakeRecords();
   const lines: string[] = [];
   const dir = scratch(cleanups as Array<() => void>, 'maws-task-press-');
-  const kind = taskKind({ source, on: options.on ?? true, timing: { linkWaitMs: 50 }, records, machineOwners: async () => [OWNER], scratch: () => dir, noticeKey: () => KEY, now: Date.now, log: (line) => void lines.push(line) });
+  const kind = taskKind({ source, on: options.on ?? true, timing: { linkWaitMs: 50 }, records, machineOwners: async () => [OWNER], scratch: () => dir, noticeKey: () => KEY, now: options.now ?? Date.now, log: (line) => void lines.push(line) });
   cleanups.push(() => kind.stop());
   kind.start();
   records.put(member(1));
@@ -163,6 +164,7 @@ describe('admit (T7)', () => {
       ['the store’s file replaced', (w) => w.source.replace()],
       ['the link ended', (w) => w.records.tell('ended')],
       ['the kind stopped', (w) => w.kind.stop()],
+      ['the enrollment changed, nothing else moving', (w) => w.kind.enrollmentChanged()],
     ];
     for (const [what, move] of moves) {
       const w = kindWorld();
@@ -212,8 +214,9 @@ describe('the door’s step (T7)', () => {
     }
   });
 
-  it('launches nothing where a session or the store’s file moves during the hand-over’s own awaits, and waits board-moved', async () => {
-    for (const move of [(w: KindWorld) => w.records.put(member(1, { access: 'private' })), (w: KindWorld) => w.source.replace()]) {
+  it('launches nothing where a session, the store’s file or the enrollment moves during the hand-over’s own awaits, and waits board-moved', async () => {
+    // the endpoint tells of a new enrollment before RL10's teardown moves the link: nothing else has moved at that call
+    for (const move of [(w: KindWorld) => w.records.put(member(1, { access: 'private' })), (w: KindWorld) => w.source.replace(), (w: KindWorld) => w.kind.enrollmentChanged()]) {
       const w = kindWorld();
       const press = pressOf(lineOf('done'));
       const held = gate();
@@ -225,6 +228,44 @@ describe('the door’s step (T7)', () => {
       expect(await answer).toEqual({ is: 'wait', why: 'board-moved' });
       expect(w.source.handed).toEqual([]);
     }
+  });
+});
+
+describe('a closed task past its lapse (T7)', () => {
+  // t4 closed at the scripted reader's time; the reader stops listing it thirty days after, with no write of the store
+  const CLOSED = '2026-12-01T10:00:00.000Z';
+  const LAPSE = Date.parse(CLOSED) + 30 * 86_400_000;
+  function lapseWorld() {
+    const clock = { now: LAPSE - 60_000 };
+    const w = kindWorld({ now: () => clock.now });
+    w.source.tasks.push(printed(4, { asker: sid(1), state: 'done', closedAt: CLOSED }));
+    return { ...w, clock };
+  }
+
+  it('hands a reopen of it to the door before its lapse, and refuses one at or after it switched-off (no-record), the store’s file unchanged', async () => {
+    const w = lapseWorld();
+    expect(await through(w, pressOf(lineOf('reopen', 't4')))).toMatchObject({ is: 'receipt' });
+    const file = w.source.statNow();
+    w.clock.now = LAPSE;
+    expect(await through(w, pressOf(lineOf('reopen', 't4')))).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
+    expect(w.source.statNow()).toBe(file);
+    expect(w.source.handed).toHaveLength(1);
+    expect(await through(w, pressOf(lineOf('done', 't1')))).toMatchObject({ is: 'receipt' }); // an open task has no lapse
+  });
+
+  it('launches nothing where its lapse passes during the hand-over’s own awaits; admitted again, it is refused', async () => {
+    const w = lapseWorld();
+    const press = pressOf(lineOf('reopen', 't4'));
+    const held = gate();
+    w.source.handGate = held.promise;
+    const answer = through(w, press);
+    await until(() => w.source.calls.hand === 1, 'the hand-over begun');
+    w.clock.now = LAPSE;
+    held.open();
+    expect(await answer).toEqual({ is: 'wait', why: 'board-moved' });
+    w.source.handGate = null;
+    expect(await through(w, press)).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
+    expect(w.source.handed).toEqual([]);
   });
 });
 
@@ -299,15 +340,27 @@ async function taskWorld() {
   const source = new FakeTaskSource();
   const records = new FakeRecords();
   const logs: string[] = [];
-  const w = await pressWorld<TaskKind>(cleanups, {
-    make: (root) => {
+  let made: () => TaskKind = () => {
+    throw new Error('no world yet');
+  };
+  /** The kind the engine holds now; `restart` replaces it with a new one, as a daemon's restart makes one. */
+  let current: TaskKind | null = null;
+  const of = (): TaskKind => current!;
+  const w = await pressWorld(cleanups, {
+    make: (root): StoreKind => {
       const dir = join(root, 'task-files');
       fs.mkdirSync(dir, { recursive: true });
-      return taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: async () => [SIGNER_OWNER], scratch: () => dir, noticeKey: () => KEY, now: Date.now, log: (line) => void logs.push(line) });
+      made = () => taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: async () => [SIGNER_OWNER], scratch: () => dir, noticeKey: () => KEY, now: Date.now, log: (line) => void logs.push(line) });
+      return { name: TASK_KIND, form: 'whole', stamp: () => of().stamp(), watch: (changed) => of().watch(changed), read: () => of().read(), stub: (record) => of().stub(record), open: (sha256) => of().open(sha256), admit: (p) => of().admit(p), door: (p, ctx) => of().door(p, ctx) };
     },
   });
-  w.kind.start();
-  cleanups.push(() => w.kind.stop());
+  const restart = () => {
+    current?.stop();
+    current = made();
+    current.start();
+  };
+  restart();
+  cleanups.push(() => current?.stop());
   records.put(member(1));
   records.put(member(2, { access: 'private' }));
   records.link();
@@ -317,7 +370,7 @@ async function taskWorld() {
   const press = (line: Line) => w.press({ record: line.task, lines: [line] });
   /** The same, from the other member's Mac: listed, and no owner of the machine. */
   const byOther = (line: Line) => w.byOther({ record: line.task, lines: [line] });
-  return { ...w, source, records, logs, pressLine: press, otherLine: byOther };
+  return { ...w, source, records, logs, restart, pressLine: press, otherLine: byOther };
 }
 
 describe('through the engine: clauses 4 to 7', () => {
@@ -372,14 +425,42 @@ describe('through the engine: clauses 4 to 7', () => {
   });
 
   it('answers a defer whose day is past with the door’s refused until-past, as the receipt it is (13, the kind’s side)', async () => {
+    // the line and the refusal as the board's door at version 8 writes them (the Task Board's B8, §38)
     const w = await taskWorld();
     w.source.door = 8;
-    w.source.handAnswer = answering({ verdict: 'refused', why: 'until-past', state: 'open', outcome: undefined, told: undefined });
-    const line = lineOf('defer', 't1', { until: '2026-12-01' });
+    const line = lineOf('defer', 't1', { text: 'after the release', until: '2026-12-01', wake: null });
+    const refused = { v: 1, key: line.key, act: 'defer', verdict: 'refused', reason: 'until-past' };
+    w.source.handAnswer = { ran: true, code: 0, printed: [refused] };
     const { key } = await w.pressLine(line);
     w.start().connect();
     await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toMatchObject({ act: 'defer', verdict: 'refused', why: 'until-past' });
+    expect(w.source.handed).toEqual([`{"v":1,"key":"${line.key}","act":"defer","task":"t1","revision":1,"text":"after the release","until":"2026-12-01","wake":null}`]);
+    expect(receipt(w.fate(key))).toEqual(refused);
+  });
+});
+
+describe('through the engine: a restart', () => {
+  it('answers a press arriving at an engine restarted over its kept list, the new kind holding no ids, from a read made for it', async () => {
+    const w = await taskWorld();
+    const first = w.start();
+    first.connect();
+    await until(() => w.hub.records(TASK_KIND).length === 1, 'the list held');
+    await first.idle();
+    first.drop();
+    await first.stop();
+    w.restart();
+    w.records.link(); // sminos restates its sessions to the new daemon
+    const [reads, lists] = [w.source.calls.whole, w.hub.calls('list').length];
+    const line = lineOf('done');
+    const { key } = await w.pressLine(line);
+    const second = w.start();
+    second.connect();
+    await until(() => answered(w.fate(key)) && w.hub.calls('list').length > lists, 'the press answered and the kept list sent');
+    await second.idle();
+    expect(receipt(w.fate(key))).toEqual(verdictFor(line));
+    expect(w.source.handed).toEqual([JSON.stringify(line)]);
+    // the engine sent its kept list and read nothing: the one read is the one admit made for the press
+    expect(w.source.calls.whole).toBe(reads + 1);
   });
 });
 

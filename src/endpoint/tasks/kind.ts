@@ -46,11 +46,14 @@
 // version and nothing the press did not sign but the board: it prepares the held read where the present is not the one
 // that read was made under, and decides nothing by it, so its answer is the same whether or not the board holds the task
 // (the check asks `admit` before it judges the member's standing). Its `stands()` holds while the door's version last
-// read and the held read's inputs are as it found them. **The door's step** decides, with no await, in the step the
-// member was judged an owner: a held read not of the present waits `board-moved` (admitted again, then answered by the
-// new read); a task not among its ids is refused `switched-off` (`no-record`), a private session's and one never held
-// alike; else the line goes to the door with that same look as `hand`'s `stands`, asked once the command is found and
-// before it is spawned. What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
+// read and the held read's inputs (an enrollment change and the stop among them) are as it found them. **The door's
+// step** decides, with no await, in the step the member was judged an owner: a held read not of the present waits
+// `board-moved` (admitted again, then answered by the new read); a task not among its ids, or a closed one past its lapse
+// (the reader no longer lists it, and the door would still act on it), is refused `switched-off` (`no-record`), a private
+// session's and one never held alike; else the line goes to the door with that same look, the lapse among it, as
+// `hand`'s `stands`, asked once the command is found and before it is spawned. The lapse is not in `admit`'s `stands()`:
+// it does not come back, so a step that said `moved` for it would be judged again to the same answer until the press
+// expired, where the door's step ends it. What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
 // (`files`) until M7, and there is no `stage`, `known` or `verdict`. Nothing here logs content: the kind's name, a
 // task's id, a press's key, an exit code, a count.
 import { createHash } from 'node:crypto';
@@ -78,10 +81,17 @@ export type TaskKindDeps = TaskStoreOptions & {
   log(line: string): void;
 };
 
-/** What a read, or `open`, was made under: the synchronous inputs a stamp digests. */
-type TaskUnder = { file: string | null; sessions: string; generation: number };
-/** The held read: the ids it sent (the door's step reads them, M4), the files those records name, and what it was made under. */
-type TaskHeld = { ids: ReadonlySet<string>; files: ReadonlySet<string>; under: TaskUnder };
+/**
+ * What a read, or `open`, was made under: the synchronous inputs a stamp digests, and the kind's own count of enrollment
+ * changes and stops (`enrollment`), which moves in the very call that tells of one, before the link's own teardown does.
+ */
+type TaskUnder = { file: string | null; sessions: string; generation: number; enrollment: number };
+/**
+ * The held read: the ids it sent (the door's step reads them, M4), each closed one's lapse (the envelope's, in
+ * milliseconds: the reader stops listing a task thirty days after it closed, with no write of the store), the files those
+ * records name, and what it was made under.
+ */
+type TaskHeld = { ids: ReadonlySet<string>; lapses: ReadonlyMap<string, number>; files: ReadonlySet<string>; under: TaskUnder };
 
 export type TaskKind = StoreKind & {
   /** Listens to the endpoint's records, before sminos can connect. */
@@ -107,7 +117,7 @@ const PRESS_LOGGED_MAX = 1_000;
 
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const taskNumber = (id: string): number => Number(id.slice(1));
-const sameUnder = (a: TaskUnder, b: TaskUnder): boolean => a.file === b.file && a.sessions === b.sessions && a.generation === b.generation;
+const sameUnder = (a: TaskUnder, b: TaskUnder): boolean => a.file === b.file && a.sessions === b.sessions && a.generation === b.generation && a.enrollment === b.enrollment;
 
 /**
  * What the board's door is handed for a press's line (T7): the line as JSON, one line, its keys as they travelled (the
@@ -158,6 +168,8 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
   /** Whether the scratch directory was swept since the start or the last change of enrollment. */
   let swept = false;
   let attempts = 0;
+  /** Moved by each change of enrollment and by the stop: a read, a copy or a hand-over begun before is not of the present. */
+  let enrollment = 0;
   /** The door's version the latest `admit` read; null where it could not be read. An admission stands while it is its own. */
   let doorSeen: number | null = null;
   const pressLogged = new Set<string>();
@@ -215,7 +227,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       });
     return JSON.stringify(rows);
   };
-  const underNow = (): TaskUnder => ({ file: source.statNow(), sessions: sessionsPart(), generation: link.generation });
+  const underNow = (): TaskUnder => ({ file: source.statNow(), sessions: sessionsPart(), generation: link.generation, enrollment });
   /** T7's look, with no await: the kind on, linked, and the store's file and the sessions' part what `under` was made at. */
   const present = (under: TaskUnder): boolean => !stopped && !off && link.linked && sameUnder(under, underNow());
   /** Whether the held read names `sha256` and is of the present moment (linked, the store's file, the sessions). */
@@ -313,6 +325,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     const closed: Array<{ at: string; record: StoreRecord }> = [];
     const blocking: StoreTask[] = []; // private, open and blocking
     const ids = new Set<string>();
+    const lapses = new Map<string, number>();
     const files = new Set<string>();
     let count = 0;
     for (const printed of whole.tasks) {
@@ -331,6 +344,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       if (task.more > 0) once(`more:${task.id}`, `endpoint: the store's ${TASK_KIND} record ${task.id} names ${task.files.length + task.more} files; ${task.files.length} are sent`);
       const record = taskRecord(printed, task, wakes, whole.set);
       ids.add(task.id);
+      if (record.envelope.lapses !== null) lapses.set(task.id, Date.parse(record.envelope.lapses));
       for (const file of task.files) files.add(file.sha256);
       if (task.closedAt === null) open.push(record);
       else closed.push({ at: task.closedAt, record });
@@ -352,7 +366,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       }
       counted.push({ owners, count, notices });
     }
-    held = { ids, files, under: { file: at.file, sessions: at.sessions, generation: at.generation } };
+    held = { ids, lapses, files, under: { file: at.file, sessions: at.sessions, generation: at.generation, enrollment: at.enrollment } };
     closed.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
     return { form: 'whole', status: { on: true, set: whole.set, private: counted }, records: [...open, ...closed.map((entry) => entry.record)] };
   }
@@ -385,6 +399,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     },
 
     enrollmentChanged() {
+      enrollment += 1;
       held = null;
       bound = null;
       sweep();
@@ -392,6 +407,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
 
     stop() {
       stopped = true;
+      enrollment += 1;
       detach();
       held = null;
       bound = null;
@@ -511,9 +527,12 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       const read = held;
       const set = doorSeen;
       if (read === null || set === null || !present(read.under)) return { is: 'wait', why: 'board-moved' };
-      if (!read.ids.has(line.task)) return { is: 'refusal', refusal: 'switched-off', detail: 'no-record' };
+      // a task the held read sent, and the reader still lists: a closed one past its lapse is gone from the reader with no
+      // write of the store, and the door would still act on it
+      const lapsed = (): boolean => (read.lapses.get(line.task) ?? Infinity) <= deps.now();
+      if (!read.ids.has(line.task) || lapsed()) return { is: 'refusal', refusal: 'switched-off', detail: 'no-record' };
       const { under } = read;
-      const ran = await source.hand(doorText(press.lines[0]!, ctx.recorded, set), () => present(under));
+      const ran = await source.hand(doorText(press.lines[0]!, ctx.recorded, set), () => present(under) && !lapsed());
       if (ran.ran && ran.code === 3) pressOnce(`${press.key}:3`, `endpoint: the store's ${TASK_KIND} door refused to run for press ${press.key} (exit 3); it waits`);
       const answer = doorAnswer(ran, line.key);
       if (answer.is === 'wait' && answer.why === 'door-unread') pressOnce(`${press.key}:0`, `endpoint: the store's ${TASK_KIND} door printed no verdict of press ${press.key}'s line (exit 0); it waits`);
