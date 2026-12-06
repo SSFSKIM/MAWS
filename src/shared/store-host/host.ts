@@ -1,0 +1,46 @@
+// What a surface that draws from a store's copy gives the board's and the sheet's components, in the parts that are
+// neither's (the hosted store's H7, Z7: docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "Interfaces
+// and Dependencies"). A store's host answers a press only with whether the hub recorded it; its verdict comes with the
+// copy, perhaps days later, so the components draw a press from where it stands (S1, S4). Like `@shared/attached-files/
+// host` and `@shared/sealed-frame/host`, it names nothing of the board or the sheet.
+//
+// The components are bundled into the local page and the hosted page, so this module imports the protocol package as
+// types alone (test/support/protocol-guard.test.ts holds it to that).
+import type { PressFate } from 'org-protocol';
+
+/** A machine as a surface of several names it: `ref` is the store's and the addresses' name for it (Z8); `name` is what a person reads. */
+export type StoreMachine = { ref: string; name: string };
+
+/** Where one press stands, as a card draws it: the hub's three states (Z2) with its answer (Z3), and one the surface
+ *  alone knows. `unknown`: sent with no answer, and not found by its key (Z2); never drawn as not sent. */
+export type PressStanding = { state: 'unknown' } | { state: 'waiting' } | { state: 'handed' } | Extract<PressFate, { state: 'answered' }>;
+
+/** One press of the member's on a record of the part. `Line` is the unit's own line: `BoardActLine`, `SheetLine`. */
+export type StorePress<Line> = {
+  key: string; // the press's key at the hub: `again` and `cancel` name it
+  record: string; // the record it names: a task's id, a sheet's storage session
+  recorded: string | null; // the hub's clock when it took the press; null while its arrival is not known
+  lines: readonly Line[] | null; // the lines it carries, where the host holds them; null: the hub gives no lines back (S7)
+  standing: PressStanding;
+};
+
+/** What became of sending one press. `no`: the hub holds no press for it (its intake refused it, or nothing left the
+ *  surface), and the same act pressed again is a new press. `unknown` is never answered where `no` is certain. */
+export type Pressed = { sent: 'recorded'; press: string } | { sent: 'unknown'; press: string } | { sent: 'no'; message: string };
+
+/** What both units' store hosts give for a press already made. Neither returns: what came of it is read from `presses`. */
+export interface PressHost {
+  again(press: string): void; // the same signed bytes again, under the same key (Z2); never another press
+  cancel(press: string): void; // a `waiting` press; one already handed stays as it stands
+}
+
+/** What a part's copy says of itself (Z4's index, for one kind of one machine). */
+export type PartCopy = {
+  listed: string | null; // when the machine's latest list of the kind was taken; null: the hub holds none
+  heard: string | null; // the machine's last store call
+  gone: boolean; // the hub dropped the copy: thirty days unheard (the index's `silent`)
+  on: boolean; // the kind is on at the machine
+  readOnly: boolean;
+  set: number | null; // the version of the kind's published set the machine's door takes; null: not known
+  private: number; // records of private sessions that wait there, as the index counts them for this member
+};

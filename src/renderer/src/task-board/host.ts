@@ -14,6 +14,7 @@
 // stays as it was under its key.
 import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
+import type { PressHost, Pressed } from '@shared/store-host/host';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 
 export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost>, Partial<AttachedStageHost> {
@@ -42,4 +43,13 @@ export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<Sealed
   // against; where it is not, a relative path link is drawn refused, its title saying so, and an absolute one still opens
   // (`openPath`). Absent: every path link opens as `openPath` says.
   writerHere?(session: string): boolean;
+}
+
+// The hosted store's H7 (Z7, S1; docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md): a surface that draws
+// a machine's board from a store's copy has no door that answers a line with its verdict; the hub records a press, and
+// its answer comes with the copy. So its host is this one, the door's without `act`, and the components tell the two by
+// `'press' in host`. What each member holds to on a store's host is that document's table under "The board".
+export interface StoreBoardHost extends Omit<TaskBoardHost, 'act'>, PressHost {
+  /** One press of one line. It settles once the hub answered or the arrival is not known, and never rejects. */
+  press(line: BoardActLine): Promise<Pressed>;
 }
