@@ -23,7 +23,7 @@ import { drain, readLimited } from './drain';
 import { CLIENT_HEADER, hubConfig, MACHINE_HEADER, MEMBER_HEADER, ORG_HEADER, PROJECT_HEADER, REF_HEADER, type Env } from './env';
 import { AccessError, certsKeySource, verifyAccessAssertion, type KeySource } from './identity/access';
 import type { PostedKey, Principal, Registry, Result } from './objects/registry';
-import { relayObjectName } from './objects/relay';
+import { RELAY_SOCKET_URL, relayObjectName } from './objects/relay';
 import { lacksMethod } from './objects/retry';
 import { isStoreFile, isStoreMember, isStoreRoute, setFileHeaders, storeRoute } from './store-routes';
 import {
@@ -386,7 +386,8 @@ async function machine(request: Request, url: URL, env: Env, registry: DurableOb
       });
     }
     const relay = env.MACHINE.get(env.MACHINE.idFromName(relayObjectName(principal.org.id, found.ref)));
-    return relay.fetch(forward(request, 'https://machine/socket', { ...identity, [REF_HEADER]: found.ref }));
+    // The URL says what this Worker reads (H5's `store-waits`); a header could not, since `forward` copies the caller's.
+    return relay.fetch(forward(request, RELAY_SOCKET_URL, { ...identity, [REF_HEADER]: found.ref }));
   }
   return json(404, { error: 'not-found' });
 }

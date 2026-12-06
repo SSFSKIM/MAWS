@@ -10,8 +10,9 @@
 // which it tells by CLAUDE_CODE_SESSION_ID, so that variable is never passed on: a host started from a terminal inside
 // a session would otherwise be refused every time.
 //
-// What an answer means (the README's table): exit 0, done; exit 4, no record here (or lane A, or a thread already ended),
-// so nothing of sminos addresses it and there is nothing to keep; exit 1, refused or (for `--end`) not settled just now;
+// What an answer means (the README's table): exit 0, done; exit 4, no record here (or a thread already ended), so
+// nothing of sminos addresses it and there is nothing to keep; exit 1, refused (a lane A session among them, since
+// sminos wakes that one itself, MAWS #1099; sminos before 1.94.1 answered it 4) or (for `--end`) not settled just now;
 // any other exit, a timeout or a command that did not start (an older sminos with no `release` verb exits 2) is no answer.
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';

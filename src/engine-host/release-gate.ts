@@ -6,8 +6,9 @@
 // - a command is found (../services/sheet/release.ts `locateReleaseCli`, wherever the engine could have loaded sminos
 //   from): it is asked, whatever the engine's plugin list says, since that list describes this launch and not whether
 //   sminos holds a record for the session. Exit 0 (marked) or 4 (sminos holds no record of it) lets it stop; anything
-//   else keeps it running: exit 1, an older sminos with no `release` verb, no answer in time, a command that does not
-//   start, or no engine session id to name;
+//   else keeps it running: exit 1 (a lane A session among them, which sminos would wake itself outside MAWS, #1099), an
+//   older sminos with no `release` verb, no answer in time, a command that does not start, or no engine session id to
+//   name;
 // - no command is found: a session that loaded sminos (its `system/init` plugin list, and each reload's, as
 //   `EngineSession.sminosRoots()` reads it) stays running, since nothing could hold its messages; one that loaded none,
 //   or has not said (the engine sends its init with its first turn), stops: nothing of sminos is installed anywhere it

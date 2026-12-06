@@ -36,6 +36,8 @@ export const STORE_FILE_MAX_BYTES = 64 * 1024 * 1024;
 export const STORE_OWNERS_MAX = 64;
 export const STORE_PRIVATE_MAX = 16;
 export const STORE_PRIVATE_NOTICES_MAX = 32;
+/** The owner sets one status's `waits` counts apart (store-sync.ts). */
+export const STORE_WAITS_MAX = 64;
 /** The hosted site's hosts a hub names. */
 export const STORE_SITES_MAX = 8;
 /** The UTF-8 length of the largest press's canonical text, and what one may hold. */
@@ -52,7 +54,8 @@ export const STORE_CLOCK_MS = 60_000;
 
 export type StoreWhose = { of: 'machine' } | { of: 'session'; session: string; project: string | null; owners: MemberId[] };
 export type StoreBytes = { sha256: Hex64; size: number; type: string };
-export type StoreNotice = { id: string; line: string };
+/** `alias`: who a notice is from where the Mac's name does not say: a message's thread, as it was named when it wrote. */
+export type StoreNotice = { id: string; line: string; alias?: string };
 export type StoreStreamAt = { project: string; writer: string; seq: number };
 export type StoreEnvelope = {
   v: 1;
@@ -115,7 +118,7 @@ export function isStoreBytes(value: unknown): value is StoreBytes {
 }
 
 export function isStoreNotice(value: unknown): value is StoreNotice {
-  return exactly(value, ['id', 'line']) && isStoreNoticeId(value.id) && isStoreText(value.line, 240);
+  return exactly(value, ['id', 'line'], ['alias']) && isStoreNoticeId(value.id) && isStoreText(value.line, 240) && (value.alias === undefined || isStoreText(value.alias, 64));
 }
 
 /** A stream: a writer in a project, since a writer's numbers start again in another project. */
