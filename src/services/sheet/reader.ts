@@ -5,7 +5,7 @@
 // reads only `<home>/sheet/<session>`, a real directory named by a session id.
 import { constants, statSync } from 'node:fs';
 import { lstat, open, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { SheetStateSchema, isSheetSession, type SheetModel, type SheetState, type StoredReference } from '@shared/sheet/model';
 import { modelOf } from '@shared/sheet/read';
 
@@ -301,6 +301,17 @@ async function readState(io: RecordIo, path: string, session: string): Promise<R
   const parsed = SheetStateSchema.safeParse(raw);
   if (!parsed.success) return unreadable(UNREADABLE.schema, raw, session);
   return parsed.data.session === session ? { state: parsed.data } : { unreadable: UNREADABLE.session };
+}
+
+/**
+ * The keeper and generation the record's `state.json` names now, by the reader's own read of a state (`readState`: a
+ * regular file, strict UTF-8, its version and schema): a readable state's pair, else the pair an unreadable state still
+ * names (`keptOfState`); null where it names none or is gone. For a write judged on a pair (M4's staged pictures).
+ */
+export async function keptOnDisk(record: string, io: RecordIo = recordIo): Promise<RecordKept | null> {
+  const read = await readState(io, join(record, 'state.json'), basename(record));
+  if (read === null) return null;
+  return 'state' in read ? keptOfState(read.state, basename(record)) : (read.kept ?? null);
 }
 
 /**

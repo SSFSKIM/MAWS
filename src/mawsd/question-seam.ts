@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { STORE_FILE_MAX_BYTES } from 'org-protocol';
 import type { QuestionOptions } from '../endpoint/index';
 import { sheetCalm, type QuestionSheetRead, type QuestionSource } from '@shared/sheet/store-source';
 import { pruneSheetDirectory, recordStamp, recordsListed, sheetRoot } from '../services/sheet/reader';
@@ -57,31 +58,39 @@ export async function sheetStamps(home: string): Promise<Array<[string, string]>
  * a record and a `refs` that are each a real directory, never a link; null: none. A file under the name with other bytes
  * is passed over for the next record's: any record is searched, a private one among them, and the engine checks only the
  * length of what it sends. The engine opens the path again to send it: a file replaced between this check and that
- * read is sent as it is then.
+ * read is sent as it is then. A candidate past `max` bytes (the store's file bound) is passed over unread, and none is
+ * read past it.
  */
-export async function refIn(home: string, sha256: string): Promise<string | null> {
+export async function refIn(home: string, sha256: string, max: number = STORE_FILE_MAX_BYTES): Promise<string | null> {
   if (!SHA256.test(sha256) || !(await isRealDirectory(sheetRoot(home)))) return null;
   for (const storage of (await listSheets(home)) ?? []) {
     const record = join(sheetRoot(home), storage);
     const refs = join(record, 'refs');
     if (!(await isRealDirectory(record)) || !(await isRealDirectory(refs))) continue;
     const path = join(refs, sha256);
-    if (await refBytesAre(path, sha256)) return path;
+    if (await refBytesAre(path, sha256, max)) return path;
   }
   return null;
 }
 
-/** Whether `path`, opened once as itself (never through a link) and a regular file, hashes to `sha256` as read through that one handle. */
-async function refBytesAre(path: string, sha256: string): Promise<boolean> {
+/**
+ * Whether `path`, opened once as itself (never through a link) and a regular file of at most `max` bytes, hashes to
+ * `sha256` as read through that one handle; false the moment the read passes `max` (a file growing under the read).
+ */
+async function refBytesAre(path: string, sha256: string, max: number): Promise<boolean> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
   if (handle === null) return false;
   try {
-    if (!(await handle.stat()).isFile()) return false;
+    const st = await handle.stat();
+    if (!st.isFile() || st.size > max) return false;
     const hash = createHash('sha256');
     const chunk = Buffer.alloc(64 * 1024);
+    let read = 0;
     for (;;) {
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
       if (bytesRead === 0) break;
+      read += bytesRead;
+      if (read > max) return false;
       hash.update(chunk.subarray(0, bytesRead));
     }
     return hash.digest('hex') === sha256;

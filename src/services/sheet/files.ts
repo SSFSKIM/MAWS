@@ -13,9 +13,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import type { SheetBody, SheetImageType } from '@shared/sheet/model';
-import { keptOfState } from './reader';
+import { keptOnDisk } from './reader';
 
 export const GONE: SheetBody = { kind: 'gone' };
 export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024; // the composer's own bound after downscaleImage (R/composer/editor/attachments.ts)
@@ -223,18 +223,10 @@ export async function stageUpload(record: string, name: string, from: string, ju
 }
 
 /**
- * Whether the record's `state.json` on the disk names `judged` as its keeper and generation now (`keptOfState`, the
- * reader's): false where it names another pair, or none, or cannot be read.
+ * Whether the record's `state.json` on the disk names `judged` as its keeper and generation now, as the reader reads a
+ * state (`keptOnDisk`): false where it names another pair, or none, or is gone.
  */
 async function keeps(record: string, judged: { keeper: string; keeperGen: number }): Promise<boolean> {
-  const raw = await regularBytes(join(record, 'state.json'), BODY_MAX_BYTES); // the reader reads a state whole; past this, none to judge
-  if (!(raw instanceof Buffer)) return false;
-  let state: unknown;
-  try {
-    state = JSON.parse(raw.toString('utf8')) as unknown;
-  } catch {
-    return false;
-  }
-  const kept = keptOfState(state, basename(record));
+  const kept = await keptOnDisk(record).catch(() => null);
   return kept !== null && kept.keeper === judged.keeper && kept.keeperGen === judged.keeperGen;
 }

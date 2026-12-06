@@ -6,6 +6,7 @@
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { STORE_FILE_MAX_BYTES } from 'org-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
 import { fixtureSession, readerModel, rewriteState, seedRecord, asked, type StoredState } from '../../test/support/sheet-records';
@@ -140,6 +141,21 @@ describe('refIn', () => {
     expect(await refIn(home, sha)).toBe(join(home, 'sheet', S, 'refs', sha));
     fs.rmSync(join(home, 'sheet', S), { recursive: true });
     expect(await refIn(home, sha)).toBeNull(); // the forged copy alone: none
+  });
+
+  it('passes over, unread, a candidate past the store’s file bound, for the next record’s', async () => {
+    const home = scratchHome();
+    const sha = model('references').open[0]!.references[0]!.sha256;
+    const first = '5eed0000-0000-4000-8000-000000000001';
+    seedRecord(home, 'references', 'before', first);
+    seedRecord(home, 'references');
+    const size = fs.statSync(join(home, 'sheet', S, 'refs', sha)).size;
+    // both copies are the hash's bytes: a bound below their size passes over each, never hashing one to its match
+    expect(await refIn(home, sha, size - 1)).toBeNull();
+    expect(await refIn(home, sha, size)).toBe(join(home, 'sheet', first, 'refs', sha));
+    // a sparse file past the store's bound, listed first, is passed over for S's
+    fs.truncateSync(join(home, 'sheet', first, 'refs', sha), STORE_FILE_MAX_BYTES + 1);
+    expect(await refIn(home, sha)).toBe(join(home, 'sheet', S, 'refs', sha));
   });
 
   it('finds nothing under a root that is a link, which still lists', async () => {

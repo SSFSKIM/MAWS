@@ -266,6 +266,14 @@ describe('stage: the named upload', () => {
     expect(uploads(t.home, session)).toEqual([]); // no picture, and no temporary file left
     expect(await t.presses.stage(session, NAME(PNG), fetched(t.root, PNG), { keeper: K, keeperGen: 1 })).toBe('staged');
   });
+
+  it('stages under a state past any window’s body bound whose keeper is the one judged, read as the reader reads a state', async () => {
+    const t = presses();
+    const session = pressable(t.home);
+    rewriteState(t.home, session, (state) => ({ ...state, padding: 'x'.repeat(17 * 1024 * 1024) }));
+    expect(await t.presses.stage(session, NAME(PNG), fetched(t.root, PNG), own(session))).toBe('staged');
+    expect(await t.presses.stage(session, NAME(OTHER_PNG), fetched(t.root, OTHER_PNG), { keeper: K, keeperGen: 1 })).toBe('moved');
+  });
 });
 
 describe('keysOf: what one verified read holds of a press’s keys', () => {
