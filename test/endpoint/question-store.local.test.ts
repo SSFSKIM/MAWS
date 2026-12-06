@@ -256,10 +256,13 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const q = await machine('question-quiet', [held(K, { owners: [owner.id, other.id] })], (m) => m.seed('references', undefined, (state) => ({ ...calm(state), keeper: K, keeperGen: 1 })), {
       env: { MAWS_SPINE_QUIET_MS: '2000' },
     });
-    await copyWhen(q, (c) => c.kind !== undefined, 'the kind’s first list');
+    const firstList = await copyWhen(q, (c) => c.kind !== undefined, 'the kind’s first list');
+    const firstHeard = firstList.index.heard;
+    expect(firstHeard).not.toBeNull();
     await until(() => spineCold(q), () => `the spine released:\n${q.log()}`);
     expect(readLock(join(q.fleet.profile, 'supervisor'))).toBeNull(); // no engine host runs
     const from = { pushes: hub.pushes.length, log: q.log().length };
+    const syncFrom = Date.now(); // the online sync clause 8 witnesses starts after this
     // the session's step asks the fixture's first question, which has two text references and a picture
     const asked = fixtureState('references').questions[0]! as { question: string; header: string; context: string; options: unknown[]; references: Array<Record<string, unknown>> };
     q.rewrite(S, (state) => ({ ...state, questions: [asked], nextId: 2 }));
@@ -298,9 +301,14 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     // both unchanged
     await settled(q);
     const up = await copyOf(owner, q);
+    const syncTo = Date.now();
     const heard = up.index.heard;
     const digest = up.records.get(S)?.digest;
     expect(heard).not.toBeNull();
+    // moved past the first list's, and within the sync witnessed: no constant, no clock ahead
+    expect(Date.parse(heard!)).toBeGreaterThan(Date.parse(firstHeard!));
+    expect(Date.parse(heard!)).toBeGreaterThanOrEqual(syncFrom);
+    expect(Date.parse(heard!)).toBeLessThanOrEqual(syncTo);
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
     await q.fleet.stop();
     for (const wait of [0, 2_000]) {
@@ -367,10 +375,12 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     q.rewrite(S, acceptedLine(fourth, AT, 'maws'));
     const answeredQ4 = await copyWhen(q, (c) => pendingQ4(c) && openOf(c.records.get(S)).map((x) => x.id).join() === 'q1,q3', 'q4 answered, pending on the copy');
     expect(JSON.stringify(itemsOf(answeredQ4.records.get(S)))).toContain('The fourth?');
+    expect(JSON.stringify(itemsOf(answeredQ4.records.get(S)))).toContain('"q4"');
     q.rewrite(S, delivered(fourth.key, AT));
     const deliveredQ4 = await copyWhen(q, (c) => c.records.has(S) && !pendingQ4(c), 'q4 delivered, out of the items');
     expect(openOf(deliveredQ4.records.get(S)).map((x) => x.id)).toEqual(['q1', 'q3']);
     expect(JSON.stringify(itemsOf(deliveredQ4.records.get(S)))).not.toContain('The fourth?');
+    expect(JSON.stringify(itemsOf(deliveredQ4.records.get(S)))).not.toContain('"q4"');
     expect(await storeOf(from)).toEqual([]);
     // the sheet calm: the index names it no more, and the sheet still waiting beside it stays
     q.rewrite(S, (state) => closedAnswered('q3', ['Yes'], 'maws-00000003', AT)(closedAnswered('q1', ['Yes'], 'maws-00000001', AT)(state)));
