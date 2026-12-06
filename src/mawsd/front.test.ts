@@ -1,7 +1,7 @@
 // The services front's core (P5 O3-D M2; docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §B): a
 // machine.sock client's runtime over a stand-in seam and hosts. The front over the real spine is daemon-spine.test.ts's.
 import { describe, expect, it, vi } from 'vitest';
-import { BROWSER_ENGINE_CAPABILITY, MACHINE_SPINE_CAPABILITY, RENDER_CLIENT_CAPABILITY } from '@shared/host/socket-protocol';
+import { BROWSER_ENGINE_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, RENDER_CLIENT_CAPABILITY } from '@shared/host/socket-protocol';
 import { HostCommandError } from '@shared/host/runtime';
 import { ipcError } from '@shared/ipc/errors';
 import type { HostResponse } from '@shared/ipc/host-protocol';
@@ -389,6 +389,25 @@ describe('the services front', () => {
     app.close();
     served.bus.emit('session.status', { appSessionId: 's1', status: statusOf('s1') } as never); // the closed port refuses: the client is gone
     expect(served.eventClients()).toBe(0);
+  });
+
+  // The question sheet's C9, Track V (E4): a video's bytes are a window's of this machine alone
+  it('answers sheet.file only to main’s window bridge, the app’s connection asking for a page; every other caller is refused before the spine', async () => {
+    const { served, client, ensure } = front();
+    const asked: unknown[] = [];
+    served.bus.register('sheet.file', (input) => (asked.push(input), { ok: false, why: 'gone' }) as never);
+    const input = { session: '5eed0000-0000-4000-8000-000000000045', video: 'e'.repeat(64), offset: 0, length: 1024 };
+    const app = client([...PEER_CAPABILITIES.app]);
+    expect(await app.request('sheet.file', input, 'page-1')).toMatchObject({ ok: true, value: { ok: false, why: 'gone' } });
+    expect(asked).toEqual([input]);
+    const refused = { ok: false, error: { code: 'forbidden_sender' } };
+    expect(await app.request('sheet.file', input), 'main’s own request, no page asking').toMatchObject(refused);
+    for (const [who, capabilities] of [['the command line', []], ['the render host', PEER_CAPABILITIES.renderClient], ['another profile’s link', PEER_CAPABILITIES.link]] as const) {
+      expect(await client(capabilities).request('sheet.file', input, 'page-1'), who).toMatchObject(refused);
+    }
+    expect(await served.bus.invoke('sheet.file', input, { client: { id: 'x', onGone: () => () => {} } } as never), 'the spine’s own invoke').toMatchObject(refused);
+    expect(asked).toHaveLength(1);
+    expect(ensure).toHaveBeenCalledTimes(1);
   });
 
   it('takes render.answer from a render.client alone, and refuses an id the seam did not post', async () => {

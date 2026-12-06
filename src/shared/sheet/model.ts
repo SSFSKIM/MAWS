@@ -115,10 +115,17 @@ const question = {
   importedFrom: z.looseObject({ callId: z.string().min(1), index: Int0 }).optional(),
 };
 // The question sheet's C9, Track V (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E1, §I1): a question's videos,
-// beside its references, as the wire carries them: a list of loose objects, each taken as it was sent and nothing of an
+// beside its references, as the wire carries them: a list of plain objects, each taken as it was sent and nothing of an
 // entry required or defaulted, since a build before Track V copies `videos` through as stored with no `changed` and a
-// validator of the wire never transforms. `filesOf` is their one reader; an entry it does not know is left out there.
-const videos = { videos: z.array(z.looseObject({})).optional() };
+// validator of the wire never transforms. An entry is checked and never rebuilt: a loose object's parse is a copy, which
+// drops an own `__proto__` member, so the value accepted would not be the value sent. `filesOf` is their one reader; an
+// entry it does not know is left out there.
+const plainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+const videos = { videos: z.array(z.custom<Record<string, unknown>>(plainObject, { message: 'A video entry is an object.' })).optional() };
 const StoredQuestionSchema = z.looseObject({ ...question, references: z.array(StoredReferenceSchema), ...videos });
 
 /** A queued answer that stands on an open question: the first such line of the inbox's tail. */

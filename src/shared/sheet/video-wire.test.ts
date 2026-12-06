@@ -77,8 +77,10 @@ describe('filesOf', () => {
 });
 
 // A build before Track V copies a stored question whole: its videos as the record holds them, no `changed`; a later build
-// may send an entry of a type this one does not know, or one it cannot read at all
-const PAYLOAD_VIDEOS = [video(), video({ place: 3, mediaType: 'video/x-matroska', sha256: 'c'.repeat(64) }), Object.fromEntries(Object.entries(video({ place: 5 })).filter(([key]) => key !== 'sha256'))];
+// may send an entry of a type this one does not know, or one it cannot read at all, or one with an own `__proto__` member
+// (made by JSON.parse, as a peer's line is read: an object literal would set the prototype instead)
+const PROTO_ENTRY = JSON.parse('{"__proto__":{"later":true},"place":6,"kind":"video","mediaType":"video/x-later"}') as Record<string, unknown>;
+const PAYLOAD_VIDEOS = [video(), video({ place: 3, mediaType: 'video/x-matroska', sha256: 'c'.repeat(64) }), Object.fromEntries(Object.entries(video({ place: 5 })).filter(([key]) => key !== 'sha256')), PROTO_ENTRY];
 const payload = (): SheetModel => {
   const model = readJson(join(FIXTURES, 'mixed-video/earlier.before.json')) as SheetModel;
   return { ...model, open: model.open.map((q) => (q.id === 'q3' ? ({ ...q, videos: PAYLOAD_VIDEOS } as SheetQuestion) : q)) };
@@ -97,6 +99,8 @@ function wired<N extends CommandName>(name: N, reply: unknown): CommandOutput<N>
 function bothStages(sent: SheetQuestion, held: SheetQuestion) {
   expect(canonicalize(held)).toBe(canonicalize(sent));
   expect(JSON.stringify(held.videos)).toBe(JSON.stringify(PAYLOAD_VIDEOS));
+  const proto = held.videos![3]!;
+  expect([Object.hasOwn(proto, '__proto__'), Object.getPrototypeOf(proto) === Object.prototype]).toEqual([true, true]);
   expect(filesOf(held).map((file) => [file.kind, file.sha256, file.changed])).toEqual([
     ['text', '0d4d6c95334d7c788ba001a08253f64e92cef08eaceeece0635e371ea9855066', true],
     ['video', MP4, null],
