@@ -1192,6 +1192,26 @@ describe('MAWS #1081: a list the hub answers stale-list or list-reused goes agai
     expect(kind.reads).toBe(1);
   });
 
+  it('a hub that answers every list stale-list while the source moves at every other retry falls to the backoff, the bound held across the passes it asks for', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    // the stamp asked at a pass's start, again before its first retry (unchanged), and again before its second (moved)
+    const stamp = kind.stamp.bind(kind);
+    let asked = 0;
+    kind.stamp = async () => {
+      if (++asked % 3 === 0) kind.file('churn.txt', `stamp ${asked}`);
+      return stamp();
+    };
+    for (let i = 0; i < 50; i += 1) hub.fault('list', { refused: 'stale-list' });
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('tried again')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(lists(hub)).toBeLessThanOrEqual(10);
+    expect(hub.calls('records')).toHaveLength(0);
+  });
+
   it('a hub that answers every list stale-list while the source moves at each read falls to the backoff after `repass` fresh passes', async () => {
     const { hub, kind, start } = await world();
     kind.write('t1', task());

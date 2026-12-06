@@ -409,10 +409,16 @@ export class KindSync {
     for (let again = false; ; again = true) {
       // a list sent again (after `stale-list` or `list-reused`, a record not taken, a stream that still differs) goes only
       // while the stamp is the one its read was made at: one the source moved on from would name a record as it was read,
-      // a private one among them (MAWS #1081); moved, a fresh pass reads, as before an upload
+      // a private one among them (MAWS #1081); moved, a fresh pass reads, as before an upload. A stamp found unchanged here
+      // resets no count: nothing was taken since, and a hub that refuses every list while the source moves now and then
+      // must still meet the `repass` bound across the passes it asks for
       if (again) {
-        const moved = await this.#moved(epoch, stamp, flags);
-        if (moved !== null) return;
+        const now = await this.#stamp();
+        if (!this.#live(epoch)) return;
+        if (now === null || now !== stamp) {
+          this.#movedTo(now, stamp, flags);
+          return;
+        }
       }
       const at = this.#ctx.link();
       const target = this.#ctx.target();
