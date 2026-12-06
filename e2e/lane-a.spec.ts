@@ -33,7 +33,7 @@ import { backToTabs, openSurface, pageRegion, pageTitle, sessionCard, showSessio
 import { unfoldInfoGroup } from './support/session-info'; // the word cut (T252)
 import { END_ROW, rowOf } from './support/request-keys';
 import { stopRecord } from './support/stop-record';
-import { endProfileProcesses } from './support/processes'; // board 940: a restart ends the profile's daemon too
+import { endProfileProcesses, processesNaming } from './support/processes'; // board 940: a restart ends the profile's daemon too; B8: the daemon found to restart it
 import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6b-2
 import { created } from './support/nothing-created'; // UX wave U6b-2: B8
 import { sidebarOf, sidebarRow } from './support/sidebar';
@@ -46,6 +46,7 @@ import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFile
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
+import { dateTimeFormat, formatShortDate } from '../src/shared/app/date-format'; // the Task Board's B8 M3: a deferral's day in the app's words
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
 import { TASKS } from '../src/renderer/src/task-board-app/copy'; // the Task Board's B3 M2
 import { frameDocument, httpServer, httpsServer, linkAt, listenForFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type FrameRecord, type RigServer } from '../apps/sheet-page/e2e/sealed-frame'; // the Task Board's B7 M4
@@ -2093,21 +2094,27 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const BOARD_STOPPED = { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', project: 'harbour', project_name: 'quayside' };
   const boardDir = (store: StoreFixture) => join(store.configHome, 'task-board');
   const boardHome = (store: StoreFixture) => join(boardDir(store), 'sminos');
-  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5 or 7 is named (FAKE_SMINOS_BOARD_SET)
-  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 } = {}) => (store: StoreFixture): Record<string, string> => {
+  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5, 7 or 8 is named (FAKE_SMINOS_BOARD_SET).
+  // The Task Board's B8: the date the stand-in judges a deferral's day by is the file FAKE_SMINOS_BOARD_TODAY names, the
+  // machine's own while it is absent (`boardOf(c).today`). `held`: the command named is a script in front of the stand-in
+  // that waits while the case holds the board (`boardOf(c).hold`), so a read started then lands only once it is let go.
+  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
     const dir = boardDir(store);
     mkdirSync(boardHome(store), { recursive: true });
     writeFileSync(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: opts.targets ?? BOARD_RUNNING }));
     writeFileSync(join(dir, 'set'), `${opts.set ?? 6}\n`);
     if (opts.store) seedStore(boardHome(store), opts.store, opts.side ?? 'before');
+    const command = opts.held === true ? join(dir, 'sminos') : FAKE_SMINOS_BOARD;
+    if (opts.held === true) writeFileSync(command, `#!/bin/sh\nwhile [ -e '${join(dir, 'hold')}' ]; do sleep 0.1; done\nexec '${FAKE_SMINOS_BOARD}' "$@"\n`, { mode: 0o755 });
     return {
       MAWS_TASK_BOARD: opts.on === false ? '0' : '1',
-      MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD,
+      MAWS_SMINOS_CLI: command,
       SMINOS_HOME: boardHome(store),
       FAKE_SMINOS_BOARD_HEARD: join(dir, 'heard.jsonl'),
       FAKE_SMINOS_TARGETS: join(dir, 'targets.json'),
       FAKE_SMINOS_BOARD_EXIT: join(dir, 'exit'),
       FAKE_SMINOS_BOARD_SET: join(dir, 'set'),
+      FAKE_SMINOS_BOARD_TODAY: join(dir, 'today'),
     };
   };
   const boardOf = (c: Case) => {
@@ -2140,21 +2147,38 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       // a step staged over the store as it will stand at the act: the acted task as the step leaves it, every other as
       // it is, and the `seq` one past the store's, as the door moves it at every write (the pin's sides are each step's
       // own story, so two staged one after another would repeat a `seq` or undo the one before)
-      stageOn: (fixture: string, task: string) => {
+      // (B8: `made`, where given, makes the acted task from the store's own, for a step whose own task is not the one the
+      // case acts on as it stands)
+      stageOn: (fixture: string, task: string, made?: (now: Record<string, unknown>) => Record<string, unknown>) => {
         stageStep(home, fixture);
         const next = join(home, 'tasks.next');
         const file = join(next, String(Math.max(...readdirSync(next).filter((entry) => /^[0-9]+$/.test(entry)).map(Number))), 'after', 'tasks', 'state.json');
-        type Store = { seq: number; tasks: Record<string, unknown>; applied?: Record<string, unknown> };
+        type Store = { seq: number; tasks: Record<string, Record<string, unknown>>; applied?: Record<string, unknown> };
         const step = JSON.parse(readFileSync(file, 'utf8')) as Store;
         const now = JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as Store;
-        writeFileSync(file, JSON.stringify({ ...step, seq: now.seq + 1, tasks: { ...now.tasks, [task]: step.tasks[task] }, applied: { ...now.applied, ...step.applied } }, null, 1));
+        writeFileSync(file, JSON.stringify({ ...step, seq: now.seq + 1, tasks: { ...now.tasks, [task]: made ? made(now.tasks[task]!) : step.tasks[task] }, applied: { ...now.applied, ...step.applied } }, null, 1));
       },
+      // B8: the keys the staged steps were bound to forgotten, so a step already met can be staged and met again under a
+      // key of its own (the stand-in binds a step's key to the first key it receives for it)
+      unbind: () => rmSync(join(home, 'tasks.next', 'bindings.json'), { force: true }),
+      // B8: the store as it stands changed by `change`, its `seq` moved on, as a write from outside the app
+      edit: (change: (tasks: Record<string, Record<string, unknown>>) => void) => {
+        const store = JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as { seq: number; tasks: Record<string, Record<string, unknown>> };
+        change(store.tasks);
+        store.seq += 1;
+        put(JSON.stringify(store, null, 1));
+      },
+      // B8: the set's version the stand-in plays from its next call, the date it judges a deferral's day by (null: the
+      // machine's own), and the hold on a `held` board's command
+      set: (version: 5 | 6 | 7 | 8) => writeFileSync(join(dir, 'set'), `${version}\n`),
+      today: (day: string | null) => (day === null ? rmSync(join(dir, 'today'), { force: true }) : writeFileSync(join(dir, 'today'), `${day}\n`)),
+      hold: (on: boolean) => (on ? writeFileSync(join(dir, 'hold'), '') : rmSync(join(dir, 'hold'), { force: true })),
       // a staged step's own line handed to the door from outside the app, as a deliverer's `sminos task act` is
       door: (fixture: string) =>
         execFileSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', 'act'], { input: boardStep(fixture).stdin ?? '', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', SMINOS_HOME: home, FAKE_SMINOS_TARGETS: join(dir, 'targets.json'), FAKE_SMINOS_BOARD_HEARD: join(dir, 'heard.jsonl') }, encoding: 'utf8' }),
       fail: (code: number) => writeFileSync(join(dir, 'exit'), String(code)),
       bytes: () => readFileSync(join(home, 'tasks', 'state.json'), 'utf8'),
-      task: (id: string) => (JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, { state: string; seenSeq: number }> }).tasks[id]!,
+      task: (id: string) => (JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, { state: string; seenSeq: number; revision: number; deferred?: { until: string | null; text: string } | null }> }).tasks[id]!,
       // the stand-in's own `task list --json` over the store and targets as they stand
       list: () => JSON.parse(execFileSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', 'list', '--json'], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', SMINOS_HOME: home, FAKE_SMINOS_TARGETS: join(dir, 'targets.json') }, encoding: 'utf8' })) as { seq: number; tasks: { id: string; class: 'blocking' | 'needed' | 'optional'; state: string; due: string | null }[] },
     };
@@ -3410,6 +3434,504 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(needsYou.locator('[data-tone]')).toHaveAttribute('data-tone', 'warning');
     expect(await boardItems(c)).toEqual(['board:t1']);
     expect(board.acts()).toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B8, M3 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3's Proves; E.i to E.k; K43 to
+  // K52; L16, L19, L20, L23): Later, Defer and Move to Open in the app over the stand-in playing the set's version 8,
+  // staged with the pin's defer and undefer steps. A step is met only by its own line, its key and a null wake aside, so a
+  // case acts on the task and revision the step's line names; a choice no step describes (Tomorrow, Next week) is judged
+  // by the line the stand-in heard, which it answers as not sent. The stand-in's date is the case's (`boardOf(c).today`).
+  const boardTab = (page: Page, name: 'Open' | 'Later' | 'Closed') => boardPage(page).getByRole('tab', { name: new RegExp(`^${name}`) });
+  const boardTabs = (page: Page) => boardPage(page).getByRole('tab').evaluateAll((tabs) => tabs.map((tab) => tab.textContent ?? ''));
+  const deferMenu = (page: Page, id: string) => page.locator(`[data-task-defer-menu="${id}"]`);
+  const deferredLine = (page: Page, id: string) => taskCard(page, id).locator('[data-task-deferred]');
+  const moveToOpen = (page: Page, id: string) => deferredLine(page, id).getByRole('button', { name: 'Move to Open', exact: true });
+  const deferWake = (page: Page, id: string) => deferMenu(page, id).getByRole('menuitemcheckbox', { name: 'Wake session 5eed0000 to tell it', exact: true });
+  const DEFER_STALE = 'The task changed before your Defer arrived, so nothing was applied. Read it again, then choose Defer.';
+  const UNTIL_PAST = 'That day has already come. Pick a later one.';
+  const PIN_DAY = '2099-12-10'; // the day the pin's defer steps name
+  // A day as the menu's and the card's words name it (B8's K45, K48), and as a row's and the history's (K47, K49)
+  const dayAt = (day: string) => {
+    const [year, month, date] = day.split('-').map(Number);
+    return new Date(year!, month! - 1, date!).getTime();
+  };
+  const weekdayWords = (day: string) => dateTimeFormat(new Date(dayAt(day)).getFullYear() === new Date().getFullYear() ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }).format(dayAt(day));
+  const shortDayWords = (day: string) => formatShortDate(dayAt(day), Date.now());
+  // The menu's days as the surface reads them from its clock (K45): the day after today, and the first Monday after it
+  const menuDays = () => {
+    const today = new Date();
+    const on = (days: number) => {
+      const at = new Date(today.getFullYear(), today.getMonth(), today.getDate() + days);
+      return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+    };
+    return { tomorrow: on(1), nextWeek: on((8 - today.getDay()) % 7 || 7) };
+  };
+  async function openDeferMenu(page: Page, id: string): Promise<void> {
+    await expect(cardButton(page, id, 'Defer')).toBeEnabled({ timeout: 15_000 });
+    await cardButton(page, id, 'Defer').click();
+    await expect(deferMenu(page, id)).toBeVisible();
+  }
+  /** "Pick a date…" chosen in an open menu and `day` typed in its field; nothing is pressed. */
+  async function pickDay(page: Page, id: string, day: string): Promise<void> {
+    await deferMenu(page, id).locator('[data-task-defer="pick"]').click();
+    const field = deferMenu(page, id).getByLabel('The day it comes back', { exact: true });
+    await expect(field).toBeVisible();
+    await field.fill(day);
+    await expect(field).toHaveValue(day);
+  }
+  const pickedDefer = (page: Page, id: string) => deferMenu(page, id).locator('[data-task-defer-pick]').getByRole('button', { name: 'Defer', exact: true });
+  /** Defer's "Pick a date…" with `day`, then the field's "Defer". */
+  async function deferTo(page: Page, id: string, day: string): Promise<void> {
+    await openDeferMenu(page, id);
+    await pickDay(page, id, day);
+    await pickedDefer(page, id).click();
+    await expect(deferMenu(page, id)).toHaveCount(0);
+  }
+  /** The row's acts in their order (K44), the attaching's own buttons aside. */
+  const actsOrder = (page: Page, id: string) =>
+    taskCard(page, id)
+      .locator('[data-task-acts] button')
+      .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() ?? '').filter((name) => ['Decline', 'Defer', 'Comment', 'Done'].includes(name)));
+  // B8's lines on what was handed the door: a deferral's and a Move to Open's
+  const deferLines = (c: Case) => boardOf(c).acts().filter((call) => /"act":"(un)?defer"/.test(call.stdin));
+  // the steps staged and not yet met (each met step's staging is removed)
+  const stagedLeft = (c: Case) => readdirSync(join(boardHome(c.store), 'tasks.next')).filter((entry) => /^[0-9]+$/.test(entry)).length;
+
+  test('the Task Board’s Later: three tabs with their counts; a deferral by a picked day sends nothing before its Defer, then the pin’s one line, and within two seconds the task is under Later with its day, its card and history saying so, the list left on Open, the note gone and the file kept; Move to Open the pin’s one line, the draft kept and the list left on Later (B8: E.i, E.j; K43 to K49, K52; L23)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'defer-to-a-day', set: 8 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    await expect(tasksRow(page).locator('[data-tasks-count="warning"]')).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
+    await openBoard(page);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open2', 'Later0', 'Closed']);
+    await boardTab(page, 'Later').click();
+    await expect(boardPage(page).locator('[data-task-list-note="none-deferred"]')).toHaveText('Nothing is deferred.');
+    await boardTab(page, 'Open').click();
+    await taskRow(page, 't2').getByRole('button').first().click();
+    await expect(cardButton(page, 't2', 'Defer')).toBeEnabled({ timeout: 15_000 });
+    expect(await actsOrder(page, 't2'), 'Defer directly after Decline (K44)').toEqual(['Decline', 'Defer', 'Comment', 'Done']);
+    await expect(cardButton(page, 't2', 'Decline'), 'Decline still asks for a reason').toBeDisabled();
+
+    // the draft: a note and a picture attached (L23)
+    const shot = pinStaged('shot.png');
+    await taskCard(page, 't2').locator('input[type="file"]').setInputFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: shot.data }]);
+    const attached = taskCard(page, 't2').locator('[data-attaching-file="shot.png"]');
+    await expect(attached).toHaveAttribute('data-attaching-state', 'attached', { timeout: 15_000 });
+    await noteField(page, 't2').fill('after the release');
+
+    // the menu (K45): the file's line first, the four choices, no wake box for a running asker (K46)
+    const days = menuDays();
+    await openDeferMenu(page, 't2');
+    await expect(deferMenu(page, 't2').locator('[data-task-files-stay]')).toHaveText('Attached files stay on the card.');
+    await expect(deferMenu(page, 't2').locator('[data-task-defer]')).toHaveText([`Tomorrow${weekdayWords(days.tomorrow)}`, `Next week${weekdayWords(days.nextWeek)}`, 'Pick a date…', 'No date']);
+    await expect(deferMenu(page, 't2').locator('[data-task-defer-wake]')).toHaveCount(0);
+    await pickDay(page, 't2', PIN_DAY);
+    await expect(deferMenu(page, 't2').getByLabel('The day it comes back', { exact: true })).toHaveAttribute('min', days.tomorrow);
+    await page.waitForTimeout(1_000);
+    expect(board.acts(), 'nothing sent before Defer is pressed').toEqual([]);
+    board.stageOn('defer-to-a-day', 't2');
+    await pickedDefer(page, 't2').click();
+    const by = Date.now() + 2_000;
+    const left = () => Math.max(1, by - Date.now());
+    await expect.poll(() => board.acts().length, { timeout: left() }).toBe(1);
+    expect(board.acts()[0]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
+    expect(lineOf(board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't2', revision: 1, text: 'after the release', until: PIN_DAY, wake: null });
+    await expect.poll(() => boardTabs(page), { timeout: left() }).toEqual(['Open1', 'Later1', 'Closed']);
+    await expect(deferredLine(page, 't2'), 'its card says so (K48)').toHaveAttribute('data-task-deferred', PIN_DAY, { timeout: left() });
+    expect(board.task('t2').deferred).toMatchObject({ until: PIN_DAY, text: 'after the release' });
+    await expect(deferredLine(page, 't2')).toContainText(`Deferred until ${weekdayWords(PIN_DAY)}`);
+    await expect(deferredLine(page, 't2')).toContainText('after the release');
+    await expect(moveToOpen(page, 't2')).toBeVisible();
+    const event = taskCard(page, 't2').locator('[data-task-event="deferred"]');
+    await expect(event, 'K49’s line').toContainText(`You deferred it until ${shortDayWords(PIN_DAY)}`);
+    await expect(event).toContainText('after the release');
+    // K52: the card stays, the list on Open with the row gone from it; L23: the note taken, the file kept
+    await expect(boardTab(page, 'Open')).toHaveAttribute('aria-selected', 'true');
+    await expect(taskRow(page, 't2')).toHaveCount(0);
+    await expect(noteField(page, 't2')).toHaveValue('');
+    await expect(attached).toHaveAttribute('data-attaching-state', 'attached');
+    await expect(tasksRow(page).locator('[data-tasks-count="warning"]')).toHaveText(`${TASK_MARK}1 blocking task`);
+
+    // Later (K47): the row with its day
+    await boardTab(page, 'Later').click();
+    await expect(taskRow(page, 't2').locator('[data-task-until]')).toHaveText(`until ${shortDayWords(PIN_DAY)}`);
+
+    // Move to Open with a note typed and the file still attached: the pin's one undefer line, the draft as it was
+    await noteField(page, 't2').fill('kept across the move');
+    board.stageOn('undefer', 't2');
+    await moveToOpen(page, 't2').click();
+    const back = Date.now() + 2_000;
+    await expect.poll(() => board.acts().length, { timeout: Math.max(1, back - Date.now()) }).toBe(2);
+    expect(board.acts()[1]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
+    expect(lineOf(board.acts()[1]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'undefer', task: 't2' });
+    expect(lineOf(board.acts()[1]!).key).not.toBe(lineOf(board.acts()[0]!).key);
+    await expect.poll(() => boardTabs(page), { timeout: Math.max(1, back - Date.now()) }).toEqual(['Open2', 'Later0', 'Closed']);
+    await expect(deferredLine(page, 't2')).toHaveCount(0);
+    expect(board.task('t2').deferred ?? null).toBeNull();
+    await expect(boardTab(page, 'Later'), 'the list stays on Later (K52)').toHaveAttribute('aria-selected', 'true');
+    await expect(boardPage(page).locator('[data-task-list-note="none-deferred"]')).toBeVisible();
+    await expect(noteField(page, 't2')).toHaveValue('kept across the move');
+    await expect(attached).toHaveAttribute('data-attaching-state', 'attached');
+    await boardTab(page, 'Open').click();
+    await expect(taskRow(page, 't2')).toBeVisible();
+    expect(board.acts()).toHaveLength(2);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s deferred blocking task: under Later and out of the Tasks row’s count and the asker’s mark; the wake is Defer’s own, false with the menu’s box untouched and true ticked, a Done after still the card’s; the day’s turn brings it back under Open, the count and the mark within the watch’s interval; Move to Open does at once (B8: E.i, E.j; K46, K51; L19, L22)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'defer-blocking-wake-null', set: 8, targets: BOARD_STOPPED }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const sidebar = sidebarOf(page);
+    const row = await sidebarRow(page, { appSessionId: c.appId });
+    const blocking = tasksRow(page).locator('[data-tasks-count="warning"]');
+    const needsYou = () => sidebar.getByRole('list', { name: 'Needs you' });
+    await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU }), 'the asker marked').toHaveText(TASK_MARK, { timeout: 15_000 });
+    await expect(needsYou()).toHaveCount(1);
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const cardBox = taskCard(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' });
+    await expect(cardBox, 'a blocking card’s box ticked by default').toBeChecked({ timeout: 15_000 });
+
+    // the menu's own box, clear at the opening; untouched, the deferral carries false (L19)
+    board.stageOn('defer-blocking-wake-null', 't1');
+    await openDeferMenu(page, 't1');
+    await expect(deferWake(page, 't1')).toHaveAttribute('aria-checked', 'false');
+    await pickDay(page, 't1', PIN_DAY);
+    await pickedDefer(page, 't1').click();
+    await expect.poll(() => deferLines(c).length, { timeout: 10_000 }).toBe(1);
+    expect(lineOf(deferLines(c)[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 1, text: '', until: PIN_DAY, wake: false });
+    await expect.poll(() => boardTabs(page), { timeout: 2_000 }).toEqual(['Open1', 'Later1', 'Closed']);
+    // K51: out of the Tasks row's count and the mark; the asker's row shows its own glyph again
+    await expect(tasksRow(page).locator('[data-tasks-count="muted"]')).toHaveText('1 open task', { timeout: 10_000 });
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0, { timeout: 10_000 });
+    await expect(needsYou()).toHaveCount(0);
+    expect(await boardItems(c)).toEqual([]);
+    await expect(cardBox, 'the card’s own box unmoved').toBeChecked();
+
+    // the day's turn (L22): the stand-in's date at the day, no line sent, the page closed so the watch alone reads; the
+    // Tasks row's count and the mark within the watch's interval (BOARD_WATCH.idleMs, 30 s)
+    await backToTabs(page);
+    const sent = board.acts().length;
+    board.today(PIN_DAY);
+    const turned = Date.now();
+    await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 35_000 });
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveText(TASK_MARK, { timeout: Math.max(1, turned + 35_000 - Date.now()) });
+    expect(await boardItems(c)).toEqual(['board:t1']);
+    await openBoard(page);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open2', 'Later0', 'Closed']);
+    await expect(taskRow(page, 't1')).toBeVisible();
+    // and back: the machine's own date, before the day, under Later again within the page's reading
+    board.today(null);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open1', 'Later1', 'Closed']);
+    expect(board.acts().length, 'no line sent for a day').toBe(sent);
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0, { timeout: 10_000 });
+
+    // ticked, the deferral carries true: the pin's step met again under a key of its own
+    await boardTab(page, 'Later').click();
+    await taskRow(page, 't1').getByRole('button').first().click();
+    board.unbind();
+    board.stageOn('defer-blocking-wake-null', 't1');
+    await openDeferMenu(page, 't1');
+    await deferWake(page, 't1').click();
+    await expect(deferWake(page, 't1')).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    await expect(deferMenu(page, 't1')).toHaveCount(0);
+    await openDeferMenu(page, 't1');
+    await expect(deferWake(page, 't1'), 'clear at each opening').toHaveAttribute('aria-checked', 'false');
+    await deferWake(page, 't1').click();
+    await expect(deferWake(page, 't1')).toHaveAttribute('aria-checked', 'true');
+    await pickDay(page, 't1', PIN_DAY);
+    await pickedDefer(page, 't1').click();
+    await expect.poll(() => deferLines(c).length, { timeout: 10_000 }).toBe(2);
+    expect(lineOf(deferLines(c)[1]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 1, text: '', until: PIN_DAY, wake: true });
+    await expect.poll(() => stagedLeft(c), { timeout: 10_000, message: 'the step met by the line' }).toBe(0);
+    await expect(cardBox).toBeChecked();
+
+    // Move to Open: the pin's undefer of t1, its task left as the door leaves it (the deferral ended); within two seconds
+    // under Open, counted, and the asker marked again
+    board.stageOn('undefer-day-come', 't1', (task) => ({ ...task, deferred: null }));
+    await expect(moveToOpen(page, 't1')).toBeEnabled({ timeout: 10_000 });
+    await moveToOpen(page, 't1').click();
+    const moved = Date.now() + 2_000;
+    await expect.poll(() => deferLines(c).length, { timeout: Math.max(1, moved - Date.now()) }).toBe(3);
+    expect(lineOf(deferLines(c)[2]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'undefer', task: 't1' });
+    await expect.poll(() => boardTabs(page), { timeout: Math.max(1, moved - Date.now()) }).toEqual(['Open2', 'Later0', 'Closed']);
+    await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 5_000 });
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveText(TASK_MARK, { timeout: 5_000 });
+
+    // a Done pressed after both deferrals carries the card's box, ticked (nothing staged: judged by the line heard)
+    await expect(cardBox).toBeChecked();
+    await expect(cardButton(page, 't1', 'Done')).toBeEnabled({ timeout: 10_000 });
+    await cardButton(page, 't1', 'Done').click();
+    await expect.poll(() => board.acts().filter((call) => lineOf(call).act === 'done').length, { timeout: 10_000 }).toBe(1);
+    expect(lineOf(board.acts().filter((call) => lineOf(call).act === 'done')[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'done', task: 't1', revision: 1, text: '', wake: true });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s Defer, the rest: No date failed and offered again as the same bytes, then under Later undated; an address at it opens under Later; a Done on it closes it; Tomorrow and Next week send the days the menu showed; until-past, stale and closed each said where K50 says (B8: E.j; K45, K50, K52)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'defer-no-date', set: 8 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    // two needed tasks more, the same asker's, for the choices no step describes (each left not sent)
+    board.changed('defer-no-date', 'before', 3, (tasks) => {
+      tasks.t3 = { ...structuredClone(tasks.t2!), id: 't3', title: 'Rotate the staging key' };
+      tasks.t4 = { ...structuredClone(tasks.t2!), id: 't4', title: 'Renew the certificate' };
+    });
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open4', 'Later0', 'Closed']);
+
+    // No date, at once, failed by the door and offered again: the second line the first, byte for byte
+    await taskRow(page, 't2').getByRole('button').first().click();
+    board.stageOn('defer-no-date', 't2');
+    board.fail(1);
+    await openDeferMenu(page, 't2');
+    await deferMenu(page, 't2').locator('[data-task-defer="no-date"]').click();
+    await expect(taskCard(page, 't2').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
+    await cardButton(page, 't2', 'Send again').click();
+    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(2);
+    const [first, second] = board.acts();
+    expect(second!.stdin).toBe(first!.stdin);
+    expect(lineOf(second!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't2', revision: 1, text: '', until: null, wake: null });
+    await expect(deferredLine(page, 't2')).toHaveAttribute('data-task-deferred', '', { timeout: 10_000 });
+    await expect(deferredLine(page, 't2')).toContainText('Deferred, no date');
+    await expect(taskCard(page, 't2').locator('[data-task-event="deferred"]')).toContainText('You deferred it, no date');
+    await boardTab(page, 'Later').click();
+    await expect(taskRow(page, 't2').locator('[data-task-until]')).toHaveText('no date');
+
+    // K52: an address at a deferred task opens under Later
+    await boardTab(page, 'Open').click();
+    await taskRow(page, 't3').getByRole('button').first().click();
+    await expect(taskCard(page, 't3')).toBeVisible({ timeout: 10_000 });
+    value(await invoke(page, 'layout.set', { key: 'destination', value: { version: 1, destination: { kind: 'taskBoard', task: 't2' } } }));
+    await reloaded(page);
+    await expect(taskCard(page, 't2')).toBeVisible({ timeout: 30_000 });
+    await expect(boardTab(page, 'Later')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+    await expect(taskRow(page, 't2')).toBeVisible();
+
+    // a Done on a deferred card closes it as from Open
+    board.stageOn('done-on-a-deferred', 't2');
+    await noteField(page, 't2').fill('rotated');
+    await cardButton(page, 't2', 'Done').click();
+    await expect(taskCard(page, 't2').locator('[data-task-closing="done"]')).toContainText('Done by you', { timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'done', task: 't2', revision: 1, text: 'rotated', wake: null });
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open3', 'Later0', 'Closed']);
+
+    // Tomorrow and Next week: each one line, the day the menu showed beside the choice
+    await boardTab(page, 'Open').click();
+    for (const [id, choice] of [['t3', 'tomorrow'], ['t4', 'next-week']] as const) {
+      await taskRow(page, id).getByRole('button').first().click();
+      const before = board.acts().length;
+      const days = menuDays();
+      const day = choice === 'tomorrow' ? days.tomorrow : days.nextWeek;
+      await openDeferMenu(page, id);
+      await expect(deferMenu(page, id).locator(`[data-task-defer="${choice}"]`)).toHaveText(`${choice === 'tomorrow' ? 'Tomorrow' : 'Next week'}${weekdayWords(day)}`);
+      await deferMenu(page, id).locator(`[data-task-defer="${choice}"]`).click();
+      await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(before + 1);
+      expect(lineOf(board.acts().at(-1)!), choice).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: id, revision: 1, text: '', until: day, wake: null });
+      await expect(taskCard(page, id).locator('[data-task-not-sent]'), 'no step describes it').toBeVisible({ timeout: 10_000 });
+    }
+
+    // until-past, on the card (K50): a day typed before the field's earliest is the door's to refuse
+    await taskRow(page, 't1').getByRole('button').first().click();
+    board.stageOn('defer-until-past', 't1');
+    await deferTo(page, 't1', '2026-11-26');
+    await expect(taskCard(page, 't1').locator('[data-task-stale]')).toHaveText(UNTIL_PAST, { timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 1, text: '', until: '2026-11-26', wake: null });
+    await expect(taskRow(page, 't1'), 'still under Open').toBeVisible();
+
+    // stale, on the card: t1 revised from outside to revision 2, which the card reads before its Defer; the step finds 1
+    const reads = board.heard().length;
+    board.edit((tasks) => void (tasks.t1!.revision = 2));
+    await expect.poll(() => board.heard().length, { timeout: 10_000 }).toBeGreaterThan(reads + 1);
+    await page.waitForTimeout(1_000);
+    board.stageOn('defer-stale', 't1');
+    await deferTo(page, 't1', PIN_DAY);
+    await expect(taskCard(page, 't1').locator('[data-task-stale]')).toHaveText(DEFER_STALE, { timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 2, text: '', until: PIN_DAY, wake: null });
+    await expect(noteField(page, 't1'), 'the field as it was').toHaveValue('');
+
+    // closed, at the list's head (K15): t1 at revision 2 again, which the door finds done
+    const again = board.heard().length;
+    board.edit((tasks) => void (tasks.t1!.revision = 2));
+    await expect.poll(() => board.heard().length, { timeout: 10_000 }).toBeGreaterThan(again + 1);
+    await page.waitForTimeout(1_000);
+    board.stageOn('defer-closed', 't1');
+    await deferTo(page, 't1', PIN_DAY);
+    await expect(boardPage(page).locator('[data-task-second="t1"]')).toHaveText('t1 was already completed', { timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toMatchObject({ act: 'defer', task: 't1', revision: 2, until: PIN_DAY });
+    expect(board.task('t1').state).toBe('done');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The daemon this launch's main started for its profile (`mawsd run --private --dir <profile>/mawsd`, main's link to
+  // the machine, the one the board's commands ride): ended by its clean stop, as a daemon restarts, and started again by
+  // main's transports; its new pid once it runs
+  const profileDaemon = (c: Case) => {
+    const found = processesNaming(join(c.maws.userData, 'mawsd')).filter((entry) => entry.command.includes(' run --private --dir '));
+    return found.length === 1 ? found[0]!.pid : null;
+  };
+  async function daemonRestarted(c: Case): Promise<void> {
+    const pid = profileDaemon(c);
+    expect(pid, 'the profile’s one mawsd').not.toBeNull();
+    process.kill(pid!, 'SIGTERM');
+    await expect.poll(() => profileDaemon(c), { timeout: 30_000, message: 'the daemon started again' }).not.toBe(pid);
+    await expect.poll(() => profileDaemon(c), { timeout: 30_000 }).not.toBeNull();
+  }
+
+  test('the Task Board’s B8 on the present connection: Later picked and the connection dropped, its first read held, the tabs are three and the task under Later with no Defer and no Move to Open; released at 8 both are back; the daemon restarted at 7, the tabs are two, Open picked, the task under it and counted, its card drawing no deferral, and no line carries one (B8: E.i, E.k; L16, L20)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'defer-blocking-wake-null', side: 'after', set: 8, held: true }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    await expect(tasksRow(page).locator('[data-tasks-count="muted"]'), 'the deferred blocking task not counted').toHaveText('1 open task', { timeout: 30_000 });
+    await openBoard(page);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open1', 'Later1', 'Closed']);
+    await boardTab(page, 'Later').click();
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await expect(moveToOpen(page, 't1')).toBeEnabled({ timeout: 15_000 });
+    await expect(cardButton(page, 't1', 'Defer'), 'at 8 a card offers Defer').toBeEnabled();
+
+    // dropped, and the new connection's first read held: nothing hidden, nothing offered (L16, L20)
+    board.hold(true);
+    await daemonRestarted(c);
+    await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0, { timeout: 10_000 });
+    await expect(moveToOpen(page, 't1')).toHaveCount(0);
+    expect(await boardTabs(page)).toEqual(['Open1', 'Later1', 'Closed']);
+    await expect(boardTab(page, 'Later')).toHaveAttribute('aria-selected', 'true');
+    await expect(taskRow(page, 't1')).toBeVisible();
+    await expect(deferredLine(page, 't1')).toContainText(`Deferred until ${weekdayWords(PIN_DAY)}`);
+    // released from a door at 8: the acts are offered again
+    board.hold(false);
+    await expect(moveToOpen(page, 't1')).toBeEnabled({ timeout: 20_000 });
+    await expect(cardButton(page, 't1', 'Defer')).toBeEnabled();
+
+    // the daemon restarted with the stand-in at 7, its first read held, then released
+    board.hold(true);
+    board.set(7);
+    await daemonRestarted(c);
+    await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0, { timeout: 10_000 });
+    expect(await boardTabs(page), 'the read drawn still carries deferrals').toEqual(['Open1', 'Later1', 'Closed']);
+    board.hold(false);
+    await expect.poll(() => boardTabs(page), { timeout: 20_000 }).toEqual(['Open2', 'Closed']);
+    await expect(boardTab(page, 'Open')).toHaveAttribute('aria-selected', 'true');
+    await expect(taskRow(page, 't1')).toBeVisible();
+    await expect(tasksRow(page).locator('[data-tasks-count="warning"]'), 'counted').toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 35_000 });
+    // its card over 7: no deferred line, no deferral in its history, no Defer
+    await expect(cardButton(page, 't1', 'Done')).toBeEnabled({ timeout: 15_000 });
+    await expect(deferredLine(page, 't1')).toHaveCount(0);
+    await expect(taskCard(page, 't1').locator('[data-task-event="deferred"]')).toHaveCount(0);
+    await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0);
+    expect(await actsOrder(page, 't1')).toEqual(['Decline', 'Comment', 'Done']);
+    expect(deferLines(c), 'no request carries a defer or an undefer').toEqual([]);
+  });
+
+  // The Task Board's B8, M3's Decisions: the app's pictures of the built tabs, Defer and a deferred card for the owner's
+  // eye, each wide (a 1440 px window: the list beside the card) and narrow (a 1000 px window: the card in the list's
+  // place). Each is written under the run's output directory, in `b8-pictures/`, named `app-<width>-<subject>.png`, which
+  // the gate keeps with the run's reports (gate.yml's e2e upload, under --evidence or a failure); none is committed. What
+  // a picture shows is asserted before it is taken.
+  const b8Picture = (page: Page, width: 'wide' | 'narrow', subject: string) =>
+    page.screenshot({ path: join(test.info().project.outputDir, 'b8-pictures', `app-${width}-${subject}.png`), animations: 'disabled', caret: 'hide' });
+
+  test('the Task Board’s pictures for the owner: the three tabs; the row of four acts with Defer’s menu open and with its date field; the menu’s wake box on a stopped asker’s card; Later with a dated and an undated row; a deferred card with its note and Move to Open; a deferral in its history; the board over an older sminos, wide and narrow (B8: E.m)', async () => {
+    test.setTimeout(300_000);
+    // t1 blocking and open; t2 deferred to the pin's day with its note (the pin's `undefer` before); t3 deferred, no date
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'undefer', set: 8 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    board.changed('undefer', 'before', 4, (tasks) => {
+      const t2 = tasks.t2!;
+      const outcome = (t2.outcomes as Record<string, unknown>[])[0]!;
+      tasks.t3 = {
+        ...structuredClone(t2),
+        id: 't3',
+        title: 'Archive the old dashboards',
+        deferred: { at: '2026-11-27T16:12:00.000Z', outcome: 't3.1', seq: 4, text: '', until: null },
+        outcomes: [{ ...structuredClone(outcome), key: 't3.1', seq: 4, at: '2026-11-27T16:12:00.000Z', text: '', deferred: { at: '2026-11-27T16:12:00.000Z', outcome: 't3.1', seq: 4, text: '', until: null } }],
+      };
+    });
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    for (const width of ['wide', 'narrow'] as const) {
+      await sizedTo(c, width);
+      await listAlone(page);
+      await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open1', 'Later2', 'Closed']);
+      // 1: the three tabs, with t1's card where the window lays it beside the list
+      if (width === 'wide') {
+        await taskRow(page, 't1').getByRole('button').first().click();
+        await expect(cardButton(page, 't1', 'Defer')).toBeEnabled({ timeout: 15_000 });
+      }
+      await b8Picture(page, width, '1-three-tabs');
+      if (width === 'narrow') await taskRow(page, 't1').getByRole('button').first().click();
+
+      // 2: the row of four acts with Defer's menu open (a running asker: no box), and 3: with its date field
+      await expect.poll(() => actsOrder(page, 't1'), { timeout: 15_000 }).toEqual(['Decline', 'Defer', 'Comment', 'Done']);
+      await openDeferMenu(page, 't1');
+      await expect(deferMenu(page, 't1').locator('[data-task-defer]')).toHaveCount(4);
+      await expect(deferMenu(page, 't1').locator('[data-task-defer-wake]')).toHaveCount(0);
+      await b8Picture(page, width, '2-acts-and-defer-menu');
+      await pickDay(page, 't1', PIN_DAY);
+      await expect(pickedDefer(page, 't1')).toBeEnabled();
+      await b8Picture(page, width, '3-defer-date-field');
+      await page.keyboard.press('Escape');
+      await expect(deferMenu(page, 't1')).toHaveCount(0);
+
+      // 4: the menu's wake box, the asker stopped and woken, so the card draws its own box
+      board.targets(BOARD_STOPPED);
+      await expect(taskCard(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' })).toBeChecked({ timeout: 10_000 });
+      await openDeferMenu(page, 't1');
+      await expect(deferWake(page, 't1')).toHaveAttribute('aria-checked', 'false');
+      await b8Picture(page, width, '4-defer-menu-wake-box');
+      await page.keyboard.press('Escape');
+      await expect(deferMenu(page, 't1')).toHaveCount(0);
+      board.targets(BOARD_RUNNING);
+      await expect(taskCard(page, 't1').getByRole('checkbox')).toHaveCount(0, { timeout: 10_000 });
+
+      // 5: Later with a dated and an undated row
+      await listAlone(page);
+      await boardTab(page, 'Later').click();
+      await expect(taskRow(page, 't2').locator('[data-task-until]')).toHaveText(`until ${shortDayWords(PIN_DAY)}`);
+      await expect(taskRow(page, 't3').locator('[data-task-until]')).toHaveText('no date');
+      await expect.poll(() => boardPage(page).locator('[data-task-row]').evaluateAll((rows) => rows.map((entry) => entry.getAttribute('data-task-row')))).toEqual(['t2', 't3']);
+      await b8Picture(page, width, '5-later-dated-and-undated');
+
+      // 6: a deferred card with its note and Move to Open, and 7: its deferral in the history
+      await taskRow(page, 't2').getByRole('button').first().click();
+      await expect(deferredLine(page, 't2')).toContainText(`Deferred until ${weekdayWords(PIN_DAY)}`, { timeout: 10_000 });
+      await expect(deferredLine(page, 't2')).toContainText('after the release');
+      await expect(moveToOpen(page, 't2')).toBeEnabled({ timeout: 10_000 });
+      await b8Picture(page, width, '6-deferred-card');
+      const event = taskCard(page, 't2').locator('[data-task-event="deferred"]');
+      await expect(event).toContainText(`You deferred it until ${shortDayWords(PIN_DAY)}`);
+      await expect(event).toContainText('after the release');
+      await expect(async () => event.scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+      await b8Picture(page, width, '7-deferral-in-history');
+    }
+
+    // 8: the board over an older sminos, the set's version 7: two tabs, the deferred tasks under Open, no Defer
+    board.set(7);
+    for (const width of ['wide', 'narrow'] as const) {
+      await sizedTo(c, width);
+      await listAlone(page);
+      await expect.poll(() => boardTabs(page), { timeout: 15_000 }).toEqual(['Open3', 'Closed']);
+      await taskRow(page, 't2').getByRole('button').first().click();
+      await expect(cardButton(page, 't2', 'Done')).toBeEnabled({ timeout: 15_000 });
+      await expect(cardButton(page, 't2', 'Defer')).toHaveCount(0);
+      await expect(deferredLine(page, 't2')).toHaveCount(0);
+      await b8Picture(page, width, '8-older-sminos');
+    }
+    expect(deferLines(c), 'the pictures sent nothing').toEqual([]);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
