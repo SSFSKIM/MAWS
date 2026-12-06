@@ -10,7 +10,7 @@ After FV4 the owner opens Fleet on a phone and lands on their channels: each cha
 
 ## Progress
 
-- [ ] Approved baseline. The owner's three answers of 2026-12-06 (G6, G8, G9) and the architectural review's nine findings are folded.
+- [x] (2026-12-06) Written under the composite's approval, with the owner's look (R35 to R38) and their three answers of the same day (G6, G8, G9); one architectural review (`doperpowers:adversarial-reviewer`, nine findings, all folded).
 - [ ] M1, the fleet. M2, the inbox.
 - [ ] M3, the sitting and the switch-on; whole-branch review.
 
