@@ -675,7 +675,8 @@ describe('the side sheet of a session on another machine', () => {
       expect(sheetCommands['sheet.view'].output.parse(sent)).toEqual(sent);
       await act(() => fake.reply('sheet.view', sent));
       await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(1));
-      expect(fake.machines('layout.sealedFrame')).toEqual([undefined]);
+      // through the window's client a call that names no machine is this Mac's (`ipc` names it): never the other machine
+      expect(fake.machines('layout.sealedFrame')).toEqual([TEST_MACHINE]);
       expect((fake.invoked('layout.sealedFrame')[0] as { document: string }).document).toContain(SIDEBAR);
       await act(() => fake.reply('layout.sealedFrame', { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }));
       expect(document.querySelector('[data-sheet-preview] iframe')?.getAttribute('src')).toBe(`maws-artifact://${TOKEN}/frame.html`);
@@ -683,9 +684,9 @@ describe('the side sheet of a session on another machine', () => {
 
       fireEvent.click(screen.getByRole('radio', { name: /^Tabs/ }));
       await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(2));
-      expect(fake.machines('layout.sealedFrame')).toEqual([undefined, undefined]);
+      expect(fake.machines('layout.sealedFrame')).toEqual([TEST_MACHINE, TEST_MACHINE]);
       expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: TOKEN }]);
-      expect(fake.machines('layout.releaseFrame')).toEqual([undefined]);
+      expect(fake.machines('layout.releaseFrame')).toEqual([TEST_MACHINE]);
 
       fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
       await waitFor(() => expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]));
