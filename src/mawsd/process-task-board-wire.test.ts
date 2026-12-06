@@ -151,13 +151,20 @@ describe('every window is told when the board changed (§17)', () => {
     seedStore(home, 'done-current', 'before');
     const app = await window();
     expect(await readState(app)).toMatchObject({ seq: 3 });
-    await until(() => app.events('taskBoard.changed').length === 1, 5_000, 'the first state told');
-    expect(app.events('taskBoard.changed')).toEqual([{ on: true, seq: 3, counts: { open: 2, blocking: 1 }, why: null, wakesMaws: false }]);
+    // a window that came before the switch answered is told first that the board is on, nothing yet read (B8's lane-a
+    // finding): the reads' states follow it
+    const ON = { on: true, seq: null, counts: null, why: null, wakesMaws: false };
+    const told = () => {
+      const all = app.events('taskBoard.changed');
+      return all[0] !== undefined && JSON.stringify(all[0]) === JSON.stringify(ON) ? all.slice(1) : all;
+    };
+    await until(() => told().length === 1, 5_000, 'the first state told');
+    expect(told()).toEqual([{ on: true, seq: 3, counts: { open: 2, blocking: 1 }, why: null, wakesMaws: false }]);
     replaceStore('done-current', 'after');
-    await until(() => app.events('taskBoard.changed').length === 2, 2_000, 'the change told');
-    expect(app.events('taskBoard.changed')[1]).toEqual({ on: true, seq: 4, counts: { open: 1, blocking: 0 }, why: null, wakesMaws: false });
+    await until(() => told().length === 2, 2_000, 'the change told');
+    expect(told()[1]).toEqual({ on: true, seq: 4, counts: { open: 1, blocking: 0 }, why: null, wakesMaws: false });
     await sleep(1_200);
-    expect(app.events('taskBoard.changed')).toHaveLength(2);
+    expect(told()).toHaveLength(2);
   });
 });
 

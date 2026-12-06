@@ -105,6 +105,8 @@ const replaceStore = (at: Scene, step: string, side: 'before' | 'after' = 'after
   renameSync(next, join(at.home, 'tasks', 'state.json'));
 };
 const state = (seq: number | null, counts: { open: number; blocking: number } | null, why: string | null = null, wakesMaws = false): BoardState => ({ on: true, seq, counts, why, wakesMaws }) as BoardState;
+/** What the windows are told once the switch answers on, before any read: on, no `seq`, no counts. */
+const ON = state(null, null);
 /** What the stand-in prints for `task list --json` over the home as it stands. */
 const printed = (at: Scene): unknown => {
   const ran = spawnSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', 'list', '--json'], { env: { PATH: process.env.PATH ?? '', SMINOS_HOME: at.home, FAKE_SMINOS_TARGETS: at.targets }, encoding: 'utf8' });
@@ -125,8 +127,22 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     expect(at.watch.snapshot()).toEqual(printed(at));
     expect(at.watch.snapshot()?.tasks.map((task) => task.target.state)).toEqual(['ended', 'ended']);
     expect(at.watch.state()).toEqual(state(3, { open: 2, blocking: 1 }));
-    expect(at.emitted).toEqual([state(3, { open: 2, blocking: 1 })]);
+    expect(at.emitted).toEqual([ON, state(3, { open: 2, blocking: 1 })]);
     expect(boardRuns(at).map((call) => call.argv.join(' '))).toEqual(['task list --json']);
+  });
+
+  it('tells the windows it is on as soon as the switch answers, while its first read is still held: a window that read `{ on: false }` before is not left there', async () => {
+    const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') });
+    let release: (read: BoardRead) => void = () => {};
+    const emitted: BoardState[] = [];
+    const board = (): Promise<BoardRead> => new Promise<BoardRead>((resolve) => (release = resolve));
+    const watch = watchBoard({ service: { board }, home: Promise.resolve(at.home), on: Promise.resolve(true), wakes: () => false, emit: (s) => void emitted.push(s), clock: manualClock() });
+    watches.push(watch);
+    expect(watch.state()).toEqual({ on: false });
+    await vi.waitFor(() => expect(emitted).toEqual([ON]), { timeout: 10_000 });
+    expect(watch.state()).toEqual(ON);
+    release(await at.service.board());
+    await vi.waitFor(() => expect(emitted).toEqual([ON, state(3, { open: 2, blocking: 1 })]), { timeout: 10_000 });
   });
 
   it('tells of a replace of the store within a second on the tests’ clock, by the poll alone, as one event with the new counts', async () => {
@@ -137,7 +153,7 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     expect(at.reads).toHaveLength(1); // nothing moves but the clock
     at.clock.advance(BOARD_WATCH.stampMs);
     await readsReach(at, 2);
-    expect(at.emitted).toEqual([state(3, { open: 2, blocking: 1 }), state(4, { open: 1, blocking: 0 })]);
+    expect(at.emitted).toEqual([ON, state(3, { open: 2, blocking: 1 }), state(4, { open: 1, blocking: 0 })]);
   });
 
   it('tells of two replaces between two polls as one event', async () => {
@@ -150,7 +166,7 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     at.clock.advance(BOARD_WATCH.stampMs);
     await sleep(200);
     expect(at.reads).toHaveLength(2);
-    expect(at.emitted).toEqual([state(3, { open: 2, blocking: 1 }), state(4, { open: 1, blocking: 0 })]);
+    expect(at.emitted).toEqual([ON, state(3, { open: 2, blocking: 1 }), state(4, { open: 1, blocking: 0 })]);
     expect(boardRuns(at)).toHaveLength(2);
   });
 
@@ -160,7 +176,7 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     expect(await at.service.act([boardStep('seen-older').stdin!.trimEnd()])).toMatchObject({ ok: true, verdicts: [{ act: 'seen', verdict: 'applied' }] }); // nothing staged: the stand-in applies it
     at.clock.advance(BOARD_WATCH.stampMs);
     await readsReach(at, 2);
-    expect(at.emitted).toEqual([state(3, { open: 2, blocking: 1 }), state(4, { open: 2, blocking: 1 })]);
+    expect(at.emitted).toEqual([ON, state(3, { open: 2, blocking: 1 }), state(4, { open: 2, blocking: 1 })]);
 
     const shown = scene({ seed: (home) => seedStore(home, 'shown-by-a-deliverer', 'before') }); // seq 6, t1 done
     await readsReach(shown, 1);
@@ -169,7 +185,7 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     expect(deliverer.status, deliverer.stderr).toBe(0);
     shown.clock.advance(BOARD_WATCH.stampMs);
     await readsReach(shown, 2);
-    expect(shown.emitted).toEqual([state(6, { open: 0, blocking: 0 }), state(7, { open: 0, blocking: 0 })]);
+    expect(shown.emitted).toEqual([ON, state(6, { open: 0, blocking: 0 }), state(7, { open: 0, blocking: 0 })]);
   });
 
   it('reads every 30 s with nothing written and tells nothing; a target that moves with no write is in the snapshot after the next interval', async () => {
@@ -180,12 +196,12 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     expect(at.reads).toHaveLength(1); // the stamp did not move: no read
     at.clock.advance(BOARD_WATCH.stampMs);
     await readsReach(at, 2);
-    expect(at.emitted).toHaveLength(1);
+    expect(at.emitted).toHaveLength(2);
     writeFileSync(at.targets, JSON.stringify({ [ASKER]: { state: 'running' } }));
     at.clock.advance(BOARD_WATCH.idleMs);
     await readsReach(at, 3);
     expect(at.watch.snapshot()?.tasks.map((task) => task.target.state)).toEqual(['running', 'running']);
-    expect(at.emitted).toEqual([state(3, { open: 2, blocking: 1 })]); // nothing of the state moved
+    expect(at.emitted).toEqual([ON, state(3, { open: 2, blocking: 1 })]); // nothing of the state moved
     expect(boardRuns(at)).toHaveLength(3);
   });
 
@@ -194,7 +210,7 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     await readsReach(at, 1);
     expect(at.reads).toEqual([{ v: 1, seq: 0, tasks: [] }]);
     expect(at.watch.state()).toEqual(state(0, { open: 0, blocking: 0 }));
-    expect(at.emitted).toEqual([state(0, { open: 0, blocking: 0 })]);
+    expect(at.emitted).toEqual([ON, state(0, { open: 0, blocking: 0 })]);
     at.clock.advance(2 * BOARD_WATCH.idleMs);
     await sleep(200);
     expect(heardCalls(at.heard)).toEqual([]);
@@ -215,7 +231,7 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     expect(at.reads).toEqual([null]);
     expect(at.watch.snapshot()).toBeNull();
     expect(at.watch.state()).toEqual(state(null, null, 'unreadable'));
-    expect(at.emitted).toEqual([state(null, null, 'unreadable')]);
+    expect(at.emitted).toEqual([ON, state(null, null, 'unreadable')]);
     at.clock.advance(4 * BOARD_WATCH.stampMs);
     await sleep(200);
     expect(boardRuns(at)).toHaveLength(1);
@@ -243,9 +259,9 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     at.watch.feed(read);
     expect(at.reads).toHaveLength(2);
     expect(at.watch.snapshot()).toEqual((read as Extract<BoardRead, { ok: true }>).board);
-    expect(at.emitted).toEqual([state(3, { open: 2, blocking: 1 }), state(4, { open: 1, blocking: 0 })]);
+    expect(at.emitted).toEqual([ON, state(3, { open: 2, blocking: 1 }), state(4, { open: 1, blocking: 0 })]);
     at.watch.feed(read); // the same again changes nothing a window reads
-    expect(at.emitted).toHaveLength(2);
+    expect(at.emitted).toHaveLength(3);
   });
 
   it('says whether MAWS wakes a MAWS-run session as `wakes` answers at each read', async () => {
@@ -340,9 +356,9 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     release(await at.service.board());
     await sleep(100);
     expect(held).toHaveLength(1);
-    expect(emitted).toEqual([state(3, { open: 2, blocking: 1 })]);
+    expect(emitted).toEqual([ON, state(3, { open: 2, blocking: 1 })]);
     watch.feed(await at.service.board());
-    expect(emitted).toHaveLength(1);
+    expect(emitted).toHaveLength(2);
   });
 });
 
