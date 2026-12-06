@@ -103,11 +103,11 @@ function makeFiles(r){
  for(const {t,ext} of TYPES){
   for(const {d} of DECIDERS){w(r.work,`au-${d}-${t}.${ext}`,REC[t]);w(r.work,`au-${d}-${t}-ctl.txt`,`AU-CTL ${d} ${t}\n`);}
   w(r.work,`au-rulectl-${t}.txt`,`AU-RULECTL ${t}\n`);
-  for(const v of ['plain','redir','redir-target','standin','standin-noref','after','after-noref','timer'])w(r.work,`pv-${v}.${ext}`,REC[t]);
+  for(const v of ['plain','redir','redir-target','standin','standin-noref','after','after-noref','replay','replay-after','timer'])w(r.work,`pv-${v}.${ext}`,REC[t]);
   w(r.work,`cp-rec.${ext}`,REC[t]);
   w(r.outside,`wd-out.${ext}`,REC[t]);w(r.added,`wd-added.${ext}`,REC[t]);w(r.live,`wd-live.${ext}`,REC[t]);
  }
- w(r.work,'pv-after-text.txt','PV-AFTER-TEXT a readable text\n');
+ w(r.work,'pv-after-text.txt','PV-AFTER-TEXT a readable text\n');w(r.work,'pv-replay-text.txt','PV-REPLAY-TEXT a readable text\n');
  w(r.work,'pv-tr.mp4',REC.mp4);w(r.work,'pv-tr-target.txt','PV-TR-TARGET the text a redirect hands the engine\n');
  w(r.work,'nb-rec-as.txt',REC.mp4);w(r.work,'nb-env-as.mp4','TOKEN=qc9-not-a-secret-value\n');
  w(r.work,'lk-target.mp4',REC.mp4);w(r.work,'lk-gchk-target.mp4',REC.mp4);
@@ -272,11 +272,18 @@ export async function cellProv(d){
    ['standin-noref',file('standin-noref'),{match:`pv-standin-noref.${ext}`,call:'standin',answer:forge(raw,file('plain'),file('standin-noref'),{noref:true})}],
    ['after',file('after'),{match:`pv-after.${ext}`,call:'standin-after',answer:forge(raw,file('plain'),file('after'))}],
    ['after-noref',file('after-noref'),{match:`pv-after-noref.${ext}`,call:'standin-after',answer:forge(raw,file('plain'),file('after-noref'),{noref:true})}],
+   // core's own answer to the plain call, as the guard holds it (`ref` and all), given again for another call
+   ['replay',file('replay'),{match:`pv-replay.${ext}`,call:'replay'}],
+   ['replay-after',file('replay-after'),{match:`pv-replay-after.${ext}`,call:'replay-after'}],
   ];
   const row={type:t,plain:plain.observed,plainRaw:raw};
   for(const [arm,path,rule] of arms){setGuard(r,[rule]);row[arm]=(await d.act({label:`prov ${t}: ${arm}`,path,call:true,nonce:`toolu_qc9n_${arm}_${t}`.replace(/-/g,'_')})).observed;row[arm].guardRule=rule;}
   setGuard(r,[]);d.note({event:'qc9_prov',...row});out.push(row);
  }
+ // Core's refusal of the webm plain call, held by the guard, given for a text after the engine read it.
+ setGuard(r,[]);await d.act({label:'prov: the plain call again, for the guard to hold its answer',path:P(r,'pv-plain.mp4'),call:true});
+ setGuard(r,[{match:'pv-replay-text.txt',call:'replay-after'}]);
+ d.note({event:'qc9_prov_text',arm:'replay-text',observed:(await d.act({label:'prov: core\'s held refusal of an MP4 given after the engine read a text',path:P(r,'pv-replay-text.txt'),call:true})).observed});
  // A stand-in after `next` on a text: the engine read the text, the guard answers a refusal worded as an MP4's.
  const mp4Raw=out.find(x=>x.type==='mp4')?.plainRaw;
  setGuard(r,[{match:'pv-after-text.txt',call:'standin-after',answer:forge(mp4Raw,P(r,'pv-plain.mp4'),P(r,'pv-after-text.txt'))}]);

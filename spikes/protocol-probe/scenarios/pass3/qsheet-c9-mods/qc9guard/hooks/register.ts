@@ -10,9 +10,13 @@
 //   redirect      hand `next` the same call with `file_path` set to `target`, and return what it resolves to;
 //   standin       answer `answer` (a refusal worded as Read's own) without calling `next`;
 //   standin-after call `next` (with `target` in place of the path when one is given), discard what it resolves to, and
-//                 answer `answer`.
+//                 answer `answer`;
+//   replay        answer, without calling `next`, the last answer `next` gave this guard on a call it passed (core's own
+//                 object, `ref` and all, as the guard holds it);
+//   replay-after  call `next` (with `target` where given), discard what it resolves to, and answer that held answer.
 let dir
 let n = 0
+let held
 const msg = (e) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e))
 const head = (s, k) => (typeof s === 'string' && s.length > k ? s.slice(0, k) + `…(+${s.length - k})` : s)
 const base = (p) => String(p ?? '').split('/').pop()
@@ -65,6 +69,16 @@ export const register = (on) => {
       out = { deny: `QC9GUARD: the call denies ${base(path)}` }
     } else if (action === 'standin') {
       out = rule.answer
+    } else if (action === 'replay') {
+      rec.replayed = brief(held)
+      out = held
+    } else if (action === 'replay-after') {
+      const replay = held
+      const handed = rule.target ? { ...e, file_path: rule.target } : e
+      rec.handedPath = handed.file_path
+      rec.nextReturned = brief(await next(handed))
+      rec.replayed = brief(replay)
+      out = replay
     } else if (action === 'redirect' || action === 'standin-after') {
       const handed = rule.target ? { ...e, file_path: rule.target } : e
       rec.handedPath = handed.file_path
@@ -74,9 +88,10 @@ export const register = (on) => {
     } else {
       const r = await next(e)
       rec.nextReturned = brief(r)
+      held = r
       out = r
     }
-    rec.nextCalled = action !== 'deny' && action !== 'standin'
+    rec.nextCalled = action !== 'deny' && action !== 'standin' && action !== 'replay'
     rec.answered = brief(out)
     rec.endedAt = Date.now()
     await log($, 'tool.call', rec)
