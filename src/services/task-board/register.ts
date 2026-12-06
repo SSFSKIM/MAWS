@@ -18,7 +18,7 @@ type TaskBoardCommand = 'taskBoard.state' | 'taskBoard.board' | 'taskBoard.close
 type Register = <N extends TaskBoardCommand>(name: N, handler: ServiceHandler<N>) => void;
 
 export function registerTaskBoard(service: TaskBoardService & TaskBoardFiles, watch: BoardWatch, register: Register, texts?: Pick<TaskTexts, 'takeClosed' | 'takeTask'>): void {
-  register('taskBoard.state', () => watch.state());
+  register('taskBoard.state', () => watch.answer());
   register('taskBoard.board', async () => {
     const read = await service.board();
     watch.feed(read);

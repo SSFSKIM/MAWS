@@ -2,7 +2,7 @@
 // compact and in B1's §3 order, the same line is the same bytes, and the check of a line as it came takes only the
 // compact form of its own parse, well formed, of a shape a surface may send.
 import { describe, expect, it } from 'vitest';
-import { BOARD_ACT_MAX, commentLine, declineLine, doneLine, lineText, readLine, readTellLine, reopenLine, seenLine, TELL_KEYS_MAX, tellLine } from './lines';
+import { BOARD_ACT_MAX, commentLine, declineLine, deferLine, dismissLine, doneLine, lineText, readLine, readTellLine, reopenLine, seenLine, TELL_KEYS_MAX, tellLine, undeferLine } from './lines';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
 
@@ -146,5 +146,57 @@ describe('a line’s files', () => {
     expect(readLine(lineText(line).replace(`"name":"proof.png"`, `"name":"proof.png","kind":"image/png"`))).toBeNull();
     expect(readLine(lineText(seenLine({ key: KEY, task: 't1', seq: 1 })).replace('}', `,"files":[{"id":"${ID}","name":"a.png"}]}`))).toBeNull();
     expect(readLine(lineText(commentLine({ key: KEY, task: 't1', text: '', wake: null })))).toBeNull(); // no words and no files
+  });
+});
+
+// The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §38, §41): the human's defer and undefer
+describe('a defer and an undefer', () => {
+  const defer = `{"v":1,"key":"${KEY}","act":"defer","task":"t9","revision":2,"text":"after the release","until":"2026-12-10","wake":null}`;
+  const undefer = `{"v":1,"key":"${KEY}","act":"undefer","task":"t9"}`;
+
+  it('are written compact, in §38’s order whatever order the object holds them in, and read back as themselves', () => {
+    expect(lineText(deferLine({ wake: null, until: '2026-12-10', text: 'after the release', revision: 2, task: 't9', key: KEY }))).toBe(defer);
+    expect(lineText(deferLine({ key: KEY, task: 't6', revision: 1, text: '', until: null, wake: true }))).toBe(`{"v":1,"key":"${KEY}","act":"defer","task":"t6","revision":1,"text":"","until":null,"wake":true}`);
+    expect(lineText(undeferLine({ task: 't9', key: KEY }))).toBe(undefer);
+    expect(readLine(defer)).toEqual({ v: 1, key: KEY, act: 'defer', task: 't9', revision: 2, text: 'after the release', until: '2026-12-10', wake: null });
+    expect(readLine(undefer)).toEqual({ v: 1, key: KEY, act: 'undefer', task: 't9' });
+  });
+
+  it('take a day long past, which is the door’s to refuse, and refuse a day the calendar does not have or one not written YYYY-MM-DD', () => {
+    expect(readLine(defer.replace('2026-12-10', '2020-01-01'))).not.toBeNull();
+    expect(readLine(defer.replace('2026-12-10', '2028-02-29'))).not.toBeNull(); // a leap day
+    for (const day of ['2026-02-30', '2027-02-29', '2026-13-01', '2026-00-10', '2026-12-32', '0000-01-01', '2026-12-1', '2026/12/10', ' 2026-12-10', '2026-12-10T00:00:00.000Z']) {
+      expect(readLine(defer.replace('2026-12-10', day)), day).toBeNull();
+    }
+  });
+
+  it('are closed: a defer with no `until`, with files or with no revision, and an undefer with a revision, a text or a wake are refused', () => {
+    expect(readLine(defer.replace(',"until":"2026-12-10"', ''))).toBeNull();
+    expect(readLine(defer.replace(',"revision":2', ''))).toBeNull();
+    expect(readLine(defer.replace('"wake":null}', '"wake":null,"files":[{"id":"4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7","name":"a.png"}]}'))).toBeNull();
+    expect(readLine(defer.replace('"text":"after the release"', '"text":"\\ud800"'))).toBeNull(); // a lone surrogate, escaped
+    expect(readLine(undefer.replace('"task":"t9"', '"task":"t9","revision":2'))).toBeNull();
+    expect(readLine(undefer.replace('"task":"t9"', '"task":"t9","text":""'))).toBeNull();
+    expect(readLine(undefer.replace('"task":"t9"', '"task":"t9","wake":null'))).toBeNull();
+  });
+});
+
+// The Task Board's B8 (M5; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §43, §46): the human's dismiss
+describe('a dismiss', () => {
+  const dismiss = `{"v":1,"key":"${KEY}","act":"dismiss","task":"t7","revision":2,"text":"already merged"}`;
+
+  it('is written compact, in §43’s order whatever order the object holds it in, and read back as itself', () => {
+    expect(lineText(dismissLine({ text: 'already merged', revision: 2, task: 't7', key: KEY }))).toBe(dismiss);
+    expect(lineText(dismissLine({ key: KEY, task: 't7', revision: 1, text: '' }))).toBe(`{"v":1,"key":"${KEY}","act":"dismiss","task":"t7","revision":1,"text":""}`);
+    expect(readLine(dismiss)).toEqual({ v: 1, key: KEY, act: 'dismiss', task: 't7', revision: 2, text: 'already merged' });
+  });
+
+  it('is closed: a dismiss with a wake, files, no revision, no text or a lone surrogate is refused', () => {
+    expect(readLine(dismiss.replace('"already merged"}', '"already merged","wake":null}'))).toBeNull();
+    expect(readLine(dismiss.replace('"already merged"}', '"already merged","files":[{"id":"4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7","name":"a.png"}]}'))).toBeNull();
+    expect(readLine(dismiss.replace(',"revision":2', ''))).toBeNull();
+    expect(readLine(dismiss.replace(',"text":"already merged"', ''))).toBeNull();
+    expect(readLine(dismiss.replace('"revision":2', '"revision":2.0'))).toBeNull();
+    expect(readLine(dismiss.replace('"text":"already merged"', '"text":"\\ud800"'))).toBeNull(); // a lone surrogate, escaped
   });
 });

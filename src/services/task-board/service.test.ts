@@ -434,9 +434,9 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
 
   it('carries `wakesMaws` on a board read where the spine gives the waker’s answer, and none where it gives none', async () => {
     const at = (wakes: TaskBoardServiceDeps['wakes']) => service(shellStandIn(`echo '${EMPTY_BOARD}'`), { wakes }).board.board();
-    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, wakesMaws: true });
-    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, wakesMaws: false });
-    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true });
+    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, wakesMaws: true });
+    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, wakesMaws: false });
+    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true });
   });
 });
 
@@ -785,5 +785,307 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
       expect([one.set, one.files, one.task.files?.length], String(version)).toEqual([set, true, 2]); // the task's two, as the store holds them
       expect(one.task.comments.find((comment) => comment.by === 'human')?.files, String(version)).toEqual(version === 7 ? one.task.outcomes[0]!.files : undefined);
     }
+  });
+});
+
+// The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41, L14 to L16): a `defer` and an
+// `undefer` go to the door as their bytes and come back in `deferred`; every read says the service judges and sends
+// deferrals, and a read whose reader is older than the set's version 8 reaches no one with a `deferred`.
+describe('the board’s service and deferrals', { timeout: 30_000 }, () => {
+  const COMMENT = '0b0a0d00-0000-4000-8000-000000000003';
+  const REOPEN = '0b0a0d00-0000-4000-8000-000000000004';
+  const DEFER = '0b0a0d00-0000-4000-8000-000000000007';
+  const UNDEFER = '0b0a0d00-0000-4000-8000-000000000008';
+  const commentText = `{"v":1,"key":"${COMMENT}","act":"comment","task":"t2","text":"which one?","wake":null}`;
+  const reopenText = `{"v":1,"key":"${REOPEN}","act":"reopen","task":"t1","revision":2,"text":""}`;
+  const deferText = `{"v":1,"key":"${DEFER}","act":"defer","task":"t3","revision":1,"text":"after the release","until":"2099-12-10","wake":null}`;
+  const undeferText = `{"v":1,"key":"${UNDEFER}","act":"undefer","task":"t4"}`;
+  const commentVerdict = { v: 1, key: COMMENT, act: 'comment', verdict: 'applied', task: 't2', revision: 1, state: 'open', outcome: 't2.1', told: 'next-start' };
+  const reopenVerdict = { v: 1, key: REOPEN, act: 'reopen', verdict: 'applied', task: 't1', revision: 3, state: 'open' };
+  const deferVerdict = { v: 1, key: DEFER, act: 'defer', verdict: 'applied', task: 't3', revision: 1, state: 'open', outcome: 't3.1', told: 'now' };
+  const undeferVerdict = { v: 1, key: UNDEFER, act: 'undefer', verdict: 'applied', task: 't4', revision: 1, state: 'open' };
+  const printing = (...verdicts: object[]) => shellStandIn(`cat > /dev/null; ${verdicts.map((verdict) => `echo '${JSON.stringify(verdict)}'`).join('; ')}`);
+  const knob = (name: string, value: string): Record<string, string> => {
+    const file = join(tempDir(), name);
+    writeFileSync(file, `${value}\n`);
+    return { [name === 'set' ? 'FAKE_SMINOS_BOARD_SET' : 'FAKE_SMINOS_BOARD_TODAY']: file };
+  };
+  const deferSteps = ['defer-again', 'defer-blocking-wake-null', 'defer-closed', 'defer-no-date', 'defer-same-line-twice', 'defer-stale', 'defer-to-a-day', 'defer-unknown', 'defer-until-past', 'defer-wake-maws', 'undefer', 'undefer-closed', 'undefer-day-come', 'undefer-never-deferred'];
+  const verdictsOf = (name: string) => boardStep(name).stdout.split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as unknown);
+
+  it('hands the door a defer line as the bytes it was given, and answers its verdict in `deferred`, the verdicts empty', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    seedStore(home, 'defer-to-a-day');
+    stageStep(home, 'defer-to-a-day');
+    const line = lineOf('defer-to-a-day');
+    expect(await board.act([line])).toEqual({ ok: true, verdicts: [], deferred: verdictsOf('defer-to-a-day') });
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(storeOf('defer-to-a-day', 'after'));
+    expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act')).toEqual([{ argv: ['task', 'act'], stdin: `${line}\n` }]);
+  });
+
+  it('answers each answer the door gives a defer and an undefer the pin keeps a step of, each in `deferred`, the store the pin’s after', async () => {
+    for (const name of deferSteps) {
+      const { home, board } = service(FAKE_SMINOS_BOARD);
+      seedStore(home, name);
+      stageStep(home, name);
+      const lines = boardStep(name).stdin!.split('\n').filter((line) => line !== '');
+      expect(await board.act(lines), name).toEqual({ ok: true, verdicts: [], deferred: verdictsOf(name) });
+      expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8'), name).toBe(storeOf(name, 'after'));
+    }
+  });
+
+  it('answers a call of a comment, a reopen, a defer and an undefer each in its own list, in its lines’ order, whatever order the door printed them in', async () => {
+    const lines = [undeferText, commentText, deferText, reopenText];
+    const want = { ok: true, verdicts: [commentVerdict], reopened: [reopenVerdict], deferred: [undeferVerdict, deferVerdict] };
+    expect(await service(printing(commentVerdict, reopenVerdict, deferVerdict, undeferVerdict)).board.act(lines)).toEqual(want);
+    expect(await service(printing(deferVerdict, reopenVerdict, undeferVerdict, commentVerdict)).board.act(lines)).toEqual(want);
+  });
+
+  it('leaves `deferred` out of an answer to a call that held neither act', async () => {
+    const answer = await service(printing(commentVerdict, reopenVerdict)).board.act([commentText, reopenText]);
+    expect(answer).toEqual({ ok: true, verdicts: [commentVerdict], reopened: [reopenVerdict] });
+    expect(answer).not.toHaveProperty('deferred');
+  });
+
+  it('reads a defer’s and an undefer’s verdict only under their own schema, and another act’s never under it: a verdict of the wrong kind is no answer', async () => {
+    expect(await service(printing({ ...commentVerdict, key: DEFER })).board.act([deferText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...reopenVerdict, key: UNDEFER })).board.act([undeferText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...deferVerdict, key: COMMENT })).board.act([commentText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...undeferVerdict, key: REOPEN, act: 'reopen' })).board.act([undeferText.replace(UNDEFER, REOPEN)])).toMatchObject({ ok: false, why: 'failed' });
+  });
+
+  it('reads a defer’s verdict only as a defer’s and an undefer’s only as an undefer’s: the other act’s verdict under the same key is no answer', async () => {
+    expect(await service(printing({ ...undeferVerdict, key: DEFER, task: 't3' })).board.act([deferText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...deferVerdict, key: UNDEFER, task: 't4' })).board.act([undeferText])).toMatchObject({ ok: false, why: 'failed' });
+    for (const verdict of [{ verdict: 'unknown', task: 't3' }, { verdict: 'refused', reason: 'key-reused' }]) {
+      expect(await service(printing({ v: 1, key: DEFER, act: 'undefer', ...verdict })).board.act([deferText]), verdict.verdict).toMatchObject({ ok: false, why: 'failed' });
+      expect(await service(printing({ v: 1, key: DEFER, act: 'defer', ...verdict })).board.act([deferText]), verdict.verdict).toMatchObject({ ok: true, deferred: [{ act: 'defer', ...verdict }] });
+    }
+  });
+
+  it('refuses, and runs nothing for, a defer whose day the calendar does not have, and hands the door one whose day is long past', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const refusing = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    expect(await refusing.board.act([deferText.replace('2099-12-10', '2026-02-30')])).toMatchObject({ ok: false, why: 'refused' });
+    expect(heardCalls(heard)).toEqual([]);
+    const past = { ...deferVerdict, verdict: 'refused', reason: 'until-past' } as Record<string, unknown>;
+    for (const name of ['task', 'revision', 'state', 'outcome', 'told']) delete past[name];
+    expect(await service(printing(past)).board.act([deferText.replace('2099-12-10', '2020-01-01')])).toEqual({ ok: true, verdicts: [], deferred: [past] });
+  });
+
+  it('with the stand-in playing a sminos of version 7, a defer and an undefer are each refused whole and the store’s bytes do not move', async () => {
+    for (const name of ['defer-to-a-day', 'undefer']) {
+      const { home, board } = service(FAKE_SMINOS_BOARD, { shell: knob('set', '7') });
+      seedStore(home, name);
+      stageStep(home, name);
+      const before = readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
+      expect(await board.act([lineOf(name)]), name).toMatchObject({ ok: false, why: 'refused' });
+      expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8'), name).toBe(before);
+    }
+  });
+
+  it('says on every read it answers that it judges and sends deferrals, over a sminos of version 8 and an older one alike', async () => {
+    for (const version of ['8', '7', '5']) {
+      const { home, board } = service(FAKE_SMINOS_BOARD, { shell: knob('set', version) });
+      seedStore(home, 'list-deferrals');
+      for (const read of [await board.board(), await board.closed(), await board.task('t2')]) expect(read, version).toMatchObject({ ok: true, defers: true });
+      expect(await board.task('t9'), version).toEqual({ ok: true, task: null });
+    }
+  });
+
+  it('keeps a task’s and an outcome’s `deferred` from a reader of version 8, as it judged them by its date', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: knob('today', '2026-11-27') });
+    seedStore(home, 'list-deferrals'); // t1's day has come, t2's stands, t3's an older door left on a task it closed and the human reopened
+    const read = await board.board();
+    if (!read.ok) throw new Error(JSON.stringify(read));
+    expect(read.board.set).toBe(9);
+    expect(read.board.tasks.map((task) => [task.id, task.deferred?.until ?? null, task.outcomes.map((outcome) => outcome.deferred)])).toEqual([
+      ['t1', null, [{ until: '2026-11-20' }]],
+      ['t2', '2099-12-10', [{ until: '2099-12-10' }]],
+      ['t3', null, [{ until: '2099-12-10' }, null]],
+    ]);
+    const one = await board.task('t2');
+    expect(one.ok && one.task !== null && [one.set, one.task.deferred?.text]).toEqual([9, 'after the release']);
+  });
+
+  it('drops every `deferred` of a reader older than the set’s version 8, on each task and each outcome, which it hands on unjudged (L14)', async () => {
+    const stored = JSON.parse(storeOf('list-deferrals', 'before')!) as { tasks: Record<string, { deferred?: unknown }> };
+    expect(Object.values(stored.tasks).filter((task) => task.deferred !== undefined && task.deferred !== null)).toHaveLength(3); // what an older reader would hand on
+    for (const version of ['7', '6', '5']) {
+      const { home, board } = service(FAKE_SMINOS_BOARD, { shell: knob('set', version) });
+      seedStore(home, 'list-deferrals');
+      const open = await board.board();
+      const one = await board.task('t2');
+      if (!open.ok || !one.ok || one.task === null) throw new Error(`${version}: ${JSON.stringify([open, one])}`);
+      expect(open.board.set, version).toBe(version === '5' ? undefined : Number(version));
+      for (const task of [...open.board.tasks, one.task]) {
+        expect('deferred' in task, `${version} ${task.id}`).toBe(false);
+        expect(task.outcomes.map((outcome) => 'deferred' in outcome), `${version} ${task.id}`).toEqual(task.outcomes.map(() => false));
+      }
+      expect(open.board.tasks.map((task) => task.id), version).toEqual(['t1', 't2', 't3']); // nothing else of the read moves
+    }
+  });
+
+  it('drops them before it reads the answer, so a deferral damaged in the store leaves an older reader’s board and task readable (L14)', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: knob('set', '7') });
+    seedStore(home, 'list-deferrals');
+    const path = join(home, 'tasks', 'state.json');
+    const store = JSON.parse(readFileSync(path, 'utf8')) as { tasks: Record<string, { deferred?: Record<string, unknown>; outcomes: { deferred?: unknown }[] }> };
+    delete store.tasks.t2!.deferred!.outcome; // a record no reader of version 8 would hand on
+    store.tasks.t3!.outcomes[0]!.deferred = { until: 7 };
+    writeFileSync(path, JSON.stringify(store));
+    const open = await board.board();
+    if (!open.ok) throw new Error(JSON.stringify(open));
+    expect(open.board.tasks.map((task) => [task.id, 'deferred' in task, task.outcomes.some((outcome) => 'deferred' in outcome)])).toEqual([['t1', false, false], ['t2', false, false], ['t3', false, false]]);
+    for (const id of ['t2', 't3']) {
+      const one = await board.task(id);
+      expect(one.ok && one.task !== null && [one.task.id, 'deferred' in one.task, one.task.outcomes.some((outcome) => 'deferred' in outcome)], id).toEqual([id, false, false]);
+    }
+  });
+
+  it('drops them from the closed tasks of an older reader too', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: knob('set', '7') });
+    seedStore(home, 'done-on-a-deferred', 'after'); // an older door's done would have left the record on the closed task
+    const path = join(home, 'tasks', 'state.json');
+    const store = JSON.parse(readFileSync(path, 'utf8')) as { tasks: Record<string, Record<string, unknown>> };
+    store.tasks.t2!.deferred = { seq: 3, at: '2026-11-27T16:05:00.000Z', until: '2099-12-10', text: '', outcome: 't2.1' };
+    writeFileSync(path, JSON.stringify(store));
+    const closed = await board.closed();
+    if (!closed.ok) throw new Error(JSON.stringify(closed));
+    expect(closed.board.tasks.map((task) => [task.id, 'deferred' in task, task.outcomes.some((outcome) => 'deferred' in outcome)])).toEqual([['t2', false, false]]);
+  });
+});
+
+// The Task Board's B8 (M5; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §46, L35 and L36): a dismiss's line
+// goes to the door as its bytes and its verdict rides `dismissed`; every read says the service sends a dismissal; and who
+// closed a task passes as the model parsed it, from a reader of either side of the set's version 9.
+describe('the board’s service and dismissals', { timeout: 30_000 }, () => {
+  const COMMENT = '0b0a0d00-0000-4000-8000-000000000003';
+  const REOPEN = '0b0a0d00-0000-4000-8000-000000000004';
+  const DEFER = '0b0a0d00-0000-4000-8000-000000000007';
+  const DISMISS = '0b0a0d00-0000-4000-8000-000000000009';
+  const commentText = `{"v":1,"key":"${COMMENT}","act":"comment","task":"t2","text":"which one?","wake":null}`;
+  const reopenText = `{"v":1,"key":"${REOPEN}","act":"reopen","task":"t1","revision":2,"text":""}`;
+  const deferText = `{"v":1,"key":"${DEFER}","act":"defer","task":"t3","revision":1,"text":"after the release","until":"2099-12-10","wake":null}`;
+  const dismissText = `{"v":1,"key":"${DISMISS}","act":"dismiss","task":"t4","revision":1,"text":"already merged"}`;
+  const commentVerdict = { v: 1, key: COMMENT, act: 'comment', verdict: 'applied', task: 't2', revision: 1, state: 'open', outcome: 't2.1', told: 'next-start' };
+  const reopenVerdict = { v: 1, key: REOPEN, act: 'reopen', verdict: 'applied', task: 't1', revision: 3, state: 'open' };
+  const deferVerdict = { v: 1, key: DEFER, act: 'defer', verdict: 'applied', task: 't3', revision: 1, state: 'open', outcome: 't3.1', told: 'now' };
+  const dismissVerdict = { v: 1, key: DISMISS, act: 'dismiss', verdict: 'applied', task: 't4', revision: 1, state: 'done' };
+  const printing = (...verdicts: object[]) => shellStandIn(`cat > /dev/null; ${verdicts.map((verdict) => `echo '${JSON.stringify(verdict)}'`).join('; ')}`);
+  const playing = (version: string): Record<string, string> => {
+    const file = join(tempDir(), 'set');
+    writeFileSync(file, `${version}\n`);
+    return { FAKE_SMINOS_BOARD_SET: file };
+  };
+  const dismissSteps = ['dismiss', 'dismiss-closed', 'dismiss-deferred', 'dismiss-key-reused', 'dismiss-no-note', 'dismiss-same-line-twice', 'dismiss-stale', 'dismiss-unknown'];
+  const verdictsOf = (name: string) => boardStep(name).stdout.split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as unknown);
+  const A1 = '5eed0000-0000-4000-8000-0000000000a1';
+  const A2 = '5eed0000-0000-4000-8000-0000000000a2';
+
+  it('hands the door a dismiss line as the bytes it was given, and answers its verdict in `dismissed`, the verdicts empty', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    seedStore(home, 'dismiss');
+    stageStep(home, 'dismiss');
+    const line = lineOf('dismiss');
+    expect(await board.act([line])).toEqual({ ok: true, verdicts: [], dismissed: verdictsOf('dismiss') });
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(storeOf('dismiss', 'after'));
+    expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act')).toEqual([{ argv: ['task', 'act'], stdin: `${line}\n` }]);
+  });
+
+  it('answers each answer the door gives a dismiss the pin keeps a step of, each in `dismissed`, the store the pin’s after', async () => {
+    for (const name of dismissSteps) {
+      const { home, board } = service(FAKE_SMINOS_BOARD);
+      seedStore(home, name);
+      stageStep(home, name);
+      const lines = boardStep(name).stdin!.split('\n').filter((line) => line !== '');
+      expect(await board.act(lines), name).toEqual({ ok: true, verdicts: [], dismissed: verdictsOf(name) });
+      expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8'), name).toBe(storeOf(name, 'after'));
+    }
+  });
+
+  it('answers a call of a comment, a reopen, a defer and a dismiss each in its own list, in its lines’ order, whatever order the door printed them in', async () => {
+    const lines = [dismissText, commentText, deferText, reopenText];
+    const want = { ok: true, verdicts: [commentVerdict], reopened: [reopenVerdict], deferred: [deferVerdict], dismissed: [dismissVerdict] };
+    expect(await service(printing(commentVerdict, reopenVerdict, deferVerdict, dismissVerdict)).board.act(lines)).toEqual(want);
+    expect(await service(printing(dismissVerdict, reopenVerdict, deferVerdict, commentVerdict)).board.act(lines)).toEqual(want);
+  });
+
+  it('leaves `dismissed` out of an answer to a call that held no dismiss', async () => {
+    const answer = await service(printing(commentVerdict, deferVerdict)).board.act([commentText, deferText]);
+    expect(answer).toEqual({ ok: true, verdicts: [commentVerdict], deferred: [deferVerdict] });
+    expect(answer).not.toHaveProperty('dismissed');
+  });
+
+  it('reads a dismiss’s verdict only under its own schema, and another act’s never under it: a verdict of the wrong kind is no answer', async () => {
+    expect(await service(printing({ ...commentVerdict, key: DISMISS })).board.act([dismissText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...deferVerdict, key: DISMISS })).board.act([dismissText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ v: 1, key: DISMISS, act: 'done', verdict: 'unknown', task: 't4' })).board.act([dismissText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...dismissVerdict, key: COMMENT })).board.act([commentText])).toMatchObject({ ok: false, why: 'failed' });
+    expect(await service(printing({ ...dismissVerdict, key: DEFER })).board.act([deferText])).toMatchObject({ ok: false, why: 'failed' });
+  });
+
+  it('with the stand-in playing a sminos of version 8, a dismiss line is refused whole and the store’s bytes do not move', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing('8') });
+    seedStore(home, 'dismiss');
+    stageStep(home, 'dismiss');
+    const before = readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
+    expect(await board.act([lineOf('dismiss')])).toMatchObject({ ok: false, why: 'refused' });
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(before);
+  });
+
+  it('says on every read it answers that it sends dismissals, over a sminos of version 9 and an older one alike', async () => {
+    for (const version of ['9', '8', '5']) {
+      const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing(version) });
+      seedStore(home, 'list-closings');
+      for (const read of [await board.board(), await board.closed(), await board.task('t2')]) expect(read, version).toMatchObject({ ok: true, defers: true, dismisses: true });
+    }
+  });
+
+  it('passes who closed a task on from a reader of version 9: a closing’s `by` and `dismissed`, an outcome’s `by`, a task’s `closings`', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD);
+    seedStore(home, 'list-closings');
+    const closed = await board.closed();
+    if (!closed.ok) throw new Error(JSON.stringify(closed));
+    expect(closed.board.set).toBe(9);
+    expect(closed.board.tasks.map((task) => [task.id, task.closed?.by?.session ?? null, task.closed?.dismissed ?? false, task.outcomes.map((outcome) => outcome.by?.session ?? null), task.closings?.map((entry) => ('by' in entry ? entry.by.session : 'dismissed'))])).toEqual([
+      ['t1', A2, false, [A2], []],
+      ['t2', null, true, [], [A1, 'dismissed']],
+      ['t3', null, true, [], ['dismissed']],
+    ]);
+    const one = await board.task('t2');
+    expect(one.ok && one.task !== null && one.task.closings).toEqual(closed.board.tasks.find((task) => task.id === 't2')!.closings);
+  });
+
+  it('passes them on from a reader of version 8 over a store a version 9 command wrote, as that reader hands them on (L35)', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing('8') });
+    seedStore(home, 'list-closings');
+    const closed = await board.closed();
+    if (!closed.ok) throw new Error(JSON.stringify(closed));
+    expect(closed.board.set).toBe(8);
+    const t1 = closed.board.tasks.find((task) => task.id === 't1')!;
+    expect([t1.closed?.how, t1.closed?.by?.session, t1.outcomes.map((outcome) => outcome.by?.session)]).toEqual(['done', A2, [A2]]);
+    expect(closed.board.tasks.map((task) => [task.id, task.closed?.dismissed ?? false, task.closings?.map((entry) => ('by' in entry ? entry.by.session : 'dismissed')) ?? null])).toEqual([
+      ['t1', false, null], // no `closings` stored, and a reader of version 8 gives none
+      ['t2', true, [A1, 'dismissed']],
+      ['t3', true, ['dismissed']],
+    ]);
+  });
+
+  it('reads a store whose `by` and `closings` an older reader hands on damaged: the `by` as none, the entry left out, the board read', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing('8') });
+    seedStore(home, 'list-closings');
+    const path = join(home, 'tasks', 'state.json');
+    const store = JSON.parse(readFileSync(path, 'utf8')) as { tasks: Record<string, { closed: Record<string, unknown>; closings?: unknown[]; outcomes: Record<string, unknown>[] }> };
+    store.tasks.t1!.closed.by = { thread: 'not-an-id', session: A2, alias: null, project: null };
+    store.tasks.t1!.outcomes[0]!.by = { session: A2 };
+    store.tasks.t2!.closings = [...store.tasks.t2!.closings!, { how: 'withdrawn', seq: 9, at: '2026-11-27T16:21:00.000Z', text: '' }, { how: 'done', seq: 9, at: '2026-11-27T16:21:00.000Z', text: 'x', by: 7 }];
+    writeFileSync(path, JSON.stringify(store));
+    const closed = await board.closed();
+    if (!closed.ok) throw new Error(JSON.stringify(closed));
+    const [t1, t2] = closed.board.tasks;
+    expect([t1!.closed?.by, t1!.outcomes[0]!.by, t2!.closings?.length]).toEqual([undefined, null, 2]);
   });
 });
