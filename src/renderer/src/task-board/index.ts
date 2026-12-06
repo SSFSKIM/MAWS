@@ -4,11 +4,11 @@
 // choice does, and a place to keep the BoardMemory; for styles, the app's tokens, the Markdown's two stylesheets and a
 // Tailwind `@source` naming this directory.
 export type { StoreBoardHost, TaskBoardHost } from './host';
-export type { BoardPart, BoardPartsProps, BoardStub, OneBoardProps, TaskRef } from './parts';
+export type { BoardPart, BoardPartsProps, BoardStub, TaskRef } from './parts';
 export type { PartCopy, PressHost, Pressed, PressStanding, StoreMachine, StorePress } from '@shared/store-host/host'; // Z7's neutral part, for a store's host
-export { again, answered, carriesFiles, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, opened, press, taskMemory, verdictFor, viewing, wakeChoice, type BoardMemory, type DraftFile, type TaskMemory } from './memory';
-export { TaskBoard, BOARD_WIDE_PX, type TaskBoardProps } from './TaskBoard';
-export { TaskList, type BoardTab, type BoardUnreadableRead, type TaskListProps } from './TaskList';
-export { TaskCard, NOTE_MAX, type TaskAct, type TaskCardProps } from './TaskCard';
+export { again, answered, carriesFiles, closePress, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, opened, press, taskMemory, verdictFor, viewing, wakeChoice, type BoardMemory, type DraftFile, type TaskMemory } from './memory';
+export { TaskBoard, BOARD_WIDE_PX, type OneBoardProps, type TaskBoardProps } from './TaskBoard';
+export { TaskList, type BoardTab, type BoardUnreadableRead, type ListPart, type TaskListProps } from './TaskList';
+export { StubCard, TaskCard, NOTE_MAX, type CardHost, type TaskAct, type TaskCardProps } from './TaskCard';
 export { TaskMarkdown, type TaskMarkdownProps } from './TaskMarkdown';
 export { BOARD_WORDS } from './copy';

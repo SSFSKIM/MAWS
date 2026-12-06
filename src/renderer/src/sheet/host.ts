@@ -25,6 +25,9 @@ export interface SheetHost {
   // MAWS issue 1073: whether the window holds the sheet's session, against whose folder a relative path resolves; false: a
   // relative path link is drawn refused, its title saying so, and an absolute one still opens. Absent: held.
   sessionHeld?: boolean;
+  // The hosted store's H7 (S19): whether the sheet's Markdown draws a closed `mermaid` fence as a diagram. `{ diagrams:
+  // false }`: as code, the diagram's module never requested (a page on Fleet Web's origin). Absent: diagrams draw
+  readonly markdown?: { diagrams: boolean };
 }
 
 // The hosted store's H7 (Z7, S1, S16; docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The sheet"): a

@@ -1,0 +1,105 @@
+// What a card draws of a press made at a store's hub (the hosted store's H7, "The look", KS5 to KS7, S4, S7, S11:
+// docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md). A press is drawn from where its part says it stands
+// and from its line where the host holds it, whoever made it; the memory adds only what was done with its answer. A
+// board's press carries one line. A `seen` is never drawn (S11).
+//
+// Open (waiting or handed) with its line: KS5, a Cancel while it waits. Of unknown arrival with its line: KS6, and no
+// other act on the task until it is known. Answered and not applied, once folded and until its note is closed: KS7, with
+// the reason and, where the line is held, what was sent. With no line (a press another page made): an open one is not
+// drawn, and an answered one only where its receipt reads as a door's verdict that was not applied, since nothing else
+// of it names its act. An applied answer is drawn by the counts alone (S6).
+import type { PressStanding, StorePress } from '@shared/store-host/host';
+import type { BoardActLine } from '@shared/task-board/model';
+import { verdictOfReceipt } from '@shared/task-board/presses';
+import { BOARD_WORDS as W } from './copy';
+
+type Answered = Extract<PressStanding, { state: 'answered' }>;
+
+/** One press of a task as its card draws it. */
+export type DrawnPress =
+  | { is: 'open'; key: string; line: BoardActLine; cancel: boolean }
+  | { is: 'unknown'; key: string; line: BoardActLine }
+  | { is: 'not-applied'; key: string; line: BoardActLine | null; reason: string };
+
+/** Why an answered press was not applied, in KS7's words for `mac`; `applied` where it was (an undefer's `open`
+ *  among them, which says nothing); null where the answer names no act this card can draw it for. `task`: the id. */
+export function notAppliedWhy(standing: Answered, line: BoardActLine | null, mac: string, task: string): string | 'applied' | null {
+  const words = W.notApplied;
+  if ('end' in standing) {
+    if (line === null) return null; // the hub's end names no act (S7)
+    return standing.end === 'cancelled' ? words.cancelled : standing.end === 'expired' ? words['too-old'](mac) : words['machine-gone'](mac);
+  }
+  if ('refusal' in standing) {
+    if (line === null) return null; // a machine's refusal names no act (S7)
+    switch (standing.refusal) {
+      case 'malformed':
+      case 'not-here':
+        return words.unread(mac);
+      case 'switched-off':
+        return standing.detail === 'no-record' ? words['no-record'](mac) : words['switched-off'](mac);
+      case 'file-missing':
+        return W.fileMissing;
+      default:
+        return words[standing.refusal](mac);
+    }
+  }
+  const verdict = verdictOfReceipt(standing.receipt);
+  if (verdict === null) return line === null ? null : words.unreadable(mac);
+  if (verdict.act === 'seen' || verdict.act === 'shown' || verdict.act === 'tell') return null;
+  if (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open')) return 'applied';
+  switch (verdict.verdict) {
+    case 'stale':
+      return W.stale[verdict.act];
+    case 'closed':
+      return words.closed(mac);
+    case 'unknown':
+      return words.unknownTask(mac);
+    case 'open':
+      return W.second.open(task); // a reopen of a task already open
+    case 'refused':
+      return verdict.reason === 'file-missing' ? W.fileMissing : verdict.reason === 'too-many-open' ? W.tooManyOpen : verdict.reason === 'until-past' ? W.untilPast : W.keyReused;
+  }
+}
+
+/** What a card draws of `press`, or null for nothing. `kept`: what the memory keeps of it (S4). */
+export function drawnPress(press: StorePress<BoardActLine>, mac: string, task: string, kept: 'folded' | 'closed' | undefined): DrawnPress | null {
+  const line = press.lines?.[0] ?? null;
+  if (line?.act === 'seen') return null;
+  const { standing } = press;
+  if (standing.state === 'waiting' || standing.state === 'handed') return line === null ? null : { is: 'open', key: press.key, line, cancel: standing.state === 'waiting' };
+  if (standing.state === 'unknown') return line === null ? null : { is: 'unknown', key: press.key, line };
+  if (kept !== 'folded') return null;
+  const reason = notAppliedWhy(standing, line, mac, task);
+  return reason === null || reason === 'applied' ? null : { is: 'not-applied', key: press.key, line, reason };
+}
+
+/** A done, a decline or a dismissal that waits holds the card's closing acts (KS5); any other is a line of its history. */
+export const closesTask = (line: BoardActLine): boolean => line.act === 'done' || line.act === 'decline' || line.act === 'dismiss';
+
+/** The act a line is, as the card's buttons name it. */
+export function actWord(line: BoardActLine): string {
+  switch (line.act) {
+    case 'done':
+      return W.done;
+    case 'decline':
+      return W.decline;
+    case 'comment':
+      return W.comment;
+    case 'reopen':
+      return W.reopen;
+    case 'defer':
+      return W.defer;
+    case 'undefer':
+      return W.moveToOpen;
+    case 'dismiss':
+      return W.dismiss;
+    case 'seen':
+      return '';
+  }
+}
+
+/** The note a line carried, where it carried one. */
+export const sentText = (line: BoardActLine | null): string => (line !== null && 'text' in line ? line.text : '');
+
+/** Whether a line carried files. */
+export const sentFiles = (line: BoardActLine | null): boolean => line !== null && 'files' in line && line.files !== undefined && line.files.length > 0;

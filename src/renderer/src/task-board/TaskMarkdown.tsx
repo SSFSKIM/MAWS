@@ -15,6 +15,9 @@
 // further block, and every block where the surface has no way to frame, is its source under "Not run here." (K37). A
 // pair of the listed tags in a sentence is that element (K36). Every other image is drawn as the transcript draws it,
 // and every other tag is its text.
+//
+// The hosted store's H7 (S19): both draw a closed `mermaid` fence as the host's `markdown` says, a diagram where it gives
+// none; a sealed block is a frame's either way.
 import { createContext, useContext, useLayoutEffect, useMemo, type ComponentProps } from 'react';
 import type { ExtraProps } from 'streamdown';
 import type { AttachedFileHost } from '@shared/attached-files/host';
@@ -92,7 +95,7 @@ export function useFrameHost(host: Partial<SealedFrameHost>): SealedFrameHost | 
 
 export interface TaskMarkdownProps {
   markdown: string;
-  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file' | 'frame' | 'open'>;
+  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file' | 'frame' | 'open' | 'markdown'>;
   session?: string; // the engine session that asked the task, which a path link opens for (B7c); none: ''
   files?: readonly BoardFile[]; // the task's files, where the read it is drawn from allows them (Y23); none otherwise
   onRead?(reading: BodyReading): void; // the reading of the body, once the pass has read it, where there are files
@@ -121,7 +124,7 @@ export function TaskMarkdown({ markdown, host, session = '', files = NO_FILES, o
           <FramesContext.Provider value={frames}>
             {/* not keyed: Markdown hands Streamdown a `plugins` of the pair's own, so a new list of files under the same
                 body runs the pass again with nothing below it remounted (a placed video playing, a frame) */}
-            <Markdown markdown={markdown} live={false} link={TaskLink} image={TaskImage} decorate={ink.decorate} html="constructs" />
+            <Markdown markdown={markdown} live={false} link={TaskLink} image={TaskImage} decorate={ink.decorate} html="constructs" diagrams={host.markdown?.diagrams ?? true} />
           </FramesContext.Provider>
         </FilesContext.Provider>
       </TaskLinks>
@@ -131,7 +134,7 @@ export function TaskMarkdown({ markdown, host, session = '', files = NO_FILES, o
 
 export interface TaskWordsProps {
   markdown: string;
-  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file'>;
+  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file' | 'markdown'>;
   session: string; // the engine session that wrote the words, which a path link opens for
   files?: readonly BoardFile[]; // the entry's own files, where the read it is drawn from allows them; none otherwise
 }
@@ -146,7 +149,7 @@ export function TaskWords({ markdown, host, session, files = NO_FILES }: TaskWor
   return (
     <div className="min-w-0" data-task-words="">
       <TaskLinks host={host} session={session} files={files} fileHost={fileHost}>
-        <Markdown markdown={markdown} live={false} link={TaskLink} />
+        <Markdown markdown={markdown} live={false} link={TaskLink} diagrams={host.markdown?.diagrams ?? true} />
       </TaskLinks>
     </div>
   );

@@ -1,0 +1,74 @@
+// The board's rules for a press and a copy (the hosted store's H7, Z7, S3, S6; docs/doperpowers/plans/2026-12-06-hosted-
+// store-h7-components.md, "The board's rules for a press and a copy"), kept here so that no host holds one. The
+// components run this module, and it is bundled into the local page and the hosted page, so it imports the protocol
+// package as types alone (test/support/protocol-guard.test.ts), and not `@shared/machine/address`, whose imports are the
+// wire's schemas: `taskKey` spells a key as `addressOf` does, which presses.test.ts holds.
+import type { StorePress } from '@shared/store-host/host';
+import {
+  BoardDeferVerdictSchema,
+  BoardDismissVerdictSchema,
+  BoardFileMissingSchema,
+  BoardReopenVerdictSchema,
+  BoardVerdictSchema,
+  type BoardActLine,
+  type BoardDeferVerdict,
+  type BoardDismissVerdict,
+  type BoardFileMissing,
+  type BoardReopenVerdict,
+  type BoardTask,
+  type BoardVerdict,
+} from './model';
+
+/** S3: a task's key among several machines', `<ref>/<id>`, as an address is spelled; a task of one board with no machine
+ *  by its id alone, so what a surface of one board keeps reads as it did. A ref holds no `/`, so the split is exact. */
+export const taskKey = (machine: string | null, task: string): string => (machine === null ? task : `${machine}/${task}`);
+
+/** S3: a key's machine (null for a board with no machine) and the task's own id, which every line names. */
+export const refOfKey = (key: string): { machine: string | null; task: string } => {
+  const at = key.indexOf('/');
+  return at < 0 ? { machine: null, task: key } : { machine: key.slice(0, at), task: key.slice(at + 1) };
+};
+
+/** One verdict the board's door prints, of any act, as a receipt carries it. */
+export type ReceiptVerdict = BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | BoardFileMissing;
+
+/** A press's receipt read as the door's verdict (the composite's section 4: for a task, the object the door printed), by
+ *  the model's own schema for each act; null where it is no verdict this build reads. */
+export function verdictOfReceipt(receipt: Record<string, unknown>): ReceiptVerdict | null {
+  for (const schema of [BoardVerdictSchema, BoardReopenVerdictSchema, BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema]) {
+    const read = schema.safeParse(receipt);
+    if (read.success) return read.data;
+  }
+  return null;
+}
+
+const closes = (act: string): boolean => act === 'done' || act === 'decline';
+
+/**
+ * S6, as a row draws it: each task of `open` the owner's `done` or `decline` keeps out of the counts, `waiting` where its
+ * press is open (waiting or handed) and its line is held, `applied` where its press was answered by a receipt that reads
+ * `applied` for one while the task stands open without the outcome that receipt names. A press of unknown arrival, an
+ * open press whose lines the host does not hold, and every other answer keep nothing out.
+ */
+export function awaiting(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'outcomes'>[]): ReadonlyMap<string, 'waiting' | 'applied'> {
+  const found = new Map<string, 'waiting' | 'applied'>();
+  const openOf = (id: string) => open.find((task) => task.id === id && task.state === 'open');
+  for (const press of presses) {
+    const { standing } = press;
+    if (standing.state === 'waiting' || standing.state === 'handed') {
+      for (const line of press.lines ?? []) if (closes(line.act) && openOf(line.task) !== undefined) found.set(line.task, 'waiting');
+    } else if (standing.state === 'answered' && 'receipt' in standing) {
+      const verdict = verdictOfReceipt(standing.receipt);
+      if (verdict === null || verdict.verdict !== 'applied' || !closes(verdict.act) || !('outcome' in verdict)) continue;
+      const task = openOf(verdict.task);
+      if (task !== undefined && !task.outcomes.some((outcome) => outcome.key === verdict.outcome) && !found.has(task.id)) found.set(task.id, 'applied');
+    }
+  }
+  return found;
+}
+
+/** Z7's M2, S6: the tasks of a part the owner's `done` or `decline` keeps out of the counts (`awaiting`'s), which
+ *  `boardCounts` takes as its second argument. */
+export function awaited(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'outcomes'>[]): ReadonlySet<string> {
+  return new Set(awaiting(presses, open).keys());
+}

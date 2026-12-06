@@ -50,16 +50,32 @@
 // closed it (`closerOf`): a session's note is drawn as an agent's words are, for that session, with what was sent where
 // another session's done was told, and a dismissal's note is the person's, with "Nobody was told." under it. The history
 // keeps a closing a reopen undid, and under the comment of another session's reopen what was sent of it.
+//
+// The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS3, KS5 to KS8,
+// KS10; S4, S7): a card of a machine's part drawn from a store's copy draws its task's presses from the part, whoever made
+// them (./press-words.ts). Under its head, the part's line where its copy is behind. A done, a decline or a dismissal that
+// waits at the hub is a line above the acts with what was sent, a Cancel while it waits and none once handed, and holds
+// Done, Decline, Defer and Dismiss off the card; the field and Comment stay. A comment, a deferral, a Move to Open or a
+// reopen that waits is a line of the history in the same words. A press whose arrival is not known says so with Send
+// again, in the acts' place, and no other act is offered until it is known. A press not applied, once its answer was
+// folded, is a note above the task as it now reads, with the reason and what was sent, until the person closes it; where
+// the field holds other words, Put it back puts the sent note in their place. A record too large to send is a card of
+// its own (`StubCard`). The card draws from either host, a door's or a store's, and sends nothing itself.
 import { Checkbox, DropdownMenu } from 'radix-ui';
 import { useState } from 'react';
 import type { Root } from 'mdast';
 import { readBody, type BodyReading } from '@shared/task-board/body';
-import { isCalendarDay, isDeferred, setTakesDismiss, setTakesReopen, type BoardFile, type BoardTask } from '@shared/task-board/model';
+import type { StorePress } from '@shared/store-host/host';
+import { isCalendarDay, isDeferred, setTakesDismiss, setTakesReopen, type BoardActLine, type BoardFile, type BoardTask } from '@shared/task-board/model';
 import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from '../attached-files';
+import { NamedGlyph } from '../ui/glyph';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
-import { DRAFT_FILES_MAX, type DraftFile, type TaskMemory, wakeChoice } from './memory';
+import { DRAFT_FILES_MAX, type BoardMemory, type DraftFile, type TaskMemory, wakeChoice } from './memory';
+import type { BoardStub } from './parts';
+import { actWord, closesTask, drawnPress, sentFiles, sentText, type DrawnPress } from './press-words';
 import { TaskMarkdown, TaskWords, useFileHost } from './TaskMarkdown';
+import { CloseIcon } from './TaskList';
 import { askerName, askerSentence, closedHowOf, closingOf, deferDays, dueOf, fullOf, historyOf, laterDay, projectOf, sentLine, shortDayOf, subagentOf, weekdayOf, whenOf, type HistoryEntry } from './words';
 
 export type TaskAct = 'done' | 'decline' | 'comment' | 'reopen' | 'defer' | 'undefer' | 'dismiss';
@@ -71,10 +87,13 @@ export interface Deferral {
 }
 export const NOTE_MAX = 10_000; // the door's bound on a line's text, in code points
 
+/** What a card reads of its surface's host: a door's or a store's (H7's S1); it sends nothing itself. */
+export type CardHost = Omit<TaskBoardHost, 'act'>;
+
 export interface TaskCardProps {
   task: BoardTask;
   memory: TaskMemory;
-  host: TaskBoardHost;
+  host: CardHost;
   current: boolean; // P21: read on the connection a line would go out on
   set?: number; // the `set` of the read the task is drawn from, where its reader printed one (B6's W18)
   updated: boolean; // "Updated" stands on the card for this viewing (K11)
@@ -95,7 +114,18 @@ export interface TaskCardProps {
   onTag(tag: string): void;
   onAttach?(file: Blob, name: string | null): void; // B7: a file chosen for the next act, with its own name or none (a paste)
   onDetach?(ref: string): void; // B7: a file taken out of the draft
+  // H7: a card of a machine's part. `mac`: its name, which the press's words say; none on a board of one
+  mac?: string | null;
+  behind?: { text: string; title?: string } | null; // KS3: the part's line where its copy is behind
+  presses?: readonly StorePress<BoardActLine>[]; // the part's presses of this task (S4); none for a door's host
+  kept?: BoardMemory['presses']; // what the memory keeps of each press (S4)
+  onCancelPress?(press: string): void; // KS5's Cancel
+  onAgainPress?(press: string): void; // KS6's Send again
+  onClosePress?(press: string): void; // KS7's Close
 }
+
+type OpenPress = Extract<DrawnPress, { is: 'open' }>;
+type UnknownPress = Extract<DrawnPress, { is: 'unknown' }>;
 
 const BUTTON = 'rounded-sm border px-2.5 py-1 whitespace-nowrap outline-accent focus-visible:outline-2';
 const PRIMARY = `${BUTTON} border-fg bg-fg text-bg hover:bg-fg-muted disabled:border-fg-faint disabled:bg-fg-faint`;
@@ -172,10 +202,10 @@ function Times({ task, set }: { task: BoardTask; set: number | undefined }) {
   );
 }
 
-function History({ task, since, now, set, files, host }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; host: TaskBoardHost }) {
+function History({ task, since, now, set, files, host, pressed = [], mac = '', onCancelPress }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; host: CardHost; pressed?: readonly OpenPress[]; mac?: string; onCancelPress?(press: string): void }) {
   const fileHost = useFileHost(host);
   const entries = historyOf(task, since, set, files);
-  if (entries.length === 0) return null;
+  if (entries.length === 0 && pressed.length === 0) return null;
   return (
     <ol className="m-0 flex list-none flex-col gap-3 border-t border-border p-0 pt-3" aria-label={W.history}>
       {entries.map((entry) => (
@@ -221,7 +251,126 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
           )}
         </li>
       ))}
+      {pressed.map((press) => (
+        <PressedEntry key={press.key} press={press} mac={mac} now={now} onCancel={onCancelPress} />
+      ))}
     </ol>
+  );
+}
+
+// H7's KS5: a comment, a deferral, a Move to Open or a reopen that waits at the hub, a line of the history: what the
+// person did, "Sent · waiting for ‹Mac›" in its time's place with a Cancel while it waits, and its note
+function PressedEntry({ press, mac, now, onCancel }: { press: OpenPress; mac: string; now: number; onCancel?(press: string): void }) {
+  const { line } = press;
+  const what = line.act === 'defer' ? W.deferredIt(line.until === null ? null : shortDayOf(line.until, now)) : line.act === 'undefer' ? W.movedToOpen : line.act === 'reopen' ? W.acted.reopen : W.acted.comment;
+  const text = sentText(line);
+  return (
+    <li data-task-event="pressed" data-task-press={press.key} className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex items-baseline gap-1.5 text-ui-sm text-fg-muted">
+        <span className="font-medium text-fg">{W.you}</span>
+        <span>{what}</span>
+        <span className="ml-auto" data-task-press-standing="">
+          {W.waitingFor(mac)}
+        </span>
+        {press.cancel && (
+          <button type="button" onClick={() => onCancel?.(press.key)} className={QUIET}>
+            {W.cancel}
+          </button>
+        )}
+      </div>
+      {text !== '' && <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{text}</p>}
+    </li>
+  );
+}
+
+// H7's KS5, KS6: a done, a decline or a dismissal that waits at the hub, above the acts, with a Cancel while it waits;
+// and any press whose arrival is not known, in the acts' place, with Send again
+function PressLine({ press, mac, onCancel, onAgain }: { press: OpenPress | UnknownPress; mac: string; onCancel?(press: string): void; onAgain?(press: string): void }) {
+  const text = sentText(press.line);
+  return (
+    <div data-task-press={press.key} data-task-press-is={press.is} className="flex flex-col gap-1 rounded-sm bg-bg px-2.5 py-2">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="font-medium">{actWord(press.line)}</span>
+        {press.is === 'open' && (
+          <span className="ml-auto text-ui-sm text-fg-muted" data-task-press-standing="">
+            {W.waitingFor(mac)}
+          </span>
+        )}
+        {press.is === 'open' && press.cancel && (
+          <button type="button" onClick={() => onCancel?.(press.key)} className={`${SECONDARY} text-ui-sm`}>
+            {W.cancel}
+          </button>
+        )}
+      </div>
+      {text !== '' && <p className="m-0 whitespace-pre-wrap text-fg-muted [overflow-wrap:anywhere]">{text}</p>}
+      {press.is === 'unknown' && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <p className="m-0 mr-auto text-ui-sm text-fg-muted" data-task-press-standing="">
+            {W.notKnown(mac)}
+          </p>
+          <button type="button" onClick={() => onAgain?.(press.key)} className={PRIMARY}>
+            {W.sendAgain}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// H7's KS7: a press not applied, above the task as it now reads: the reason, what was sent and its note, a line where it
+// carried files, Put it back where the field holds other words (off while an act holds the field), and a Close
+function PressNote({ press, memory, onNote, onClose }: { press: Extract<DrawnPress, { is: 'not-applied' }>; memory: TaskMemory; onNote(note: string): void; onClose?(press: string): void }) {
+  const text = sentText(press.line);
+  const held = memory.pending !== null || memory.queued !== null;
+  return (
+    <div role="status" data-task-press-note={press.key} className="flex flex-col gap-1 rounded-sm border border-warning px-2.5 py-1.5 text-fg">
+      <div className="flex items-start gap-2">
+        <p className="m-0 min-w-0 flex-1">{press.reason}</p>
+        <NamedGlyph label={W.closeNote} onClick={() => onClose?.(press.key)} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
+          <CloseIcon />
+        </NamedGlyph>
+      </div>
+      {press.line !== null && text !== '' && (
+        <p className="m-0 whitespace-pre-wrap text-fg-muted [overflow-wrap:anywhere]" data-task-press-sent="">
+          <span className="font-medium text-fg">{actWord(press.line)}</span> {text}
+        </p>
+      )}
+      {sentFiles(press.line) && <p className="m-0 text-ui-sm text-fg-muted">{W.filesNotKept}</p>}
+      {text !== '' && memory.note !== '' && memory.note !== text && (
+        <div className="flex justify-end">
+          <button type="button" disabled={held} onClick={() => onNote(text)} className={`${SECONDARY} text-ui-sm`}>
+            {W.putBack}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** H7's KS8: a record too large to send, a card of its title and one sentence, which offers no act. */
+export function StubCard({ stub, mac, behind = null }: { stub: BoardStub; mac: string | null; behind?: { text: string; title?: string } | null }) {
+  return (
+    <article data-task-card={stub.id} data-task-stub-card="" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-h-5 min-w-0 items-baseline gap-1.5 text-ui-sm text-fg-muted">
+          <span className="flex-none text-fg-faint tabular-nums">{stub.id}</span>
+          {stub.blocking && <span className="font-medium text-warning">{W.classes.blocking}</span>}
+        </div>
+        <h2 className="m-0 text-[15px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">{stub.title}</h2>
+        <Behind behind={behind} />
+      </div>
+      <p className="m-0 text-fg-muted">{mac === null ? W.stub('its Mac') : W.stub(mac)}</p>
+    </article>
+  );
+}
+
+// KS3: the part's line under a card's head, where its copy is behind; the exact time on a press
+function Behind({ behind }: { behind: { text: string; title?: string } | null }) {
+  if (behind === null) return null;
+  return (
+    <p data-task-behind="" title={behind.title} className="m-0 text-ui-sm text-fg-muted">
+      {behind.text}
+    </p>
   );
 }
 
@@ -241,7 +390,7 @@ function ClosedBy({ entry }: { entry: Extract<HistoryEntry, { kind: 'closed' }> 
 // closed it (B8's K55): a session's note is its words, drawn for that session; a withdrawal's is its session's, the
 // asker's; every other is the person's own, plain. Where no Reopen is offered, a done task reads that any session can
 // reopen it over the set's version 9, whose door takes any session's reopen (K58), and that the asker can elsewhere
-function Closing({ task, now, reopenable, files, set, host }: { task: BoardTask; now: number; reopenable: boolean; files: boolean; set: number | undefined; host: TaskBoardHost }) {
+function Closing({ task, now, reopenable, files, set, host }: { task: BoardTask; now: number; reopenable: boolean; files: boolean; set: number | undefined; host: CardHost }) {
   const fileHost = useFileHost(host);
   const closing = closingOf(task, files);
   if (closing === null) return null;
@@ -479,7 +628,7 @@ function Deferred({ task, memory, current, canDefer, now, onAct }: Pick<TaskCard
   );
 }
 
-function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, canAttach = false, canDefer = false, canDismiss = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {} }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
+function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, canAttach = false, canDefer = false, canDismiss = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {}, holding, unknown, mac, onCancelPress, onAgainPress }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen' | 'mac'> & { holding: readonly OpenPress[]; unknown: readonly UnknownPress[]; mac: string }) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
   // an act out, or one pressed and waiting for its files: nothing is added to the draft or changed in it, but a file
@@ -531,10 +680,15 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
           </p>
         )}
       </div>
+      {holding.map((press) => (
+        <PressLine key={press.key} press={press} mac={mac} onCancel={onCancelPress} />
+      ))}
       {pending?.state === 'held' ? (
         <Waiting />
       ) : pending?.state === 'not-sent' ? (
         <NotSent lead={unanswered && cannot === null ? W.answerLost : W.notSent} why={cannot ?? trouble} onAgain={onAgain} />
+      ) : unknown.length > 0 ? (
+        unknown.map((press) => <PressLine key={press.key} press={press} mac={mac} onAgain={onAgainPress} />)
       ) : cannot !== null ? (
         <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
           {cannot}
@@ -547,23 +701,28 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
               {W.notRead}
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" disabled={busy || !hasText} onClick={() => onAct('decline')} className={canDefer ? QUIET : `${QUIET} mr-auto`}>
-              {W.decline}
-            </button>
-            {canDefer && <DeferMenu task={task} wakeBox={choice.box !== null} attached={chosen > 0} disabled={busy} onDefer={(deferral) => onAct('defer', deferral)} />}
+          {/* KS5: while a done, a decline or a dismissal waits at the hub, Comment alone */}
+          <div className={`flex flex-wrap items-center gap-2 ${holding.length > 0 ? 'justify-end' : ''}`}>
+            {holding.length === 0 && (
+              <button type="button" disabled={busy || !hasText} onClick={() => onAct('decline')} className={canDefer ? QUIET : `${QUIET} mr-auto`}>
+                {W.decline}
+              </button>
+            )}
+            {canDefer && holding.length === 0 && <DeferMenu task={task} wakeBox={choice.box !== null} attached={chosen > 0} disabled={busy} onDefer={(deferral) => onAct('defer', deferral)} />}
             <button type="button" disabled={busy || (!hasText && chosen === 0)} onClick={() => onAct('comment')} className={SECONDARY}>
               {W.comment}
             </button>
-            {canDismiss && (
+            {canDismiss && holding.length === 0 && (
               // B8's K53, L39: drawn as Decline is, pressable with the field empty; a dismissal carries no file, so not while one is attached
               <button type="button" data-task-dismiss="" disabled={busy || chosen > 0} title={chosen > 0 ? W.dismissFiles : W.dismissTitle} onClick={() => onAct('dismiss')} className={QUIET}>
                 {W.dismiss}
               </button>
             )}
-            <button type="button" disabled={busy} onClick={() => onAct('done')} className={PRIMARY}>
-              {W.done}
-            </button>
+            {holding.length === 0 && (
+              <button type="button" disabled={busy} onClick={() => onAct('done')} className={PRIMARY}>
+                {W.done}
+              </button>
+            )}
           </div>
         </>
       )}
@@ -579,7 +738,7 @@ const recordsOf = (files: readonly BoardFile[]) => [...new Set(files.map((file) 
 
 // The body, and the row of the files it does not place (K32). The row is drawn from the reading the body's own pass
 // handed up, once it covers the task's files as they are now; an empty body places none, and its reading is of no body.
-function Body({ task, host, files }: { task: BoardTask; host: TaskBoardHost; files: readonly BoardFile[] }) {
+function Body({ task, host, files }: { task: BoardTask; host: CardHost; files: readonly BoardFile[] }) {
   const fileHost = useFileHost(host);
   const [read, setRead] = useState<BodyReading | null>(null);
   const reading = files.length === 0 ? null : task.body === '' ? readBody(NO_BODY, files) : read;
@@ -601,7 +760,13 @@ export function TaskCard(props: TaskCardProps) {
 }
 
 function Card(props: TaskCardProps) {
-  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false } = props;
+  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, mac = null, behind = null, presses = [], kept, onCancelPress, onAgainPress, onClosePress } = props;
+  // H7: the task's presses as the card draws them, on a machine's part
+  const drawn = mac === null ? [] : presses.flatMap((press) => drawnPress(press, mac, task.id, kept?.[press.key]) ?? []);
+  const opens = drawn.filter((press): press is OpenPress => press.is === 'open');
+  const unknown = drawn.filter((press): press is UnknownPress => press.is === 'unknown');
+  const notes = drawn.filter((press): press is Extract<DrawnPress, { is: 'not-applied' }> => press.is === 'not-applied');
+  const holding = opens.filter((press) => closesTask(press.line));
   const refusal = refusalOf(memory);
   // a Reopen's refusal is said on the closed card it was pressed on, any other act's on an open one
   const refused = refusal !== null && (memory.verdict?.act === 'reopen') === (task.state !== 'open');
@@ -609,7 +774,7 @@ function Card(props: TaskCardProps) {
   // alone, whatever the door is known to take; the field and Reopen are a new act's, where the door takes one and no
   // press waits for its files (B7)
   const pending = memory.pending;
-  const reopenable = pending === null && memory.queued === null && canReopen;
+  const reopenable = pending === null && memory.queued === null && canReopen && opens.length === 0 && unknown.length === 0;
   // the same sentence for the three closings wherever the card offers a Reopen, or holds one pressed (K26)
   const reopens = reopenable || pending?.line.act === 'reopen';
   return (
@@ -619,6 +784,7 @@ function Card(props: TaskCardProps) {
         <h2 className="m-0 text-[15px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
         <Who task={task} onTag={onTag} />
         <Times task={task} set={set} />
+        <Behind behind={behind} />
       </div>
       {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current} canDefer={props.canDefer} now={now} onAct={props.onAct} />}
       {refused && (
@@ -626,14 +792,20 @@ function Card(props: TaskCardProps) {
           {refusal}
         </p>
       )}
+      {notes.map((press) => (
+        <PressNote key={press.key} press={press} memory={memory} onNote={props.onNote} onClose={onClosePress} />
+      ))}
       <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} />
-      <History task={task} since={since} now={now} set={set} files={files} host={host} />
+      <History task={task} since={since} now={now} set={set} files={files} host={host} pressed={opens.filter((press) => !closesTask(press.line))} mac={mac ?? ''} onCancelPress={onCancelPress} />
       {task.state === 'open' ? (
-        <Acts {...props} />
+        <Acts {...props} holding={holding} unknown={unknown} mac={mac ?? ''} />
       ) : (
         <>
           <Closing task={task} now={now} reopenable={reopens} files={files} set={set} host={host} />
           {reopenable && <Reopen {...props} />}
+          {unknown.map((press) => (
+            <PressLine key={press.key} press={press} mac={mac ?? ''} onAgain={onAgainPress} />
+          ))}
           {pending?.state === 'held' && <Waiting />}
           {pending?.state === 'not-sent' && (
             <NotSent

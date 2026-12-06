@@ -185,6 +185,45 @@ export const BOARD_WORDS = {
   dismissedIt: 'dismissed it', // own (K56), after "You": a dismissal a reopen undid
   keptAnySession: 'Any session can reopen it. It is kept for 30 days.', // K58, after the owner's R49: a done card that offers no Reopen, over the set's version 9
   dismissNotRead: 'Reading the board again before a Dismiss can be sent.', // own: a host that no longer knows the door takes one, at the press (L36)
+  // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS1 to KS10): a
+  // board of several machines, drawn from copies. Words the composite or an owner's answer fixed are marked by their
+  // source; the rest are that document's own, for the owner to see at its pictures (M2). A sentence that names a Mac takes
+  // its name; the words above that say "this Mac" stay for a board of one with no machine (S15)
+  allMacs: 'All Macs', // own (KS2): the Mac filter's first choice, and the control's words while it chooses none
+  mac: 'Mac', // own: the Mac filter's name, in its accessible name once a Mac is chosen
+  copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
+  copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
+  noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's tasks
+  waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS4, KS5: the owner's F4
+  appliedUpdating: (mac: string) => `Applied on ${mac} · updating`, // own (KS4): an applied act the copy does not show yet
+  cancel: 'Cancel', // own (KS5): a press that waits at the hub
+  movedToOpen: 'moved it to Open', // own (KS5), after "You": a Move to Open that waits, in the history
+  notKnown: (mac: string) => `It is not known whether this reached the hub. If it did, ${mac} applies it as usual.`, // KS6, Fleet Web's sentence
+  putBack: 'Put it back', // own (KS7): the sent note in the field's words' place
+  filesNotKept: 'Its files were not kept: attach them again.', // own (KS7)
+  stub: (mac: string) => `Too large to show here. Open it on ${mac}.`, // own (KS8)
+  privateMore: (count: number, mac: string) => `${count} more on ${mac}, from private sessions`, // KS9: the composite's section 6
+  unreadOn: (count: number, mac: string) => `${count} ${count === 1 ? 'task' : 'tasks'} on ${mac} cannot be read by this version.`, // own (KS9)
+  partReadOnly: (mac: string) => `Nothing can be sent to ${mac} from here: it is set read-only.`, // own (KS10)
+  partOff: (mac: string) => `Tasks are switched off on ${mac}.`, // own (KS10)
+  partGone: (mac: string) => `Nothing is kept of ${mac}: it has not been heard from for 30 days.`, // own (KS10)
+  partUnreadable: (mac: string) => `The tasks of ${mac} could not be read.`, // own: a part whose read failed, beside parts that read
+  // KS7: why a press was not applied. A door's verdict keeps the card's words for it (above), "this Mac" given the Mac's name
+  notApplied: {
+    closed: (mac: string) => `Not applied: already answered at ${mac}`, // the owner's F4
+    unknownTask: (mac: string) => `This task is no longer on ${mac}’s board, so nothing was applied.`, // own: `unknownTask` with the Mac's name
+    'read-only': (mac: string) => `Not applied: ${mac} is set read-only.`, // own
+    'switched-off': (mac: string) => `Not applied: tasks are switched off on ${mac}.`, // own
+    'no-record': (mac: string) => `Not applied: ${mac} no longer shares this task.`, // own: `switched-off` with the detail `no-record`
+    'old-door': (mac: string) => `Not applied: sminos on ${mac} needs an update to take this from here.`, // own
+    'not-theirs': (mac: string) => `Not applied: you are no longer an owner of ${mac}.`, // own
+    'not-proven': (mac: string) => `Not applied: ${mac} does not list this device. Pair it again at a Mac.`, // own
+    'too-old': (mac: string) => `Not applied: ${mac} was not reached within 30 days.`, // own: a machine's `too-old`, and the hub's `expired`
+    'machine-gone': (mac: string) => `Not applied: ${mac} has not been heard from for 30 days.`, // own: the hub's end
+    unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
+    unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer. The task below is as ${mac} has it.`, // own: a receipt this build cannot read
+    cancelled: 'Cancelled.', // own: the hub's `cancelled`, where the sent note could not go back into the field by itself
+  },
 } as const;
 
 // A file's size as `sminos task show` prints it (the Task Board's B7, §29 as built): bytes under 1 KB, whole KB under

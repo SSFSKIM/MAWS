@@ -6,7 +6,8 @@ import { readLine } from '@shared/task-board/lines';
 import type { BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 import { lineText } from '@shared/task-board/lines';
 import type { AttachedCheck } from '@shared/attached-files/stage';
-import { again, answered, attach, carriesFiles, checked, detach, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
+import { taskKey } from '@shared/task-board/presses';
 import { pinTask } from './test-support/pin';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
@@ -613,5 +614,55 @@ describe('a dismissal (B8, M6; §47, L39, K57)', () => {
     const result = dismissed(NEXT);
     expect(verdictFor(result, NEXT)).toBe(result.ok ? result.dismissed![0] : undefined);
     expect(verdictFor(result, KEY)).toBeUndefined();
+  });
+});
+
+// The hosted store's H7 (S3, S4): on a board of several machines the memory is keyed by the task's key, `<ref>/<id>`, and
+// a line names the task's own id; what the memory keeps of a press is by its key at the hub
+describe('a task among several machines’ (H7: S3)', () => {
+  const STUDIO = 'studio-0000000000a1';
+  const at = taskKey(STUDIO, 't1');
+
+  it('keeps a press under the task’s key and writes the task’s own id on the line', () => {
+    const { memory, line } = press(withNote('paid', at), pinTask(), 'done', KEY, null, null, at);
+    expect(line.task).toBe('t1');
+    expect(readLine(JSON.stringify(line))).toEqual(line);
+    expect(Object.keys(memory.tasks)).toEqual([at]);
+    expect(taskMemory(memory, at).pending).toEqual({ key: KEY, line, state: 'sending' });
+    expect(again({ ...memory, tasks: { [at]: { ...taskMemory(memory, at), pending: { key: KEY, line, state: 'not-sent' } } } }, at)?.line.task).toBe('t1');
+  });
+
+  it('presses a queued act from its key with the task’s own id', () => {
+    let memory = attach(withNote('see the shot', at), at, 'r1', 'shot.png');
+    memory = checked(memory, at, 'r1', { ok: true, kind: 'image/png' } as AttachedCheck);
+    memory = queue(memory, pinTask(), 'comment', KEY, null, at);
+    memory = staged(memory, at, 'r1', { ok: true, file: { id: '1'.repeat(64), kind: 'image/png', bytes: 445 } });
+    const going = pressQueued(memory, at);
+    expect(going?.line.task).toBe('t1');
+    expect(taskMemory(going!.memory, at).pending?.line).toBe(going!.line);
+    expect(going!.memory.tasks.t1).toBeUndefined();
+  });
+
+  it('records a `seen` under the key and names the task’s own id', () => {
+    const { memory, line } = opened(EMPTY_BOARD_MEMORY, pinTask({ updated: true }), 9, KEY, at);
+    expect(line).toEqual({ v: 1, key: KEY, act: 'seen', task: 't1', seq: 9 });
+    expect(taskMemory(memory, at).seen).toBe(9);
+    expect(memory.tasks.t1).toBeUndefined();
+  });
+
+  it('keeps an act’s trouble under the key the line was pressed under', () => {
+    const { memory, line } = press(withNote('paid', at), pinTask(), 'done', KEY, null, null, at);
+    const troubled = actTrouble(memory, line, { ok: false, why: 'failed', message: 'no answer' }, false, at);
+    expect(taskMemory(troubled, at).trouble).toEqual({ key: KEY, message: 'no answer', cannot: false, answered: false });
+    expect(troubled.tasks.t1).toBeUndefined();
+  });
+});
+
+describe('what the memory keeps of a press (H7: S4)', () => {
+  it('marks a press’s note closed by the press’s key, and keeps nothing else of it', () => {
+    const folded: BoardMemory = { ...EMPTY_BOARD_MEMORY, presses: { 'press-1': 'folded' } };
+    expect(closePress(folded, 'press-1').presses).toEqual({ 'press-1': 'closed' });
+    expect(closePress(EMPTY_BOARD_MEMORY, 'press-2').presses).toEqual({ 'press-2': 'closed' });
+    expect(closePress(folded, 'press-1').tasks).toBe(folded.tasks);
   });
 });

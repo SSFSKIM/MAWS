@@ -14,34 +14,59 @@
 // count; Later lists the deferred open tasks as Open lists the others, under the Open tab's toolbar, each row's second
 // line ending with its day. Elsewhere the tabs are the two they were, and every open task is under Open.
 // B8's M6 (§47, K54): a Closed row says who closed a done task, by the words a closed card's head says.
+//
+// The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, S2, S6, S8 to S10, S13, S17;
+// "The look", KS1 to KS4, KS8 to KS10): the list is drawn from parts, one machine's board each, and a mount of one board
+// is one part with no machine, drawn as before. Every part's tasks stand in one list under the class headings. With more
+// than one part each row names its Mac (S10) and the toolbar holds a Mac filter (S8), which narrows every tab and is
+// counted by the line that says what a view hides. A part says of itself, at the list's head, that its copy is behind
+// (S9), that its tasks are switched off or that nothing is kept of it; at its foot, how many records of private sessions
+// wait there and how many it could not read. A task the owner's done or decline waits on, or an applied one the copy does
+// not show yet, is drawn muted with its words in the place of its age and counts in no tab or heading (S6). A record too
+// large to send is a row of its title, under Blocking where it carries a notice (S13).
 import { DropdownMenu, Tabs } from 'radix-ui';
 import type { MouseEvent, ReactNode } from 'react';
+import { copyBehind, type PartCopy, type StoreMachine } from '@shared/store-host/host';
 import { boardCounts, TASK_MARK } from '@shared/task-board/counts';
 import { isDeferred, setTakesReopen, showsLater, type BoardRead, type BoardTask } from '@shared/task-board/model';
+import { refOfKey, taskKey } from '@shared/task-board/presses';
 import { BOARD_CLASSES, changedAt, CLOSED_SORTS, closedRows, laterRows, OPEN_SORTS, openRows, openSortOf, optionsOf, type BoardFilters, type BoardView, type ClosedSort, type OpenSort } from '@shared/task-board/view';
 import { NamedGlyph } from '../ui/glyph';
 import { BOARD_WORDS as W } from './copy';
 import type { BoardMemory } from './memory';
-import { ageOf, askerName, closedHowOf, closerOf, dueOf, laterDay, projectOf, stateWord, subagentOf } from './words';
+import type { BoardStub } from './parts';
+import { ageOf, askerName, closedHowOf, closerOf, dueOf, fullOf, laterDay, projectOf, stateWord, subagentOf } from './words';
 
 export type BoardTab = 'open' | 'later' | 'closed';
 
-export interface TaskListProps {
+/** One machine's board as the list draws it (H7's S2); a mount of one board is one part with no machine. */
+export interface ListPart {
+  machine: StoreMachine | null;
   board: BoardRead | null; // the open tasks as last read, or why they could not be; null before the first read
-  trouble?: 'unavailable' | 'failed' | null; // the last read was not had (the surface's services, or no answer); the board as it was stays
+  trouble: 'unavailable' | 'failed' | null; // the last read was not had (the surface's services, or no answer); the board as it was stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
-  closedTrouble?: 'unavailable' | 'failed' | null; // the last read of the closed tasks was not had; the closed tasks as they were stay
+  closedTrouble: 'unavailable' | 'failed' | null; // the last read of the closed tasks was not had; the closed tasks as they were stay
+  stubs: readonly BoardStub[]; // records too large to send (S13)
+  unread: number; // records this build cannot read, left out (KS9)
+  copy: PartCopy | null; // what the part's copy says of itself; null: this machine's own board
+  awaiting: ReadonlyMap<string, 'waiting' | 'applied'>; // by task id, what the owner already did that keeps a task out of the counts (S6)
+}
+
+export interface TaskListProps {
+  parts: readonly ListPart[];
+  machine?: string | null; // the Mac filter (S8): a part's machine's ref, or null for every Mac; offered where there is more than one part
+  onMachine?(machine: string | null): void;
   tab: BoardTab;
   onTab(tab: BoardTab): void;
   view: BoardView; // each tab's filters and sort: the surface's to keep (W16)
   onView(view: BoardView): void;
   search: string; // the search typed over the view, which no surface keeps
   onSearch(search: string): void;
-  chosen: string | null;
-  onRow(task: BoardTask): void; // a row chosen by the person
-  hrefOf?: (task: string) => string;
-  second: BoardMemory['second']; // K15's notes
-  onCloseNote(task: string): void;
+  chosen: string | null; // the chosen task's key (H7's S3)
+  onRow(key: string): void; // a row chosen by the person, by its task's key
+  hrefOf?: (key: string) => string;
+  second: BoardMemory['second']; // K15's notes, by the task's key
+  onCloseNote(key: string): void;
   now: number;
 }
 
@@ -75,15 +100,16 @@ export function CloseIcon() {
 }
 
 // A row: its first line ends "Updated" with the age of the last change where the task reads Updated (K11, K22), and for
-// an open task that changed after it was created "updated" and that age; a closed row says when it closed instead
-function Row(props: { task: BoardTask; set: number | undefined; now: number; chosen: boolean; onRow: TaskListProps['onRow']; hrefOf?: (task: string) => string; children: ReactNode }) {
-  const { task, set, now, chosen, onRow, hrefOf, children } = props;
+// an open task that changed after it was created "updated" and that age; a closed row says when it closed instead. A
+// task the owner already closed by a press (H7's KS4) is drawn in the muted ink
+function Row(props: { task: BoardTask; rowKey: string; machine: string | null; waiting: boolean; set: number | undefined; now: number; chosen: boolean; onRow: TaskListProps['onRow']; hrefOf?: (key: string) => string; children: ReactNode }) {
+  const { task, rowKey, machine, waiting, set, now, chosen, onRow, hrefOf, children } = props;
   const changed = changedAt(task, set);
   const inner = (
     <>
       <span className="flex min-w-0 items-baseline gap-1.5">
         <span className="w-6 flex-none text-ui-sm text-fg-faint tabular-nums">{task.id}</span>
-        <span className={`min-w-0 truncate ${task.state === 'open' ? 'font-medium' : 'text-fg-muted'}`}>{task.title}</span>
+        <span className={`min-w-0 truncate ${task.state === 'open' && !waiting ? 'font-medium' : 'text-fg-muted'}`}>{task.title}</span>
         {task.updated ? (
           <span className="transcript-badge ml-auto flex-none">{changed === null ? W.updated : W.updatedBadge(ageOf(changed, now))}</span>
         ) : (
@@ -98,22 +124,61 @@ function Row(props: { task: BoardTask; set: number | undefined; now: number; cho
       {children}
     </>
   );
+  return (
+    <li className="min-w-0" data-task-row={task.id} data-task-machine={machine ?? undefined} data-task-waiting={waiting ? '' : undefined}>
+      <Chooser rowKey={rowKey} chosen={chosen} onRow={onRow} hrefOf={hrefOf}>
+        {inner}
+      </Chooser>
+    </li>
+  );
+}
+
+// A row's press: an anchor where the surface has addresses, a plain click choosing it through `onRow` and any other
+// click the browser's; a button where it has none
+function Chooser({ rowKey, chosen, onRow, hrefOf, children }: { rowKey: string; chosen: boolean; onRow: TaskListProps['onRow']; hrefOf?: (key: string) => string; children: ReactNode }) {
   const choose = (event: MouseEvent) => {
     if (!plainClick(event)) return;
     event.preventDefault();
-    onRow(task);
+    onRow(rowKey);
   };
+  return hrefOf ? (
+    <a href={hrefOf(rowKey)} aria-current={chosen ? 'true' : undefined} onClick={choose} className={ROW}>
+      {children}
+    </a>
+  ) : (
+    <button type="button" aria-current={chosen ? 'true' : undefined} onClick={() => onRow(rowKey)} className={ROW}>
+      {children}
+    </button>
+  );
+}
+
+// H7's KS1: a row's Mac, where the board has more than one part, first among its second line's parts and the last to
+// give way: the age gives way first, then who asked
+function MacName({ name }: { name: string | null }) {
+  if (name === null) return null;
   return (
-    <li className="min-w-0" data-task-row={task.id}>
-      {hrefOf ? (
-        <a href={hrefOf(task.id)} aria-current={chosen ? 'true' : undefined} onClick={choose} className={ROW}>
-          {inner}
-        </a>
-      ) : (
-        <button type="button" aria-current={chosen ? 'true' : undefined} onClick={() => onRow(task)} className={ROW}>
-          {inner}
-        </button>
-      )}
+    <span className="flex-none" data-task-mac="">
+      <span className="text-fg">{name}</span>
+      <span aria-hidden="true"> · </span>
+    </span>
+  );
+}
+
+// H7's KS8: a record too large to send, a row of its title, chosen as a task's row is
+function StubRow({ stub, rowKey, machine, mac, chosen, onRow, hrefOf }: { stub: BoardStub; rowKey: string; machine: string | null; mac: string | null; chosen: boolean; onRow: TaskListProps['onRow']; hrefOf?: (key: string) => string }) {
+  return (
+    <li className="min-w-0" data-task-stub={stub.id} data-task-machine={machine ?? undefined}>
+      <Chooser rowKey={rowKey} chosen={chosen} onRow={onRow} hrefOf={hrefOf}>
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="w-6 flex-none text-ui-sm text-fg-faint tabular-nums">{stub.id}</span>
+          <span className="min-w-0 truncate font-medium">{stub.title}</span>
+        </span>
+        {mac !== null && (
+          <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm text-fg-muted">
+            <MacName name={mac} />
+          </span>
+        )}
+      </Chooser>
     </li>
   );
 }
@@ -123,17 +188,20 @@ const joined = (parts: readonly (string | null)[]) => parts.filter((part): part 
 // The row's second line: who asked, then the times, all one row of parts. Where it is too narrow the age gives way
 // first, wholly, then who asked; the due date and a Later row's day (B8's K47, a day of another year written with its
 // year) never shrink, so they stay whole on the list's edge
-function OpenSecond({ task, now }: { task: BoardTask; now: number }) {
+// (H7's KS1, KS4: a row's Mac first, where the board has more than one part; a task the owner already closed by a press
+// says so in its age's place)
+function OpenSecond({ task, now, mac = null, waiting = null }: { task: BoardTask; now: number; mac?: string | null; waiting?: string | null }) {
   const due = dueOf(task.due, now);
   const from = subagentOf(task);
   const day = laterDay(task, now); // B8's K47: a deferred task's day, after its due date
   return (
     <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
+      <MacName name={mac} />
       <span className="mr-2 min-w-0 truncate" data-task-who="">
         {joined([projectOf(task), askerName(task), from === null ? null : W.from(from), W.states[stateWord(task.target)]])}
       </span>
-      <span data-task-age="" className="ml-auto min-w-0 shrink-[1000] truncate tabular-nums">
-        {W.createdAge(ageOf(task.createdAt, now))}
+      <span data-task-age="" data-task-awaiting={waiting === null ? undefined : ''} className="ml-auto min-w-0 shrink-[1000] truncate tabular-nums">
+        {waiting ?? W.createdAge(ageOf(task.createdAt, now))}
       </span>
       {due !== null && (
         <span className="flex-none tabular-nums">
@@ -153,9 +221,14 @@ function OpenSecond({ task, now }: { task: BoardTask; now: number }) {
   );
 }
 
-function ClosedSecond({ task, now }: { task: BoardTask; now: number }) {
+function ClosedSecond({ task, now, mac = null }: { task: BoardTask; now: number; mac?: string | null }) {
   return (
     <span className="flex min-w-0 items-baseline gap-2 pl-[30px] text-ui-sm text-fg-muted">
+      {mac !== null && (
+        <span className="flex-none text-fg" data-task-mac="">
+          {mac}
+        </span>
+      )}
       <span className="min-w-0 truncate" data-task-who="" data-task-closer={task.closed?.how === 'done' ? closerOf(task.closed).who : undefined}>
         {joined([task.closed === null ? null : closedHowOf(task.closed), projectOf(task), askerName(task)])}
       </span>
@@ -168,10 +241,11 @@ function ClosedSecond({ task, now }: { task: BoardTask; now: number }) {
 
 // One of the toolbar's menus: its trigger the control's name, or the value chosen in its place, and its items one choice
 // each, the chosen one marked. An item's value is its choice written as JSON, so "All" (null) and every name are apart.
-function ViewMenu(props: { control: string; name: string; chosen: string | null; label?: string; items: { choice: string | null; label: string }[]; onChoose(choice: string | null): void }) {
-  const { control, name, chosen, label, items, onChoose } = props;
+// `unchosen`: the control's words while it chooses nothing, where they are not its name (the Mac filter's "All Macs")
+function ViewMenu(props: { control: string; name: string; chosen: string | null; label?: string; unchosen?: string; items: { choice: string | null; label: string }[]; onChoose(choice: string | null): void }) {
+  const { control, name, chosen, label, unchosen, items, onChoose } = props;
   const valueOf = (choice: string | null) => JSON.stringify(choice);
-  const shown = label ?? (chosen === null ? name : (items.find((item) => item.choice === chosen)?.label ?? chosen));
+  const shown = label ?? (chosen === null ? (unchosen ?? name) : (items.find((item) => item.choice === chosen)?.label ?? chosen));
   return (
     <DropdownMenu.Root modal={false}>
       {/* a value cut with "…" reads whole on hover, as its title (K19); a control showing its name needs none */}
@@ -203,8 +277,9 @@ function ViewMenu(props: { control: string; name: string; chosen: string | null;
 // The toolbar (K19 to K21; the owner's ruling of 2026-12-02): two rows, the search alone at full width, then the shown
 // tab's three filters, each offering "All" and what the tab's rows show, and its sort, each value cut with "…" where it
 // does not fit. A kept filter naming what no row has stays offered.
-function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: number | undefined; view: BoardView; onView(view: BoardView): void; search: string; onSearch(search: string): void }) {
-  const { tasks, set, view, onView, search, onSearch } = props;
+// H7's KS2: with more than one part, the Mac filter beside the three, "All Macs" and then each Mac by its name
+function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: number | undefined; view: BoardView; onView(view: BoardView): void; search: string; onSearch(search: string): void; macs: readonly StoreMachine[] | null; machine: string | null; onMachine(machine: string | null): void }) {
+  const { tasks, set, view, onView, search, onSearch, macs, machine, onMachine } = props;
   const tab = viewOf(props.tab);
   const { filters } = view[tab];
   const options = optionsOf(tasks);
@@ -238,6 +313,7 @@ function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: numbe
           onChoose={(choice) => onView(withFilters(view, tab, { class: BOARD_CLASSES.find((name) => name === choice) ?? null }))}
         />
         <ViewMenu control="tag" name={W.tag} chosen={filters.tag} items={named(options.tags, filters.tag)} onChoose={(tag) => onView(withFilters(view, tab, { tag }))} />
+        {macs !== null && <ViewMenu control="machine" name={W.mac} unchosen={W.allMacs} chosen={machine} items={[{ choice: null, label: W.allMacs }, ...macs.map((mac) => ({ choice: mac.ref, label: mac.name }))]} onChoose={onMachine} />}
         {/* at the row's end, or on a line of its own when the row is full */}
         <span className="ml-auto flex min-w-0 max-w-full">
           <ViewMenu control="sort" name={W.sort('')} chosen={sort} label={W.sort(W.sorts[sort])} items={sorts.map((choice) => ({ choice, label: W.sorts[choice] }))} onChoose={sorted} />
@@ -294,82 +370,199 @@ export function ReadNote(props: { read: BoardUnreadableRead } | { trouble: 'unav
   return <InPlace note={read.why} first={W.unreadable[read.why]} second={read.why === 'unreadable' || read.why === 'failed' ? read.detail : null} />;
 }
 
+// A part's lines at the list's head (H7's KS3, KS10, S17): nothing is kept of it, or its copy is behind and its tasks
+// switched off; and a part whose read failed beside parts that read. Its trouble reading again stays as before
+function partLines(part: ListPart, many: boolean, now: number): { ref: string; note: string; text: string; title?: string }[] {
+  const { machine, copy } = part;
+  if (machine === null) return [];
+  const { ref, name } = machine;
+  const lines: { ref: string; note: string; text: string; title?: string }[] = [];
+  if (copy !== null && copy.gone) lines.push({ ref, note: 'gone', text: W.partGone(name) });
+  else if (copy !== null) {
+    if (copyBehind(copy, now)) lines.push(copy.listed === null ? { ref, note: 'behind', text: W.noCopy(name) } : { ref, note: 'behind', text: behindOf(name, copy.listed, now), title: fullOf(copy.listed) });
+    if (!copy.on) lines.push({ ref, note: 'off', text: W.partOff(name) });
+  }
+  if (many && part.board !== null && !part.board.ok) lines.push({ ref, note: 'unreadable', text: W.partUnreadable(name) });
+  return lines;
+}
+
+/** H7's KS3: a copy's time as its line says it, "‹Mac› · copy from 2h ago". */
+export const behindOf = (mac: string, listed: string, now: number): string => (now - Date.parse(listed) < 60_000 ? W.copyJustNow(mac) : W.copyFrom(mac, ageOf(listed, now)));
+
+// A stub stands on the tab its state reads: open, or blocking (a notice is kept only while it is), on Open; any other on
+// Closed. The class filter keeps a blocking one under Blocking and none other; a project or a tag, which a stub has none
+// of, keeps none; the search reads its id and its title
+const stubOpen = (stub: BoardStub) => stub.blocking || stub.state === 'open';
+function stubShown(stub: BoardStub, filters: BoardFilters, search: string): boolean {
+  if (filters.project !== null || filters.tag !== null || (filters.class !== null && (filters.class !== 'blocking' || !stub.blocking))) return false;
+  const words = search.toLowerCase().split(/\s+/).filter((word) => word !== '');
+  return words.every((word) => stub.id.toLowerCase().includes(word) || stub.title.toLowerCase().includes(word));
+}
+
+// The lowest `set` of the parts' reads, where each printed one: what the list's sort may read of every row (W18)
+function lowestSet(reads: readonly BoardRead[]): number | undefined {
+  let lowest: number | undefined;
+  for (const read of reads) {
+    if (!read.ok || read.board.set === undefined) return undefined;
+    lowest = lowest === undefined ? read.board.set : Math.min(lowest, read.board.set);
+  }
+  return lowest;
+}
+
 export function TaskList(props: TaskListProps) {
-  const { board, trouble = null, closed, closedTrouble = null, tab, onTab, view, onView, search, onSearch, chosen, onRow, hrefOf, second, onCloseNote, now } = props;
-  const openTasks = board?.ok ? board.board.tasks.filter((task) => task.state === 'open') : [];
-  const openSet = board?.ok ? board.board.set : undefined;
-  const later = showsLater(board); // B8's K43: the third tab, where the board read drawn carries deferrals (L16)
-  const deferredTasks = openTasks.filter(isDeferred);
-  const closedTasks = closed?.ok ? closed.board.tasks.filter((task) => task.state !== 'open') : [];
+  const { parts, machine = null, onMachine = () => {}, tab, onTab, view, onView, search, onSearch, chosen, onRow, hrefOf, second, onCloseNote, now } = props;
+  const many = parts.length > 1;
+  const macs = many ? parts.flatMap((part) => (part.machine === null ? [] : [part.machine])) : null;
+  // Each task drawn as the part it is of, found by the object the view hands back. A task object given by two parts is
+  // drawn twice, as two: the second is a copy of its own
+  const placed = new Map<BoardTask, ListPart>();
+  const tasksOf = (index: number, read: BoardRead | null, open: boolean): BoardTask[] =>
+    read?.ok
+      ? read.board.tasks
+          .filter((task) => (task.state === 'open') === open)
+          .map((entry) => {
+            const task = placed.has(entry) ? { ...entry } : entry;
+            placed.set(task, parts[index]!);
+            return task;
+          })
+      : [];
+  const allOpen = parts.flatMap((part, index) => tasksOf(index, part.board, true));
+  const allClosed = parts.flatMap((part, index) => tasksOf(index, part.closed, false));
+  const partOf = (task: BoardTask) => placed.get(task)!;
+  const keyOf = (part: ListPart, id: string) => taskKey(part.machine?.ref ?? null, id);
+  // the Mac filter narrows every tab (S8); a part with no machine is the board of one, and none filters it
+  const onMac = (part: ListPart) => machine === null || part.machine?.ref === machine;
+  const openTasks = allOpen.filter((task) => onMac(partOf(task)));
+  const closedTasks = allClosed.filter((task) => onMac(partOf(task)));
+  const openReads = parts.flatMap((part) => (part.board?.ok ? [part.board] : []));
+  const closedReads = parts.flatMap((part) => (part.closed?.ok ? [part.closed] : []));
+  const openSet = lowestSet(openReads);
+  const later = parts.some((part) => showsLater(part.board)); // B8's K43: the third tab, where a read drawn carries deferrals (L16)
+  const awaitingOf = (task: BoardTask) => partOf(task).awaiting.get(task.id) ?? null;
   const opened = openRows(openTasks, view.open, search, openSet);
   const laterOnes = laterRows(openTasks, view.open, search, openSet);
   const listed = closedRows(closedTasks, view.closed, search);
-  // "Show all": the shown tab's filters and the search cleared, its sort as it was
+  // the stubs of each tab, every Mac's and those the filters leave
+  const stubs = parts.flatMap((part) => part.stubs.map((stub) => ({ stub, part })));
+  const tabStubs = (open: boolean) => stubs.filter((entry) => stubOpen(entry.stub) === open);
+  const shownStubs = (open: boolean) => tabStubs(open).filter((entry) => onMac(entry.part) && stubShown(entry.stub, view[open ? 'open' : 'closed'].filters, search));
+  const openStubs = shownStubs(true);
+  const closedStubs = shownStubs(false);
+  // "Show all": the shown tab's filters, the Mac filter and the search cleared, its sort as it was
   const showAll = () => {
     onView(withFilters(view, tab, NO_FILTER));
     onSearch('');
+    if (machine !== null) onMachine(null);
   };
   // K25 stands wherever a tab's filters or the search leave it no row, its list empty or not: a kept project or
   // tag whose last task has gone must not read as an empty board with nothing to clear it
-  const narrowed = (filters: BoardFilters) => Object.values(filters).some((value) => value !== null) || search.trim() !== '';
-  const tabRead = tab === 'closed' ? closed : board;
-  // the tasks of the tab shown, and what its view hides of them (K24)
-  const tabTasks = tab === 'open' ? openTasks.filter((task) => !isDeferred(task)) : tab === 'later' ? deferredTasks : closedTasks;
-  const hidden =
-    tab === 'open'
-      ? { shown: opened.shown, total: tabTasks.length, blocking: opened.hidden.blocking }
-      : tab === 'later'
-        ? { shown: laterOnes.shown, total: tabTasks.length, blocking: laterOnes.hidden.blocking }
-        : { shown: listed.shown, total: closedTasks.length, blocking: 0 };
+  const narrowed = (filters: BoardFilters) => Object.values(filters).some((value) => value !== null) || search.trim() !== '' || machine !== null;
+  const tabRead = tab === 'closed' ? closedReads : openReads;
+  // the tasks of the tab shown, every Mac's, and what its view hides of them (K24), its stubs among them
+  const tabAll = tab === 'open' ? allOpen.filter((task) => !isDeferred(task)) : tab === 'later' ? allOpen.filter(isDeferred) : allClosed;
+  const tabShown = new Set(tab === 'open' ? opened.groups.flatMap((group) => group.rows) : tab === 'later' ? laterOnes.groups.flatMap((group) => group.rows) : listed.rows);
+  const tabStubsAll = tab === 'later' ? [] : tabStubs(tab === 'open');
+  const tabStubsShown = tab === 'later' ? [] : tab === 'open' ? openStubs : closedStubs;
+  const hidden = {
+    shown: tabShown.size + tabStubsShown.length,
+    total: tabAll.length + tabStubsAll.length,
+    blocking: tab === 'closed' ? 0 : tabAll.filter((task) => task.class === 'blocking' && !tabShown.has(task)).length + tabStubsAll.filter((entry) => entry.stub.blocking && !tabStubsShown.includes(entry)).length,
+  };
+  // what needs the owner (S6): each part's counts with what the owner already did left out, and its open stubs (S13)
+  const openCount = parts.reduce((sum, part) => sum + (part.board?.ok ? boardCounts(part.board.board.tasks, new Set(part.awaiting.keys())).open : 0) + part.stubs.filter(stubOpen).length, 0);
 
-  const groupsOf = (rows: ReturnType<typeof openRows>) =>
-    rows.groups.map((group) => (
-      <section key={group.class} className="flex min-w-0 flex-col" data-task-group={group.class}>
-        <h3 className={HEADING}>
-          {group.class === 'blocking' && (
-            <span aria-hidden="true" className="font-normal tracking-normal text-warning">
-              {TASK_MARK}
-            </span>
-          )}
-          {W.classes[group.class]}
-          <span className="font-normal tracking-normal tabular-nums">{group.rows.length}</span>
-        </h3>
-        <ul aria-label={W.classes[group.class]} className="m-0 flex list-none flex-col gap-px p-0">
-          {group.rows.map((task) => (
-            <Row key={task.id} task={task} set={openSet} now={now} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
-              <OpenSecond task={task} now={now} />
-            </Row>
-          ))}
-        </ul>
-      </section>
-    ));
+  const rowOf = (task: BoardTask, second: (mac: string | null) => ReactNode) => {
+    const part = partOf(task);
+    const key = keyOf(part, task.id);
+    const read = task.state === 'open' ? part.board : part.closed;
+    return (
+      <Row key={key} task={task} rowKey={key} machine={part.machine?.ref ?? null} waiting={awaitingOf(task) !== null} set={read?.ok ? read.board.set : undefined} now={now} chosen={chosen === key} onRow={onRow} hrefOf={hrefOf}>
+        {second(many ? (part.machine?.name ?? null) : null)}
+      </Row>
+    );
+  };
+  const stubRowOf = ({ stub, part }: { stub: BoardStub; part: ListPart }) => {
+    const key = keyOf(part, stub.id);
+    return <StubRow key={key} stub={stub} rowKey={key} machine={part.machine?.ref ?? null} mac={many ? (part.machine?.name ?? null) : null} chosen={chosen === key} onRow={onRow} hrefOf={hrefOf} />;
+  };
+  const waitingWords = (task: BoardTask): string | null => {
+    const how = awaitingOf(task);
+    const name = partOf(task).machine?.name;
+    if (how === null || name === undefined) return null;
+    return how === 'waiting' ? W.waitingFor(name) : W.appliedUpdating(name);
+  };
+
+  // The rows under their class headings; a heading's count leaves out what the owner already did (S6) and holds its
+  // stubs, and a blocking stub stands under Blocking whether or not a task does (S13)
+  const groupsOf = (rows: ReturnType<typeof openRows>, withStubs: boolean) => {
+    const blockingStubs = withStubs ? openStubs.filter((entry) => entry.stub.blocking) : [];
+    const classes = BOARD_CLASSES.filter((name) => rows.groups.some((group) => group.class === name) || (name === 'blocking' && blockingStubs.length > 0));
+    return classes.map((name) => {
+      const tasks = rows.groups.find((group) => group.class === name)?.rows ?? [];
+      const own = name === 'blocking' ? blockingStubs : [];
+      return (
+        <section key={name} className="flex min-w-0 flex-col" data-task-group={name}>
+          <h3 className={HEADING}>
+            {name === 'blocking' && (
+              <span aria-hidden="true" className="font-normal tracking-normal text-warning">
+                {TASK_MARK}
+              </span>
+            )}
+            {W.classes[name]}
+            <span className="font-normal tracking-normal tabular-nums">{tasks.filter((task) => awaitingOf(task) === null).length + own.length}</span>
+          </h3>
+          <ul aria-label={W.classes[name]} className="m-0 flex list-none flex-col gap-px p-0">
+            {tasks.map((task) => rowOf(task, (mac) => <OpenSecond task={task} now={now} mac={mac} waiting={waitingWords(task)} />))}
+            {own.map(stubRowOf)}
+          </ul>
+        </section>
+      );
+    });
+  };
+
+  // The part whose read stands in the list's place where none of the parts' reads was had: one that answered, else the first
+  const lead = (read: (part: ListPart) => BoardRead | null) => parts.find((part) => read(part) !== null) ?? parts[0];
+  const notRead = (read: (part: ListPart) => BoardRead | null, trouble: (part: ListPart) => ListPart['trouble']) => {
+    const first = lead(read);
+    const shown = first === undefined ? null : read(first);
+    if (shown === null) return first === undefined || trouble(first) === null ? null : <ReadNote trouble={trouble(first)!} />;
+    return shown.ok ? null : <ReadNote read={shown} />;
+  };
 
   const openList = () => {
-    if (board === null) return trouble === null ? null : <ReadNote trouble={trouble} />;
-    if (!board.ok) return <ReadNote read={board} />;
-    if (opened.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
-    return groupsOf(opened);
+    if (openReads.length === 0 && stubs.length === 0) return notRead((part) => part.board, (part) => part.trouble);
+    const others = openStubs.filter((entry) => !entry.stub.blocking);
+    if (opened.shown === 0 && openStubs.length === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
+    return (
+      <>
+        {groupsOf(opened, true)}
+        {others.length > 0 && (
+          <ul data-task-stubs="" className="m-0 flex list-none flex-col gap-px p-0">
+            {others.map(stubRowOf)}
+          </ul>
+        )}
+      </>
+    );
   };
 
   // Later (B8's K43, L18): the deferred open tasks, as Open draws its own
   const laterList = () => {
-    if (board === null) return trouble === null ? null : <ReadNote trouble={trouble} />;
-    if (!board.ok) return <ReadNote read={board} />;
+    if (openReads.length === 0) return notRead((part) => part.board, (part) => part.trouble);
     if (laterOnes.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="none-deferred" first={W.nothingDeferred} />;
-    return groupsOf(laterOnes);
+    return groupsOf(laterOnes, false);
   };
 
+  const closedTroubles = parts.flatMap((part) => (part.closedTrouble === null ? [] : [part.closedTrouble]));
   const closedList = () => {
-    if (closed === null) return closedTrouble === null ? null : <ReadNote trouble={closedTrouble} />;
-    if (!closed.ok) return <ReadNote read={closed} />;
+    if (closedReads.length === 0) return notRead((part) => part.closed, (part) => part.closedTrouble);
     return (
       <>
-        {closedTrouble !== null && (
-          <p role="status" data-task-trouble={closedTrouble} className="m-0 mx-1 mb-2 rounded-sm border border-border-strong px-2.5 py-1.5 text-ui-sm text-fg-muted">
-            {closedTrouble === 'unavailable' ? W.servicesDown : W.noAnswer}
+        {closedTroubles.length > 0 && (
+          <p role="status" data-task-trouble={closedTroubles[0]} className="m-0 mx-1 mb-2 rounded-sm border border-border-strong px-2.5 py-1.5 text-ui-sm text-fg-muted">
+            {closedTroubles[0] === 'unavailable' ? W.servicesDown : W.noAnswer}
           </p>
         )}
-        {listed.shown === 0 ? (
+        {listed.shown === 0 && closedStubs.length === 0 ? (
           narrowed(view.closed.filters) ? (
             <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} />
           ) : (
@@ -377,11 +570,8 @@ export function TaskList(props: TaskListProps) {
           )
         ) : (
           <ul aria-label={W.closed} className="m-0 flex list-none flex-col gap-px p-0">
-            {listed.rows.map((task) => (
-              <Row key={task.id} task={task} set={closed.board.set} now={now} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
-                <ClosedSecond task={task} now={now} />
-              </Row>
-            ))}
+            {listed.rows.map((task) => rowOf(task, (mac) => <ClosedSecond task={task} now={now} mac={mac} />))}
+            {closedStubs.map(stubRowOf)}
           </ul>
         )}
         <p className="m-0 px-2 pt-3 text-ui-sm text-fg-muted">{W.keptList}</p>
@@ -389,18 +579,27 @@ export function TaskList(props: TaskListProps) {
     );
   };
 
+  const troubled = parts.filter((part) => part.trouble !== null && part.board !== null);
+  const heads = parts.flatMap((part) => partLines(part, many, now));
+  // KS9: what a part could not draw, one line each at the list's foot
+  const feet = parts.flatMap((part) => {
+    if (part.machine === null) return [];
+    const name = part.machine.name;
+    return [...(part.copy !== null && part.copy.private > 0 ? [{ ref: part.machine.ref, note: 'private', text: W.privateMore(part.copy.private, name) }] : []), ...(part.unread > 0 ? [{ ref: part.machine.ref, note: 'unread', text: W.unreadOn(part.unread, name) }] : [])];
+  });
+
   return (
     <Tabs.Root value={tab} onValueChange={(next) => onTab(next as BoardTab)} className="flex min-h-0 min-w-0 flex-1 flex-col text-ui text-fg" data-task-list="">
       <div className="flex h-10 flex-none items-center gap-0.5 px-2">
         <Tabs.List aria-label={W.tabs} className="flex items-center gap-0.5">
           <Tabs.Trigger value="open" className={TAB}>
             {W.open}
-            {board?.ok && <span className="text-fg-muted tabular-nums">{boardCounts(board.board.tasks).open}</span>}
+            {(openReads.length > 0 || stubs.length > 0) && <span className="text-fg-muted tabular-nums">{openCount}</span>}
           </Tabs.Trigger>
           {later && (
             <Tabs.Trigger value="later" className={TAB}>
               {W.later}
-              <span className="text-fg-muted tabular-nums">{deferredTasks.length}</span>
+              <span className="text-fg-muted tabular-nums">{allOpen.filter(isDeferred).length}</span>
             </Tabs.Trigger>
           )}
           <Tabs.Trigger value="closed" className={TAB}>
@@ -408,22 +607,27 @@ export function TaskList(props: TaskListProps) {
           </Tabs.Trigger>
         </Tabs.List>
       </div>
-      {tabRead?.ok && (
+      {tabRead.length > 0 && (
         <>
-          <Toolbar tab={tab} tasks={tabTasks} set={tabRead.board.set} view={view} onView={onView} search={search} onSearch={onSearch} />
+          <Toolbar tab={tab} tasks={tab === 'open' ? openTasks.filter((task) => !isDeferred(task)) : tab === 'later' ? openTasks.filter(isDeferred) : closedTasks} set={tab === 'closed' ? lowestSet(closedReads) : openSet} view={view} onView={onView} search={search} onSearch={onSearch} macs={macs} machine={machine} onMachine={onMachine} />
           {hidden.shown < hidden.total && <Hidden shown={hidden.shown} total={hidden.total} blocking={hidden.blocking} onShowAll={hidden.shown > 0 ? showAll : null} />}
         </>
       )}
-      {(second.length > 0 || (trouble !== null && board !== null)) && (
+      {(second.length > 0 || troubled.length > 0 || heads.length > 0) && (
         <div className="flex flex-none flex-col gap-1.5 px-3 pb-1">
-          {trouble !== null && board !== null && (
-            <p role="status" data-task-trouble={trouble} className="m-0 rounded-sm border border-border-strong px-2.5 py-1.5 text-ui-sm text-fg-muted">
-              {trouble === 'unavailable' ? W.servicesDown : W.noAnswer}
+          {heads.map((line) => (
+            <p key={`${line.ref}-${line.note}`} role="status" data-task-part={line.note} data-task-machine={line.ref} title={line.title} className="m-0 text-ui-sm text-fg-muted">
+              {line.text}
             </p>
-          )}
+          ))}
+          {troubled.map((part, index) => (
+            <p key={part.machine?.ref ?? index} role="status" data-task-trouble={part.trouble!} className="m-0 rounded-sm border border-border-strong px-2.5 py-1.5 text-ui-sm text-fg-muted">
+              {part.trouble === 'unavailable' ? W.servicesDown : W.noAnswer}
+            </p>
+          ))}
           {second.map((note) => (
             <div key={note.task} role="status" data-task-second={note.task} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1.5 pr-1.5 pl-2.5 text-fg">
-              <span className="min-w-0 flex-1">{W.second[note.state](note.task)}</span>
+              <span className="min-w-0 flex-1">{W.second[note.state](refOfKey(note.task).task)}</span>
               <NamedGlyph label={W.closeNote} onClick={() => onCloseNote(note.task)} className={CLOSE}>
                 <CloseIcon />
               </NamedGlyph>
@@ -442,6 +646,15 @@ export function TaskList(props: TaskListProps) {
       <Tabs.Content value="closed" className={PANEL}>
         {closedList()}
       </Tabs.Content>
+      {feet.length > 0 && (
+        <div className="flex flex-none flex-col gap-0.5 border-t border-border px-4 py-1.5">
+          {feet.map((foot) => (
+            <p key={`${foot.ref}-${foot.note}`} data-task-part={foot.note} data-task-machine={foot.ref} className="m-0 text-ui-sm text-fg-muted">
+              {foot.text}
+            </p>
+          ))}
+        </div>
+      )}
     </Tabs.Root>
   );
 }

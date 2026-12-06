@@ -11,12 +11,15 @@
 // in static mode (an attached renderer's Markdown node), and every prefix of it would land in the cache. A parse with the
 // HTML constructs kept is never cached: `cache` applies only where `html` is absent, so no text's parse in one mode is
 // served for, or stored from, the other.
+// The hosted store's H7 (S19; docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md): a surface whose host says
+// no diagram is drawn passes `diagrams={false}`, and every `mermaid` fence is then its code (MermaidFence), the diagram's
+// module never requested; the transcript passes none and draws diagrams as before.
 import { useMemo, type ComponentProps, type ComponentType } from 'react';
 import { Streamdown, type ExtraProps } from 'streamdown';
 import type { Root } from 'hast';
 import type { Plugin } from 'unified';
 import { useTranscriptContext } from '../context';
-import { MermaidFence } from './MermaidFence';
+import { DiagramsContext, MermaidFence } from './MermaidFence';
 import { STREAMDOWN_OPTIONS } from './options';
 import { remarkLiteralHtml } from './sanitize';
 import { code, math } from './plugins';
@@ -42,6 +45,7 @@ export interface MarkdownProps {
   image?: ComponentType<ComponentProps<'img'> & ExtraProps>; // draws every image in place of TranscriptImage; the transcript passes none
   html?: 'constructs'; // the parser keeps CommonMark's HTML block and inline HTML for the caller's `decorate`; the transcript passes none
   cache?: boolean; // the text is finished and will not change: keep its parse (ignored while live, and where `html` is passed)
+  diagrams?: boolean; // false: a closed `mermaid` fence is drawn as code and mermaid is never loaded for it (S19); default on
 }
 
 const wholeDocument = (text: string) => [text];
@@ -51,7 +55,7 @@ const wholeDocument = (text: string) => [text];
 // different processors in Streamdown's processor cache, which is keyed by the plugins' names.
 const STATIC_REMARK = [remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins];
 
-export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false }: MarkdownProps) {
+export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false, diagrams = true }: MarkdownProps) {
   const { offscreen } = useTranscriptContext();
   const markdown = useMemo(() => (live ? holdBackTable(text) : text), [text, live]);
   // find's off-screen drawing keeps the words it reads itself: it leaves the shared cache alone; and a parse that keeps the
@@ -72,21 +76,23 @@ export function Markdown({ markdown: text, live, decorate, link, image, html, ca
   const shown = offscreen ? OFFSCREEN_PLUGINS : PLUGINS;
   const plugins = useMemo(() => (html === 'constructs' && decorate ? { ...shown } : shown), [shown, html, decorate]);
   return (
-    <Streamdown
-      {...STREAMDOWN_OPTIONS}
-      remarkPlugins={remarkPlugins}
-      rehypePlugins={rehypePlugins}
-      components={components}
-      parseMarkdownIntoBlocksFn={decorate ? wholeDocument : undefined}
-      mode={live ? 'streaming' : 'static'}
-      isAnimating={live}
-      caret={live ? 'block' : undefined}
-      parseIncompleteMarkdown={live}
-      plugins={plugins}
-      dir="auto"
-      className={live ? 'transcript-prose transcript-prose-live' : 'transcript-prose'}
-    >
-      {markdown}
-    </Streamdown>
+    <DiagramsContext.Provider value={diagrams}>
+      <Streamdown
+        {...STREAMDOWN_OPTIONS}
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
+        components={components}
+        parseMarkdownIntoBlocksFn={decorate ? wholeDocument : undefined}
+        mode={live ? 'streaming' : 'static'}
+        isAnimating={live}
+        caret={live ? 'block' : undefined}
+        parseIncompleteMarkdown={live}
+        plugins={plugins}
+        dir="auto"
+        className={live ? 'transcript-prose transcript-prose-live' : 'transcript-prose'}
+      >
+        {markdown}
+      </Streamdown>
+    </DiagramsContext.Provider>
   );
 }
