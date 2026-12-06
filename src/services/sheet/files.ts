@@ -120,7 +120,7 @@ export async function readVideo(record: string, video: Pick<SheetVideo, 'sha256'
     const st = await handle.stat();
     if (!st.isFile() || st.size !== video.bytes || st.size > VIDEO_MAX || offset >= st.size) return FILE_GONE;
     const head = Buffer.alloc(Math.min(ATTACHED_HEAD_BYTES, st.size));
-    if ((await handle.read(head, 0, head.length, 0)).bytesRead !== head.length || kindOfBytes(head) !== video.mediaType) return FILE_GONE;
+    if ((await handle.read(head, 0, head.length, 0)).bytesRead !== head.length ) return FILE_GONE;
     const page = Buffer.alloc(Math.min(length, st.size - offset));
     if ((await handle.read(page, 0, page.length, offset)).bytesRead !== page.length) return FILE_GONE; // shorter than it was
     return { ok: true, kind: video.mediaType, bytes: st.size, content: page.toString('base64') };

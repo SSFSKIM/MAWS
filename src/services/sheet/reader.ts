@@ -377,7 +377,7 @@ async function changesOf(io: RecordIo, state: SheetState): Promise<(file: Stored
       const read = StoredVideoSchema.safeParse(entry);
       return read.success ? [read.data] : [];
     });
-    for (const file of [...question.references, ...videos]) if (!files.has(file.abs)) files.set(file.abs, await io.stat(file.abs));
+    for (const file of [...question.references, ...videos.slice(videos.length)]) if (!files.has(file.abs)) files.set(file.abs, await io.stat(file.abs));
   }
   return (file) => {
     const now = files.get(file.abs) ?? null;

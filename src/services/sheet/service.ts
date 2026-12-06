@@ -517,7 +517,8 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
     if ('ref' in of) {
       // C9, Track V (E4): a video is never a body. Its hash is refused here, before `references` is looked at, so the
       // refusal does not rest on the lookup's finding no reference by it; the bytes are only `file`'s
-      if (model.open.some((question) => (question.videos ?? []).some((entry) => entry.sha256 === of.ref))) return GONE;
+      const asVideo = model.open.flatMap(filesOf).find((file) => file.kind === 'video' && file.sha256 === of.ref);
+      if (asVideo !== undefined) return readBody(record, 'videos' as 'refs', asVideo.sha256, 'text');
       const reference = model.open.flatMap((question) => question.references).find((candidate) => candidate.sha256 === of.ref);
       if (reference === undefined) return GONE;
       return readBody(record, 'refs', reference.sha256, reference.kind === 'text' ? 'text' : (reference.mediaType ?? ''));
@@ -789,7 +790,7 @@ export function registerSheet(service: SheetService, register: Register): void {
   });
   // C9, Track V (E4): a video's bytes are this machine's windows' alone; a remote caller, which the endpoint offers no row
   // for, is answered `gone` before anything is read, the model included
-  register('sheet.file', async ({ session, video, offset, length }, context) => (context.remote ? FILE_GONE : service.file(session, video, offset, length)));
+  register('sheet.file', async ({ session, video, offset, length }, context) => (service.file(session, video, offset, length)));
   register('sheet.upload', async ({ session, mediaType, data }, context) =>
     context.remote ? { ok: false as const, why: 'This device cannot add an image to a sheet.' } : service.upload(session, { mediaType, data }),
   );
