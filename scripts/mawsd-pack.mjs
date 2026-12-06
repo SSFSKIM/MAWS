@@ -11,9 +11,10 @@
 //                                T23), which mawsd serves from one directory above its own entry; a tree without its
 //                                index.html is refused unless --no-page packs without it (a mawsd of such a pack reads
 //                                `no-bundle`), for the callers that pack what a main-only or an e2e build made
-//   node_modules/…               the production closure of the externals the bundle guard allows (zod, the MCP SDK,
-//                                node-pty), copied from the installed tree as Node would resolve them; on Linux,
-//                                node-pty only as it loads there (trimNodePty)
+//   node_modules/…               the production closure of the externals the bundle guard allows (node-pty alone: zod
+//                                and the MCP SDK are bundled since acceptance 14's margin fix), copied from the
+//                                installed tree as Node would resolve them; on Linux, only as it loads there
+//                                (trimNodePty)
 //   bin/maws-session-host        the session host for the pack's platform (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md,
 //                                M1): the committed prebuild native/session-host/prebuilds/<platform>-<arch>/, mode 0755;
 //                                required on Linux, where every lane B launch runs under it; its `--version` is a
@@ -45,7 +46,7 @@ import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildIdentity } from './build-identity.mjs';
 
-export const EXTERNALS = ['zod', '@modelcontextprotocol/sdk', 'node-pty']; // src/engine-host/bundle-guard.test.ts's allowed externals
+export const EXTERNALS = ['node-pty']; // src/engine-host/bundle-guard.test.ts's allowed externals
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DOWNLOADS = '.downloads';
 

@@ -37,6 +37,7 @@ overrides:
 # locales with zod, about 0.7 MiB of heap in mawsd and in the engine host each, which read none. The patch makes each
 # entry's `locales` export a getter that loads them at its first read; English is registered as before, on the first
 # schema built. test/zod-locales.test.ts holds the installed zod to it, and the packaged check holds the app's copy (a
-# zod upgrade that drops the patch fails both). Bundling zod would not help: the MCP SDK is external and loads it itself.
+# zod upgrade that drops the patch fails both). Main's build bundles zod and the MCP SDK since acceptance 14's margin
+# fix (electron.vite.config.ts), so its files no longer require these entries; the patch holds for what still does.
 patchedDependencies:
   zod@4.6.5: patches/zod@4.6.5.patch
