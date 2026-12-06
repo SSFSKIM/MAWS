@@ -9,14 +9,14 @@
 // verdict, the run then ended with nothing printed. What became of a press is read from the double, what the door was
 // run with from its log, and what it kept from its `kept.json`.
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NO_CERTIFICATES, streamWriter, type PressFate, type Right, type StoreRecord } from 'org-protocol';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { SIGNER_NOW } from '../../apps/org-protocol/test-support/store-signer.ts';
 import { Authorizer, type AuthorizeContext } from '../../src/endpoint/authorize';
-import { journalFileName, type HostMessage } from '../../src/endpoint/message/journal';
+import { journalFileName, MessageJournal, type HostMessage } from '../../src/endpoint/message/journal';
 import { MessageKind } from '../../src/endpoint/message/kind';
 import { messagePresses } from '../../src/endpoint/message/press';
 import type { PressCheckContext } from '../../src/endpoint/press-check';
@@ -26,7 +26,7 @@ import type { DoorContext, KindAdmit } from '../../src/endpoint/store/kind';
 import { wordsDoor } from '../../src/mawsd/message-seam';
 import type { SpineRoot } from '../../src/services/spine-root';
 import { createWordsService } from '../../src/services/words/service';
-import { MESSAGE_KEPT_MS } from '../../src/shared/message-store/records';
+import { MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS } from '../../src/shared/message-store/records';
 import { pressOfProof, type WordsDoor } from '../../src/shared/message-store/reply';
 import { answered, nextKey, SIGNER_OTHER, SIGNER_OWNER, storeSigner } from './store-press-rig';
 import { StoreHub } from './store-hub';
@@ -213,12 +213,12 @@ async function world(options: { registry?: string } = {}) {
   };
 
   let recorded = Date.parse(SIGNER_NOW);
-  /** A reply to `to` (TERMINAL unless given) by the owner's Mac or the other member's, recorded at the hub; `over` lays fields over the press. */
-  const press = async (to = TERMINAL, by: 'owner' | 'other' = 'owner', over: Record<string, unknown> = {}) => {
+  /** A reply to `to` (TERMINAL unless given) by the owner's Mac or the other member's, recorded at the hub (in the millisecond of the press before it, where `sameMs`); `over` lays fields over the press. */
+  const press = async (to = TERMINAL, by: 'owner' | 'other' = 'owner', over: Record<string, unknown> = {}, sameMs = false) => {
     const line = { v: 1, key: randomUUID(), act: 'reply', session: to, text: 'Yes, push it once the tests pass.' };
     const fields = { key: nextKey('reply-key'), kind: 'message', record: null, bound: null, bytes: [], lines: [line], ...over } as Parameters<typeof s.native>[0];
     const signed = by === 'owner' ? await s.native(fields) : await s.native({ ...fields, member: SIGNER_OTHER, device: 'dev-other-mac' }, s.keys.otherChannel);
-    const at = new Date((recorded += 1)).toISOString();
+    const at = new Date(sameMs ? recorded : (recorded += 1)).toISOString();
     hub.record({ press: signed, recorded: at });
     return { key: signed.key, line, signed, at };
   };
@@ -556,8 +556,8 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
     expect(kept!.envelope).toEqual({
       v: 1,
       kind: 'message',
-      id: `${PROJECT}/${writer}/1`,
-      stream: { project: PROJECT, writer, seq: 1 },
+      id: `${PROJECT}/${writer}/${Date.parse(at)}`,
+      stream: { project: PROJECT, writer, seq: Date.parse(at) },
       whose: { of: 'session', session: TERMINAL, project: PROJECT, owners: [SIGNER_OWNER] },
       lapses: new Date(Date.parse(at) + MESSAGE_KEPT_MS).toISOString(),
       bytes: [],
@@ -610,6 +610,44 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
     w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
     await until(() => listed(w).includes(replyWriter(TERMINAL)), 'the reply’s stream listed again');
     expect(replies(w)).toHaveLength(1);
+  });
+
+  it('numbers a reply above one the project’s bound dropped unseen: the hub takes it as new, and the dropped one as gone', async () => {
+    const w = await world();
+    const first = w.start();
+    const a = await w.press();
+    first.d.connect();
+    await until(() => answered(w.fate(a.key)) && replies(w).length === 1, 'reply A on the hub');
+    await first.stop();
+    // with no daemon, so with no list between: the project fills with a held-nowhere session's messages, newer than A,
+    // until the bound drops A
+    const state = first.d.state.current;
+    const dir = state.messageJournalDir(state.storeOf()!);
+    const unheld = `${MACHINE}/${UNHELD}`;
+    const message = (seq: number) => JSON.stringify({ v: 1, project: PROJECT, writer: unheld, seq, session: UNHELD, from: '', text: `Report ${seq}.`, at: a.at, src: null, journaled: new Date(w.now()).toISOString(), notice: null });
+    appendFileSync(join(dir, journalFileName(PROJECT)), Array.from({ length: MESSAGE_KEPT_MAX - 1 }, (_, i) => `${message(i + 1)}\n`).join(''));
+    const journal = new MessageJournal({ dir, log: () => {} });
+    expect(journal.take({ project: PROJECT, session: UNHELD, event: { kind: 'message', writer: unheld, seq: MESSAGE_KEPT_MAX, text: 'Last.', from: '', ts: a.at, src: null } }, { news: false, private: false }, w.now())).toBe(true);
+    expect(journal.replyStreams()).toEqual([]);
+    const b = await w.press();
+    w.start();
+    await until(() => answered(w.fate(b.key)) && replies(w).some((r) => (r.body.reply as { key: string }).key === b.key), 'reply B on the hub');
+    await until(() => replies(w).length === 1, 'reply A gone from the hub');
+    const [kept] = replies(w);
+    expect(kept!.body.reply).toEqual({ key: b.key, at: b.at, text: b.line.text });
+    expect(kept!.envelope.stream).toEqual({ project: PROJECT, writer: replyWriter(TERMINAL), seq: Date.parse(b.at) });
+    expect(Date.parse(b.at)).toBeGreaterThan(Date.parse(a.at));
+  });
+
+  it('numbers two replies recorded in the same millisecond apart', async () => {
+    const w = await world();
+    const a = await w.press();
+    const b = await w.press(TERMINAL, 'owner', {}, true);
+    expect(b.at).toBe(a.at);
+    w.start();
+    await until(() => answered(w.fate(a.key)) && answered(w.fate(b.key)) && replies(w).length === 2, 'both replies on the hub');
+    const seqs = replies(w).map((r) => r.envelope.stream!.seq).sort((x, y) => x - y);
+    expect(seqs).toEqual([Date.parse(a.at), Date.parse(a.at) + 1]);
   });
 
   it('waits, with no receipt, where the journal cannot keep the reply, and journals it at the next try', async () => {

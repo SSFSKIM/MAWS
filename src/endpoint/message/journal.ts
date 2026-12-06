@@ -25,8 +25,8 @@
 // ask, which fsyncs each before it counts. A prune that fails is owed: no mark is given until it is done.
 //
 // MS17: it also keeps each reply the words door applied, once by the press's key, on a stream of its own (the session's
-// writer for an audience of one, the replier: `streamWriter(base, [member])`), numbered next above the highest it keeps
-// of that stream, in the project's file beside the messages, under the same thirty days, bound a project and removal.
+// writer for an audience of one, the replier: `streamWriter(base, [member])`), numbered by the press's recorded time in
+// milliseconds, or next above the highest it keeps of that stream where that is higher, in the project's file beside the messages, under the same thirty days, bound a project and removal.
 // A reply's line holds `member` and `key` where a message's holds `from`, `src` and `notice`, each closed, so neither is
 // ever read as the other. A reply never changes once journaled.
 //
@@ -313,20 +313,27 @@ export class MessageJournal {
   }
 
   /**
-   * MS17: keeps a reply the words door applied, once by its press's key, on the session's stream for its replier, next
-   * above the highest number that stream holds. True where it is kept now or was already; false where it could not be
+   * MS17: keeps a reply the words door applied, once by its press's key, on the session's stream for its replier,
+   * numbered by its recorded time in milliseconds or next above the highest number that stream holds, whichever is higher. True where it is kept now or was already; false where it could not be
    * (not readable, out of MS4's shape, past its thirty days or the project's bound, or not written): the caller waits.
    */
   takeReply(reply: ReplyTaken, now: number): boolean {
     if (!this.readable()) return false;
     const held = this.#held!;
     if (held.keys.has(reply.key)) return true; // a kept reply never changes
+    const recorded = Date.parse(reply.at);
+    if (!Number.isFinite(recorded)) {
+      this.#sayOnce('reply:time', 'endpoint: the message journal does not keep a reply (a time it cannot read), said once');
+      return false;
+    }
     const writer = streamWriter(reply.writer, [reply.member]);
+    // numbered by the press's recorded time, so a later press numbers above every earlier one with no high-water mark
+    // kept: a number the hub may still hold (a reply dropped by the project's bound, or lapsed) is never given again
     const highest = (held.projects.get(reply.project) ?? []).reduce((top, e) => (e.writer === writer ? Math.max(top, e.seq) : top), 0);
-    const journaled: JournaledReply = { project: reply.project, writer, seq: highest + 1, session: reply.session, member: reply.member, key: reply.key, at: reply.at, text: reply.text, journaled: new Date(now).toISOString() };
+    const journaled: JournaledReply = { project: reply.project, writer, seq: Math.max(recorded, highest + 1), session: reply.session, member: reply.member, key: reply.key, at: reply.at, text: reply.text, journaled: new Date(now).toISOString() };
     const error = replyError(journaled);
-    if (error !== null || !Number.isFinite(Date.parse(reply.at))) {
-      this.#sayOnce(`reply:${error ?? 'time'}`, `endpoint: the message journal does not keep a reply (${error ?? 'a time it cannot read'}), said once`);
+    if (error !== null) {
+      this.#sayOnce(`reply:${error}`, `endpoint: the message journal does not keep a reply (${error}), said once`);
       return false;
     }
     return this.#keep(journaled, now);
