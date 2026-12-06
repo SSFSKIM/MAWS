@@ -70,11 +70,11 @@ const named = (entry: Entry) => entry.header ?? questionSentence(entry.question)
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
-// One scene a run: each writes SHEET_LIVE_OUT afresh and spends the run's cap (SHEET_LIVE_C9=1 chooses C9's)
+// One scene a run: each writes SHEET_LIVE_OUT afresh and spends the run's cap (SHEET_LIVE_C9=1 chooses C9's). The other
+// is not declared, so nothing of it is set up (C9's browser among it)
 const C9_RUN = process.env.SHEET_LIVE_C9 === '1';
 
-test('the question sheet live: a terminal session asks on its sheet and is answered in MAWS (G2.a to G2.g)', async () => {
-  test.skip(C9_RUN, 'SHEET_LIVE_C9=1 runs the [c9-html] scene alone');
+if (!C9_RUN) test('the question sheet live: a terminal session asks on its sheet and is answered in MAWS (G2.a to G2.g)', async () => {
   test.setTimeout(35 * 60_000);
   // Teardown: each resource's release registered as it is acquired, run in reverse whatever happened; a release that
   // fails fails the run, after the others have run.
@@ -433,12 +433,24 @@ test('the question sheet live: a terminal session asks on its sheet and is answe
         failed.push(`${what}: ${String(error)}`);
       }
     }
-    log('teardown', { ok: failed.length === 0 && recording === null, failed, recording: recording === null ? null : String(recording), ...(spending && guardRecord(spending)) });
+    const verdict = spending && verdictOf(spending);
+    log('teardown', { ok: failed.length === 0 && recording === null && !verdict, failed, recording: recording === null ? null : String(recording), ...(verdict && { verdict: String(verdict) }), ...(spending && guardRecord(spending)) });
+    if (failure === null && verdict) failure = verdict;
     if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
     if (failure === null && recording !== null) failure = recording;
   }
   if (failure !== null) throw failure;
 });
+
+/** The guard's whole verdict once it has finished (a halt, or a request it refused), as an error, or null. */
+function verdictOf(guard: ModelStub): Error | null {
+  try {
+    guardClean(guard);
+    return null;
+  } catch (error) {
+    return error as Error;
+  }
+}
 
 /**
  * What the guard sent on and refused, for the run's record: the spend, each request's bound and cost, and what the cap
@@ -460,8 +472,7 @@ function guardRecord(guard: ModelStub): Record<string, unknown> {
 // app's side sheet runs each in a frame and draws the Markdown preview's and the context's blocks as text; then a page
 // paired to the same scratch machine does the same, by the same steps (previewsRead). Its evidence is SHEET_LIVE_OUT's
 // steps.jsonl (each step, the guard's spend), a picture of each surface, the record and the scrubbed transcript.
-test('[c9-html] the question sheet live: a terminal session asks with two HTML previews; each runs in a frame in the app and on the page (C9: L2, Acceptance 21)', async ({ browser }) => {
-  test.skip(!C9_RUN, 'SHEET_LIVE_C9=1 chooses this scene, alone');
+if (C9_RUN) test('[c9-html] the question sheet live: a terminal session asks with two HTML previews; each runs in a frame in the app and on the page (C9: L2, Acceptance 21)', async ({ browser }) => {
   test.setTimeout(20 * 60_000);
   const releases: { what: string; run: () => unknown }[] = [];
   const own = (what: string, run: () => unknown) => releases.push({ what, run });
@@ -578,14 +589,9 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
         failed.push(`${what}: ${String(error)}`);
       }
     }
-    log('c9-html/teardown', { ok: failed.length === 0 && recording === null, failed, recording: recording === null ? null : String(recording), ...(guard && guardRecord(guard)) });
-    if (failure === null && guard) {
-      try {
-        guardClean(guard);
-      } catch (error) {
-        failure = error;
-      }
-    }
+    const verdict = guard && verdictOf(guard);
+    log('c9-html/teardown', { ok: failed.length === 0 && recording === null && !verdict, failed, recording: recording === null ? null : String(recording), ...(verdict && { verdict: String(verdict) }), ...(guard && guardRecord(guard)) });
+    if (failure === null && verdict) failure = verdict;
     if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
     if (failure === null && recording !== null) failure = recording;
   }

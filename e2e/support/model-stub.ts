@@ -252,6 +252,10 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
   let preflighted: Promise<string> | null = null; // the one preflight, once begun
   let preflightRecord: { servedBy: string | null; status: number; costUsd: number; error?: string } | null = null;
   const bookers = new Map<number, (cost: number, unaccounted: string | null) => void>(); // each in-flight request's booking
+  // each forward from its admission until it is sent (then inFlight holds it), refused or given up: what a settle waits for
+  const admitted = new Set<number>();
+  const cut = new Set<number>(); // admitted forwards a settle gave up waiting for: refused if they reach their send
+  let preflightOut: { bound: number; booked: boolean } | null = null; // the preflight while its answer is out
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -330,20 +334,27 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     const body = JSON.stringify({ ...record.body, model: f.model });
     const out: Record<string, string> = {};
     for (const [key, value] of Object.entries(headers)) if (typeof value === 'string' && !['host', 'content-length', 'connection', 'accept-encoding'].includes(key)) out[key] = value;
+    // admitted: a settle waits for it from here, through its preflight and its count, until it is sent (then booked) or
+    // ends unsent; send puts it in flight in the same turn, so no settle sees it in neither
+    admitted.add(record.n);
     void (async () => {
-      // the price holds for one model: the gateway is shown to serve it before anything is paid for
-      if (f.served) {
-        try {
-          await preflight(out);
-        } catch {
-          return refuse(`no request goes on to the real model: ${halted ?? 'its preflight failed'}`);
+      try {
+        // the price holds for one model: the gateway is shown to serve it before anything is paid for
+        if (f.served) {
+          try {
+            await preflight(out);
+          } catch {
+            return refuse(`no request goes on to the real model: ${halted ?? 'its preflight failed'}`);
+          }
         }
+        if (!f.count) return send(f, record, res, body, out, boundOf(body, maxTokens, f.price), 'bytes');
+        const tokens = await countOf(f.url, out, record.body, f.model);
+        if (res.destroyed || res.socket?.destroyed === true) return void (record.error = 'the engine gave up on it while it was counted, so it was not sent on');
+        // what the count does not take but the request carries is bounded by its bytes, a token each
+        send(f, record, res, body, out, tokens === null ? boundOf(body, maxTokens, f.price) : countedBoundOf(tokens + uncountedBytes(record.body), maxTokens, f.price), tokens === null ? 'bytes' : 'count');
+      } finally {
+        admitted.delete(record.n);
       }
-      if (!f.count) return send(f, record, res, body, out, boundOf(body, maxTokens, f.price), 'bytes');
-      const tokens = await countOf(f.url, out, record.body, f.model);
-      if (res.destroyed || res.socket?.destroyed === true) return void (record.error = 'the engine gave up on it while it was counted, so it was not sent on');
-      // what the count does not take but the request carries is bounded by its bytes, a token each
-      send(f, record, res, body, out, tokens === null ? boundOf(body, maxTokens, f.price) : countedBoundOf(tokens + uncountedBytes(record.body), maxTokens, f.price), tokens === null ? 'bytes' : 'count');
     })();
   }
 
@@ -359,6 +370,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
   function send(f: NonNullable<ModelStubOptions['forward']>, record: ModelRequest, res: import('node:http').ServerResponse, body: string, out: Record<string, string>, bound: number, boundBy: 'count' | 'bytes'): void {
     const refuse = (message: string) => refused(record, res, message);
     if (closing) return closed(record, res);
+    if (cut.delete(record.n)) return refuse('it was still being prepared when the run settled its spend, so it was not sent on');
     if (halted !== null) return refuse(`no request goes on to the real model: ${halted}`);
     const reserved = reservedUsd();
     // a refused request keeps its bound and how it was bounded (a dry run under a tiny cap reads both)
@@ -445,9 +457,17 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     if (spent + reservedUsd() + bound > f.capUsd) throw new Error(`the live run's cap of US$${f.capUsd} leaves no room for its preflight`);
     const before = spent;
     let answered = 0;
+    const out = (preflightOut = { bound, booked: false });
+    // charged once: by its answer, or by a settle that gave up waiting for it (at its bound)
+    const charge = (cost: number) => {
+      if (!out.booked) spent += cost;
+      out.booked = true;
+    };
     const fail = (why: string): never => {
       // a 429 is the gateway's refusal to serve: the run is not run, and nothing paid goes on
-      halted = answered === 429 ? `not run: the gateway answered the preflight under ${f.model} 429 ${why}` : `the preflight under ${f.model} ${why}`;
+      out.booked = true;
+      preflightOut = null;
+      halted ??= answered === 429 ? `not run: the gateway answered the preflight under ${f.model} 429 ${why}` : `the preflight under ${f.model} ${why}`;
       preflightRecord = { servedBy: null, status: answered, costUsd: spent - before, error: halted };
       throw new Error(halted);
     };
@@ -463,25 +483,27 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       req.end(body);
     }).catch((error: unknown) => {
       // a connection never made was never billed; anything later may have been
-      if ((error as NodeJS.ErrnoException).code !== 'ECONNREFUSED') spent += bound;
+      if ((error as NodeJS.ErrnoException).code !== 'ECONNREFUSED') charge(bound);
       return fail(`failed: ${String(error)}`);
     });
     answered = status;
-    let parsed: { model?: unknown; usage?: StubUsage } = {};
-    try {
-      parsed = JSON.parse(text) as typeof parsed;
-    } catch {
-      // judged below
-    }
-    const usage = usageOf(parsed.usage);
-    // an error answer is not billed
+    // an error answer is not billed, whatever its body
     if (status === 429) return fail(`(${text.slice(0, 300)})`);
     if (status >= 400) return fail(`was answered ${status}: ${text.slice(0, 500)}`);
+    let parsed: { model?: unknown; usage?: unknown } = {};
+    try {
+      const whole: unknown = JSON.parse(text);
+      if (whole !== null && typeof whole === 'object' && !Array.isArray(whole)) parsed = whole as typeof parsed;
+    } catch {
+      // judged below: no usage
+    }
+    const usage = usageOf(parsed.usage);
     if (usage === null) {
-      spent += bound;
+      charge(bound);
       return fail(`was answered ${status} with no usage that can be accounted; its bound is booked`);
     }
-    spent += costOf(usage, f.price);
+    charge(costOf(usage, f.price));
+    if (preflightOut === out) preflightOut = null;
     const servedBy = typeof parsed.model === 'string' ? parsed.model : null;
     if (servedBy === null) return fail(`was answered ${status} naming no model`);
     if (f.served && !f.served.test(servedBy)) return fail(`was served by ${servedBy}, which the price is not for`);
@@ -494,10 +516,22 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     await settle(timeoutMs);
   }
 
+  // Waits for every forward admitted (through its preflight and its count) and every request in flight, then books at its
+  // bound what is still out: a request in flight, and the preflight; an admitted forward not yet sent is refused when it
+  // reaches its send
   async function settle(timeoutMs: number): Promise<void> {
     const deadline = Date.now() + timeoutMs;
-    while (inFlight.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-    for (const [n, book] of [...bookers]) book(inFlight.get(n) ?? 0, `it was still in flight when the run settled its spend (after ${timeoutMs} ms)`);
+    while ((admitted.size > 0 || inFlight.size > 0 || preflightOut !== null) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    const after = `(after ${timeoutMs} ms)`;
+    for (const [n, book] of [...bookers]) book(inFlight.get(n) ?? 0, `it was still in flight when the run settled its spend ${after}`);
+    const pending = preflightOut;
+    if (pending !== null && !pending.booked) {
+      spent += pending.bound;
+      pending.booked = true;
+      preflightOut = null;
+      halted ??= `the preflight was still out when the run settled its spend ${after}; its bound of US$${pending.bound.toFixed(4)} is booked`;
+    }
+    for (const n of admitted) cut.add(n);
   }
 
   function reservedUsd(): number {

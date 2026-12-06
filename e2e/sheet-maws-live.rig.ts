@@ -314,7 +314,7 @@ const test = base.extend<{ w: World }, { worldW: World }>({
         if (!cfg.keep) execFileSync('/bin/rm', ['-rf', s.root]);
       }
       if (unkept !== null) throw new Error(`the run’s evidence could not be kept: ${String(unkept)}`);
-      if (stub.halted() !== null) throw new Error(`the guard halted the run: ${stub.halted()}`);
+      guardClean(stub); // the guard's whole verdict once it has finished: a halt, or any request it refused
     },
     { scope: 'worker', timeout: 5 * 60_000 },
   ],
