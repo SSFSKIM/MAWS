@@ -906,7 +906,7 @@ describe('the board’s service and deferrals', { timeout: 30_000 }, () => {
       ['t3', null, [{ until: '2099-12-10' }, null]],
     ]);
     const one = await board.task('t2');
-    expect(one.ok && one.task !== null && [one.set, one.task.deferred?.text]).toEqual([9, 'after the release']);
+    expect(one.ok && one.task !== null && [one.set, one.task.deferred?.text]).toEqual([11, 'after the release']);
   });
 
   it('drops every `deferred` of a reader older than the set’s version 8, on each task and each outcome, which it hands on unjudged (L14)', async () => {

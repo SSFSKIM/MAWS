@@ -18,7 +18,8 @@ function pinnedFiles(): string[] {
     for (const entry of readdirSync(dir)) {
       const path = join(dir, entry);
       if (statSync(path).isDirectory()) walk(path);
-      else if (/\/tasks\/files\/[0-9a-f]{64}\.[a-z]+$/.test(path) || /\/src\/[^/]+$/.test(path) || path.endsWith('/stdin.bin')) out.push(path);
+      // a `.linked` copy (the set's version 11: a file a task's words link to, B9's) is no attached file, whatever its bytes
+      else if ((/\/tasks\/files\/[0-9a-f]{64}\.[a-z]+$/.test(path) && !path.endsWith('.linked')) || /\/src\/[^/]+$/.test(path) || path.endsWith('/stdin.bin')) out.push(path);
     }
   };
   walk(FIXTURES);

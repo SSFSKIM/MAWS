@@ -23,7 +23,6 @@ import {
   deliveredLine, deliveredProblems, SET_B10, showTime,
 } from './board-live';
 import { SET_DEFERS, SET_DISMISS, SET_REOPENS } from '@shared/task-board/model';
-import { BOARD_WORDS } from '../../src/renderer/src/task-board/copy';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
   root: '/work/maws',
@@ -1201,13 +1200,14 @@ describe('B10’s step: a notice delivered, as `task show` and the card say it',
   });
 
   it('matches the card’s whole line: the clock where the time is today’s, the day and clock where it is not, any space in the time', () => {
+    const delivered = (who: string, at: string) => `Delivered to ${who} at ${at}`; // K68 as copy.ts writes it, which tsconfig.node.json does not list
     const at = new Date(2026, 11, 6, 14, 2).toISOString();
-    const today = deliveredLine(BOARD_WORDS.delivered, 'relay-fix', at, new Date(2026, 11, 6, 18, 0).getTime());
+    const today = deliveredLine(delivered, 'relay-fix', at, new Date(2026, 11, 6, 18, 0).getTime());
     expect(today.test('Delivered to relay-fix at 2:02 PM')).toBe(true);
     expect(today.test('Delivered to relay-fix at 2:02\u202fPM')).toBe(true);
     expect(today.test('Delivered to relay-fix at 2:03 PM')).toBe(false);
     expect(today.test('Delivered to relay-fix at 2:02 PM, again')).toBe(false);
-    const later = deliveredLine(BOARD_WORDS.delivered, 'session 5eed0010', at, new Date(2026, 11, 7, 9, 0).getTime());
+    const later = deliveredLine(delivered, 'session 5eed0010', at, new Date(2026, 11, 7, 9, 0).getTime());
     expect(later.test('Delivered to session 5eed0010 at Dec 6, 2:02 PM')).toBe(true);
     expect(later.test('Delivered to session 5eed0010 at 2:02 PM')).toBe(false);
   });

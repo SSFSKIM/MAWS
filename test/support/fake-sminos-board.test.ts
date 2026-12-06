@@ -51,6 +51,16 @@ const store = (home: string): string => readFileSync(join(home, 'tasks', 'state.
 const json = (text: string): unknown => JSON.parse(text);
 const lineOf = (name: string): string => boardStep(name).stdin!.trimEnd();
 
+type Holder = Record<string, unknown> & { comments?: Record<string, unknown>[] };
+/**
+ * A reader's answer (a listing's tasks, or a shown task) less B9's `links` on each task and comment: the one field of the
+ * set's version 11 the stand-in leaves to B9's M2, since MAWS's model takes none yet (B10's M2).
+ */
+const withoutLinks = (answer: unknown) => {
+  const copy = structuredClone(answer) as { tasks?: Holder[]; task?: Holder };
+  for (const task of [...(copy.tasks ?? []), ...(copy.task ? [copy.task] : [])]) for (const holder of [task, ...(task.comments ?? [])]) delete holder.links;
+  return copy;
+};
 describe('the board’s stand-in, its door', { timeout: 30_000 }, () => {
   it.each(doorSteps().map((name) => ({ name })))('replays $name to the pin’s output and store, and its waiting reads under the model', ({ name }) => {
     const home = tempDir();
@@ -618,7 +628,7 @@ describe('the board’s stand-in, at the set’s version 9 and playing version 8
     const step = boardStep(name);
     const ran = standIn(home, step.argv, '', noName());
     expect(ran.code).toBe(step.exit);
-    expect(json(ran.stdout)).toEqual(json(step.stdout));
+    expect(json(ran.stdout)).toEqual(withoutLinks(json(step.stdout)));
     expect((step.argv.includes('show') ? BoardShownSchema : BoardSnapshotSchema).safeParse(json(ran.stdout)).error).toBeUndefined();
     expect(store(home)).toBe(storeOf(name, 'after')); // a reader writes nothing
   });
@@ -699,12 +709,6 @@ describe('the board’s stand-in, at the set’s version 11 and playing versions
   };
   const noName = () => knob('FAKE_SMINOS_TARGETS', { '5eed0000-0000-4000-8000-0000000000a1': { project_name: null } });
   type Shown = { set?: number; task: { links?: unknown; comments: { links?: unknown }[]; outcomes: { key: string; delivery?: unknown }[] } };
-  /** A reader's answer less B9's `links`, on the task and each comment: the one field of the set's version 11 the stand-in leaves to B9's M2. */
-  const withoutLinks = (answer: unknown) => {
-    const copy = structuredClone(answer) as { task: Record<string, unknown> & { comments: Record<string, unknown>[] } };
-    for (const holder of [copy.task, ...copy.task.comments]) delete holder.links;
-    return copy;
-  };
   const shownOf = (home: string, knobs: Record<string, string> = {}) => json(standIn(home, ['task', 'show', 't1', '--json'], '', knobs).stdout) as Shown;
 
   it('prints the pin’s reader step `show-delivery` as the pin’s reader does, given the deliveries it judged, but for B9’s `links`', () => {
@@ -713,7 +717,7 @@ describe('the board’s stand-in, at the set’s version 11 and playing versions
     const step = boardStep(DELIVERY_STEP);
     const ran = standIn(home, step.argv, '', { ...noName(), ...knob('FAKE_SMINOS_BOARD_RECEIPTS', pinDeliveries()) });
     expect(ran.code).toBe(step.exit);
-    expect(json(ran.stdout)).toEqual(json(step.stdout));
+    expect(json(ran.stdout)).toEqual(withoutLinks(json(step.stdout)));
     expect(BoardShownSchema.safeParse(json(ran.stdout)).error).toBeUndefined();
     expect(store(home)).toBe(storeOf(DELIVERY_STEP, 'after')); // a reader writes nothing
   });
