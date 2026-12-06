@@ -404,10 +404,10 @@ describe('the Background tasks card', () => {
     offs.push(registerRemoteTaskFeed((id) => (id === REMOTE ? (onGraph) => (onGraph(applyTaskEvents(emptyGraph(), [started('r1', 1), ...nested('r1', 'r2', 2)])), () => {}) : null)));
     render(column(REMOTE));
     await act(async () => {});
-    expect(cardNames()).toEqual(['Agents']);
+    expect(cardNames()).toEqual(['Session', 'Agents']); // its listing's card first (the owner's decision, 2026-12-06)
     expect(tree()).toEqual(['r1 (+1)▸']);
     act(() => noteLaneAJobs(REMOTE, [{ taskId: 'bremote1', kind: 'shell', toolUseId: 'toolu_bremote1', startedAt: T, description: 'run the suites', outputFile: null, status: 'running' }]));
-    expect(cardNames()).toEqual(['Agents', 'Background']);
+    expect(cardNames()).toEqual(['Session', 'Agents', 'Background']);
     expect(taskRows()).toEqual(['bremote1']);
   });
 });
