@@ -25,8 +25,8 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
-/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, 20 to 29 B7's and 30 to 37 B8's, the dry run's alone. */
-export const LAST_STEP = 37;
+/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, 20 to 29 B7's, 30 to 37 B8's M3's and 38 to 45 its M6's, the dry run's alone. */
+export const LAST_STEP = 45;
 /** A live run's last step: B6's steps never run in one (M6's Decisions), so a live run that reaches 11 is whole. */
 export const LIVE_LAST_STEP = 11;
 
@@ -1033,6 +1033,7 @@ export interface ShellDeferral {
   name: string;
   args: string[];
   asAsker: boolean; // run inside the asker's session (a revise), not from the terminal the door verbs need
+  asSecond?: boolean; // run inside the second member's session (a door verb it is refused), M6's
   exit: number;
   verdict?: Record<string, unknown>;
   printed?: string;
@@ -1065,24 +1066,217 @@ export function shellDeferralProblems(want: ShellDeferral, got: { status: number
   return problems;
 }
 
+/** What a shell command of a terminal step answered: its exit, its verdict where its last line is one, and that line. */
+export type ShellRan = Record<string, { status: number | null; answer: Record<string, unknown> | null; printed: string }>;
+
 /**
- * The terminal step run through a rig's shell, in order, each command's answer held to `shellDeferrals`'; `afterDefer`
- * runs once the first `defer` has returned (the board read within two seconds of it). Answers what each command
+ * A terminal step's commands run through a rig's shell, in order, each held to its own exit and answer
+ * (`shellDeferralProblems`), each in the session it names (the asker's, or the second member's) or none; `after` runs
+ * once the command named `afterName` has returned (the board read within two seconds of it). Answers what each command
  * answered, as evidence, and stops at the first command that answered wrong.
  */
-export async function runShellDeferrals<T>(
+export async function runShellSteps<T>(
   shell: (args: string[], extra: Record<string, string>) => Promise<{ status: number | null; stdout: string; stderr: string }>,
-  o: { task: string; until: string; title: string; asker: Record<string, string>; afterDefer(returnedAt: number): Promise<T> },
-): Promise<{ ran: Record<string, { status: number | null; answer: Record<string, unknown> | null; printed: string }>; afterDefer: T }> {
-  const ran: Record<string, { status: number | null; answer: Record<string, unknown> | null; printed: string }> = {};
+  wants: readonly ShellDeferral[],
+  o: { asker: Record<string, string>; second?: Record<string, string>; afterName: string; after(returnedAt: number): Promise<T> },
+): Promise<{ ran: ShellRan; after: T }> {
+  const ran: ShellRan = {};
   let after: { value: T } | null = null;
-  for (const want of shellDeferrals(o.task, o.until, o.title)) {
-    const got = await shell(want.args, want.asAsker ? o.asker : {});
+  for (const want of wants) {
+    const got = await shell(want.args, want.asAsker ? o.asker : want.asSecond === true ? (o.second ?? {}) : {});
     const returnedAt = Date.now();
     ran[want.name] = { status: got.status, answer: verdictLine(got.stdout), printed: got.stdout.trim().split('\n').at(-1) ?? '' };
     const problems = shellDeferralProblems(want, got);
     if (problems.length > 0) throw new Error(`the terminal step: ${problems.join('; ')}`);
-    if (want.name === 'defer') after = { value: await o.afterDefer(returnedAt) };
+    if (want.name === o.afterName) after = { value: await o.after(returnedAt) };
   }
-  return { ran, afterDefer: after!.value };
+  return { ran, after: after!.value };
 }
+
+/**
+ * B8's terminal step run through a rig's shell, in order, each command's answer held to `shellDeferrals`'; `afterDefer`
+ * runs once the first `defer` has returned (the board read within two seconds of it).
+ */
+export async function runShellDeferrals<T>(
+  shell: (args: string[], extra: Record<string, string>) => Promise<{ status: number | null; stdout: string; stderr: string }>,
+  o: { task: string; until: string; title: string; asker: Record<string, string>; afterDefer(returnedAt: number): Promise<T> },
+): Promise<{ ran: ShellRan; afterDefer: T }> {
+  const { ran, after } = await runShellSteps(shell, shellDeferrals(o.task, o.until, o.title), { asker: o.asker, afterName: 'defer', after: o.afterDefer });
+  return { ran, afterDefer: after };
+}
+
+// ---- B8's M6 steps (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M6's Concrete Steps) -----------------
+/**
+ * The set's version from which M6's steps run: the board's SET_DISMISS (src/shared/task-board/model.ts, held equal by
+ * the test), the door that takes a `dismiss`, a session's `done` and any session's `reopen`, and readers that say who
+ * closed a task.
+ */
+export const SET_B8_CLOSERS = 9;
+
+/** The session a session's done or reopen records (§43): its thread, the session, its alias and project. */
+export interface Closer {
+  thread: string | null;
+  session: string;
+  alias: string | null;
+  project: string | null;
+}
+
+/** A closing as `sminos task show --json` gives it: from the set's version 9 with its closer and the dismissal's mark. */
+export interface StoreClosing {
+  how: string;
+  seq: number;
+  at: string;
+  text: string;
+  by?: Closer;
+  dismissed?: boolean;
+}
+
+/** An outcome as `show --json` gives it at the set's version 9: who made another session's done or reopen, null for the human's. */
+export interface CloserOutcome extends DeferOutcome {
+  revision?: number;
+  by?: Closer | null;
+}
+
+/** A task as `show --json` gives it at the set's version 9, as far as how it closed and who closed it. */
+export interface ClosedStoreTask {
+  id: string;
+  state: string;
+  revision: number;
+  closed?: StoreClosing | null;
+  closings?: StoreClosing[];
+  outcomes?: CloserOutcome[];
+  deferred?: unknown;
+}
+
+/** How `sminos task show` writes a session (`_who`): its alias, or the first eight of its id in brackets. */
+export const showWho = (by: Pick<Closer, 'session' | 'alias'>): string => by.alias ?? `[${by.session.slice(0, 8)}]`;
+
+/**
+ * What is wrong with a task a session marked done (§43): done, its closing the session's with the note; where the
+ * session was its target (`own`), no outcome made and the closing last in `closings`; else one outcome made that
+ * `before` (the task's outcome keys before the done) did not hold, answered as `made`.
+ */
+export function sessionDoneProblems(task: ClosedStoreTask, want: { session: string; text: string; own: boolean; before: readonly string[] }): { problems: string[]; made: CloserOutcome | null } {
+  const problems: string[] = [];
+  if (task.state !== 'done') problems.push(`${task.id} is ${task.state}, not done`);
+  const c = task.closed ?? null;
+  if (c === null || c.how !== 'done' || c.text !== want.text) problems.push(`${task.id}’s closing is ${JSON.stringify(c)}, not a done with ${JSON.stringify(want.text)}`);
+  if (c?.by?.session !== want.session) problems.push(`${task.id}’s closing names ${JSON.stringify(c?.by ?? null)}, not the session ${want.session}`);
+  if (c?.dismissed === true) problems.push(`${task.id}’s closing is marked dismissed`);
+  const fresh = (task.outcomes ?? []).filter((o) => !want.before.includes(o.key));
+  if (want.own) {
+    if (fresh.length > 0) problems.push(`${task.id}, the session’s own done, made outcomes: ${fresh.map((o) => o.key).join(', ')}`);
+    const last = (task.closings ?? []).at(-1);
+    if (last === undefined || last.by?.session !== want.session || last.text !== want.text || (c !== null && last.seq !== c.seq)) problems.push(`${task.id}’s last closing kept is ${JSON.stringify(last ?? null)}, not the session’s own done`);
+    return { problems, made: null };
+  }
+  if (fresh.length !== 1) problems.push(`${task.id} has ${fresh.length} new outcomes, not one: ${fresh.map((o) => o.key).join(', ') || 'none'}`);
+  return { problems, made: fresh.length === 1 ? fresh[0]! : null };
+}
+
+/**
+ * What is wrong with the outcome another session's done or reopen made (§43): a done's with the note, form 5, or a
+ * reopen's, a comment's kind with no words and no wake, form 6 at `revision`; its `by` the session; and sent to the
+ * asker as a notice, for the live alone where `liveOnly` (a reopen's always, a done's of a task that is not blocking),
+ * else one that can wake.
+ */
+export function sessionOutcomeProblems(o: CloserOutcome | null | undefined, want: { kind: 'session-done'; by: string; asker: string; text: string; blocking: boolean } | { kind: 'session-reopen'; by: string; asker: string; revision: number }): string[] {
+  if (o === null || o === undefined) return ['no outcome was made'];
+  const problems: string[] = [];
+  const done = want.kind === 'session-done';
+  const expected: Record<string, unknown> = done ? { kind: 'done', text: want.text, form: 5, wake: want.blocking } : { kind: 'comment', text: '', form: 6, wake: false, revision: want.revision };
+  for (const [key, value] of Object.entries(expected)) if ((o as unknown as Record<string, unknown>)[key] !== value) problems.push(`${o.key} has ${key} ${JSON.stringify((o as unknown as Record<string, unknown>)[key])}, not ${JSON.stringify(value)}`);
+  if (o.by?.session !== want.by) problems.push(`${o.key} names ${JSON.stringify(o.by ?? null)}, not the session ${want.by}`);
+  const send = o.send ?? {};
+  const sent: Record<string, unknown> = { state: 'sent', how: 'notice', session: want.asker, liveOnly: done ? !want.blocking : true };
+  for (const [key, value] of Object.entries(sent)) if (send[key] !== value) problems.push(`${o.key}'s send has ${key} ${JSON.stringify(send[key])}, not ${JSON.stringify(value)}`);
+  return problems;
+}
+
+/**
+ * What is wrong with a task the human dismissed (§43): done, its closing marked dismissed with the note and no closer,
+ * the same closing last in `closings`, and no deferral standing.
+ */
+export function dismissedProblems(task: ClosedStoreTask, want: { text: string }): string[] {
+  const problems: string[] = [];
+  if (task.state !== 'done') problems.push(`${task.id} is ${task.state}, not done`);
+  const c = task.closed ?? null;
+  if (c === null || c.how !== 'done' || c.dismissed !== true || c.text !== want.text) problems.push(`${task.id}’s closing is ${JSON.stringify(c)}, not a dismissal with ${JSON.stringify(want.text)}`);
+  if (c?.by !== undefined) problems.push(`${task.id}’s dismissal names a session, ${JSON.stringify(c.by)}`);
+  const last = (task.closings ?? []).at(-1);
+  if (last === undefined || last.dismissed !== true || last.text !== want.text || (c !== null && last.seq !== c.seq)) problems.push(`${task.id}’s last closing kept is ${JSON.stringify(last ?? null)}, not the dismissal`);
+  if (task.deferred !== undefined && task.deferred !== null) problems.push(`${task.id} still holds a deferral`);
+  return problems;
+}
+
+/**
+ * What `sminos task show`, as text, must say of how a task closed (§43): another session's or a session's own done,
+ * "done by" the session as it writes one and the history's done line by it with the note; a dismissal, that the human
+ * dismissed it and nobody was told, and its history line with the note.
+ */
+export function showClosedProblems(text: string, want: { who: string; note: string } | { dismissed: true; note: string }): string[] {
+  const quoted = `"${want.note}"`;
+  const lines = text.split('\n');
+  if ('dismissed' in want) {
+    const problems = text.includes('done, dismissed by the human: nobody was told') ? [] : ['it does not say the human dismissed it and nobody was told'];
+    if (!lines.some((line) => /^\s*dismissed\s/.test(line) && line.endsWith(quoted))) problems.push(`no history line “dismissed … ${quoted}”`);
+    return problems;
+  }
+  const problems = text.includes(`, done by ${want.who}`) ? [] : [`its second line does not say “done by ${want.who}”`];
+  if (!lines.some((line) => /^\s*done\s/.test(line) && line.includes(`  by ${want.who}  `) && line.endsWith(quoted))) problems.push(`no history line “done … by ${want.who} ${quoted}”`);
+  return problems;
+}
+
+/** The outcome keys `after` holds that `before` did not, task by task (what an act made). */
+export function newOutcomeKeys(before: Sendings, after: Sendings): { task: string; key: string }[] {
+  return Object.entries(after).flatMap(([task, outcomes]) => Object.keys(outcomes).filter((key) => before[task]?.[key] === undefined).map((key) => ({ task, key })));
+}
+
+/** What moved of what was sent for the outcomes `before` held: one gone, or its send, showing or retelling changed. [] for none. */
+export function movedSendingProblems(before: Sendings, after: Sendings): string[] {
+  return Object.entries(before).flatMap(([task, outcomes]) =>
+    Object.entries(outcomes).flatMap(([key, sent]) => {
+      const now = after[task]?.[key];
+      return now === undefined ? [`${task} no longer has its outcome ${key}`] : now !== sent ? [`${key}: what was sent for it moved, from ${sent} to ${now}`] : [];
+    }),
+  );
+}
+
+/** The events whose text holds any of `words` (a session's note or comment, which no notice and no event quotes): each by writer and seq. */
+export function wordsInLogProblems(events: LogEvent[], words: readonly string[]): string[] {
+  return events.flatMap((e) => (typeof e.text === 'string' ? words.filter((w) => w !== '' && (e.text as string).includes(w)).map((w) => `${eventId(e)} holds “${w}”`) : []));
+}
+
+/**
+ * What is wrong with a start line's sentence that begins `head` ("Other sessions marked tasks you assigned done: ", …):
+ * the line is there and its list names each of `named` whole (the ids, before ". Read one" or "(and …"); and no
+ * sentence of the text names any of `absent` as a whole id.
+ */
+export function startSentenceProblems(text: string, head: string, named: readonly string[], absent: readonly string[] = []): string[] {
+  const line = text.split('\n').find((l) => l.includes(head));
+  const problems: string[] = [];
+  if (line === undefined) problems.push(`no sentence “${head.trim()}”`);
+  else {
+    const list = line.slice(line.indexOf(head) + head.length).split(/\. Read one| \(and /)[0]!.split('; ').map((id) => id.trim());
+    for (const id of named) if (!list.includes(id)) problems.push(`“${head.trim()}” does not name ${id}: ${JSON.stringify(list)}`);
+  }
+  for (const id of absent) if (new RegExp(`(?<![\\w])${id}(?![\\w])`).test(text)) problems.push(`it names ${id}`);
+  return problems;
+}
+
+/** The start line's sentences for other sessions' acts (§44), as sminos writes them. */
+export const OTHERS_DONE = 'Other sessions marked tasks you assigned done: ';
+export const OTHERS_REOPENED = 'Other sessions reopened tasks you assigned: ';
+
+/**
+ * M6's terminal step (Concrete Steps' 8), the same in both rigs: the human's `dismiss` of the task reopened at revision
+ * 2, applied; again, `closed`; the second member's `dismiss` refused inside its session (exit 3, no verdict); the asker's
+ * revise of the third task, printing its revision 3; then a `dismiss` of it at revision 2 answered `stale` at 3.
+ */
+export const shellDismissals = (o: { dismissed: string; refused: string; stale: string }): ShellDeferral[] => [
+  { name: 'dismiss', args: ['task', 'dismiss', `${o.dismissed}@2`], asAsker: false, exit: 0, verdict: { act: 'dismiss', verdict: 'applied', task: o.dismissed, state: 'done' } },
+  { name: 'dismiss-again', args: ['task', 'dismiss', `${o.dismissed}@2`], asAsker: false, exit: 3, verdict: { act: 'dismiss', verdict: 'closed', task: o.dismissed } },
+  { name: 'dismiss-in-a-session', args: ['task', 'dismiss', o.refused], asAsker: false, asSecond: true, exit: 3 },
+  { name: 'revise', args: ['task', 'revise', o.stale, '--title', 'x'], asAsker: true, exit: 0, printed: `${o.stale} revision 3` },
+  { name: 'stale', args: ['task', 'dismiss', `${o.stale}@2`], asAsker: false, exit: 3, verdict: { act: 'dismiss', verdict: 'stale', task: o.stale, revision: 3 } },
+];

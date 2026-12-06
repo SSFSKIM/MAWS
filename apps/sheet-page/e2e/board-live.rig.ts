@@ -27,12 +27,15 @@
 // 2026-12-04-task-board-b8-defer.md, M3) adds steps 30 to 37, the dry run's alone too: Defer and Move to Open on the built
 // page against the installed plugin's door, a deferral read as running by the door while its asker's stand-in runs (the
 // composite's A15), the day's turn by the daemon's zone (L22), and `sminos task defer` and `undefer` from the rig's shell.
+// Its M6 adds steps 38 to 45, the dry run's alone too: another session's done, any session's reopen and the person's
+// Dismiss against the installed plugin's door, another session's done and reopen made from the rig's shell under that
+// session's id and sent to an asker whose stand-in runs (the composite's A16), and `sminos task dismiss` from the shell.
 //
 // This file is no *.spec.ts, so the page's suite never collects it; its own config,
 // board-live.config.ts, is its whole selection. Every variable has a default (test/support/board-live.ts,
 // BoardLiveConfig): BOARD_LIVE_DOPERPOWERS (the git source cloned, the public repository), BOARD_LIVE_DOPERPOWERS_REF
 // (main), BOARD_LIVE_OUT (test-results/board-live, a new directory), BOARD_LIVE_CLAUDE (`claude` on PATH, else
-// ~/.local/bin/claude), BOARD_LIVE_BUDGET (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (37, the last step; a
+// ~/.local/bin/claude), BOARD_LIVE_BUDGET (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (45, the last step; a
 // run that stops before it says it is partial and fails). The model is Haiku, pinned. It comes from the run's own
 // variables where its environment carries a credential (MODEL_KEYS), else from ClaudeUsage's relay, looked at first
 // from this process; step 0 says which. No file names a credential. The package script installs Playwright's pinned
@@ -79,6 +82,7 @@ import {
   cardTimesOf, doneFromCard, latencyVerdict, logControlProblems, reopenEvidence, showHistoryProblem, softFailure, withdrawnThenReopenedProblem, writerAliases,
   OLDER_SMINOS, shownFilePath,
   dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, SET_B8, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome,
+  dismissedProblems, movedSendingProblems, newOutcomeKeys, OTHERS_DONE, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer,
 } from '../../../test/support/board-live';
 import { media, pinStaged } from '../../../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../../../test/support/task-board-html';
@@ -125,6 +129,16 @@ const B8_ASKER = '5eed0000-0000-4000-8000-0000000000d8';
 const B8_SECOND = '5eed0000-0000-4000-8000-0000000000d9';
 const B8_TITLES = { first: 'Sign the berth contract', needed: 'Check the tide tables', second: 'Pay the harbour dues' };
 const B8_TYPED = { deferred: 'After the hull inspection.', done: 'Checked, all clear.', revised: 'Sign the berth contract for the winter' };
+// B8's M6 steps (38 to 45): S, the asker whose stand-in runs throughout, and S2 and S3, two more members, each with an id
+// of its own first eight; the tasks S assigns, and what the sessions and the person write. The words the product draws
+// that BOARD_WORDS names under its own keys are written here as the plan's K53 and K55 give them
+const M6_ASKER = '5eed0001-0000-4000-8000-0000000000e1';
+const M6_SECOND = '5eed0002-0000-4000-8000-0000000000e2';
+const M6_THIRD = '5eed0003-0000-4000-8000-0000000000e3';
+const M6_TITLES = { blocking: 'Clear the customs form', own: 'Book the harbour pilot', dismissed: 'File the crew list', later: 'Order the fenders' };
+const M6_TYPED = { done: 'Cleared it at the port office.', own: 'Booked for Tuesday.', reopen: 'The form came back unsigned.', dismissed: 'Already filed by the agent.', later: 'Ordered with the last batch.', reopenLater: 'The fenders are the wrong size.', ownReopen: 'The pilot cancelled.' };
+const DISMISS_TITLE = 'Close it as done. Nobody is told.'; // K53
+const NOBODY_TOLD = 'Nobody was told.'; // K55
 // the clause of every notice the run expects: the session the scratch launched assigned each task itself
 const ASKER = { clause: 'asker', agent: null } as const;
 const ONE_CALL = (command: string, reply: string) => `Run exactly this in one Bash call, changing nothing, then reply with only ${reply}: ${command}`;
@@ -771,8 +785,10 @@ test('the board live: a terminal session assigns the human tasks and is answered
         // notice of this Done, read by the pin's pattern, is the one place it may be (in the log's file and its host copy)
         const theNotice = (e: LogEvent) => e.kind === 'human' && e.notice === 'tasks' && typeof e.text === 'string' && isNotice(e.text, notice);
         expect(writers.events(everything.filter((e) => !theNotice(e) && textsOf(e).some((text) => text.includes(TYPED.done)))), 'the note in no event of the log but the notice').toEqual([]);
-        const byHand = await boardSminos(scratch, ['task', 'done', ids.rotate, '--note', 'by hand'], { CLAUDE_CODE_SESSION_ID: STAND_IN });
-        expect(byHand.status, 'the command inside a session refuses (exit 3)').toBe(3);
+        // the human's own act inside a session: refused (exit 3). From B8's M4 a session's `done` closes the task (R49), so the
+        // act held refused is the decline, which stays the human's alone
+        const byHand = await boardSminos(scratch, ['task', 'decline', ids.rotate, '--reason', 'by hand'], { CLAUDE_CODE_SESSION_ID: STAND_IN });
+        expect(byHand.status, 'a decline inside a session refuses (exit 3)').toBe(3);
         put('9-transcript-tail.txt', rows().slice(rowsBefore).map((r) => JSON.stringify({ type: r.type, content: r.message?.content ?? r.attachment?.content }).slice(0, 2_000)).join('\n'));
         if (made.woken !== null) {
           const ended = await end(processOps, made.woken);
@@ -1805,6 +1821,384 @@ test('the board live: a terminal session assigns the human tasks and is answered
       put('37-terminal.json', JSON.stringify({ later, ran }, null, 2));
       await picture(page, '37-terminal');
       return { later, underLater, ran };
+    }, { b8Step: true });
+
+    // ---- 38 to 45: the Task Board's B8, its M6 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M6's Concrete
+    // Steps, the page's 1 to 8), the dry run's alone: a session's done, any session's reopen and the person's Dismiss on
+    // the built page against the installed plugin's door, with no model. S is a session the rig makes a member by the
+    // plugin's own start hooks with its stand-in kept running from step 38 to the teardown (started again by the same
+    // hooks at step 42, for its start line), so the door reads it running and what is made for it is sent now (the
+    // composite's A16); S2 and S3 are members made the same way, their stand-ins gone. Every session's act is run from the
+    // rig's shell under that session's id. Counts are read over what the steps before left (M6's base); what an act did
+    // not make is read as B6's steps read it.
+    const asS = { CLAUDE_CODE_SESSION_ID: M6_ASKER };
+    const asS2 = { CLAUDE_CODE_SESSION_ID: M6_SECOND };
+    const asS3 = { CLAUDE_CODE_SESSION_ID: M6_THIRD };
+    const m6 = { blocking: '', own: '', dismissed: '', later: '' };
+    let m6Since = '';
+    let m6Base = { open: 0, blocking: 0 };
+    let m6Live: StandIn | null = null;
+    /** The board's counts as drawn: the Open tab's and the title's over M6's base, and the Later tab's. */
+    const m6Counts = async (want: { open: number; blocking: number; later: number }, timeout = MEASURED) => {
+      await expect(openTab(), 'the Open tab’s count').toHaveText(`${BOARD_WORDS.open}${m6Base.open + want.open}`, { timeout });
+      await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
+      await expect(page, 'the title’s count of open blocking tasks').toHaveTitle(pageTitleOf(m6Base.blocking + want.blocking), { timeout });
+    };
+    // M6's two seconds, judged as B6's are on the machine as it was when M6's steps began
+    const m6Load = machineLoad();
+    const m6Started = Date.now();
+    const twoSeconds6 = (label: string, from: number) => {
+      const judged = latencyVerdict(label, Date.now() - from, 2_000, m6Load, m6Started);
+      expect(judged.problem, label).toBeNull();
+      return judged;
+    };
+    /** The name the board draws for a session that closed a task (K54): its alias, or "session" and the first eight of its id. */
+    const boardName = (by: Closer) => by.alias ?? BOARD_WORDS.session(by.session);
+    const startsWith = (words: string) => new RegExp(`^${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+    /** S's stand-in started again by the plugin's start hooks, the one before it ended: what the hooks printed, its start line. */
+    const keepS = async () => {
+      await m6Live?.stop();
+      const member = await hookMember(scratch, plugin, M6_ASKER, scratch.work, { keep: true });
+      made.standIns.push(member.standIn!);
+      m6Live = member.standIn;
+      return member;
+    };
+    /** Every task's sendings and the log, read together: what an act made is read between two of these. */
+    const readMade = async () => ({ sendings: sendingsOf(await allShown()), log: await chatSince(scratch, m6Since) });
+    /** An outcome once a sending of it is recorded sent, or as it stands after 30 s (the check that reads it then says what is wrong). */
+    const sentOutcome = async (id: string, key: string) =>
+      until(`${key}’s sending`, 30_000, async () => {
+        const o = ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key);
+        return o?.send?.state === 'sent' ? o : null;
+      }).catch(async () => ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key));
+    /** The outcome keys a task holds now. */
+    const keysOf = async (id: string) => ((await taskOf(scratch, id)).outcomes ?? []).map((o) => o.key);
+    /** What a session's command printed last. */
+    const printed = (r: { stdout: string }) => r.stdout.trim().split('\n').at(-1) ?? '';
+    /** A Dismiss pressed on a card, a note typed: drawn directly before Done with its title, the line it sent and the door's answer. */
+    const dismissFrom = async (id: string, note: string) => {
+      await field(page, id).fill(note);
+      const button = press(page, id, 'Dismiss');
+      await expect(button, 'Dismiss on the card').toBeEnabled({ timeout: 15_000 });
+      await expect(button, 'Dismiss’s title').toHaveAttribute('title', DISMISS_TITLE);
+      const names = await card(page, id).locator('[data-task-acts] button').allInnerTexts();
+      expect(names.indexOf(BOARD_WORDS.done) - names.indexOf('Dismiss'), `Dismiss directly before Done: ${names.join(', ')}`).toBe(1);
+      const sent = page.waitForRequest((r) => isAct(r) && /"act":"dismiss"/.test(r.postData() ?? ''), WAIT);
+      const pressedAt = Date.now();
+      await act(button);
+      const request = await sent;
+      const line = JSON.parse(request.postData()!.trim()) as Record<string, unknown>;
+      const answer = (await (await request.response())!.json()) as { dismissed?: { act: string; verdict: string; task?: string; revision?: number; state?: string }[] };
+      return { line, answer: answer.dismissed?.[0], pressedAt };
+    };
+    /** A closed row, under the Closed tab: who closed it (K54), its second line beginning with `words`. */
+    const closedRowSays = async (id: string, closer: 'person' | 'session' | 'dismissed', words: string) => {
+      await closedTab().click();
+      const who = row(page, id).locator('[data-task-who]');
+      await expect(who, `${id}’s Closed row says who closed it`).toHaveAttribute('data-task-closer', closer, { timeout: MEASURED });
+      await expect(who).toHaveText(startsWith(words));
+    };
+    /** A card's history read whole: each entry's kind, its closer where it has one, its text and whether a line on a sending stands under it. */
+    const historyRead = (id: string) =>
+      card(page, id)
+        .locator('[data-task-event]')
+        .evaluateAll((all) => all.map((e) => ({ kind: e.getAttribute('data-task-event'), closer: e.getAttribute('data-task-closer'), text: e.textContent ?? '', sent: e.querySelector('[data-task-sent]') !== null })));
+    const m6Forbidden = [...Object.values(M6_TITLES), ...Object.values(M6_TYPED)];
+
+    // ---- 38 (M6's 1): the installed reader at 9 or more; S (its stand-in running), S2 and S3 members; four tasks as S --
+    await step(38, 'b8-closers-assigned', async () => {
+      m6Since = new Date(Date.now() - 1_000).toISOString();
+      const { set } = await readerSetOk(scratch, SET_B8_CLOSERS); // a SetupFault: the run stops here
+      const standing = await openTasks(scratch);
+      expect(standing.filter((t) => t.deferred).map((t) => t.id), 'no deferral before M6’s steps').toEqual([]);
+      m6Base = { open: standing.length, blocking: standing.filter((t) => t.class === 'blocking').length };
+      const member = await keepS();
+      const second = await hookMember(scratch, plugin, M6_SECOND);
+      const third = await hookMember(scratch, plugin, M6_THIRD);
+      const hooked = (m: typeof second) => ({ hooks: m.hooks.map((h) => ({ command: h.command, status: h.status })), member: m.member, after: m.after });
+      put('38-members.json', JSON.stringify({ S: hooked(member), S2: hooked(second), S3: hooked(third) }, null, 2));
+      expect.soft(await stoppedMemberProblem(scratch, M6_SECOND), 'S2 a stopped member').toBeNull();
+      expect.soft(await stoppedMemberProblem(scratch, M6_THIRD), 'S3 a stopped member').toBeNull();
+      const assign = async (args: string[]) => {
+        const r = await shell(['task', 'assign', ...args], asS);
+        expect(r.status, r.stderr).toBe(0);
+        return /^(t[0-9]+) /.exec(r.stdout)![1]!;
+      };
+      m6.blocking = await assign(['--class', 'blocking', '--title', M6_TITLES.blocking]);
+      m6.own = await assign(['--class', 'needed', '--title', M6_TITLES.own]);
+      m6.dismissed = await assign(['--class', 'needed', '--title', M6_TITLES.dismissed]);
+      m6.later = await assign(['--class', 'needed', '--title', M6_TITLES.later]);
+      const tasks = await openTasks(scratch);
+      // A16's first half: the door reads S, its stand-in running, as running, so what is made for it is sent now
+      for (const id of Object.values(m6)) expect(tasks.find((t) => t.id === id)?.target, `${id} asked by S, running`).toMatchObject({ session: M6_ASKER, state: 'running' });
+      await page.goto(board);
+      await openTab().click();
+      for (const id of Object.values(m6)) await expect(row(page, id), `${id} under Open`).toBeVisible({ timeout: 15_000 });
+      await m6Counts({ open: 4, blocking: 1, later: 0 });
+      put('38-list.txt', (await shell(['task', 'list'])).stdout);
+      return { set, base: m6Base, ids: m6, members: { S: member.member, S2: second.member, S3: third.member } };
+    }, { b8Step: true });
+
+    // ---- 39 (M6's 2): S2's done of S's blocking task: refused with no note; with one, closed, "Done by" S2, the fifth
+    // form sent to S, the note in no event of the log, and `sminos task show` saying who ------------------------------
+    await step(39, 'b8-session-done', async () => {
+      const id = m6.blocking;
+      const digest = storeDigest(scratch);
+      const bare = await shell(['task', 'done', id], asS2);
+      expect(bare.status, `a session’s done with no note exits 2: ${bare.stderr.trim()}`).toBe(2);
+      expect(storeDigest(scratch), 'the store’s file as it was').toBe(digest);
+      const before = await chatSince(scratch, m6Since);
+      const keys = await keysOf(id);
+      const done = await shell(['task', 'done', id, '--note', M6_TYPED.done], asS2);
+      const returnedAt = Date.now();
+      expect(done.status, done.stderr).toBe(0);
+      expect(printed(done), 'what the command prints').toBe(`${id} done`);
+      await m6Counts({ open: 3, blocking: 0, later: 0 });
+      const closedIn = twoSeconds6('the task gone from Open from the command’s return', returnedAt);
+      const read = sessionDoneProblems(await taskOf(scratch, id), { session: M6_SECOND, text: M6_TYPED.done, own: false, before: keys });
+      expect(read.problems, 'done, its closing S2’s with the note, one outcome made').toEqual([]);
+      const outcome = await sentOutcome(id, read.made!.key);
+      expect(sessionOutcomeProblems(outcome, { kind: 'session-done', by: M6_SECOND, asker: M6_ASKER, text: M6_TYPED.done, blocking: true }), 'form 5 by S2, sent to S as a notice that can wake').toEqual([]);
+      const after = await chatSince(scratch, m6Since);
+      expect(doneNoticeProblems(tasksNotices(newEvents(before, after)), { notice: { kind: 'session-done', task: id, words: '', clause: 'asker', agent: null }, session: M6_ASKER }).map(writers.text), 'one new tasks notice, another session’s done, to S').toEqual([]);
+      expect(wordsInLogProblems(after, [M6_TYPED.done]).map(writers.text), 'the note in no event of the log').toEqual([]);
+      const by = (await taskOf(scratch, id)).closed!.by!;
+      await closedRowSays(id, 'session', `Done by ${boardName(by)}`);
+      await row(page, id).click();
+      const closing = card(page, id).locator('[data-task-closing]');
+      await expect(closing, 'the card’s closing says who').toHaveAttribute('data-task-closer', 'session', { timeout: 15_000 });
+      await expect(closing).toContainText(`Done by ${boardName(by)}`);
+      await expect(closing, 'the note').toContainText(M6_TYPED.done);
+      await expect(closing.locator('[data-task-sent]'), 'the line on what was sent to S').toHaveCount(1);
+      await picture(page, '39-session-done');
+      const text = (await shell(['task', 'show', id])).stdout;
+      put('39-show.txt', text);
+      expect(showClosedProblems(text, { who: showWho(by), note: M6_TYPED.done }), '`sminos task show` says S2 marked it done, with the note').toEqual([]);
+      return { closedIn, by: { alias: by.alias }, outcome: { key: outcome?.key, form: outcome?.form, send: outcome?.send ?? null } };
+    }, { b8Step: true });
+
+    // ---- 40 (M6's 3): S3 reopens it with a comment: under Open, Updated, at revision 2; the history keeps S2's done; one
+    // outcome of form 6 by S3 sent to S for the live alone, nothing else moved; S3's withdraw and revise refused -----------
+    await step(40, 'b8-session-reopen', async () => {
+      const id = m6.blocking;
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 40, ${id}`);
+      const reopened = await shell(['task', 'reopen', id, '--comment', M6_TYPED.reopen], asS3);
+      const returnedAt = Date.now();
+      expect(reopened.status, reopened.stderr).toBe(0);
+      expect(printed(reopened), 'what the command prints').toBe(`${id} reopened: revision 2`);
+      await m6Counts({ open: 4, blocking: 1, later: 0 });
+      const openIn = twoSeconds6('the task under Open from the command’s return', returnedAt);
+      await openTab().click();
+      await expect(row(page, id).locator('.transcript-badge'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
+      const shown = await taskOf(scratch, id);
+      expect({ state: shown.state, revision: shown.revision }, 'open at revision 2').toEqual({ state: 'open', revision: 2 });
+      const fresh = (shown.outcomes ?? []).map((o) => o.key).filter((key) => before.sendings[id]?.[key] === undefined);
+      expect(fresh, 'one outcome made').toHaveLength(1);
+      const outcome = await sentOutcome(id, fresh[0]!);
+      expect(sessionOutcomeProblems(outcome, { kind: 'session-reopen', by: M6_THIRD, asker: M6_ASKER, revision: 2 }), 'form 6 by S3, no words, no wake, sent to S for the live alone').toEqual([]);
+      const after = await readMade();
+      put('40-sendings.json', reopenEvidence(writers, before, after, ownLine));
+      expect(newOutcomeKeys(before.sendings, after.sendings), 'that outcome and no other').toEqual([{ task: id, key: fresh[0] }]);
+      expect(movedSendingProblems(before.sendings, after.sendings).map(writers.text), 'no sending record moved').toEqual([]);
+      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(doneNoticeProblems(tasksNotices(newEvents(before.log, after.log)), { notice: { kind: 'session-reopen', task: id, words: '', clause: 'asker', agent: null }, session: M6_ASKER }).map(writers.text), 'one new tasks notice, another session’s reopen, to S').toEqual([]);
+      expect(wordsInLogProblems(after.log, [M6_TYPED.reopen]).map(writers.text), 'the comment in no event of the log').toEqual([]);
+      await row(page, id).click();
+      await expect(card(page, id).locator('[data-task-event="closed"]'), 'K56: the done the reopen undid').toHaveCount(1, { timeout: 15_000 });
+      const history = await historyRead(id);
+      put('40-history.json', JSON.stringify(history, null, 2));
+      const name = boardName((await taskOf(scratch, id)).outcomes!.find((o) => o.form === 5)!.by!);
+      const doneAt = history.findIndex((e) => e.kind === 'closed' && e.closer === 'session' && e.text.includes(name) && e.text.includes(BOARD_WORDS.acted.done) && e.text.includes(M6_TYPED.done));
+      const commentAt = history.findIndex((e) => e.kind === 'agent' && e.text.includes(M6_TYPED.reopen));
+      expect(doneAt >= 0 && commentAt > doneAt, 'K56: S2 had marked it done, with the note; then S3’s comment').toBe(true);
+      expect(history[commentAt]?.sent, 'K59: the line on what was sent to S, under S3’s comment').toBe(true);
+      await picture(page, '40-session-reopen');
+      const withdraw = await shell(['task', 'withdraw', id], asS3);
+      const revise = await shell(['task', 'revise', id, '--title', 'x'], asS3);
+      expect({ withdraw: withdraw.status, revise: revise.status }, 'S3, which did not ask it, withdraws and revises nothing').toEqual({ withdraw: 3, revise: 3 });
+      return { openIn, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) }, outcome: { key: outcome?.key, form: outcome?.form } };
+    }, { b8Step: true });
+
+    // ---- 41 (M6's 4): S's own done of its task: "Done by" S, no outcome, no notice -------------------------------------
+    await step(41, 'b8-own-done', async () => {
+      const id = m6.own;
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 41, ${id}`);
+      const done = await shell(['task', 'done', id, '--note', M6_TYPED.own], asS);
+      expect(done.status, done.stderr).toBe(0);
+      expect(printed(done), 'what the command prints').toBe(`${id} done`);
+      await m6Counts({ open: 3, blocking: 1, later: 0 });
+      const shown = await taskOf(scratch, id);
+      expect(sessionDoneProblems(shown, { session: M6_ASKER, text: M6_TYPED.own, own: true, before: [] }).problems, 'S’s own done: its closing, kept in closings, no outcome').toEqual([]);
+      const after = await readMade();
+      put('41-sendings.json', reopenEvidence(writers, before, after, ownLine));
+      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(reopenMadeProblems(before, after).map(writers.text), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      await closedRowSays(id, 'session', `Done by ${boardName(shown.closed!.by!)}`);
+      await row(page, id).click();
+      const closing = card(page, id).locator('[data-task-closing]');
+      await expect(closing).toHaveAttribute('data-task-closer', 'session', { timeout: 15_000 });
+      await expect(closing.locator('[data-task-sent]'), 'no line on a sending: nobody was told').toHaveCount(0);
+      await picture(page, '41-own-done');
+      return { ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 42 (M6's 5): Dismiss on a card, a note typed, S running: under Closed, "Dismissed"; nothing made; S's start line
+    // names S2's done among other sessions' and nothing of this; `sminos task show` says the human dismissed it ------------
+    await step(42, 'b8-dismiss', async () => {
+      const id = m6.dismissed;
+      await openTab().click();
+      await row(page, id).click();
+      await expect(card(page, id)).toBeVisible({ timeout: 15_000 });
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 42, ${id}`);
+      const { line, answer, pressedAt } = await dismissFrom(id, M6_TYPED.dismissed);
+      expect(line, 'one dismiss of the card’s task at its revision, the note, no wake, no files').toEqual({ v: 1, key: expect.any(String), act: 'dismiss', task: id, revision: 1, text: M6_TYPED.dismissed });
+      expect(answer, 'applied, done').toMatchObject({ act: 'dismiss', verdict: 'applied', task: id, state: 'done' });
+      await m6Counts({ open: 2, blocking: 1, later: 0 });
+      const closedIn = twoSeconds6('the task gone from Open from the press', pressedAt);
+      await expect(openTab(), 'the list stays on Open').toHaveAttribute('aria-selected', 'true');
+      expect(dismissedProblems(await taskOf(scratch, id), { text: M6_TYPED.dismissed }), 'done, dismissed, the note, kept in closings').toEqual([]);
+      const closing = card(page, id).locator('[data-task-closing]');
+      await expect(closing, 'the card’s closing says Dismissed').toHaveAttribute('data-task-closer', 'dismissed', { timeout: 15_000 });
+      await expect(closing).toContainText(startsWith('Dismissed'));
+      await expect(closing).toContainText(M6_TYPED.dismissed);
+      await expect(closing.locator('[data-task-nobody-told]'), 'K55').toHaveText(NOBODY_TOLD);
+      const after = await readMade();
+      put('42-sendings.json', reopenEvidence(writers, before, after, ownLine));
+      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(reopenMadeProblems(before, after).map(writers.text), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      await closedRowSays(id, 'dismissed', 'Dismissed');
+      await picture(page, '42-dismissed');
+      // S's next start: its stand-in started again by the plugin's start hooks, which leave it running
+      const started = await keepS();
+      const startLine = started.hooks.map((h) => h.stdout).join('\n');
+      put('42-start-line.txt', startLine);
+      expect(startSentenceProblems(startLine, OTHERS_DONE, [m6.blocking], [id]), 'S’s start line names S2’s done among other sessions’, and nothing of the dismissed task').toEqual([]);
+      expect(startNamesProblems(startLine, [], m6Forbidden), 'and none of the titles or the words').toEqual([]);
+      expect((await taskOf(scratch, m6.later)).target, 'S running again').toMatchObject({ session: M6_ASKER, state: 'running' });
+      const text = (await shell(['task', 'show', id])).stdout;
+      put('42-show.txt', text);
+      expect(showClosedProblems(text, { dismissed: true, note: M6_TYPED.dismissed }), '`sminos task show` says the human dismissed it').toEqual([]);
+      return { closedIn, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 43 (M6's 6): a task deferred with No date, which tells S; then dismissed from its card under Later: under
+    // Closed, "Dismissed", no deferral, and nothing made against the reading after the deferral ------------------------------
+    await step(43, 'b8-dismiss-later', async () => {
+      const id = m6.later;
+      await openTab().click();
+      await row(page, id).click();
+      await expect(card(page, id)).toBeVisible({ timeout: 15_000 });
+      const { verdict: deferral } = await deferFrom(id, 'no-date');
+      expect(deferral, 'deferred, S told now').toMatchObject({ act: 'defer', verdict: 'applied', told: 'now' });
+      const toldKey = deferral?.outcome ?? '';
+      const told = await deferOutcomeOf(id, toldKey, true);
+      expect(deferOutcomeProblems(told, { key: toldKey, until: null, text: '', session: M6_ASKER, sent: 'live' }), 'its notice sent to S').toEqual([]);
+      await m6Counts({ open: 1, blocking: 1, later: 1 });
+      await laterTab().click();
+      await expect(row(page, id), 'under Later').toBeVisible({ timeout: 15_000 });
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 43, ${id}`);
+      await row(page, id).click();
+      await expect(card(page, id).locator('[data-task-deferred]'), 'its card, deferred').toBeVisible({ timeout: 15_000 });
+      const { line, answer, pressedAt } = await dismissFrom(id, M6_TYPED.later);
+      expect(line, 'one dismiss of the deferred task').toEqual({ v: 1, key: expect.any(String), act: 'dismiss', task: id, revision: 1, text: M6_TYPED.later });
+      expect(answer, 'applied, done').toMatchObject({ act: 'dismiss', verdict: 'applied', task: id, state: 'done' });
+      await m6Counts({ open: 1, blocking: 1, later: 0 });
+      const closedIn = twoSeconds6('the task gone from Later from the press', pressedAt);
+      expect(dismissedProblems(await taskOf(scratch, id), { text: M6_TYPED.later }), 'done, dismissed, no deferral').toEqual([]);
+      const after = await readMade();
+      put('43-sendings.json', reopenEvidence(writers, before, after, ownLine));
+      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(reopenMadeProblems(before, after).map(writers.text), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      await closedRowSays(id, 'dismissed', 'Dismissed');
+      await picture(page, '43-dismissed-from-later');
+      return { closedIn, deferral, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 44 (M6's 7): the dismissed task reopened from its card, its history keeping the dismissal; the one dismissed
+    // from Later reopened by S3, S told in the sixth form; S's own done reopened by S, nothing made -------------------------
+    await step(44, 'b8-reopen-dismissed', async () => {
+      const id = m6.dismissed;
+      await closedTab().click();
+      await row(page, id).click();
+      const request = page.waitForRequest((r) => isAct(r) && /"act":"reopen"/.test(r.postData() ?? ''), WAIT);
+      await act(press(page, id, BOARD_WORDS.reopen));
+      const sent = await request;
+      expect(JSON.parse(sent.postData()!.trim()), 'one reopen at the card’s revision').toEqual({ v: 1, key: expect.any(String), act: 'reopen', task: id, revision: 1, text: '' });
+      const answer = (await (await sent.response())!.json()) as { reopened?: { verdict: string; revision?: number }[] };
+      expect(answer.reopened?.[0], 'applied at revision 2').toMatchObject({ verdict: 'applied', revision: 2 });
+      await m6Counts({ open: 2, blocking: 1, later: 0 });
+      await expect(press(page, id, BOARD_WORDS.done), 'the open card, once read').toBeVisible({ timeout: 15_000 });
+      const dismissal = card(page, id).locator('[data-task-event="closed"][data-task-closer="dismissed"]');
+      await expect(dismissal, 'K56: You dismissed it, with the note').toContainText('dismissed it', { timeout: 15_000 });
+      await expect(dismissal).toContainText(M6_TYPED.dismissed);
+      expect((await taskOf(scratch, id)).revision, 'at revision 2').toBe(2);
+      await picture(page, '44a-dismissal-reopened');
+
+      const later = m6.later;
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 44, ${later}`);
+      const reopened = await shell(['task', 'reopen', later, '--comment', M6_TYPED.reopenLater], asS3);
+      expect(reopened.status, reopened.stderr).toBe(0);
+      expect(printed(reopened), 'what the command prints').toBe(`${later} reopened: revision 2`);
+      await m6Counts({ open: 3, blocking: 1, later: 0 });
+      await openTab().click();
+      await expect(row(page, later).locator('.transcript-badge'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
+      const fresh = (await keysOf(later)).filter((key) => before.sendings[later]?.[key] === undefined);
+      expect(fresh, 'one outcome made').toHaveLength(1);
+      expect(sessionOutcomeProblems(await sentOutcome(later, fresh[0]!), { kind: 'session-reopen', by: M6_THIRD, asker: M6_ASKER, revision: 2 }), 'form 6 by S3, sent to S for the live alone').toEqual([]);
+      const after = await readMade();
+      expect(newOutcomeKeys(before.sendings, after.sendings), 'that outcome and no other').toEqual([{ task: later, key: fresh[0] }]);
+      expect(movedSendingProblems(before.sendings, after.sendings).map(writers.text), 'no sending record moved').toEqual([]);
+      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(doneNoticeProblems(tasksNotices(newEvents(before.log, after.log)), { notice: { kind: 'session-reopen', task: later, words: '', clause: 'asker', agent: null }, session: M6_ASKER }).map(writers.text), 'one new tasks notice, the sixth form, to S').toEqual([]);
+      await row(page, later).click();
+      await expect(card(page, later).locator('[data-task-event="closed"]'), 'K56').toHaveCount(1, { timeout: 15_000 });
+      const history = await historyRead(later);
+      put('44-history.json', JSON.stringify(history, null, 2));
+      const dismissedAt = history.findIndex((e) => e.kind === 'closed' && e.closer === 'dismissed' && e.text.includes(M6_TYPED.later));
+      const commentAt = history.findIndex((e) => e.kind === 'agent' && e.text.includes(M6_TYPED.reopenLater));
+      expect(dismissedAt >= 0 && commentAt > dismissedAt, 'You dismissed it, then S3’s comment').toBe(true);
+      await picture(page, '44b-reopened-by-a-session');
+
+      const own = m6.own;
+      const quiet = await readMade();
+      const quietLine = await logControl(scratch, `The run’s own line between the reads of step 44, ${own}`);
+      const mine = await shell(['task', 'reopen', own, '--comment', M6_TYPED.ownReopen], asS);
+      expect(mine.status, mine.stderr).toBe(0);
+      expect(printed(mine), 'what the command prints').toBe(`${own} reopened: revision 2`);
+      await m6Counts({ open: 4, blocking: 1, later: 0 });
+      const afterOwn = await readMade();
+      put('44-sendings.json', reopenEvidence(writers, quiet, afterOwn, quietLine));
+      expect(logControlProblems(quiet.log, afterOwn.log, quietLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(reopenMadeProblems(quiet, afterOwn).map(writers.text), 'S’s reopen of its own done: no outcome, no notice').toEqual([]);
+      return { ownLine: { ...ownLine, writer: writers.of(ownLine.writer) }, quietLine: { ...quietLine, writer: writers.of(quietLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 45 (M6's 8): `sminos task dismiss` from the rig's shell: applied, then `closed`; refused inside S2's session;
+    // `stale` after S's revise ---------------------------------------------------------------------------------------------
+    await step(45, 'b8-dismiss-terminal', async () => {
+      // the five commands in order, each held to its exit and its verdict, the revise to the line it prints
+      // (test/support/board-live.ts, shellDismissals): the same sequence as the other rig's
+      const { ran, after: closedIn } = await runShellSteps(shell, shellDismissals({ dismissed: m6.dismissed, refused: m6.later, stale: m6.blocking }), {
+        asker: asS,
+        second: asS2,
+        afterName: 'dismiss',
+        after: async (returnedAt) => {
+          await m6Counts({ open: 3, blocking: 1, later: 0 });
+          return twoSeconds6('the task gone from Open from the command’s return', returnedAt);
+        },
+      });
+      await closedRowSays(m6.dismissed, 'dismissed', 'Dismissed');
+      await m6Counts({ open: 3, blocking: 1, later: 0 });
+      const blocking = await taskOf(scratch, m6.blocking);
+      expect({ state: blocking.state, revision: blocking.revision }, 'the stale task open at revision 3').toEqual({ state: 'open', revision: 3 });
+      put('45-terminal.json', JSON.stringify({ ran }, null, 2));
+      await picture(page, '45-terminal');
+      return { closedIn, ran };
     }, { b8Step: true });
     expect(said.filter((text) => /error/i.test(text) && !/ERR_CONNECTION_REFUSED|WebSocket connection to .* failed|Failed to load resource/.test(text)), 'no console errors on the person’s tab beyond the daemon’s absences').toEqual([]);
   } catch (error) {
