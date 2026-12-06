@@ -77,3 +77,44 @@ They are logged in `docs/tech-debt-tracker.md` (the FV1 rows) and listed in the 
 1. **H1: revoke a sign-in attempt without its cookie.** If a sign-in is committed at the hub but its headers never reach the browser, the row lives until its certificate ends. Nothing can read through it. Closing it needs a store route that ends an attempt by the claim's key.
 2. **Hub deploy hardening.** Three items remain: a Workers custom-domain registry check, Access's effective policies, and serialized or conditional Access writes across hub deploys. Each costs only availability today.
 3. **Fleet Web's logged display findings (M3 to M5).** About a dozen stale-display edges. Worth one wave once Tasks and Questions are mounted (M7).
+
+## M7a, 2026-12-06: the two store hosts and the store layer under them
+
+**Status.** Built, reviewed and gated on branch `fleet-web-fv1`: `00212ba96..e12bf8e14`, plus this record. Gate run 47627200436 is green on `static,unit,e2e:fleet-web` at `e12bf8e14`. Nothing is mounted (that is M7b). No pull request: M7 lands with M8.
+
+**What was built.** The two Z7 hosts are `src/places/hosts/board.ts` (`storeBoardHost`, `boardPresses`) and `src/places/hosts/sheet.ts` (`storeSheetHost`, `sheetPresses`, and the pure `questionPress` and `referenceAt`). Each machine's part is in `src/places/parts.ts`, and the page's frames as B7's `SealedFrameHost` are in `src/frames/host.ts`. The store layer gains these pieces:
+- `StoreClient.pressLines` (the `?lines=1` read of #1090) and `fileBytes`.
+- `LiveCopy.presses`, `noteSent` and `live`.
+- `pressing`'s `press` (Z7's `Pressed`) and `again`.
+
+The suites are one beside each source, plus `test/hosts.test.ts`, which drives the board host against the real hub through the site on workerd. It covers a press recorded and read with its line by a second page of the member, one of unknown arrival sent again as the same bytes, an upload before the press that names it, a refusal, a cancel, and a file at its route.
+
+**Rulings taken from the dispatching session.**
+- A failure after an unanswered send is `unknown`, never `no`.
+- Press lines and kept retries go with the copy at `stop`, not with the page.
+- The board host's `current` reads a record through `BoardTaskSchema` until M7b, which must agree with `boardOfCopy` and give way to it where they differ.
+- A line read back is stamped with this host's `by` (`desk`). This is an accepted limit, per event-manager for Z7, and is written into the plan's M7a. Its tracker row goes in at M7's end.
+- B8's `takesDefer` and `takesDismiss` are not given yet. The Mac filter is left to M7b.
+
+**Gaps left for H7's M4.** The sheet host's `press` needs `pressLinesOf`, and its `body`, for a reference, needs `bodyOfBytes`. Each is a marked stand-in that throws, with an `it.todo` in `src/places/hosts/sheet.test.ts`. M7b swaps in the imports.
+
+**The review.** doperpowers:review-code at medium ran on `00212ba96..2a85b6578`. It found nine. Seven were fixed at `5450a4fd8`:
+1. A browser-typecheck break from H3's Node-only `records.ts` (the gate's static failure in run 47624344995).
+2. A copy listener's throw turning a recorded press into `no`.
+3. Sends and retries outliving the copy.
+4. A late lines read rolling back a cancel.
+5. A known press redrawn as unknown after the hub forgot it.
+6. Keys not scoped by machine.
+7. One failed lines read stopping the whole reconciliation.
+
+Two were logged in `docs/tech-debt-tracker.md`. One is staging's admission, which is not asked again after the hash; it cannot be reached while `takesFiles` is false. The other is `file` answering the route address without reading it, which is Z7's own choice for ranges.
+
+One narrow re-review followed and found three more. All three were fixed at `e12bf8e14`:
+- A press signed while the session ended.
+- Retries not cleared at `stop`.
+- Arrival shown by the index before the send settled.
+
+There was no further round.
+
+**Also met.** H7's tokens guard reads `#1087` in a comment as a colour (unit 3/4 in run 47624344995), so comments in Fleet Web's sources now say "issue 1087". On this Mac the guard's whole-renderer case times out at 5 s under `nice`. That is the environment, not this change: it passes on the gate.
+
