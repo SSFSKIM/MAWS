@@ -3801,35 +3801,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const found = processesNaming(join(c.maws.userData, 'mawsd')).filter((entry) => entry.command.includes(' run --private --dir '));
     return found.length === 1 ? found[0]!.pid : null;
   };
-  // DIAGNOSTIC (the 4111 flake, to be removed): what the board's page showed, and what the window heard, from a moment on
-  async function recordBoardPage(page: Page): Promise<void> {
-    await page.evaluate(() => {
-      const w = window as unknown as { __b8probe?: { t0: number; seen: string[] } };
-      const probe = { t0: Date.now(), seen: [] as string[] };
-      w.__b8probe = probe;
-      const at = () => `${Date.now() - probe.t0}ms`;
-      window.maws.on('taskBoard.changed', (state) => void probe.seen.push(`${at()} changed ${JSON.stringify(state)}`));
-      window.maws.on('machines.changed', ({ machines }) => void probe.seen.push(`${at()} machines ${JSON.stringify(machines.filter((m) => m.local).map((m) => ({ state: m.state, generation: m.generation, caps: (m as { capabilities?: unknown }).capabilities === undefined ? 'none' : 'some' })))}`));
-      let last = '';
-      const sample = () => {
-        const region = document.querySelector('[data-region="page"][data-destination="taskBoard"]');
-        const drawn = region === null ? 'no page'
-          : region.querySelector('[data-task-board-off]') !== null ? 'off'
-          : `list=${region.querySelector('[data-task-list]') !== null} tab=${region.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '-'} rows=[${[...region.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row')).join(',')}] note=${region.querySelector('[data-task-list] [role="tabpanel"]')?.textContent?.slice(0, 80) ?? '-'}`;
-        if (drawn !== last) probe.seen.push(`${at()} drawn ${drawn}`);
-        last = drawn;
-      };
-      sample();
-      setInterval(sample, 25);
-    });
-  }
-  async function boardPageSaid(page: Page): Promise<string> {
-    const seen = await page.evaluate(() => (window as unknown as { __b8probe?: { seen: string[] } }).__b8probe?.seen ?? []);
-    const state = await invoke(page, 'taskBoard.state', {}).catch((error: unknown) => String(error));
-    const consoleSaid = (await page.consoleMessages({ filter: 'all' }).catch(() => [])).slice(-40).map((message) => `${message.type()}: ${message.text().slice(0, 300)}`);
-    return [`state now ${JSON.stringify(state)}`, ...seen, '-- console', ...consoleSaid].join('\n');
-  }
-
   async function daemonRestarted(c: Case): Promise<void> {
     const pid = profileDaemon(c);
     expect(pid, 'the profile’s one mawsd').not.toBeNull();
@@ -4137,7 +4108,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  const dismissRestartCase = async () => {
+  test('the Task Board’s Dismiss refused and on the present connection: stale said on the card with the note kept, closed at the list’s head; while a new connection’s first read is held no card offers Dismiss and a done card offering no Reopen says any session can reopen it; the daemon restarted at 8, no Dismiss, the done card says the asker can, and no line carries a dismissal (B8: E.v, E.w; K57, K58; L36, L39)', async () => {
     test.setTimeout(300_000);
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'dismiss', set: 9, held: true }) });
     const { page } = c;
@@ -4179,12 +4150,10 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
     // the connection dropped and its first read held: the done card offers no Reopen and says any session can reopen it
     // (K58, its read at 9); an open card offers no Dismiss (L39)
-    await recordBoardPage(page);
     board.hold(true);
     await daemonRestarted(c);
     await expect(cardButton(page, 't1', 'Reopen')).toHaveCount(0, { timeout: 10_000 });
     await expect(taskCard(page, 't1')).toContainText(ANY_SESSION, { timeout: 20_000 });
-    if (!(await taskRow(page, 't2').waitFor({ timeout: 15_000 }).then(() => true, () => false))) throw new Error(`DIAGNOSTIC: no t2 row after the restart\n${await boardPageSaid(page)}`);
     await taskRow(page, 't2').getByRole('button').first().click();
     await expect(taskCard(page, 't2')).toBeVisible({ timeout: 10_000 });
     await expect(cardButton(page, 't2', 'Dismiss')).toHaveCount(0);
@@ -4211,8 +4180,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskCard(page, 't1')).not.toContainText('Any session');
     board.hold(false);
     expect(dismissLines(c).length, 'no request carries a dismissal after the stale and closed ones').toBe(sent);
-  };
-  for (const n of [1, 2, 3]) test(`the Task Board’s Dismiss refused and on the present connection: stale said on the card with the note kept, closed at the list’s head; while a new connection’s first read is held no card offers Dismiss and a done card offering no Reopen says any session can reopen it; the daemon restarted at 8, no Dismiss, the done card says the asker can, and no line carries a dismissal (B8: E.v, E.w; K57, K58; L36, L39)${n > 1 ? ` (diagnostic ${n})` : ''}`, dismissRestartCase);
+  });
 
   test('the Task Board says who closed a task: on the Closed row, a closed card’s head and, once reopened, its history; a session’s note as Markdown with what was sent where it was told, its path link opening that session’s file; a dismissal plain with “Nobody was told.”; a session’s told reopen its line on what was sent; over the stand-in at 8 the same, with no Dismiss (B8: E.v, E.w; K54 to K56, K59; L38)', async () => {
     test.setTimeout(240_000);
