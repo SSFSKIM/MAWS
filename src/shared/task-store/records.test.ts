@@ -275,7 +275,7 @@ describe('the notice (T5)', () => {
 
 describe('readStoreTask', () => {
   it('reads what the kind needs of a task, and the sessions it names as its own', () => {
-    expect(read(LIST.tasks![1]!)).toEqual({ id: 't2', open: true, state: 'open', blocking: false, title: 'Rotate the signing key', opening: 1, closedAt: null, asker: '5eed0000-0000-4000-8000-0000000000a9', target: '5eed0000-0000-4000-8000-0000000000a2', authors: ['5eed0000-0000-4000-8000-0000000000a2', '5eed0000-0000-4000-8000-0000000000a9'], files: [], more: 0 });
+    expect(read(LIST.tasks![1]!)).toEqual({ id: 't2', open: true, state: 'open', blocking: false, title: 'Rotate the signing key', opening: 1, closedAt: null, deferred: false, asker: '5eed0000-0000-4000-8000-0000000000a9', target: '5eed0000-0000-4000-8000-0000000000a2', authors: ['5eed0000-0000-4000-8000-0000000000a2', '5eed0000-0000-4000-8000-0000000000a9'], files: [], more: 0 });
     expect(read(CLOSED_WITH_FILES)).toMatchObject({ open: false, state: 'done', closedAt: '2026-11-27T16:15:00.000Z', opening: 2 });
   });
 

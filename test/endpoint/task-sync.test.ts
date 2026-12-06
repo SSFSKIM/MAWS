@@ -27,6 +27,8 @@ async function machine() {
   const records = new FakeRecords();
   const source = new FakeTaskSource();
   const lines: string[] = [];
+  /** H5 (MS14): whether the hub on the present link reads `waits`; a test that moves it calls `kind.hubMoved()`. */
+  const hubReads = { waits: false };
   /** `now`: the engine's clock and the kind's; `pollMs`: the engine's slow pass (an hour, unless a test sets it). */
   const start = (on = true, options: { now?: () => number; pollMs?: number } = {}) => {
     let d: ReturnType<typeof daemon> | null = null;
@@ -45,6 +47,7 @@ async function machine() {
       },
       now: options.now ?? Date.now,
       log: (line) => void lines.push(line),
+      hubReads: () => hubReads.waits,
     });
     kind.start();
     d = daemon(stateDir, hub, [kind], { ...(options.now === undefined ? {} : { now: options.now }), ...(options.pollMs === undefined ? {} : { timing: { pollMs: options.pollMs } }) });
@@ -55,7 +58,7 @@ async function machine() {
     cleanups.push(stop);
     return { d, kind, stop };
   };
-  return { stateDir, hub, records, source, lines, start };
+  return { stateDir, hub, records, source, lines, hubReads, start };
 }
 type Machine = Awaited<ReturnType<typeof machine>>;
 
@@ -410,5 +413,30 @@ describe('a quiet machine (T6)', () => {
     await d.idle();
     await stop();
     expect(fs.readdirSync(join(m.stateDir, 'store-task-files'))).toEqual([]);
+  });
+});
+
+describe('H5’s M6: the status says what waits, through the engine', () => {
+  it('sends `waits` on a link whose hub reads it, and the list of before, byte for byte, once it does not', async () => {
+    const m = await machine();
+    sessions(m);
+    m.source.set = 8;
+    m.source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2) }), printed(3, { asker: sid(1), deferred: { until: '2027-01-05', at: '2026-12-01T10:00:00.000Z', seq: 3, text: '', outcome: 'outcome-1' } })];
+    const { d, kind } = m.start();
+    m.records.link();
+    d.connect();
+    await until(() => m.hub.list(TASK_KIND) !== null, 'the list');
+    await d.idle();
+    const statusText = () => JSON.stringify((m.hub.calls('list').at(-1)!.body as { status: unknown }).status);
+    const before = statusText();
+    expect(before).not.toContain('waits');
+    m.hubReads.waits = true;
+    kind.hubMoved();
+    await until(() => m.hub.list(TASK_KIND)?.status.waits !== undefined, 'the list that says what waits');
+    expect(m.hub.list(TASK_KIND)!.status.waits).toEqual([{ owners: [OWNER], count: 2 }]);
+    m.hubReads.waits = false;
+    kind.hubMoved();
+    await until(() => m.hub.list(TASK_KIND)?.status.waits === undefined, 'the list of before');
+    expect(statusText()).toBe(before);
   });
 });

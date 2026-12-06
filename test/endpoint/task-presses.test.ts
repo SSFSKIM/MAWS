@@ -50,7 +50,7 @@ function kindWorld(options: { on?: boolean; now?: () => number } = {}) {
       return { owners: Promise.resolve([OWNER]), stands: () => authority.head === head };
     },
     readOnly: () => authority.readOnly,
-    scratch: () => dir, noticeKey: () => KEY, now: options.now ?? Date.now, log: (line) => void lines.push(line) });
+    scratch: () => dir, noticeKey: () => KEY, now: options.now ?? Date.now, log: (line) => void lines.push(line), hubReads: () => true });
   cleanups.push(() => kind.stop());
   kind.start();
   records.put(member(1));
@@ -411,7 +411,7 @@ async function taskWorld() {
     make: (root): StoreKind => {
       const dir = join(root, 'task-files');
       fs.mkdirSync(dir, { recursive: true });
-      made = () => taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), readOnly: () => false, scratch: () => dir, noticeKey: () => KEY, now: Date.now, log: (line) => void logs.push(line) });
+      made = () => taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), readOnly: () => false, scratch: () => dir, noticeKey: () => KEY, now: Date.now, log: (line) => void logs.push(line), hubReads: () => true });
       return { name: TASK_KIND, form: 'whole', stamp: () => of().stamp(), watch: (changed) => of().watch(changed), read: () => of().read(), stub: (record) => of().stub(record), open: (sha256) => of().open(sha256), admit: (p) => of().admit(p), door: (p, ctx) => of().door(p, ctx) };
     },
   });
