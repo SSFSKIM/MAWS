@@ -139,7 +139,7 @@ describe('put: one run of the door with a press’s lines, uninterpreted', () =>
     const session = pressable(t.home);
     const set = await t.presses.doorSet();
     const lines = [pressLine('desk-d0000014')];
-    const ran = await t.presses.put(session, lines, { keeper: session, keeperGen: 0 }, (set as { token: string }).token);
+    const ran = await t.presses.put(session, lines, { keeper: session, keeperGen: 0 }, (set as { token: string }).token, () => true);
     expect(ran).toEqual({ started: true, timedOut: false, code: 0, stdout: expect.any(String) });
     expect(JSON.parse((ran as { stdout: string }).stdout)).toEqual({ session, results: [{ key: 'desk-d0000014', state: 'queued' }] });
     expect(t.runs().at(-1)).toEqual({ args: ['sheet', 'put', '--session', session, '--keeper', session, '--keeper-gen', '0'], stdin: `${JSON.stringify(lines[0])}\n` });
@@ -149,9 +149,21 @@ describe('put: one run of the door with a press’s lines, uninterpreted', () =>
   it('runs nothing where the installed sminos is not the one whose token is given', async () => {
     const t = presses();
     const session = pressable(t.home);
-    expect(await t.presses.put(session, [pressLine('desk-d0000014')], { keeper: session, keeperGen: 0 }, 'another sminos')).toEqual({ started: false });
+    expect(await t.presses.put(session, [pressLine('desk-d0000014')], { keeper: session, keeperGen: 0 }, 'another sminos', () => true)).toEqual({ started: false });
     expect(t.runs()).toEqual([]);
-    expect(await presses({ cli: null }).presses.put(session, [pressLine('desk-d0000014')], { keeper: session, keeperGen: 0 }, 'any')).toEqual({ started: false });
+    expect(await presses({ cli: null }).presses.put(session, [pressLine('desk-d0000014')], { keeper: session, keeperGen: 0 }, 'any', () => true)).toEqual({ started: false });
+  });
+
+  it('runs nothing where the caller’s launch look, asked once the command is found, says no (MAWS #1074)', async () => {
+    const t = presses();
+    const session = pressable(t.home);
+    const { token } = (await t.presses.doorSet()) as { token: string };
+    const before = t.runs().length;
+    let asked = 0;
+    expect(await t.presses.put(session, [pressLine('desk-d0000014')], { keeper: session, keeperGen: 0 }, token, () => (asked += 1) < 0)).toEqual({ started: false });
+    expect(asked).toBe(1);
+    expect(t.runs()).toHaveLength(before);
+    expect(pressFile(t.home, session)).toEqual([]);
   });
 
   it('returns the exit and what was printed as they are, a timeout as such', async () => {
@@ -159,13 +171,13 @@ describe('put: one run of the door with a press’s lines, uninterpreted', () =>
     const session = pressable(t.home);
     const { token } = (await t.presses.doorSet()) as { token: string };
     t.door({ put: { exit: 6, stdout: '{"session":"x"}\n' } });
-    expect(await t.presses.put(session, [pressLine('desk-d0000014')], { keeper: session, keeperGen: 0 }, token)).toEqual({ started: true, timedOut: false, code: 6, stdout: '{"session":"x"}\n' });
+    expect(await t.presses.put(session, [pressLine('desk-d0000014')], { keeper: session, keeperGen: 0 }, token, () => true)).toEqual({ started: true, timedOut: false, code: 6, stdout: '{"session":"x"}\n' });
     t.door({});
     const barrier = join(t.root, 'print');
     const held = presses({ putMs: 1_500, shell: { FAKE_SMINOS_PRINT_BARRIER: barrier } });
     const other = pressable(held.home);
     const heldToken = ((await held.presses.doorSet()) as { token: string }).token;
-    expect(await held.presses.put(other, [pressLine('desk-d0000015')], { keeper: other, keeperGen: 0 }, heldToken)).toEqual({ started: true, timedOut: true, code: null, stdout: '' });
+    expect(await held.presses.put(other, [pressLine('desk-d0000015')], { keeper: other, keeperGen: 0 }, heldToken, () => true)).toEqual({ started: true, timedOut: true, code: null, stdout: '' });
     expect(pressFile(held.home, other).map((line) => line.key)).toEqual(['desk-d0000015']); // appended before it was cut off
   });
 
@@ -178,7 +190,7 @@ describe('put: one run of the door with a press’s lines, uninterpreted', () =>
     const t = presses({ cli, shell: { CLAUDE_CODE_SESSION_ID: 'a-session', CLAUDECODE: '1' } });
     const session = pressable(t.home);
     const { token } = (await t.presses.doorSet()) as { token: string };
-    expect((await t.presses.put(session, [pressLine('desk-d0000014')], { keeper: session, keeperGen: 0 }, token)).started).toBe(true);
+    expect((await t.presses.put(session, [pressLine('desk-d0000014')], { keeper: session, keeperGen: 0 }, token, () => true)).started).toBe(true);
     expect(await t.presses.start(session)).not.toBeNull();
     expect(existsSync(mark)).toBe(false);
   });

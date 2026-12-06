@@ -418,13 +418,17 @@ describe('acceptance 12: a conversation that moved', () => {
     const w = await world();
     w.records.put(keeper(K));
     const { key } = await w.press([await w.answer(1)]);
-    // the conversation moves between the judgment and the append: the door is given the pair judged before it
+    // the conversation moves on the disk between the judgment and the append, the inventory still naming the pair judged
+    // (a binding that moved before the spawn is the launch look's, MAWS #1074): the door is given the pair judged before
     let moved = false;
     w.source.beforePut = () => {
       if (moved) return;
       moved = true;
       rewriteState(w.home, R, (state) => ({ ...state, keeper: K, keeperGen: 1, formerKeepers: [R] }));
-      w.sheets.set(R, { storage: R, keeper: K, keeperGen: 1 });
+    };
+    w.source.afterPut = async (ran) => {
+      w.sheets.set(R, { storage: R, keeper: K, keeperGen: 1 }); // the inventory catches up
+      return ran;
     };
     w.start();
     await until(() => answered(w.fate(key)), 'the press answered');
@@ -987,7 +991,11 @@ describe('M4: what else a press meets', () => {
     rewriteState(w.home, R, (state) => ({ ...state, fallback: { successor: K2, at: AT, why: 'today' } }));
     w.records.put(keeper(K2));
     const { key } = await w.press([await w.answer(1)]);
-    w.source.beforePut = () => w.records.tell('ended'); // the link ends while the door runs: its records are kept
+    // the link ends while the door runs, after its launch: its records are kept
+    w.source.afterPut = async (ran) => {
+      w.records.tell('ended');
+      return ran;
+    };
     w.start();
     await until(() => answered(w.fate(key)), 'the press answered');
     expect(w.records.recordOf(K2)).not.toBeNull();
@@ -1001,5 +1009,23 @@ describe('M4: what else a press meets', () => {
     await until(() => answered(w.fate(key)), 'the press answered');
     expect(refusal(w.fate(key))).toEqual({ refusal: 'malformed' });
     expect(w.source.calls.filter((c) => c === 'stage' || c === 'put')).toEqual([]);
+  });
+});
+
+describe('MAWS #1074: the door’s launch look asks the engine’s judgment last', () => {
+  it('runs no door where the link stops taking the page’s site while the command is found: it waits, and judged again it is refused', async () => {
+    const w = await world();
+    const { key } = await w.press([await w.answer(1)]);
+    let daemonOf: ReturnType<World['start']> | null = null;
+    w.source.beforePut = () => {
+      w.hub.sites = [];
+      daemonOf!.d.engine.asked(w.hub.ask()); // the same link, its `sites` replaced
+    };
+    daemonOf = w.start();
+    await until(() => refusal(w.fate(key)) !== undefined && 'refusal' in w.fate(key)!, 'the press refused once judged again');
+    expect(refusal(w.fate(key))).toEqual({ refusal: 'not-proven', detail: 'origin' });
+    expect(w.source.calls.filter((c) => c === 'put')).toHaveLength(1);
+    expect(w.source.puts()).toHaveLength(0);
+    expect(pressFile(w.home)).toEqual([]);
   });
 });

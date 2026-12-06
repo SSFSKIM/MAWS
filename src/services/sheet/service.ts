@@ -148,7 +148,7 @@ export interface SheetStoreCalls {
   // M4: a fetched file saved as the record's upload under `name` (./files.ts, `stageUpload`)
   stage(storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<QuestionStaged>;
   // M4: one run of the door with a press's lines, at the sminos whose token is `token`, returned as it ran
-  pressPut(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun>;
+  pressPut(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string, stands: () => boolean): Promise<QuestionPutRun>;
 }
 
 // One record as the service last verified it: its model (null when unreadable), its summary, what an announcement is
@@ -560,7 +560,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
     doorSet: () => presses.doorSet(),
     start: (storage) => presses.start(storage),
     stage: (storage, name, from, judged) => presses.stage(storage, name, from, judged),
-    pressPut: (storage, lines, judged, token) => presses.put(storage, lines, judged, token),
+    pressPut: (storage, lines, judged, token, stands) => presses.put(storage, lines, judged, token, stands),
 
     async readStatus(session) {
       if (!isSheetSession(session)) return NO_RECORD;

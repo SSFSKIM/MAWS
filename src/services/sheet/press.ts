@@ -42,7 +42,8 @@ export interface SheetPressesDeps {
 export interface SheetPresses {
   doorSet(): Promise<QuestionDoorSet>;
   start(storage: string): Promise<QuestionStart | null>;
-  put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun>;
+  /** `stands`: the caller's launch look, asked synchronously once the command is found and before it is spawned; false starts nothing. */
+  put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string, stands: () => boolean): Promise<QuestionPutRun>;
   stage(storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<QuestionStaged>;
   stop(): void;
 }
@@ -167,7 +168,7 @@ export function createSheetPresses(deps: SheetPressesDeps): SheetPresses {
       }
     },
 
-    async put(storage, lines, judged, token) {
+    async put(storage, lines, judged, token, stands) {
       if (stopped || !isSheetSession(storage) || !isSheetSession(judged.keeper) || !isCount(judged.keeperGen) || lines.length === 0) return { started: false };
       const deadline = Date.now() + timing.putMs;
       try {
@@ -178,6 +179,7 @@ export function createSheetPresses(deps: SheetPressesDeps): SheetPresses {
           return { started: false };
         }
         const input = lines.map((line) => `${JSON.stringify(line)}\n`).join('');
+        if (!stands()) return { started: false }; // the caller's launch look, with no await from here to the spawn
         const ran = await run(at, ['sheet', 'put', '--session', storage, '--keeper', judged.keeper, '--keeper-gen', String(judged.keeperGen)], input, deadline);
         if (ran === null || !ran.started) return { started: false };
         if (ran.timedOut) return { started: true, timedOut: true, code: null, stdout: '' };

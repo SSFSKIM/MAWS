@@ -939,3 +939,43 @@ describe('the sweep, beyond the acceptance', () => {
     expect(() => daemon(w.stateDir, w.hub, [files])).toThrow(/takes files and cannot say what its door first answered/);
   });
 });
+
+describe('MAWS #1074: a kind’s launch look asks the engine’s judgment last (`DoorContext.holds()`)', () => {
+  const moves: Array<[string, (w: Awaited<ReturnType<typeof world>>, d: ReturnType<Awaited<ReturnType<typeof world>>['start']>) => void, { refusal: string; detail?: string }]> = [
+    [
+      'the link’s `sites` drop the press’s site',
+      (w, d) => {
+        w.hub.sites = [];
+        d.engine.asked(w.hub.ask());
+      },
+      { refusal: 'not-proven', detail: 'origin' },
+    ],
+    ['the press passes 30 days', (w) => void (w.m.offset = 31 * DAY_MS), { refusal: 'too-old' }],
+  ];
+  for (const [what, move, refused] of moves) {
+    it(`a browser press is not launched where ${what} between its judgment and its launch: it waits, and judged again it is refused`, async () => {
+      const w = await world();
+      const press = await w.signer.certified({ key: nextKey('press-key'), kind: w.kind.name, record: 't1', bytes: [], lines: [{ key: nextKey('line-key'), act: 'done', revision: 1 }] });
+      w.put(press);
+      const d = w.start();
+      w.kind.beforeLaunch = () => move(w, d); // during the door's own awaits, after the step that handed it over
+      d.connect();
+      await until(() => refusal(w.fate(press.key))?.refusal === refused.refusal, 'the press refused once judged again');
+      expect(refusal(w.fate(press.key))).toEqual(refused);
+      expect(w.kind.count('door')).toBe(1);
+      expect(w.kind.applied).toEqual({});
+      expect(w.kind.held('t1')?.revision).toBe(1);
+    });
+  }
+
+  it('a browser press whose judgment still holds at its launch is launched', async () => {
+    const w = await world();
+    const press = await w.signer.certified({ key: nextKey('press-key'), kind: w.kind.name, record: 't1', bytes: [], lines: [{ key: nextKey('line-key'), act: 'done', revision: 1 }] });
+    w.put(press);
+    const d = w.start();
+    w.kind.beforeLaunch = () => {};
+    d.connect();
+    await until(() => answered(w.fate(press.key)), 'the press answered');
+    expect(receipt(w.fate(press.key))).toEqual({ verdict: 'applied', revision: 2 });
+  });
+});

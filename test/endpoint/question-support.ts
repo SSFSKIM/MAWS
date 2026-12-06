@@ -127,10 +127,10 @@ export class SheetSourceFake implements QuestionSource {
     await this.beforeStage?.();
     return this.#press.stage(storage, name, from, judged);
   }
-  async put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun> {
+  async put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string, stands: () => boolean): Promise<QuestionPutRun> {
     this.calls.push('put');
     this.beforePut?.();
-    const ran = await this.#press.put(storage, lines, judged, token);
+    const ran = await this.#press.put(storage, lines, judged, token, stands);
     if (ran.started) this.changed(); // the watch outside the spine sees what the door wrote
     return this.afterPut === null ? ran : this.afterPut(ran);
   }
