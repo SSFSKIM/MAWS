@@ -43,7 +43,11 @@
 // the store's file, the sessions' part and linked's generation are what that read was made under. Each attempt has its
 // own name and removes only its own copy; only the latest-begun attempt answers a path (one superseded across a
 // reconnect removes its copy when it completes, and answers null); the copy answered before is removed at the next
-// `open`, and the directory is swept at the first `open`, at a change of enrollment and at the stop.
+// `open`, and the directory is swept at the first `open`, at a change of enrollment and at the stop. The Task Board's B9
+// (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): a record's bytes name its task's linked
+// copies after its files, and the held read keeps, for each id it admitted, which of the source's two reads gives its
+// bytes: `file` for a type among the seven (an attached file, and a linked picture or recording, which the file's road
+// serves, N18), `linked` for any other (a linked copy of text or of another kind). `open` chooses once, before its pages.
 //
 // **A press** (T7, M4) is one act on one task, its line the door's exactly. `admit` reads the press's shape, the door's
 // version and nothing the press did not sign but the board: it prepares the held read where the present is not the one
@@ -68,6 +72,7 @@ import { join } from 'node:path';
 import type { Hex64, Press, PressLine, StorePrivate, StoreRecord } from 'org-protocol';
 import { STORE_PRIVATE_NOTICES_MAX } from 'org-protocol';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
+import { isAttachedKind } from '@shared/attached-files/linked';
 import { privateNoticeId, readStoreTask, TASK_KIND, TASK_PROJECTION, taskRecord, taskStub, type StoreTask } from '@shared/task-store/records';
 import { readPressLine } from '@shared/task-store/acts';
 import { TASK_STORE_TIMING, type TaskHanded, type TaskStoreOptions, type TaskWhole } from '@shared/task-store/source';
@@ -97,12 +102,14 @@ export type TaskKindDeps = TaskStoreOptions & {
  * changes and stops (`enrollment`), which moves in the very call that tells of one, before the link's own teardown does.
  */
 type TaskUnder = { file: string | null; sessions: string; generation: number; enrollment: number };
+/** Which of the source's reads gives a held id's bytes (B9, J11): an attached kind's by `file`, any other by `linked`. */
+type TaskReader = 'file' | 'linked';
 /**
  * The held read: the ids it sent (the door's step reads them, M4), each closed one's lapse (the envelope's, in
- * milliseconds: the reader stops listing a task thirty days after it closed, with no write of the store), the files those
- * records name, and what it was made under.
+ * milliseconds: the reader stops listing a task thirty days after it closed, with no write of the store), the files and
+ * linked copies those records name with the read that gives each one's bytes, and what it was made under.
  */
-type TaskHeld = { ids: ReadonlySet<string>; lapses: ReadonlyMap<string, number>; files: ReadonlySet<string>; under: TaskUnder; standing(): boolean };
+type TaskHeld = { ids: ReadonlySet<string>; lapses: ReadonlyMap<string, number>; files: ReadonlyMap<string, TaskReader>; under: TaskUnder; standing(): boolean };
 
 export type TaskKind = StoreKind & {
   /** Listens to the endpoint's records, before sminos can connect. */
@@ -347,7 +354,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     const blocking: StoreTask[] = []; // private, open and blocking
     const ids = new Set<string>();
     const lapses = new Map<string, number>();
-    const files = new Set<string>();
+    const files = new Map<string, TaskReader>();
     let count = 0;
     for (const printed of whole.tasks) {
       const task = readStoreTask(printed, whole.set);
@@ -366,7 +373,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       const record = taskRecord(printed, task, wakes, whole.set);
       ids.add(task.id);
       if (record.envelope.lapses !== null) lapses.set(task.id, Date.parse(record.envelope.lapses));
-      for (const file of task.files) files.add(file.sha256);
+      for (const file of task.files) if (!files.has(file.sha256)) files.set(file.sha256, isAttachedKind(file.type) ? 'file' : 'linked');
       if (task.closedAt === null) open.push(record);
       else closed.push({ at: task.closedAt, record });
     }
@@ -480,6 +487,8 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
 
     async open(sha256: Hex64) {
       if (!(await isOn()) || stopped || !holds(sha256)) return null;
+      // B9 (J11): the read that gives its bytes, chosen once for every page
+      const read = held!.files.get(sha256) === 'linked' ? source.linked.bind(source) : source.file.bind(source);
       if (!swept) sweep();
       if (answered !== null) {
         remove(answered);
@@ -496,7 +505,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
           let offset = 0;
           let size: number | null = null;
           while (size === null || offset < size) {
-            const page = await source.file(sha256, offset, ATTACHED_PAGE_BYTES);
+            const page = await read(sha256, offset, ATTACHED_PAGE_BYTES);
             if (!page.ok || (size !== null && page.bytes !== size)) return null;
             size = page.bytes;
             const bytes = Buffer.from(page.content, 'base64');

@@ -11,10 +11,14 @@
 // and an undefer are lines of their own, and their verdicts ride `deferred` beside the others. B8's M5 (§46, L35 and L36):
 // a reader of either side of the set's version 9 reads, who closed a task among it, a `by` or an entry of `closings`
 // that does not read read as none and never failing the board; a dismiss is a line of its own, its verdicts in `dismissed`.
+// The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, N17 and N20): a reader of
+// either side of the set's version 11 reads, a task's and a comment's `links` kept where they read and an entry that does
+// not read left out, never failing the board; a surface takes them only from a read whose `set` is 11 or more and whose
+// service said it hands them on.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BoardActLineSchema, BoardActResultSchema, BoardClosingEntrySchema, BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isCalendarDay, isDeferred, isFileId, readTakesFiles, SET_DEFERS, SET_DISMISS, SET_FILES, SET_REOPENS, setTakesDefer, setTakesDismiss, setTakesFiles, setTakesReopen, showsLater, TaskReadSchema, type BoardTask } from './model';
+import { BoardActLineSchema, BoardActResultSchema, BoardClosingEntrySchema, BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardLinkedReadSchema, BoardLinkSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isCalendarDay, isDeferred, isFileId, readTakesFiles, readTakesLinks, SET_DEFERS, SET_DISMISS, SET_FILES, SET_LINKS, SET_REOPENS, setTakesDefer, setTakesDismiss, setTakesFiles, setTakesLinks, setTakesReopen, showsLater, TaskReadSchema, type BoardTask } from './model';
 
 const SET = join(__dirname, '../../../test/fixtures/task-board/set');
 const list = JSON.parse(readFileSync(join(SET, 'examples/list.json'), 'utf8')) as { v: number; set?: number; seq: number; tasks: Record<string, unknown>[] };
@@ -73,7 +77,7 @@ describe('a reader of either side of the set’s version 6', () => {
 
   it('keeps all three from a sminos of version 6, and says it takes a reopen', () => {
     const snapshot = BoardSnapshotSchema.parse(list);
-    expect(snapshot.set).toBe(9); // the pin's readers are of version 9, which takes a reopen too
+    expect(snapshot.set).toBe(11); // the pin's readers are of version 11, which takes a reopen too
     const t3 = snapshot.tasks.find((entry) => entry.id === 't3')!;
     expect([t3.updatedAt, t3.reopens]).toEqual([v6.updatedAt, v6.reopens]);
     expect(setTakesReopen(snapshot.set)).toBe(true);
@@ -311,7 +315,7 @@ describe('a reader of either side of the set’s version 8', () => {
     const eight = BoardSnapshotSchema.parse(list);
     const t4 = eight.tasks.find((entry) => entry.id === 't4')!;
     expect([t4.deferred, t4.outcomes.map((outcome) => outcome.deferred)]).toEqual([deferredTask().deferred, [{ until: '2099-12-10' }]]);
-    expect(eight.tasks.map((entry) => [entry.id, isDeferred(entry)])).toEqual([['t1', false], ['t2', false], ['t3', false], ['t4', true], ['t5', false]]);
+    expect(eight.tasks.map((entry) => [entry.id, isDeferred(entry)])).toEqual([['t1', false], ['t2', false], ['t3', false], ['t4', true], ['t5', false], ['t6', false]]);
     expect(setTakesDefer(eight.set)).toBe(true);
   });
 
@@ -554,5 +558,72 @@ describe('the door’s answer to a dismiss', () => {
     expect(BoardReadSchema.safeParse({ ok: true, board: list, dismisses: false }).success).toBe(false);
     expect(BoardReadSchema.parse({ ok: true, board: list, defers: true })).not.toHaveProperty('dismisses'); // a service of B8a
     expect(TaskReadSchema.parse({ ok: true, seq: 3, set: 9, task: task(), files: true, defers: true, dismisses: true })).toMatchObject({ dismisses: true });
+  });
+});
+
+// B9's §51 (N17, N20): a task's and an agent's comment's linked copies, read as the pin's readers read them
+const LINK = { path: 'docs/report.md', id: 'f9fc403a985e010b8afe34715e3cbb7bcf4116b599b86bd5b3308df372b1b590', kind: 'text/plain', bytes: 41, at: '2026-11-27T16:00:00.000Z' };
+const linksOff = (value: Record<string, unknown>): Record<string, unknown> => ({ ...without(value, 'links'), comments: (value.comments as Record<string, unknown>[]).map((comment) => without(comment, 'links')) });
+
+describe('a reader of either side of the set’s version 11', () => {
+  it('reads a sminos of version 10, with no `links` anywhere, and says it takes none', () => {
+    const ten = BoardShownSchema.parse({ ...shown, set: 10, task: linksOff(shown.task) });
+    expect([ten.task.links, ten.task.comments.map((comment) => comment.links)]).toEqual([undefined, [undefined, undefined]]);
+    expect([setTakesLinks(ten.set), readTakesLinks(ten.set, true)]).toEqual([false, false]);
+  });
+
+  it('keeps every record from a sminos of version 11, a task’s and an agent’s comment’s, a human’s `[]`', () => {
+    const eleven = BoardShownSchema.parse(shown);
+    expect([eleven.task.links, eleven.task.comments.map((comment) => comment.links)]).toEqual([shown.task.links, shown.task.comments.map((comment) => comment.links)]);
+    expect(eleven.task.comments.map((comment) => comment.links?.length)).toEqual([1, 0]);
+    expect(readTakesLinks(eleven.set, true)).toBe(true);
+  });
+
+  it('gives a card no linked copy from an older reader or a daemon of before B9: only `set` and the service’s word decide (N17)', () => {
+    const older = BoardShownSchema.parse({ ...shown, set: 10 });
+    expect(older.task.links).toEqual(shown.task.links); // handed on as the store holds them
+    expect(readTakesLinks(older.set, true)).toBe(false);
+    expect(readTakesLinks(undefined, true)).toBe(false);
+    expect(readTakesLinks(11, undefined)).toBe(false); // a daemon of before B9 passes the reader's set 11 on and says nothing of links
+    expect([SET_LINKS, [undefined, 9, 10, 11, 12].map(setTakesLinks)]).toEqual([11, [false, false, false, true, true]]);
+  });
+
+  it('holds a record to the pin’s `is_link_record`: a path of 1 to 1,024 code points with no control character or lone surrogate, a 64-hex id, one of nine kinds, a size from 0, a time the calendar has', () => {
+    const reads = (record: Record<string, unknown>) => BoardLinkSchema.safeParse(record).success;
+    expect(reads(LINK)).toBe(true);
+    for (const kind of ['image/png', 'video/webm', 'application/octet-stream']) expect(reads({ ...LINK, kind }), kind).toBe(true);
+    for (const path of ['~/shots/a b.png', '/abs/x.md', '보고서.md', 'x'.repeat(1024), '😀'.repeat(1024)]) expect(reads({ ...LINK, path }), path.slice(0, 20)).toBe(true);
+    for (const path of ['', 'x'.repeat(1025), 'a\u0000b', 'tab\there', 'del\u007f', 'c1\u0085', 'lone\ud800']) expect(reads({ ...LINK, path }), JSON.stringify(path.slice(0, 20))).toBe(false);
+    expect(reads({ ...LINK, id: LINK.id.toUpperCase() })).toBe(false);
+    expect(reads({ ...LINK, kind: 'text/html' })).toBe(false);
+    expect(reads({ ...LINK, bytes: -1 })).toBe(false);
+    expect(reads({ ...LINK, bytes: 1.5 })).toBe(false);
+    for (const at of ['2026-02-30T00:00:00.000Z', '2026-11-27T24:00:00.000Z', '0000-01-01T00:00:00.000Z', '2026-11-27']) expect(reads({ ...LINK, at }), at).toBe(false);
+    expect(reads(without(LINK, 'at'))).toBe(false);
+  });
+
+  it('never fails a board for `links`: an entry that does not read is left out, a `links` that is no list is none, and the rest of the task reads (N20)', () => {
+    const bad = [{ ...LINK, kind: 'text/html' }, { ...LINK, path: 'x'.repeat(1025) }, without(LINK, 'at'), 'docs/report.md', null];
+    const parsed = BoardSnapshotSchema.parse({ ...list, tasks: [{ ...task(), links: [LINK, ...bad, LINK] }] });
+    expect(parsed.tasks[0]!.links).toEqual([LINK, LINK]);
+    const comment = { ...(shown.task.comments[0] as Record<string, unknown>), links: [...bad, LINK] };
+    expect(BoardShownSchema.parse({ ...shown, task: { ...shown.task, comments: [comment] } }).task.comments[0]!.links).toEqual([LINK]);
+    expect(BoardTaskSchema.parse({ ...task(), links: 'docs/report.md' }).links).toEqual([]);
+    expect(BoardTaskSchema.parse({ ...task(), links: null }).links).toEqual([]);
+    expect(BoardTaskSchema.parse(without(task(), 'links'))).not.toHaveProperty('links'); // absent stays absent
+  });
+
+  it('carries `links: true` on a board read and a task read where the service hands on linked copies, and nothing else there', () => {
+    expect(BoardReadSchema.parse({ ok: true, board: list, files: true, links: true })).toMatchObject({ links: true });
+    expect(BoardReadSchema.safeParse({ ok: true, board: list, links: false }).success).toBe(false);
+    expect(BoardReadSchema.parse({ ok: true, board: list })).not.toHaveProperty('links'); // a service of before B9
+    expect(TaskReadSchema.parse({ ok: true, seq: 3, set: 11, task: task(), links: true })).toMatchObject({ links: true });
+  });
+
+  it('reads a page of a linked copy of any of the nine kinds, and nothing else', () => {
+    for (const kind of ['image/png', 'video/mp4', 'text/plain', 'application/octet-stream']) expect(BoardLinkedReadSchema.safeParse({ ok: true, kind, bytes: 9, content: 'AAAA' }).success, kind).toBe(true);
+    expect(BoardLinkedReadSchema.safeParse({ ok: true, kind: 'text/html', bytes: 9, content: '' }).success).toBe(false);
+    expect(BoardLinkedReadSchema.parse({ ok: false, why: 'gone' })).toEqual({ ok: false, why: 'gone' });
+    expect(BoardLinkedReadSchema.safeParse({ ok: false, why: 'missing' }).success).toBe(false);
   });
 });

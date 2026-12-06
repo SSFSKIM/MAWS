@@ -626,6 +626,7 @@
   "taskBoard.board",
   "taskBoard.closed",
   "taskBoard.file",
+  "taskBoard.linked",
   "taskBoard.stage",
   "taskBoard.state",
   "taskBoard.task"

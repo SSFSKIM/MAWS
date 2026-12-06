@@ -1,7 +1,9 @@
 // The Task Board through the page server, over a service stand-in (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md
 // M2; §9 to §11; the holder's H1 and H2): `createSheetPage` alone over the fixture bundle, its board's service played by
 // this suite, so what reaches the service, the holds and the order of the checks can be watched. The real service behind
-// the real spine and the stand-in command are process-sheet-page-board.test.ts's.
+// the real spine and the stand-in command are process-sheet-page-board.test.ts's. The Task Board's B9 (M2; docs/doperpowers/
+// plans/2026-12-06-task-board-b9-linked-files.md §51; the holder's J9): a linked copy's read, plain bytes under a fixed
+// type, served only where a task the board lists still names it.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type * as Http from 'node:http';
 import { createConnection } from 'node:net';
@@ -11,8 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import type { TaskBoardFiles, TaskBoardService } from '../../services/task-board/service';
 import { TASK_BOARD_DEFAULT_ON } from '../../services/task-board/on';
-import type { BoardActResult, BoardFileRead, BoardRead, TaskRead } from '@shared/task-board/model';
+import { BoardSnapshotSchema, SET_LINKS, type BoardActResult, type BoardFileRead, type BoardLinkedRead, type BoardRead, type BoardTask, type TaskRead } from '@shared/task-board/model';
 import { ATTACHED_PAGE_BYTES, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
+import { LINKED_MAX, type LinkedKind } from '@shared/attached-files/linked';
 import { BOARD_READS, HOST, JSON_BODY, ORIGIN, bearer, boardAct, boardFile as fileRead, boardRead, boardStage, exchangeBytes, framesOf, jsonOf, macOf, nonce, pairedTab, parse, request, standing, type Answer, type Tab } from '../../../test/support/sheet-page-client';
 import type { BoardAccess } from './board-access';
 import { ACT_BODY_MAX } from './board-routes';
@@ -42,10 +45,14 @@ let changeAt: number | null; // B7: the offset from which the held copy reads as
 let throwAt: { offset: number; error: Error } | null; // B7: the offset from which the service's read throws
 let staged: Buffer[]; // B7: each body handed to stageBytes
 let stagingGate: Promise<void>; // B7: a staging waits on it before it answers, which a test may hold
+let openRead: BoardRead; // what the service's board() answers
+let closedRead: BoardRead; // what the service's closed() answers
+let linkedHeld: Map<string, { kind: LinkedKind; bytes: Buffer; size?: number }>; // B9: the linked copies the service holds, by id; `size` a size it says other than its bytes'
+let linkedPages: { id: string; offset: number; length: number }[]; // B9: each page of a linked copy the service was asked for
 
 const service: TaskBoardService & TaskBoardFiles = {
-  board: async () => (calls.push('board'), READ),
-  closed: async () => (calls.push('closed'), CLOSED),
+  board: async () => (calls.push('board'), openRead),
+  closed: async () => (calls.push('closed'), closedRead),
   task: async (id): Promise<TaskRead> => (calls.push(`task ${id}`), { ok: true, task: null }),
   // as the real service, it finds the command (`locating`, which a test may hold) and asks `allowed` immediately before
   // the door, which it marks as reached
@@ -71,6 +78,14 @@ const service: TaskBoardService & TaskBoardFiles = {
     if (file === undefined) return { ok: false, why: id === 'f'.repeat(64) ? 'failed' : 'gone' };
     const kind = changeAt !== null && offset >= changeAt ? 'image/gif' : file.kind;
     return { ok: true, kind, bytes: file.bytes.length, content: file.bytes.subarray(offset, offset + length).toString('base64') };
+  },
+  // B9's linked copies (§51): a page of a held copy, any of the nine kinds, as the service read it
+  linked: async (id, offset, length): Promise<BoardLinkedRead> => {
+    calls.push(`linked ${id.slice(0, 4)}`);
+    linkedPages.push({ id, offset, length });
+    const copy = linkedHeld.get(id);
+    if (copy === undefined) return { ok: false, why: id === 'f'.repeat(64) ? 'failed' : 'gone' };
+    return { ok: true, kind: copy.kind, bytes: copy.size ?? copy.bytes.length, content: copy.bytes.subarray(offset, offset + length).toString('base64') };
   },
   stageBegin: () => Promise.reject(new Error('not asked here')),
   stageAppend: () => Promise.reject(new Error('not asked here')),
@@ -112,6 +127,10 @@ beforeEach(() => {
   throwAt = null;
   staged = [];
   stagingGate = Promise.resolve();
+  openRead = READ;
+  closedRead = CLOSED;
+  linkedHeld = new Map();
+  linkedPages = [];
 });
 afterEach(async () => {
   for (const tab of tabs) tab.ws.terminate();
@@ -863,6 +882,147 @@ describe('a staging (J1 b, c)', () => {
     expect((await boardStage(port, body, [['Origin', `http://localhost:${port}`], bearer(browser.credential)])).status).toBe(403);
     expect((await boardStage(port, body, [ORIGIN(port)])).status).toBe(401);
     expect((await boardStage(port, body, [ORIGIN(port), bearer(browser.credential)])).status).toBe(404);
+    expect(calls).toEqual([]);
+  });
+});
+
+// B9's linked route (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, M2's Proves; the holder's J9):
+// a linked copy's bytes, always `application/octet-stream` and an attachment, whatever they are and whatever the request
+// accepts; only where a task the board lists names the copy, from a read that gives linked copies; capped at its kind's
+// bound.
+describe('a linked copy’s read (J9)', () => {
+  const ID = 'ab'.repeat(32);
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 7)]);
+  const COPIES: [string, LinkedKind, Buffer][] = [
+    ['an HTML document', 'text/plain', Buffer.from('<!doctype html><script>alert(1)</script>')],
+    ['an SVG', 'text/plain', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')],
+    ['a PNG', 'image/png', PNG],
+    ['a text', 'text/plain', Buffer.from('a log line\n')],
+    ['bytes of no kind', 'application/octet-stream', Buffer.from([0, 1, 2, 0xff])],
+  ];
+  // A task of the pin's list, with what a test gives it of linked copies (on itself, or on its first comment)
+  const pinned = BoardSnapshotSchema.parse(JSON.parse(readFileSync(resolve(__dirname, '../../../test/fixtures/task-board/set/examples/list.json'), 'utf8')));
+  const record = (id: string) => ({ path: 'docs/report.md', id, kind: 'text/plain' as const, bytes: 1, at: '2026-12-06T14:02:00.000Z' });
+  const withLinks = (ids: string[], onComment = false): BoardTask => {
+    const task = pinned.tasks.find((entry) => entry.comments.length > 0)!;
+    const links = ids.map(record);
+    return onComment ? { ...task, links: [], comments: task.comments.map((comment, i) => (i === 0 ? { ...comment, links } : comment)) } : { ...task, links };
+  };
+  const naming = (tasks: BoardTask[], over: { set?: number; links?: true } = { set: SET_LINKS, links: true }): BoardRead => ({ ok: true, board: { v: 1, seq: 4, tasks, ...(over.set !== undefined && { set: over.set }) }, ...(over.links !== undefined && { links: over.links }) });
+  const linkedRead = (port: number, id: string, headers: [string, string][]) => request(port, 'GET', `/api/tasks/links/${id}`, [HOST(port), ...headers]);
+
+  it('answers the bytes as an attachment of application/octet-stream, whatever they are and whatever the request’s Accept, never stored', async () => {
+    const ids = COPIES.map((_, i) => String(i).repeat(64));
+    for (const [i, [, kind, bytes]] of COPIES.entries()) linkedHeld.set(ids[i]!, { kind, bytes });
+    openRead = naming([withLinks(ids)]);
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    for (const [i, [name]] of COPIES.entries()) {
+      for (const accept of [[], [['Accept', 'text/html']], [['Accept', 'image/svg+xml']]] as [string, string][][]) {
+        const answer = await linkedRead(port, ids[i]!, [bearer(browser.credential), ...accept]);
+        expect(answer.status, name).toBe(200);
+        expect(answer.headers['content-type'], name).toEqual(['application/octet-stream']);
+        expect(answer.headers['content-disposition'], name).toEqual(['attachment']);
+        expect(answer.headers['cache-control'], name).toEqual(['no-store']);
+        expect(answer.headers['content-length'], name).toEqual([String(COPIES[i]![2].length)]);
+        expect(answer.body.equals(COPIES[i]![2]), name).toBe(true);
+      }
+    }
+    expect(unreleased()).toBe(0);
+  });
+
+  it('writes a copy of several pages page by page, each asked once the last was taken', async () => {
+    const big = Buffer.alloc(ATTACHED_PAGE_BYTES * 2 + 12_345);
+    for (let i = 0; i < big.length; i += 1) big[i] = (i * 31) & 0xff;
+    linkedHeld.set(ID, { kind: 'application/octet-stream', bytes: big });
+    closedRead = naming([withLinks([ID], true)]); // named by a closed task's comment
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const answer = await linkedRead(port, ID, [bearer(browser.credential)]);
+    expect(answer.status).toBe(200);
+    expect(answer.body.equals(big)).toBe(true);
+    expect(linkedPages.map(({ offset, length }) => [offset, length])).toEqual([[0, ATTACHED_PAGE_BYTES], [ATTACHED_PAGE_BYTES, ATTACHED_PAGE_BYTES], [ATTACHED_PAGE_BYTES * 2, 12_345]]);
+    expect(unreleased()).toBe(0);
+  });
+
+  it('is 404 for a copy no listed task names, though the service holds it, and for one the service calls gone; 503 for one it could not read', async () => {
+    linkedHeld.set(ID, { kind: 'text/plain', bytes: Buffer.from('kept for its day') });
+    openRead = naming([withLinks(['cd'.repeat(32)])]);
+    closedRead = naming([withLinks(['ef'.repeat(32)], true)]);
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const unnamed = await linkedRead(port, ID, [bearer(browser.credential)]);
+    expect(unnamed.status).toBe(404);
+    expect(unnamed.headers['content-type']).toEqual(['text/plain; charset=utf-8']);
+    expect(linkedPages).toEqual([]); // the naming is read first
+    expect((await linkedRead(port, 'cd'.repeat(32), [bearer(browser.credential)])).status).toBe(404); // named, but gone
+    openRead = naming([withLinks(['f'.repeat(64)])]);
+    const failed = await linkedRead(port, 'f'.repeat(64), [bearer(browser.credential)]);
+    expect(failed.status).toBe(503);
+    expect(jsonOf(failed)).toEqual({ why: 'failed' });
+  });
+
+  it('is 404 for a copy named only by a read that gives no linked copies: a set under SET_LINKS, or no word of the service', async () => {
+    linkedHeld.set(ID, { kind: 'text/plain', bytes: Buffer.from('a report') });
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    for (const over of [{ set: SET_LINKS - 1, links: true as const }, { links: true as const }, { set: SET_LINKS }]) {
+      openRead = naming([withLinks([ID])], over);
+      expect((await linkedRead(port, ID, [bearer(browser.credential)])).status, JSON.stringify(over)).toBe(404);
+    }
+    expect(linkedPages).toEqual([]);
+    openRead = naming([withLinks([ID])]);
+    expect((await linkedRead(port, ID, [bearer(browser.credential)])).status).toBe(200);
+  });
+
+  it('is 503 when neither the open tasks nor the closed ones could be read', async () => {
+    linkedHeld.set(ID, { kind: 'text/plain', bytes: Buffer.from('a report') });
+    openRead = { ok: false, why: 'failed', detail: 'sminos did not answer in time.' };
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const answer = await linkedRead(port, ID, [bearer(browser.credential)]);
+    expect([answer.status, jsonOf(answer)]).toEqual([503, { why: 'failed' }]);
+    expect(linkedPages).toEqual([]);
+  });
+
+  it('is 404 for a copy whose size passes its kind’s bound, no byte of it written', async () => {
+    linkedHeld.set(ID, { kind: 'text/plain', bytes: Buffer.from('x'), size: LINKED_MAX + 1 });
+    linkedHeld.set('cd'.repeat(32), { kind: 'video/mp4', bytes: Buffer.from('x'), size: VIDEO_MAX + 1 });
+    openRead = naming([withLinks([ID, 'cd'.repeat(32)])]);
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    for (const id of [ID, 'cd'.repeat(32)]) {
+      const answer = await linkedRead(port, id, [bearer(browser.credential)]);
+      expect(answer.status, id).toBe(404);
+      expect(answer.headers['content-type'], id).toEqual(['text/plain; charset=utf-8']);
+    }
+  });
+
+  it('holds to the checks: no credential 401, another’s Origin 403, another method 405, an id of no copy’s form 404, the board off 404, asking nothing', async () => {
+    linkedHeld.set(ID, { kind: 'text/plain', bytes: Buffer.from('a report') });
+    openRead = naming([withLinks([ID])]);
+    const on = page();
+    const port = await listening(on);
+    const browser = await paired(on, port);
+    calls = [];
+    expect((await linkedRead(port, ID, [])).status).toBe(401);
+    expect((await linkedRead(port, ID, [bearer('Q'.repeat(43))])).status).toBe(401);
+    expect((await linkedRead(port, ID, [['Origin', `http://localhost:${port}`], bearer(browser.credential)])).status).toBe(403);
+    expect((await request(port, 'POST', `/api/tasks/links/${ID}`, [HOST(port), ORIGIN(port), bearer(browser.credential)], 'x')).status).toBe(405);
+    for (const id of [ID.toUpperCase(), ID.slice(2), `${ID}.linked`]) expect((await linkedRead(port, id, [bearer(browser.credential)])).status, id).toBe(404);
+    expect(calls).toEqual([]);
+    await on.stop();
+    const off = page({}, { MAWS_TASK_BOARD: '0' });
+    const offPort = await listening(off);
+    const offBrowser = await paired(off, offPort);
+    expect((await linkedRead(offPort, ID, [bearer(offBrowser.credential)])).status).toBe(404);
+    expect((await linkedRead(offPort, ID, [bearer('Q'.repeat(43))])).status).toBe(401); // the credential first
     expect(calls).toEqual([]);
   });
 });

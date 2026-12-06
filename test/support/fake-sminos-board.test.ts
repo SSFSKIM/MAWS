@@ -9,7 +9,10 @@
 // unless told otherwise (each task's `deferred` judged by the date FAKE_SMINOS_BOARD_TODAY names, each outcome's and
 // waiting row's, and the door's `defer` and `undefer` replayed), and version 7 as a sminos of before B8. B8's M5 (§46): it
 // plays the set's version 9 unless told otherwise (a closing's `by` and `dismissed` as they read, an outcome's and a waiting
-// row's `by`, a task's `closings`, and the door's `dismiss` replayed), and version 8 as a sminos of before M4.
+// row's `by`, a task's `closings`, and the door's `dismiss` replayed), and version 8 as a sminos of before M4. The Task
+// Board's B9 (M2, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51): it plays the set's version 11
+// unless told otherwise (each task's and agent's comment's `links` as the pin's readers give them, and `file` for a linked
+// copy), and version 10 as a sminos of before B9.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -325,7 +328,7 @@ describe('the board’s stand-in, at the set’s version 6 and playing version 5
       ['t2', '2026-11-27T16:05:00.000Z', 0, []],
     ]);
     const shown = BoardShownSchema.parse(json(standIn(home, ['task', 'show', 't1', '--json']).stdout));
-    expect([shown.set, shown.task.reopens?.[0]?.was.how]).toEqual([9, 'done']); // version 9, its default, reads them too
+    expect([shown.set, shown.task.reopens?.[0]?.was.how]).toEqual([11, 'done']); // version 11, its default, reads them too
     const waiting = BoardWaitingSchema.parse(json(standIn(home, ['task', 'waiting', '--json'], '', playing(6)).stdout));
     expect([waiting.set, waiting.waiting.map((row) => [row.key, row.form])]).toEqual([6, [['t1.1', 2]]]);
   });
@@ -428,7 +431,7 @@ describe('the board’s stand-in, at the set’s version 7 and playing version 6
     seedStore(home, 'comment-by-the-human-with-a-file', 'after');
     const shown = json(standIn(home, ['task', 'show', 't1', '--json']).stdout) as { set: number; task: { files: unknown[]; comments: { by: unknown; files: unknown[] }[]; outcomes: { files: unknown[] }[] } };
     expect(BoardShownSchema.safeParse(shown).error).toBeUndefined();
-    expect(shown.set).toBe(9);
+    expect(shown.set).toBe(11);
     expect(shown.task.files).toHaveLength(2); // the assign's two
     const human = shown.task.comments.find((comment) => comment.by === 'human')!;
     expect(human.files).toEqual(shown.task.outcomes[0]!.files);
@@ -457,7 +460,7 @@ describe('the board’s stand-in, at the set’s version 7 and playing version 6
     expect(filesOf(home)).toEqual(filesOf(join(TASK_BOARD_FIXTURES, 'stage', 'after')));
     const path = join(tempDir(), 'shot.png');
     writeFileSync(path, PNG);
-    expect(json(standIn(home, ['task', 'stage', path]).stdout)).toEqual({ v: 1, set: 9, file: { id: sha(PNG), kind: 'image/png', bytes: PNG.length } });
+    expect(json(standIn(home, ['task', 'stage', path]).stdout)).toEqual({ v: 1, set: 11, file: { id: sha(PNG), kind: 'image/png', bytes: PNG.length } });
     expect(json(standIn(home, ['task', 'stage', '-'], PNG, playing(7)).stdout)).toEqual({ v: 1, set: 7, file: { id: sha(PNG), kind: 'image/png', bytes: PNG.length } });
     expect(Object.keys(filesOf(home)).sort()).toEqual([`${sha(input)}.png`, `${sha(PNG)}.png`].sort());
   });
@@ -498,7 +501,7 @@ describe('the board’s stand-in, at the set’s version 7 and playing version 6
     const line = lineOf('done-with-a-staged-file');
     expect(act(home, `${line}\n`, six)).toMatchObject({ code: 2, stdout: '' });
     expect(store(home)).toBe(before);
-    expect(act(home, `${line}\n`)).toMatchObject({ code: 0, stdout: boardStep('done-with-a-staged-file').stdout }); // at 9, its default, the version read at each call
+    expect(act(home, `${line}\n`)).toMatchObject({ code: 0, stdout: boardStep('done-with-a-staged-file').stdout }); // at 11, its default, the version read at each call
     expect(store(home)).toBe(storeOf('done-with-a-staged-file', 'after'));
   });
 });
@@ -545,7 +548,7 @@ describe('the board’s stand-in, at the set’s version 8 and playing version 7
     const home = tempDir();
     seedStore(home, 'defer-to-a-day', 'after');
     const waiting = BoardWaitingSchema.parse(json(standIn(home, ['task', 'waiting', '--json']).stdout));
-    expect([waiting.set, waiting.waiting.map((row) => [row.key, row.kind, row.form, row.deferred])]).toEqual([9, [['t2.1', 'comment', 4, { until: '2099-12-10' }]]]);
+    expect([waiting.set, waiting.waiting.map((row) => [row.key, row.kind, row.form, row.deferred])]).toEqual([11, [['t2.1', 'comment', 4, { until: '2099-12-10' }]]]);
   });
 
   it('passes over a damaged record and an outcome whose day does not read, as the pin’s readers do', () => {
@@ -623,7 +626,7 @@ describe('the board’s stand-in, at the set’s version 9 and playing version 8
     const home = tempDir();
     seedStore(home, 'done-current', 'after');
     const closed = json(standIn(home, ['task', 'list', '--closed', '--json']).stdout) as { set: number; tasks: { closings: unknown[]; outcomes: { by: unknown }[] }[] };
-    expect([closed.set, closed.tasks.map((task) => [task.closings, task.outcomes.map((outcome) => outcome.by)])]).toEqual([9, [[[], [null]]]]);
+    expect([closed.set, closed.tasks.map((task) => [task.closings, task.outcomes.map((outcome) => outcome.by)])]).toEqual([11, [[[], [null]]]]);
     const waiting = json(standIn(home, ['task', 'waiting', '--json']).stdout) as { waiting: Record<string, unknown>[] };
     expect(waiting.waiting.map((row) => [row.key, row.by])).toEqual([['t1.1', null]]);
     expect(Object.keys(waiting.waiting[0]!).slice(-3)).toEqual(['deferred', 'by', 'target']); // where the pin's reader puts it
@@ -682,5 +685,78 @@ describe('the board’s stand-in, at the set’s version 9 and playing version 8
     writeFileSync(knobs.FAKE_SMINOS_BOARD_SET!, '9\n');
     expect(act(home, `${line}\n`, knobs)).toMatchObject({ code: 0, stdout: boardStep('dismiss').stdout });
     expect(store(home)).toBe(storeOf('dismiss', 'after'));
+  });
+});
+
+// The Task Board's B9 (M2, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51): the set's version 11, and
+// a sminos of version 10 played
+describe('the board’s stand-in, at the set’s version 11 and playing version 10', { timeout: 30_000 }, () => {
+  const ten = (): Record<string, string> => {
+    const file = join(tempDir(), 'set');
+    writeFileSync(file, '10\n');
+    return { FAKE_SMINOS_BOARD_SET: file };
+  };
+  const bytesOut = (home: string, args: string[], knobs: Record<string, string> = {}) => {
+    const ran = spawnSync(FAKE_SMINOS_BOARD, args, { env: { PATH: process.env.PATH ?? '', SMINOS_HOME: home, ...knobs } });
+    return { code: ran.status, stdout: ran.stdout };
+  };
+  type Holder = { by?: unknown; links?: unknown };
+  const linksOf = (shown: { task: Holder & { comments: Holder[] } }) => [shown.task.links, shown.task.comments.map((comment) => comment.links)];
+
+  it('gives every task and comment its `links` as the pin’s reader step does, a human’s comment `[]`', () => {
+    const home = tempDir();
+    seedStore(home, 'show-links');
+    const step = boardStep('show-links');
+    const shown = json(standIn(home, step.argv).stdout) as { set: number; task: Holder & { comments: Holder[] } };
+    expect(BoardShownSchema.safeParse(shown).error).toBeUndefined();
+    expect([shown.set, ...linksOf(shown)]).toEqual([11, ...linksOf(json(step.stdout) as { task: Holder & { comments: Holder[] } })]);
+    const human = tempDir();
+    seedStore(human, 'comment-by-the-human-with-a-file', 'after');
+    const listed = json(standIn(human, ['task', 'list', '--json']).stdout) as { tasks: (Holder & { comments: Holder[] })[] };
+    expect(listed.tasks.map((task) => [task.links, task.comments.map((comment) => [comment.by === 'human', comment.links])])).toEqual([[[], [[true, []]]]]);
+  });
+
+  it('leaves out of `links` a stored entry that does not read, and changes nothing for it', () => {
+    const home = tempDir();
+    seedStore(home, 'show-links');
+    const stored = json(store(home)) as { tasks: Record<string, { links: unknown[] }> };
+    const good = stored.tasks.t1!.links;
+    stored.tasks.t1!.links = [...good, { ...(good[0] as object), kind: 'text/html' }, { ...(good[0] as object), path: 'x'.repeat(1025) }, { ...(good[0] as object), at: undefined }];
+    writeFileSync(join(home, 'tasks', 'state.json'), JSON.stringify(stored));
+    const before = store(home);
+    const shown = json(standIn(home, ['task', 'show', 't1', '--json']).stdout) as { task: { links: unknown[] } };
+    expect(shown.task.links).toEqual(good);
+    expect(store(home)).toBe(before);
+  });
+
+  it('prints a linked copy’s bytes where no file of the seven holds its id, of each kind; a copy past its kind’s bound is exit 3', () => {
+    const home = tempDir();
+    seedStore(home, 'assign-with-links', 'after');
+    seedStore(home, 'show-links');
+    const dir = join(home, 'tasks', 'files');
+    const linked = readdirSync(dir).filter((name) => name.endsWith('.linked'));
+    expect(linked.length).toBeGreaterThanOrEqual(4); // text, other and a picture among them
+    for (const name of linked) {
+      const ran = bytesOut(home, ['task', 'file', name.slice(0, 64)]);
+      expect([name, ran.code, ran.stdout.equals(readFileSync(join(dir, name)))]).toEqual([name, 0, true]);
+    }
+    const large = Buffer.alloc(16 * 1024 * 1024 + 1, 'a');
+    const id = createHash('sha256').update(large).digest('hex');
+    writeFileSync(join(dir, `${id}.linked`), large);
+    expect(bytesOut(home, ['task', 'file', id])).toMatchObject({ code: 3, stdout: Buffer.alloc(0) });
+  });
+
+  it('plays version 10 as a sminos of before B9 reads: `links` handed on as stored, none added, and no linked copy printed', () => {
+    const home = tempDir();
+    seedStore(home, 'show-links');
+    const stored = json(store(home)) as { tasks: Record<string, Holder & { comments: Holder[] }> };
+    const shown = json(standIn(home, ['task', 'show', 't1', '--json'], '', ten()).stdout) as { set: number; task: Holder & { comments: Holder[] } };
+    expect([shown.set, ...linksOf(shown)]).toEqual([10, stored.tasks.t1!.links, stored.tasks.t1!.comments.map((comment) => comment.links)]);
+    const bare = tempDir();
+    seedStore(bare, 'done-current', 'after');
+    const listed = json(standIn(bare, ['task', 'list', '--closed', '--json'], '', ten()).stdout) as { tasks: Record<string, unknown>[] };
+    expect(listed.tasks.map((task) => 'links' in task)).toEqual([false]);
+    const id = readdirSync(join(home, 'tasks', 'files'))[0]!.slice(0, 64);
+    expect(bytesOut(home, ['task', 'file', id], ten())).toMatchObject({ code: 3, stdout: Buffer.alloc(0) });
   });
 });

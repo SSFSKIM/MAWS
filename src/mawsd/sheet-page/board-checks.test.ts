@@ -1,6 +1,8 @@
 // The three checks for the Task Board's routes (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9; the
 // sheet page's §L): the five route kinds, where each path lands, and the Origin and credential each requires, read
 // through `admit` in its fixed order. The sheet's own cases are checks.test.ts's and stand as they are.
+// B7's file routes and B9's linked route (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51; J9) are
+// read the same way, below.
 import { describe, expect, it } from 'vitest';
 import { admit, routeOf, type Route } from './checks';
 
@@ -91,5 +93,25 @@ describe('the board’s file routes', () => {
     expect(asked('POST', '/api/tasks/files', HOST, PAGE, BEARER)).toEqual({ route: { kind: 'boardStage' }, credential: 'A'.repeat(43) });
     for (const origin of [[], OTHER, ['Origin', 'null']]) expect(asked('POST', '/api/tasks/files', HOST, origin, BEARER), JSON.stringify(origin)).toMatchObject({ status: 403 });
     expect(asked('POST', '/api/tasks/files', HOST, PAGE)).toMatchObject({ status: 401 });
+  });
+});
+
+// B9's linked route (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51; J9): a linked copy's read, as a
+// file's read is admitted
+describe('the board’s linked route', () => {
+  it('lands a linked copy’s read by a whole 64 lower-case hex id, and nothing else under /api/tasks/links', () => {
+    expect(routeOf('GET', `/api/tasks/links/${FILE_ID}`)).toEqual({ kind: 'boardLinked', id: FILE_ID });
+    expect(routeOf('GET', `/api/tasks/links/${FILE_ID}?name=report.md`)).toEqual({ kind: 'boardLinked', id: FILE_ID }); // the query is dropped
+    for (const target of ['/api/tasks/links', '/api/tasks/links/', `/api/tasks/links/${FILE_ID.toUpperCase()}`, `/api/tasks/links/${FILE_ID.slice(1)}`, `/api/tasks/links/${FILE_ID}0`, `/api/tasks/links/${FILE_ID}/`, `/api/tasks/links/${FILE_ID}.linked`, '/api/tasks/links/..%2F..%2Fstate.json', '/api/tasks/linksx']) expect(routeOf('GET', target), target).toMatchObject({ status: 404 });
+    for (const method of ['POST', 'PUT', 'OPTIONS', 'DELETE']) expect(routeOf(method, `/api/tasks/links/${FILE_ID}`), method).toMatchObject({ status: 405 });
+  });
+
+  it('lets a linked copy’s read come with the page’s Origin or none, refuses another’s with 403, and requires the credential', () => {
+    const target = `/api/tasks/links/${FILE_ID}`;
+    expect(asked('GET', target, HOST, BEARER)).toEqual({ route: { kind: 'boardLinked', id: FILE_ID }, credential: 'A'.repeat(43) });
+    expect(asked('GET', target, HOST, PAGE, BEARER)).toMatchObject({ credential: 'A'.repeat(43) });
+    expect(asked('GET', target, HOST, OTHER, BEARER)).toMatchObject({ status: 403 });
+    expect(asked('GET', target, HOST, PAGE, OTHER, BEARER)).toMatchObject({ status: 403 }); // two Origins are another's
+    expect(asked('GET', target, HOST)).toMatchObject({ status: 401 });
   });
 });

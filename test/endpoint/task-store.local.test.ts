@@ -14,7 +14,9 @@
 // deliveries to the suite's subscription, whatever they name; the hub gives no signal that its pushes are done, so a
 // count is read once the machine's uploads have gone quiet and a beat more. Clause 15 is
 // the branch's diff and the board's, the sheet's and the endpoint's own suites, not this file. Skipped without a build,
-// as the endpoint's process scene is; class 1a builds first.
+// as the endpoint's process scene is; class 1a builds first. The Task Board's B9 (M2; docs/doperpowers/plans/
+// 2026-12-06-task-board-b9-linked-files.md §51, J11): clause 2's task also links a log, whose copy reaches the hub with
+// its files, through the real seam, and comes back whole.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -292,9 +294,12 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     expect([...first.tasks.keys()]).toEqual(['t5']);
     expect(await deliveredSince(t, start)).toBe(0); // a kind's first sync announces nothing, and a closed task carries no notice
 
-    // 2: the blocking task is assigned, with its picture and its video
+    // 2: the blocking task is assigned, with its picture and its video, and a log its body links (B9), copied as the
+    // board copies a linked file: text, longer than a page of the source's reads
+    const log = Buffer.alloc(2.5 * 1024 * 1024, 'a log line\n');
+    const linkedLog = t.linked(log, 'run.log', 'text/plain', '2026-11-27T16:00:00.000Z');
     let mark = deliveries();
-    t.write(storeOf([withHistory(PIN.tasks.t1!), closed], PIN));
+    t.write(storeOf([{ ...withHistory(PIN.tasks.t1!), links: [linkedLog] }, closed], PIN));
     const assigned = await copyWhen(t, (c) => c.tasks.has('t1'), 'the blocking task read');
     const read = assigned.tasks.get('t1')!;
     expect(bodyOf(read)).toEqual({ v: 1, task: t.printedTask('t1'), wakesMaws: false }); // the task as the reader printed it
@@ -307,6 +312,9 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
       expect({ status: got.status, type: got.type }, f.name).toEqual({ status: 200, type: f.kind });
       expect(got.bytes.equals(bytesOf(f)), f.name).toBe(true);
     }
+    const copy = await fileOf(t, linkedLog.id, 't1'); // through the seam's `linked`: the hub serves none of the seven as plain bytes
+    expect({ status: copy.status, type: copy.type }).toEqual({ status: 200, type: 'application/octet-stream' });
+    expect(copy.bytes.equals(log)).toBe(true);
     await delivered(t, mark, 1, 'the blocking task’s push');
     const blocking = noticePush(t, 't1', 1, 'Log in to the console');
     expect(await pushesFor(t)).toEqual([blocking]);
@@ -602,10 +610,10 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
       expect(app.welcomed()).toBe(true);
       app.ready();
       const open = await app.request('taskBoard.board', {}, 60_000);
-      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true, defers: true, dismisses: true });
+      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true, defers: true, dismisses: true, links: true });
       expect((open.value as { board: { tasks: Array<{ id: string }> } }).board.tasks.map((task) => task.id)).toEqual(['t1', 't3']);
       const closed = await app.request('taskBoard.closed', {}, 60_000);
-      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true, defers: true, dismisses: true });
+      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true, defers: true, dismisses: true, links: true });
       expect((closed.value as { board: { tasks: Array<{ id: string; state: string }> } }).board.tasks.map((task) => [task.id, task.state])).toEqual([['t2', 'declined']]);
     } finally {
       app.destroy();

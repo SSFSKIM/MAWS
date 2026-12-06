@@ -6,13 +6,21 @@
 // The body is not read under MAWS's model of a task (`BoardTaskSchema`), which drops every field it does not know and is
 // pinned at an older version of the set than the installed sminos prints: a page reads a body under the version of the
 // set the kind's status carries (the Task Board's X3).
+//
+// The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): a record's bytes
+// name a task's linked copies too, after every file, so that a link opens its copy on the hosted page (R52, R38): the
+// task's own `links`, then each comment's, newest first, each once by its id, from a reader of SET_LINKS or more. An
+// entry of `links` that does not read is passed over and fails no read: a linked copy is never worth an unsent board.
 import { createHash, createHmac } from 'node:crypto';
 import { isJsonObject, isStoreBytes, STORE_KINDS, STORE_RECORD_MAX_FILES, type StoreBytes, type StoreNotice, type StoreRecord, type StoreStub } from 'org-protocol';
-import { isFileId, isTaskId, setTakesDefer } from '@shared/task-board/model';
+import { BoardLinkSchema, isFileId, isTaskId, setTakesDefer, setTakesLinks } from '@shared/task-board/model';
 
 export const TASK_KIND = STORE_KINDS.task;
-/** T6: the revision of what a record holds, raised with every change of T3 to T5, so a daemon that synced under the one before reads again. */
-export const TASK_PROJECTION = 1;
+/**
+ * T6: the revision of what a record holds, raised with every change of T3 to T5, so a daemon that synced under the one
+ * before reads again. 2: a record's bytes name the task's linked copies (B9, J11).
+ */
+export const TASK_PROJECTION = 2;
 /** A closed task's thirty days, as its Mac keeps it. */
 export const TASK_KEPT_MS = 30 * 86_400_000;
 /** The reader's set from which a record names its files (T3): an older reader has no `sminos task file` to read one by. */
@@ -36,8 +44,8 @@ export type StoreTask = {
   target: string; // target.session
   /** T4: every session the task names as an author, the asker and the target among them; null where one does not read. */
   authors: string[] | null;
-  files: StoreBytes[]; // T3: none below TASK_FILES_SET; else once by id, in order, at most 64
-  more: number; // files named past 64
+  files: StoreBytes[]; // T3: none below TASK_FILES_SET; else once by id, in order, at most 64; B9: the linked copies after the files, from SET_LINKS
+  more: number; // files and linked copies named past 64
 };
 
 type Obj = Record<string, unknown>;
@@ -67,25 +75,43 @@ function filesOf(holder: Obj): StoreBytes[] | null {
   return out;
 }
 
+// One holder's linked copies (the task's own, an agent's comment's) as the store's bytes: each entry of its `links` that
+// reads as a record and as the store's bytes, the others passed over; none where `links` is no list (B9, J11)
+function linksOf(holder: Obj): StoreBytes[] {
+  if (!Array.isArray(holder.links)) return [];
+  const out: StoreBytes[] = [];
+  for (const entry of holder.links) {
+    const record = BoardLinkSchema.safeParse(entry);
+    if (!record.success) continue;
+    const bytes = { sha256: record.data.id, size: record.data.bytes, type: record.data.kind };
+    if (isStoreBytes(bytes)) out.push(bytes);
+  }
+  return out;
+}
+
 /**
  * The files a task names, each once by its id, in T3's order: its own, then its comments' and outcomes' from the newest
  * back (by `seq`; a human's comment and its outcome name the same files and are counted once). Null where one does not
- * read.
+ * read. From a reader of SET_LINKS or more (`set`, the whole read's), its linked copies after every file (J11): the
+ * task's own, then each comment's from the newest back, an id already named (a file of the same bytes, a copy linked
+ * twice) not named again; an entry that does not read is passed over and fails nothing.
  */
-function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[]): StoreBytes[] | null {
+function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[], set: number | null): StoreBytes[] | null {
   const seqOf = (holder: Obj) => (typeof holder.seq === 'number' ? holder.seq : 0);
   const holders = [task, ...[...comments, ...outcomes].sort((a, b) => seqOf(b) - seqOf(a))];
   const seen = new Set<string>();
   const out: StoreBytes[] = [];
+  const add = (bytes: StoreBytes): void => {
+    if (seen.has(bytes.sha256)) return;
+    seen.add(bytes.sha256);
+    out.push(bytes);
+  };
   for (const holder of holders) {
     const files = filesOf(holder);
     if (files === null) return null;
-    for (const file of files) {
-      if (seen.has(file.sha256)) continue;
-      seen.add(file.sha256);
-      out.push(file);
-    }
+    files.forEach(add);
   }
+  if (setTakesLinks(set ?? undefined)) for (const holder of [task, ...[...comments].sort((a, b) => seqOf(b) - seqOf(a))]) linksOf(holder).forEach(add);
   return out;
 }
 
@@ -141,7 +167,7 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
 
   let files: StoreBytes[] = [];
   if (set !== null && set >= TASK_FILES_SET) {
-    const named = namedFiles(printed, comments, outcomes);
+    const named = namedFiles(printed, comments, outcomes, set);
     if (named === null) return null;
     files = named;
   }

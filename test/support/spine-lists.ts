@@ -47,7 +47,7 @@ export const SPINE_COMMANDS = [
   'settings.engineApplied', 'settings.userEngineDefaults',
   'sheet.body', 'sheet.cards', 'sheet.cardsBody', 'sheet.list', 'sheet.lookup', 'sheet.put', 'sheet.read', 'sheet.session', 'sheet.upload', 'sheet.view', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock; C6.1: the view, the lookup and the endpoint's binding read; C6.3: the phone's cut and an open question's body
   'side.screenshot.preview', 'side.sendToMain', 'side.thread.open',
-  'taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.file' /* B7 */, 'taskBoard.stage' /* B7 */, 'taskBoard.state', 'taskBoard.task', // the Task Board's B3 M1: composed beside B2's service, only while the run holds spine.lock
+  'taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.file' /* B7 */, 'taskBoard.linked' /* B9 */, 'taskBoard.stage' /* B7 */, 'taskBoard.state', 'taskBoard.task', // the Task Board's B3 M1: composed beside B2's service, only while the run holds spine.lock
 ];
 
 // P5 O3-E M2: what the checkouts register through the spine's bus, in every run (a refused one too): the 26 retagged

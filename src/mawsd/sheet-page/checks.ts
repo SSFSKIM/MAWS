@@ -21,7 +21,9 @@
 // that is a whole `t[1-9][0-9]*`, and any other path under `/api/tasks/` is 404. B7's two file routes (docs/doperpowers/
 // plans/2026-12-02-task-board-b7-files-html.md §33; the holder's J1): a file's read, `GET /api/tasks/files/<id>` with
 // the id 64 lower-case hex, refuses another's Origin as the reads do; a staging, `POST /api/tasks/files`, requires the
-// page's, as the act does; both require the credential.
+// page's, as the act does; both require the credential. The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-
+// board-b9-linked-files.md §51; the holder's J9): a linked copy's read, `GET /api/tasks/links/<id>` with the id 64
+// lower-case hex, refuses another's Origin and requires the credential, as a file's read does.
 //
 // The frame host (B7's §33, Y25; J2): the Host decides before the path does. A request whose one Host is the frame
 // host's has one route, `GET /<ticket>`, with no Origin read and no credential (the ticket is the capability); any other
@@ -51,6 +53,7 @@ export type Route =
   | { kind: 'boardAct' }
   | { kind: 'boardFile'; id: string }
   | { kind: 'boardStage' }
+  | { kind: 'boardLinked'; id: string }
   | { kind: 'frameMint' }
   | { kind: 'frame'; ticket: string };
 
@@ -139,8 +142,8 @@ function sheetRouteOf(method: string, rest: string, target: string): Route | Ref
   return refusal(404);
 }
 
-// `/api/tasks`, `/api/tasks/closed`, `/api/tasks/act`, `/api/tasks/<id>`, `/api/tasks/files` and
-// `/api/tasks/files/<file id>`, `rest` being what follows `/api/tasks`
+// `/api/tasks`, `/api/tasks/closed`, `/api/tasks/act`, `/api/tasks/<id>`, `/api/tasks/files`,
+// `/api/tasks/files/<file id>` and `/api/tasks/links/<copy id>`, `rest` being what follows `/api/tasks`
 function boardRouteOf(method: string, rest: string): Route | Refusal {
   const only = (allowed: string, route: Route): Route | Refusal => (method === allowed ? route : refusal(405));
   if (rest === '') return only('GET', { kind: 'board' });
@@ -150,6 +153,10 @@ function boardRouteOf(method: string, rest: string): Route | Refusal {
   if (rest.startsWith('/files/')) {
     const id = rest.slice('/files/'.length);
     return isFileId(id) ? only('GET', { kind: 'boardFile', id }) : refusal(404);
+  }
+  if (rest.startsWith('/links/')) {
+    const id = rest.slice('/links/'.length);
+    return isFileId(id) ? only('GET', { kind: 'boardLinked', id }) : refusal(404);
   }
   const task = rest.slice(1);
   return isTaskId(task) ? only('GET', { kind: 'boardTask', task }) : refusal(404);
@@ -178,8 +185,8 @@ export function frameRouteOf(method: string, target: string): Route | Refusal {
 }
 
 const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload', 'boardAct', 'boardStage', 'frameMint']);
-const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'board', 'boardClosed', 'boardTask', 'boardFile']); // a browser sends none on a same-origin GET
-const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'frameMint']);
+const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'board', 'boardClosed', 'boardTask', 'boardFile', 'boardLinked']); // a browser sends none on a same-origin GET
+const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardLinked', 'frameMint']);
 
 export function admit(asked: Asked, port: number): Admitted | Refusal {
   if (asked.rawHeaders.length / 2 > HEADERS_MAX) return refusal(431);

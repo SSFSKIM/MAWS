@@ -2,14 +2,17 @@
 // "What it proves"): the body is the task the reader printed, unchanged; the envelope's lapses, bytes and notice are
 // read from a short list of its fields. Tasks are the pinned set's examples and steps (test/fixtures/task-board/set/),
 // a store's task printed with the one reader field the kind reads that a store does not hold (`target`), and invented
-// ones for what the pin cannot show (a deferral, at the set's version 8; seventy files).
+// ones for what the pin cannot show (a deferral, at the set's version 8; seventy files). The Task Board's B9 (M2;
+// docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): a record's bytes name the task's linked
+// copies after its files, from a reader of the set's version 11.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { isStoreKey, isStoreNotice, isStoreRecord, isStoreStub, STORE_RECORD_MAX_FILES } from 'org-protocol';
 import { TASK_BOARD_FIXTURES, TASK_BOARD_SET } from '../../../test/support/task-board-records';
-import { cutTitle, privateNoticeId, readStoreTask, TASK_FILES_SET, TASK_KEPT_MS, TASK_KIND, taskNotice, taskNoticeId, taskRecord, taskStub, type StoreTask, type TaskBody } from './records';
+import { SET_LINKS } from '@shared/task-board/model';
+import { cutTitle, privateNoticeId, readStoreTask, TASK_FILES_SET, TASK_KEPT_MS, TASK_KIND, TASK_PROJECTION, taskNotice, taskNoticeId, taskRecord, taskStub, type StoreTask, type TaskBody } from './records';
 
 type Task = Record<string, unknown>;
 const example = (name: 'list' | 'show') => JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples', `${name}.json`), 'utf8')) as { set: number; tasks?: Task[]; task?: Task };
@@ -145,6 +148,58 @@ describe('taskRecord (T3)', () => {
       expect(record.envelope.bytes).toEqual([]);
       expect(record.body.task).toBe(UNDEFERRED_WITH_FILES);
     }
+  });
+
+  // B9 (J11): a linked copy's record as a reader of the set's version 11 gives it
+  const link = (n: number, kind = 'text/plain') => ({ path: `notes/${n}.md`, id: fileId(n), kind, bytes: 100 + n, at: '2026-11-27T16:00:00.000Z' });
+  const linkedBytes = (n: number, kind = 'text/plain') => ({ ...bytesOf(n), type: kind });
+  const agentComment = (seq: number, extra: Task) => ({ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: null, session: 'x' }, n: seq, outcome: null, text: 'c', ...extra });
+
+  it('names a task’s linked copies after every file, its own and then each comment’s from the newest back, from a reader of the links’ version (J11)', () => {
+    const printed = {
+      ...OPEN_BLOCKING,
+      files: [file(1), file(2)],
+      links: [link(10)],
+      comments: [agentComment(2, { files: [file(3)], links: [link(11, 'application/octet-stream')] }), agentComment(3, { files: [], links: [link(12, 'image/png')] })],
+    };
+    const task = read(printed, SET_LINKS);
+    expect(task.files).toEqual([bytesOf(1), bytesOf(2), bytesOf(3), linkedBytes(10), linkedBytes(12, 'image/png'), linkedBytes(11, 'application/octet-stream')]);
+    expect(isStoreRecord(taskRecord(printed, task, true, SET_LINKS))).toBe(true);
+    for (const set of [SET_LINKS - 1, 7, null]) expect(read(printed, set).files, String(set)).toEqual([bytesOf(1), bytesOf(2), bytesOf(3)]); // a reader before the links' version
+  });
+
+  it('names the pin’s example task’s linked copies after its files', () => {
+    const files = read(SHOW.task!, SHOW.set).files;
+    expect(SHOW.set).toBeGreaterThanOrEqual(SET_LINKS);
+    expect(files.slice(-2)).toEqual([
+      { sha256: 'f9fc403a985e010b8afe34715e3cbb7bcf4116b599b86bd5b3308df372b1b590', size: 41, type: 'text/plain' }, // its own, notes.md
+      { sha256: '502e8bbf7655fb5c21f24fd612fc05e36b8d49520425cfaed5da79b2421acb34', size: 32, type: 'text/plain' }, // the agent's comment's, run.log
+    ]);
+  });
+
+  it('passes over an entry of `links` that does not read, and a `links` that is no list, and still reads the task (J11)', () => {
+    const bad = [{ ...link(20), id: 'not-an-id' }, { ...link(21), kind: 'text/html' }, { ...link(22), path: '' }, { ...link(23), at: 'yesterday' }, 'notes.md', null];
+    const printed = { ...OPEN_BLOCKING, links: [...bad, link(24)], comments: [agentComment(2, { files: [], links: 'notes.md' })] };
+    expect(read(printed, SET_LINKS).files).toEqual([linkedBytes(24)]);
+  });
+
+  it('names a linked copy whose bytes a file already names, and one linked twice, once (J11)', () => {
+    const printed = { ...OPEN_BLOCKING, files: [file(1)], links: [link(1, 'image/png'), link(30), link(30)], comments: [agentComment(2, { files: [], links: [link(30)] })] };
+    expect(read(printed, SET_LINKS).files).toEqual([bytesOf(1), linkedBytes(30)]);
+  });
+
+  it('counts linked copies toward the 64 after the files, the rest in `more` (J11)', () => {
+    const own = Array.from({ length: 20 }, (_, i) => file(i));
+    // its own 20 files and a link; five agents' comments, seq 2 to 6, each of 8 files and a link: 60 files, then 6 links
+    const comments = Array.from({ length: 5 }, (_, c) => agentComment(c + 2, { files: Array.from({ length: 8 }, (_, i) => file(20 + 8 * c + i)), links: [link(100 + c)] }));
+    const task = read({ ...OPEN_BLOCKING, files: own, links: [link(99)], comments }, SET_LINKS);
+    expect(task.files).toHaveLength(STORE_RECORD_MAX_FILES);
+    expect(task.files.slice(60)).toEqual([linkedBytes(99), linkedBytes(104), linkedBytes(103), linkedBytes(102)]); // the newest comment's first
+    expect(task.more).toBe(2); // the links of the comments of seq 3 and 2
+  });
+
+  it('raises the projection for the linked copies a record names (T6)', () => {
+    expect(TASK_PROJECTION).toBe(2);
   });
 
   it('cuts a blocking task’s title of 200 characters outside the basic plane between characters, in its line and its stub', () => {

@@ -22,12 +22,25 @@
 //   body came, and again immediately before the command starts, as the act's is. The page server's own deadlines stand
 //   (J1 c): nothing here has a deadline of its own.
 //
+// B9's linked route (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51; the holder's J9):
+// `GET /api/tasks/links/<id>` answers a linked copy's bytes, written page by page from the service's held copy as a
+// file's are, always as `application/octet-stream` with `Content-Disposition: attachment`: nothing an agent linked
+// decides a header, and the page judges the kind from the bytes itself. Two rules of its own, the holder's: it serves
+// only a copy a task the board lists still names, by a `links` record of the task or of one of its comments, read from
+// the open and the closed tasks as the page lists them and only from a read that gives linked copies (its `set` and the
+// service's word, `readTakesLinks`), so a copy kept for its day after nothing names it is not served by id during that
+// day (B7's files route checks no naming, and is not changed); and a first page past its kind's bound (`linkedBoundOf`)
+// is 404, so no byte over is written. Named by none, or `gone`, is 404; neither read answered, or a copy that cannot be
+// read now, 503 `{"why":"failed"}`.
+//
 // The act's body is the door's input as the tab wrote it, one line an act, and is never parsed here: it is split at
 // each line feed (one at its end is the last line's) and each line goes to the service as the text it is, which reads
 // a copy of it before the door is handed the same text (P10). A body that is empty, or is not UTF-8, is 400; a
 // byte-order mark is kept, as every other byte is, for the service to refuse.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ATTACHED_PAGE_BYTES, VIDEO_MAX } from '@shared/attached-files/kinds';
+import { linkedBoundOf } from '@shared/attached-files/linked';
+import { readTakesLinks, type BoardRead } from '@shared/task-board/model';
 import type { BoardAccess } from './board-access';
 import type { Route } from './checks';
 import { refusal, STANDING_HEADERS, type Refusal } from './headers';
@@ -36,7 +49,7 @@ import { SheetsUnavailable } from './sheets';
 
 export const ACT_BODY_MAX = 4 * 1024 * 1024; // fifty lines of 10,000 code points, four bytes each, with room
 
-export type BoardRoute = Extract<Route, { kind: 'board' | 'boardClosed' | 'boardTask' | 'boardAct' | 'boardFile' | 'boardStage' }>;
+export type BoardRoute = Extract<Route, { kind: 'board' | 'boardClosed' | 'boardTask' | 'boardAct' | 'boardFile' | 'boardStage' | 'boardLinked' }>;
 
 export interface BoardRoutesDeps {
   port(): number;
@@ -47,8 +60,8 @@ export interface BoardRoutesDeps {
   refuse(res: ServerResponse, refused: Refusal): void;
 }
 
-// The six data routes. The shell at `/tasks` (`boardShell`) never comes here: the handler answers it as the shell.
-const BOARD_ROUTES: ReadonlySet<Route['kind']> = new Set(['board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage']);
+// The seven data routes. The shell at `/tasks` (`boardShell`) never comes here: the handler answers it as the shell.
+const BOARD_ROUTES: ReadonlySet<Route['kind']> = new Set(['board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardLinked']);
 export const isBoardRoute = (route: Route): route is BoardRoute => BOARD_ROUTES.has(route.kind);
 
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -65,6 +78,16 @@ export function actLines(body: Buffer): string[] | null {
   const lines = text.split('\n');
   if (lines.at(-1) === '') lines.pop(); // the line feed that ends the last line
   return lines;
+}
+
+/**
+ * Whether a board read names the linked copy `id` (J9 a): it answered, gives linked copies (`readTakesLinks`), and holds
+ * a task whose `links`, or one of whose comments' `links`, has a record of that id. Null where it did not answer.
+ */
+export function readNamesLinked(read: BoardRead, id: string): boolean | null {
+  if (!read.ok) return null;
+  if (!readTakesLinks(read.board.set, read.links)) return false;
+  return read.board.tasks.some((task) => [task, ...task.comments].some((holder) => holder.links?.some((link) => link.id === id) === true));
 }
 
 // Writes `bytes` and waits until the socket has taken them, or the response is gone
@@ -99,6 +122,31 @@ export function createBoardRoutes(deps: BoardRoutesDeps): (route: BoardRoute, re
       if (at === bytes) return void res.end();
       if (res.destroyed) return;
       const next = await service.file(id, at, Math.min(ATTACHED_PAGE_BYTES, bytes - at));
+      if (!next.ok || next.kind !== kind || next.bytes !== bytes) return void res.destroy(); // the copy changed under the answer
+      page = Buffer.from(next.content, 'base64');
+    }
+  }
+
+  // A linked copy's bytes, page by page from the service's held copy, under fixed headers, only where a listed task names it
+  async function linked(id: string, res: ServerResponse): Promise<void> {
+    const service = await deps.board.service();
+    const [open, closed] = await Promise.all([service.board(), service.closed()]);
+    const named = [readNamesLinked(open, id), readNamesLinked(closed, id)];
+    if (named.every((answer) => answer === null)) return json(res, 503, { why: 'failed' });
+    if (!named.includes(true)) return refuse(res, refusal(404));
+    const first = await service.linked(id, 0, ATTACHED_PAGE_BYTES);
+    if (!first.ok) return first.why === 'gone' ? refuse(res, refusal(404)) : json(res, 503, { why: 'failed' });
+    const { kind, bytes } = first;
+    if (bytes > linkedBoundOf(kind)) return refuse(res, refusal(404)); // past its kind's bound: no byte of it written (J9 b)
+    res.writeHead(200, { ...STANDING_HEADERS(deps.port()), 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment', 'Content-Length': String(bytes), 'Cache-Control': 'no-store' });
+    let page = Buffer.from(first.content, 'base64');
+    for (let at = 0; ; ) {
+      if (page.length === 0 || at + page.length > bytes) return void res.destroy(); // no progress, or past the size it began with
+      await written(res, page);
+      at += page.length;
+      if (at === bytes) return void res.end();
+      if (res.destroyed) return;
+      const next = await service.linked(id, at, Math.min(ATTACHED_PAGE_BYTES, bytes - at));
       if (!next.ok || next.kind !== kind || next.bytes !== bytes) return void res.destroy(); // the copy changed under the answer
       page = Buffer.from(next.content, 'base64');
     }
@@ -159,6 +207,8 @@ export function createBoardRoutes(deps: BoardRoutesDeps): (route: BoardRoute, re
         return file(route.id, res);
       case 'boardStage':
         return stage(req, res, paired, browser);
+      case 'boardLinked':
+        return linked(route.id, res);
     }
   }
 
