@@ -3828,7 +3828,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await daemonRestarted(c);
     await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0, { timeout: 10_000 });
     await expect(moveToOpen(page, 't1')).toHaveCount(0);
-    expect(await boardTabs(page)).toEqual(['Open1', 'Later1', 'Closed']);
+    // the new daemon tells the window the board is on once its switch answers, a moment after the link (its spine's load)
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open1', 'Later1', 'Closed']);
     await expect(boardTab(page, 'Later')).toHaveAttribute('aria-selected', 'true');
     await expect(taskRow(page, 't1')).toBeVisible();
     await expect(deferredLine(page, 't1')).toContainText(`Deferred until ${weekdayWords(PIN_DAY)}`);
@@ -3842,7 +3843,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     board.set(7);
     await daemonRestarted(c);
     await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0, { timeout: 10_000 });
-    expect(await boardTabs(page), 'the read drawn still carries deferrals').toEqual(['Open1', 'Later1', 'Closed']);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000, message: 'the read drawn still carries deferrals' }).toEqual(['Open1', 'Later1', 'Closed']);
     board.hold(false);
     await expect.poll(() => boardTabs(page), { timeout: 20_000 }).toEqual(['Open2', 'Closed']);
     await expect(boardTab(page, 'Open')).toHaveAttribute('aria-selected', 'true');

@@ -14,8 +14,10 @@
 //
 // Every read the watch takes, its own and one a window made (`feed`), sets the snapshot and the state, calls the read
 // listeners, and tells the windows only a state that differs from the last told, its `seq` included: every write to the
-// store is one event, whether or not a count moved, and a read that finds nothing written is none. Off (the board's
-// switch, B2's `boardOn`, answered false), it answers `{ on: false }`, arms no timer and runs nothing.
+// store is one event, whether or not a count moved, and a read that finds nothing written is none. The switch's answer
+// is told too, as on with nothing read, before the first read: a window that asked before it (a daemon just started)
+// must not read the board as off for as long as that read takes. Off (the board's switch, B2's `boardOn`, answered
+// false), it answers `{ on: false }`, arms no timer and runs nothing.
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import { boardCounts } from '@shared/task-board/counts';
 import type { BoardRead, BoardSnapshot } from '@shared/task-board/model';
@@ -82,6 +84,11 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
       state = { on: true, seq: state.on ? state.seq : null, counts: null, why: answer.why, wakesMaws }; // the `seq` of the last snapshot read stands
     }
     for (const listener of [...readListeners]) listener(snapshot);
+    tell();
+  }
+
+  // The windows are told the state only where it differs from the last they were told
+  function tell(): void {
     const now = JSON.stringify(state);
     if (now === told) return;
     told = now;
@@ -140,6 +147,7 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
     on = true;
     home = path;
     state = { on: true, seq: null, counts: null, why: null, wakesMaws: deps.wakes() };
+    tell(); // a window that read `{ on: false }` before the switch answered would stay off until the first read lands
     timers.push(clock.every(BOARD_WATCH.stampMs, () => void check()), clock.every(BOARD_WATCH.idleMs, interval));
     void check(); // the first stamp, and so the first read, at the start
   });
