@@ -547,6 +547,83 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
     await late;
   });
 
+  // A Messages API whose preflight answer and count each wait until the test lets them go (or not at all), and whose
+  // other messages are answered at once
+  async function slow(): Promise<{ url: string; preflight: () => void; count: () => void; preflights: number }> {
+    const held: { preflight: (() => void)[]; count: (() => void)[] } = { preflight: [], count: [] };
+    let preflights = 0;
+    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const json = (body: unknown) => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(body));
+        };
+        if ((req.url ?? '').startsWith('/v1/messages/count_tokens')) return void held.count.push(() => json({ input_tokens: 1_000 }));
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { max_tokens?: number; stream?: boolean };
+        if (body.max_tokens === 1 && !body.stream) {
+          preflights += 1;
+          return void held.preflight.push(() => json({ type: 'message', model: 'claude-test', content: [], usage: { input_tokens: 8, output_tokens: 1 } }));
+        }
+        sse(USAGE, true)(res);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    closers.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, preflight: () => held.preflight.shift()?.(), count: () => held.count.shift()?.(), get preflights() { return preflights; } };
+  }
+
+  it('settles a forward from its admission: a finish during its paid preflight books the preflight at its bound, once', async () => {
+    const up = await slow();
+    const s = await guard(up, 0.1, /^claude-test$/);
+    const answer = post(s, 100, 1_000, true);
+    await until(() => up.preflights === 1);
+    await s.finish(100);
+    expect(s.spentUsd(), 'the preflight still out is booked at its bound').toBeGreaterThan(PREFLIGHT_COST);
+    expect(s.halted()).toContain('preflight');
+    const booked = s.spentUsd();
+    up.preflight(); // its answer comes after the finish: booked already
+    await answer;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.spentUsd()).toBe(booked);
+  });
+
+  it('settles a forward from its admission: a settle while it is counted waits for it to be sent and booked', async () => {
+    const up = await slow();
+    const s = await guard(up, 0.1);
+    const answer = post(s, 100, 1_000, true);
+    await until(() => s.requests.length === 1);
+    setTimeout(() => up.count(), 100);
+    await s.settle(5_000);
+    expect(s.requests[0]!.answered).toBe('forwarded');
+    expect(s.spentUsd(), 'its answer booked before the settle returned').toBeCloseTo((10 * 1 + 20 * 5) / 1_000_000, 12);
+    expect(s.halted()).toBeNull();
+    await answer;
+  });
+
+  it('reads a preflight answered with a JSON null: a 429 is still not run, a 200 books its bound for want of usage', async () => {
+    const answering = (status: number) => createServer((req: IncomingMessage, res: ServerResponse) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end('null');
+      });
+    });
+    const limited = answering(429);
+    const ok = answering(200);
+    for (const server of [limited, ok]) {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      closers.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+    }
+    const a = await guard({ url: `http://127.0.0.1:${(limited.address() as AddressInfo).port}` }, 0.1, /^claude-test$/);
+    await expect(a.preflight({})).rejects.toThrow(/^not run: .*429/);
+    expect(a.spentUsd()).toBe(0);
+    const b = await guard({ url: `http://127.0.0.1:${(ok.address() as AddressInfo).port}` }, 0.1, /^claude-test$/);
+    await expect(b.preflight({})).rejects.toThrow(/usage/);
+    expect(b.spentUsd()).toBeGreaterThan(0);
+  });
+
   it('fails a preflight whose answer carries no usage, and books a preflight sent but broken off, halting both', async () => {
     const noUsage = createServer((req: IncomingMessage, res: ServerResponse) => {
       req.resume();
