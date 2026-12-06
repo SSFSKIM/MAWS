@@ -60,7 +60,8 @@ describe('filesOf', () => {
       video({ place: 7, changed: 'yes' }),
       video({ place: 5, sha256: '5'.repeat(64) }), // the one it knows
     ];
-    expect(hashes(filesOf(question([TEXT], entries)))).toEqual([TEXT.sha256, '5'.repeat(64)]);
+    // the entries left out still hold places 1 to 4, 6 and 7 (0 is no place): the reference stands after all of them
+    expect(hashes(filesOf(question([TEXT], entries)))).toEqual(['5'.repeat(64), TEXT.sha256]);
   });
 
   it('lays every entry out by its place before it leaves one out, so the files that remain keep their order', () => {
