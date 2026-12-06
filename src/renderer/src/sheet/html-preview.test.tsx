@@ -155,7 +155,7 @@ describe('a question with an HTML preview (E10, E11)', () => {
 
   it('mounts and unmounts nothing as the pointer crosses each option; picking another releases the first frame’s address and mints the second’s', async () => {
     const { host, redraw, onDraft } = card(MOCKUPS);
-    await waitFor(() => expect(host.frames).toHaveLength(1));
+    await waitFor(() => expect(frameOf()?.getAttribute('src')).toBe('https://frame.test/1')); // minted and drawn, not only minted
     const first = frameOf()!;
     for (const label of ['Tabs', 'Neither', 'Sidebar', 'Tabs']) {
       fireEvent.pointerEnter(option(label));
