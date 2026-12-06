@@ -50,6 +50,7 @@
 // one scratch root and judges them: qsheet-c9-reprobe.mjs (§S9, "The rerun").
 import {Probe} from '../../harness.mjs';
 import {probeInitialize} from '../../probe-initialize.mjs';
+import {leftover} from './qsheet-c9-sweep.mjs';
 import {startStubApi,textTurn,toolTurn} from '../../stub-api.mjs';
 import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,existsSync,readdirSync,realpathSync,cpSync,symlinkSync,statSync} from 'node:fs';
 import {join,basename} from 'node:path';
@@ -335,12 +336,10 @@ export function engineEnv(r,stub){
 }
 const DIR='fixtures/qsheet/';
 const scrub=t=>t.split(HOST).join('<host>').replace(/\/tmp\/cc-socks\/[^"\s]*/g,'<socket>').replace(/"messaging_socket_path":"[^"]*"/g,'"messaging_socket_path":"<socket>"');
-// What a cell left running: this probe's descendants, and any process naming the cell's scratch root.
+// What a cell left running (qsheet-c9-sweep.mjs, `leftover`), noted and killed.
 export function sweep(note,r){
  const rows=execFileSync('ps',['-axo','pid=,ppid=,command='],{encoding:'utf8'}).trim().split('\n').map(l=>l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean).map(([,pid,ppid,cmd])=>({pid:Number(pid),ppid:Number(ppid),cmd}));
- const mine=new Set([process.pid]);
- for(let grew=true;grew;){grew=false;for(const x of rows)if(!mine.has(x.pid)&&mine.has(x.ppid)){mine.add(x.pid);grew=true;}}
- const left=rows.filter(x=>x.pid!==process.pid&&!/^ps /.test(x.cmd)&&(mine.has(x.pid)||x.cmd.includes(r.root)));
+ const left=leftover(rows,process.pid,r.root);
  note({event:'qc9_sweep',left:left.map(x=>({pid:x.pid,command:x.cmd.split(r.root).join('<root>').slice(0,160)}))});
  for(const x of left)try{process.kill(x.pid,'SIGKILL');}catch{}
 }

@@ -27,3 +27,17 @@ export function addDirStep(pane,dir){
  }
  return {wait:true};
 }
+
+// What to do with the pane while a launch given `--add-dir <dir>` comes up (`started` in qsheet-c9-terminal.mjs). On
+// engine 2.1.337 a directory the session has not worked in raises, before the prompt, the trust dialog "Adding a new
+// directory:" over the directory, "❯ No, start without it" above "Yes, add it" (the live run's qsheet-c9-t-wd-launch
+// pane, 2026-12-06): answered "Yes, add it", only where the line under its title is the requested directory, exactly.
+export const LAUNCH_YES='launch trust: yes, add it';
+export function launchDirStep(pane,dir){
+ const text=String(pane);
+ if(!(/Adding a new directory:/.test(text)&&/Yes, add it/.test(text)))return {wait:true};
+ const to=destination(text,'Adding a new directory:');
+ if(to!==dir)throw new Error(`--add-dir: the launch's trust dialog's destination is ${JSON.stringify(to)}, not ${dir}`);
+ if(!/❯ No, start without it/.test(text))throw new Error('--add-dir: the launch\'s trust dialog\'s selection is not "No, start without it"');
+ return {answer:LAUNCH_YES,keys:['Down','Enter'],gone:/Yes, add it/};
+}

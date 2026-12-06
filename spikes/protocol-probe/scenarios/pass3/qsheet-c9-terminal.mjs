@@ -16,7 +16,7 @@
 import {BIN,ENGINE_VERSION,PROVENANCE,env0,delay,until,scratchRoot,pluginDirs,launchDirs,settingsFor,routeCheck,script,record,logs,related,observed,loaded,setGuard,setSpec,
  sweep,debugLines,transcriptAttachments,cellAuth,cellProv,cellWd,cellCompact,cellWdLaunch,preflight} from './qsheet-c9.mjs';
 import {startStubApi} from '../../stub-api.mjs';
-import {addDirStep} from './qsheet-c9-add-dir.mjs';
+import {addDirStep,launchDirStep} from './qsheet-c9-add-dir.mjs';
 import {redact} from '../../harness.mjs';
 import {execFileSync} from 'node:child_process';
 import {writeFileSync,readFileSync,existsSync,appendFileSync,mkdirSync} from 'node:fs';
@@ -52,6 +52,20 @@ async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},mode
  const type=async text=>{tmux('send-keys','-t',sock,'-l',text);await delay(400);tmux('send-keys','-t',sock,'Enter');};
  const idle=async(ms=1500,timeout=60000)=>{let last='',same=0;const end=Date.now()+timeout;while(Date.now()<end){await delay(250);const k=pane()+'|'+stub.requests.length;if(k===last){same+=250;if(same>=ms)return true;}else{same=0;last=k;}}return false;};
  const answered=id=>until(()=>stub.requests.some(x=>x.main&&(x.last??'').includes(`[tool_result ${id}`)),60000);
+ const launchDialogs=async()=>{
+  const answers=[],end=Date.now()+40000,up=()=>{const x=loaded(r);return x.probe&&x.guard&&x.registered;};
+  const done=()=>note({event:'qc9_launch_dialog',dir:r.launched.split(r.root).join('<root>'),answers});
+  while(Date.now()<end){
+   const step=launchDirStep(pane(),r.launched);
+   if(step.wait){if(up()){done();return;}await delay(300);continue;}
+   snap(`--add-dir: ${step.answer}`);
+   for(const k of step.keys){tmux('send-keys','-t',sock,k);await delay(400);}
+   answers.push(step.answer);
+   if(!await until(()=>!step.gone.test(pane()),15000,300)){done();throw new Error(`--add-dir: the launch's dialog answered "${step.answer}" did not close`);}
+  }
+  done();snap('--add-dir: no session');
+  throw new Error(`--add-dir: the launch did not come up with both mods within 40 s (answered: ${answers.join('; ')||'nothing'})`);
+ };
  let n=0;
  const d={r,s,stub,sid,name,note,snap,
   async act(spec){
@@ -115,10 +129,14 @@ async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},mode
    note({event:'qc9_debug',lines:debugLines(debug,r)});
    sweep(note,r);
   },
+  // A launch given --add-dir may ask, before its prompt, whether to trust the directory: each such dialog answered as
+  // launchDirStep says (yes, for the directory given and no other), until the session is up with both mods loaded and no
+  // dialog shows. The answers given are recorded; a dialog it does not expect, or no session in 40 s, fails the cell.
   async started(){
    // A launch in the bypass mode may first ask to accept it: the second choice accepts.
    await until(()=>/I accept|❯/.test(pane()),40000,400);
    if(/I accept/.test(pane())){snap('the bypass mode asks to be accepted');tmux('send-keys','-t',sock,'2');await delay(1200);if(/I accept/.test(pane())){tmux('send-keys','-t',sock,'Down');tmux('send-keys','-t',sock,'Enter');await delay(1200);}}
+   if(addDir)await launchDialogs();
    const ok=await until(()=>READY.test(pane())&&!/I accept/.test(pane()),40000,400);snap('started');
    const l=await until(()=>{const x=loaded(r);return x.probe&&x.guard&&x.registered?x:null;},30000);
    note({event:'qc9_mods',loaded:loaded(r)});

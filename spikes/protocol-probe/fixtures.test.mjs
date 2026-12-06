@@ -1922,6 +1922,12 @@ for(const file of filesQ9)test(`qsheet/${file}: no path or socket of the machine
  const text=readFileSync(new URL(file,dirQ5),'utf8');
  assert.ok(!/\/Users\/[a-z]/.test(text),'no home path');assert.ok(!text.includes('sk-ant-'));assert.ok(!/cc-socks|\.sock\b/.test(text),'no socket path');
 });
+// The rerun's live run, kept for the judge's tests (qsheet-c9-reprobe.test.mjs): the engine's path there is invented.
+const dirQ9r=new URL('qsheet-c9-rerun-2026-12-06/',dirQ5);
+for(const file of readdirSync(dirQ9r))test(`qsheet/qsheet-c9-rerun-2026-12-06/${file}: no path or socket of the machine`,()=>{
+ const text=readFileSync(new URL(file,dirQ9r),'utf8');
+ assert.ok(!/\/Users\/[a-z]|~\//.test(text),'no home path');assert.ok(!text.includes('sk-ant-'));assert.ok(!/cc-socks|\.sock\b/.test(text),'no socket path');
+});
 test('question sheet C9: every cell of both halves is whole (ordered, its replies correlated, contained under /tmp, nothing left running, every act recorded), every control held, one build',()=>{
  assert.deepEqual(J9.invalid,[]);
 });

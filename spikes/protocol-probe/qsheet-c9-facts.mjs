@@ -26,6 +26,7 @@ import {readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual as eq} from 'node:util';
+import {LAUNCH_YES} from './scenarios/pass3/qsheet-c9-add-dir.mjs';
 
 export const PROVED={build:'2.1.337',authorization:'no',provenance:'pass',compaction:'pass'};
 // M0's run, the only records the legacy mode is for: its build and the build's time, as $.session.version() gave them.
@@ -142,7 +143,8 @@ function wholeness(c,{legacy}){
   if(!(mods?.probe&&mods?.guard&&mods?.registered))p('the two mods did not both load');
   const lastRow=c.rows.at(-1),last=c.half==='wire'?(lastRow?.direction==='meta'?lastRow.frame:null):lastRow;
   if(last?.event!=='qc9_sweep')p('cut short: it does not end with its sweep');
-  else if(!Array.isArray(last.left)||last.left.length)p('it left processes running');
+  // A `<defunct>` row has exited: the sweep now leaves such rows out, and the live run of 2026-12-06 recorded one before it did.
+  else if(!Array.isArray(last.left)||last.left.some(x=>x?.command!=='<defunct>'))p('it left processes running');
   if(c.half==='wire'){
    if(!String(c.rows[0]?.frame?.cwd??'').startsWith('/private/tmp/'))p('its work folder is not under /tmp');
    const exit=notes(c,'exit')[0];if(exit?.code!==0)p(`its engine exited ${JSON.stringify(exit??null)}`);
@@ -163,6 +165,8 @@ function wholeness(c,{legacy}){
   exactly(notes(c,'qc9_wd').map(x=>x.step),want.steps,'steps',p);
   for(const [event,ids] of Object.entries(IDENT[c.cell]??{}))exactly(notes(c,event).map(identity[event]),ids(),`${event} rows`,p);
   if(c.cell==='preflight'&&notes(c,'qc9_preflight')[0]?.ok!==true)p('its preflight did not hold');
+  // The terminal's launch with --add-dir records what it answered the trust dialog: yes, or nothing where none was asked.
+  if(c.half==='terminal'&&c.cell===LAUNCH){const x=notes(c,'qc9_launch_dialog');if(x.length!==1||!Array.isArray(x[0].answers)||x[0].answers.some(a=>a!==LAUNCH_YES))p('it does not record what it answered the launch\'s trust dialog');}
  }catch(e){p('malformed: '+e.message);}
 }
 

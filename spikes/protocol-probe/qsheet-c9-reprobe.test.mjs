@@ -11,7 +11,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {judgeQc9} from './qsheet-c9-facts.mjs';
-import {addDirStep} from './scenarios/pass3/qsheet-c9-add-dir.mjs';
+import {addDirStep,launchDirStep,LAUNCH_YES} from './scenarios/pass3/qsheet-c9-add-dir.mjs';
+import {leftover} from './scenarios/pass3/qsheet-c9-sweep.mjs';
 
 const HERE=fileURLToPath(new URL('.',import.meta.url));
 const RECORDS=join(HERE,'fixtures/qsheet');
@@ -19,7 +20,7 @@ const scratch=[];
 after(()=>{for(const d of scratch)rmSync(d,{recursive:true,force:true});});
 function copy(){
  const d=mkdtempSync(join(tmpdir(),'qc9-reprobe-test-'));scratch.push(d);
- for(const f of readdirSync(RECORDS))if(f.startsWith('qsheet-c9-'))copyFileSync(join(RECORDS,f),join(d,f));
+ for(const f of readdirSync(RECORDS))if(/^qsheet-c9-.*\.(jsonl|ndjson)$/.test(f))copyFileSync(join(RECORDS,f),join(d,f));
  return d;
 }
 // A record's rows, and its notes: the wire's journal keeps its notes in `frame` (direction meta), the terminal's are its rows.
@@ -217,4 +218,64 @@ test('the legacy mode is M0\'s alone: newer records rejudged with --legacy are n
 test('addDirAtLaunch: no evidence is not a no',()=>{
  const a=copy();launchFrom(a,{arg:false});assert.deepEqual(judge(a).line.addDirAtLaunch,{wire:null,terminal:null});
  const e=copy();launchFrom(e,{dirs:x=>({cwd:x.cwd,root:x.root,settingsError:'unreadable'})});assert.deepEqual(judge(e).line.addDirAtLaunch,{wire:null,terminal:null});
+});
+
+// ---------------------------------------------------------------- the live run's fixes
+// The rerun's live run of 2026-12-06 (the probe at c5688e3b3, engine 2.1.337), kept in fixtures/qsheet/
+// qsheet-c9-rerun-2026-12-06/ with the engine's path invented: its wire half whole, and the pane its terminal wd-launch
+// stopped at. Its wire half is judged beside M0's terminal records, the same build.
+const RERUN=join(RECORDS,'qsheet-c9-rerun-2026-12-06');
+function liveWire(){
+ const d=copy();
+ for(const f of readdirSync(RERUN))if(f.endsWith('.jsonl'))copyFileSync(join(RERUN,f),join(d,f));
+ return d;
+}
+test('the live run\'s wire half is valid: its sweep\'s <defunct> row has exited, and a process still running fails the cell',()=>{
+ const d=liveWire(),sweep=n=>n.event==='qc9_sweep';
+ assert.deepEqual(rowsOf(d,'qsheet-c9-wd-allow.jsonl').at(-1).frame.left.map(x=>x.command),['<defunct>']);
+ const j=judge(d);assert.deepEqual(j.invalid,[]);assert.deepEqual(j.line,{...PROVED_LINE,addDirAtLaunch:{wire:false,terminal:null}});
+ // the same row, running
+ const r=copy();for(const f of readdirSync(d))copyFileSync(join(d,f),join(r,f));
+ edit(r,'qsheet-c9-wd-allow.jsonl',n=>{if(sweep(n))n.left[0].command='node <root>/plugins/qc9probe/server.mjs';});
+ refused(judge(r),/^qsheet-c9-wd-allow\.jsonl: it left processes running$/);
+ // a running process beside the exited one
+ edit(d,'qsheet-c9-wd-allow.jsonl',n=>{if(sweep(n))n.left.push({pid:4242,command:'tmux -L qc9-x new-session'});});
+ refused(judge(d),/^qsheet-c9-wd-allow\.jsonl: it left processes running$/);
+});
+test('the sweep leaves out a <defunct> row, and only that: a descendant or a command naming the root is left',()=>{
+ const root='/private/tmp/qc9-wa-x';
+ const rows=[{pid:10,ppid:1,cmd:'node run-pass3.mjs qsheet-c9'},{pid:11,ppid:10,cmd:'<defunct>'},{pid:12,ppid:10,cmd:'/opt/engines/claude/2.1.337 -p'},
+  {pid:13,ppid:12,cmd:'<defunct>'},{pid:14,ppid:10,cmd:'ps -axo pid=,ppid=,command='},{pid:20,ppid:1,cmd:`python3 ${root}/pretooluse.py`},{pid:21,ppid:1,cmd:'<defunct>'},{pid:30,ppid:1,cmd:'zsh'}];
+ assert.deepEqual(leftover(rows,10,root).map(x=>x.pid),[12,20]);
+});
+test('the launch\'s trust dialog the live run stopped at is answered "Yes, add it", for the directory the launch gave and no other',()=>{
+ const pane=rowsOf(RERUN,'qsheet-c9-t-wd-launch-started.ndjson')[0].text.split('<root>').join('/private/tmp/qc9-twl-x');
+ const dir='/private/tmp/qc9-twl-x/launched';
+ assert.equal(LAUNCH_YES,'launch trust: yes, add it');
+ assert.deepEqual(launchDirStep(pane,dir),{answer:LAUNCH_YES,keys:['Down','Enter'],gone:/Yes, add it/});
+ assert.throws(()=>launchDirStep(pane,'/private/tmp/qc9-twl-x/launched-other'),/destination is "\/private\/tmp\/qc9-twl-x\/launched", not \/private\/tmp\/qc9-twl-x\/launched-other/);
+ assert.throws(()=>launchDirStep(pane.replace('/launched\n','/launched/sub\n'),dir),/destination is "\/private\/tmp\/qc9-twl-x\/launched\/sub"/);
+ assert.throws(()=>launchDirStep(pane.replace('❯ No, start without it','  No, start without it').replace('  Yes, add it','❯ Yes, add it'),dir),/selection is not "No, start without it"/);
+ // no dialog: the prompt, or the screen before anything shows
+ assert.deepEqual(launchDirStep('╭───╮\n│ ❯ │\n╰───╯\n  ? for shortcuts',dir),{wait:true});
+ assert.deepEqual(launchDirStep('',dir),{wait:true});
+});
+test('the terminal\'s wd-launch records what it answered the launch\'s trust dialog',()=>{
+ const d=copy();
+ // A terminal wd-launch made from M0's terminal wd-allow record, its acts relabelled as wd-launch's.
+ const rows=rowsOf(d,'qsheet-c9-t-wd-allow.ndjson').filter(n=>!(n.event==='qc9_wd'||(n.event==='qc9_act'&&n.spec.label==='wd allow rule: check outside, a text')));
+ for(const n of rows){if(n.event==='provenance')n.cell='wd-launch';
+  if(n.event==='qc9_act'&&n.spec.label==='wd allow rule: dirs')n.spec.label='wd-launch: dirs';
+  if(n.event==='qc9_act'&&n.spec.label==='wd allow rule: check outside, a recording')n.spec.label='wd-launch: check a recording under it';}
+ const at=rows.findIndex(n=>n.event==='stub_requests'),dirs=rows.find(n=>n.event==='qc9_act'&&n.spec.label==='wd-launch: dirs').record.dirs;
+ rows.splice(at,0,{seq:0,event:'qc9_add_dir_at_launch',dir:'<root>/launched',dirs});
+ const withAnswer=answers=>{const x=rows.map(n=>structuredClone(n));x.splice(1,0,{seq:0,event:'qc9_launch_dialog',dir:'<root>/launched',answers});return x;};
+ save(d,'qsheet-c9-t-wd-launch.ndjson',withAnswer([LAUNCH_YES]));
+ assert.ok(!judge(d).invalid.some(m=>/t-wd-launch.*trust dialog/.test(m)),judge(d).invalid.join('\n'));
+ save(d,'qsheet-c9-t-wd-launch.ndjson',withAnswer([]));
+ assert.ok(!judge(d).invalid.some(m=>/t-wd-launch.*trust dialog/.test(m)));
+ save(d,'qsheet-c9-t-wd-launch.ndjson',rows);
+ refused(judge(d),/^qsheet-c9-t-wd-launch\.ndjson: it does not record what it answered the launch's trust dialog$/);
+ save(d,'qsheet-c9-t-wd-launch.ndjson',withAnswer(['launch trust: no, start without it']));
+ refused(judge(d),/^qsheet-c9-t-wd-launch\.ndjson: it does not record what it answered the launch's trust dialog$/);
 });
