@@ -3006,6 +3006,7 @@ test.describe('Dismiss, and who closed a task (B8, M6)', () => {
     await expect(closing(page, 't2').locator('span').first()).toHaveText('Done by you', { timeout: 20_000 });
     expect(sent, 'no request carried a dismissal').toEqual([]);
     expect(board.board.acts()).toEqual([]);
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); // a read the page makes as the test ends is not this test's
   });
 
   test.describe('over a sminos older than the set’s version 9', () => {
