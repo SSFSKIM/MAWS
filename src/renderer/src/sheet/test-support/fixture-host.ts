@@ -9,7 +9,7 @@ export interface RecordingHost extends SheetHost {
   readonly sent: { session: string; lines: SheetLine[] }[];
   readonly links: string[];
   readonly files: { abs: string; line: number | null }[];
-  readonly paths: { path: string; line: number | undefined; main: boolean; agent?: string; conversation?: string }[]; // MAWS #1073: path links opened
+  readonly paths: { path: string; line: number | undefined; main: boolean; agent?: string; conversation?: string }[]; // MAWS issue 1073: path links opened
   readonly bodies: SheetBodyRequest[];
   readonly images: { session: string; mediaType: string; bytes: Uint8Array }[];
 }
@@ -20,7 +20,7 @@ export interface FixtureHostOptions {
   body?: (session: string, of: SheetBodyRequest) => Promise<RemoteSheetBody>; // a remote host's may be too large (C6.1)
   saveImage?: boolean; // offer pasting; each saved image answers `uploads/maws-fixture-<n>.png`
   openFile?: boolean;
-  openPath?: boolean; // MAWS #1073: open a path link as the app does, recorded in `paths`
+  openPath?: boolean; // MAWS issue 1073: open a path link as the app does, recorded in `paths`
   sessionHeld?: boolean;
 }
 

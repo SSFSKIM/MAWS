@@ -56,7 +56,7 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
   const tooLarge = useSheets((s) => (machine === null || session === null ? undefined : s.views.get(session)?.tooLarge));
   const where = useMachines((s) => (machine === null ? null : (s.machines.get(machine)?.name ?? machine))); // the machine's name in the roster
   useEffect(() => (session === null || !watch ? undefined : watchSheet(session)), [session, watch]);
-  const held = useSessions((s) => s.records.has(appSessionId)); // MAWS #1073: a relative path link resolves against its folder
+  const held = useSessions((s) => s.records.has(appSessionId)); // MAWS issue 1073: a relative path link resolves against its folder
   const host = useMemo(() => appSheetHost(appSessionId, ipc, held), [appSessionId, held]);
   const onMemory = useCallback((update: (current: SheetMemory) => SheetMemory) => (session === null ? NO_MEMORY_UPDATE() : updateSheetMemory(session, update)), [session]);
   if (session === null) return { shown: 'none' };

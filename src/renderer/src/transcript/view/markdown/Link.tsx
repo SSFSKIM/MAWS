@@ -29,7 +29,7 @@ const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/; // sanitize.ts's: a source with one 
 const LINE = /(?:#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:(\d+)(?::\d+)?(?:-\d+(?::\d+)?)?)$/;
 
 // `src/x.ts#L42` and `src/x.ts:42` name a line. Exported for the question sheet, which matches a path link to a captured
-// reference by the path this reads (MAWS #1073).
+// reference by the path this reads (MAWS issue 1073).
 export function pathOf(href: string): { path: string; line: number | undefined } {
   let path = href;
   try {

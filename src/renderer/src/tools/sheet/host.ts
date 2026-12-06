@@ -11,7 +11,7 @@
 // there, a body the machine could not send to this device `{ kind: 'too-large' }`. It has no `saveImage` (a paste is not
 // offered for another machine in this unit) and no `openFile` (a reference's file lives on the other Mac).
 //
-// MAWS #1073: a path link naming no reference opens as the transcript's path link does, through the window's registered
+// MAWS issue 1073: a path link naming no reference opens as the transcript's path link does, through the window's registered
 // `openFile` (in the app, tools/code/open-file.ts's `codeTranscriptActions.openFile`), for `appSessionId`, the session
 // the sheet is drawn for, whose working folder a relative path resolves against (a subagent asks under its parent, in its
 // folder); a subagent's question names the subagent, so the open is read as a link of its text. Another machine's
@@ -62,7 +62,7 @@ export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBrid
   };
 }
 
-// MAWS #1073: a path link opened as the transcript's open of its session's path link; a subagent's, with the conversation
+// MAWS issue 1073: a path link opened as the transcript's open of its session's path link; a subagent's, with the conversation
 // it asked in, which the daemon needs to search that subagent's transcript (as the transcript's drill-in passes it). Only
 // this Mac's sheet key is an engine session: another machine's is its address, and its open follows no subagent's link.
 const openPathFor =

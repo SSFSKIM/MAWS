@@ -462,7 +462,7 @@ describe('the app’s host', () => {
     expect(await lost).toEqual({ kind: 'gone' });
   });
 
-  // MAWS #1073: a path link naming no reference opens as the transcript's path link does, for the session the sheet is of
+  // MAWS issue 1073: a path link naming no reference opens as the transcript's path link does, for the session the sheet is of
   it('opens a path link through the transcript’s open, for the sheet’s session, its line and placement as handed, a subagent’s named', () => {
     const openFile = vi.fn();
     const offActions = registerTranscriptActions({ openFile });
@@ -702,7 +702,7 @@ describe('the host of a session on another machine', () => {
     expect(await lost).toEqual({ kind: 'gone' });
   });
 
-  // MAWS #1073 (the sheet's holder's ruling): a path link opens as the transcript opens that session's links, at its machine
+  // MAWS issue 1073 (the sheet's holder's ruling): a path link opens as the transcript opens that session's links, at its machine
   it('opens a path link through the transcript’s open, for the session of the other machine', () => {
     const openFile = vi.fn();
     const offActions = registerTranscriptActions({ openFile });

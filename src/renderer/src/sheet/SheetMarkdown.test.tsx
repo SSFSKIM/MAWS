@@ -1,6 +1,6 @@
 // The sheet's Markdown and its link policy (the composite's §8.2, third rule; the C3 plan's §G, "Markdown"): a web link
 // goes to the host, a path link naming one of the question's own references opens it in the card, and every other link
-// does nothing, the app's own link handling included. MAWS #1073: a path link naming no reference, where the host opens
+// does nothing, the app's own link handling included. MAWS issue 1073: a path link naming no reference, where the host opens
 // paths (the app), is the transcript's own path link, opened for the session the sheet is of; where it opens none (C4's
 // page, desk-web) it is refused, its title naming the app.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -29,7 +29,7 @@ describe('sheetLinkAction', () => {
     ['maws-path:src/other.ts', null],
     ['mailto:someone@example.com', null],
     ['maws-artifact:5f0c7a52-0000-4000-8000-000000000001', null],
-    ['maws-image:docs/berth.png', { kind: 'reference', reference: IMAGE_REFERENCE }], // an image whose source is a path (MAWS #1073)
+    ['maws-image:docs/berth.png', { kind: 'reference', reference: IMAGE_REFERENCE }], // an image whose source is a path (MAWS issue 1073)
     ['maws-image:https://example.com/x.png', null],
     ['file:///work/harbour/src/auth.ts', null],
     ['javascript:alert(1)', null],
@@ -106,7 +106,7 @@ describe('SheetMarkdown', () => {
   });
 });
 
-// MAWS #1073: a path link naming none of the question's references opens as the transcript's path link does (as a task
+// MAWS issue 1073: a path link naming none of the question's references opens as the transcript's path link does (as a task
 // card's has since B7c), through the host, for the session the sheet is of
 describe('a path link naming no reference', () => {
   const app: TranscriptActions = { ...NO_ACTIONS, openExternal: vi.fn(), openFile: vi.fn(), openArtifact: vi.fn(), openArtifactTab: vi.fn(), showOpenArtifactTab: vi.fn(() => false) };

@@ -7,7 +7,7 @@
 // is decoded once, by the same code for the policy and for the drawn link. The actions provider names every action the
 // transcript's own parts can reach, so none falls through to the app's.
 //
-// MAWS #1073 (as a task card's links since B7c, ../task-board/TaskLink.tsx): a path link naming no reference, and an image
+// MAWS issue 1073 (as a task card's links since B7c, ../task-board/TaskLink.tsx): a path link naming no reference, and an image
 // whose source is such a path, where the host opens paths (`openPath`, the app), is the transcript's own path link or
 // image chip, which reads its line (`#L42`, `:42`) and opens the file as it is now through the actions provider's
 // `openFile`, for the session the sheet is of and, for a subagent's question, naming the subagent (`agent`), so the open
@@ -51,7 +51,7 @@ function linkedPath(url: string): string | null {
 /**
  * What a link of a card's Markdown does: an `http` or `https` link opens through the host; a path (a path link's, or an
  * image's source) that is one of the question's references (its `path` or its `abs`) opens that reference; anything else
- * is refused (null), save the path the card's link opens where its host opens paths (MAWS #1073, `SheetLink`).
+ * is refused (null), save the path the card's link opens where its host opens paths (MAWS issue 1073, `SheetLink`).
  */
 export function sheetLinkAction(url: string, references: readonly SheetReference[]): SheetLinkAction {
   if (WEB.test(url)) return { kind: 'open', url };
@@ -67,7 +67,7 @@ interface LinkScope {
 }
 const LinkScopeContext = createContext<LinkScope | null>(null);
 
-// A link refused, with no destination; `title`, why, where a path link is refused (MAWS #1073)
+// A link refused, with no destination; `title`, why, where a path link is refused (MAWS issue 1073)
 function Refused({ title, children }: { title?: string; children?: ReactNode }) {
   return (
     <a aria-disabled="true" data-link-refused="" {...(title !== undefined && { title })}>
@@ -128,7 +128,7 @@ function SheetLink({ href, children }: ComponentProps<'a'>): ReactNode {
       </Tip>
     );
   }
-  // MAWS #1073: a path naming no reference, a path link's or an image's, opened as the transcript's own where the host opens paths
+  // MAWS issue 1073: a path naming no reference, a path link's or an image's, opened as the transcript's own where the host opens paths
   const path = href?.startsWith(PATH) || href?.startsWith(IMAGE) ? pathOf(href) : null;
   if (path !== null) {
     if (scope?.host.openPath === undefined) return <Refused title={W.opensInApp}>{children}</Refused>;
@@ -143,7 +143,7 @@ export interface SheetMarkdownProps {
   references: readonly SheetReference[];
   host: SheetHost;
   onReference(reference: SheetReference): void;
-  agent?: string; // MAWS #1073: the subagent that asked the question, whose text a path link stands in; absent: the session
+  agent?: string; // MAWS issue 1073: the subagent that asked the question, whose text a path link stands in; absent: the session
   conversation?: string; // with `agent`: the engine session it asked in (the sheet's own), whose subagent's transcript names the link
 }
 

@@ -228,7 +228,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     })();
   };
 
-  // MAWS #1073: a subagent's path links stand in its text, in the conversation the sheet is of
+  // MAWS issue 1073: a subagent's path links stand in its text, in the conversation the sheet is of
   const asker = question.asker === 'main' ? {} : { agent: question.asker.agentId, conversation: session };
   const openReference = (reference: SheetReference) => {
     const at = question.references.indexOf(reference);

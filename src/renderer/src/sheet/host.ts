@@ -14,13 +14,13 @@ export interface SheetHost {
   // absent: pasting is not offered (the phone). The host downscales.
   saveImage?: (session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }) => Promise<{ ok: true; path: string } | { ok: false; why: string }>;
   openFile?: (abs: string, line: number | null) => void; // a reference's file as it is now; absent: no such control
-  // MAWS #1073: a surface that opens a file as a transcript's path link does (the app) gives `openPath`, handed a path link's
+  // MAWS issue 1073: a surface that opens a file as a transcript's path link does (the app) gives `openPath`, handed a path link's
   // path and line as the transcript's link reads them (an image's source, its path alone), for the session the sheet is
   // of; `main`, a Command-click's; `agent`, the subagent that asked, whose text the link stands in. One that gives none (C4's
   // page, desk-web) draws a path link naming no reference refused, its title saying it opens in the app.
   // `conversation`, with `agent`: the sheet's key, the engine session the subagent asked in.
   openPath?: (path: string, line: number | undefined, options: { main: boolean; agent?: string; conversation?: string }) => void;
-  // MAWS #1073: whether the window holds the sheet's session, against whose folder a relative path resolves; false: a
+  // MAWS issue 1073: whether the window holds the sheet's session, against whose folder a relative path resolves; false: a
   // relative path link is drawn refused, its title saying so, and an absolute one still opens. Absent: held.
   sessionHeld?: boolean;
 }
