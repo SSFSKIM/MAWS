@@ -12,11 +12,11 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { NO_CERTIFICATES, type PressFate, type Right } from 'org-protocol';
+import { NO_CERTIFICATES, streamWriter, type PressFate, type Right, type StoreRecord } from 'org-protocol';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { SIGNER_NOW } from '../../apps/org-protocol/test-support/store-signer.ts';
 import { Authorizer, type AuthorizeContext } from '../../src/endpoint/authorize';
-import type { HostMessage } from '../../src/endpoint/message/journal';
+import { journalFileName, type HostMessage } from '../../src/endpoint/message/journal';
 import { MessageKind } from '../../src/endpoint/message/kind';
 import { messagePresses } from '../../src/endpoint/message/press';
 import type { PressCheckContext } from '../../src/endpoint/press-check';
@@ -26,6 +26,7 @@ import type { DoorContext, KindAdmit } from '../../src/endpoint/store/kind';
 import { wordsDoor } from '../../src/mawsd/message-seam';
 import type { SpineRoot } from '../../src/services/spine-root';
 import { createWordsService } from '../../src/services/words/service';
+import { MESSAGE_KEPT_MS } from '../../src/shared/message-store/records';
 import { pressOfProof, type WordsDoor } from '../../src/shared/message-store/reply';
 import { answered, nextKey, SIGNER_OTHER, SIGNER_OWNER, storeSigner } from './store-press-rig';
 import { StoreHub } from './store-hub';
@@ -39,6 +40,7 @@ afterEach(async () => {
 const FAKE = join(__dirname, '..', 'support', 'fake-sminos-cli.mjs');
 const PARENT = '6d000000-0000-4000-8000-0000000000ee';
 const PROJECT = '7a1d2c3b-2222-4222-8222-222222222222';
+const MACHINE = 'mini'; // this machine's enrolled name, its sessions' writers' machine part
 const TERMINAL = '5e0c1f2a-1111-4111-8111-111111111111'; // a terminal session (lane A), the owner's by `@machine`
 const RUN = '6f1d2e3b-4444-4444-8444-444444444444'; // a session MAWS runs (lane B)
 const UNHELD = '9a9a9a9a-1111-4222-8333-444455556666'; // a session the endpoint holds no record of: a thread's earlier one
@@ -51,6 +53,9 @@ class Records {
   readonly #seen = new Set<(what: SeenWhat) => void>();
   recordOf(session: string): SessionRecord | null {
     return this.held.get(session) ?? null;
+  }
+  projectOf(session: string): string | null {
+    return this.held.has(session) ? PROJECT : null;
   }
   linked(): boolean {
     return this.#linked;
@@ -170,6 +175,7 @@ async function world(options: { registry?: string } = {}) {
       door,
       records,
       machineOwners,
+      machineName: () => MACHINE,
       journalDir: () => {
         const state = d?.state.current;
         const of = state?.storeOf() ?? null;
@@ -516,6 +522,117 @@ describe('M4: a reply between its judgment and the door', () => {
   });
 });
 
+// MS17: a reply the door applied, journaled before its receipt and sent as a stream of its replier's own.
+describe('acceptance 17: a reply’s words are kept, for its replier alone', () => {
+  const host = (at: number, seq: number): HostMessage => ({ project: PROJECT, session: TERMINAL, event: { kind: 'message', writer: `${MACHINE}/${TERMINAL}`, seq, text: `Report ${seq}.`, from: 'seat-1', ts: new Date(at - 60_000).toISOString(), src: null } });
+  /** The stream a reply to `session` by `member` is kept on: the session's writer for an audience of one. */
+  const replyWriter = (session: string, member = SIGNER_OWNER) => streamWriter(`${MACHINE}/${session}`, [member]);
+  const replies = (w: Awaited<ReturnType<typeof world>>): StoreRecord[] => w.hub.records('message').map((r) => r.record).filter((r) => 'reply' in r.body);
+  /** What `member` would read, by the hub's one rule (desk-hub `audienceOf`): a session's record is the owners its envelope names. */
+  const indexOf = (w: Awaited<ReturnType<typeof world>>, member: string) => w.hub.records('message').filter((r) => r.record.envelope.whose.of === 'session' && r.record.envelope.whose.owners.includes(member)).map((r) => r.record);
+  const listed = (w: Awaited<ReturnType<typeof world>>) => {
+    const list = w.hub.list('message');
+    return list?.form === 'streams' ? list.streams.map((st) => st.writer) : [];
+  };
+
+  it('journals an applied reply once: its handing again, a daemon started again and a list sent again add none; its record is the replier’s alone', async () => {
+    const w = await world();
+    w.owners.value = [SIGNER_OWNER, SIGNER_OTHER]; // the session's `@machine` resolves to both owners
+    rmSync(w.files.barrier); // the run keeps the reply, then waits to print
+    const { key, line, at } = await w.press();
+    const first = w.start();
+    first.kind.take(host(w.now(), 1), { news: false, private: false });
+    await until(() => w.kept()[line.key] !== undefined, 'the reply kept by the door');
+    await first.stop();
+    writeFileSync(w.files.die, ''); // the run ends with its daemon, having printed nothing
+    await until(() => !existsSync(w.files.die), 'the first run ended');
+    expect(replies(w)).toEqual([]);
+    writeFileSync(w.files.barrier, '');
+    const second = w.start();
+    await until(() => answered(w.fate(key)) && replies(w).length === 1, 'the press answered and its reply on the hub');
+    expect(w.acts()).toHaveLength(2); // the door's kept verdict, handed again
+    const [kept] = replies(w);
+    const writer = replyWriter(TERMINAL);
+    expect(kept!.envelope).toEqual({
+      v: 1,
+      kind: 'message',
+      id: `${PROJECT}/${writer}/1`,
+      stream: { project: PROJECT, writer, seq: 1 },
+      whose: { of: 'session', session: TERMINAL, project: PROJECT, owners: [SIGNER_OWNER] },
+      lapses: new Date(Date.parse(at) + MESSAGE_KEPT_MS).toISOString(),
+      bytes: [],
+    });
+    expect(kept!.body).toEqual({ v: 1, project: PROJECT, session: TERMINAL, reply: { key, at, text: line.text } });
+    // the replier reads it beside the session's message; the session's other owner reads the message and no reply
+    expect(indexOf(w, SIGNER_OWNER).map((r) => r.envelope.stream?.writer).sort()).toEqual([`${MACHINE}/${TERMINAL}`, writer].sort());
+    expect(indexOf(w, SIGNER_OTHER).map((r) => r.envelope.stream?.writer)).toEqual([`${MACHINE}/${TERMINAL}`]);
+    expect(JSON.stringify(indexOf(w, SIGNER_OTHER))).not.toContain(line.text);
+    expect(w.logs.join('\n')).not.toContain(line.text);
+    // a list sent again, and a daemon started again, add none
+    const lists = w.hub.calls('list').length;
+    second.connect();
+    await until(() => w.hub.calls('list').length > lists, 'a list sent again');
+    await second.stop();
+    const third = w.start();
+    await until(() => w.hub.calls('list').length > lists + 1, 'the next daemon’s list');
+    await third.d.idle();
+    expect(replies(w)).toHaveLength(1);
+    expect(replies(w)[0]).toEqual(kept);
+  });
+
+  it('journals none for a refusal at the door, a press refused before the door, or one that waits', async () => {
+    const w = await world();
+    w.knobs({ wordsVerdict: { refused: GONE_ON } });
+    w.records.held.set(RUN, { session: RUN, lane: 'B', owners: [SIGNER_OWNER], access: 'private' });
+    const refused = await w.press(TERMINAL);
+    const before = await w.press(TERMINAL, 'other'); // not-theirs: the door is never run
+    const waits = await w.press(RUN); // its session private: not carried, it waits
+    const { kind } = w.start();
+    kind.take(host(w.now(), 1), { news: false, private: false });
+    await until(() => answered(w.fate(refused.key)) && answered(w.fate(before.key)), 'both answered');
+    await until(() => w.logs.some((l) => l.includes(waits.key)), 'the wait said');
+    await until(() => w.hub.records('message').length === 1, 'the message on the hub');
+    expect(receipt(w.fate(refused.key))).toMatchObject({ verdict: 'refused' });
+    expect(refusal(w.fate(before.key))).toEqual({ refusal: 'not-theirs', detail: 'session' });
+    expect(answered(w.fate(waits.key))).toBe(false);
+    expect(replies(w)).toEqual([]);
+    expect(listed(w)).toEqual([`${MACHINE}/${TERMINAL}`]);
+  });
+
+  it('sends a private session’s reply stream in no list, and sends it again once the session is public', async () => {
+    const w = await world();
+    const { key } = await w.press();
+    w.start();
+    await until(() => answered(w.fate(key)) && listed(w).includes(replyWriter(TERMINAL)), 'the reply listed');
+    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+    await until(() => !listed(w).includes(replyWriter(TERMINAL)), 'the reply’s stream left out');
+    expect(w.hub.list('message')!.status.private).toEqual([]); // counted in no private count
+    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
+    await until(() => listed(w).includes(replyWriter(TERMINAL)), 'the reply’s stream listed again');
+    expect(replies(w)).toHaveLength(1);
+  });
+
+  it('waits, with no receipt, where the journal cannot keep the reply, and journals it at the next try', async () => {
+    const w = await world();
+    const { d, kind } = w.start();
+    kind.take(host(w.now(), 1), { news: false, private: false });
+    await until(() => w.hub.records('message').length === 1, 'the message on the hub');
+    const state = d.state.current;
+    const file = join(state.messageJournalDir(state.storeOf()!), journalFileName(PROJECT));
+    chmodSync(file, 0o400); // the next write to the project's file fails
+    const { key, line } = await w.press();
+    d.connect();
+    await until(() => w.logs.some((l) => l.includes('could not keep its reply')), 'the wait said');
+    expect(w.fate(key)).toEqual({ key, state: 'handed' });
+    expect(Object.keys(w.kept())).toEqual([line.key]); // the door kept its verdict
+    chmodSync(file, 0o600);
+    d.connect();
+    await until(() => answered(w.fate(key)) && replies(w).length === 1, 'the press answered and its reply on the hub');
+    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
+    expect(w.logs.filter((l) => l.includes('could not keep its reply'))).toHaveLength(1);
+  });
+});
+
 describe('acceptance 5’s loads: only a press loads the spine', () => {
   const host = (at: number, seq: number): HostMessage => ({ project: PROJECT, session: TERMINAL, event: { kind: 'message', writer: `mini/${TERMINAL}`, seq, text: `Report ${seq}. ***Ready?***`, from: 'seat-1', ts: new Date(at - 60_000).toISOString(), src: null } });
 
@@ -563,7 +680,7 @@ describe('the door’s run, as the kind reads it', () => {
     const records = new Records();
     records.held.set(SESSION, { session: SESSION, lane: 'A', owners: ['@machine'] });
     records.link();
-    const presses = messagePresses({ on: true, door: scripted, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), setRead: () => {}, log: (l) => void lines.push(l) });
+    const presses = messagePresses({ on: true, door: scripted, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), journalReply: () => true, setRead: () => {}, log: (l) => void lines.push(l) });
     const admission = (await presses.admit(signed)) as Extract<KindAdmit, { ok: true }>;
     const ctx: DoorContext = { recorded: '2026-12-04T09:00:12.345Z', files: new Map(), holds: () => true };
     return { signed, presses, admission, ctx, lines, runs, records, setDoor: (next: typeof set) => (set = next) };

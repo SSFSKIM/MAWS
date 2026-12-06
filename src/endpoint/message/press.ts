@@ -25,7 +25,12 @@
 // taking the line for none (`malformed`, `door`); every other exit, a timeout and a run that did not start are waits,
 // the key as it was. The kind gives no `verdict`: a reply's receipt is all the page is told (MS15). Nothing logs a line,
 // a verdict, a word or a proof: a press's key and an exit code.
-import { STORE_OWNERS_MAX, type Press } from 'org-protocol';
+//
+// **A reply applied is journaled before its receipt** (MS17): in the step that makes an `applied` verdict the receipt,
+// whatever its `delivery`, and under the same two checks, the reply's words are handed to the journal (`journalReply`),
+// once by the press's key; a journal that cannot take them answers a wait and no receipt, so the door's kept verdict
+// comes back on the next try and is journaled then. A refusal is journaled nowhere.
+import { STORE_OWNERS_MAX, type MemberId, type Press } from 'org-protocol';
 import { doorLine, isWordsVerdict, proofOf, REPLY_ACT, replyLineOf, WORDS_DOOR_SET, type WordsDoor, type WordsVerdict } from '@shared/message-store/reply';
 import { resolveOwners } from '../fleet/select';
 import type { SessionRecord } from '../sources';
@@ -39,6 +44,8 @@ export type MessagePressDeps = {
   records: { recordOf(session: string): SessionRecord | null; linked(): boolean };
   /** The machine's owners as member ids under the head held now, and whether that head still stands (no spine). */
   machineOwners(): { owners: Promise<readonly string[]>; stands(): boolean };
+  /** MS17: keeps an applied reply's words, once by `key`; false where they could not be kept now (the press waits). */
+  journalReply(reply: { session: string; member: MemberId; key: string; at: string; text: string }): boolean;
   /** The door's set as `admit` last read it, a set's number or null for a sminos with no door (MS8). */
   setRead(set: number | null): void;
   log(line: string): void;
@@ -141,6 +148,10 @@ export function messagePresses(deps: MessagePressDeps): { admit(press: Press): P
         return wait('not-linked');
       }
       if (!carried()) return notCarried();
+      if (verdict.verdict === 'applied' && !deps.journalReply({ session: line.session, member: press.member, key: press.key, at: ctx.recorded, text: line.text })) {
+        once(`${press.key}:journal`, `endpoint: the store's message press ${press.key} waits: the message journal could not keep its reply`);
+        return wait('not-journaled');
+      }
       return { is: 'receipt', receipt: verdict };
     },
   };

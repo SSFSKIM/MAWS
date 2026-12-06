@@ -499,10 +499,12 @@ export class Endpoint implements EndpointModule {
             door: message.door,
             records: {
               recordOf: (session) => this.rl10.members.recordOf(session),
+              projectOf: (session) => this.rl10.members.get(session)?.project ?? null,
               linked: () => this.rl10.members.linked(),
               onSeen: (listener) => this.rl10.members.onSeen(listener),
             },
             machineOwners: () => this.#ownersRead(),
+            machineName: () => (this.#state?.enrolled ? this.#state.enrollment.name : null),
             journalDir: () => {
               const state = this.#state;
               const of = state?.refusing === null ? state.storeOf() : null;

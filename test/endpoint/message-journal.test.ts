@@ -5,10 +5,11 @@
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { journalFileName, MessageJournal, type HostMessage } from '../../src/endpoint/message/journal';
+import { isStoreRecord, streamWriter, type MemberId } from 'org-protocol';
+import { journalFileName, MessageJournal, type HostMessage, type ReplyTaken } from '../../src/endpoint/message/journal';
 import { removeFile, syncDirectory, syncFile, writeAtomic } from '../../src/endpoint/state/files';
 import { EndpointState } from '../../src/endpoint/state/store';
-import { MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS, type JournaledMessage } from '../../src/shared/message-store/records';
+import { MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS, ReplyBodySchema, replyRecord, type JournaledMessage, type JournaledReply } from '../../src/shared/message-store/records';
 import { enrolledState, ENROLLED, scratch } from './store-rig';
 
 // A notice reading that throws, as one that met a text it cannot read would
@@ -89,6 +90,13 @@ async function world() {
     });
   return { dir, state, journalDir, logs, faults, dirFaults, dirSynced, open, journal: open() };
 }
+
+const MEMBER = '0a1b2c3d4e5f60718293a4b5c6d7e8f9' as MemberId;
+const OTHER_MEMBER = '9f8e7d6c5b4a39281706f5e4d3c2b1a0' as MemberId;
+/** A reply the door applied to SESSION, by MEMBER unless `over` says otherwise, pressed at T0. */
+const reply = (key: string, over: Partial<ReplyTaken> = {}): ReplyTaken => ({ project: PROJECT, session: SESSION, writer: writer(SESSION), member: MEMBER, key, at: new Date(T0).toISOString(), text: 'Yes, push it.', ...over });
+/** Each reply stream as `[project, writer, [key, seq]...]`. */
+const replies = (journal: MessageJournal) => journal.replyStreams().map((s) => [s.project, s.writer, s.replies.map((r) => [r.key, r.seq])]);
 
 const seqs = (journal: MessageJournal) => journal.streams().map((s) => [s.project, s.writer, s.messages.map((m) => m.seq)]);
 
@@ -482,6 +490,112 @@ describe('a drop that fails', () => {
     expect(journal.readable()).toBe(true); // tried here, and made
     expect(journal.held()).toEqual({ mark: journal.mark(), nextLapse: T0 - DAY + MESSAGE_KEPT_MS });
     expect(journal.held()!.mark).not.toBe(before!.mark);
+  });
+});
+
+describe('a reply kept (MS17)', () => {
+  it('keeps one entry a press key on the session’s stream for its replier, numbered next, its record MS17’s', async () => {
+    const w = await world();
+    const stream = streamWriter(writer(SESSION), [MEMBER]);
+    expect(w.journal.takeReply(reply('reply-key-1'), T0)).toBe(true);
+    expect(w.journal.takeReply(reply('reply-key-2', { text: 'Then tag it.' }), T0 + 1)).toBe(true);
+    expect(w.journal.takeReply(reply('reply-key-3', { member: OTHER_MEMBER }), T0 + 2)).toBe(true);
+    expect(replies(w.journal)).toEqual(
+      [
+        [PROJECT, stream, [['reply-key-1', 1], ['reply-key-2', 2]]],
+        [PROJECT, streamWriter(writer(SESSION), [OTHER_MEMBER]), [['reply-key-3', 1]]],
+      ].sort((a, b) => ((a[1] as string) < (b[1] as string) ? -1 : 1)),
+    );
+    // a reply is no message: the message streams name none
+    expect(w.journal.streams()).toEqual([]);
+    const kept = w.journal.replyStreams().find((s) => s.writer === stream)!;
+    expect(kept.session).toBe(SESSION);
+    expect(kept.member).toBe(MEMBER);
+    expect(kept.replies[0]).toEqual<JournaledReply>({ project: PROJECT, writer: stream, seq: 1, session: SESSION, member: MEMBER, key: 'reply-key-1', at: new Date(T0).toISOString(), text: 'Yes, push it.', journaled: new Date(T0).toISOString() });
+    const record = replyRecord(kept.replies[0]!);
+    expect(isStoreRecord(record)).toBe(true);
+    expect(ReplyBodySchema.safeParse(record.body).success).toBe(true);
+    expect(record.envelope).toEqual({
+      v: 1,
+      kind: 'message',
+      id: `${PROJECT}/${stream}/1`,
+      stream: { project: PROJECT, writer: stream, seq: 1 },
+      whose: { of: 'session', session: SESSION, project: PROJECT, owners: [MEMBER] },
+      lapses: new Date(T0 + MESSAGE_KEPT_MS).toISOString(),
+      bytes: [],
+    });
+    expect(record.body).toEqual({ v: 1, project: PROJECT, session: SESSION, reply: { key: 'reply-key-1', at: new Date(T0).toISOString(), text: 'Yes, push it.' } });
+  });
+
+  it('changes nothing for the same key again, before a restart or after it, and numbers the next key above what it keeps', async () => {
+    const w = await world();
+    expect(w.journal.takeReply(reply('reply-key-1'), T0)).toBe(true);
+    const mark = w.journal.mark();
+    const changes: number[] = [];
+    w.journal.onChange(() => changes.push(1));
+    expect(w.journal.takeReply(reply('reply-key-1', { text: 'Another text.' }), T0 + 5)).toBe(true);
+    expect(w.journal.mark()).toBe(mark);
+    expect(changes).toEqual([]);
+    const reopened = w.open();
+    expect(reopened.mark()).toBe(mark);
+    expect(reopened.takeReply(reply('reply-key-1'), T0 + 10)).toBe(true);
+    expect(reopened.mark()).toBe(mark);
+    expect(reopened.takeReply(reply('reply-key-2'), T0 + 10)).toBe(true);
+    expect(replies(reopened)).toEqual([[PROJECT, streamWriter(writer(SESSION), [MEMBER]), [['reply-key-1', 1], ['reply-key-2', 2]]]]);
+    expect(reopened.replyStreams()[0]!.replies[0]!.text).toBe('Yes, push it.');
+    expect(fs.readFileSync(join(w.journalDir, journalFileName(PROJECT)), 'utf8').trim().split('\n')).toHaveLength(2);
+  });
+
+  it('holds a reply’s strings to MS4 and the set’s bound, counted in code points', async () => {
+    const w = await world();
+    expect(w.journal.takeReply(reply('reply-key-1', { text: 'Half \uD800 a pair.' }), T0)).toBe(false);
+    expect(w.journal.takeReply(reply('reply-key-2', { text: 'x'.repeat(20_001) }), T0)).toBe(false);
+    expect(w.journal.takeReply(reply('reply-key-3', { member: 'not-a-member' as MemberId }), T0)).toBe(false);
+    expect(w.journal.takeReply(reply('reply-key-4', { writer: writer(SECOND) }), T0)).toBe(false);
+    expect(w.journal.takeReply(reply('short', {}), T0)).toBe(false);
+    expect(w.journal.replyStreams()).toEqual([]);
+    expect(w.journal.takeReply(reply('reply-key-5', { text: '\u{1F680}'.repeat(20_000) }), T0)).toBe(true);
+    expect(w.logs.join('\n')).not.toContain('\uD800');
+  });
+
+  it('keeps a message and a reply apart: no message on a stream for an audience, and each line held to its own shape', async () => {
+    const w = await world();
+    expect(w.journal.take(host(1, { writer: streamWriter(writer(SESSION), [MEMBER]) }), NEWS, T0)).toBe(false);
+    expect(w.journal.takeReply(reply('reply-key-1'), T0)).toBe(true);
+    expect(w.journal.take(host(1), NEWS, T0)).toBe(true);
+    expect(w.open().readable()).toBe(true);
+    const path = join(w.journalDir, journalFileName(PROJECT));
+    const line = JSON.parse(fs.readFileSync(path, 'utf8').split('\n')[0]!) as Record<string, unknown>;
+    fs.appendFileSync(path, `${JSON.stringify({ ...line, key: 'reply-key-2', seq: 2, from: 'release-train' })}\n`);
+    expect(w.open().readable()).toBe(false);
+  });
+
+  it('drops a reply thirty days after its press, and keeps none pressed that long ago', async () => {
+    const w = await world();
+    w.journal.takeReply(reply('reply-key-1'), T0);
+    w.journal.prune(T0 + MESSAGE_KEPT_MS - 1);
+    expect(replies(w.journal)).toHaveLength(1);
+    w.journal.prune(T0 + MESSAGE_KEPT_MS);
+    expect(w.journal.replyStreams()).toEqual([]);
+    expect(w.open().replyStreams()).toEqual([]);
+    expect(w.journal.takeReply(reply('reply-key-2'), T0 + MESSAGE_KEPT_MS)).toBe(false);
+  });
+
+  it('is emptied with the journal, as a kind that is off empties it, and a key is then new', async () => {
+    const w = await world();
+    w.journal.takeReply(reply('reply-key-1'), T0);
+    w.state.removeMessages();
+    const journal = w.open();
+    expect(journal.replyStreams()).toEqual([]);
+    expect(journal.takeReply(reply('reply-key-1'), T0)).toBe(true);
+    expect(replies(journal)).toEqual([[PROJECT, streamWriter(writer(SESSION), [MEMBER]), [['reply-key-1', 1]]]]);
+  });
+
+  it('takes nothing from a journal that cannot be read', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    fs.appendFileSync(join(w.journalDir, journalFileName(PROJECT)), `${JSON.stringify({ v: 1, project: PROJECT, seq: 2 })}\n`);
+    expect(w.open().takeReply(reply('reply-key-1'), T0)).toBe(false);
   });
 });
 

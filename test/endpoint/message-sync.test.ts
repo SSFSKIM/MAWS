@@ -61,7 +61,8 @@ async function machine(options: { hub?: StoreHub; stateDir?: string } = {}) {
     const kind = new MessageKind({
       on,
       door: NO_DOOR,
-      records,
+      records: { recordOf: (session) => records.recordOf(session), projectOf: () => PROJECT, linked: () => records.linked(), onSeen: (listener) => records.onSeen(listener) },
+      machineName: () => 'mini',
       machineOwners: () => {
         const at = owners.value;
         const gate = owners.gate;

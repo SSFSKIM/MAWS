@@ -8,7 +8,7 @@
 //
 // Pure: no Node builtin and no DOM, so a page can read a body with `MessageBodySchema`.
 import * as z from 'zod';
-import { isStoreName, STORE_KINDS, type StoreNotice, type StoreRecord, type StoreWhose } from 'org-protocol';
+import { isStoreName, STORE_KINDS, type MemberId, type StoreNotice, type StoreRecord, type StoreWhose } from 'org-protocol';
 import { cutUnits, NOTICE_LINE_MAX } from './notice';
 
 export const MESSAGE_KIND = STORE_KINDS.message;
@@ -51,6 +51,23 @@ export type JournaledMessage = {
   notice: { line: string; alias?: string } | null;
 };
 
+/**
+ * MS17: a kept reply's body, the owner's words as pressed (`reply.key` the press's key, `reply.at` the time the hub
+ * recorded it). Closed, beside `MessageBodySchema`; told from a `MessageBody` by `reply`.
+ */
+export type ReplyBody = { v: 1; project: string; session: string; reply: { key: string; at: string; text: string } };
+
+/** A kept reply's body as the kind sends it and a page reads it, closed. */
+export const ReplyBodySchema = z.strictObject({
+  v: z.literal(1),
+  project: z.string().refine((value) => isStoreName(value, 64)),
+  session: z.string().refine((value) => isStoreName(value, 128)),
+  reply: z.strictObject({ key: z.string().min(1), at: z.iso.datetime(), text: z.string().min(1) }),
+});
+
+/** One reply as the journal keeps it (MS17); `writer` is the stream's (`<session writer>~<audience digest>`), `member` its replier. */
+export type JournaledReply = { project: string; writer: string; seq: number; session: string; member: MemberId; key: string; at: string; text: string; journaled: string };
+
 /** `<project>/<writer>/<seq>`, as H0's fixture names a message. */
 export function messageId(at: { project: string; writer: string; seq: number }): string {
   return `${at.project}/${at.writer}/${at.seq}`;
@@ -77,10 +94,32 @@ export function messageRecord(message: JournaledMessage, whose: StoreWhose, now:
   };
 }
 
+/**
+ * MS17's envelope and body: the replier its one owner, kept thirty days from the press's recorded time, never a
+ * notice. Passes isStoreRecord.
+ */
+export function replyRecord(reply: JournaledReply): StoreRecord {
+  const { project, writer, seq, session, member, key, at, text } = reply;
+  const body: ReplyBody = { v: 1, project, session, reply: { key, at, text } };
+  return {
+    envelope: {
+      v: 1,
+      kind: MESSAGE_KIND,
+      id: messageId(reply),
+      stream: { project, writer, seq },
+      whose: { of: 'session', session, project, owners: [member] },
+      lapses: new Date(Date.parse(at) + MESSAGE_KEPT_MS).toISOString(),
+      bytes: [],
+    },
+    body,
+  };
+}
+
 /** What a page can still say of a message too large to send: the notice's line, else the text's first line that is not blank, cut, else `Message`. */
 export function messageStub(record: StoreRecord): { title: string; state: string } {
   const notice = record.envelope.notice?.line;
-  const text = typeof record.body.text === 'string' ? record.body.text : '';
+  const reply = record.body.reply as { text?: unknown } | undefined; // MS17: a kept reply's words
+  const text = typeof record.body.text === 'string' ? record.body.text : typeof reply?.text === 'string' ? reply.text : '';
   const first = text
     .split('\n')
     .map((line) => line.trim())

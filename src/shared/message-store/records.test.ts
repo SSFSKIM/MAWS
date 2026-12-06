@@ -3,7 +3,7 @@
 // journaling, and the stub a page is given for one too large to send.
 import { describe, expect, it } from 'vitest';
 import { isStoreRecord, isStoreStub, STORE_KINDS, type StoreWhose } from 'org-protocol';
-import { MESSAGE_KEPT_MS, MESSAGE_KIND, MESSAGE_NOTICE_ID, MESSAGE_NOTICE_MS, MessageBodySchema, messageId, messageRecord, messageStub, type JournaledMessage } from './records';
+import { MESSAGE_KEPT_MS, MESSAGE_KIND, MESSAGE_NOTICE_ID, MESSAGE_NOTICE_MS, MessageBodySchema, messageId, messageRecord, messageStub, ReplyBodySchema, replyRecord, type JournaledMessage, type JournaledReply } from './records';
 
 const PROJECT = '7a1d2c3b-2222-4222-8222-222222222222';
 const SESSION = '5e0c1f2a-1111-4111-8111-111111111111';
@@ -76,6 +76,25 @@ describe('MessageBodySchema', () => {
     expect(MessageBodySchema.safeParse({ ...body, extra: 1 }).success).toBe(false);
     expect(MessageBodySchema.safeParse({ ...body, text: '' }).success).toBe(false);
     expect(MessageBodySchema.safeParse({ ...body, v: 2 }).success).toBe(false);
+  });
+});
+
+describe('a kept reply (MS17)', () => {
+  const reply: JournaledReply = { project: PROJECT, writer: `${WRITER}~${'b'.repeat(64)}`, seq: 1, session: SESSION, member: OWNER as JournaledReply['member'], key: 'reply-key-1', at: '2026-12-06T09:59:58.000Z', text: 'Yes.\nPush it.', journaled: new Date(JOURNALED).toISOString() };
+
+  it('has a closed body, told from a message’s', () => {
+    const body = replyRecord(reply).body;
+    expect(ReplyBodySchema.safeParse(body).success).toBe(true);
+    expect(MessageBodySchema.safeParse(body).success).toBe(false);
+    expect(ReplyBodySchema.safeParse({ ...body, from: 'release-train' }).success).toBe(false);
+    expect(ReplyBodySchema.safeParse({ ...body, reply: { ...(body.reply as object), notice: 'x' } }).success).toBe(false);
+    expect(ReplyBodySchema.safeParse(messageRecord(message(), whose, JOURNALED).body).success).toBe(false);
+  });
+
+  it('carries no notice, and its stub is its text’s first line', () => {
+    const record = replyRecord(reply);
+    expect(record.envelope.notice).toBeUndefined();
+    expect(messageStub(record).title).toBe('Yes.');
   });
 });
 
