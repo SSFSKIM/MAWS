@@ -2,6 +2,10 @@
 // link, fetch a body, and, where the surface can, save a pasted image and open a referenced file. The app's host is
 // R/tools/sheet's; C4's page and desk-web bring their own. The question sheet's C6.1 (Y2): a body is what a remote host
 // hands the viewer, which may say it is too large to send to this device; a local host's bodies satisfy it as they are.
+// The question sheet's C9 (its MAWS plan's E6, §I4): a surface that serves a sealed frame's document at an address of its
+// own gives `frame`, and the card runs an option's HTML preview there through B7's frame part, whose opening of a pressed
+// web link is the host's `openLink`; one that gives none draws such a preview as its text under "Not run here.".
+import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { SheetBodyRequest, SheetImageType, SheetLine, SheetPutResult } from '@shared/sheet/model';
 import type { RemoteSheetBody } from '@shared/sheet/view';
 
@@ -23,4 +27,7 @@ export interface SheetHost {
   // MAWS issue 1073: whether the window holds the sheet's session, against whose folder a relative path resolves; false: a
   // relative path link is drawn refused, its title saying so, and an absolute one still opens. Absent: held.
   sessionHeld?: boolean;
+  // C9: an address that serves a frame's document as it is handed, under the sealed frame's policy, with its release; one a
+  // call, none kept. Absent: this surface runs no HTML preview.
+  frame?(document: string): Promise<SealedFrameLoad>;
 }

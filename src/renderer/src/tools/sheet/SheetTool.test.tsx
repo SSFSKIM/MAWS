@@ -668,6 +668,34 @@ describe('the side sheet of a session on another machine', () => {
   });
 });
 
+// The question sheet's C9 (E6, §I4): this Mac's host frames an HTML preview at a sealed token of main's, minted for its
+// document and released once
+describe('the app’s host’s frames', () => {
+  const TOKEN = 'cd'.repeat(16);
+
+  it('asks main for a sealed token for each document, one a frame, answers its address, and releases the token once', async () => {
+    const minted = fakeClient({ 'layout.sealedFrame': { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }, 'layout.releaseFrame': undefined });
+    const host = appSheetHost(SHOWN, minted.client);
+    const first = await host.frame!('<p>a mockup</p>');
+    const second = await host.frame!('<p>a mockup</p>');
+    expect(minted.invoked('layout.sealedFrame')).toEqual([{ document: '<p>a mockup</p>' }, { document: '<p>a mockup</p>' }]); // none reused
+    expect(first).toMatchObject({ ok: true, url: `maws-artifact://${TOKEN}/frame.html` });
+    if (!first.ok || !second.ok) throw new Error('not framed');
+    first.release();
+    first.release();
+    expect(minted.invoked('layout.releaseFrame')).toEqual([{ token: TOKEN }]);
+  });
+
+  it('answers no address where main refused the token, or the wire did not carry the call', async () => {
+    const host = appSheetHost(SHOWN, fake.client);
+    const asked = host.frame!('<p>a mockup</p>');
+    await fake.fail('layout.sealedFrame', 'too many file frames in this window');
+    expect(await asked).toEqual({ ok: false });
+    const gone = appSheetHost(SHOWN, { ...fakeClient().client, invoke: () => Promise.reject(new Error('the bridge is gone')) });
+    expect(await gone.frame!('<p>a mockup</p>')).toEqual({ ok: false });
+  });
+});
+
 describe('the host of a session on another machine', () => {
   const REMOTE = addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId;
 
