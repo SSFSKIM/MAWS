@@ -344,7 +344,7 @@ Built on H7's M1 (Z7's types, MAWS #1091) and #1090, both on master since 2026-1
 - **A Mac behind:** the shell's `asleep` and `ASLEEP_MS` give way to H7's `copyBehind` and `COPY_BEHIND_MS`, so one rule draws a Mac behind on the shell and in the components. Until the index says whether a machine's link is up (MAWS #1088), the shell's words claim only the copy's time, never that the Mac is asleep.
 - **A session's title,** handed to `summaryOf`, is the title of Fleet View's `session` record for that session where the copy holds one; otherwise null, and the overview draws "Session ‹id›".
 - **A question's notification** already opens its question: H4's M1 (MAWS #1066) fills `?q=<notice>` in `src/sw/notice.ts`. M7b proves the tap lands there.
-- **Tasks on the owner's real Macs** show only once each task carries its durable mark of privacy (the Task Board's #723) and H3's switch is turned on there (the composite's writer's ruling, 2026-12-06: the gate is the producer's). Fleet Web carries no flag of its own, and staging shows tasks without the mark.
+- **Tasks on the owner's real Macs** show only once each task carries its durable mark of privacy (doperpowers #723, the store's H6 tasks gate) and H3's switch is turned on there (the store's holder's ruling, 2026-12-06, taken in the composite: the gate is the producer's). Fleet Web carries no flag of its own, and staging shows tasks without the mark.
 
 **What it proves.** Acceptance 12, and 8 with a card's own frame.
 
