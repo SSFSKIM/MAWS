@@ -145,8 +145,10 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
     }
   }
 
-  // the switch's answer, and the home beside it: both always settle (a refused home is null, a failed switch off)
-  const answered = Promise.all([deps.on.catch(() => false), deps.home.then((path) => path, () => null)]).then(([isOn, path]) => {
+  // the switch's answer, and the home beside it: both always settle (a failed switch is off, a refused home null). An off
+  // is answered at once; an on once the home is had too, when the watch starts
+  const switched = deps.on.catch(() => false);
+  const started = Promise.all([switched, deps.home.then((path) => path, () => null)]).then(([isOn, path]) => {
     if (!isOn || stopped) return;
     on = true;
     home = path;
@@ -158,7 +160,7 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
 
   return {
     state: () => state,
-    answer: () => answered.then(() => state),
+    answer: () => switched.then((isOn) => (isOn ? started : undefined)).then(() => state),
     snapshot: () => snapshot,
     onRead(listener) {
       readListeners.add(listener);
