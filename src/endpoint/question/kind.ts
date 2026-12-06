@@ -101,6 +101,8 @@ export class QuestionKind {
   /** The latest stamp call's binding: a read takes it before its first await. */
   #bound: Binding | null = null;
   #calls = 0;
+  /** Whether the read that left `waits` out for an unreadable sheet was said: once a spell, again after a whole read. */
+  #unreadableSaid = false;
   /** Each watch's `changed`, told of what moves the stamp with no file or telling of its own: the head, a secret made. */
   readonly #watchers = new Set<() => void>();
 
@@ -263,6 +265,13 @@ export class QuestionKind {
       .sort((a, b) => b.count - a.count || (a.owners.join(',') < b.owners.join(',') ? -1 : 1))
       .slice(0, STORE_PRIVATE_MAX);
     const told = waits && whole ? waitsOf(waiting) : undefined;
+    if (whole) this.#unreadableSaid = false;
+    else if (waits && !this.#unreadableSaid) {
+      // said once, as an unreadable journal is, so the owner can find why the count stopped here: a count and an id alone
+      this.#unreadableSaid = true;
+      const unreadable = sheets.filter((sheet) => sheet.is === 'unreadable');
+      this.#deps.log(`endpoint: question store says no waits: ${unreadable.length} sheet(s) cannot be read, among them ${unreadable[0]!.storage}`);
+    }
     return { form: 'whole', status: { on: true, set, private: counted, ...(told === undefined ? {} : { waits: told }) }, records: ordered };
   }
 

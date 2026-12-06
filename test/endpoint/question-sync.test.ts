@@ -884,6 +884,36 @@ describe('H5’s M6: the status says what waits, on a link whose hub reads it (a
     await phase('a sheet that names no keeper', () => seedRecord(m.home, 'references', 'before', nameless, (state) => ({ ...state, v: 2 })), nameless, false);
   });
 
+  it('says once in the log why it leaves `waits` out, again only after a whole read between, and nothing of a sheet’s content', async () => {
+    const named = '5eed0000-0000-4000-8000-0000000000c1';
+    const { m } = await reading((m) => {
+      seedRecord(m.home, 'references');
+      seedRecord(m.home, 'references', 'before', named, (state) => ({ ...state, questions: 'not a list', header: 'Secret words' }) as unknown as StoredState);
+      m.records.put(keeper(S));
+      m.records.put(keeper(named));
+    });
+    const said = () => m.lines.filter((line) => line.includes('question store says no waits'));
+    expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
+    expect(said()).toEqual([`endpoint: question store says no waits: 1 sheet(s) cannot be read, among them ${named}`]);
+    // a second read with the same sheet still unreadable: said no more
+    let before = lists(m.hub);
+    rewriteState(m.home, S, closedAnswered('q1', [], 'maws-00000001', AT));
+    m.source.changed();
+    await until(() => lists(m.hub) > before, 'a second list with the sheet still unreadable');
+    expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
+    expect(said()).toHaveLength(1);
+    // a whole read between, and the sheet unreadable again: said again
+    fs.rmSync(join(m.home, 'sheet', named), { recursive: true });
+    m.source.changed();
+    await until(() => m.hub.list(KIND)?.status.waits !== undefined, 'a whole read');
+    before = lists(m.hub);
+    seedRecord(m.home, 'references', 'before', named, (state) => ({ ...state, questions: 'not a list' }) as unknown as StoredState);
+    m.source.changed();
+    await until(() => lists(m.hub) > before && m.hub.list(KIND)!.status.waits === undefined, 'the sheet unreadable again');
+    expect(said()).toHaveLength(2);
+    expect(m.lines.join('\n')).not.toContain('Secret words');
+  });
+
   it('on a link whose hub does not read it, says none, in the bytes of before; the stamp differs, and a change of the hub brings a new list', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
