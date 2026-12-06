@@ -16,7 +16,7 @@
 // a machine, so the count a push carries (MS14) is the case's own machines' alone: 0 but where a case runs a counted kind
 // beside the message kind (the count seen whole, the last case). What the scene cannot see stays on the rig its clause names: the
 // frames on the hub's link (the proxy pipes the upgrade unread), the spine's loads, a session's record leaving
-// mid-judgment, a message first sent a day after its journaling, and the refusals of clause 12.
+// mid-judgment, and the refusals of clause 12.
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,6 +32,7 @@ import { MAWSD, sleep, until, writeFakeTailnet, type HeldMember } from './fleet-
 import { startMiniflareHub } from './miniflare-hub';
 import { MessageMachine, type MessageMachineOptions } from './message-machine';
 import { askedAll, storedQuestion } from './question-machine';
+import { PIN_ASKER, pinStore } from './task-machine';
 import type { StoredState } from '../support/sheet-records';
 
 vi.setConfig({ testTimeout: 6 * 60_000, hookTimeout: 180_000 });
@@ -310,7 +311,8 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
     // 6: one push for an ask, naming the alias the thread wrote under (the event's `from`, not the listing's) and quoting
     // the whole sentence that holds the bold italics; none for a "⚠ Critical" report
     from = hub.pushes.length;
-    const ask = send(m, T, 3, 'Tests pass. Can I ***push to main*** before the freeze? The diff is small.', 'billing-thread');
+    // its event two days old, as the late ask's below: what keeps a notice is a fresh journaling, not the event's time
+    const ask = send(m, T, 3, 'Tests pass. Can I ***push to main*** before the freeze? The diff is small.', 'billing-thread', 2 * DAY_MS);
     expect(ask.from).not.toBe(m.fleet.members.get(T)!.alias);
     send(m, T, 4, '⚠ Critical: the deploy to the runner failed twice.');
     await copyWhen(m, (c) => recordsOf(c, m, T).length === 4, 'the ask and the report on the copy');
@@ -612,15 +614,25 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
     expect(pushed.filter((p) => p.to === 'phone')).toEqual([wrote(m, T)]);
   });
 
-  it('the count seen whole: with the question kind also on, a bold-italic message’s push carries the `waiting` its list says', async () => {
+  it('the count seen whole: with the task and question kinds also on, a bold-italic message’s push carries the `waiting` their lists say', async () => {
     const T = session(0x1601); // writes the message
     const S = session(0x1602); // keeps a sheet with two questions waiting
-    // MS14's counted kinds that this machine runs. The task kind joins once its half of M6 lands: a task list that is on
-    // and says no `waits` makes the count unknown, so it stays off here until then.
-    const counting = ['question'];
-    const m = await machine('message-count', [held(T), held(S)], {
+    // the board: the pin's t1 open and blocking under no deferral, asked by the pin's asker; its t2 open and needed
+    const board = pinStore('revise', 'before');
+    expect(Object.values(board.tasks).map((t) => [t.id, t.state, t.class])).toEqual([
+      ['t1', 'open', 'blocking'],
+      ['t2', 'open', 'needed'],
+    ]);
+    // MS14's counted kinds, both on at this machine, and what they say waits on the owner: one task and two questions
+    const counting = ['task', 'question'];
+    const TALLY = 3;
+    const m = await machine('message-count', [held(T), held(S), held(PIN_ASKER)], {
+      board: true,
       env: { MAWS_QUESTION_STORE: '1' },
-      seed: (mm) => mm.seed('answer-applied', S, (state) => askedAll(storedQuestion(1, 'First', 'The first?'), storedQuestion(2, 'Second', 'The second?'))(calm(state))),
+      seed: (mm) => {
+        mm.writeBoard(board);
+        mm.seed('answer-applied', S, (state) => askedAll(storedQuestion(1, 'First', 'The first?'), storedQuestion(2, 'Second', 'The second?'))(calm(state)));
+      },
     });
     // what each counted kind's latest list says waits on the owner, once every one of them has said it
     const said = () => {
@@ -628,20 +640,21 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
       if (latest.some((waits) => waits === undefined)) return null;
       return latest.flatMap((waits) => waits!).reduce((sum, w) => sum + (w.owners.includes(owner.id) ? w.count : 0), 0);
     };
-    await until(() => said() === 2, () => `the counted kinds' lists: ${JSON.stringify(counting.map((kind) => listsOf(m, kind).at(-1)?.status))}`);
+    await until(() => said() === TALLY, () => `the counted kinds' lists: ${JSON.stringify(counting.map((kind) => listsOf(m, kind).at(-1)?.status))}`);
+    expect(listsOf(m, 'task').at(-1)!.status.waits).toEqual([{ owners: [owner.id], count: 1 }]);
     expect(listsOf(m, 'question').at(-1)!.status.waits).toEqual([{ owners: [owner.id], count: 2 }]);
     await copyWhen(m, (c) => c.kind !== undefined, 'the message kind’s first list');
     await settled(m);
     // the member's own read of the count says the same number
     const read = await owner.browserFetch(STORE_MEMBER_PATHS.waiting);
     expect(read.status).toBe(200);
-    expect(read.body).toEqual({ v: 1, waiting: said() });
+    expect(read.body).toEqual({ v: 1, waiting: TALLY });
 
     const from = hub.pushes.length;
     const ask = send(m, T, 1, 'Both sheets are drafted. Should I ***send them to review*** now?');
     await copyWhen(m, (c) => recordsOf(c, m, T).length === 1, 'the ask on the copy');
     const pushed = await settledPushes(m, from);
     expect(deliveries(from).store).toBe(1);
-    expect(pushed.filter((p) => p.to === 'store')).toEqual([notice(m, ask, 'Should I send them to review now?', said()!)]);
+    expect(pushed.filter((p) => p.to === 'store')).toEqual([notice(m, ask, 'Should I send them to review now?', TALLY)]);
   });
 });

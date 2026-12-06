@@ -6,11 +6,14 @@
 // barrier are files beside the fleet's (`files`), so the suite changes them while the daemon runs; the replies the door
 // kept are in the sminos home it is run with. sminos's side of RL10 sends a `host` message as sminos frames one and asks
 // `press?` through FV2's machine (`host`, `ask`). Where a case also turns the question kind on (the count, MS14), the
-// sheet's verbs go to the same stand-in and a record is seeded into the home from the pinned set (`seed`).
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// sheet's verbs go to the same stand-in and a record is seeded into the home from the pinned set (`seed`); where it turns
+// the board's kind on (`board`), the board's verbs go to its stand-in (test/support/fake-sminos-board.mjs) beside the
+// pinned set's manifest, as H3's machine has them, and the board's store is written whole (`writeBoard`).
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
 import { seedRecord, type StoredState } from '../support/sheet-records';
+import { FAKE_SMINOS_BOARD, TASK_BOARD_SET } from '../support/task-board-records';
 import { FleetMachine, shellQuoted, type MachineOptions } from './fleet-machine';
 
 const FAKE_DOOR = resolve(__dirname, '../support/fake-sminos-cli.mjs');
@@ -20,7 +23,8 @@ export type WordsRun = { args: string[]; stdin: string; parent: string | null };
 /** A reply the door kept: its signed line (the line less `press`) and the verdict it first printed. */
 export type KeptReply = { signed: string; verdict: Record<string, unknown> };
 
-export type MessageMachineOptions = { message?: '1' | '0' | null; project?: string; relay?: boolean; env?: Record<string, string | undefined> };
+/** `board`: the board's kind on beside the message kind (`MAWS_STORE_TASKS`), its verbs sent to the board's stand-in. */
+export type MessageMachineOptions = { message?: '1' | '0' | null; project?: string; relay?: boolean; board?: boolean; env?: Record<string, string | undefined> };
 
 /** A machine whose messages the store carries. `fleet` is FV2's machine: the daemon, its proxy, sminos's RL10 side. */
 export class MessageMachine {
@@ -30,10 +34,12 @@ export class MessageMachine {
     // the paths FleetMachine.create makes for `name`, which the launcher's lines name before it runs
     const files = join(scratch, name, 'fleet');
     const at = (file: string) => shellQuoted(join(files, file));
-    const launch = `if [ "$1" = words ] || [ "$1" = sheet ]; then FAKE_SMINOS_DOOR=${at('words-door.json')} FAKE_SMINOS_LOG=${at('words-runs.jsonl')} FAKE_SMINOS_PRINT_BARRIER=${at('print-open')} FAKE_SMINOS_DIE=${at('die')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_DOOR)} "$@"; fi\n`;
+    const board = options.board === true ? `if [ "$1" = task ]; then FAKE_SMINOS_BOARD_HEARD=${at('board-heard.jsonl')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS_BOARD)} "$@"; fi\n` : '';
+    const launch = `${board}if [ "$1" = words ] || [ "$1" = sheet ]; then FAKE_SMINOS_DOOR=${at('words-door.json')} FAKE_SMINOS_LOG=${at('words-runs.jsonl')} FAKE_SMINOS_PRINT_BARRIER=${at('print-open')} FAKE_SMINOS_DIE=${at('die')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_DOOR)} "$@"; fi\n`;
     const message = options.message === undefined ? '1' : options.message;
+    const boardEnv = options.board === true ? { MAWS_STORE_TASKS: '1', MAWS_TASK_BOARD: '1', MAWS_TASK_BOARD_WAKE: '0' } : {};
     const machineOptions: MachineOptions = {
-      env: { MAWS_FLEET_STORE: undefined, MAWS_MESSAGE_STORE: message ?? undefined, ...options.env },
+      env: { MAWS_FLEET_STORE: undefined, MAWS_MESSAGE_STORE: message ?? undefined, ...boardEnv, ...options.env },
       launch,
       ...(options.project === undefined ? {} : { project: options.project }),
       ...(options.relay === true ? { relay: true } : {}),
@@ -41,6 +47,13 @@ export class MessageMachine {
     const fleet = await FleetMachine.create(scratch, preload, hub, name, machineOptions);
     if (fleet.files !== files) throw new Error(`the machine's files are at ${fleet.files}, not ${files}`);
     writeFileSync(join(files, 'print-open'), '');
+    if (options.board === true) {
+      // the board's door version, read from the installed plugin beside its command, as H3's machine has it: the pin's
+      const plugin = join(fleet.profile, 'plugin');
+      mkdirSync(join(plugin, 'types', 'tasks'), { recursive: true });
+      copyFileSync(join(TASK_BOARD_SET, 'MANIFEST.json'), join(plugin, 'types', 'tasks', 'MANIFEST.json'));
+      mkdirSync(join(fleet.env.SMINOS_HOME!, 'tasks', 'files'), { recursive: true });
+    }
     return new MessageMachine(fleet);
   }
 
@@ -95,6 +108,13 @@ export class MessageMachine {
   /** A record of the pinned set's fixture seeded into the sminos home as `as`, whole before any reader sees it. */
   seed(fixture: string, as: string, edit: (state: StoredState) => StoredState): void {
     seedRecord(this.fleet.env.SMINOS_HOME!, fixture, 'before', as, edit);
+  }
+
+  /** The board's store replaced whole, as the board's door replaces it (the set's serialization does not matter to a reader). */
+  writeBoard(store: unknown): void {
+    const temporary = join(this.fleet.env.SMINOS_HOME!, 'tasks', '.state.json.next');
+    writeFileSync(temporary, `${JSON.stringify(store, null, 1)}\n`, { mode: 0o600 });
+    renameSync(temporary, join(this.fleet.env.SMINOS_HOME!, 'tasks', 'state.json'));
   }
 
   /** The older road's durable mark for `writer` in `project` (`hosts.json`): the last `host` message it told. */
