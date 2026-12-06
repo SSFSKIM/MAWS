@@ -103,7 +103,7 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
     closeShown: async () => {
       log.push(`close shown ${shown.splice(0).join(', ')}`);
     },
-    clearBadge: async () => void badges++,
+    clearBadge: async () => { badges += 1; },
     exclusive: lockOf(),
     drawing: lockOf(),
   };
@@ -569,7 +569,7 @@ describe('the browser’s pieces', () => {
     vi.stubGlobal('PushManager', function PushManager() {});
     try {
       // The badge is cleared through the navigator, not the worker's registration, which may never have come up.
-      vi.stubGlobal('navigator', { serviceWorker: { ready: new Promise(() => {}) }, clearAppBadge: async () => void cleared++ });
+      vi.stubGlobal('navigator', { serviceWorker: { ready: new Promise(() => {}) }, clearAppBadge: async () => { cleared += 1; } });
       await env().clearBadge();
       expect(cleared).toBe(1);
       vi.stubGlobal('navigator', { serviceWorker: { ready: Promise.resolve(registration) } });
