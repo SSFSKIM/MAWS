@@ -28,7 +28,7 @@ function clocks(kind: 'unit' | 'private' = 'unit'): DaemonClocks {
 describe('the engine host’s park clock', () => {
   it('arms exit-when-idle once idleExitMs has passed with no app and no interest, for the served engine host', () => {
     const c = clocks();
-    expect(c.idleMs()).toBe(DEFAULT_IDLE_EXIT_MS); // 10 minutes until an app configures it
+    expect(c.idleMs()).toBe(DEFAULT_IDLE_EXIT_MS); // 15 minutes until an app configures it
     c.engineHost(4001);
     vi.advanceTimersByTime(DEFAULT_IDLE_EXIT_MS - 1);
     expect(actions.armEnginePark).not.toHaveBeenCalled();

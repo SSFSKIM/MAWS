@@ -7,9 +7,10 @@
 // engine host ends this client's set itself when its connection ends. perf-under-load M12
 // (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): with `shown`, what the pages draw
 // (on-screen.ts), for the engine host's release of a quiet follow; sent only to a mawsd of its minor, and the set holds
-// every shown session.
+// every shown session. M14 (Design §3): with `attended`, what is drawn in the focused window, the only sessions a
+// laptop's idle release holds for this app; sent beside `shown` only to a mawsd of its own minor.
 import type { AppSessionId } from '@shared/graph/ids';
-import { INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // M12
+import { INTEREST_ATTENDED_MINOR, INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // M12, M14
 import type { WirePeer } from '@shared/ipc/wire'; // M12
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
@@ -56,6 +57,12 @@ export function shownKnownBy(mawsd: Pick<WirePeer, 'minor'> | null): boolean {
   return mawsd !== null && mawsd.minor >= INTEREST_SHOWN_MINOR;
 }
 
+// M14: whether that mawsd knows `attended`, by the same rule. A mawsd that knows `shown` and not `attended` is sent
+// `shown` alone, so the engine host holds this app's whole set from the idle release, as it does for an older client.
+export function attendedKnownBy(mawsd: Pick<WirePeer, 'minor'> | null): boolean {
+  return mawsd !== null && mawsd.minor >= INTEREST_ATTENDED_MINOR;
+}
+
 export interface InterestDeps {
   sessions(): Iterable<AppSessionId>; // the set now (the app's interest)
   onChange(listener: () => void): () => void; // `main.tabs` written, or a session's visibility changed
@@ -64,6 +71,8 @@ export interface InterestDeps {
   dispatch(input: CommandInput<'host.interest'>): Promise<CommandResult<'host.interest'>>;
   shown?(): Iterable<AppSessionId>; // M12: what the pages draw now
   shownKnown?(): boolean; // M12: the mawsd that relays it reads `shown` (its minor)
+  attended?(): Iterable<AppSessionId>; // M14: what the pages draw in the focused window now
+  attendedKnown?(): boolean; // M14: the mawsd that relays it reads `attended` (its minor)
 }
 
 export function startInterest(deps: InterestDeps): () => void {
@@ -74,12 +83,17 @@ export function startInterest(deps: InterestDeps): () => void {
   const sorted = (ids: Iterable<AppSessionId>) => [...new Set(ids)].sort();
   const inputNow = (): CommandInput<'host.interest'> => {
     const shown = deps.shown === undefined ? null : sorted(deps.shown());
-    const sessions = sorted([...deps.sessions(), ...(shown ?? [])]);
-    return shown !== null && deps.shownKnown?.() ? { sessions, shown } : { sessions };
+    const attended = deps.attended === undefined ? null : sorted(deps.attended()); // M14
+    const sessions = sorted([...deps.sessions(), ...(shown ?? []), ...(attended ?? [])]);
+    if (shown === null || !deps.shownKnown?.()) return { sessions };
+    return attended !== null && deps.attendedKnown?.() ? { sessions, shown, attended } : { sessions, shown };
   };
-  // M12 (M14's review): a session that came on screen since the last send is told at once, never coalesced, since the
-  // host may be about to let its follow go
-  const gained = (next: CommandInput<'host.interest'>): boolean => next.shown !== undefined && next.shown.some((id) => !(last?.shown ?? []).includes(id));
+  // M12 (M14's review): a session that came on screen, or into attention (M14), since the last send is told at once,
+  // never coalesced, since the host may be about to let its follow or its engine go
+  const gained = (next: CommandInput<'host.interest'>): boolean => {
+    const more = (now: readonly string[] | undefined, before: readonly string[] | undefined) => now !== undefined && now.some((id) => !(before ?? []).includes(id));
+    return more(next.attended, last?.attended) || more(next.shown, last?.shown);
+  };
   const send = () => {
     if (timer) clearTimeout(timer);
     timer = null;
@@ -99,7 +113,7 @@ export function startInterest(deps: InterestDeps): () => void {
   };
   const offs = [
     deps.onChange(() => {
-      if (deps.shown && gained(inputNow())) return send(); // M12: a gain of what is shown
+      if ((deps.shown || deps.attended) && gained(inputNow())) return send(); // M12, M14: a gain of what is shown or attended
       timer ??= setTimeout(send, INTEREST_COALESCE_MS);
     }),
     deps.onStreaming(() => {

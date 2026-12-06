@@ -10,7 +10,7 @@ import { ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL } f
 import * as z from 'zod';
 import { RELAY_URL } from '../engine-host/relay-url'; // P5 O7 M9
 import { WIRE_MINOR } from '@shared/ipc/wire';
-import { INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M12
+import { INTEREST_ATTENDED_MINOR, INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M12, M14
 import type { AppSessionId } from '@shared/graph/ids';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import { buildIdOf, procStartOf } from '../engine-host/supervisor-files';
@@ -22,7 +22,7 @@ import type { DaemonServices, EndpointModule } from './endpoint-seam';
 import type { MachineIdentity } from '@shared/ipc/schema/machine';
 import { machineKey } from '@shared/machine/org-key';
 import { machineProjectId } from '@shared/machine/project-ids';
-import { lockStartedAt, SPINE_REEXECUTE_DEFAULT } from './daemon';
+import { engineHostIdleReleaseOff, lockStartedAt, SPINE_REEXECUTE_DEFAULT } from './daemon';
 import { MawsdScene, RawApp, sleep, until, type StandIn } from '../../test/support/mawsd-scene';
 import { GROWTH_BYTES } from '@shared/host/idle-collect';
 import { fetchOverSocket } from '../services/artifacts/scheme/http'; // P5 O5 M2
@@ -251,6 +251,31 @@ describe('the upstreams and machine.sock', () => {
     const spawnOf = (modulePath: string) => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(modulePath))!;
     expect(spawnOf(scene.profile.modulePath)[2]).toMatchObject({ argv0: 'maws-supervisor', env: expect.objectContaining({ MAWS_ENGINE_HOST_SPAWNER: 'mawsd', MAWS_USER_DATA: scene.root }) });
     expect(spawnOf(scene.ptyProfile.modulePath)[2].env).not.toHaveProperty('MAWS_ENGINE_HOST_SPAWNER');
+  });
+
+  // MAWS #974: a private daemon exits once its hosts park, and nothing then watches sminos's held listing, so its engine
+  // host runs no idle release; under the e2e harness, whose daemons are all private, it stands in for the unit's
+  it('tells the engine host of a private daemon to run no idle release; not under the e2e harness', async () => {
+    await scene.start();
+    await scene.app('engine-host');
+    const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
+    expect(spawnOf()[2].env).toMatchObject({ MAWS_ENGINE_HOST_IDLE_RELEASE: 'off' });
+  });
+
+  it('a private daemon under the e2e harness leaves the engine host’s idle release on', async () => {
+    await scene.start({ env: { MAWS_USER_DATA: scene.root, MAWS_E2E: '1' } });
+    await scene.app('engine-host');
+    const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
+    expect(spawnOf()[2].env).not.toHaveProperty('MAWS_ENGINE_HOST_IDLE_RELEASE');
+  });
+
+  // the e2e exception is a fact of the checkout's build: an installed app's daemon that inherited MAWS_E2E (a shell that
+  // ran the harness, a stray export) serves a real private profile, and its engine host runs no idle release
+  it('a packaged private daemon that inherited MAWS_E2E still runs its engine host with no idle release', () => {
+    expect(engineHostIdleReleaseOff({ kind: 'private', env: { MAWS_E2E: '1' }, packaged: true })).toBe(true);
+    expect(engineHostIdleReleaseOff({ kind: 'private', env: { MAWS_E2E: '1' }, packaged: false })).toBe(false);
+    expect(engineHostIdleReleaseOff({ kind: 'private', env: {}, packaged: false })).toBe(true);
+    expect(engineHostIdleReleaseOff({ kind: 'unit', env: {}, packaged: true })).toBe(false);
   });
 
   it('serves daemon.status to several clients at once, with its local-only fields; the read wakes the engine host and never the pty host', async () => {
@@ -519,6 +544,36 @@ describe('the interceptions', () => {
     expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
   });
 
+  // perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Interfaces §G): the
+  // app's attended set goes upstream beside its shown set; a remote viewer's sessions are shown and attended (no reader
+  // reports its page's visibility); an app that names no attended set, or an engine host of an earlier minor, gets no
+  // attended list, today's rule
+  it('host.interest: the app’s shown and attended sets go upstream with a remote viewer’s, which hold as attended', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] }), 3_000, 'the welcome’s send'); // asked before the recycle's welcome, it goes up with it
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'b', 'z'], attended: ['a', 'z'] }));
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['b'], attended: [] }); // the window lost focus
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b', 'z'], shown: ['b', 'z'], attended: ['z'] });
+    await app.request('host.interest', { sessions: ['a'] }); // an older app: its whole set holds
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
+  });
+
+  // the M14 review's fourth item: the two fallbacks are independent (Interfaces §G): an app that names what it shows and
+  // not what it attends keeps its shown set through the relay, and its whole set still holds (no attended list)
+  it('host.interest: an app’s shown set without an attended one goes upstream as shown, with no attended list', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the welcome’s send');
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'z'] }));
+  });
+
   // M14's review: interest asked while the engine host's link has no welcome is kept, answered at once and sent whole at
   // the next welcome; nothing waits on the welcome, which a failed recycle never brings
   it('host.interest: asked while the link has no welcome, it is answered at once, and goes upstream whole at the welcome', async () => {
@@ -580,6 +635,16 @@ describe('the interceptions', () => {
     await until(() => daemon.hosts.peer('engine-host') !== null);
     await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
     expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'] });
+  });
+
+  // M14: an engine host of `shown`'s minor and not `attended`'s is sent the shown list alone, so it holds the whole set
+  it('host.interest: an engine host of shown’s minor and not attended’s is sent no attended list', async () => {
+    scene.engineSpawn = { minor: INTEREST_ATTENDED_MINOR - 1 };
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await until(() => daemon.hosts.peer('engine-host') !== null);
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'], attended: ['a'] });
+    expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a'] });
   });
 
   it('host.stopAll parks the engine host (nothing respawns), and the next attach wakes a fresh one', async () => {

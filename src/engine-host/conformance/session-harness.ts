@@ -8,7 +8,7 @@ import { SessionEventSchema } from '@shared/graph/events';
 import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
 import type { JournalRow } from '@shared/wire/journal';
 import { loadEngineJournal, loadJournal, type FixturePass } from '../../../test/support/fixtures';
-import { buildLaunch, RELAY_URL } from '../launch';
+import { buildLaunch, RELAY_URL, type LaunchPlan } from '../launch';
 import { ENGINE_BIN, FIXTURE_ENGINE_VERSION } from '../../../test/support/engine-pin'; // W13: the fixtures' engine
 import { Normalizer } from '../normalizer';
 import { replayEngine, type ReplayTransport } from '../replay-transport';
@@ -62,9 +62,10 @@ function observe(session: EngineSession, journal: MemoryJournal, spec: LaunchSpe
   return { session, journal, events, rebuilt };
 }
 
-export function scriptedSession(opts: { spec?: Partial<LaunchSpec>; responder?: Responder; session?: Partial<EngineSessionOptions>; transport?: Omit<Parameters<typeof scriptedTransport>[0] & object, 'onWrite'> } = {}): Observed & { transport: ScriptedTransport; logs: string[] } {
+// MAWS #974: `plan`, what a test sets over the built plan (an adopted launch's `environmentRebuilt`, say)
+export function scriptedSession(opts: { spec?: Partial<LaunchSpec>; responder?: Responder; session?: Partial<EngineSessionOptions>; transport?: Omit<Parameters<typeof scriptedTransport>[0] & object, 'onWrite'>; plan?: Partial<LaunchPlan> } = {}): Observed & { transport: ScriptedTransport; logs: string[] } {
   const spec = launchSpec(opts.spec);
-  const plan = buildLaunch(spec, { PATH: '/usr/bin', HOME: '/Users/x' }, { relayUrl: RELAY_URL, bin: ENGINE_BIN, engineVersion: FIXTURE_ENGINE_VERSION, spawnerPid: HARNESS_SPAWNER_PID });
+  const plan = { ...buildLaunch(spec, { PATH: '/usr/bin', HOME: '/Users/x' }, { relayUrl: RELAY_URL, bin: ENGINE_BIN, engineVersion: FIXTURE_ENGINE_VERSION, spawnerPid: HARNESS_SPAWNER_PID }), ...opts.plan };
   const transport = scriptedTransport({ ...opts.transport, onWrite: autoResponder(opts.responder ?? handshakeResponder()) });
   const journal = new MemoryJournal();
   const logs: string[] = [];

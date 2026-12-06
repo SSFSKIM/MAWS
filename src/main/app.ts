@@ -39,6 +39,7 @@ import { bindLocalMachine } from './machine/local'; // P5 O6 M2
 import { startMachines } from './machines'; // P5 O6 M3: the connection manager (P5 O3-D M6: the stand-in gone)
 import { localProjectActsSource, PROJECT_ACT_COMMANDS, refuseUnservedProjectActs } from './machines/project-acts-peer'; // panel scalpel-3#2
 import { joinCapabilitySources, localGitReadsSource } from './machines/git-reads-peer'; // UX wave U5b-2 (M8)
+import { localSpeculativeAcquireSource, refuseUnservedSpeculative } from './machines/speculative-acquire-peer'; // board 951
 import { refuseUnservedSideThreads, SIDE_THREAD_COMMANDS } from './machines/side-thread-peer'; // UX wave U5a, Decision Log 52
 import { refuseActsWithoutDaemon, TASK_BOARD_ACT_COMMANDS } from './machines/task-board-peer'; // the Task Board's B3 (Q5)
 import { createRecordSigner, createStateSigner, createStepUp, promptTouchIDConfirmation } from './device/step-up'; // P5 O7 M1: the development org session's signer; P5 O8 M1: the production session's; M3: its state signer; M4b: its record signer
@@ -108,8 +109,8 @@ import { saveTextFile } from './files/save-text';
 import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
-import { appInterest, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy
-import { createOnScreen } from './sessions/on-screen'; // perf-under-load M12
+import { appInterest, attendedKnownBy, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy; M14: attendedKnownBy
+import { createOnScreen } from './sessions/on-screen'; // perf-under-load M12, M14
 import { revealPath } from './settings/reveal';
 import { skillFile } from './customization/skill-file'; // UX wave U11: a skill's Open in
 import { CUSTOMIZATION_INVENTORY_COVERAGE } from '@shared/ipc/schema/customization';
@@ -491,7 +492,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     budgets: COMMAND_BUDGETS_MS, // P5 O7 M5a: a cold machine's export is waited for its budget, not the link's 10 s
     // panel scalpel-3#2: whether this Mac's machine serves the project acts, as its daemon's welcome says; UX wave U5b-2
     // (M8): and the git reads, so the window asks this Mac what it asks another machine
-    localCapabilities: joinCapabilitySources(localProjectActsSource(hosts), localGitReadsSource(hosts)),
+    localCapabilities: joinCapabilitySources(localProjectActsSource(hosts), localGitReadsSource(hosts), localSpeculativeAcquireSource(hosts)),
     // P5 O7 M1: the org session the RL2 links read; P5 O8 M1: production's sign-in, or O7's development session
     session,
     wake, // P5 O15 M2b: its wake notices reach every link, its unlocks probe them
@@ -611,6 +612,9 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // the Task Board's B3 (Q5): an act while main has no daemon on its link is refused, never held for the next one, which
   // the window has not read on (./machines/task-board-peer.ts)
   beforeCommand(TASK_BOARD_ACT_COMMANDS, refuseActsWithoutDaemon(() => hosts.peer('machine'), localName));
+  // board 951 (perf-under-load M14): the keystroke's speculative acquisition only to a daemon that reads `speculative`,
+  // never sent to one that would drop or refuse it (./machines/speculative-acquire-peer.ts)
+  beforeCommand(['session.acquire'], refuseUnservedSpeculative(() => hosts.peer('machine'), localName));
   // UX wave U6e (decision 9): an outside save and the chooser only for a live page of an app window, before any forwarding;
   // U6f: and the open, the listing and the pick of a file outside a session's folders on another machine
   guardCommand(APP_PAGE_ONLY, appPageOnly(appUrl)); // UX wave U6b-4a: and Open in; U11: a skill's Open in
@@ -883,13 +887,28 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // guard; the export's Save as…. (P5 O3-C: the engine host's configure relays, which follow the machine half, are the
   // spine's.)
   // P5 O2 M2: the sessions this app holds open, which the engine host's idle release never stops. perf-under-load M12:
-  // with what the pages draw (on-screen.ts), to a mawsd of its minor, for the engine host's release of a quiet follow
-  const onScreen = createOnScreen();
+  // with what the pages draw (on-screen.ts), to a mawsd of its minor, for the engine host's release of a quiet follow;
+  // M14: and what they attend, to a mawsd of its own minor, for the idle release. The M14 panel's scalpel-3#2:
+  // attention is the native window's focus, which the browser view does not take
+  const onScreen = createOnScreen({
+    focused: (page) => {
+      const contents = pageOf(page);
+      return contents !== null && BrowserWindow.fromWebContents(contents)?.isFocused() === true;
+    },
+    onChange: (listener) => {
+      app.on('browser-window-focus', listener);
+      app.on('browser-window-blur', listener);
+      return () => {
+        app.off('browser-window-focus', listener);
+        app.off('browser-window-blur', listener);
+      };
+    },
+  });
   registerMainHandler('attention.onScreen', (input, { client }) => onScreen.report(client, input));
   const stopInterest = startInterest({
     sessions: () => interest.set(),
     onChange: (listener) => {
-      const offs = [interest.onChange(listener), onScreen.onChange(listener), hosts.onState('machine', () => listener())]; // M12: mawsd's welcome decides the list
+      const offs = [interest.onChange(listener), onScreen.onChange(listener), hosts.onState('machine', () => listener())]; // M12, M14: mawsd's welcome decides the lists
       return () => offs.forEach((off) => off());
     },
     streaming: () => hosts.streaming('engine-host'),
@@ -897,6 +916,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     dispatch: (input) => hosts.dispatch('engine-host', 'host.interest', input) as Promise<CommandResult<'host.interest'>>,
     shown: () => onScreen.shown(),
     shownKnown: () => shownKnownBy(hosts.peer('machine')), // M12: the receiving mawsd's own minor, not the relayed engine host's
+    attended: () => onScreen.attended(), // M14
+    attendedKnown: () => attendedKnownBy(hosts.peer('machine')), // M14: the same, at attended's minor
   });
   shutdown.add('interest', () => {
     stopInterest();

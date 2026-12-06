@@ -812,6 +812,22 @@ describe('session service', () => {
       expect(h.host.disk.stores.has(record.appId)).toBe(true);
     });
 
+    // MAWS #974: an archive or a delete ends sminos's release of the session (`release --end`); a refused one does not
+    it('an archive and a delete end the session’s release in sminos; a refusal ends nothing', async () => {
+      h.trustDirectory(h.work);
+      const kept = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xa7), directory: h.work })).record;
+      h.host.hold(sessionIdFor(0xa7), { kind: 'terminal', pid: 9 }, h.work);
+      expect(await h.service.archive(kept.appId)).toMatchObject({ status: 'held' });
+      expect(h.releaseEnded).toEqual([]);
+      const archived = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xa8), directory: h.work })).record;
+      expect(await h.service.archive(archived.appId)).toEqual({ archived: true });
+      expect(h.releaseEnded).toEqual([sessionIdFor(0xa8)]);
+      const transcript = h.writeTranscript(h.work, sessionIdFor(0xa9));
+      const deleted = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xa9), directory: h.work, transcriptPath: transcript, slug: '-work' })).record;
+      expect(await h.service.remove(deleted.appId, false)).toMatchObject({ status: 'deleted' });
+      expect(h.releaseEnded).toEqual([sessionIdFor(0xa8), sessionIdFor(0xa9)]);
+    });
+
     // C12 start: a released session's exited row is archived through the host as a live one is, so the host drops the
     // released id with the row; any other exited row is left alone (the store file is kept either way)
     it('archives a session released under the memory budget through the host, and no other exited session', async () => {

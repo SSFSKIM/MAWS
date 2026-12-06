@@ -107,6 +107,7 @@ function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): TestPush
     onWorkerChange: () => () => {},
     shown,
     closeShown: async () => void shown.splice(0),
+    clearBadge: async () => {},
     exclusive: lockOf(),
     drawing: lockOf(),
   };
