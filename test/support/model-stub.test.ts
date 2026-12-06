@@ -374,6 +374,57 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
     expect(second.status).toBe(400);
     expect(up.messages).toBe(1);
   });
+
+  it('keeps a refused request’s bound and how it was bounded, so a dry run under a tiny cap shows both', async () => {
+    const up = await counting(10_000);
+    const s = await guard(up, 0.000_1);
+    const answer = await post(s, 100, 150_000, true);
+    expect(answer.status).toBe(400);
+    expect(up.messages).toBe(0);
+    expect(s.requests[0]!.answered).toBe('refused');
+    expect(s.requests[0]!.forwarded).toMatchObject({ boundBy: 'count', costUsd: 0 });
+    expect(s.requests[0]!.forwarded!.boundUsd).toBeGreaterThan(0.000_1);
+  });
+
+  // A preflight before the first paid request: one request of one token's answer, under the forward's model, whose
+  // answer names the model the gateway serves for it; the run starts only if that is the model the price is for
+  async function serving(model: string): Promise<{ url: string; asked: Record<string, unknown>[]; headers: IncomingMessage['headers'][] }> {
+    const asked: Record<string, unknown>[] = [];
+    const headers: IncomingMessage['headers'][] = [];
+    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        asked.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>);
+        headers.push(req.headers);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ type: 'message', model, content: [{ type: 'text', text: '.' }], usage: { input_tokens: 8, output_tokens: 1 } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    closers.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked, headers };
+  }
+
+  it('starts a run only once a preflight shows the gateway serves the forward’s model the price is for, and books its cost', async () => {
+    const up = await serving('claude-test-20261201');
+    const s = await guard(up, 0.1, /^claude-test(?![0-9])/);
+    expect(await s.preflight({ authorization: 'Bearer marker' })).toBe('claude-test-20261201');
+    expect(up.asked[0]).toMatchObject({ model: 'claude-test', max_tokens: 1 });
+    expect(up.asked[0]).not.toHaveProperty('stream');
+    expect(up.headers[0]!.authorization).toBe('Bearer marker');
+    expect(s.spentUsd()).toBeCloseTo((8 * 1 + 1 * 5) / 1_000_000, 12);
+  });
+
+  it('refuses to start where the preflight’s answer names another model, and forwards nothing after it', async () => {
+    const up = await serving('claude-haiku-4-5-20251001');
+    const s = await guard(up, 0.1, /^claude-test(?![0-9])/);
+    await expect(s.preflight({})).rejects.toThrow(/claude-haiku-4-5-20251001/);
+    const answer = await post(s, 100, 1_000, true);
+    expect(answer.status).toBe(400);
+    expect(answer.text).toContain('claude-haiku-4-5-20251001');
+    expect(up.asked).toHaveLength(1);
+  });
 });
 
 // The Task Board's B3 M5: the run's one held request, armed by the step that pictures the turn it belongs to. Once the
