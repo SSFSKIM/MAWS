@@ -64,6 +64,12 @@ export type PushEnv = {
   /** Closes every notification the service worker shows now. */
   closeShown(): Promise<void>;
   /**
+   * Clears the app's badge (the Badging API, where the browser has it). The badge is the installation's, not an
+   * account's: the worker sets it from a push's count (the hosted store's H5, MS14), so whatever ends this account's
+   * notifications takes it off with what is shown (H5's MS1), whatever came of the rest.
+   */
+  clearBadge(): Promise<void>;
+  /**
    * Runs `work` holding the lock this origin's tabs share for the subscription (Web Locks), waiting `waitMs` at most to
    * take it; where the browser has no Web Locks, at once.
    */
@@ -74,7 +80,7 @@ export type PushEnv = {
 
 export type PushStoreClient = Pick<StoreClient, 'pushKey' | 'keepPush' | 'dropPush'>;
 
-const NO_PUSH: PushEnv = { notifications: null, pushManager: null, standalone: null, kindsDrawn: async () => [], onWorkerChange: () => () => {}, closeShown: async () => {}, exclusive: (work) => work(), drawing: (work) => work() };
+const NO_PUSH: PushEnv = { notifications: null, pushManager: null, standalone: null, kindsDrawn: async () => [], onWorkerChange: () => () => {}, closeShown: async () => {}, clearBadge: async () => {}, exclusive: (work) => work(), drawing: (work) => work() };
 
 /** The registration's lock, as Web Locks names it: a subscription's registration and retirement hold it. */
 const LOCK = 'fleet-push';
@@ -128,6 +134,8 @@ export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> 
     closeShown: async () => {
       for (const shown of await (await ready()).getNotifications()) shown.close();
     },
+    // Not through the worker's registration: the badge is there whether or not this page's worker registered.
+    clearBadge: async () => (navigator as Navigator & { clearAppBadge?: () => Promise<void> }).clearAppBadge?.(),
     exclusive: webLock(LOCK),
     drawing: webLock(DRAW_LOCK),
   };
@@ -184,7 +192,7 @@ export type RetireDeps = { env?: PushEnv; client: Pick<PushStoreClient, 'dropPus
 /**
  * Retires this browser's subscription, whatever account made it. The grant is revoked before anything else, so the
  * worker draws no content from this moment, whatever comes of the rest, and a registration under way in any tab
- * authorises nothing; then what the worker shows is closed, both under the draw lock. Under the subscription's lock, the browser's subscription is
+ * authorises nothing; then what the worker shows is closed and the app's badge cleared, all under the draw lock. Under the subscription's lock, the browser's subscription is
  * let go (a push service refuses the next push to an endpoint let go, and the hub then drops its row), and only then is
  * the hub asked to drop it (quietly: across an identity's end the hub refuses the cookie of the account before, which is
  * no loss of the page's). Each step waits `RETIRE_STEP_MS` at most, the lock included, and is tried whatever came of the
@@ -202,13 +210,15 @@ export async function retireSubscription(deps: RetireDeps, options: { forgetAsk?
     }
   };
   const env = deps.env ?? NO_PUSH;
-  // Under the draw lock: no draw is between the revocation and the closing. A lock not had in time is not waited on.
+  // Under the draw lock: no draw is between the revocation and the taking off. A lock not had in time is not waited on.
   const revokeAndClose = async () => {
     await deps.grants.revoke();
-    await env.closeShown().catch((error: unknown) => log('closing the notifications shown', error));
+    await takeShownOff(env, log);
   };
   let revoked = await step('revoking the grant under the draw lock', () => env.drawing(revokeAndClose, ms));
   if (!revoked.ok) revoked = await step('revoking the grant', revokeAndClose);
+  // A grant that could not be revoked still leaves nothing of this account's shown, the badge among it.
+  if (!revoked.ok) await step('taking off what is shown', () => takeShownOff(env, log));
   if (options.forgetAsk) deps.marks?.setAskedBy(null);
   if (!env.pushManager) return 'none';
   const locked = await step('waiting for the subscription', () =>
@@ -226,14 +236,24 @@ export async function retireSubscription(deps: RetireDeps, options: { forgetAsk?
   return locked.ok ? locked.value : 'may-arrive';
 }
 
-/** Closes what the worker shows, under the draw lock where it is had in time: a start that cannot attribute it to the
- * account now here. */
+/** Closes what the worker shows and clears the app's badge, under the draw lock where it is had in time: a start that
+ * cannot attribute them to the account now here. */
 export async function closeShown(deps: { env?: PushEnv; log?: (line: string, error?: unknown) => void; stepMs?: number }): Promise<void> {
   const env = deps.env ?? NO_PUSH;
   const ms = deps.stepMs ?? RETIRE_STEP_MS;
-  await within(env.drawing(() => env.closeShown(), ms), ms)
-    .catch(() => within(env.closeShown(), ms))
-    .catch((error: unknown) => (deps.log ?? defaultLog)('closing the notifications shown', error));
+  const log = deps.log ?? defaultLog;
+  await within(env.drawing(() => takeShownOff(env, log), ms), ms)
+    .catch(() => within(takeShownOff(env, log), ms))
+    .catch((error: unknown) => log('closing the notifications shown', error));
+}
+
+/** Closes what the worker shows and clears the app's badge, both begun at once so neither waits on the other (a worker
+ * that never comes up leaves `closeShown` pending); never rejects. */
+async function takeShownOff(env: PushEnv, log: (line: string, error?: unknown) => void): Promise<void> {
+  await Promise.all([
+    env.closeShown().catch((error: unknown) => log('closing the notifications shown', error)),
+    env.clearBadge().catch((error: unknown) => log('clearing the app’s badge', error)),
+  ]);
 }
 
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -376,9 +396,19 @@ export class PushController {
     if (this.#busy || this.#retired || this.#blocked() !== null) return;
     await this.#run(async () => {
       const held = await this.#held();
-      if (held !== null) {
-        await this.deps.client.dropPush(held.endpoint).catch((error: unknown) => this.#log('dropping the subscription', error));
-        await held.unsubscribe();
+      try {
+        if (held !== null) {
+          await this.deps.client.dropPush(held.endpoint).catch((error: unknown) => this.#log('dropping the subscription', error));
+          await held.unsubscribe();
+        }
+      } finally {
+        // No push will set it again, so a count left on the icon would stand for good. Under the draw lock, after any
+        // push the worker was already drawing; a lock not had in time is not waited on.
+        const ms = this.deps.stepMs ?? RETIRE_STEP_MS;
+        const clear = () => this.#env.clearBadge();
+        await within(this.#env.drawing(clear, ms), ms)
+          .catch(() => within(clear(), ms))
+          .catch((error: unknown) => this.#log('clearing the app’s badge', error));
       }
       return { kind: 'off' };
     });
