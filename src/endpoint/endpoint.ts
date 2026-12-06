@@ -488,6 +488,7 @@ export class Endpoint implements EndpointModule {
               const org = this.#org;
               return org?.ready ? (org.head().state.members.find((m) => m.id === member)?.devices.find((d) => d.id === device)?.class ?? null) : null;
             },
+            hubReads: () => this.hub.capabilities.includes(RL1_CAPABILITIES.storeWaits), // H5 (MS1, MS14)
             log,
           });
     // H5: the `message` kind, where mawsd gave it: the journal RL10 feeds, whose a stream is by the records RL10 holds
@@ -594,6 +595,7 @@ export class Endpoint implements EndpointModule {
           this.links.hub = { connected: true, generation };
           this.store?.welcomed(capabilities); // the hosted store: `store-ready` to a hub that keeps one
           this.#message?.hubMoved(); // H5 (MS1): whether this welcome lists `store-waits` is in the message kind's stamp
+          this.#question?.hubMoved(); // H5 (MS14): and in the question kind's, whose status says what waits only then
           this.#reach?.judge(); // C6.4 (R6): the link is up
           this.rl10.hubWelcomed();
           this.registry.hubWelcomed();
@@ -604,6 +606,7 @@ export class Endpoint implements EndpointModule {
         ended: () => {
           this.store?.ended();
           this.#message?.hubMoved(); // H5 (MS1): no welcome, no `store-waits`
+          this.#question?.hubMoved();
           this.notifier.ended(); // C6.3 (V16): what is in flight on it is told again at the next welcome
           this.links.hub = { connected: false };
           this.#reach?.judge(); // C6.4 (R6): the link ended, so the phone reaches nothing here
