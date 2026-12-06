@@ -19,14 +19,14 @@ const CASES = import.meta.glob<string>('../../../../test/fixtures/sheet/set/fixt
 const EARLIER = import.meta.glob<string>('../../../../test/fixtures/sheet/set/fixtures/*/earlier.*.json', { query: '?raw', import: 'default', eager: true });
 const nameOf = (path: string): string => /\/fixtures\/([^/]+)\/[^/]+$/.exec(path)![1]!;
 
-describe('the pin’s loader at version 4', () => {
+describe('the pin’s loader from version 4', () => {
   it('loads every case of the set', () => {
     expect(PIN_CASES.map((entry) => entry.name)).toEqual(Object.keys(CASES).map(nameOf).sort());
   });
 
   it('models a case that publishes earlier.* by those files, never by its show.*', () => {
     const earlier = Object.entries(EARLIER);
-    expect(new Set(earlier.map(([path]) => nameOf(path))).size).toBe(10);
+    expect(new Set(earlier.map(([path]) => nameOf(path))).size).toBe(12); // version 4's ten and version 5's two (the question sheet's C9, M1)
     for (const [path, raw] of earlier) {
       const side = /earlier\.(before|after)\.json$/.exec(path)![1] as 'before' | 'after';
       expect(pinModel(nameOf(path), side), path).toEqual(JSON.parse(raw));

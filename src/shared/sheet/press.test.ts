@@ -1,7 +1,9 @@
 // The question sheet's C10 in MAWS (doperpowers' docs/doperpowers/plans/2026-12-03-question-sheet-c10-press.md, M3,
 // §W10's rows 7 and 8, §W11): the set at version 4, read by the reader, the remote view, the cards and the door's client
 // as they stood before C10. A case new in version 4 publishes `earlier.<side>.json`, the model a reader of version 3
-// computes from its record (J10); nothing here reads a press file, which only a reader of version 4 does (H4's).
+// computes from its record (J10); nothing here reads a press file, which only a reader of version 4 does (H4's). From
+// version 5 (the question sheet's C9, M1) the walks below take its two new cases too, held to the model a reader of
+// version 4 computes; what is C9's own is preview-format.test.ts's.
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +27,7 @@ const SIDES = ['before', 'after'] as const;
 type Side = (typeof SIDES)[number];
 
 const caseOf = (name: string) => readJson(join(FIXTURES, name, 'case.json')) as { session: string };
-// The cases that publish what a reader of version 3 computes: version 4's ten (§W9)
+// The cases that publish what a reader of the version before theirs computes: version 4's ten (§W9), version 5's two
 const EARLIER = readdirSync(FIXTURES)
   .filter((name) => existsSync(join(FIXTURES, name, 'earlier.before.json')))
   .sort();
@@ -42,10 +44,12 @@ const tempDir = (): string => {
   return dir;
 };
 
-describe('the set at version 4', () => {
-  it('is version 4, and publishes an earlier model for each of its ten new cases', () => {
-    expect((readJson(join(SET, 'MANIFEST.json')) as { version: number }).version).toBe(4);
+describe('the set from version 4', () => {
+  it('is version 4 or later, and publishes an earlier model for each of version 4’s ten new cases and version 5’s two', () => {
+    expect((readJson(join(SET, 'MANIFEST.json')) as { version: number }).version).toBeGreaterThanOrEqual(4);
     expect(EARLIER).toEqual([
+      'html-preview',
+      'mixed',
       'press-after-earlier-step',
       'press-answer-applied',
       'press-closed',
@@ -62,7 +66,7 @@ describe('the set at version 4', () => {
 
 // §W10's row 7: the record is read; a queued press's line is not listed; a press's pending outcome reads accepted; a
 // dismissal's `stale` is not seen
-describe('the local reader of before C10, on every record of a case new in version 4', () => {
+describe('the local reader of before C10, on every record of a case that publishes an earlier model', () => {
   for (const name of EARLIER) {
     for (const side of SIDES) {
       it(`${name}, ${side}: its state parses, and the reader answers the earlier model exactly, in place`, async () => {
