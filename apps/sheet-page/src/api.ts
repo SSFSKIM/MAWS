@@ -10,6 +10,7 @@
 // file (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33, §35, Y18): its bytes with
 // the kind the service read from them, which the page draws from memory. And a sealed frame's ticket (§33, §36, Y25): the
 // address the frame host serves a document at, which the page frames; never the board's own route, so the board on or off.
+// The question sheet's C9 takes the frame's call for its HTML previews: it is the sheet's as well as the board's (`FrameApi`).
 // And a file staged (§33, §37, J1 b): its bytes as they were chosen, the body of `POST /api/tasks/files`, answered with
 // the id, kind and size the service staged it under, or why not: `busy` while another staging of this browser's is read.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
@@ -41,7 +42,12 @@ export type FileAnswer = { ok: true; kind: AttachedKind; bytes: Blob } | { ok: f
 // A sealed frame's address on the frame host, or `failed`
 export type FrameAnswer = { ok: true; url: string } | { ok: false; why: 'failed' };
 
-export interface Api {
+// A sealed frame's ticket, which both the board's host and the sheet's ask for (C9, §I4): one call, one implementation
+export interface FrameApi {
+  frame(document: string): Promise<FrameAnswer>; // a ticket for a sealed frame's document; not made, refused or not answered: `failed`
+}
+
+export interface Api extends FrameApi {
   pair(code: string): Promise<PairAnswer>;
   unpair(expected?: StoredPairing): Promise<Done>; // `expected`: made only while the live proof is that pairing's
   read(session: string): Promise<ReadAnswer>;
@@ -51,13 +57,12 @@ export interface Api {
 }
 
 // The Task Board's requests, made by the same createApi
-export interface BoardApi {
+export interface BoardApi extends FrameApi {
   board(): Promise<BoardAnswer>; // the open tasks
   closed(): Promise<BoardAnswer>; // the tasks closed within their 30 days
   task(id: string): Promise<TaskAnswer>; // one task; an id that is no task's id is no such task, and nothing is asked
   act(lines: readonly BoardActLine[]): Promise<BoardActResult>; // not made, a failure, a 5xx or no answer in time: `failed`
   file(id: string, signal: AbortSignal): Promise<FileAnswer>; // a task's file's bytes; an id that is no file's id is `gone`, and nothing is asked
-  frame(document: string): Promise<FrameAnswer>; // a ticket for a sealed frame's document; not made, refused or not answered: `failed`
   stage(file: Blob): Promise<StageAnswer>; // a file's bytes staged; past VIDEO_MAX `too-large` and nothing is sent
 }
 

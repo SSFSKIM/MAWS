@@ -44,6 +44,7 @@ import * as look from './support/sheet-look'; // the question sheet's C3 M6: the
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
 import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
+import { AGAIN_PATH, MARKDOWN_BLOCK, longQuestion, reportingPreview, reportingQuestion, settingsQuestion } from '../test/support/sheet-html'; // the question sheet's C9 M2
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
@@ -2902,6 +2903,143 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await https.close();
       await http.close();
       rmSync(hookDir, { recursive: true, force: true });
+    }
+  });
+
+  // The question sheet's C9, M2 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M2's Proves; L2, L3, L5, L6, L7;
+  // Q1): an option's HTML preview in the side sheet, over a record the case seeds as the pin's `two-surfaces` session's.
+  // It runs in B7's sealed frame part at a token of main's (`layout.sealedFrame`); what it could reach is judged where its
+  // requests would arrive (the rig's https server under a public name, the control; its plain http server; the https
+  // server by its loopback address); what it opened is the e2e's seam log of openings and the windows main holds.
+  const htmlSheet = async (c: Case, questions: Record<string, unknown>[]) => {
+    await wideWindows(c);
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions, nextId: questions.length + 1 }));
+    await expect.poll(() => sheetItems(c.page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await (await needsYouRow(c.page, c)).click();
+    const sheet = sheetOf(c.page);
+    await expect(sheet.locator('[data-sheet-question="q1"]')).toBeVisible({ timeout: 10_000 });
+    return sheet;
+  };
+  const previewIn = (sheet: Locator, id = 'q1') => sheet.locator(`[data-sheet-question="${id}"] [data-sheet-preview]`);
+  const contentHeight = (frame: Locator) => frame.contentFrame().locator('html').evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height));
+  const TOKEN_URL = /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/;
+
+  test('the question sheet’s HTML previews: each of two mockups runs in a frame under the options, in the app’s colors with its own style over the part’s, as tall as its content and its script run; picking the other makes its frame anew; a Markdown preview and the context draw their blocks as text; a card scrolled away and back holds a frame newly minted (C9: L2, L6, L7, Q1)', async () => {
+    test.setTimeout(150_000);
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    const { page } = c;
+    const sheet = await htmlSheet(c, [settingsQuestion(1), ...Array.from({ length: 8 }, (_, i) => longQuestion(i + 2))]);
+    const frame = previewIn(sheet).locator('iframe');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(previewIn(sheet)).toHaveAttribute('data-sheet-preview', 'Sidebar');
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+    const [optionsBox, previewBox] = [(await sheet.locator('[data-sheet-question="q1"]').getByRole('radiogroup').boundingBox())!, (await previewIn(sheet).boundingBox())!];
+    expect(previewBox.y, 'the preview under the options').toBeGreaterThanOrEqual(optionsBox.y + optionsBox.height);
+    // its script ran, and the frame is as tall as its content
+    await expect(frame.contentFrame().locator('#title')).not.toBeEmpty({ timeout: 15_000 });
+    expect(await frame.contentFrame().locator('#rows > *').count()).toBeGreaterThan(0);
+    await expect.poll(async () => (await frameHeight(frame)) === (await contentHeight(frame)), { timeout: 5_000 }).toBe(true);
+    expect(await frameHeight(frame)).toBeGreaterThan(200);
+    // Q1: the mockup's own document folded into the part's, its style after the part's: its own font, the app's colors
+    const colors = await frameColors(page);
+    const inside = await frame.contentFrame().locator('body').evaluate((body) => ({ font: getComputedStyle(body).fontFamily, color: getComputedStyle(body).color, title: document.title }));
+    expect(inside.font).toContain('Segoe UI');
+    expect(inside.font.replaceAll(' ', '')).not.toBe(colors.font.replaceAll(' ', ''));
+    expect(inside.color).toBe(colors.fg);
+    expect(inside.title).toBe('Settings, direction A: sidebar');
+    // pointing at the other option changes nothing; picking it makes its frame anew, under a new token
+    const first = await frame.getAttribute('src');
+    const q1 = sheet.locator('[data-sheet-question="q1"]');
+    await q1.getByRole('radio', { name: /^Tabs/ }).hover();
+    await page.waitForTimeout(500);
+    await expect(frame).toHaveAttribute('src', first!);
+    await q1.getByRole('radio', { name: /^Tabs/ }).click();
+    await expect(previewIn(sheet)).toHaveAttribute('data-sheet-preview', 'Tabs');
+    await expect(frame).not.toHaveAttribute('src', first!, { timeout: 10_000 });
+    await expect(frame.contentFrame().locator('[role="tab"]').first()).toBeVisible({ timeout: 15_000 });
+    // L7: a Markdown preview and the context hold their blocks as text
+    await q1.getByRole('radio', { name: /^Keep/ }).click();
+    await expect(previewIn(sheet)).toContainText(MARKDOWN_BLOCK);
+    await expect(q1).toContainText('<div id="context-block">');
+    expect(await page.locator('#markdown-block, #context-block').count()).toBe(0);
+    await expect(previewIn(sheet).locator('iframe')).toHaveCount(0);
+    // L6: back on a mockup, scrolled well away the frame is unmounted, and back it is made again under a new token
+    await q1.getByRole('radio', { name: /^Sidebar/ }).click();
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    const before = await frame.getAttribute('src');
+    await sheet.locator('[data-sheet-question="q9"]').scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(0, { timeout: 10_000 });
+    await q1.scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(1, { timeout: 10_000 });
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame).not.toHaveAttribute('src', before!);
+    await expect(frame.contentFrame().locator('#title')).not.toBeEmpty({ timeout: 15_000 });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the question sheet’s HTML preview, the seal from a card: the frame reaches the public web over https and nothing of the app; its loopback fetch is refused by main and its plain http by its policy; one press on a web link opens it once in the browser, and the other links, an unasked post and a second post after the press open nothing (C9: L3, L5)', async () => {
+    test.skip(Boolean(process.env.MAWS_E2E_EXECUTABLE), 'its main hook is a requireFirst, which a packaged app.asar cannot load; the unpackaged sets run it');
+    test.setTimeout(150_000);
+    const PUBLIC = 'public.example';
+    const https = await httpsServer(PUBLIC);
+    const http = await httpServer();
+    const hookDir = mkdtempSync(join(tmpdir(), 'maws-e2e-sealed-'));
+    const openLog = join(tmpdir(), `maws-e2e-open-${randomUUID()}.log`);
+    writeFileSync(openLog, '');
+    try {
+      const hook = join(hookDir, 'trusted-name.cjs');
+      writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
+      const httpsOrigin = `https://${PUBLIC}:${https.port}`;
+      const WEB = `${httpsOrigin}/sheet-frame-press`;
+      const links = ['mailto:someone@example.com', 'http://localhost:9/local-link', 'https://box.tail1234.ts.net/x', WEB];
+      const preview = reportingPreview({ links, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}` }, unasked: `${httpsOrigin}/unasked`, again: httpsOrigin });
+      const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: (store) => ({ ...sheetDoor()(store), MAWS_E2E_OPEN_LOG: openLog }), requireFirst: hook });
+      const { page } = c;
+      const reports: Record<string, unknown>[] = [];
+      page.on('console', (message) => void (message.text().startsWith(REPORT) && reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
+      const openings = () => readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal '));
+      const windows = () => c.maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+      const sheet = await htmlSheet(c, [reportingQuestion(preview)]);
+      const before = await windows();
+      const frame = previewIn(sheet).locator('iframe');
+      await expect(frame).toHaveCount(1, { timeout: 15_000 });
+      await expect(frame).toHaveAttribute('src', TOKEN_URL);
+      await expect.poll(() => reports.length, { timeout: 30_000 }).toBe(1);
+      const report = reports[0] as Record<string, string | string[]>;
+      test.info().annotations.push({ type: 'what a preview reached from the app’s card', description: JSON.stringify({ report, https: https.paths, http: http.paths }) });
+      expect(report.origin).toBe('null');
+      expect(report.appBridge).toBe('gave undefined');
+      expect(report.windowOpen).toBe('gave null');
+      for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
+      expect(report.https, 'the public web over https').toBe('answered 200 ok');
+      expect(report.http, 'plain http, refused by the frame’s policy').toMatch(/^failed: /);
+      expect(report.local, 'the rig’s server by its loopback address, refused by main’s filter').toMatch(/^failed: /);
+      expect(https.paths.filter((path) => path !== '/favicon.ico'), 'the control reached, and nothing at the loopback address').toEqual(['/ok']);
+      expect(http.paths, 'nothing at the plain http receiver').toEqual([]);
+      expect(await sheet.locator('#block, #report, #link-0').count()).toBe(0);
+
+      // the unasked post (300 ms after the frame's load) opened nothing; the mailto, the local and the tailnet link pressed
+      // open nothing; the web link pressed opens once, in the browser, and makes no window; the post 1.5 s after it, with
+      // no press of its own, opens nothing
+      await page.waitForTimeout(1_000);
+      expect(openings()).toEqual([]);
+      const box = (await frame.boundingBox())!;
+      const press = (i: number) => page.mouse.click(box.x + linkPoint(i).x, box.y + linkPoint(i).y);
+      for (const i of [0, 1, 2]) await press(i);
+      await page.waitForTimeout(1_000);
+      expect(openings()).toEqual([]);
+      await press(3);
+      await expect.poll(openings, { timeout: 10_000 }).toEqual([`openExternal ${WEB}`]);
+      await page.waitForTimeout(3_000);
+      expect(openings(), `no opening of ${AGAIN_PATH}`).toEqual([`openExternal ${WEB}`]);
+      expect(await windows()).toBe(before);
+      await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    } finally {
+      await https.close();
+      await http.close();
+      rmSync(hookDir, { recursive: true, force: true });
+      rmSync(openLog, { force: true });
     }
   });
 

@@ -11,9 +11,15 @@
 // and is the preview's size container, with no padding or border of its own, so its breakpoint is the card's width.
 // The question sheet's C6.1 (N16, Y2): a question a remote view sent as too large to show is its header and the sentence
 // that says so, with no option, text field, attachment, Dismiss or queued state; its draft, if any, is the memory's.
+// The question sheet's C9 (its MAWS plan's E2, E9 to E11): an option whose preview is marked HTML has it run in B7's
+// sealed frame part, handed whole, in the surface's colors, through the host's `frame`; with none, or a frame that never
+// reports, it is "Not run here." over its text. Every other place an agent's text stands draws a tag as its text. In a
+// question that has an HTML preview the previews stand under the options at every width, pointing shows none, and the
+// option whose preview holds the focus stays the one shown.
 import { Checkbox, RadioGroup } from 'radix-ui';
-import { useEffect, useRef, useState, type ClipboardEvent, type FocusEvent, type ReactNode } from 'react';
-import type { SheetImageType, SheetOption, SheetQuestion, SheetReference } from '@shared/sheet/model';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type ReactNode } from 'react';
+import type { SealedFrameHost } from '@shared/sealed-frame/host';
+import { isHtmlPreview, type SheetImageType, type SheetOption, type SheetQuestion, type SheetReference } from '@shared/sheet/model';
 import type { RemoteSheetBody } from '@shared/sheet/view';
 import { confirmDraft, draftConflict, isConfirmed, isTooLong, questionSentence, type QuestionDraft } from '@shared/sheet/words';
 import { CardButton } from '../request-card/controls';
@@ -22,6 +28,7 @@ import { SHEET_WORDS } from './copy';
 import type { SheetHost } from './host';
 import { Chevron, CloseIcon } from './icons';
 import { ReferenceView } from './ReferenceView';
+import { SealedFrame, useFrameTheme } from '../sealed-frame';
 import { SheetMarkdown } from './SheetMarkdown';
 
 export interface QuestionCardProps {
@@ -69,10 +76,28 @@ function OptionText({ n, option, carried }: { n: number; option: SheetOption; ca
 }
 
 // L3: the preview of the focused option, else the picked one's, else the recommended one's; the first of them that has
-// one, so the card does not move when focus leaves the options. Single-select only (previews are, §1).
+// one, so the card does not move when focus leaves the options. Single-select only (previews are, §1). In a question
+// with an HTML preview (C9's E10) `pointed` is never the pointer's, only the option whose preview holds the focus or the
+// focused one.
 function previewOf(question: SheetQuestion, picks: readonly string[], pointed: string | null): SheetOption | null {
   const labelled = (label: string | null | undefined) => question.options.find((option) => option.label === label && option.preview !== undefined);
   return labelled(pointed) ?? labelled(picks[0]) ?? question.options.find((option) => option.recommended === true && option.preview !== undefined) ?? null;
+}
+
+// C9's E9: an HTML preview in B7's frame part, handed the preview as stored, numbered by its option's place, in the
+// surface's colors; where the surface frames nothing, or the frame never reports, the sheet's own "Not run here." over
+// the preview's text. Nothing reads, trims or checks the document: the part and the frame's policy are the seal.
+function HtmlPreview({ html, n, host }: { html: string; n: number; host: SealedFrameHost | null }) {
+  const theme = useFrameTheme();
+  const notRun = (
+    <div data-sheet-not-run="" className="flex min-w-0 flex-col gap-1">
+      <p className="m-0 text-fg-muted">{SHEET_WORDS.notRun}</p>
+      <pre className="m-0 max-h-80 overflow-auto rounded-sm border border-border bg-bg-raised px-2 py-1.5 font-mono text-[length:var(--text-code)] whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <code>{html}</code>
+      </pre>
+    </div>
+  );
+  return <SealedFrame html={html} n={n} host={host} theme={theme} fallback={notRun} />;
 }
 
 function Upload({ session, path, n, host, onRemove, disabled }: { session: string; path: string; n: number; host: SheetHost; onRemove(): void; disabled: boolean }) {
@@ -160,6 +185,8 @@ function useRootRing(onRootFocus?: () => void) {
 export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', queuedHere = false, live = null, tooLarge = false, onDraft, onDismiss, onRetract, onAttach }: QuestionCardProps) {
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
+  const [held, setHeld] = useState<string | null>(null); // C9's E10: the option whose preview holds the focus
+  const place = useRef<HTMLDivElement>(null); // the preview's box
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set()); // references open, by their place in the list (two may share a hash)
   // compact only. A card mounted over an answer this surface queued starts open (C3 M4's review): the Overview's card
   // moves to another group once its last question no longer waits, and its sheet mounts again there with the person's
@@ -252,14 +279,45 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     </div>
   );
 
-  const preview = !question.multiSelect ? previewOf(question, picks, pointed ?? focused) : null;
+  // C9's E10: in a question with an HTML preview, pointing shows none (with the previews under the options, it would
+  // start a mockup at every row the pointer crosses on its way to one), and focus that moves from an option's row into
+  // the preview shown for it keeps that preview shown while it stays there
+  const framed = !question.multiSelect && question.options.some(isHtmlPreview);
+  const preview = !question.multiSelect ? previewOf(question, picks, framed ? (held ?? focused) : (pointed ?? focused)) : null;
   const hasPreviews = !question.multiSelect && question.options.some((option) => option.preview !== undefined);
+  const inPreview = (node: unknown): boolean => node instanceof Node && place.current !== null && place.current.contains(node);
+  const shownLabel = preview?.label ?? null;
+  // A row's focus left it: for the preview shown, where it went into that preview; and the row no longer focused, unless
+  // it is where focus is. A blur that names no target (focus into a frame, in some engines) is judged a moment later,
+  // by the document's active element, with nothing drawn anew meanwhile.
+  const leave = (label: string, row: HTMLElement, to: EventTarget | null) => {
+    const settle = (at: unknown) => {
+      if (framed && inPreview(at)) setHeld(shownLabel);
+      if (!(at instanceof Node && row.contains(at))) setFocused((was) => (was === label ? null : was));
+    };
+    if (framed && to === null) setTimeout(() => settle(document.activeElement), 0);
+    else settle(to);
+  };
   const hover = (label: string) => ({
-    onPointerEnter: () => setPointed(label),
-    onPointerLeave: () => setPointed((was) => (was === label ? null : was)),
+    onPointerEnter: framed ? undefined : () => setPointed(label),
+    onPointerLeave: framed ? undefined : () => setPointed((was) => (was === label ? null : was)),
     onFocus: () => setFocused(label),
-    onBlur: () => setFocused((was) => (was === label ? null : was)),
+    onBlur: (event: FocusEvent<HTMLElement>) => leave(label, event.currentTarget, event.relatedTarget),
   });
+  // The hold ends when focus is seen anywhere outside the preview: a row focused (whose own focus then decides), the text
+  // field, another card
+  useEffect(() => {
+    if (held === null) return;
+    const away = (event: globalThis.FocusEvent) => {
+      if (!(event.target instanceof Node && place.current !== null && place.current.contains(event.target))) setHeld(null);
+    };
+    document.addEventListener('focusin', away);
+    return () => document.removeEventListener('focusin', away);
+  }, [held]);
+  // The frame part's host, made of the host's own functions, the same object while they are the same, so a host made
+  // again mints no frame again (the board's useFrameHost); a frame's pressed link opens as the host opens a link
+  const { frame, openLink } = host;
+  const frameHost = useMemo<SealedFrameHost | null>(() => (frame === undefined ? null : { frame, open: openLink }), [frame, openLink]);
   const carriedOf = (label: string) => (carriedPicks.includes(label) ? { 'data-carried': '' } : {});
 
   const options =
@@ -340,12 +398,21 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
             )
           )}
           {hasPreviews ? (
-            <div className="grid min-w-0 gap-2 @min-[560px]:grid-cols-2 @min-[560px]:items-start">
+            <div className={framed ? 'grid min-w-0 gap-2' : 'grid min-w-0 gap-2 @min-[560px]:grid-cols-2 @min-[560px]:items-start'}>
               {options}
               {preview && (
-                <div data-sheet-preview={preview.label} className="flex min-w-0 flex-col gap-1.5 rounded-sm border border-border bg-bg px-2.5 py-2 text-ui-sm">
+                <div
+                  ref={place}
+                  data-sheet-preview={preview.label}
+                  className="flex min-w-0 flex-col gap-1.5 rounded-sm border border-border bg-bg px-2.5 py-2 text-ui-sm"
+                  onFocus={framed ? () => setHeld(preview.label) : undefined}
+                >
                   <span className="text-fg-muted">{preview.label}</span>
-                  <SheetMarkdown markdown={preview.preview ?? ''} references={question.references} host={host} onReference={openReference} {...asker} />
+                  {isHtmlPreview(preview) ? (
+                    <HtmlPreview key={preview.label} html={preview.preview ?? ''} n={question.options.indexOf(preview) + 1} host={frameHost} />
+                  ) : (
+                    <SheetMarkdown markdown={preview.preview ?? ''} references={question.references} host={host} onReference={openReference} {...asker} />
+                  )}
                 </div>
               )}
             </div>

@@ -18,6 +18,11 @@
 // session's host opens one as the transcript opens that session's links, at its machine (U6f). `held`: whether the
 // window holds that session's record (./use-session-sheet.ts), without which a relative path link is drawn refused, never
 // resolved against another session's folder; no session is none held.
+//
+// The question sheet's C9 (its MAWS plan's E6, §I4): an option's HTML preview is framed at a sealed token of main's file
+// frames, minted for its document with `layout.sealedFrame` and released once with `layout.releaseFrame`, one a mount and
+// none reused, as the Task Board's frames are (R/task-board-app/host.ts); a frame's pressed web link opens as a link does.
+import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
@@ -59,7 +64,29 @@ export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBrid
     openFile: (abs, line) => void openFile(appSessionId, abs, line),
     openPath: openPathFor(appSessionId, true),
     sessionHeld: held,
+    frame: (document) => sealedFrame(client, document),
   };
+}
+
+// C9: a sealed frame's token for a document, released at most once; a call the wire did not carry, or main refused, is none
+async function sealedFrame(client: MawsBridge, document: string): Promise<SealedFrameLoad> {
+  try {
+    const result = await client.invoke('layout.sealedFrame', { document });
+    if (!result.ok) return { ok: false };
+    const { token, url } = result.value;
+    let released = false;
+    return {
+      ok: true,
+      url,
+      release: () => {
+        if (released) return;
+        released = true;
+        void client.invoke('layout.releaseFrame', { token }).catch(() => {});
+      },
+    };
+  } catch {
+    return { ok: false };
+  }
 }
 
 // MAWS issue 1073: a path link opened as the transcript's open of its session's path link; a subagent's, with the conversation

@@ -62,7 +62,7 @@ export type SheetOption = z.infer<typeof SheetOptionSchema>;
  * the exact marker `previewFormat: "html"`, with a preview. Any other value, and a marker with no preview, is Markdown or
  * nothing. The marker needs no schema: an option is a loose object, which carries it as sent, and this is its one reader.
  */
-export const isHtmlPreview = (option: SheetOption): boolean => false && option.previewFormat === 'html' && option.preview !== undefined;
+export const isHtmlPreview = (option: SheetOption): boolean => option.previewFormat === 'html' && option.preview !== undefined;
 
 // A captured file: a text with Read's own line facts, or an image with its media type. The record stores it; the model
 // adds `changed` (C2's I4 step 5). Each variant's shape is written out whole, so narrowing on `kind` gives a text its
