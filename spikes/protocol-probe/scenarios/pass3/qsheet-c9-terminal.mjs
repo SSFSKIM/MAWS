@@ -97,7 +97,9 @@ async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},mode
     snap(`/add-dir: ${step.answer}`);
     for(const k of step.keys){tmux('send-keys','-t',sock,k);await delay(400);}
     answers.push(step.answer);
-    if(!await until(()=>!step.gone.test(pane())||addDirStep(pane(),dir).done,15000,300))throw new Error(`/add-dir: the dialog answered "${step.answer}" did not close`);
+    // One snapshot a poll, tested only for the answered dialog being gone: it may still show, mid-answer, a selection the
+    // parser would refuse. The next dialog is validated by the loop.
+    if(!await until(()=>!step.gone.test(pane()),15000,300))throw new Error(`/add-dir: the dialog answered "${step.answer}" did not close`);
    }
    if(!done){snap('/add-dir: no confirmation');throw new Error(`/add-dir: no confirmation naming ${dir} within 45 s (answered: ${answers.join('; ')||'nothing'})`);}
    await idle(1500,20000);const after=snap('after the addition');

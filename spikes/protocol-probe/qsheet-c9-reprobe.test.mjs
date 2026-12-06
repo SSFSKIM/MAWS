@@ -186,7 +186,13 @@ test('/add-dir: both of the dialogs M0 recorded are answered, the workspace one 
  assert.deepEqual(addDirStep(trust,dir),{answer:'trust: yes, add it',keys:['Down','Enter'],gone:/Yes, add it/});
  assert.deepEqual(addDirStep(workspace,dir),{answer:'workspace: yes, for this session',keys:['Enter'],gone:/Add directory to workspace/});
  assert.throws(()=>addDirStep(workspace.replace('❯ 1. Yes, for this session','  1. Yes, for this session').replace('  2. Yes, and remember','❯ 2. Yes, and remember'),dir),/selection is not "Yes, for this session"/);
- assert.throws(()=>addDirStep(workspace,'<root>/elsewhere'),/does not name <root>\/elsewhere/);
+ assert.throws(()=>addDirStep(workspace,'<root>/elsewhere'),/destination is "<root>\/live", not <root>\/elsewhere/);
+ // a destination that only shares the requested path's prefix, in either dialog, is refused
+ assert.ok(workspace.includes('<root>/live\n')&&trust.includes('<root>/live\n'));
+ assert.throws(()=>addDirStep(workspace.replace('<root>/live\n','<root>/live-other\n'),dir),/workspace dialog's destination is "<root>\/live-other", not <root>\/live/);
+ assert.throws(()=>addDirStep(trust.replace('<root>/live\n','<root>/live-other\n'),dir),/trust dialog's destination is "<root>\/live-other", not <root>\/live/);
+ // the requested path elsewhere in the pane (the typed command) does not stand for the destination
+ assert.throws(()=>addDirStep(`❯ /add-dir ${dir}\n`+workspace.replace('<root>/live\n','<root>/live-other\n'),dir),/destination is "<root>\/live-other"/);
  assert.deepEqual(addDirStep(`${workspace}\n  ⎿  Added ${dir} as a working directory for this session`,dir),{done:true});
  assert.deepEqual(addDirStep('  ⎿  Added <root>/elsewhere as a working directory for this session',dir),{wait:true});
 });
