@@ -27,11 +27,15 @@ const SIDES = ['before', 'after'] as const;
 const earlierOf = (name: string, side: (typeof SIDES)[number]) => readJson(join(FIXTURES, name, `earlier.${side}.json`)) as SheetModel | null;
 // The marker as a member a reader of version 4 does not name: read off the model, not through a type that has it
 const formatsOf = (question: SheetQuestion) => question.options.map((option) => [option.label, (option as Record<string, unknown>).previewFormat ?? null]);
-const MARKED = [['Tabs', 'html'], ['Sidebar', 'html'], ['One page', null]]; // §S7: the marker on two options, nothing kept on the third
+const MARKED = [['Sidebar', 'html'], ['Tabs', 'html'], ['One page', null]]; // §S7: the marker on two options, nothing kept on the third
 const without = <T extends object>(value: T, member: string) => Object.fromEntries(Object.entries(value).filter(([key]) => key !== member)) as T;
 const recordOf = (name: string, side: (typeof SIDES)[number]) => join(FIXTURES, name, side, 'sheet', (readJson(join(FIXTURES, name, 'case.json')) as { session: string }).session);
 // Each option's preview as the record stores it, question by question: what every way of reading must carry whole
 const previewsOf = (question: { options: { preview?: string }[] }) => question.options.map((option) => option.preview ?? null);
+// Past the bound of a Markdown preview (8,000 characters): what only an HTML preview may be, which no reader of version 4
+// knew could arrive. `html-preview`'s and `mixed`'s first option is a mockup of 9,222.
+const LONG = 8_000;
+const longestOf = (questions: readonly { options: { preview?: string }[] }[]) => Math.max(0, ...questions.flatMap((question) => question.options.map((option) => option.preview?.length ?? 0)));
 const storedPreviews = (name: string, side: (typeof SIDES)[number]) => (readJson(join(recordOf(name, side), 'state.json')) as { questions: { options: { preview?: string }[] }[] }).questions.map(previewsOf);
 
 const scratch: string[] = [];
@@ -70,6 +74,7 @@ describe('the set at version 5', () => {
         expect(model).toStrictEqual(earlierOf(name, side));
         expect(JSON.stringify(model).includes('"previewFormat":"html"')).toBe(model.open.length > 0);
         expect(model.open.map(previewsOf)).toEqual(storedPreviews(name, side)); // each preview whole, whatever its length
+        if (model.open.length > 0) expect(longestOf(model.open)).toBeGreaterThan(LONG);
       });
     }
   }
@@ -140,6 +145,7 @@ describe('the mixed record, answered by each of the three ways', () => {
     expect(model).toStrictEqual({ ...earlierOf('mixed', 'before')!, open: earlierOf('mixed', 'before')!.open.map((question) => without(question, 'queued')), sent: [] });
     expect(model.open.map(formatsOf)[0]).toEqual(MARKED);
     expect(model.open.map(previewsOf)).toEqual(storedPreviews('mixed', 'before'));
+    expect(longestOf(model.open)).toBeGreaterThan(LONG);
     const sent: SheetLine[] = [];
     for (const [n, question] of model.open.entries()) {
       const line = answerOf(question, `maws-0c9a000${n + 1}`);
@@ -160,6 +166,7 @@ describe('the mixed record, answered by each of the three ways', () => {
     expect(remade.tooLarge).toEqual({ questions: new Set(), outcomes: new Set() });
     expect(remade.model.open.map(formatsOf)[0]).toEqual(MARKED);
     expect(remade.model.open.map(previewsOf)).toEqual(storedPreviews('mixed', 'before'));
+    expect(longestOf(remade.model.open)).toBeGreaterThan(LONG);
     const judged = await service.current(SESSION); // what the endpoint judges a put on: the record's keeper and generation
     expect(judged).toEqual({ keeper: SESSION, keeperGen: 0 });
     const sent: SheetLine[] = [];
@@ -181,6 +188,7 @@ describe('the mixed record, answered by each of the three ways', () => {
     expect(shown.map((question) => question.id)).toEqual(['q1', 'q2']);
     expect(shown.map(formatsOf)[0]).toEqual(MARKED);
     expect(shown.map(previewsOf)).toEqual(storedPreviews('mixed', 'before'));
+    expect(longestOf(shown)).toBeGreaterThan(LONG);
     const judged = await service.current(SESSION);
     const sent: SheetLine[] = [];
     for (const [n, question] of shown.entries()) {
