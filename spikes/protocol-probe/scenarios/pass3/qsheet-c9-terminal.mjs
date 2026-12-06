@@ -83,8 +83,8 @@ async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},mode
   // A directory added while the session runs, as a person adds one: /add-dir, then the first choice of its dialog.
   async addLive(dir){
    await type(`/add-dir ${dir}`);await delay(2500);const asked=snap('after /add-dir');
-   // The dialog's first choice adds it for this session: taken where the dialog is up.
-   const dialog=/this session|remember this|Add directory|working director/i.test(asked);if(dialog)tmux('send-keys','-t',sock,'Enter');
+   // The dialog (2.1.337: "❯ No, leave it out" above "Yes, add it", the answer holding for this session) is answered yes.
+   const dialog=/Yes, add it/.test(asked);if(dialog){tmux('send-keys','-t',sock,'Down');await delay(500);tmux('send-keys','-t',sock,'Enter');}
    await delay(2000);await idle(1500,20000);const after=snap('after the addition');
    return {by:'/add-dir, typed',dialogAnswered:dialog,paneAsked:asked.split(r.root).join('<root>').split('\n').filter(l=>l.trim()).slice(-14),paneAfter:after.split(r.root).join('<root>').split('\n').filter(l=>l.trim()).slice(-8)};
   },
