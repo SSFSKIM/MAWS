@@ -409,19 +409,16 @@ export function TaskBoard(props: TaskBoardProps) {
     />
   );
 
+  // The list and the card each keep their place among the board's children whether it is wide or narrow, so a width
+  // crossing the line between them restyles the card and does not mount it again (its pictures, frames and the scroll
+  // inside it are kept)
   return (
     <div ref={ref} data-task-board={wide ? 'wide' : 'narrow'} className="flex min-h-0 min-w-0 flex-1 bg-bg text-ui text-fg">
-      {wide ? (
-        <>
-          <div className="flex min-h-0 w-[340px] flex-none flex-col border-r border-border">{list}</div>
-          <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-y-auto px-6 pt-4 pb-6">
-            <div className="w-full max-w-[640px] self-start">{cardView()}</div>
-          </div>
-        </>
-      ) : chosen === null ? (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{list}</div>
-      ) : (
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3">{cardView()}</div>
+      {(wide || chosen === null) && <div className={wide ? 'flex min-h-0 w-[340px] flex-none flex-col border-r border-border' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>{list}</div>}
+      {(wide || chosen !== null) && (
+        <div className={wide ? 'flex min-h-0 min-w-0 flex-1 justify-center overflow-y-auto px-6 pt-4 pb-6' : 'min-h-0 min-w-0 flex-1 overflow-y-auto p-3'}>
+          <div className={wide ? 'w-full max-w-[640px] self-start' : 'min-w-0'}>{cardView()}</div>
+        </div>
       )}
     </div>
   );

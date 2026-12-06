@@ -152,6 +152,40 @@ describe('the layout (K1)', () => {
     expect(screen.getByText('The board is too large to read.')).toBeTruthy();
   });
 
+  it('a width crossing the line restyles the card it shows and does not mount it again', () => {
+    let measured = 1280;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: measured, height: 800, top: 0, left: 0, right: measured, bottom: 800, x: 0, y: 0, toJSON: () => ({}) }));
+    const observed: (() => void)[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          observed.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      render(<Surface host={recordingHost()} board={snapshot(TASKS)} chosen="t7" />);
+      const board = () => document.querySelector('[data-task-board]')!.getAttribute('data-task-board');
+      expect(board()).toBe('wide');
+      const card = cardOf('t7');
+      measured = 600;
+      act(() => observed.forEach((measure) => measure()));
+      expect(board()).toBe('narrow');
+      expect(row('t7'), 'the list gone, the card in its place').toBeNull();
+      expect(cardOf('t7'), 'the same card, not mounted again').toBe(card);
+      measured = 1280;
+      act(() => observed.forEach((measure) => measure()));
+      expect(board()).toBe('wide');
+      expect(row('t7')).toBeTruthy();
+      expect(cardOf('t7')).toBe(card);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('below it, stands the list alone, and a chosen task’s card in its place', () => {
     render(<Surface host={recordingHost()} board={snapshot(TASKS)} />);
     expect(document.querySelector('[data-task-board]')!.getAttribute('data-task-board')).toBe('narrow');
