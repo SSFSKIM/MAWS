@@ -223,7 +223,10 @@ describe('questionSource, a press’s calls (M4)', () => {
   it('passes each through to the spine’s sheet service, loaded as an event, and answers a failure where it cannot be loaded or the call throws', async () => {
     const calls: unknown[][] = [];
     const sheet = {
-      doorSet: async () => ((calls.push(['doorSet']), { is: 'set', set: 4, token: 'sminos 9' }) as const),
+      doorSet: async () => {
+        calls.push(['doorSet']);
+        return { is: 'set' as const, set: 4, token: 'sminos 9' };
+      },
       start: async (storage: string) => (calls.push(['start', storage]), { keeper: storage, running: false, startSet: 4 }),
       keys: async (storage: string, keys: readonly string[]) => (calls.push(['keys', storage, keys]), { is: 'none' as const }),
       stage: async (storage: string, name: string, from: string) => (calls.push(['stage', storage, name, from]), 'staged' as const),
