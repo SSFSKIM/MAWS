@@ -331,7 +331,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
 
     // 6: its asker revises it while the daemon is stopped, and the owner presses a done at the revision the copy shows
     await t.machine.stop();
-    t.write(pinStore('revise', 'after'));
+    t.write(pinStore('done-stale', 'before')); // t1 at revision 2, as the step's door finds it
     t.stage('done-stale');
     const unpressed = t.store();
     const stale = pinLine('done-stale');
