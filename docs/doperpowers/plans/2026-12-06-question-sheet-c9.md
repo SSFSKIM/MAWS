@@ -33,9 +33,15 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-12-06) Track H's M1, the first rehearsal: the set of doperpowers `f1a159f6b` (sminos 1.92.0, version 5, digest `9921c3bc…7a8a`) read by master's code, green (run 47618583338); every new case proven able to fail on a throwaway that broke what it covers. No finding against the set. The cases are on this branch as their own commit, red here until the pin. Rehearsed again as the sminos side's reviews moved the set: on `b23de6b72` (a 9,222-character HTML preview in `html-preview`; run 47619867151) and on `b84edaa10` (the README's `put --storage`; digest `35ce991e…6a85`, run 47622281953), each case asserting a preview past 8,000 characters arrives whole on the reader, the window, the view and the cards.
 - [x] (2026-12-06 08:15Z) **Track H.** M1 — the pin at version 5, read by the reader as it stands. Pinned from doperpowers #787's merge `b29c30b5f` (sminos 1.93.0, version 5, digest `35ce991e…6a85`, equal to the last rehearsal's, the copy byte for byte the rehearsal's) at `3c2941e39`; master merged at `6dd06440b`. Master had meanwhile landed the hosted store's H4, whose reader is one of version 4 and whose loaders and press suites read `show.*`: the pin's run is therefore the first to show that *today's* reader takes version 5 unchanged, which it does (for version 5's two cases `show.*` equals `earlier.*` byte for byte). The cases' task review: approved, two Minors folded. Track H's first landing.
   - (2026-12-06) The first landing's branch review (medium, `ff712a5da..ec7fa1b88`): three P2s, all of test strength, fixed in `5aaabe33b`. The cases now take each reply through its command's production output validator (`sheet.read`, `sheet.view`, `sheet.lookup`, `sheet.cards`, `sheet.put`), compare whole open questions on all four sides of both fixtures, and give the recording door its paths as environment values. Its narrow re-review: correct, one P3 left (the native case's page loop is bounded by the test's timeout and not by the first page's count).
-- [ ] **Track H.** M2 — the card draws an HTML preview in a frame, with B7's part; the app's host and the page's; the frame's proofs.
-- [ ] **Track H.** M3 — desk-web and another Mac; the mixes.
+- [x] (2026-12-06) **Track H.** M2 — the card draws an HTML preview in a frame, with B7's part; the app's host and the page's; the frame's proofs. Built `2922952b2..e5c0a048d`, the task review's fixes at `4b86cc6b3` (the focus hold ends when the frame unmounts; the seal is checked where the page server takes its requests; L8 reads the bodies; all three mockups on both surfaces). Recorded, not fixed: the hold isn't cleared when the whole preview box is detached by a live update; L8 exempts 3xx responses with no body; the token helper is duplicated (E14's intent); B7's refocus guard.
+- [x] (2026-12-06) **Track H.** M3 — desk-web and another Mac; the mixes. Built `4b86cc6b3..48b4dc9d6`, task review clean. Its one Minor, that desk-web's e2e checked only the mockups' titles, went into M4.
 - [ ] **Track H.** M4 — the pictures and the owner's look; the live run; the track's acceptance. Then Track H's second landing (M2 to M4; one pull request).
+  - (2026-12-06) The pictures of §I7 1 to 9 were taken, with the figure. The median time from a pick to the frame's first height:
+    - the app on hosted CI: 184 ms (Sidebar), 206 (Tabs), 251 (Dashboard);
+    - the app on a Mac: 92, 94, 106;
+    - the page: about 24.
+  - (2026-12-06) The owner answered E15's three questions, each with the recommended option. Mockups stay under the options at the card's full width. One mockup shows at a time. Pointing at an option does nothing in a question with a mockup: you pick it to see the mockup. Nothing built changes (E15, *Answered*).
+  - The live run is pending: on its first window the gateway refused the model with 429.
 - [ ] **Track V.** M5 — the pin at version 6; the model, the reader, the service and the wire carry a video; the two sealed entrances refuse it; the page's route. Track V's first landing.
 - [ ] **Track V.** M6 — the card draws a placed file, with B7's part; the app's host and the page's.
 - [ ] **Track V.** M7 — desk-web and another Mac; the mixes.
@@ -156,6 +162,8 @@ A question none of whose previews is HTML keeps today's rule and today's place, 
 3. *Pointing.* "In a question with mockups, pointing at an option does not change the preview, as it does today for a text preview; you pick an option to see its mockup. Keep it so? (Recommended: yes; with the frame under the options, pointing would swap the mockup away as you move toward it.)"
 
 The first two are the composite's own open point; the third comes with building the first. A "no" to any is a change to E10 or E11 alone and is built before the landing.
+
+*Answered (2026-12-06):* yes to all three, each the recommended option. E10 and E11 stand as written.
 
 ### Track V
 
