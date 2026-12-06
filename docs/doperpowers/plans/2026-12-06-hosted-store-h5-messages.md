@@ -308,11 +308,13 @@ Where the composite's clauses are seen: a message from a terminal session and fr
 
 ## Concrete Steps
 
-M1 from the worktree `.claude/worktrees/hosted-store-h5-m1`, on branch `hosted-store-h5-m1` from `origin/master`; when its review is clean the controller opens the first pull request from it. M2 onward in `.claude/worktrees/hosted-store-h5`, on branch `hosted-store-h5`, made from `hosted-store-h5-m1`, which merges master once the first part has landed, and before M7 at the latest.
+M1 from the worktree `.claude/worktrees/h5-m1`, on branch `hosted-store-h5-m1` from `origin/master` (`8250351b9`); when its review is clean the controller opens the first pull request from it. M2 onward in `.claude/worktrees/h5`, on branch `hosted-store-h5`, also from `8250351b9`, which merges `hosted-store-h5-m1` as M1's commits land (M2 runs beside M1, and needs only M1's protocol commit, for `StoreNotice.alias`), merges master once the first part has landed, and does so before M7 at the latest. M6's edits to the `task` kind wait until Task Board B8 (branch `task-board-b8`) is on master, since B8 changes the same files.
 
     nice -n 10 pnpm exec vitest run <one test file>       # iterating on the MacBook: one file a run
     scripts/ci-gate.sh . --gates unit --affected          # iterating on Actions; never landing evidence
     scripts/ci-gate.sh . --gates static,unit,probes       # each milestone's end, and the head before review
+
+The Mac groups (`unit:darwin`, the `e2e:` groups other than `fleet-web`) are run by the controller alone, with `--lane hosted`; nothing is queued on the owner's Mac mini without the dispatching session's yes. Each worktree's gate calls carry their own `--label` (`h5m1`, `h5`), so the two branches' runs do not meet.
 
 Expected, near the end: `ci-gate: run <id> success`. A red run names each failed job and keeps its transcript under the directory the script prints.
 
