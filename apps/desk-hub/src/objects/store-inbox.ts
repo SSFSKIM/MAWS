@@ -86,8 +86,6 @@ type PressRow = {
   answer: string | null;
   goes: number | null;
 };
-/** A row with its press as it was taken, while it is open; null once it is answered. */
-type PressRead = PressRow & { press: string | null };
 const COLUMNS = 'key, member, device, kind, record, fingerprint, signed, recorded, state, lines, answered, answer, goes';
 const OPEN = "state != 'answered'";
 /** That the upload `u` names (an uploads row) is one no open press of its member brings. */
@@ -132,8 +130,8 @@ export class StoreInbox {
     return taken;
   }
 
-  private row(key: string): PressRead | undefined {
-    return this.sql.exec<PressRead>(`SELECT ${COLUMNS}, press FROM presses WHERE key = ?`, key).toArray()[0];
+  private row(key: string): PressRow | undefined {
+    return this.sql.exec<PressRow>(`SELECT ${COLUMNS} FROM presses WHERE key = ?`, key).toArray()[0];
   }
 
   /** Whether a press waits or is handed (`store-ask`'s `presses`). */
@@ -332,7 +330,11 @@ export class StoreInbox {
    * `not-found` for any other, as for a key never pressed. */
   fate(member: MemberId, key: string, lines: boolean): Answer<StorePressView> {
     const row = this.row(key);
-    return row && row.member === member ? ok(this.viewOf(row, lines)) : { ok: false, error: 'not-found' };
+    if (!row || row.member !== member) return { ok: false, error: 'not-found' };
+    const view = this.viewOf(row);
+    if (!lines || row.state === 'answered') return ok(view);
+    const { press } = this.sql.exec<{ press: string }>('SELECT press FROM presses WHERE key = ?', key).one();
+    return ok({ ...view, lines: (JSON.parse(press) as Press).lines });
   }
 
   /** The member's cancel: a waiting press ends `cancelled`; a handed one is `handed`, an answered one `answered`. */
@@ -443,12 +445,10 @@ export class StoreInbox {
     return { ...head, receipt: answer.receipt, verdicts: Object.fromEntries(verdicts.map((v) => [v.line, JSON.parse(v.verdict) as Record<string, unknown>])) };
   }
 
-  /** A press's view, which only its member is given. With `lines`, a read that asked for them, it carries the press's
-   * lines while it is open, which its member's every surface draws it from; once it is answered they are erased. A
-   * press's take and cancel never carry them: a reader of before refuses a view with them. */
-  private viewOf(row: PressRead, lines = false): StorePressView {
-    const view: StorePressView = { fate: this.fateOf(row), kind: row.kind, record: row.record, recorded: iso(row.recorded) };
-    return !lines || row.press === null ? view : { ...view, lines: (JSON.parse(row.press) as Press).lines };
+  /** A press's view, which only its member is given, in the shape of before: its lines are added by `fate` alone, on a
+   * read that asked for them, since a reader of before refuses a view with them. */
+  private viewOf(row: PressRow): StorePressView {
+    return { fate: this.fateOf(row), kind: row.kind, record: row.record, recorded: iso(row.recorded) };
   }
 
   /** A summary of each of the member's own presses, in the order they were recorded: what the index carries. `parts` is
@@ -477,7 +477,7 @@ export class StoreInbox {
   view(): InboxView {
     return {
       presses: this.sql
-        .exec<PressRead>(`SELECT ${COLUMNS}, press FROM presses ORDER BY recorded, key`)
+        .exec<PressRow & { press: string | null }>(`SELECT ${COLUMNS}, press FROM presses ORDER BY recorded, key`)
         .toArray()
         .map((r) => ({ key: r.key, member: r.member, state: r.state, press: r.press, lines: JSON.parse(r.lines) as string[], answer: r.answer, goes: r.goes })),
       uploads: this.sql.exec<InboxView['uploads'][number]>('SELECT member, sha256, held FROM uploads ORDER BY member, sha256').toArray(),
