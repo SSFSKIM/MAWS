@@ -118,12 +118,13 @@ describe('the drill-in', () => {
     expect(useCommentCard.getState().shownPeers.has(H)).toBe(false);
   });
 
-  it('opens its tab from Open in tab', async () => {
+  it('opens its tab from Open in tab as a tab of its own, leaving the shown session’s tab, whose panel this is, in place', async () => {
     await mount();
+    act(() => useLayout.getState().openSession(S));
     open(H);
     fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.openInTab }));
-    const set = useLayout.getState().main;
-    expect(JSON.stringify(set)).toContain(tabId({ kind: 'session', appSessionId: H }));
+    const tabs = useLayout.getState().main.panes.flatMap((pane) => pane.tabs.map((tab) => tab.id));
+    expect(tabs).toEqual(expect.arrayContaining([tabId({ kind: 'session', appSessionId: S }), tabId({ kind: 'session', appSessionId: H })]));
   });
 
   it('unmounts the transcript when the tool leaves view, and mounts it again when shown', async () => {

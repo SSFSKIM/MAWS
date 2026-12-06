@@ -27,13 +27,15 @@ Use any session MAWS runs on the MacBook, called S below. Keep Peers open in its
 6. **Commands and the consent sentence** (in `helper`'s drill-in):
    - `/compact`, Send: `helper` compacts.
    - A command `helper` runs itself (one of its skills, for example), Send: it runs, as when typed in its tab.
-   - `/model`, Send: nothing is sent. The panel says where the model is chosen, with **Open in tab**.
+   - `/model`, Send: nothing is sent. The panel says so in the port's words ("Use the model control"), with **Open in
+     tab**.
    - The sentence a permission card writes when you approve (for example "Yes, allow this"), Send: `helper` receives it
      as plain words, and nothing is approved.
 7. **Open in tab.** Press **Open in tab**: `helper`'s tab opens. Go back to S's panel. *See:* the drill-in reads
    **Open in its tab** with **Go to tab**, and shows no conversation. Close `helper`'s tab again.
-8. **Stopped, from the panel.** Ask an agent to end `helper`'s process (the `claude` process whose command line carries
-   its session id). Wait until `sminos list` reads `helper` as `stopped`.
+8. **Stopped, from the panel.** Stop `helper` with `claude stop <its short id>` (a seat is a Claude Code background
+   session, and killing its process is not enough: Claude Code's daemon resumes it within seconds). Check that it
+   stayed stopped, then wait until `sminos list` reads `helper` as `stopped`.
    *See:* its row reads **Stopped**. Its conversation opens with no Edit on any bubble and no Restore files on any
    receipt. The input reads **Message helper to wake it**.
    - `/compact`, Send: nothing is sent, the draft stays, and the panel reads **Stopped. Send a message to wake it, then
@@ -47,7 +49,7 @@ Use any session MAWS runs on the MacBook, called S below. Keep Peers open in its
      message in the drill-in and Send. *See:* the counting is not stopped and runs to its end. Your message reaches
      `helper` at its next tool round, which it reads and answers before going on, as with a message typed into a
      working session.
-   - With the row reading running (no word, or **Working**), end `helper`'s process and Send at once, before Peers
+   - With the row reading running (no word, or **Working**), stop `helper` (as in 8) and Send at once, before Peers
      reads again. *See:* MAWS starts no engine for `helper` (no new MAWS tab, and `helper`'s sidebar row does not turn
      into a MAWS session). The message goes by the wake (**Recorded: …**).
 10. **Stopped, from the tab.** With `helper` stopped again: the drill-in reads, beside **Open in tab**, **Typing in its
@@ -62,7 +64,7 @@ Use any session MAWS runs on the MacBook, called S below. Keep Peers open in its
 16. **A message whose fate is late.** In a stopped `helper`'s drill-in, Send, and before the answer shows, have another
     session send it a message (`sminos say "@helper hello"`). *See:* your message stays shown as **Recorded: sminos
     delivers it** until your own message is in the conversation, not when the other one arrives.
-17. **A wake reaches only its own session.** Have S run `sminos spawn seat5 - <<< "wait"`, end its process, and open
+17. **A wake reaches only its own session.** Have S run `sminos spawn seat5 - <<< "wait"`, stop it (as in 8), and open
     its drill-in once it reads **Stopped**. Keep the drill-in open. Have S run `sminos retire seat5`, then `sminos spawn
     seat5 - <<< "wait"` again, which fills the seat with a new session. Send from the still-open drill-in. *See:* the
     new `seat5` receives nothing, and the panel shows sminos's refusal in its words.
