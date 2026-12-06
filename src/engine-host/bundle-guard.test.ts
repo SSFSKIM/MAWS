@@ -467,9 +467,13 @@ describe.skipIf(chunk === null)('the built main files, minified', () => {
     const ran = spawnSync(process.execPath, [ENGINE!], { env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 30_000 });
     const frame = /^\s+at .*\(.*\/out\/main\/[^)]+\)$/m.exec(ran.stderr)?.[0];
     expect(frame, ran.stderr.slice(-2_000)).toMatch(new RegExp(`/out/main/${relative(OUT, ENGINE!).replace(/[.]/g, '\\.')}:\\d+:\\d+\\)$`));
-    const [, source, line] = /\((.+):(\d+):\d+\)$/.exec(mapStack(frame!, OUT)) ?? [];
+    const [, source, line, column] = /\((.+):(\d+):(\d+)\)$/.exec(mapStack(frame!, OUT)) ?? [];
     expect(source).toBe('src/engine-host/index.ts');
     expect(readFileSync(resolve(OUT, '../..', source!), 'utf8').split('\n')[Number(line) - 1]).toContain(MARKER);
+    // the same frame from an app installed under a path with spaces and parentheses, named and bare
+    const at = /:(\d+:\d+)\)$/.exec(frame!)![1];
+    const installed = `/Volumes/My Apps (Local)/MAWS.app/Contents/Resources/app.asar/out/main/${relative(OUT, ENGINE!)}:${at}`;
+    expect(mapStack(`    at Object.<anonymous> (${installed})\n    at ${installed}`, OUT)).toBe(`    at Object.<anonymous> (${source}:${line}:${column})\n    at ${source}:${line}:${column}`);
   });
 });
 
@@ -479,7 +483,9 @@ describe.skipIf(chunk === null)('the built main files, minified', () => {
 // the top-level statements it reads (as the built `ws` is above), reads an invented transcript through its own worker
 // and gives the text the module's reader gives.
 type Reader = { read(path: string, cursor?: string): Promise<{ text: string; cursor: string | null }>; stop(): void };
-function builtSearchReader(file: string): new () => Reader {
+// The value a built file's top-level declaration binds, evaluated with the top-level statements it reads: the one
+// declaration `declares` picks (its name the one bound), `what` naming it in the failure
+function builtBinding(file: string, what: string, declares: (statement: Ast, text: string) => boolean): unknown {
   const text = readFileSync(file, 'utf8');
   const body = (parseAst(text) as unknown as { body: Ast[] }).body;
   const declaring = new Map<string, number>();
@@ -487,9 +493,10 @@ function builtSearchReader(file: string): new () => Reader {
     if (statement.type === 'FunctionDeclaration' || statement.type === 'ClassDeclaration') declaring.set((statement.id as Ast).name as string, index);
     if (statement.type === 'VariableDeclaration') for (const declarator of statement.declarations as Ast[]) for (const name of namesRead(declarator.id as Ast)) declaring.set(name, index);
   });
-  const classes = body.filter((statement) => statement.type === 'ClassDeclaration' && text.slice(statement.start, statement.end).includes('Conversation reader stopped'));
-  expect(classes, `${file} declares the search text's reader once`).toHaveLength(1);
-  const name = (classes[0]!.id as Ast).name as string;
+  const picked = body.filter((statement) => declares(statement, text));
+  expect(picked, `${file} declares ${what} once`).toHaveLength(1);
+  const declared = picked[0]!;
+  const name = ((declared.type === 'VariableDeclaration' ? (declared.declarations as Ast[])[0]!.id : declared.id) as Ast).name as string;
   const taken = new Set<number>();
   const pending = [name];
   while (pending.length > 0) {
@@ -505,11 +512,26 @@ function builtSearchReader(file: string): new () => Reader {
     at = body[index].end;
   }
   const run = runInThisContext(`(function (require, __dirname, __filename) {"use strict";${source}\nreturn ${name};\n})`, { filename: file });
-  return (run as (...args: unknown[]) => new () => Reader)(createRequire(file), dirname(file), file);
+  return (run as (...args: unknown[]) => unknown)(createRequire(file), dirname(file), file);
 }
+
+const builtSearchReader = (file: string) =>
+  builtBinding(file, "the search text's reader", (statement, text) => statement.type === 'ClassDeclaration' && text.slice(statement.start, statement.end).includes('Conversation reader stopped')) as new () => Reader;
 
 const searchHost = hostFile(MARKER);
 describe.skipIf(searchHost === null)('the built search text worker (board ticket 715)', () => {
+  // E10 reaches the worker too: it runs from text the bundle assembles (`new Worker(WORKER, { eval: true })`, its
+  // functions' own sources interpolated), at a first search that may come after the app was replaced, so what it loads
+  // is read in the text as assembled, never left to the bundle's tokens, which pass over a template's text
+  it('loads only Node builtins, each by a literal name, from the text it runs', () => {
+    const worker = builtBinding(searchHost!, "the search text's worker", (statement, text) => statement.type === 'VariableDeclaration' && /^const \w+\s*=\s*String\.raw`\s*const \{ parentPort \} = require\('node:worker_threads'\)/.test(text.slice(statement.start, statement.end)));
+    expect(typeof worker).toBe('string');
+    const { loads, computed } = loadsOf('<the search worker>', worker as string);
+    expect(loads.map((load) => load.specifier)).toContain('node:worker_threads');
+    expect(loads.filter((load) => load.deferred || !isBuiltin(load.specifier))).toEqual([]);
+    expect(computed).toBe(0);
+  });
+
   it('reads an invented transcript through its worker as the module’s reader does: the person’s words without the envelope, the reply, a shell row whole', async () => {
     const { SearchTextReader } = await import('./fs/search-text');
     const { askSteerText } = await import('@shared/maws/ask');
