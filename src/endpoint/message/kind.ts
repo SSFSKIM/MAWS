@@ -10,10 +10,10 @@
 //
 // **The stamp** (MS8) loads no spine and runs no command: whether the kind is on, the journal's mark, which messages
 // carry a notice at that moment (MS6), the membership part (each stream's session as held now, its access and resolved
-// owners, with the machine's owners), and the words door's set as `admit` last read it (MS12). It is null while sminos's link is not whole
-// (`linked()`), while the hub's welcome on the present connection does not list `store-waits` (MS1), where the machine's
-// owners cannot be read, and where the journal cannot be read or no enrollment is held: the hub's copy then stands. A
-// stamp call drops what has lapsed before it digests.
+// owners, with the machine's owners), and the words door's set as `admit` last read it (MS12). It is null while
+// sminos's link is not whole (`linked()`), while the hub's welcome on the present connection does not list
+// `store-waits` (MS1), where the machine's owners cannot be read, and where the journal cannot be read or no enrollment
+// is held: the hub's copy then stands. A stamp call drops what has lapsed before it digests.
 //
 // **A read** is bound to a stamp call of its own (H3's and H4's form): it takes the binding of the latest stamp call
 // begun, awaits the owners, and in one synchronous step answers null where anything that call took has moved, or a

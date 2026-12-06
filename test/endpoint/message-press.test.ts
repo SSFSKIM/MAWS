@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { NO_CERTIFICATES, type Press, type PressFate, type Right } from 'org-protocol';
+import { NO_CERTIFICATES, type PressFate, type Right } from 'org-protocol';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { SIGNER_NOW } from '../../apps/org-protocol/test-support/store-signer.ts';
 import { Authorizer, type AuthorizeContext } from '../../src/endpoint/authorize';

@@ -281,7 +281,8 @@ async function words() {
   const kept = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const out = [];
   for (const text of input.split('\n').filter((line) => line.trim() !== '')) {
-    const { press: _press, ...signed } = JSON.parse(text);
+    const signed = JSON.parse(text);
+    delete signed.press; // the digest covers the signed line alone
     const held = kept[signed.key];
     if (held !== undefined) {
       out.push(held.signed === JSON.stringify(signed) ? held.verdict : { v: 1, key: signed.key, act: 'reply', verdict: 'refused', reason: 'key-reused', words: 'this key was sent before with another line: nothing was applied; a new act takes a new key' });
