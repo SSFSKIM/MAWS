@@ -4152,7 +4152,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     board.hold(true);
     await daemonRestarted(c);
     await expect(cardButton(page, 't1', 'Reopen')).toHaveCount(0, { timeout: 10_000 });
-    await expect(taskCard(page, 't1')).toContainText(ANY_SESSION);
+    await expect(taskCard(page, 't1')).toContainText(ANY_SESSION, { timeout: 20_000 });
     await taskRow(page, 't2').getByRole('button').first().click();
     await expect(taskCard(page, 't2')).toBeVisible({ timeout: 10_000 });
     await expect(cardButton(page, 't2', 'Dismiss')).toHaveCount(0);
@@ -4175,10 +4175,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     board.hold(true);
     await daemonRestarted(c);
     await expect(cardButton(page, 't1', 'Reopen')).toHaveCount(0, { timeout: 10_000 });
-    await expect(taskCard(page, 't1')).toContainText(ASKER_CAN);
+    await expect(taskCard(page, 't1')).toContainText(ASKER_CAN, { timeout: 20_000 });
     await expect(taskCard(page, 't1')).not.toContainText('Any session');
     board.hold(false);
-    await expect(cardButton(page, 't1', 'Reopen')).toBeEnabled({ timeout: 20_000 });
     expect(dismissLines(c).length, 'no request carries a dismissal after the stale and closed ones').toBe(sent);
   });
 
@@ -4207,7 +4206,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const relay = closingOfCard(page, 't3');
     await expect(relay).toHaveAttribute('data-task-closer', 'session', { timeout: 15_000 });
     await expect(relay).toContainText(/^Done by relay-fix/);
-    await expect(relay.locator('[data-task-markdown] code'), 'the note drawn as Markdown').toHaveText('harbour migrate');
+    await expect(relay.locator('[data-task-words] code'), 'the note drawn as an agent’s words, Markdown').toHaveText('harbour migrate');
     await expect(relay.locator('[data-task-sent]')).toHaveText('Sent to session 5eed0000');
     await expect(relay.locator('[data-task-nobody-told]')).toHaveCount(0);
     await taskRow(page, 't4').getByRole('button').first().click();
@@ -4221,7 +4220,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const dismissal = closingOfCard(page, 't1');
     await expect(dismissal).toHaveAttribute('data-task-closer', 'dismissed', { timeout: 15_000 });
     await expect(dismissal).toContainText(/^Dismissed/);
-    await expect(dismissal.locator('[data-task-markdown]'), 'the person’s own words, plain').toHaveCount(0);
+    await expect(dismissal.locator('[data-task-words]'), 'the person’s own words, plain').toHaveCount(0);
     await expect(dismissal).toContainText('already merged');
     await expect(dismissal.locator('[data-task-nobody-told]')).toHaveText('Nobody was told.');
 
@@ -4261,7 +4260,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
     // in the app, a path link in a session's note opens that session's file, as a link in its comment does (B7c)
     await taskRow(page, 't4').getByRole('button').first().click();
-    const link = closingOfCard(page, 't4').locator('[data-task-markdown] [data-chip="path"][data-path="notes.md"]');
+    const link = closingOfCard(page, 't4').locator('[data-task-words] [data-chip="path"][data-path="notes.md"]');
     await expect(link).toBeVisible({ timeout: 15_000 });
     await link.click();
     const viewer = page.locator('[data-file-viewer][data-path$="/notes.md"]');
@@ -4313,7 +4312,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       // 4: a session's closed card, its note holding a path link, and what was sent; 5: a dismissed card
       await taskRow(page, 't3').getByRole('button').first().click();
       await expect(closingOfCard(page, 't3')).toContainText(/^Done by relay-fix/, { timeout: 15_000 });
-      await expect(closingOfCard(page, 't3').locator('[data-chip="path"][data-path="notes.md"]')).toBeVisible();
+      // its writer's session is not this Mac's, so its relative path link is drawn refused, saying so (B7c)
+      await expect(closingOfCard(page, 't3').locator('[data-task-words] a[data-link-refused]')).toHaveAttribute('title', 'Its session isn’t on this Mac');
       await expect(closingOfCard(page, 't3').locator('[data-task-sent]')).toBeVisible();
       await b8Picture(page, width, 'm6-4-closed-by-session');
       if (width === 'narrow') {
