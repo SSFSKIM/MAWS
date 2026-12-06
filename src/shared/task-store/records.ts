@@ -34,6 +34,8 @@ export type StoreTask = {
   closedAt: string | null; // closed.at
   asker: string; // askers[0].session
   target: string; // target.session
+  /** T4: every session the task names as an author, the asker and the target among them; null where one does not read. */
+  authors: string[] | null;
   files: StoreBytes[]; // T3: none below TASK_FILES_SET; else once by id, in order, at most 64
   more: number; // files named past 64
 };
@@ -88,6 +90,28 @@ function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[]): StoreBytes[] |
 }
 
 /**
+ * T4's authors: the session of each asker, of the target, and of each `by` of a comment, an outcome, a reopen and the
+ * closing it undid (`was`), the closing and an entry of `closings` (R49's closers, the set's version 9). A `by` that is
+ * the human's (`"human"`), null or absent adds none (a reader of an older set prints none); one that names a session adds
+ * it; any other is an author whose privacy cannot be read, which answers null, so the task is sent by no reading of it.
+ * Unlike the board's display (B8's L35), which reads a malformed `by` as the human's, this fails closed.
+ */
+function authorsOf(askers: Obj[], target: Obj, holders: Obj[]): string[] | null {
+  const authors = new Set<string>([target.session as string]);
+  for (const asker of askers) {
+    if (!isText(asker.session, 128)) return null;
+    authors.add(asker.session);
+  }
+  for (const holder of holders) {
+    const by = holder.by;
+    if (by === undefined || by === null || by === 'human') continue;
+    if (!isObj(by) || !isText(by.session, 128)) return null;
+    authors.add(by.session);
+  }
+  return [...authors];
+}
+
+/**
  * What the kind reads of one task the reader printed (T3 to T5); null where it does not read, which fails the whole
  * read. `set`: the reader's, null where it printed none. A task is read as a whole object RFC 8785 can write, since its
  * body is the record's.
@@ -104,6 +128,9 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
   const reopens = laterListOf(printed.reopens);
   const comments = listOf(printed.comments);
   if (outcomes === null || reopens === null || comments === null) return null;
+  const closings = laterListOf(printed.closings);
+  const authors =
+    closings === null || !askers.every(isObj) ? null : authorsOf(askers as Obj[], target, [...comments, ...outcomes, ...reopens, ...reopens.map((reopen) => reopen.was).filter(isObj), ...closings, ...(isObj(closed) ? [closed] : [])]);
 
   // T5: every done of a task open now was undone by one reopen, the human's (in `reopens`) or an agent's (not there)
   const dones = outcomes.filter((outcome) => outcome.kind === 'done').length;
@@ -125,6 +152,7 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
     closedAt: open ? null : ((closed as Obj).at as string),
     asker: askers[0].session,
     target: target.session,
+    authors,
     files: files.slice(0, STORE_RECORD_MAX_FILES),
     more: Math.max(0, files.length - STORE_RECORD_MAX_FILES),
   };

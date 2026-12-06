@@ -13,7 +13,7 @@ import type { KindRead } from '../../src/endpoint/store/kind';
 import { prepare } from '../../src/endpoint/store/list';
 import { TaskLink } from '../../src/endpoint/tasks/linked';
 import { taskKind, type TaskKindDeps } from '../../src/endpoint/tasks/kind';
-import { ENROLLED, enrolledState, scratch } from './store-rig';
+import { ENROLLED, enrolledState, scratch, until } from './store-rig';
 import { FakeRecords, member, OTHER, OWNER, sid } from './fleet-support';
 import { FakeTaskSource, gate, named, printed } from './task-source';
 
@@ -51,20 +51,26 @@ function world(options: WorldOptions = {}) {
   const dir = scratch(cleanups, 'maws-task-kind-');
   const lines: string[] = [];
   /** `before`: called as each lookup starts; `gate`: where set, the next lookup awaits it (and clears it). */
-  const owners = { value: options.owners === undefined ? [OWNER] : options.owners, before: null as (() => void) | null, gate: null as Promise<void> | null };
+  /** `head`: the head the owners are read under; a read stands while it is the one it was read under. */
+  const owners = { value: options.owners === undefined ? [OWNER] : options.owners, before: null as (() => void) | null, gate: null as Promise<void> | null, head: 0 };
   const key = { value: options.key === undefined ? KEY : options.key, asked: 0 };
   const deps: TaskKindDeps = {
     source,
     on: options.on ?? true,
     timing: { linkWaitMs: options.linkWaitMs ?? 50 },
     records,
-    machineOwners: async () => {
+    machineOwners: () => {
       owners.before?.();
       const held = owners.gate;
       owners.gate = null;
-      if (held !== null) await held;
-      return owners.value;
+      const head = owners.head;
+      const read = async () => {
+        if (held !== null) await held;
+        return owners.value ?? [];
+      };
+      return { owners: read(), stands: () => owners.head === head };
     },
+    readOnly: () => false,
     scratch: () => dir,
     noticeKey: () => {
       key.asked += 1;
@@ -314,6 +320,74 @@ describe('a read (T3, T4)', () => {
     expect('error' in list ? null : isStoreList({ v: 1, link: 1, list: 1, ...list.body })).toBe(true);
   });
 
+  describe('every author (T4)', () => {
+    /** A comment as a reader prints one: by `by` (a session's, or "human"), with `files`. */
+    const comment = (n: number, by: string | 'human', files: ReturnType<FakeTaskSource['hold']>[] = []) => ({
+      n,
+      seq: 10 + n,
+      by: by === 'human' ? 'human' : { agent: null, alias: null, session: by },
+      at: '2026-12-01T10:00:00.000Z',
+      text: `comment ${n}`,
+      outcome: null,
+      files,
+    });
+
+    it('keeps a task a private or unrecorded session commented on, with a file, out of every record, its file unopened, and counts it', async () => {
+      const w = world();
+      const secret = w.source.hold(named('secret.png', 'a private session’s picture'));
+      const unheld = w.source.hold(named('unheld.png', 'an unrecorded session’s picture'));
+      w.source.tasks = [printed(1, { asker: sid(1), comments: [comment(1, sid(2), [secret])] }), printed(2, { asker: sid(1), comments: [comment(1, sid(9), [unheld])] }), printed(3, { asker: sid(1) })];
+      const answer = await read(w.kind);
+      expect(ids(answer)).toEqual(['t3']);
+      expect(answer.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [privateNoticeId(KEY, 't2', 1), privateNoticeId(KEY, 't1', 1)] }]);
+      expect(JSON.stringify(answer)).not.toContain('comment 1');
+      for (const file of [secret, unheld]) expect(await w.kind.open(file.id as never)).toBeNull();
+      expect(w.source.calls.file).toBe(0);
+    });
+
+    it('takes a task from the next read when a session that commented on it turns private, the stamp moving', async () => {
+      const w = world();
+      w.records.put(member(3));
+      w.source.tasks = [printed(1, { asker: sid(1), comments: [comment(1, sid(3))] })];
+      const before = await w.kind.stamp();
+      expect(ids((await w.kind.read()) as Whole)).toEqual(['t1']);
+      w.records.put(member(3, { access: 'private' }));
+      expect(await w.kind.stamp()).not.toBe(before);
+      const after = (await w.kind.read()) as Whole;
+      expect(ids(after)).toEqual([]);
+      expect(after.status.private[0]!.count).toBe(1);
+    });
+
+    it('sends a task the human commented on, with a file', async () => {
+      const w = world();
+      const shot = w.source.hold(named('shot.png', 'the human’s picture'));
+      w.source.tasks = [printed(1, { asker: sid(1), comments: [comment(1, 'human', [shot])] })];
+      expect(ids(await read(w.kind))).toEqual(['t1']);
+      expect(await w.kind.open(shot.id as never)).not.toBeNull();
+    });
+
+    it('withholds a version-9 task another session closed where that closer is private, and sends it where the closer is recorded and not private', async () => {
+      const w = world();
+      w.source.set = 9;
+      w.records.put(member(3));
+      const closedBy = (session: string): Record<string, unknown> => {
+        const task = printed(1, { asker: sid(1), state: 'done' });
+        const by = { thread: null, session, alias: null, project: null };
+        return {
+          ...task,
+          closed: { how: 'done', seq: 20, at: '2026-12-01T10:00:00.000Z', text: 'ran the migration', by },
+          closings: [],
+          outcomes: [{ key: 't1.1', seq: 20, at: '2026-12-01T10:00:00.000Z', kind: 'done', text: 'ran the migration', wake: true, form: 5, revision: 1, shown: null, send: null, endedLine: null, files: [], by }],
+        };
+      };
+      w.source.tasks = [closedBy(sid(2))];
+      expect(ids(await read(w.kind))).toEqual([]);
+      w.source.tasks = [closedBy(sid(3))];
+      w.source.replace();
+      expect(ids(await read(w.kind))).toEqual(['t1']);
+    });
+  });
+
   it('carries at most 32 keyed notices, of the highest task numbers, and counts every private open task', async () => {
     const w = world();
     w.source.tasks = Array.from({ length: 40 }, (_, i) => printed(i + 1, { asker: sid(2) }));
@@ -383,7 +457,7 @@ describe('a read (T3, T4)', () => {
   it('logs once a task that names more than 64 files, and names a task’s files only from a reader of the set’s version 7 or later', async () => {
     const w = world();
     const files = Array.from({ length: 70 }, (_, i) => named(`shot-${i}.png`, `bytes of ${i}`).named);
-    w.source.tasks = [printed(1, { asker: sid(1), files: files.slice(0, 20), comments: [{ seq: 2, at: '2026-12-01T10:00:00.000Z', by: 'agent', text: 'more', files: files.slice(20) }] })];
+    w.source.tasks = [printed(1, { asker: sid(1), files: files.slice(0, 20), comments: [{ seq: 2, at: '2026-12-01T10:00:00.000Z', by: { agent: null, alias: null, session: sid(1) }, text: 'more', files: files.slice(20) }] })];
     const answer = await read(w.kind);
     expect(answer.records[0]!.envelope.bytes).toHaveLength(64);
     await read(w.kind);
@@ -391,6 +465,41 @@ describe('a read (T3, T4)', () => {
     expect(w.lines.join('\n')).not.toContain('shot-');
     w.source.set = 6;
     expect((await read(w.kind)).records[0]!.envelope.bytes).toEqual([]);
+  });
+});
+
+// The branch review's P2: the owners a projection counts for are read under the head that stands at its answer
+describe('owners read under a head that moved', () => {
+  it('binds no stamp whose owners were read under a head that moved while they were read', async () => {
+    const w = world();
+    const held = gate();
+    w.owners.gate = held.promise;
+    const stamping = w.kind.stamp();
+    await settle();
+    w.owners.head += 1;
+    held.open();
+    expect(await stamping).toBeNull();
+    expect(await w.kind.read()).toBeNull();
+  });
+
+  it('answers null for a read whose stamp’s owners, or its own, were read under a head that moved before its projection', async () => {
+    const w = world();
+    w.source.tasks = [printed(1, { asker: sid(1) })];
+    await w.kind.stamp();
+    w.owners.head += 1; // the same owners, under a new head
+    expect(await w.kind.read()).toBeNull();
+    await w.kind.stamp();
+    const held = gate();
+    w.owners.before = () => {
+      w.owners.before = null;
+      w.owners.gate = held.promise;
+    };
+    const reading = w.kind.read();
+    await until(() => w.owners.gate === null && w.owners.before === null, 'the read’s owners asked');
+    w.owners.head += 1;
+    held.open();
+    expect(await reading).toBeNull();
+    expect(await readNow(w.kind)).not.toBeNull(); // a fresh stamp under the new head binds again
   });
 });
 

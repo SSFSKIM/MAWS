@@ -416,7 +416,9 @@ export class Endpoint implements EndpointModule {
               sessions: () => this.rl10.members.sessions(),
               onSeen: (listener) => this.rl10.members.onSeen(listener),
             },
-            machineOwners: () => (this.#org?.ready && this.#services !== null ? this.#machineOwners() : Promise.resolve(null)),
+            // the guarded read, as Fleet View's reader has it: a head, certificates or org that moved unbinds what was read
+            machineOwners: () => this.#ownersRead(),
+            readOnly: () => this.policy.current().read_only,
             scratch: () => {
               if (this.#state === null) throw new Error('the endpoint has not started');
               return this.#state.subdirectory('store-task-files');

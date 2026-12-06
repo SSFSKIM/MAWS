@@ -35,7 +35,8 @@ async function machine() {
       on,
       timing: { linkWaitMs: 100 },
       records,
-      machineOwners: async () => [OWNER],
+      machineOwners: () => ({ owners: Promise.resolve([OWNER]), stands: () => true }),
+      readOnly: () => false,
       scratch: () => d!.state.current.subdirectory('store-task-files'),
       noticeKey: () => {
         const state = d?.state.current;

@@ -42,8 +42,15 @@ function kindWorld(options: { on?: boolean; now?: () => number } = {}) {
   const source = new FakeTaskSource();
   const records = new FakeRecords();
   const lines: string[] = [];
+  /** The org's head the owners are read under (a new one is a number more) and the read-only setting. */
+  const authority = { head: 0, readOnly: false };
   const dir = scratch(cleanups as Array<() => void>, 'maws-task-press-');
-  const kind = taskKind({ source, on: options.on ?? true, timing: { linkWaitMs: 50 }, records, machineOwners: async () => [OWNER], scratch: () => dir, noticeKey: () => KEY, now: options.now ?? Date.now, log: (line) => void lines.push(line) });
+  const kind = taskKind({ source, on: options.on ?? true, timing: { linkWaitMs: 50 }, records, machineOwners: () => {
+      const head = authority.head;
+      return { owners: Promise.resolve([OWNER]), stands: () => authority.head === head };
+    },
+    readOnly: () => authority.readOnly,
+    scratch: () => dir, noticeKey: () => KEY, now: options.now ?? Date.now, log: (line) => void lines.push(line) });
   cleanups.push(() => kind.stop());
   kind.start();
   records.put(member(1));
@@ -51,7 +58,7 @@ function kindWorld(options: { on?: boolean; now?: () => number } = {}) {
   records.link();
   source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2) }), printed(3, { asker: sid(9) })];
   source.handAnswer = answering();
-  return { source, records, kind, lines };
+  return { source, records, kind, lines, authority };
 }
 type KindWorld = ReturnType<typeof kindWorld>;
 
@@ -165,6 +172,7 @@ describe('admit (T7)', () => {
       ['the link ended', (w) => w.records.tell('ended')],
       ['the kind stopped', (w) => w.kind.stop()],
       ['the enrollment changed, nothing else moving', (w) => w.kind.enrollmentChanged()],
+      ['a new head, the owners the same', (w) => void (w.authority.head += 1)],
     ];
     for (const [what, move] of moves) {
       const w = kindWorld();
@@ -214,9 +222,17 @@ describe('the door’s step (T7)', () => {
     }
   });
 
-  it('launches nothing where a session, the store’s file or the enrollment moves during the hand-over’s own awaits, and waits board-moved', async () => {
-    // the endpoint tells of a new enrollment before RL10's teardown moves the link: nothing else has moved at that call
-    for (const move of [(w: KindWorld) => w.records.put(member(1, { access: 'private' })), (w: KindWorld) => w.source.replace(), (w: KindWorld) => w.kind.enrollmentChanged()]) {
+  it('launches nothing where a session, the store’s file, the enrollment, the head or the read-only setting moves during the hand-over’s own awaits, and waits board-moved', async () => {
+    // the endpoint tells of a new enrollment before RL10's teardown moves the link: nothing else has moved at that call; a
+    // head adopted meanwhile may have revoked the signer or the member's ownership, which the engine judged before the door
+    const moves = [
+      (w: KindWorld) => w.records.put(member(1, { access: 'private' })),
+      (w: KindWorld) => w.source.replace(),
+      (w: KindWorld) => w.kind.enrollmentChanged(),
+      (w: KindWorld) => void (w.authority.head += 1),
+      (w: KindWorld) => void (w.authority.readOnly = true),
+    ];
+    for (const move of moves) {
       const w = kindWorld();
       const press = pressOf(lineOf('done'));
       const held = gate();
@@ -228,6 +244,36 @@ describe('the door’s step (T7)', () => {
       expect(await answer).toEqual({ is: 'wait', why: 'board-moved' });
       expect(w.source.handed).toEqual([]);
     }
+  });
+});
+
+describe('the owners’ head (T7, the branch review)', () => {
+  it('reads the board again for the next admission once the head moved, and hands its press over under the new head', async () => {
+    const w = kindWorld();
+    await through(w, pressOf(lineOf('done')));
+    w.authority.head += 1;
+    const press = pressOf(lineOf('comment'));
+    expect(await through(w, press)).toMatchObject({ is: 'receipt' });
+    expect(w.source.calls.whole).toBe(2);
+  });
+
+  it('waits board-moved at the door’s step where the head moved after the press was admitted', async () => {
+    const w = kindWorld();
+    const press = pressOf(lineOf('done'));
+    await admitted(w, press);
+    w.authority.head += 1;
+    expect(await w.kind.door(press, { recorded: RECORDED, files: new Map() })).toEqual({ is: 'wait', why: 'board-moved' });
+    expect(w.source.calls.hand).toBe(0);
+  });
+});
+
+describe('every author (T4)', () => {
+  it('refuses an owner’s press switched-off (no-record) for a task a private session commented on, handing nothing', async () => {
+    const w = kindWorld();
+    const by = { agent: null, alias: null, session: sid(2) };
+    w.source.tasks.push(printed(4, { asker: sid(1), comments: [{ n: 1, seq: 11, by, at: RECORDED, text: 'a private session’s words', outcome: null, files: [] }] }));
+    expect(await through(w, pressOf(lineOf('done', 't4')))).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
+    expect(w.source.calls.hand).toBe(0);
   });
 });
 
@@ -350,7 +396,7 @@ async function taskWorld() {
     make: (root): StoreKind => {
       const dir = join(root, 'task-files');
       fs.mkdirSync(dir, { recursive: true });
-      made = () => taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: async () => [SIGNER_OWNER], scratch: () => dir, noticeKey: () => KEY, now: Date.now, log: (line) => void logs.push(line) });
+      made = () => taskKind({ source, on: true, timing: { linkWaitMs: 100 }, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), readOnly: () => false, scratch: () => dir, noticeKey: () => KEY, now: Date.now, log: (line) => void logs.push(line) });
       return { name: TASK_KIND, form: 'whole', stamp: () => of().stamp(), watch: (changed) => of().watch(changed), read: () => of().read(), stub: (record) => of().stub(record), open: (sha256) => of().open(sha256), admit: (p) => of().admit(p), door: (p, ctx) => of().door(p, ctx) };
     },
   });
