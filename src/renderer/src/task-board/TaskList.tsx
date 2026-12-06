@@ -119,37 +119,35 @@ function Row(props: { task: BoardTask; set: number | undefined; now: number; cho
 
 const joined = (parts: readonly (string | null)[]) => parts.filter((part): part is string => part !== null).join(' · ');
 
-// The row's second line: who asked, then the times. Where the line is too narrow, the age gives way first (the times
-// shrink before who asked does, down to their due date and day, which never shrink), then who asked; so the due date
-// and a Later row's day (B8's K47, a day of another year written with its year) stay whole on the list's edge
+// The row's second line: who asked, then the times, all one row of parts. Where it is too narrow the age gives way
+// first, wholly, then who asked; the due date and a Later row's day (B8's K47, a day of another year written with its
+// year) never shrink, so they stay whole on the list's edge
 function OpenSecond({ task, now }: { task: BoardTask; now: number }) {
   const due = dueOf(task.due, now);
   const from = subagentOf(task);
   const day = laterDay(task, now); // B8's K47: a deferred task's day, after its due date
   return (
-    <span className="flex min-w-0 items-baseline gap-2 pl-[30px] text-ui-sm text-fg-muted">
-      <span className="min-w-0 truncate" data-task-who="">
+    <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
+      <span className="mr-2 min-w-0 truncate" data-task-who="">
         {joined([projectOf(task), askerName(task), from === null ? null : W.from(from), W.states[stateWord(task.target)]])}
       </span>
-      <span className="ml-auto flex shrink-[1000] whitespace-pre tabular-nums">
-        <span data-task-age="" className="min-w-0 truncate">
-          {W.createdAge(ageOf(task.createdAt, now))}
-        </span>
-        {due !== null && (
-          <span className="flex-none">
-            <span aria-hidden="true"> · </span>
-            <span data-task-due="" data-over={due.over ? '' : undefined} className={due.over ? 'text-warning' : ''}>
-              {due.text}
-            </span>
-          </span>
-        )}
-        {day !== null && (
-          <span className="flex-none">
-            <span aria-hidden="true"> · </span>
-            <span data-task-until="">{day.row}</span>
-          </span>
-        )}
+      <span data-task-age="" className="ml-auto min-w-0 shrink-[1000] truncate tabular-nums">
+        {W.createdAge(ageOf(task.createdAt, now))}
       </span>
+      {due !== null && (
+        <span className="flex-none tabular-nums">
+          <span aria-hidden="true"> · </span>
+          <span data-task-due="" data-over={due.over ? '' : undefined} className={due.over ? 'text-warning' : ''}>
+            {due.text}
+          </span>
+        </span>
+      )}
+      {day !== null && (
+        <span className="flex-none tabular-nums">
+          <span aria-hidden="true"> · </span>
+          <span data-task-until="">{day.row}</span>
+        </span>
+      )}
     </span>
   );
 }
