@@ -20,12 +20,12 @@
 import type { Press } from 'org-protocol';
 import { isActLine, isActVerdict, onThread, THREAD_ACT_FLOOR, type ActLine, type ActVerdict } from '@shared/fleet/acts';
 import type { FleetActRun, FleetDoorSet } from '@shared/fleet/source';
-import type { DoorAnswer, KindAdmit } from '../store/kind';
+import type { DoorAnswer, DoorContext, KindAdmit } from '../store/kind';
 
 /** What the `channel` kind presses through: the door's set, one line to the door, what an act moved, and the log. */
 export type ChannelDoor = {
   doorSet(): Promise<FleetDoorSet>;
-  act(line: string, token: string): Promise<FleetActRun>;
+  act(line: string, token: string, stands: () => boolean): Promise<FleetActRun>;
   acted(channel?: string): void;
   log(line: string): void;
 };
@@ -58,7 +58,7 @@ function verdictOf(stdout: string, key: string): ActVerdict | null {
 }
 
 /** The `channel` kind's `admit` and its door, over `door`. */
-export function channelPresses(door: ChannelDoor): { admit(press: Press): Promise<KindAdmit>; run(press: Press): Promise<DoorAnswer> } {
+export function channelPresses(door: ChannelDoor): { admit(press: Press): Promise<KindAdmit>; run(press: Press, ctx: DoorContext): Promise<DoorAnswer> } {
   /** The token of the door last read: an admission stands while it is the one that admission read. */
   let seen: string | null = null;
   const logged = new Set<string>();
@@ -86,12 +86,12 @@ export function channelPresses(door: ChannelDoor): { admit(press: Press): Promis
       return { ok: true, target, stands: () => seen === token };
     },
 
-    async run(press) {
+    async run(press, ctx) {
       const token = seen; // read before anything awaits: the token the step's `stands()` held to
       const line = lineOf(press);
       if (line === null) return { is: 'refusal', refusal: 'malformed' }; // admitted presses only reach here
       if (token === null) return wait('door-unknown');
-      const ran = await door.act(JSON.stringify(line), token);
+      const ran = await door.act(JSON.stringify(line), token, () => ctx.holds()); // the engine's judgment at the launch (MAWS #1074)
       if (!ran.started) return wait('not-started');
       if (ran.timedOut) return wait('timed-out');
       if (ran.code === 2) return { is: 'refusal', refusal: 'malformed' }; // the door took it for no line: nothing applied

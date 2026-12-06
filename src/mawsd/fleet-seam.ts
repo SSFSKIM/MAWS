@@ -30,9 +30,9 @@ export function fleetSource(spine: Pick<LazySpine, 'ensure'>): FleetSource {
       const channels = (await load())?.channels;
       return (await channels?.show(id).catch(() => null)) ?? { ok: false };
     },
-    async act(line, token) {
+    async act(line, token, stands) {
       const channels = (await load())?.channels;
-      return (await channels?.act(line, token).catch(() => null)) ?? { started: false };
+      return (await channels?.act(line, token, stands).catch(() => null)) ?? { started: false };
     },
     async doorSet() {
       const channels = (await load())?.channels;

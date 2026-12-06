@@ -93,20 +93,20 @@ describe('act', () => {
 
   it('writes the one line to `channel act` on standard input and answers the exit and the output, unread', async () => {
     writeFileSync(join(files, 'act.json'), JSON.stringify({ stdout: 'whatever the door says\n' }));
-    expect(await make().act(LINE, TOKEN)).toEqual({ started: true, timedOut: false, code: 0, stdout: 'whatever the door says\n' });
+    expect(await make().act(LINE, TOKEN, () => true)).toEqual({ started: true, timedOut: false, code: 0, stdout: 'whatever the door says\n' });
     expect(runs()).toEqual([{ argv: ['channel', 'act'], home: join(root, 'sminos'), parent: null, input: `${LINE}\n` }]);
   });
 
   it.each([1, 2, 3, 75])('passes exit %i through with its output', async (code) => {
     knobs({ act: { code, stdout: `said ${code}` } });
-    expect(await make().act(LINE, TOKEN)).toEqual({ started: true, timedOut: false, code, stdout: `said ${code}` });
+    expect(await make().act(LINE, TOKEN, () => true)).toEqual({ started: true, timedOut: false, code, stdout: `said ${code}` });
   });
 
   it('answers a timeout, and a run that could not start', async () => {
     knobs({ act: { sleepMs: 5_000 } });
-    expect(await make(command, { actMs: 300 }).act(LINE, TOKEN)).toEqual({ started: true, timedOut: true, code: null, stdout: '' });
-    expect(await make(null).act(LINE, TOKEN)).toEqual({ started: false });
-    expect(await make(join(root, 'nowhere', 'sminos')).act(LINE, TOKEN)).toEqual({ started: false });
+    expect(await make(command, { actMs: 300 }).act(LINE, TOKEN, () => true)).toEqual({ started: true, timedOut: true, code: null, stdout: '' });
+    expect(await make(null).act(LINE, TOKEN, () => true)).toEqual({ started: false });
+    expect(await make(join(root, 'nowhere', 'sminos')).act(LINE, TOKEN, () => true)).toEqual({ started: false });
   });
 });
 
@@ -120,18 +120,28 @@ describe('act at the door its admission proved (M3)', () => {
     expect(proved).toMatchObject({ is: 'set', set: 3, token: 'sminos 1.84.0' });
     version('1.83.0'); // rolled back between the judgment and the run
     writeFileSync(join(files, 'door.json'), JSON.stringify({ set: 2, acts: ['add', 'remove', 'pin', 'unpin', 'retire', 'create'] }));
-    expect(await door.act(LINE, (proved as { token: string }).token)).toEqual({ started: false });
+    expect(await door.act(LINE, (proved as { token: string }).token, () => true)).toEqual({ started: false });
     expect(runs().map((run) => run.argv)).toEqual([['channel', 'act', '--set']]);
     // and the door read again is the one that runs
     const again = await door.doorSet();
     expect(again).toMatchObject({ is: 'set', set: 2, token: 'sminos 1.83.0' });
     writeFileSync(join(files, 'act.json'), JSON.stringify({ stdout: 'ran\n' }));
-    expect(await door.act(LINE, (again as { token: string }).token)).toEqual({ started: true, timedOut: false, code: 0, stdout: 'ran\n' });
+    expect(await door.act(LINE, (again as { token: string }).token, () => true)).toEqual({ started: true, timedOut: false, code: 0, stdout: 'ran\n' });
+  });
+
+  it('runs nothing where the caller’s launch look, asked once the command is found, says no (MAWS #1074)', async () => {
+    writeFileSync(join(files, 'door.json'), JSON.stringify({ set: 3, acts: ['add', 'remove', 'pin', 'unpin', 'retire', 'create'] }));
+    const door = make();
+    const { token } = (await door.doorSet()) as { token: string };
+    let asked = 0;
+    expect(await door.act(LINE, token, () => (asked += 1) < 0)).toEqual({ started: false });
+    expect(asked).toBe(1);
+    expect(runs().map((run) => run.argv)).toEqual([['channel', 'act', '--set']]);
   });
 
   it('runs nothing for a token no installed door has', async () => {
-    expect(await make().act(LINE, 'not-installed')).toEqual({ started: false });
-    expect(await make(null).act(LINE, 'not-installed')).toEqual({ started: false });
+    expect(await make().act(LINE, 'not-installed', () => true)).toEqual({ started: false });
+    expect(await make(null).act(LINE, 'not-installed', () => true)).toEqual({ started: false });
     expect(runs()).toEqual([]);
   });
 });
@@ -188,7 +198,7 @@ describe('stop', () => {
     const stopped = make();
     stopped.stop();
     expect(await stopped.show(CHANNEL)).toEqual({ ok: false });
-    expect(await stopped.act('{}', 'sminos 1.84.0')).toEqual({ started: false });
+    expect(await stopped.act('{}', 'sminos 1.84.0', () => true)).toEqual({ started: false });
     expect(await stopped.doorSet()).toEqual({ is: 'unknown' });
     expect(runs()).toEqual([]);
   });

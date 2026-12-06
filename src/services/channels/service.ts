@@ -15,16 +15,15 @@
 // `act` is given the token whose set admitted its line (FV2's M3) and runs the door only where the sminos it finds is
 // that one: a sminos changed between the admission and the run (an older door rolled back in) runs nothing, and the
 // press is admitted again against the door there now.
-import { readFile, realpath, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { realpath } from 'node:fs/promises';
 import { FLEET_TIMING, type FleetTiming } from '@shared/fleet/timing';
 import type { FleetActRun, FleetDoorSet } from '@shared/fleet/source';
-import { locateCommand, type LocateDeps } from '../sheet/locate';
+import { locateCommand, sminosToken, type LocateDeps } from '../sheet/locate';
 import { boardEnvironment, runBoard, type BoardRun } from '../task-board/cli';
 
 export interface ChannelsService {
   show(id: string): Promise<{ ok: true; shown: unknown } | { ok: false }>;
-  act(line: string, token: string): Promise<FleetActRun>;
+  act(line: string, token: string, stands: () => boolean): Promise<FleetActRun>;
   doorSet(): Promise<FleetDoorSet>;
   stop(): void;
 }
@@ -47,18 +46,6 @@ const CHANNEL_ARG = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
 type Located = { path: string; env: Record<string, string>; token: string };
 type Found = { is: 'found'; at: Located } | { is: 'none' } | { is: 'unknown' };
-
-/** The token of the sminos at `command`, a path already resolved: its plugin's manifest's version beside the launcher (`<plugin>/bin/sminos`), else the command file's identity. */
-async function tokenOf(command: string): Promise<string> {
-  try {
-    const manifest = JSON.parse(await readFile(join(dirname(dirname(command)), '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: unknown };
-    if (typeof manifest.version === 'string') return `sminos ${manifest.version}`;
-  } catch {
-    // no manifest: a command named in MAWS_SMINOS_CLI, or one laid out otherwise
-  }
-  const st = await stat(command, { bigint: true }).catch(() => null);
-  return st === null ? command : `${command}\0${st.ino}:${st.mtimeNs}:${st.size}`;
-}
 
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const parsed = (text: string): unknown => {
@@ -87,7 +74,7 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
     // resolved once, so the file whose token is proved is the file run: a link retargeted after this runs nothing new
     const path = await realpath(found.path).catch(() => null);
     if (path === null) return { is: 'none' };
-    return { is: 'found', at: { path, env: { ...env, SMINOS_HOME: home }, token: await tokenOf(path) } };
+    return { is: 'found', at: { path, env: { ...env, SMINOS_HOME: home }, token: await sminosToken(path) } };
   }
 
   /** One run within `ms`, finding the command included; null where there is no command to run or the bound passed first. */
@@ -120,7 +107,7 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
       }
     },
 
-    async act(line, token) {
+    async act(line, token, stands) {
       if (stopped) return { started: false };
       const deadline = Date.now() + timing.actMs;
       try {
@@ -130,6 +117,7 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
           log('channels: `sminos channel act` not run: the installed sminos is not the one whose set admitted the line');
           return { started: false };
         }
+        if (!stands()) return { started: false }; // the caller's launch look, with no await from here to the spawn
         const ran = await run(found.at, ['channel', 'act'], line.endsWith('\n') ? line : `${line}\n`, deadline);
         if (ran === null || !ran.started) return { started: false };
         if (ran.timedOut) return { started: true, timedOut: true, code: null, stdout: '' };

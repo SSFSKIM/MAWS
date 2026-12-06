@@ -2,8 +2,9 @@
 // side's §S7 and §S8, rows 1 and 2): the set at version 5, read, sent and answered by the reader, the digest, the remote
 // view, the cards and the door's client as they stood before C9. Each case new in version 5 publishes
 // `earlier.<side>.json`, the model a reader of version 4 computes, which copies a stored question whole: an option's
-// `previewFormat` is in it as stored. Nothing here is a reader of the marker; that every walker of the set holds these
-// cases to `earlier.*` is press.test.ts's and the walkers' own (read.test.ts, reader.test.ts, cards.test.ts).
+// `previewFormat` is in it as stored, and it equals the case's `show.*`, which the walkers of the set hold this reader
+// (one of version 4, since the hosted store's H4) to (read.test.ts, reader.test.ts, cards.test.ts). Nothing here is a
+// reader of the marker.
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

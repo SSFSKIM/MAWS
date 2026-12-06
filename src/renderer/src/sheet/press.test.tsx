@@ -1,7 +1,6 @@
-// The question sheet's C10 in MAWS (doperpowers' docs/doperpowers/plans/2026-12-03-question-sheet-c10-press.md, M3,
-// §W10's row 7, §W11): the components of before C10 over the set at version 4. The pin's loader takes a case's
-// `earlier.<side>.json` in place of its `show.*`, which a later reader printed; and a record that holds a press's
-// answer, queued and then pending, is drawn and answered as any other.
+// The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, M2): the components over the
+// set at version 4, whose reader this build's is. The pin's loader reads every case's `show.*`, the ten new in version 4
+// among them; a press's line that waits is drawn as a queued line of its `by` is today, and its outcome as any other.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -16,48 +15,47 @@ import { PIN_CASES, pinModel } from './test-support/pin';
 afterEach(cleanup);
 
 const CASES = import.meta.glob<string>('../../../../test/fixtures/sheet/set/fixtures/*/case.json', { query: '?raw', import: 'default', eager: true });
-const EARLIER = import.meta.glob<string>('../../../../test/fixtures/sheet/set/fixtures/*/earlier.*.json', { query: '?raw', import: 'default', eager: true });
+const SHOWS = import.meta.glob<string>('../../../../test/fixtures/sheet/set/fixtures/*/show.*.json', { query: '?raw', import: 'default', eager: true });
 const nameOf = (path: string): string => /\/fixtures\/([^/]+)\/[^/]+$/.exec(path)![1]!;
 
-describe('the pin’s loader from version 4', () => {
+describe('the pin’s loader at version 4', () => {
   it('loads every case of the set', () => {
     expect(PIN_CASES.map((entry) => entry.name)).toEqual(Object.keys(CASES).map(nameOf).sort());
   });
 
-  it('models a case that publishes earlier.* by those files, never by its show.*', () => {
-    const earlier = Object.entries(EARLIER);
-    expect(new Set(earlier.map(([path]) => nameOf(path))).size).toBe(12); // version 4's ten and version 5's two (the question sheet's C9, M1)
-    for (const [path, raw] of earlier) {
-      const side = /earlier\.(before|after)\.json$/.exec(path)![1] as 'before' | 'after';
+  it('models every case by its show.*, a dismissal’s stale among them', () => {
+    for (const [path, raw] of Object.entries(SHOWS)) {
+      const side = /show\.(before|after)\.json$/.exec(path)![1] as 'before' | 'after';
       expect(pinModel(nameOf(path), side), path).toEqual(JSON.parse(raw));
     }
-    // press-stale's show.after.json lists the two dismissals' `stale`, which this build's model cannot hold
     expect(pinModel('press-stale', 'after')!.sent.map((entry) => [entry.key, entry.kind, entry.state])).toEqual([
       ['desk-3201a001', 'answer', 'stale'],
+      ['desk-3201d002', 'dismiss', 'stale'],
       ['maws-3201a003', 'answer', 'stale'],
+      ['maws-3201d004', 'dismiss', 'stale'],
     ]);
   });
 });
 
 // A consumer that keeps the sheet's memory, as a store does
-function Sheet({ model, host }: { model: SheetModel; host: ReturnType<typeof fixtureHost> }) {
+function Sheet({ model, host, live = false }: { model: SheetModel; host: ReturnType<typeof fixtureHost>; live?: boolean }) {
   const [memory, setMemory] = useState<SheetMemory>(EMPTY_MEMORY);
-  return <SessionSheet model={model} memory={memory} onMemory={setMemory} host={host} live={false} />;
+  return <SessionSheet model={model} memory={memory} onMemory={setMemory} host={host} live={live} />;
 }
 const cardOf = (id: string) => document.querySelector<HTMLElement>(`[data-sheet-question="${id}"]`)!;
 const ids = (selector: string, name: string) => [...document.querySelectorAll(selector)].map((element) => element.getAttribute(name));
 
-describe('a press’s answer, drawn and answered by the components of before C10 (press-answer-applied)', () => {
-  it('before: its question reads open and answerable, and a Send makes a line the line’s check passes', async () => {
+describe('a press’s answer, drawn and answered by the components (press-answer-applied)', () => {
+  it('before: its question reads queued as any queued line does, and the other question is answered as before', async () => {
     const host = fixtureHost();
     render(<Sheet model={pinModel('press-answer-applied', 'before')!} host={host} />);
     expect(ids('[data-sheet-question]', 'data-sheet-question')).toEqual(['q1', 'q2']);
-    expect(within(cardOf('q1')).queryByText(/^Queued/)).toBeNull(); // the press's line in the press file is not listed
-    fireEvent.click(within(cardOf('q1')).getByRole('radio', { name: 'Passkeys' }));
+    expect(within(cardOf('q1')).getByText(SHEET_WORDS.queuedStopped)).toBeTruthy(); // the press's line in the press file, waiting
+    fireEvent.click(within(cardOf('q2')).getByRole('radio', { name: 'Yes' }));
     fireEvent.click(screen.getByRole('button', { name: /^Send/ }));
     await waitFor(() => expect(host.sent).toHaveLength(1));
     const [line] = host.sent[0]!.lines;
-    expect(line).toMatchObject({ kind: 'answer', id: 'q1', revision: 1, picks: ['Passkeys'], by: 'maws' });
+    expect(line).toMatchObject({ kind: 'answer', id: 'q2', revision: 1, picks: ['Yes'], by: 'maws' });
     expect(lineError(line)).toBeNull();
   });
 
@@ -66,5 +64,14 @@ describe('a press’s answer, drawn and answered by the components of before C10
     expect(ids('[data-sheet-question]', 'data-sheet-question')).toEqual(['q2']);
     expect(ids('[data-sheet-outcome]', 'data-sheet-outcome')).toEqual(['q1']);
     expect(document.querySelector('[data-sheet-outcome="q1"]')!.textContent).toContain(SHEET_WORDS.accepted);
+  });
+});
+
+describe('a record a press made stale (press-stale), drawn by the components', () => {
+  it('after: the question stands open at its new revision, with nothing queued on it', () => {
+    render(<Sheet model={pinModel('press-stale', 'after')!} host={fixtureHost()} />);
+    expect(ids('[data-sheet-question]', 'data-sheet-question')).toEqual(['q1']);
+    expect(within(cardOf('q1')).queryByText(SHEET_WORDS.queuedStopped)).toBeNull();
+    expect(within(cardOf('q1')).queryByText(SHEET_WORDS.queued)).toBeNull();
   });
 });
