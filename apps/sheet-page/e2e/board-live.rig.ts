@@ -78,7 +78,7 @@ import {
   bashCallsFrom, boundFrom, commandProblems, CREDENTIAL_KEYS, rowsDiagnostic, daemonEntryChanges, daemonLogNames, doneNoticeProblems, engineDaemonEntry, pinnedModelProblems, preWakeDaemonProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, reopenMadeProblems, sendingsOf, spendBreach, taskLine, tasksNotices, textsOf, type BoardLiveConfig, type LogEvent,
   cardTimesOf, doneFromCard, latencyVerdict, logControlProblems, reopenEvidence, showHistoryProblem, softFailure, withdrawnThenReopenedProblem, writerAliases,
   OLDER_SMINOS, shownFilePath,
-  dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, SET_B8, startNamesProblems, ZONES, zoneTurn, type DeferOutcome,
+  dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, SET_B8, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome,
 } from '../../../test/support/board-live';
 import { media, pinStaged } from '../../../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../../../test/support/task-board-html';
@@ -1553,8 +1553,6 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
       await expect(page, 'the title’s count of open blocking tasks').toHaveTitle(pageTitleOf(b8Base.blocking + want.blocking), { timeout });
     };
-    /** The last line of a command's output, read as its verdict. */
-    const verdictLine = (stdout: string) => JSON.parse(stdout.trim().split('\n').at(-1) ?? 'null') as Record<string, unknown> | null;
     /** A choice of a card's Defer menu pressed, its own wake box left as it opens: the line sent, and the door's verdict on it. */
     const deferFrom = async (id: string, item: 'tomorrow' | 'next-week' | 'no-date') => {
       await press(page, id, BOARD_WORDS.defer).click(); // opens the menu: no act
@@ -1789,32 +1787,18 @@ test('the board live: a terminal session assigns the human tasks and is answered
     // ---- 37 (B8's 8): `sminos task defer` and `undefer` from the rig's shell; stale after a revise, and a past day ------
     await step(37, 'b8-terminal', async () => {
       const later = dayInZone(Date.now() + 30 * 86_400_000, 0); // after today in every zone
-      const ran: Record<string, { status: number | null; answer: Record<string, unknown> | null }> = {};
-      const run = async (name: string, args: string[], extra: Record<string, string> = {}) => {
-        const r = await shell(args, extra);
-        ran[name] = { status: r.status, answer: verdictLine(r.stdout) };
-        return { ...r, answer: ran[name]!.answer };
-      };
-      const deferred = await run('defer', ['task', 'defer', `${b8.first}@1`, '--until', later]);
-      const returnedAt = Date.now();
-      expect(deferred.status, deferred.stderr).toBe(0);
-      expect(deferred.answer).toMatchObject({ act: 'defer', verdict: 'applied', task: b8.first });
-      await b8Counts({ open: 1, blocking: 1, later: 1 });
-      const underLater = twoSeconds8('the task under Later from the command’s return', returnedAt);
-      const undeferred = await run('undefer', ['task', 'undefer', b8.first]);
-      expect(undeferred.status, undeferred.stderr).toBe(0);
-      expect(undeferred.answer).toMatchObject({ act: 'undefer', verdict: 'applied', task: b8.first });
-      const again = await run('undefer-again', ['task', 'undefer', b8.first]);
-      expect(again.status, 'the same command again: exit 3').toBe(3);
-      expect(again.answer).toMatchObject({ act: 'undefer', verdict: 'open', task: b8.first });
-      const revised = await run('revise', ['task', 'revise', b8.first, '--title', B8_TYPED.revised], as8);
-      expect(revised.status, revised.stderr).toBe(0);
-      const stale = await run('stale', ['task', 'defer', `${b8.first}@1`]);
-      expect(stale.status, 'stale: exit 3').toBe(3);
-      expect(stale.answer).toMatchObject({ act: 'defer', verdict: 'stale', task: b8.first, revision: 2 });
-      const past = await run('until-past', ['task', 'defer', `${b8.first}@2`, '--until', '2020-01-01']);
-      expect(past.status, 'until-past: exit 3').toBe(3);
-      expect(past.answer).toMatchObject({ act: 'defer', verdict: 'refused', reason: 'until-past' });
+      // the six commands in order, each held to its exit and its verdict, the revise to the line it prints
+      // (test/support/board-live.ts, shellDeferrals): the same sequence as the other rig's
+      const { ran, afterDefer: underLater } = await runShellDeferrals(shell, {
+        task: b8.first,
+        until: later,
+        title: B8_TYPED.revised,
+        asker: as8,
+        afterDefer: async (returnedAt) => {
+          await b8Counts({ open: 1, blocking: 1, later: 1 });
+          return twoSeconds8('the task under Later from the command’s return', returnedAt);
+        },
+      });
       await b8Counts({ open: 2, blocking: 2, later: 0 });
       await openTab().click();
       await expect(row(page, b8.first), 'still under Open').toBeVisible({ timeout: 15_000 });

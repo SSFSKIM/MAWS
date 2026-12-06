@@ -65,7 +65,7 @@ import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, cardTimesOf, doneFromCard, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, OLDER_SMINOS, PROBE_NAME, reopenMadeProblems, rowsDiagnostic, sendingsOf, shownFilePath, spendBreach, tasksNotices, textsOf, reopenEvidence, softFailure, withdrawnThenReopenedProblem, writerAliases, type Row } from '../test/support/board-live';
-import { dayInZone, deferOutcomeProblems, msToZoneMidnight, SET_B8, startNamesProblems, ZONES, zoneTurn, type DeferOutcome } from '../test/support/board-live';
+import { dayInZone, deferOutcomeProblems, msToZoneMidnight, SET_B8, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome } from '../test/support/board-live';
 import { media, pinStaged } from '../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../test/support/task-board-html';
 import { machineLoad } from '../test/support/latency-budget';
@@ -1657,8 +1657,6 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
       await expect(tasksRow(page()).locator('[data-tasks-count="warning"]'), 'the Tasks row’s count of open blocking tasks').toHaveText(blocking(b8Base.blocking + want.blocking), { timeout });
     };
-    /** The last line of a command's output, read as its verdict. */
-    const verdictLine = (stdout: string) => JSON.parse(stdout.trim().split('\n').at(-1) ?? 'null') as Record<string, unknown> | null;
     /** A choice of a card's Defer menu pressed, its own wake box left as it opens: the line the door was handed (its day too), and its verdict. */
     const deferFrom = async (id: string, item: 'tomorrow' | 'next-week' | 'no-date') => {
       await cardButton(page(), id, BOARD_WORDS.defer).click(); // opens the menu: no act
@@ -1915,32 +1913,18 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(30, 'b8-terminal', async () => {
       await openBoard();
       const later = dayInZone(Date.now() + 30 * 86_400_000, 0); // after today in every zone
-      const ran: Record<string, { status: number | null; answer: Record<string, unknown> | null }> = {};
-      const run = async (name: string, args: string[], extra: Record<string, string> = {}) => {
-        const r = await shell(args, extra);
-        ran[name] = { status: r.status, answer: verdictLine(r.stdout) };
-        return { ...r, answer: ran[name]!.answer };
-      };
-      const deferred = await run('defer', ['task', 'defer', `${b8.first}@1`, '--until', later]);
-      const returnedAt = Date.now();
-      expect(deferred.status, deferred.stderr).toBe(0);
-      expect(deferred.answer).toMatchObject({ act: 'defer', verdict: 'applied', task: b8.first });
-      await b8Counts({ open: 1, blocking: 1, later: 1 });
-      const underLater = twoSeconds8('the task under Later from the command’s return', returnedAt);
-      const undeferred = await run('undefer', ['task', 'undefer', b8.first]);
-      expect(undeferred.status, undeferred.stderr).toBe(0);
-      expect(undeferred.answer).toMatchObject({ act: 'undefer', verdict: 'applied', task: b8.first });
-      const again = await run('undefer-again', ['task', 'undefer', b8.first]);
-      expect(again.status, 'the same command again: exit 3').toBe(3);
-      expect(again.answer).toMatchObject({ act: 'undefer', verdict: 'open', task: b8.first });
-      const revised = await run('revise', ['task', 'revise', b8.first, '--title', B8_TYPED.revised], { CLAUDE_CODE_SESSION_ID: s8().sid });
-      expect(revised.status, revised.stderr).toBe(0);
-      const stale = await run('stale', ['task', 'defer', `${b8.first}@1`]);
-      expect(stale.status, 'stale: exit 3').toBe(3);
-      expect(stale.answer).toMatchObject({ act: 'defer', verdict: 'stale', task: b8.first, revision: 2 });
-      const past = await run('until-past', ['task', 'defer', `${b8.first}@2`, '--until', '2020-01-01']);
-      expect(past.status, 'until-past: exit 3').toBe(3);
-      expect(past.answer).toMatchObject({ act: 'defer', verdict: 'refused', reason: 'until-past' });
+      // the six commands in order, each held to its exit and its verdict, the revise to the line it prints
+      // (test/support/board-live.ts, shellDeferrals): the same sequence as the other rig's
+      const { ran, afterDefer: underLater } = await runShellDeferrals(shell, {
+        task: b8.first,
+        until: later,
+        title: B8_TYPED.revised,
+        asker: { CLAUDE_CODE_SESSION_ID: s8().sid },
+        afterDefer: async (returnedAt) => {
+          await b8Counts({ open: 1, blocking: 1, later: 1 });
+          return twoSeconds8('the task under Later from the command’s return', returnedAt);
+        },
+      });
       await b8Counts({ open: 2, blocking: 2, later: 0 });
       await openTab().click();
       await expect(taskRow(page(), b8.first), 'still under Open').toBeVisible({ timeout: 15_000 });

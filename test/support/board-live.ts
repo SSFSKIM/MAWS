@@ -1014,3 +1014,75 @@ export function startNamesProblems(text: string, named: readonly string[], forbi
 
 /** The page's title over `blocking` open blocking tasks (K18): `(2) Tasks`, or `Tasks` alone over none. */
 export const pageTitleOf = (blocking: number): string => (blocking > 0 ? `(${blocking}) Tasks` : 'Tasks');
+
+/**
+ * The last line of a door verb's standard output as its verdict (`sminos task defer` and `undefer`, as `human_act`
+ * prints it), or null where that line is no JSON object: a verb that prints words, as `revise` does, has no verdict.
+ */
+export function verdictLine(stdout: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A command of B8's terminal step and what it must answer: its exit, and its verdict's members or the line it prints. */
+export interface ShellDeferral {
+  name: string;
+  args: string[];
+  asAsker: boolean; // run inside the asker's session (a revise), not from the terminal the door verbs need
+  exit: number;
+  verdict?: Record<string, unknown>;
+  printed?: string;
+}
+
+/**
+ * B8's terminal step (Concrete Steps' 8), the same in both rigs: `defer` applied, `undefer` applied, `undefer` again
+ * answered `open` (exit 3), a revise by the asker printing its revision, then `defer` at the read revision answered
+ * `stale` at the new one, and a past day answered `until-past`.
+ */
+export const shellDeferrals = (task: string, until: string, title: string): ShellDeferral[] => [
+  { name: 'defer', args: ['task', 'defer', `${task}@1`, '--until', until], asAsker: false, exit: 0, verdict: { act: 'defer', verdict: 'applied', task } },
+  { name: 'undefer', args: ['task', 'undefer', task], asAsker: false, exit: 0, verdict: { act: 'undefer', verdict: 'applied', task } },
+  { name: 'undefer-again', args: ['task', 'undefer', task], asAsker: false, exit: 3, verdict: { act: 'undefer', verdict: 'open', task } },
+  { name: 'revise', args: ['task', 'revise', task, '--title', title], asAsker: true, exit: 0, printed: `${task} revision 2` },
+  { name: 'stale', args: ['task', 'defer', `${task}@1`], asAsker: false, exit: 3, verdict: { act: 'defer', verdict: 'stale', task, revision: 2 } },
+  { name: 'until-past', args: ['task', 'defer', `${task}@2`, '--until', '2020-01-01'], asAsker: false, exit: 3, verdict: { act: 'defer', verdict: 'refused', reason: 'until-past' } },
+];
+
+/** What a command of the terminal step answered that it should not have: its exit, then its verdict's members or its printed line. */
+export function shellDeferralProblems(want: ShellDeferral, got: { status: number | null; stdout: string; stderr: string }): string[] {
+  const problems: string[] = [];
+  if (got.status !== want.exit) problems.push(`${want.name}: exit ${got.status}, not ${want.exit}${got.stderr.trim() === '' ? '' : ` (${got.stderr.trim().split('\n').at(-1)})`}`);
+  if (want.printed !== undefined && got.stdout.trim().split('\n').at(-1) !== want.printed) problems.push(`${want.name}: printed ${JSON.stringify(got.stdout.trim())}, not ${JSON.stringify(want.printed)}`);
+  if (want.verdict !== undefined) {
+    const answer = verdictLine(got.stdout);
+    if (answer === null) problems.push(`${want.name}: no verdict on its last line`);
+    else for (const [name, value] of Object.entries(want.verdict)) if (answer[name] !== value) problems.push(`${want.name}: ${name} ${JSON.stringify(answer[name])}, not ${JSON.stringify(value)}`);
+  }
+  return problems;
+}
+
+/**
+ * The terminal step run through a rig's shell, in order, each command's answer held to `shellDeferrals`'; `afterDefer`
+ * runs once the first `defer` has returned (the board read within two seconds of it). Answers what each command
+ * answered, as evidence, and stops at the first command that answered wrong.
+ */
+export async function runShellDeferrals<T>(
+  shell: (args: string[], extra: Record<string, string>) => Promise<{ status: number | null; stdout: string; stderr: string }>,
+  o: { task: string; until: string; title: string; asker: Record<string, string>; afterDefer(returnedAt: number): Promise<T> },
+): Promise<{ ran: Record<string, { status: number | null; answer: Record<string, unknown> | null; printed: string }>; afterDefer: T }> {
+  const ran: Record<string, { status: number | null; answer: Record<string, unknown> | null; printed: string }> = {};
+  let after: { value: T } | null = null;
+  for (const want of shellDeferrals(o.task, o.until, o.title)) {
+    const got = await shell(want.args, want.asAsker ? o.asker : {});
+    const returnedAt = Date.now();
+    ran[want.name] = { status: got.status, answer: verdictLine(got.stdout), printed: got.stdout.trim().split('\n').at(-1) ?? '' };
+    const problems = shellDeferralProblems(want, got);
+    if (problems.length > 0) throw new Error(`the terminal step: ${problems.join('; ')}`);
+    if (want.name === 'defer') after = { value: await o.afterDefer(returnedAt) };
+  }
+  return { ran, afterDefer: after!.value };
+}

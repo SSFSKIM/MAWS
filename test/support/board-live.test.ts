@@ -17,7 +17,7 @@ import {
   LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
   reopenEvidence, softFailure, writerAliases, doneFromCard, namingProcesses,
   LATER_SETS, OLDER_SMINOS, olderSminosProblem, pinnedSet, releasedSetProblem, shownFilePath,
-  dayAfter, dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, SET_B8, startNamesProblems, ZONES, zoneTurn,
+  dayAfter, dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, runShellDeferrals, SET_B8, shellDeferralProblems, shellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn,
 } from './board-live';
 import { SET_DEFERS, SET_REOPENS } from '@shared/task-board/model';
 
@@ -939,5 +939,52 @@ describe('B8’s steps: the reader at 8, the day’s turn by the zone, a deferra
   it('writes the page’s title over its open blocking tasks', () => {
     expect(pageTitleOf(2)).toBe('(2) Tasks');
     expect(pageTitleOf(0)).toBe('Tasks');
+  });
+});
+
+describe('B8’s terminal step, shared by both rigs', () => {
+  const said = (verdict: Record<string, unknown>) => `key 5eed\n${JSON.stringify({ v: 1, ...verdict })}\n`;
+  const answers: Record<string, { status: number; stdout: string; stderr: string }> = {
+    defer: { status: 0, stdout: said({ act: 'defer', verdict: 'applied', task: 't7' }), stderr: '' },
+    undefer: { status: 0, stdout: said({ act: 'undefer', verdict: 'applied', task: 't7' }), stderr: '' },
+    'undefer-again': { status: 3, stdout: said({ act: 'undefer', verdict: 'open', task: 't7' }), stderr: '' },
+    revise: { status: 0, stdout: 't7 revision 2\n', stderr: '' },
+    stale: { status: 3, stdout: said({ act: 'defer', verdict: 'stale', task: 't7', revision: 2 }), stderr: '' },
+    'until-past': { status: 3, stdout: said({ act: 'defer', verdict: 'refused', reason: 'until-past' }), stderr: '' },
+  };
+
+  it('reads a verdict from a JSON last line alone: a revise’s words are no verdict, and do not throw', () => {
+    expect(verdictLine(answers.defer!.stdout)).toMatchObject({ verdict: 'applied' });
+    expect([verdictLine('t7 revision 2\n'), verdictLine(''), verdictLine('[1]'), verdictLine('null')]).toEqual([null, null, null, null]);
+  });
+
+  it('holds the revise to the line it prints, and each door verb to its exit and verdict', () => {
+    const steps = shellDeferrals('t7', '2099-12-10', 'New title');
+    expect(steps.map((step) => step.name)).toEqual(['defer', 'undefer', 'undefer-again', 'revise', 'stale', 'until-past']);
+    for (const step of steps) expect(shellDeferralProblems(step, answers[step.name]!), step.name).toEqual([]);
+    const revise = steps.find((step) => step.name === 'revise')!;
+    expect(revise.asAsker).toBe(true);
+    expect(shellDeferralProblems(revise, { status: 0, stdout: 't7 revision 3\n', stderr: '' })).toEqual(['revise: printed "t7 revision 3", not "t7 revision 2"']);
+    expect(shellDeferralProblems(steps[4]!, { status: 0, stdout: said({ act: 'defer', verdict: 'applied', task: 't7' }), stderr: '' })).toEqual(['stale: exit 0, not 3', 'stale: verdict "applied", not "stale"', 'stale: revision undefined, not 2']);
+    expect(shellDeferralProblems(steps[0]!, { status: 2, stdout: '', stderr: 'usage\n' })).toEqual(['defer: exit 2, not 0 (usage)', 'defer: no verdict on its last line']);
+  });
+
+  it('runs the six in order, the asker’s session for the revise alone, the board read once after the first defer; and stops at the first wrong answer', async () => {
+    const calls: { args: string[]; extra: Record<string, string> }[] = [];
+    const after: number[] = [];
+    const shell = async (args: string[], extra: Record<string, string>) => {
+      calls.push({ args, extra });
+      const name = ['defer', 'undefer', 'undefer-again', 'revise', 'stale', 'until-past'][calls.length - 1]!;
+      return answers[name]!;
+    };
+    const run = await runShellDeferrals(shell, { task: 't7', until: '2099-12-10', title: 'New title', asker: { CLAUDE_CODE_SESSION_ID: 's' }, afterDefer: async (at) => after.push(at) });
+    expect(calls.map((call) => call.args.slice(0, 3).join(' '))).toEqual(['task defer t7@1', 'task undefer t7', 'task undefer t7', 'task revise t7', 'task defer t7@1', 'task defer t7@2']);
+    expect(calls.map((call) => Object.keys(call.extra).length)).toEqual([0, 0, 0, 1, 0, 0]);
+    expect(after).toHaveLength(1);
+    expect(run.ran.revise).toEqual({ status: 0, answer: null, printed: 't7 revision 2' });
+    let n = 0;
+    const wrong = async () => (++n === 2 ? { status: 3, stdout: said({ act: 'undefer', verdict: 'open', task: 't7' }), stderr: '' } : answers.defer!);
+    await expect(runShellDeferrals(wrong, { task: 't7', until: '2099-12-10', title: 'x', asker: {}, afterDefer: async () => 0 })).rejects.toThrow('undefer: exit 3, not 0');
+    expect(n).toBe(2);
   });
 });
