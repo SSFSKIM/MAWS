@@ -3,14 +3,22 @@
 // holds the highest revision it has heard, never draws an answer stamped lower, re-asks on a raise only while a tool
 // shows the key, empties at once on a raise that says the reader's view could have shrunk, and forgets a level whose
 // disclosure closed.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { MawsBridge } from '@shared/ipc/schema';
 import type { Peer, PeersRead } from '@shared/peers/model';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { connectPeers, keepLevel, retryPeers, showLevel, showPeers, touchPeers, usePeers } from './store';
 import { resetThreadStanding, useThreadStanding } from '../../sessions/thread-standing'; // M3
+
+// The window's own client, which the app never hands the store: its first use takes it. A case points it at a fake.
+const windowClient = vi.hoisted(() => ({ current: null as MawsBridge | null }));
+vi.mock('../../ipc/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../ipc/client')>()),
+  ipc: { invoke: (...args: never[]) => (windowClient.current!.invoke as (...a: never[]) => unknown)(...args), on: (...args: never[]) => (windowClient.current!.on as (...a: never[]) => unknown)(...args) },
+}));
 
 const S = at('app-s' as AppSessionId);
 const P = at('app-p' as AppSessionId);
@@ -57,6 +65,24 @@ describe('the shown session', () => {
     expect(fake.invoked('peers.watch')).toEqual([{ on: true, appSessionId: S }]);
     two();
     expect(fake.invoked('peers.watch')).toEqual([{ on: true, appSessionId: S }, { on: false, appSessionId: S }]);
+  });
+});
+
+// The app connects no client: the first session a tool shows in a window's life takes the window's own, and its answer
+// is drawn (2026-12-06: taking it emptied what that show had just registered, so the first Peers opened stayed blank).
+describe('the window’s own client', () => {
+  it('draws the first answer of the first session shown, and asks again at a raise while it is shown', async () => {
+    off(); // nothing connected, as in the app
+    const own = fakeClient({ 'peers.watch': undefined });
+    windowClient.current = own.client;
+    const release = await shown();
+    expect(own.invoked('peers.list')).toEqual([{ appSessionId: S }]);
+    await own.reply('peers.list', read(3, [peer(P)]));
+    expect(answer(S)).toEqual(read(3, [peer(P)]));
+    own.event('peers.changed', { revision: 4, reader: false });
+    expect(own.pending('peers.list')).toBe(1);
+    release();
+    expect(own.invoked('peers.watch')).toEqual([{ on: true, appSessionId: S }, { on: false, appSessionId: S }]);
   });
 });
 
