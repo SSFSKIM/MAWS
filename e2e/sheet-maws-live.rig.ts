@@ -43,7 +43,6 @@ import { basename, join } from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
 import { daemonPaths } from '@shared/daemon/files';
 import type { AppSessionId } from '@shared/graph/ids';
-import { GATEWAY_AUTH_TOKEN } from '../src/engine-host/launch';
 import { RECHECK_MS, RING_STILL_MS, SHEET_RING, SHEET_RING_DROP, SHEET_SENTENCE } from '../src/shared/maws/sheet-ring';
 import { FULL_MAWS_TOOL_SET } from '../src/shared/maws/tool-set';
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy';
@@ -59,7 +58,7 @@ import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/s
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
-  commitOf, deliveriesIn, gatewayHeaders, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
+  commitOf, deliveriesIn, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
   settingsOfSpawn, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
   type MawsScratch, type RecordState, type Scratch,
 } from './support/sheet-live';
@@ -1555,8 +1554,6 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
     const given = { doperpowers: commitOf(w.cfg.doperpowers), sminos: pluginVersion(w.s.plugins.main), capUsd: w.cfg.capUsd, engine: versionOf(w.cfg.engine) };
     console.log(`[sheet-maws-live c9-html] plugin ${given.doperpowers}, cap US$${given.capUsd}`);
     note('given', { ...given, bound: GUARD_BOUND, ...spend(w) });
-    // the gateway serves the model the price is for, or nothing paid starts
-    note('preflight', { servedBy: await w.stub.preflight(gatewayHeaders(GATEWAY_AUTH_TOKEN)), ...spend(w) });
     // every request from here is the scene's: one the guard refused, or its halt, fails it, naming it, through the turn's
     // end and before the scene passes
     const ours = w.stub.requests.length;
@@ -1595,7 +1592,7 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
     });
     // what the scene's session still has in flight is booked before its verdict (a paid side request among it)
     await w.stub.settle(SETTLE_MS);
-    note('settled', spend(w));
+    note('settled', { ...spend(w), preflight: w.stub.preflighted(), halted: w.stub.halted() });
     refusals();
   });
 });

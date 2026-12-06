@@ -92,6 +92,8 @@ export interface ModelStub {
   // the run's end, before its verdict and its spend are written: no request is taken after it (each is answered 503,
   // `closed`), the ones in flight are waited for up to `timeoutMs`, and any still out is booked at its bound and halts
   finish(timeoutMs: number): Promise<void>;
+  // the preflight's outcome once it has an answer (or failed), for the run's record: the model served, the status
+  preflighted(): { servedBy: string | null; status: number; costUsd: number; error?: string } | null;
   // the same wait and booking without closing, for a scene's end in a run that goes on
   settle(timeoutMs: number): Promise<void>;
   // why no request goes on any more (a preflight or an answer served by another model, an answer that could not be
@@ -177,6 +179,10 @@ export function countedBoundOf(tokens: number, maxTokens: number, price: StubPri
   return (prompt * Math.max(price.input * 2, price.cacheWrite, price.cacheRead) + maxTokens * price.output) * long / 1_000_000;
 }
 
+// The system block every request of Claude Code's opens with: a gateway may serve its models only to requests that carry
+// Claude Code's identity, so the preflight carries it, with the first engine request's own headers
+export const CLAUDE_CODE_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude.";
+
 // What count_tokens takes of a Messages request
 const COUNTED = ['messages', 'system', 'tools', 'tool_choice', 'thinking'] as const;
 // The fields of a request that carry no prompt; any other the count does not take (an `output_config`'s schema, say) is
@@ -244,6 +250,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
   let halted: string | null = null; // why no request goes on any more
   let closing = false; // the run's finish has begun: nothing more is taken
   let preflighted: Promise<string> | null = null; // the one preflight, once begun
+  let preflightRecord: { servedBy: string | null; status: number; costUsd: number; error?: string } | null = null;
   const bookers = new Map<number, (cost: number, unaccounted: string | null) => void>(); // each in-flight request's booking
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -433,11 +440,15 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     const f = opts.forward;
     if (!f) throw new Error('the model stub has no real model to preflight');
     if (halted !== null) throw new Error(`no request goes on to the real model: ${halted}`);
-    const body = JSON.stringify({ model: f.model, max_tokens: 1, messages: [{ role: 'user', content: '.' }] });
+    const body = JSON.stringify({ model: f.model, max_tokens: 1, system: [{ type: 'text', text: CLAUDE_CODE_IDENTITY }], messages: [{ role: 'user', content: '.' }] });
     const bound = boundOf(body, 1, f.price);
     if (spent + reservedUsd() + bound > f.capUsd) throw new Error(`the live run's cap of US$${f.capUsd} leaves no room for its preflight`);
+    const before = spent;
+    let answered = 0;
     const fail = (why: string): never => {
-      halted = `the preflight under ${f.model} ${why}`;
+      // a 429 is the gateway's refusal to serve: the run is not run, and nothing paid goes on
+      halted = answered === 429 ? `not run: the gateway answered the preflight under ${f.model} 429 ${why}` : `the preflight under ${f.model} ${why}`;
+      preflightRecord = { servedBy: null, status: answered, costUsd: spent - before, error: halted };
       throw new Error(halted);
     };
     const { status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
@@ -455,6 +466,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       if ((error as NodeJS.ErrnoException).code !== 'ECONNREFUSED') spent += bound;
       return fail(`failed: ${String(error)}`);
     });
+    answered = status;
     let parsed: { model?: unknown; usage?: StubUsage } = {};
     try {
       parsed = JSON.parse(text) as typeof parsed;
@@ -462,7 +474,9 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       // judged below
     }
     const usage = usageOf(parsed.usage);
-    if (status >= 400) return fail(`was answered ${status}: ${text.slice(0, 500)}`); // an error answer is not billed
+    // an error answer is not billed
+    if (status === 429) return fail(`(${text.slice(0, 300)})`);
+    if (status >= 400) return fail(`was answered ${status}: ${text.slice(0, 500)}`);
     if (usage === null) {
       spent += bound;
       return fail(`was answered ${status} with no usage that can be accounted; its bound is booked`);
@@ -471,6 +485,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     const servedBy = typeof parsed.model === 'string' ? parsed.model : null;
     if (servedBy === null) return fail(`was answered ${status} naming no model`);
     if (f.served && !f.served.test(servedBy)) return fail(`was served by ${servedBy}, which the price is not for`);
+    preflightRecord = { servedBy, status, costUsd: spent - before };
     return servedBy;
   }
 
@@ -500,6 +515,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     spentUsd: () => spent,
     reservedUsd,
     preflight,
+    preflighted: () => preflightRecord,
     finish,
     settle,
     halted: () => halted,

@@ -75,8 +75,9 @@ export const HAIKU: { model: string; price: StubPrice; served: RegExp } = {
  * forward): before each, what was spent, what is in flight and the most this request can cost (its prompt by the
  * gateway's own count) are added, and it goes on only within `capUsd`; an answer the price is not for stops it. Sent
  * on under HAIKU's model, whatever the engine asked for. `script` decides which requests go on (all, by default). The
- * guard preflights before its first forward by itself; a scene may call `preflight` first to record what was served
- * (GUARD_BOUND says why). A scene ends with the guard's `finish` (or `settle`), then guardClean.
+ * guard preflights before its first forward by itself, from that first engine request (its headers and Claude Code's
+ * system block, which the gateway serves its models to), and records what was served (`preflighted`); a 429 on it is a
+ * run not run (GUARD_BOUND says why). A scene ends with the guard's `finish` (or `settle`), then guardClean.
  */
 export function liveGuard(gateway: string, capUsd: number, script: ModelStubOptions['script'] = () => ({ forward: true })): Promise<ModelStub> {
   return startModelStub('ok', { script, forward: { url: gateway, model: HAIKU.model, price: HAIKU.price, capUsd, count: true, served: HAIKU.served, inFlightCapUsd: IN_FLIGHT_CAP_USD } });
@@ -100,9 +101,6 @@ export const LIVE_MAX_OUTPUT_TOKENS = 4_096;
 
 /** How long a run's end waits for the guard's requests in flight to settle before booking them at their bound. */
 export const SETTLE_MS = 60_000;
-
-/** The headers a preflight reaches the gateway with: the token the engine sends (a marker the gateway accepts). */
-export const gatewayHeaders = (token: string | undefined): Record<string, string> => (token ? { authorization: `Bearer ${token}` } : {});
 
 /**
  * The guard's verdict, checked while a scene waits and again before it is declared passed, after the guard's `finish`

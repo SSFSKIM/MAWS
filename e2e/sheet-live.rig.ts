@@ -44,7 +44,7 @@ import { asTheRigDraws, cardOf, closeNotices, needsYouRow, openLookSession, open
 import type { ModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
 import {
-  README, commitOf, envelopes, gatewayHeaders, guardClean, guarded, GUARD_BOUND, SETTLE_MS, hasRecord, idle, inboxLines, keepRecord, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
+  README, commitOf, envelopes, guardClean, guarded, GUARD_BOUND, SETTLE_MS, hasRecord, idle, inboxLines, keepRecord, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
   scratchRoot, processIdentity, SHEET_TOOL, sheetCalls, show, spawnSurface, stopSurface, surfaceRegistered, Terminals, transcriptRows, until, writeScratch, type LiveConfig, type Scratch, type TranscriptRow,
 } from './support/sheet-live';
 
@@ -97,7 +97,6 @@ test('the question sheet live: a terminal session asks on its sheet and is answe
       await guard.finish(SETTLE_MS); // what is in flight booked before the verdict and the spend are written
       await guard.close();
     });
-    log('preflight', { servedBy: await guard.preflight(gatewayHeaders(config.gateway.ANTHROPIC_AUTH_TOKEN)) });
     const root = scratchRoot();
     own('the scratch root', () => removeScratch(root, config.keep));
     const scratch = (s = writeScratch(guarded(config, guard), root));
@@ -450,6 +449,7 @@ function guardRecord(guard: ModelStub): Record<string, unknown> {
     bound: GUARD_BOUND,
     spentUsd: Number(guard.spentUsd().toFixed(5)),
     halted: guard.halted(),
+    preflight: guard.preflighted(), // sent by the guard before its first forward, as the engine sends
     requests: guard.requests.map((r) => ({ n: r.n, main: r.main, answered: r.answered, maxTokens: r.body.max_tokens, ...(r.forwarded && { servedBy: r.forwarded.servedBy, status: r.forwarded.status, boundUsd: Number(r.forwarded.boundUsd.toFixed(5)), boundBy: r.forwarded.boundBy, costUsd: Number(r.forwarded.costUsd.toFixed(5)), usage: r.forwarded.usage }), ...(r.error !== undefined && { error: r.error.slice(0, 400) }) })),
   };
 }
@@ -484,8 +484,6 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
       await started.finish(SETTLE_MS); // what is in flight booked before the verdict and the spend are written
       await started.close();
     });
-    // the gateway serves the model the price is for, or nothing paid starts
-    log('c9-html/preflight', { servedBy: await started.preflight(gatewayHeaders(config.gateway.ANTHROPIC_AUTH_TOKEN)) });
     const root = scratchRoot();
     own('the scratch root', () => removeScratch(root, config.keep));
     const scratch = (s = writeScratch(guarded(config, started), root));
