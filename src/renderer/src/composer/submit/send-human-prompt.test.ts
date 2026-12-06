@@ -334,4 +334,22 @@ describe('a prompt kept for after the running turn (when: after)', () => {
     expect(await sendWithoutAcquiring(APP, 'fold in', { origin: 'composer' }, fake.client)).toMatchObject({ disposition: 'steered' });
     expect(fake.invoked('session.steer')).toEqual([{ appSessionId: APP, content: 'fold in', priority: 'next' }]);
   });
+
+  // Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8): main decides the resume of a session on another
+  // machine, at the act's turn, so a send that may not acquire carries the rule there, and main's refusal is the seam's
+  // not running, the words the boundary takes the stopped route on
+  it('carries acquire never to main as the send’s resume rule, and answers main’s refusal as not running', async () => {
+    ready({ turn: humanTurn }); // what the page last saw: a turn running
+    const fake = fakeClient({ 'session.queue.list': { entries: [], paused: false } });
+    const steering = sendWithoutAcquiring(APP, 'fold in', { origin: 'peer', acquire: 'never' }, fake.client);
+    await vi.waitFor(() => expect(fake.pending('session.steer')).toBe(1));
+    expect(fake.invoked('session.steer')).toEqual([{ appSessionId: APP, content: 'fold in', priority: 'next', resume: 'never' }]);
+    await fake.fail('session.steer', 'The session is not running', 'internal', { refusal: 'not-running' });
+    expect(await steering).toEqual({ disposition: 'refused', started: false, reason: NOT_RUNNING });
+    const sending = sendWithoutAcquiring(APP, 'later', { origin: 'peer', acquire: 'never', when: 'after' }, fake.client);
+    await vi.waitFor(() => expect(fake.pending('session.send')).toBe(1));
+    expect(fake.invoked('session.send')).toEqual([{ appSessionId: APP, content: 'later', resume: 'never' }]);
+    await fake.fail('session.send', 'The session is not running', 'internal', { refusal: 'not-running' });
+    expect(await sending).toEqual({ disposition: 'refused', started: false, reason: NOT_RUNNING });
+  });
 });

@@ -65,6 +65,8 @@ export interface PeersDeps {
 export interface Peers {
   /** The answer `peers.list` gives, for the session `bare` names on `machine`. */
   list(machine: MachineRef, bare: string): Promise<PeersRead>;
+  /** The answer `peers.standing` gives, for the remote lane B adapter's resume of a thread (§9). */
+  standing(machine: MachineRef, bare: string): Promise<Standing>;
   revision(): number;
   holding(): boolean;
   stop(): void;
@@ -333,6 +335,7 @@ export function startPeers(deps: PeersDeps): Peers {
 
   return {
     list,
+    standing,
     revision: () => revision,
     holding: () => held,
     stop() {

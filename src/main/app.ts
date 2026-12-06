@@ -519,6 +519,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // The org rows (made below, over the spine's view) say which of a machine's sessions are lane A: O9's, never placed here.
   let laneOfRow: (machine: MachineRef, session: string) => 'A' | 'B' | null = () => null;
   let othersRow: (machine: MachineRef, session: string) => boolean = () => false; // board #525
+  // the Peers spec (§9): a thread's standing for a send's resume, Peers' own read (started below); unread until then
+  let standingOf: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> = async () => 'unknown';
   const artifactMachines = new ArtifactMachines(); // P5 O7 M5a (src/main/artifacts/machines.ts)
   // P5 O4 M2: the window that shows a page, for the connectors' window veto (P5 O7 M5c: per RL2 machine too)
   const windowShownOf = (client: ClientRef) => {
@@ -531,6 +533,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     layout,
     laneOf: (machine, session) => laneOfRow(machine, session),
     othersOf: (machine, session) => othersRow(machine, session), // board #525
+    standing: (machine, session) => standingOf(machine, session), // the Peers spec, §9
     remote: (ref) => machines.remote(ref),
     onRemote: (listener) => machines.onRemote(listener),
     emit: (machine, name, payload) => void emitFrom(machine, name, payload),
@@ -809,6 +812,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     register: registerMainHandler,
     log: (line) => console.log(line),
   });
+  standingOf = (machine, session) => peers.standing(machine, session);
   shutdown.add('peers', () => peers.stop());
   // P5 O8 M6b: a session's reach (src/main/org/policy.ts): another machine's over its link, this Mac's over its own
   // endpoint's local door (mawsd's main-only endpoint.local.*, through main's own route); after each act the rows read
