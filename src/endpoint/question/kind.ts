@@ -7,10 +7,10 @@
 // **The stamp** reads no record and loads no spine: the sheet's root as listed with each record's files' stamp, whether
 // the kind is on, and the membership part (every session the endpoint holds, its lane, access, resolved owners and
 // project, with the machine's owners), and a fingerprint of QS8's secret as held now (the private ids a read makes are
-// keyed under it; `none` until a read makes it). It is null while sminos's link is not whole (`linked()`): the records
-// then are what a link left behind and prove nothing of a session turned private. Nor is it made from owners whose head no longer
-// stands at its last step: the engine asks the stamp again before each upload, and one that matched an old read's would
-// send that read's records to an audience the head has since narrowed.
+// keyed under it; `none` until a read makes it, and gives nothing under that stamp). It is null while sminos's link is
+// not whole (`linked()`): the records then are what a link left behind and prove nothing of a session turned private.
+// Nor is it made from owners whose head no longer stands at its last step: the engine asks the stamp again before each
+// upload, and one that matched an old read's would send that read's records to an audience the head has since narrowed.
 //
 // **A read** is bound to a stamp call of its own (QS4): before its first await it takes the binding of the latest stamp
 // call begun (the membership part and the root's listing with each record's files' stamp, as that call made them); it
@@ -63,7 +63,8 @@ const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null, priv
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /**
  * What the stamp carries of QS8's secret: a digest under it of a fixed label, never the secret, and only in the stamp,
- * which stays on this machine. `none` where none is held yet; the read that makes one moves the next stamp.
+ * which stays on this machine. `none` where none is held yet: the read that makes one gives nothing, and the next stamp
+ * moves.
  */
 const fingerprint = (secret: Uint8Array | null): string => (secret === null ? 'none' : createHmac('sha256', secret).update('maws question-secret fingerprint').digest('hex'));
 
@@ -188,11 +189,14 @@ export class QuestionKind {
         if (liveIds(sheet.model).length === 0) continue;
         secret ??= this.#deps.secret.make();
         if (secret === null) return null; // no enrollment held: no id can be made that stays the same
-        // a secret other than the one its stamp fingerprinted makes other ids than that stamp stands for; one made now,
-        // where the stamp held none, moves the stamp the engine asks again before it sends anything more of this read
-        if (bound !== 'none' && fingerprint(secret) !== bound) return null;
-        // nothing else tells of a secret made: the watch is, so a pass stamps it and holds its list under that stamp
-        if (bound === 'none') queueMicrotask(() => this.#tell());
+        // a secret other than the one its stamp fingerprinted makes other ids than that stamp stands for
+        if (fingerprint(secret) !== bound) {
+          // one made now, where the stamp held none: nothing else tells of it, so the watch is, and the pass it asks for
+          // stamps its fingerprint and sends the first ids under that stamp. None goes under `none`, which a list with
+          // no record to upload could be finished and kept under, then sent again by a daemon that lost the secret
+          if (bound === 'none') queueMicrotask(() => this.#tell());
+          return null;
+        }
         counted.ids.add(privateNoticeId(secret, sheet.storage, newestQuestion(sheet.model)!));
         continue;
       }

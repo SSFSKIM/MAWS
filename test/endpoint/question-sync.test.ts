@@ -728,6 +728,31 @@ describe('question-secret.json (QS8), kept as store-synced.json is', () => {
     expect(fs.existsSync(join(aside, 'question-secret.json'))).toBe(true);
   });
 
+  it('sends no list from the read that makes the secret under a stamp that held none: the first ids go under the stamp that fingerprints it', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S, { access: 'private' }));
+    // the first read, once it has read the records, arms a hold on the next owner lookup: the next pass's stamp
+    let release!: () => void;
+    m.source.gate = Promise.resolve();
+    m.source.onGated = () => {
+      m.source.onGated = null;
+      m.owners.gate = new Promise<void>((resolve) => (release = resolve));
+    };
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await until(() => m.owners.gate === null && m.source.onGated === null, 'the next pass’s stamp held');
+    expect(fs.existsSync(join(m.stateDir, 'question-secret.json'))).toBe(true);
+    expect(m.hub.calls('list')).toEqual([]); // nothing went under the stamp that held no secret
+    m.source.gate = null;
+    release();
+    const secret = EndpointState.open(m.stateDir).questionSecret(EndpointState.open(m.stateDir).storeOf()!)!;
+    await until(() => m.hub.list(KIND) !== null, 'the first list');
+    await d.idle();
+    expect(m.hub.calls('list')[0]!.body).toMatchObject({ status: { private: [{ owners: [OWNER], count: 2, notices: [privateNoticeId(secret, S, 'q2')] }] } });
+  });
+
   it('moves the stamp where the secret is lost across a restart that keeps store-synced.json, so the next list carries the new ids', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
