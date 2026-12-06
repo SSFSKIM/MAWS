@@ -25,7 +25,7 @@
 // view for the tab's life, and of it only each tab's class and sort kept in the browser (./view.ts), read again at a
 // pairing's end, so a project or a tag chosen under one pairing goes with it.
 import type { BoardRead, TaskRead } from '@shared/task-board/model';
-import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesDeferOf as takesDeferOfReads, takesFilesOf as takesFilesOfReads, takesReopenOf as takesReopenOfReads, type ReadMark, type Serial } from '@shared/task-board/reads';
+import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesDeferOf as takesDeferOfReads, takesDismissOf as takesDismissOfReads, takesFilesOf as takesFilesOfReads, takesReopenOf as takesReopenOfReads, type ReadMark, type Serial } from '@shared/task-board/reads';
 import type { BoardView } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../../../../src/renderer/src/task-board';
 import type { BoardAnswer, BoardApi, TaskAnswer } from '../api';
@@ -65,6 +65,7 @@ export interface BoardStore {
   takesReopen(): boolean; // B6's W19: a snapshot read of this connection's present generation says the door takes a reopen
   takesFiles(): boolean; // B7's Y23: a snapshot read of this connection's present generation says the door and the service take files
   takesDefer(): boolean; // B8's L16: a snapshot read of this connection's present generation says the door and the service take a deferral
+  takesDismiss(): boolean; // B8's L36: a snapshot read of this connection's present generation says the door and the service take a dismissal
   remember(update: (memory: BoardMemory) => BoardMemory): void;
   setView(view: BoardView): void; // the person changed the view: the tab's, and its class and sort kept in the browser
 }
@@ -90,6 +91,9 @@ export const takesFilesOf: (state: BoardState) => boolean = takesFilesOfReads;
 
 /** B8's L16: the door and the service take a deferral, as a snapshot read of the open connection's present generation said (@shared/task-board/reads). */
 export const takesDeferOf: (state: BoardState) => boolean = takesDeferOfReads;
+
+/** B8's L36: the door and the service take a dismissal, as a snapshot read of the open connection's present generation said (@shared/task-board/reads). */
+export const takesDismissOf: (state: BoardState) => boolean = takesDismissOfReads;
 
 /** P12: MAWS on this machine starts a MAWS-run session an act asked to wake, as the last snapshot read said; false where absent. */
 export const wakesMawsOf = (state: BoardState): boolean => state.board?.ok === true && state.board.wakesMaws === true;
@@ -243,6 +247,7 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     takesReopen: () => takesReopenOf(state),
     takesFiles: () => takesFilesOf(state),
     takesDefer: () => takesDeferOf(state),
+    takesDismiss: () => takesDismissOf(state),
     remember(update) {
       set({ memory: update(state.memory) });
     },

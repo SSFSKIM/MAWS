@@ -13,6 +13,7 @@
 // board read drawn carries deferrals (`showsLater`), the tabs are Open, Later and Closed, Open and Later each with its
 // count; Later lists the deferred open tasks as Open lists the others, under the Open tab's toolbar, each row's second
 // line ending with its day. Elsewhere the tabs are the two they were, and every open task is under Open.
+// B8's M6 (§47, K54): a Closed row says who closed a done task, by the words a closed card's head says.
 import { DropdownMenu, Tabs } from 'radix-ui';
 import type { MouseEvent, ReactNode } from 'react';
 import { boardCounts, TASK_MARK } from '@shared/task-board/counts';
@@ -21,7 +22,7 @@ import { BOARD_CLASSES, changedAt, CLOSED_SORTS, closedRows, laterRows, OPEN_SOR
 import { NamedGlyph } from '../ui/glyph';
 import { BOARD_WORDS as W } from './copy';
 import type { BoardMemory } from './memory';
-import { ageOf, askerName, dueOf, laterDay, projectOf, stateWord, subagentOf } from './words';
+import { ageOf, askerName, closedHowOf, closerOf, dueOf, laterDay, projectOf, stateWord, subagentOf } from './words';
 
 export type BoardTab = 'open' | 'later' | 'closed';
 
@@ -155,8 +156,8 @@ function OpenSecond({ task, now }: { task: BoardTask; now: number }) {
 function ClosedSecond({ task, now }: { task: BoardTask; now: number }) {
   return (
     <span className="flex min-w-0 items-baseline gap-2 pl-[30px] text-ui-sm text-fg-muted">
-      <span className="min-w-0 truncate" data-task-who="">
-        {joined([task.closed === null ? null : W.closedHow[task.closed.how], projectOf(task), askerName(task)])}
+      <span className="min-w-0 truncate" data-task-who="" data-task-closer={task.closed?.how === 'done' ? closerOf(task.closed).who : undefined}>
+        {joined([task.closed === null ? null : closedHowOf(task.closed), projectOf(task), askerName(task)])}
       </span>
       <span data-task-age="" className="ml-auto flex-none whitespace-nowrap tabular-nums">
         {joined([W.createdAge(ageOf(task.createdAt, now)), task.closed === null ? null : W.closedAge(ageOf(task.closed.at, now))])}

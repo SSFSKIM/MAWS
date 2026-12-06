@@ -54,7 +54,7 @@ export const BOARD_WORDS = {
   unknown: (asker: string) => `This Mac cannot tell whether ${asker} is running. It reads what you did at its next start.`, // own: an `unknown` target
   // K12: a stale refusal, above the task's new text; the typed note stays
   // B6's K28: a Reopen's, which keeps its reason in the field
-  stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.', reopen: 'The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.', defer: 'The task changed before your Defer arrived, so nothing was applied. Read it again, then choose Defer.' }, // the decline's own; the Defer's B8's own (K50)
+  stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.', reopen: 'The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.', defer: 'The task changed before your Defer arrived, so nothing was applied. Read it again, then choose Defer.', dismiss: 'The task changed before your Dismiss arrived, so nothing was applied. Your note is kept. Read it again, then choose Dismiss.' }, // the decline's own; the Defer's B8's own (K50); the Dismiss's B8's own (K57)
   unknownTask: 'This task is no longer on this Mac’s board, so nothing was applied.', // own: a verdict `unknown`
   keyReused: 'Nothing was applied. Press it again to send it anew.', // own: a verdict `refused` (a key used before)
   // An act that did not reach the door, or that it never answered (P11): the same line is offered again
@@ -174,6 +174,17 @@ export const BOARD_WORDS = {
   deferredIt: (day: string | null) => (day === null ? 'deferred it, no date' : `deferred it until ${day}`), // own (K49), after "You"
   untilPast: 'That day has already come. Pick a later one.', // own (K50)
   deferNotRead: 'Reading the board again before a Defer or a Move to Open can be sent.', // own: a host that no longer knows the door takes one, at the press (L16)
+  // The Task Board's B8, M6 ("The look", K53 to K59): Dismiss, and who closed a task. The owner's words are marked by
+  // their settlement; the rest are the plan's own, for the owner to see in its pictures (M6)
+  dismiss: 'Dismiss', // K53, the owner's ("silently dismiss"): directly before Done
+  dismissTitle: 'Close it as done. Nobody is told.', // own (K53): Dismiss's title
+  dismissFiles: 'A dismissal carries no file. Remove it, or choose Done.', // own (K53, L39): its title while a file is attached
+  doneBy: (name: string) => `Done by ${name}`, // K54: a task a session marked done, by the name the board draws for it
+  dismissed: 'Dismissed', // K54: a task the person dismissed
+  nobodyTold: 'Nobody was told.', // own (K55): under a dismissal's note
+  dismissedIt: 'dismissed it', // own (K56), after "You": a dismissal a reopen undid
+  keptAnySession: 'Any session can reopen it. It is kept for 30 days.', // K58, after the owner's R49: a done card that offers no Reopen, over the set's version 9
+  dismissNotRead: 'Reading the board again before a Dismiss can be sent.', // own: a host that no longer knows the door takes one, at the press (L36)
 } as const;
 
 // A file's size as `sminos task show` prints it (the Task Board's B7, §29 as built): bytes under 1 KB, whole KB under

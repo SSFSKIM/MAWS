@@ -38,7 +38,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, TaskRead } from '@shared/task-board/model';
-import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesDeferOf as takesDeferOfReads, takesFilesOf as takesFilesOfReads, takesReopenOf as takesReopenOfReads, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
+import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesDeferOf as takesDeferOfReads, takesDismissOf as takesDismissOfReads, takesFilesOf as takesFilesOfReads, takesReopenOf as takesReopenOfReads, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
 import { DEFAULT_BOARD_VIEW, readBoardView, type BoardView } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../task-board';
 import { sameValue } from './same'; // perf-under-load M7
@@ -83,6 +83,9 @@ export const takesFilesOf: (state: TaskBoardState) => boolean = takesFilesOfRead
 /** B8's L16: the door and the service take a deferral, as a snapshot read of the link's present generation said (@shared/task-board/reads). */
 export const takesDeferOf: (state: TaskBoardState) => boolean = takesDeferOfReads;
 
+/** B8's L36: the door and the service take a dismissal, as a snapshot read of the link's present generation said (@shared/task-board/reads). */
+export const takesDismissOf: (state: TaskBoardState) => boolean = takesDismissOfReads;
+
 /** Q7: MAWS on this machine starts a MAWS-run session an act asked to wake, as the board's state last said; false while off or unknown. */
 export const wakesMawsOf = (state: Pick<TaskBoardState, 'state'>): boolean => state.state?.on === true && state.state.wakesMaws;
 
@@ -119,6 +122,8 @@ export const taskBoard = {
   takesFiles: (): boolean => takesFilesOf(useTaskBoard.getState()),
   /** B8's L16: a snapshot read of the link's present generation says the door and the service take a deferral. */
   takesDefer: (): boolean => takesDeferOf(useTaskBoard.getState()),
+  /** B8's L36: a snapshot read of the link's present generation says the door and the service take a dismissal. */
+  takesDismiss: (): boolean => takesDismissOf(useTaskBoard.getState()),
   /** The person changed the list's view: the window's at once, and kept (B6's W17). */
   setView: (view: BoardView): void => (controller === null ? useTaskBoard.setState({ view }) : controller.setView(view)),
   /** Applies an update to the board's memory as it stands now (B2's `onMemory`). */

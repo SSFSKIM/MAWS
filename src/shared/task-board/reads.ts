@@ -3,7 +3,7 @@
 // reader that queues a board store's reads. The local page's
 // store (apps/sheet-page/src/board/store.ts; B2's §12, P21) and the app's (src/renderer/src/stores/task-board.ts; B3's
 // §18, Q5) each held a copy of both; each now calls these and keeps its own exports.
-import { readTakesFiles, setTakesReopen, showsLater, type BoardRead, type BoardTask, type TaskRead } from './model';
+import { readTakesFiles, setTakesDismiss, setTakesReopen, showsLater, type BoardRead, type BoardTask, type TaskRead } from './model';
 
 // What a store knows of an applied read: when it was started, in one order that only grows and that every kind of read
 // shares (never the order answers arrive in, which a held request can reverse), and the generation of the connection it
@@ -82,6 +82,16 @@ export function takesFilesOf(reads: Pick<CardReads, 'live' | 'board' | 'marks'>)
  */
 export function takesDeferOf(reads: Pick<CardReads, 'live' | 'board' | 'marks'>): boolean {
   return reads.live !== null && showsLater(reads.board) && reads.marks.board?.fresh === reads.live;
+}
+
+/**
+ * Whether the door and the service beside the reader take a `dismiss` (the Task Board's B8, §47, L36), as `takesDeferOf`
+ * reads its own: the last snapshot read applied carries the set's version 9 or more and the service's word that it sends
+ * dismissals, started and applied in the open connection's present generation. A daemon of B8a passes `set` 9 on and
+ * says nothing of dismissals, and refuses the line in its own `readLine`.
+ */
+export function takesDismissOf(reads: Pick<CardReads, 'live' | 'board' | 'marks'>): boolean {
+  return reads.live !== null && reads.board?.ok === true && reads.board.dismisses === true && setTakesDismiss(reads.board.board.set) && reads.marks.board?.fresh === reads.live;
 }
 
 /**

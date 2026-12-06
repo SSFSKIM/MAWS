@@ -20,6 +20,7 @@
 // The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, L16, L20): whether the door and the
 // service take a `defer` and an `undefer` is read from the store's reads (`takesDefer`) as `takesReopen` is; such a line,
 // new or let go before, goes out only while it is, and a new one only for a task that is current, as a done's does.
+// B8's M6 (§47, L36, L39): a `dismiss` likewise, by the store's word that they take a dismissal (`takesDismiss`).
 //
 // A task's file (the Task Board's B7, §35, Y18) is read over the wire's `taskBoard.file` in pages of ATTACHED_PAGE_BYTES
 // until its size is read, each page's size and kind equal to the first's, and drawn from an object URL of the bytes,
@@ -82,10 +83,11 @@ export interface AppTaskBoardStore {
   takesReopen(): boolean; // the store's word that the door takes a reopen (B6's W19)
   takesFiles(): boolean; // the store's word that the link takes files (B7's Y23)
   takesDefer(): boolean; // the store's word that the door and the service take a deferral (B8's L16)
+  takesDismiss(): boolean; // the store's word that the door and the service take a dismissal (B8's L36)
   link(): number | null; // the store's generation of the link (its `live`), which a staging is admitted under
 }
 
-const theStore: AppTaskBoardStore = { current: taskBoard.current, wakesMaws: () => wakesMawsOf(useTaskBoard.getState()), takesReopen: taskBoard.takesReopen, takesFiles: taskBoard.takesFiles, takesDefer: taskBoard.takesDefer, link: () => useTaskBoard.getState().live };
+const theStore: AppTaskBoardStore = { current: taskBoard.current, wakesMaws: () => wakesMawsOf(useTaskBoard.getState()), takesReopen: taskBoard.takesReopen, takesFiles: taskBoard.takesFiles, takesDefer: taskBoard.takesDefer, takesDismiss: taskBoard.takesDismiss, link: () => useTaskBoard.getState().live };
 
 // The door is done with a line once it gave its act a verdict, a reopen's among them or a `file-missing` (B7's K39), or
 // refused the call whole (it never will take it)
@@ -274,6 +276,8 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
       if (carriesFiles(before?.line ?? line) && !store.takesFiles()) return { ok: false, why: 'failed', message: BOARD_WORDS.filesWait };
       // a deferral or a Move to Open, new or let go before, goes only where the door and the service are known to take it (L16)
       if (deferring(before?.line ?? line) && !store.takesDefer()) return { ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead };
+      // a dismissal, new or let go before, likewise where they are known to take it (L36)
+      if ((before?.line ?? line).act === 'dismiss' && !store.takesDismiss()) return { ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead };
       if (before === undefined && line.act !== 'reopen' && !store.current(line.task)) return { ok: false, why: 'failed', message: TASKS.notRead };
       const going = before ?? { line, out: 0, reached: false };
       unanswered.set(going.line.key, going);
@@ -297,6 +301,9 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     },
     get takesDefer() {
       return store.takesDefer();
+    },
+    get takesDismiss() {
+      return store.takesDismiss();
     },
     openLink: opening,
     openPath: (path, line, session, options) => openTaskPath(session, path, line, client.localMachine, options),

@@ -43,19 +43,26 @@
 // carries; the card's box is neither read nor moved by it. A deferred task's card says so under who asked, with its note,
 // and offers Move to Open. Both are held to a current card and to no line pending, as the three acts are (P21); while a
 // line is not sent, its Send again is the card's only action.
+//
+// The Task Board's B8, M6 (§47, K53 to K59; L38, L39): where the host says the connection takes a dismissal
+// (`canDismiss`), an open card's row of acts gains Dismiss directly before Done, drawn as Decline is: its line carries the
+// note and nothing else, so while a file is attached it cannot be pressed and says why. A done card's closing says who
+// closed it (`closerOf`): a session's note is drawn as an agent's words are, for that session, with what was sent where
+// another session's done was told, and a dismissal's note is the person's, with "Nobody was told." under it. The history
+// keeps a closing a reopen undid, and under the comment of another session's reopen what was sent of it.
 import { Checkbox, DropdownMenu } from 'radix-ui';
 import { useState } from 'react';
 import type { Root } from 'mdast';
 import { readBody, type BodyReading } from '@shared/task-board/body';
-import { isCalendarDay, isDeferred, setTakesReopen, type BoardFile, type BoardTask } from '@shared/task-board/model';
+import { isCalendarDay, isDeferred, setTakesDismiss, setTakesReopen, type BoardFile, type BoardTask } from '@shared/task-board/model';
 import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from '../attached-files';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { DRAFT_FILES_MAX, type DraftFile, type TaskMemory, wakeChoice } from './memory';
 import { TaskMarkdown, TaskWords, useFileHost } from './TaskMarkdown';
-import { askerName, askerSentence, closingOf, deferDays, dueOf, fullOf, historyOf, laterDay, projectOf, sentLine, shortDayOf, subagentOf, weekdayOf, whenOf } from './words';
+import { askerName, askerSentence, closedHowOf, closingOf, deferDays, dueOf, fullOf, historyOf, laterDay, projectOf, sentLine, shortDayOf, subagentOf, weekdayOf, whenOf, type HistoryEntry } from './words';
 
-export type TaskAct = 'done' | 'decline' | 'comment' | 'reopen' | 'defer' | 'undefer';
+export type TaskAct = 'done' | 'decline' | 'comment' | 'reopen' | 'defer' | 'undefer' | 'dismiss';
 
 /** A Defer's choice (B8's K45, K46): the day it returns (null: no date), and the menu's own wake box as it was left. */
 export interface Deferral {
@@ -79,6 +86,7 @@ export interface TaskCardProps {
   canAttach?: boolean; // B7's Y23: the host stages files and says its connection takes them (`takesFiles`); an open card then offers Attach
   files?: boolean; // B7's Y23: the read the task is drawn from allows its files (its `set` 7 or more and the service's `files`)
   canDefer?: boolean; // B8's L16: the host says the connection takes a deferral (`takesDefer`); an open card then offers Defer, a deferred one Move to Open
+  canDismiss?: boolean; // B8's L36, L39: the host says the connection takes a dismissal (`takesDismiss`); an open card then offers Dismiss
   now: number;
   onNote(note: string): void;
   onWake(wake: boolean): void;
@@ -171,9 +179,11 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
   return (
     <ol className="m-0 flex list-none flex-col gap-3 border-t border-border p-0 pt-3" aria-label={W.history}>
       {entries.map((entry) => (
-        <li key={`${entry.kind}-${entry.seq}`} data-task-event={entry.kind} className="flex min-w-0 flex-col gap-0.5">
+        <li key={`${entry.kind}-${entry.seq}`} data-task-event={entry.kind} data-task-closer={entry.kind === 'closed' ? entry.closer.who : undefined} className="flex min-w-0 flex-col gap-0.5">
           <div className="flex items-baseline gap-1.5 text-ui-sm text-fg-muted">
-            {entry.kind === 'agent' ? (
+            {entry.kind === 'closed' ? (
+              <ClosedBy entry={entry} />
+            ) : entry.kind === 'agent' ? (
               <>
                 <span className="font-medium text-fg">{entry.who}</span>
                 {entry.isNew && <span data-task-new="" className="font-medium text-accent">{W.new}</span>}
@@ -194,15 +204,17 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
             <span className="ml-auto tabular-nums">{whenOf(entry.at, now)}</span>
           </div>
           {entry.text !== '' &&
-            (entry.kind === 'person' || entry.kind === 'deferred' ? (
+            (entry.kind === 'person' || entry.kind === 'deferred' || (entry.kind === 'closed' && entry.closer.who !== 'session') ? (
               <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{entry.text}</p>
             ) : entry.kind === 'agent' ? (
               <TaskWords markdown={entry.text} host={host} session={entry.session} files={entry.files} />
+            ) : entry.kind === 'closed' && entry.closer.who === 'session' ? (
+              <TaskWords markdown={entry.text} host={host} session={entry.closer.session} />
             ) : (
               <TaskWords markdown={entry.text} host={host} session={task.askers[0]!.session} />
             ))}
-          {(entry.kind === 'agent' || entry.kind === 'person') && entry.files !== undefined && <AttachedFiles files={entry.files} host={fileHost} words={W.files} />}
-          {(entry.kind === 'person' || entry.kind === 'deferred') && entry.outcome !== null && (
+          {(entry.kind === 'agent' || entry.kind === 'person' || entry.kind === 'closed') && entry.files !== undefined && <AttachedFiles files={entry.files} host={fileHost} words={W.files} />}
+          {entry.kind !== 'withdrawn' && entry.outcome !== null && (
             <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
               {sentLine(task, entry.outcome)}
             </p>
@@ -213,29 +225,49 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
   );
 }
 
+// A closing a reopen undid, in the history (B8's K56): "‹name› marked it done", or "You dismissed it"
+function ClosedBy({ entry }: { entry: Extract<HistoryEntry, { kind: 'closed' }> }) {
+  const { closer } = entry;
+  return (
+    <>
+      <span className="font-medium text-fg">{closer.who === 'session' ? closer.name : W.you}</span>
+      <span>{closer.who === 'dismissed' ? W.dismissedIt : W.acted.done}</span>
+    </>
+  );
+}
+
 // What became of a closed task, and how long it is kept: where the card offers Reopen, the same sentence for the three
-// closings (B6's K26), the asker's own reopen of a done task being no longer the only way back
-function Closing({ task, now, reopenable, files, host }: { task: BoardTask; now: number; reopenable: boolean; files: boolean; host: TaskBoardHost }) {
+// closings (B6's K26), the asker's own reopen of a done task being no longer the only way back. A done's head says who
+// closed it (B8's K55): a session's note is its words, drawn for that session; a withdrawal's is its session's, the
+// asker's; every other is the person's own, plain. Where no Reopen is offered, a done task reads that any session can
+// reopen it over the set's version 9, whose door takes any session's reopen (K58), and that the asker can elsewhere
+function Closing({ task, now, reopenable, files, set, host }: { task: BoardTask; now: number; reopenable: boolean; files: boolean; set: number | undefined; host: TaskBoardHost }) {
   const fileHost = useFileHost(host);
   const closing = closingOf(task, files);
   if (closing === null) return null;
+  const closer = closing.closer;
+  const wordsOf = closing.how === 'withdrawn' ? task.askers[0]!.session : closer?.who === 'session' ? closer.session : null;
   return (
     <>
-      <div data-task-closing={closing.how} className="flex flex-col gap-0.5 rounded-sm bg-bg px-2.5 py-2">
+      <div data-task-closing={closing.how} data-task-closer={closer?.who} className="flex flex-col gap-0.5 rounded-sm bg-bg px-2.5 py-2">
         <div className="flex items-baseline gap-1.5">
-          <span className="font-medium">{W.closedHow[closing.how]}</span>
+          <span className="font-medium">{closedHowOf(task.closed!)}</span>
           <span className="ml-auto text-ui-sm text-fg-muted tabular-nums">{whenOf(closing.at, now)}</span>
         </div>
-        {closing.text !== '' &&
-          (closing.how === 'withdrawn' ? <TaskWords markdown={closing.text} host={host} session={task.askers[0]!.session} /> : <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{closing.text}</p>)}
+        {closing.text !== '' && (wordsOf !== null ? <TaskWords markdown={closing.text} host={host} session={wordsOf} /> : <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{closing.text}</p>)}
         <AttachedFiles files={closing.files} host={fileHost} words={W.files} />
         {closing.outcome !== null && (
           <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
             {sentLine(task, closing.outcome)}
           </p>
         )}
+        {closer?.who === 'dismissed' && (
+          <p data-task-nobody-told="" className="m-0 text-ui-sm text-fg-faint">
+            {W.nobodyTold}
+          </p>
+        )}
       </div>
-      <p className="m-0 text-ui-sm text-fg-muted">{closing.how === 'done' && !reopenable ? W.keptDone : W.kept}</p>
+      <p className="m-0 text-ui-sm text-fg-muted">{closing.how === 'done' && !reopenable ? (setTakesDismiss(set) ? W.keptAnySession : W.keptDone) : W.kept}</p>
     </>
   );
 }
@@ -447,7 +479,7 @@ function Deferred({ task, memory, current, canDefer, now, onAct }: Pick<TaskCard
   );
 }
 
-function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, canAttach = false, canDefer = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {} }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
+function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, canAttach = false, canDefer = false, canDismiss = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {} }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
   // an act out, or one pressed and waiting for its files: nothing is added to the draft or changed in it, but a file
@@ -523,6 +555,12 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
             <button type="button" disabled={busy || (!hasText && chosen === 0)} onClick={() => onAct('comment')} className={SECONDARY}>
               {W.comment}
             </button>
+            {canDismiss && (
+              // B8's K53, L39: drawn as Decline is, pressable with the field empty; a dismissal carries no file, so not while one is attached
+              <button type="button" data-task-dismiss="" disabled={busy || chosen > 0} title={chosen > 0 ? W.dismissFiles : W.dismissTitle} onClick={() => onAct('dismiss')} className={QUIET}>
+                {W.dismiss}
+              </button>
+            )}
             <button type="button" disabled={busy} onClick={() => onAct('done')} className={PRIMARY}>
               {W.done}
             </button>
@@ -594,7 +632,7 @@ function Card(props: TaskCardProps) {
         <Acts {...props} />
       ) : (
         <>
-          <Closing task={task} now={now} reopenable={reopens} files={files} host={host} />
+          <Closing task={task} now={now} reopenable={reopens} files={files} set={set} host={host} />
           {reopenable && <Reopen {...props} />}
           {pending?.state === 'held' && <Waiting />}
           {pending?.state === 'not-sent' && (

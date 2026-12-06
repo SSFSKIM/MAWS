@@ -33,7 +33,8 @@
 // once in the page's own file and handed to the board's view, which hands it on with the board's store's word that the
 // connection takes a deferral (`withDefers`): a `defer` or an `undefer` line, new or let go before, goes out only while
 // a snapshot read of the present connection says the door and the service take it, and a new one only for a task that
-// is current, as a done's does (the host's own rule for every line but a reopen).
+// is current, as a done's does (the host's own rule for every line but a reopen). B8's M6 (§47, L36, L39): and with the
+// store's word that the connection takes a dismissal (`withDismisses`), which gates a `dismiss` line the same way.
 import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { inTurn } from '@shared/attached-files/stage';
@@ -144,4 +145,17 @@ export function withDefers<H extends TaskBoardHost>(host: H, takesDefer: () => b
     takesDefer: { get: takesDefer, enumerable: true },
     act: { value: (line: BoardActLine): Promise<BoardActResult> => (deferring(line) && !takesDefer() ? Promise.resolve({ ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead }) : host.act(line)), enumerable: true },
   }) as H & { readonly takesDefer: boolean };
+}
+
+/**
+ * The page's host with the board's store's word on dismissals (B8's L36, L39), as `withDefers` hands on its word on
+ * deferrals: `takesDismiss` as the store answers it at each ask, and a `dismiss` line answered `failed`, with no request
+ * made, while it is false, so a line let go before stays under its key as it was and goes again once it is true.
+ * Everything else is the host's own.
+ */
+export function withDismisses<H extends TaskBoardHost>(host: H, takesDismiss: () => boolean): H & { readonly takesDismiss: boolean } {
+  return Object.create(host, {
+    takesDismiss: { get: takesDismiss, enumerable: true },
+    act: { value: (line: BoardActLine): Promise<BoardActResult> => (line.act === 'dismiss' && !takesDismiss() ? Promise.resolve({ ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead }) : host.act(line)), enumerable: true },
+  }) as H & { readonly takesDismiss: boolean };
 }

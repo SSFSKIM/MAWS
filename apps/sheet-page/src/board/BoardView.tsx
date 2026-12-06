@@ -5,11 +5,12 @@
 // store has read as naming no task says so, and a task read that failed says why. The list's view is the store's
 // (B6's W17), which keeps of it in the browser what the page may. Until this connection said the board
 // is on (its first `board` message) nothing is drawn (§12's `on`). The host is handed on with the store's word on
-// deferrals (B8's L16; ./host.ts's `withDefers`), so the page's own file makes it as it did.
+// deferrals (B8's L16; ./host.ts's `withDefers`) and on dismissals (B8's L36; `withDismisses`), so the page's own file
+// makes it as it did.
 import { useMemo, useSyncExternalStore } from 'react';
 import { TaskBoard, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
 import { pathOf, type Place } from '../route';
-import { withDefers } from './host';
+import { withDefers, withDismisses } from './host';
 import { chosenOf, type BoardStore } from './store';
 
 export interface BoardViewProps {
@@ -21,7 +22,7 @@ export interface BoardViewProps {
 
 export function BoardView({ board, task, host, navigate }: BoardViewProps) {
   const state = useSyncExternalStore(board.subscribe, board.state);
-  const deferring = useMemo(() => withDefers(host, board.takesDefer), [host, board]);
+  const deferring = useMemo(() => withDismisses(withDefers(host, board.takesDefer), board.takesDismiss), [host, board]);
   if (!state.on) return null;
   return (
     <TaskBoard

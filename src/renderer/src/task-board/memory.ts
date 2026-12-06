@@ -27,12 +27,15 @@
 // note and no file: applied, the note goes and the draft's files stay on the card for the act that takes them. Move to
 // Open carries nothing of the draft: applied, or answered `open` (no deferral stood), nothing of the draft goes and
 // nothing is said.
+//
+// The Task Board's B8, M6 (§47, L39; K57): a press of Dismiss is an act too, its line built from the task's revision and
+// the note, and no wake and no file. Applied, it goes as a done does; refused, the note is kept as for a done.
 import type { AttachedStageResult } from '@shared/attached-files/host';
 import { heldName, nameFor } from '@shared/attached-files/names';
 import type { AttachedCheck } from '@shared/attached-files/stage';
 import { extensionOf, type AttachedKind } from '@shared/attached-files/kinds';
-import { commentLine, declineLine, deferLine, doneLine, reopenLine, seenLine, undeferLine, type LineFile } from '@shared/task-board/lines';
-import type { BoardActLine, BoardActResult, BoardDeferVerdict, BoardFile, BoardFileMissing, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import { commentLine, declineLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine, type LineFile } from '@shared/task-board/lines';
+import type { BoardActLine, BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardFile, BoardFileMissing, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 
 /** Why a chosen file was not staged (K38): of no kind the board takes, past its bound, the store full, or anything else. */
 export type DraftRefusal = 'kind' | 'too-large' | 'full' | 'failed';
@@ -72,7 +75,7 @@ export interface TaskMemory {
   queued: QueuedAct | null; // B7: an act pressed while some of its files were checked or attaching
   // `held` (B7's Y35): a line with files the connection cannot take now, kept unsent under its key until one can
   pending: { key: string; line: BoardActLine; state: 'sending' | 'not-sent' | 'held' } | null;
-  verdict: BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardFileMissing | null; // what the door answered the last act, to be read
+  verdict: BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | BoardFileMissing | null; // what the door answered the last act, to be read
   // the last act the door did not apply, as the card says it (`actTrouble`): kept with the draft, so a card mounted anew
   // after an act sent while the person was elsewhere says what a card left open would have
   trouble: ActTrouble | null;
@@ -126,8 +129,8 @@ export const lineFiles = (kept: TaskMemory): LineFile[] => kept.files.flatMap((f
 /** Whether a line names files (B7): such a line goes out only over a connection that takes them (Y35). */
 export const carriesFiles = (line: BoardActLine): boolean => 'files' in line && line.files !== undefined && line.files.length > 0;
 
-/** The acts a press makes a line of: B2's three, B6's reopen, and B8's defer and undefer. */
-export type PressedAct = FileAct | 'reopen' | 'defer' | 'undefer';
+/** The acts a press makes a line of: B2's three, B6's reopen, and B8's defer, undefer and dismiss. */
+export type PressedAct = FileAct | 'reopen' | 'defer' | 'undefer' | 'dismiss';
 
 /**
  * A press of an act on the task as the card shows it: its line, under the key the host minted, and the memory with the
@@ -135,7 +138,7 @@ export type PressedAct = FileAct | 'reopen' | 'defer' | 'undefer';
  * A reopen carries no wake, there being nobody to wake (B6's W2): `wake` is not read for it. A done, a decline and a
  * comment carry the draft's staged files, and a line with none is the line of before B7 byte for byte. A defer (B8)
  * carries the note, `until` (the day chosen, or null for no date) and `wake`, and no file; an undefer names the task
- * alone.
+ * alone. A dismiss (B8's M6) carries the revision and the note alone: no wake, there being nobody to tell, and no file.
  */
 export function press(memory: BoardMemory, task: BoardTask, act: PressedAct, key: string, wake: boolean | null, until: string | null = null): { memory: BoardMemory; line: BoardActLine } {
   const kept = taskMemory(memory, task.id);
@@ -147,7 +150,9 @@ export function press(memory: BoardMemory, task: BoardTask, act: PressedAct, key
         ? deferLine({ key, task: task.id, revision: task.revision, text: kept.note, until, wake })
         : act === 'undefer'
           ? undeferLine({ key, task: task.id })
-          : actLine(act, key, task.id, task.revision, kept.note, wake, lineFiles(kept));
+          : act === 'dismiss'
+            ? dismissLine({ key, task: task.id, revision: task.revision, text: kept.note })
+            : actLine(act, key, task.id, task.revision, kept.note, wake, lineFiles(kept));
   return { memory: withTask(memory, task.id, { pending: { key, line, state: 'sending' }, verdict: null, queued: null }), line };
 }
 
@@ -158,18 +163,20 @@ function actLine(act: FileAct, key: string, task: string, revision: number, text
 }
 
 /**
- * The door's verdict for a key in an answered call: among the verdicts, a reopen's in `reopened` (B6's W12), or a defer's
- * or an undefer's in `deferred` (B8's L15).
+ * The door's verdict for a key in an answered call: among the verdicts, a reopen's in `reopened` (B6's W12), a defer's
+ * or an undefer's in `deferred` (B8's L15), or a dismiss's in `dismissed` (B8's L36).
  */
-export function verdictFor(result: BoardActResult, key: string): BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | undefined {
+export function verdictFor(result: BoardActResult, key: string): BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | undefined {
   if (!result.ok) return undefined;
-  return result.verdicts.find((candidate) => candidate.key === key) ?? result.reopened?.find((candidate) => candidate.key === key) ?? result.deferred?.find((candidate) => candidate.key === key);
+  const ofKey = (candidate: { key: string }) => candidate.key === key;
+  return result.verdicts.find(ofKey) ?? result.reopened?.find(ofKey) ?? result.deferred?.find(ofKey) ?? result.dismissed?.find(ofKey);
 }
 
 /**
  * What the door's answer for a pending act leaves (K12, K15). Applied: the note, the draft's files and the pending act
  * go, the verdict stays to be read; but a deferral applied leaves the draft's files, which it did not carry, and Move to
- * Open, applied or answered `open`, leaves the note and the files and says nothing (B8's L23). A `file-missing` (B7's Y21, K39): the pending act and the draft's files go, the note
+ * Open, applied or answered `open`, leaves the note and the files and says nothing (B8's L23); a dismissal applied goes
+ * as a done does (§47). A `file-missing` (B7's Y21, K39): the pending act and the draft's files go, the note
  * stays, and the refusal is the verdict to be read. Stale, closed, unknown, refused: the pending act goes, the note and the verdict stay, and a
  * `closed` adds K15's note; so does a reopen's `open` (B6's K28), the task being open already. No verdict for the key
  * (busy, failed, nothing of it heard): the act reads `not-sent` under the same key, to be offered again. A call refused

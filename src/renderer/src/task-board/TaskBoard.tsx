@@ -30,6 +30,9 @@
 // Later. A Defer's choice and a Move to Open are pressed only while the host says the connection takes them
 // (`takesDefer`), and a task deferred or moved back under its card keeps the tab it was chosen under. A deferral's wake
 // is the menu's own box where the card draws one, and elsewhere what any act's line carries there.
+//
+// B8's M6 (§47, L39): Dismiss is pressed only while the host says the connection takes a dismissal (`takesDismiss`), and
+// a task dismissed under its card keeps the tab it was chosen under (the composite's R27).
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { checkAttached } from '@shared/attached-files/stage';
 import { isDeferred, showsLater, type BoardActLine, type BoardActResult, type BoardRead, type BoardTask } from '@shared/task-board/model';
@@ -220,8 +223,8 @@ export function TaskBoard(props: TaskBoardProps) {
     // A Reopen asks the host again at the press whether the door takes one (B6's W19); a reopened task keeps the tab it
     // was chosen under, as a task that closes under its card does (P17), and the list shows it under Open. A Defer and a
     // Move to Open likewise (B8's L16, K52): the task leaves the list it was on, and the list stays
-    if (kind === 'reopen' || kind === 'defer' || kind === 'undefer') {
-      if (kind === 'reopen' ? !host.takesReopen : host.takesDefer !== true) return;
+    if (kind === 'reopen' || kind === 'defer' || kind === 'undefer' || kind === 'dismiss') {
+      if (kind === 'reopen' ? !host.takesReopen : kind === 'dismiss' ? host.takesDismiss !== true : host.takesDefer !== true) return;
       setPicked({ tab, chosen: task.id });
     }
     pressed(task, kind, deferral);
@@ -232,13 +235,13 @@ export function TaskBoard(props: TaskBoardProps) {
   function pressed(task: BoardTask, kind: TaskAct, deferral?: Deferral): void {
     const key = host.newKey();
     const choice = wakeChoice(task, taskMemory(memory, task.id), host.wakesMawsSessions);
-    // a reopen and an undefer have nobody to wake; a deferral's wake is the menu's own box where the card draws one (L19)
-    const wake = kind === 'reopen' || kind === 'undefer' ? null : kind === 'defer' && choice.box !== null ? (deferral?.wake ?? false) : choice.wake;
+    // a reopen, an undefer and a dismissal have nobody to wake; a deferral's wake is the menu's own box where the card draws one (L19)
+    const wake = kind === 'reopen' || kind === 'undefer' || kind === 'dismiss' ? null : kind === 'defer' && choice.box !== null ? (deferral?.wake ?? false) : choice.wake;
     const line = transact((current) => {
       const kept = taskMemory(current, task.id);
       if (kept.pending !== null || kept.queued !== null) return { memory: current, found: null };
       // a press while files are checked or attach waits for them (§37), holding what was pressed under its key; a
-      // deferral and a Move to Open carry no file, and go at once
+      // deferral, a Move to Open and a dismissal carry no file, and go at once
       if ((kind === 'done' || kind === 'decline' || kind === 'comment') && kept.files.some((file) => file.state === 'checking' || file.state === 'attaching')) return { memory: queue(current, task, kind, key, wake), found: null };
       const pressing = press(current, task, kind, key, wake, deferral?.until ?? null);
       return { memory: pressing.memory, found: pressing.line };
@@ -374,6 +377,7 @@ export function TaskBoard(props: TaskBoardProps) {
           unanswered={failed === null || !failed.answered}
           canReopen={host.takesReopen}
           canDefer={host.takesDefer === true}
+          canDismiss={host.takesDismiss === true}
           canAttach={host.stage !== undefined && host.admit !== undefined && host.takesFiles}
           now={now}
           onNote={(note) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), note: cutTo(note, NOTE_MAX) } } }))}
