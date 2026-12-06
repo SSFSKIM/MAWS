@@ -34,7 +34,7 @@ A session that wants the owner's eye sends a message. Today the text stays on it
 - [x] (2026-12-06 15:40Z) M1 — the hub counts what waits, and a notice names its thread. Its own pull request. Reviewed clean after one fix round (the member's read judged again where it leaves; a failed `reads()` probe is no `store-waits`; a sum past a safe integer is unknown). Landed as #1100 (master `06bdad87d`); this branch merged it.
 - [ ] The owner's deploys after M1 lands: the hub, staging and then production (MS1). No Fleet Web site is deployed anywhere yet and the page's badge clear has landed (#1096), so nothing orders the hub's deploy against the site's (2026-12-06).
 - [x] (2026-12-06 17:30Z) M2 — what a message's notice is, its record, and the journal. Reviewed clean after two fix rounds (memory and files agree after a failed write or drop; no recursive walk; the nesting cap, found at review; logs by code; owed directory fsyncs).
-- [ ] M3 — the message kind syncs.
+- [x] (2026-12-06 19:10Z) M3 — the message kind syncs. Reviewed clean after one fix round (the off kind asks the welcome too; a read changes nothing and sees the thirty days).
 - [ ] M4 — a reply is a press.
 - [ ] M5 — held words: the endpoint answers `press?`.
 - [ ] M6 — the board's and the sheet's kinds say what waits.
