@@ -48,7 +48,8 @@
 // the Worker that routed the upgrade said, on the URL it built (`RELAY_SOCKET_URL`), that it reads a status's `waits`
 // and a notice's `alias`, and the machine's `Store` answers `reads()` with `waits`: a machine's list is held to its
 // guards by both. A Worker of before builds the bare URL and copies a caller's headers through, so only the URL can say
-// it; a Store of before lacks the method. Either is no, and the machine then sends neither.
+// it; a Store of before lacks the method, and a probe that fails is no as well, with the upgrade going on as before.
+// Either is no, and the machine then sends neither.
 //
 // Both kinds of socket hibernate. Nothing kept in memory is needed after an eviction:
 //   - the endpoint socket's attachment is `{kind: 'endpoint', conn}`; the current connection (its conn, generation,
@@ -408,16 +409,17 @@ export class Relay {
       );
   }
 
-  /** Whether the machine's `Store` reads a status's `waits` (`Store.reads`); false from a Store on the code before it,
-   * which lacks the method. Any other failure is the Store's, as `keepsStore`'s is the Registry's. */
+  /** Whether the machine's `Store` reads a status's `waits` (`Store.reads`). Any failure is no: a Store on the code
+   * before it lacks the method, and a probe that fails must not cost RL1 its connection, which most of what it carries
+   * does not need the store for. The machine then sends what a hub of before reads, and its next link asks again. */
   private storeReads(org: string, ref: string): Promise<boolean> {
     return this.env.STORE.get(this.env.STORE.idFromName(storeObjectName(org, ref)))
       .reads()
       .then(
         (reads) => reads.includes(WORKER_READS),
         (error: unknown) => {
-          if (lacksMethod(error, 'reads')) return false;
-          throw error;
+          note({ event: 'store-reads-failed', ref, error: lacksMethod(error, 'reads') ? 'hub-updating' : described(error) });
+          return false;
         },
       );
   }

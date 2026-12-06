@@ -777,8 +777,8 @@ export class StoreCopy {
    * What waits on `caller` in this copy (H5, MS14), over the held lists of `kinds` that are on: a list of a kind that is
    * the owners' alone counts only for an owner of the machine, and then whole, whatever owners its entries name (a task
    * is its machine's owners' at the hub whatever the machine wrote); of any other kind, the entries whose owners name the
-   * caller count. Null where a list that counts for the caller says no `waits`: unknown is not zero. A copy that holds no
-   * such list adds nothing.
+   * caller count. Null where a list that counts for the caller says no `waits`, or where the sum is past a safe integer:
+   * unknown is not zero. A copy that holds no such list adds nothing.
    */
   waiting(caller: Pick<StoreCaller, 'member' | 'owns'>, kinds: readonly string[]): number | null {
     let sum = 0;
@@ -791,7 +791,8 @@ export class StoreCopy {
       if (status.waits === undefined) return null;
       for (const w of status.waits) if (whole || w.owners.includes(caller.member)) sum += w.count;
     }
-    return sum;
+    // Each tally is a safe integer, their sum need not be: one a push cannot carry is not told.
+    return Number.isSafeInteger(sum) ? sum : null;
   }
 
   /** The text of a shown copy, as a member reads it. */

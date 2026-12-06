@@ -499,19 +499,36 @@ export class StoreGate {
     );
   }
 
-  /** What waits on the caller across their machines (H5): the number a push to them would carry now, or null where a
-   * push would carry none. The caller's alone; under the same two ways in as every member route. */
+  /**
+   * What waits on the caller across their machines (H5): the number a push to them would carry now, or null where a
+   * push would carry none. The caller's alone; under the same two ways in as every member route. The machines are asked
+   * after the step that admitted the caller, so the answer is given only from a step that finds the head, the
+   * certificates and a browser's session where that step judged them, as a push's delivery is: where any moved, or a
+   * session ended, while the machines answered, the request is judged again from the top (`ask`), and a judgement the
+   * state kept moving under is answered as `ask` answers one.
+   */
   async storeWaiting(identity: AccessIdentity, way: StoreWay): Promise<Result<StoreWaiting>> {
-    const asked = await this.ask(
-      identity,
-      way,
-      null,
-      async (state, certificates) => ({ org: state.org, machines: await this.countedUnder(state, certificates) }),
-      (caller, under) => ({ ok: true, value: { member: caller.member, ...under } }),
-    );
-    if (!asked.ok) return asked;
-    const { member, org, machines } = asked.value;
-    return { ok: true, value: { v: 1, waiting: (await this.waitingOf(org, [member], machines)).get(member) ?? null } };
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      const asked = await this.ask(
+        identity,
+        way,
+        null,
+        async (state, certificates) => ({ org: state.org, version: state.version, machines: await this.countedUnder(state, certificates) }),
+        (caller, under) => ({ ok: true, value: { member: caller.member, certs: this.records.certsVersion(), ...under } }),
+      );
+      if (!asked.ok) return asked;
+      const { member, org, version, certs, machines } = asked.value;
+      const waiting = (await this.waitingOf(org, [member], machines)).get(member) ?? null;
+      // What may leave is judged where it leaves: no await between this look and the answer.
+      const head = this.chain.head()?.state;
+      if (head?.version !== version || this.records.certsVersion() !== certs) continue;
+      if ('session' in way) {
+        const row = this.sessionHeld(way.session, member, head, Date.now());
+        if (typeof row === 'string') return noSession(SESSION_LOST[row], row);
+      }
+      return { ok: true, value: { v: 1, waiting } };
+    }
+    return fail(503, 'hub-unavailable', 'the org state moved while the request was judged: send it again');
   }
 
   // ---- The count (H5) --------------------------------------------------------------------------------------------
@@ -557,7 +574,8 @@ export class StoreGate {
       members.forEach((member, i) => {
         const sum = sums.get(member);
         const n = answer?.[i];
-        sums.set(member, sum === null || sum === undefined || typeof n !== 'number' ? null : sum + n);
+        // A sum past what a push can carry (`isStoreCount`) cannot be told either.
+        sums.set(member, sum === null || sum === undefined || typeof n !== 'number' || !Number.isSafeInteger(sum + n) ? null : sum + n);
       });
     }
     return sums;

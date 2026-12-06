@@ -4,9 +4,10 @@
 //     the suite does acts on the moved times). It answers what it holds and shows, and purges on the suite's word.
 //   - It holds a call at a gate until released (`StoreHold`): its next relay check's answer (`link`), its next `holds`
 //     answer (`holds`), its next upload leave once given (`admit`), its next `bytesHeld` or member's `uploadHeld` before
-//     it is judged (`confirm`), its next bucket deletion (`delete`), and its next purge before it begins (`purge`). A
-//     gate armed and not yet reached can be disarmed.
-//   - It fails its next `bytesHeld`, bucket deletion or `waiting`, and lacks `reads` or `waiting` as a Store of before H5.
+//     it is judged (`confirm`), its next bucket deletion (`delete`), its next purge before it begins (`purge`), and its
+//     next `waiting` before it answers (`waiting`). A gate armed and not yet reached can be disarmed.
+//   - It fails its next `bytesHeld`, bucket deletion, `waiting` or `reads`, and lacks `reads` or `waiting` as a Store of
+//     before H5.
 //   - The Worker's bucket write fails, retryable, with its stream unread, for a request that carries
 //     `BUCKET_FAULT_HEADER: put`, as the bucket failing mid-stream would; its read fails likewise for `get`.
 import { Store as DeployedStore } from '../../src/objects/store';
@@ -83,10 +84,12 @@ export class Store extends DeployedStore {
 
   async reads(): ReturnType<DeployedStore['reads']> {
     this.lacks('reads');
+    if (this.ctx.storage.kv.delete('fault-reads')) throw new Error('a failure the suite injected into reads');
     return super.reads();
   }
 
   async waiting(...args: Parameters<DeployedStore['waiting']>): ReturnType<DeployedStore['waiting']> {
+    await this.gate('waiting');
     this.lacks('waiting');
     if (this.ctx.storage.kv.delete('fault-waiting')) throw new Error('a failure the suite injected into waiting');
     return super.waiting(...args);

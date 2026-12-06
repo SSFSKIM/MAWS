@@ -185,7 +185,7 @@ export const STORE_CLOCK_PATH = '/__test/store-clock';
 /** Where the suites' `Store` runs its alarm as the runtime would, and answers what it holds after. */
 export const STORE_ALARM_PATH = '/__test/store-alarm';
 /** A call the suites' `Store` holds at its gate until released (store-under-test.ts). */
-export type StoreHold = 'link' | 'holds' | 'admit' | 'confirm' | 'delete' | 'purge';
+export type StoreHold = 'link' | 'holds' | 'admit' | 'confirm' | 'delete' | 'purge' | 'waiting';
 /** Where the suites' `Store` is armed to hold (`{hold}`) its next call at a gate, says whether one is held there
  * (`{held}`), disarms a gate not yet reached (`{disarm}`), or releases the one held (`{release}`; answers `released`,
  * or `none` while none is held). */
@@ -193,7 +193,8 @@ export const STORE_HOLD_PATH = '/__test/store-hold';
 /** A request header the suites' Worker reads on a store route: `put` fails its bucket write midway, `get` its read. */
 export const BUCKET_FAULT_HEADER = 'x-desk-test-bucket-fault';
 /** Where the suites' `Store` is armed to fail its next `bytesHeld` (`held`, as a Worker that died after the bucket's
- * write never sends it), its next deletion from the bucket (`bucket`), or its next `waiting` (`waiting`). */
+ * write never sends it), its next deletion from the bucket (`bucket`), its next `waiting` (`waiting`) or its next
+ * `reads` (`reads`). */
 export const STORE_FAULT_PATH = '/__test/store-fault';
 /** Where the suites' `Store` is armed (`{method}`, or `{method: null}` to disarm) to refuse `reads` or `waiting` as a
  * Store on the code before H5 refuses them (workerd's missing-method error). */

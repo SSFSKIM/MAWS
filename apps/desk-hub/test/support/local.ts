@@ -734,8 +734,9 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async storeRelease(ref: string, hold: StoreHold) {
       if ((await seam('STORE', ref, STORE_HOLD_PATH, { release: hold })) !== 'released') throw new Error(`no ${hold} of the store of ${ref} was held`);
     },
-    /** Fails a machine's Store's next `bytesHeld` (`held`), next bucket deletion (`bucket`) or next `waiting`. */
-    async storeFault(ref: string, fault: 'held' | 'bucket' | 'waiting') {
+    /** Fails a machine's Store's next `bytesHeld` (`held`), next bucket deletion (`bucket`), next `waiting` or next
+     * `reads`. */
+    async storeFault(ref: string, fault: 'held' | 'bucket' | 'waiting' | 'reads') {
       await seam('STORE', ref, STORE_FAULT_PATH, { fault });
     },
     /** Makes a machine's Store refuse `reads` or `waiting` as a Store of before H5 (null: as deployed). */
