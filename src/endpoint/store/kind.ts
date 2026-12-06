@@ -95,8 +95,9 @@ export type StoreKind = {
   door(press: Press, ctx: DoorContext): Promise<DoorAnswer>;
   /**
    * Whether an answer whose receipt was given with `about` may leave now, asked synchronously in the step of each send
-   * of it, a retry's and one after a restart's among them; false keeps it queued, unsent. Absent, or a receipt given
-   * with no `about`: every answer leaves as it is owed.
+   * of it, a retry's and one after a restart's among them; false keeps it queued, unsent. A receipt given with no
+   * `about` asks nothing and leaves as it is owed; one given with `about` leaves only on an explicit true, so a kind
+   * that tags its receipts must give this hook, and a tagged receipt whose kind is absent or has none stays queued.
    */
   leaves?(about: string): boolean;
   /** A line's verdict from the record, by its key; null: not yet; 'never': it will not come. Absent where no receipt names one. */
