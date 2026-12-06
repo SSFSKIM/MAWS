@@ -178,6 +178,9 @@ const verdicts = {
   retractedRetract: { verdict: z.literal('retracted'), kind: z.literal('retract'), at: Time, target: Key },
   retractedUnseen: { verdict: z.literal('retracted'), kind: z.literal('unseen'), at: Time, by: Key },
   tooLate: { verdict: z.literal('too-late'), kind: z.literal('retract'), at: Time, target: Key },
+  // The set's version 4 (README, "A bound"): a press's dismissal whose bound no longer meets its question. Version 3
+  // states `stale` as an answer's alone, so only `laterVerdicts` holds this one, never `verdicts`
+  staleDismissal: { verdict: z.literal('stale'), kind: z.literal('dismiss'), at: Time, id: QuestionId, current: Int1 },
 };
 export const SheetVerdictSchema = z.union([
   z.looseObject(verdicts.applied),
@@ -198,8 +201,12 @@ export type SheetSentState = z.infer<typeof SheetSentStateSchema>;
  * What became of each key the reader knows (I4 step 4): `queued` lines by kind (an answer or a dismissal with its `id`
  * and `cancelled` where a queued retract names it, a retract with its `target`, a `delivered` line with neither), and
  * every key with a verdict as its verdict's fields under its state.
+ *
+ * These are the entries a reader of the set's version 3 lists, and what the wire carries (`sheet.read`, `sheet.lookup`,
+ * a view's queued lines): a peer of another build of this wire's major parses them so, and so does every remote client
+ * of before the hosted store's H4. `SheetSentSchema` is the reader's, with version 4's one entry more.
  */
-export const SheetSentSchema = z.union([
+export const SheetWireSentSchema = z.union([
   z.looseObject({ key: Key, state: z.literal('queued'), kind: answerOrDismiss, id: QuestionId, cancelled: z.literal(true).optional() }),
   z.looseObject({ key: Key, state: z.literal('queued'), kind: z.literal('retract'), target: Key }),
   z.looseObject({ key: Key, state: z.literal('queued'), kind: z.literal('delivered') }),
@@ -212,6 +219,14 @@ export const SheetSentSchema = z.union([
   z.looseObject({ key: Key, ...verdicts.retractedUnseen, state: z.literal('retracted') }),
   z.looseObject({ key: Key, ...verdicts.tooLate, state: z.literal('too-late') }),
 ]);
+export type SheetWireSent = z.infer<typeof SheetWireSentSchema>;
+
+/**
+ * What became of each key a reader of the set's version 4 knows: the wire's entries and a dismissal's `stale`, which
+ * the wire leaves out (`wireModel`, read.ts) since its schema has no shape for it (the set's README, "What a mix does",
+ * version 4; §W10's row 9).
+ */
+export const SheetSentSchema = z.union([...SheetWireSentSchema.options, z.looseObject({ key: Key, ...verdicts.staleDismissal, state: z.literal('stale') })]);
 export type SheetSent = z.infer<typeof SheetSentSchema>;
 
 /**
@@ -227,18 +242,29 @@ const keeping = {
   fallback: z.looseObject({ successor: z.string().min(1), at: Time, why: z.enum(['asked', 'today']) }).optional(),
 };
 
-/** What a reader computes from a record: `sminos sheet show --json` (I4). */
-export const SheetModelSchema = z.looseObject({
+/**
+ * What `sheet.read` carries: the model with the wire's `sent` (`SheetWireSentSchema`), as a peer of another build of
+ * this wire's major parses it.
+ */
+export const SheetWireModelSchema = z.looseObject({
   v: z.literal(1),
   session: z.string().min(1),
   seq: Int0,
   open: z.array(SheetQuestionSchema),
   hidden: z.array(z.looseObject({ id: QuestionId, key: Key })),
-  sent: z.array(SheetSentSchema),
+  sent: z.array(SheetWireSentSchema),
   pending: z.array(SheetOutcomeSchema),
   closed: z.record(z.string(), SheetClosedSchema),
   ...keeping,
 });
+export type SheetWireModel = z.infer<typeof SheetWireModelSchema>;
+
+/**
+ * What a reader of the set's version 4 computes from a record: `sminos sheet show --json` (I4). A press's line the
+ * step has not judged is queued in `sent` and on its question (`open[n].queued` and `pending[n]` carry the line's
+ * `press`, which the loose shapes keep).
+ */
+export const SheetModelSchema = SheetWireModelSchema.extend({ sent: z.array(SheetSentSchema) });
 export type SheetModel = z.infer<typeof SheetModelSchema>;
 
 /** The session that keeps a record (C8, §T7): its `keeper`, else its storage session, which keeps a record no move touched. */
@@ -272,10 +298,14 @@ export const SheetStateSchema = z.looseObject({
   session: z.string().min(1),
   seq: Int0,
   inbox: z.looseObject({ offset: Int0 }),
+  // The set's version 4 (README, "The press file"): how far a step read `press.jsonl`; absent, nothing of it was read
+  press: z.looseObject({ offset: Int0, skipped: Int0 }).optional(),
   questions: z.array(StoredQuestionSchema),
   pending: z.array(StoredOutcomeSchema),
   closed: z.record(z.string(), SheetClosedSchema),
   verdicts: ownRecord(SheetVerdictSchema),
+  // Version 4: the verdicts version 3 states no shape for (a dismissal's `stale`); a key's verdict is looked up here first
+  laterVerdicts: ownRecord(z.looseObject(verdicts.staleDismissal)).optional(),
   ...keeping,
 });
 export type SheetState = z.infer<typeof SheetStateSchema>;

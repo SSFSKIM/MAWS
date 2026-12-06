@@ -3,14 +3,11 @@
 // the captured bodies under each side's `refs/`, fetched only when a body is asked for. Read through Vite's glob, so the
 // sheet's suites, the harness's `#sheet` page and desk-web's suite share one reading and no Node builtin.
 //
-// The question sheet's C10 (§W11, J10): a case that publishes `earlier.before.json` and `earlier.after.json` is read from
-// those, and its `show.*` are never parsed. They are the model a reader of the set's version 3 computes from the case's
-// record, which is what this build's reader computes; its `show.*` are a later reader's, which this build's schemas need
-// not take (press-stale's `sent` holds a dismissal's `stale`).
+// The hosted store's H4: this build's reader is one of the set's version 4, so every case is read from its `show.*`, the
+// ten new in version 4 among them; their `earlier.*`, what a reader of version 3 computes, are no model of this build's.
 import { SheetModelSchema, type SheetBody, type SheetBodyRequest, type SheetModel } from '@shared/sheet/model';
 
 const SHOWS = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/show.*.json', { query: '?raw', import: 'default', eager: true });
-const EARLIER = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/earlier.*.json', { query: '?raw', import: 'default', eager: true });
 const TEXTS = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/*/sheet/*/refs/*', { query: '?raw', import: 'default' });
 const URLS = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/*/sheet/*/{refs,uploads}/*', { query: '?url', import: 'default' });
 
@@ -21,18 +18,12 @@ export interface PinCase {
   after: SheetModel | null;
 }
 
-const SIDE = /\/fixtures\/([^/]+)\/(?:show|earlier)\.(before|after)\.json$/;
-const caseOf = (path: string): string => SIDE.exec(path)![1];
+const SIDE = /\/fixtures\/([^/]+)\/show\.(before|after)\.json$/;
 
-/**
- * Every fixture directory of the pin, by name, each side's model as this build's reader computes it: the set's own
- * `show` for a case of before version 4, its `earlier.*` for a case that publishes them.
- */
+/** Every fixture directory of the pin, by name, each side's model as this build's reader computes it: the set's own `show`. */
 export const PIN_CASES: readonly PinCase[] = (() => {
   const cases = new Map<string, PinCase>();
-  const earlier = new Set(Object.keys(EARLIER).map(caseOf));
-  const read = [...Object.entries(SHOWS).filter(([path]) => !earlier.has(caseOf(path))), ...Object.entries(EARLIER)];
-  for (const [path, raw] of read) {
+  for (const [path, raw] of Object.entries(SHOWS)) {
     const [, name, side] = SIDE.exec(path)!;
     const parsed: unknown = JSON.parse(raw);
     const entry = cases.get(name) ?? { name, before: null, after: null };

@@ -87,6 +87,11 @@ export class TestKind implements StoreKind {
   onAdmit: ((n: number) => Promise<void>) | null = null;
   /** Awaited inside `door` after it applied the press and before it answers: a test's moment while a door runs. */
   onDoor: (() => Promise<void>) | null = null;
+  /**
+   * Where set, awaited inside `door` before it applies anything (a door's own awaits, finding its command), after which it
+   * launches only where the engine's judgment still holds (`DoorContext.holds()`), and waits `moved` otherwise.
+   */
+  beforeLaunch: (() => Promise<void> | void) | null = null;
   /** Awaited inside `verdict` (given its count) after it read the record and before it answers. */
   onVerdict: ((n: number) => Promise<void>) | null = null;
   /** Its door changes the receipt object it returned, a moment after returning it. */
@@ -294,6 +299,10 @@ export class TestKind implements StoreKind {
   async door(press: Press, ctx: DoorContext): Promise<DoorAnswer> {
     this.calls.push('door');
     if (typeof this.doorWait === 'function' ? this.doorWait(press) : this.doorWait) return { is: 'wait', why: 'busy' };
+    if (this.beforeLaunch !== null) {
+      await this.beforeLaunch();
+      if (!ctx.holds()) return { is: 'wait', why: 'moved' };
+    }
     const applied = this.applied;
     const line = press.lines[0];
     let raw = applied[line.key];

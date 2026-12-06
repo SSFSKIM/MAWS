@@ -333,7 +333,7 @@ module.exports = defineConfig(
     },
   },
   {
-    files: ['src/shared/attached-files/**/*.ts', 'src/shared/sealed-frame/**/*.ts'],
+    files: ['src/shared/attached-files/**/*.ts', 'src/shared/sealed-frame/**/*.ts', 'src/shared/store-host/**/*.ts'], // the hosted store's H7: the store host's neutral part, likewise
     rules: {
       'no-restricted-imports': ['error', { patterns: [NEUTRAL_OF_SURFACES, ...YJS_PATTERNS, ...ENDPOINT_PATTERNS] }],
       'no-restricted-syntax': ['error', NEUTRAL_SURFACE_DYNAMIC, YJS_DYNAMIC],
