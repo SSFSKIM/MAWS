@@ -150,22 +150,27 @@ function hitGroups(search: ConversationSearch, records: ReadonlyMap<AppSessionId
 }
 
 // The All scope's typed sessions, drawn as a search's hits are: this Mac's records and another machine's listed rows
-// ranked together by the title's score, then each machine's own group, this Mac's first and the rest in order of rank.
-function sessionGroups(entries: Pick<PaletteEntries, 'sessions' | 'listed'>, query: string, local: MachineRef): HitGroup[] {
-  const all = ranked<HitEntry>(
-    [
-      ...entries.sessions.map((record): HitEntry => ({ appId: record.appId, snippet: null, kind: 'record', record })),
-      ...entries.listed.map((row): HitEntry => ({ appId: row.appId, snippet: null, kind: 'listed', listed: row })),
-    ],
-    query,
-    (entry) => (entry.kind === 'record' ? entry.record.title.text : listedTitle(entry.listed)),
-  );
-  const byMachine = new Map<MachineRef, HitEntry[]>([[local, []]]);
+// ranked together by the title's score, then each machine's own group, in the order of its best match, so the row ⏎
+// opens is the best match whichever machine holds it (decision 19). Each list is ranked already; they are ranked
+// together only when a listed row is there to merge.
+function sessionGroups(entries: Pick<PaletteEntries, 'sessions' | 'listed'>, query: string): HitGroup[] {
+  const records = entries.sessions.map((record): HitEntry => ({ appId: record.appId, snippet: null, kind: 'record', record }));
+  const all =
+    entries.listed.length === 0
+      ? records
+      : ranked<HitEntry>(
+          [...records, ...entries.listed.map((row): HitEntry => ({ appId: row.appId, snippet: null, kind: 'listed', listed: row }))],
+          query,
+          (entry) => (entry.kind === 'record' ? entry.record.title.text : listedTitle(entry.listed)),
+        );
+  const byMachine = new Map<MachineRef, HitEntry[]>();
   for (const entry of all) {
     const machine = entry.kind === 'record' ? machineOf(entry.appId) : entry.listed.machine;
-    byMachine.set(machine, [...(byMachine.get(machine) ?? []), entry]);
+    const group = byMachine.get(machine);
+    if (group) group.push(entry);
+    else byMachine.set(machine, [entry]);
   }
-  return [...byMachine].map(([machine, entries]) => ({ machine, entries })).filter((group) => group.entries.length > 0);
+  return [...byMachine].map(([machine, entries]) => ({ machine, entries }));
 }
 
 // The value cmdk selects each kind of row by (U6b-5a M4).
@@ -279,7 +284,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const answered = scope === 'sessions' && !searching && content !== null ? content : null;
   const groups = answered === null ? [] : hitGroups(answered, records, listed);
   const local = ipc.localMachine;
-  const typedGroups = scope === 'all' && typed ? sessionGroups(entries, query, local) : [];
+  const typedGroups = scope === 'all' && typed ? sessionGroups(entries, query) : [];
   // "Sessions" while only this Mac has hits, as before machines; each machine's name once another's are drawn
   const headingOf = (machine: MachineRef, shown: HitGroup[]) => (shown.every((g) => g.machine === local) ? 'Sessions' : machineName(machines, machine, local));
   const errorOf = ({ machine, message }: ConversationSearch['errors'][number]) => (machine === local ? message : `${machineName(machines, machine, local)}: ${message}`);

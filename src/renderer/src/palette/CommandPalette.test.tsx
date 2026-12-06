@@ -440,6 +440,21 @@ describe('conversation search across machines', () => {
     expect(options('Lab')).toHaveLength(50);
     expect(within(dialog()).getByText('First 50 shown')).toBeTruthy();
   });
+
+  // Decision 19 across machines: a match by folder alone has no score and follows, whichever machine holds the better one.
+  it('puts the best match first across machines: another machine’s title before this Mac’s folder-only match, and ⏎ opens it', async () => {
+    const opened: AppSessionId[] = [];
+    offs.push(registerRemoteOpener('B', (listed) => opened.push(listed.appId)));
+    useSessions.setState({
+      records: new Map([...useSessions.getState().records, [at('d1'), record(at('d1'), { title: { text: 'Ship it', source: 'user' }, directory: '/work/zephyr-tools' })]]),
+      listed: new Map([listedOn(OTHER_MACHINE, 'z1', 'Zephyr checklist')]),
+    });
+    const user = await openAndType('zephyr');
+    expect(options('Studio')).toEqual([expect.stringContaining('Zephyr checklist')]);
+    expect(options('This Mac')).toEqual([expect.stringContaining('Ship it')]);
+    await user.keyboard('{Enter}');
+    expect(opened).toEqual([onB('z1')]);
+  });
 });
 
 describe('palette entries', () => {
