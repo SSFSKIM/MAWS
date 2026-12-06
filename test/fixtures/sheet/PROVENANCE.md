@@ -12,7 +12,7 @@ it moves.
 
 | Set | doperpowers commit | sminos | set version | digest |
 |---|---|---|---|---|
-| `set/` | `99aafc4ac5da316af0c01dba1ca1c5111fff720f` (pull request #795's head, a rehearsal's copy: not a merge commit) | 1.95.0 | 6 | `ddf10ae2461b20fa27f9414bf4be2b3446401aa1aa3719ebcc89912c30dd2e96` |
+| `set/` | `d1b882605becfe508d9c5311d53e2f9887429215` (pull request #795's head, a rehearsal's copy: not a merge commit) | 1.95.0 | 6 | `78c07a59353c109dbfdc7779f7115aba24f62fe6ffa1a9583c4b93bb439a70f5` |
 
 The digest is `MANIFEST.json`'s: the SHA-256 of the lines `<sha256>  <path>\n` of every file of the set but
 `MANIFEST.json`, sorted by path.
