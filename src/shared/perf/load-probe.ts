@@ -29,11 +29,16 @@
 //
 // mawsd's line adds, about once a minute, the `machine` field: every MAWS process by role with its physical footprint,
 // and the memory pressure (./footprint.ts reads them; this file schedules and publishes).
+//
+// Off, the probe loads nothing it would only need on (acceptance 14's idle bound): `node:perf_hooks` and the global
+// `performance` are asked for when it arms, `node:inspector` when a CPU profile is requested. Builtins, through
+// process.getBuiltinModule rather than a deferred import(), which the guarded-entry rule refuses for anything but a chunk
+// beside the entry (test/support/guarded-entry.ts).
 import { execFileSync } from 'node:child_process';
 import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmdirSync, unlinkSync, writeFileSync, writeSync, type Stats } from 'node:fs';
-import { Session } from 'node:inspector';
+import type { Session } from 'node:inspector';
 import { isAbsolute, join } from 'node:path';
-import { monitorEventLoopDelay } from 'node:perf_hooks';
+import type { monitorEventLoopDelay } from 'node:perf_hooks';
 import { getHeapSnapshot } from 'node:v8';
 import { gauge, holdProbe, lineField, readProbe, type LoadProbeRole } from './counters';
 import { FOOTPRINT_TOOL, sampleMachine } from './footprint';
@@ -96,8 +101,9 @@ let running: Running | null = null;
 let listening = false;
 let armings = 0; // numbers each arming in this process
 // The process's start (ms since the epoch): a line's `proc`, and the head of its `run`, so a replacement that reuses
-// the pid and appends to the same file is told apart from the process before it
-const PROCESS_START = Math.round(performance.timeOrigin);
+// the pid and appends to the same file is told apart from the process before it. Read at the first arming (see above).
+let startedAt: number | null = null;
+const processStart = (): number => (startedAt ??= Math.round(performance.timeOrigin));
 
 gauge('timers', () => process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length);
 lineField('machine', () => {
@@ -280,14 +286,14 @@ function start(dir: string, until: number | null, source: Running['source']): vo
   }
   let loop: LoopHistogram | null;
   try {
-    loop = monitorEventLoopDelay({ resolution: 10 });
+    loop = process.getBuiltinModule('node:perf_hooks').monitorEventLoopDelay({ resolution: 10 });
     loop.enable();
   } catch {
     loop = null; // a runtime without it reports no delay
   }
   const timer = setInterval(tick, periodMs);
   timer.unref();
-  running = { source, dir, until, fd, timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), run: `${PROCESS_START}:${++armings}`, served: 0, capture: null, machineAt: -Infinity, machine: undefined };
+  running = { source, dir, until, fd, timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), run: `${processStart()}:${++armings}`, served: 0, capture: null, machineAt: -Infinity, machine: undefined };
 }
 
 function stopRunning(): void {
@@ -321,7 +327,7 @@ function tick(): void {
     at: now,
     role: config.role,
     pid: process.pid,
-    proc: PROCESS_START,
+    proc: processStart(),
     run: probe.run,
     mem: { rss, heapTotal, heapUsed, external, arrayBuffers },
     loop: delay,
@@ -428,7 +434,7 @@ function snapshot(probe: Running, path: string): void {
 // A CPU profile of `length` ms, owned by `probe`: written only if `probe` is still running and before its expiry when it
 // ends; a stop ends it first (endCapture).
 function profile(probe: Running, path: string, length: number): void {
-  const capture: Capture = { session: new Session(), timer: null };
+  const capture: Capture = { session: new (process.getBuiltinModule('node:inspector').Session)(), timer: null };
   try {
     capture.session.connect();
   } catch {

@@ -16,6 +16,8 @@ import { MAX_IDLE_MINUTES } from './settings';
 export const MAX_IDLE_EXIT_MS = MAX_IDLE_MINUTES * 60_000;
 // perf-under-load M12: the wire minor whose readers know `host.interest`'s `shown` (src/shared/ipc/wire.ts)
 export const INTEREST_SHOWN_MINOR = 77;
+// perf-under-load M14: the wire minor whose readers know `host.interest`'s `attended` (src/shared/ipc/wire.ts)
+export const INTEREST_ATTENDED_MINOR = 79;
 const IdleExitMsSchema = z.number().int().positive().max(MAX_IDLE_EXIT_MS).nullable();
 
 export const SupervisorStatusSchema = z.strictObject({
@@ -187,8 +189,11 @@ export const commands = {
   // the full set, replacing its last; it ends with the connection. Main-only (a remote viewer's arrives through mawsd).
   // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): `shown`, the
   // sessions some window or reader draws now, a subset of `sessions`; absent, all of `sessions` is shown (an older
-  // client). Sent only to a peer of its minor (INTEREST_SHOWN_MINOR).
-  'host.interest': host(z.strictObject({ sessions: z.array(AppSessionIdSchema).max(10_000), shown: z.array(AppSessionIdSchema).max(10_000).optional() }), z.void()),
+  // client). Sent only to a peer of its minor (INTEREST_SHOWN_MINOR). perf-under-load M14 (Design §3): `attended`, those
+  // shown where the person is looking (the focused window, a reader whose page is visible), a subset of `sessions`;
+  // absent (an older client), its whole set holds its rows, as before; present, on a laptop only the attended ones do.
+  // Sent only to a peer of its minor (INTEREST_ATTENDED_MINOR).
+  'host.interest': host(z.strictObject({ sessions: z.array(AppSessionIdSchema).max(10_000), shown: z.array(AppSessionIdSchema).max(10_000).optional(), attended: z.array(AppSessionIdSchema).max(10_000).optional() }), z.void()),
   'host.op': host(HostOpInputSchema, HostOpOutputSchema), // P5 O10 M7: the endpoint's only
   'host.artifactOp': host(HostArtifactOpInputSchema, HostOpOutputSchema), // P5 O7 M5a: the endpoint's only
   'host.opQuery': host(z.strictObject({ opId: OpIdSchema, opCreated: z.string(), tombstoneIfAbsent: z.boolean() }), HostOpQueryOutputSchema), // P5 O10 M7

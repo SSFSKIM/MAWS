@@ -70,6 +70,15 @@ describe('a record’s envelope', () => {
     expect(isStoreNotice({ id: 'notice-0001', line: 'A title' })).toBe(true);
   });
 
+  it('takes a notice that names who it is from, and one that does not (H5, M1)', () => {
+    const notice = { id: 'bold-italic', line: 'Can I push to main?' };
+    expectExact(isStoreNotice, { ...notice, alias: 'release-train' }, ['alias']);
+    expect(isStoreNotice({ ...notice, alias: 'x'.repeat(64) }), 'an alias at its bound').toBe(true);
+    expectRefused(isStoreNotice, notice, { 'an empty alias': { alias: '' }, 'an alias past its bound': { alias: 'x'.repeat(65) }, 'an alias that is no string': { alias: 7 } });
+    expect(isStoreEnvelope({ ...message.envelope, notice: { ...notice, alias: 'release-train' } })).toBe(true);
+    expect(isStoreEnvelope({ ...message.envelope, notice: { ...notice, alias: 'half \ud800 a pair' } }), 'an alias RFC 8785 cannot write').toBe(false);
+  });
+
   it('takes a notice’s id that is a key or a sheet’s question id, and nothing else (H4, M1)', () => {
     // A question's id is sminos's grammar: `q`, then a number with no leading zero, at most nine digits.
     for (const id of ['q7', 'q1', 'q999999999']) {

@@ -34,8 +34,9 @@ import { artifactRouteOf, heardArtifacts } from '../artifacts/machines';
 // E10: main's own refusals, heard app-wide by what must react to one wherever it was asked (a launch refused while an
 // incompatible supervisor is waited for shows its banner again, `app/supervisor-notices.ts`). P5 O7 M5c: with the machine
 // the command went to, so a machine's own refusal (`not-offered`: it serves no such command) is heard as that machine's
-// (`artifacts/remote-surfaces.ts`).
-type RefusalListener = (name: CommandName, error: IpcError, machine: MachineRef) => void;
+// (`artifacts/remote-surfaces.ts`). Board 951: with the input as the caller asked it, so a listener can tell a speculative
+// acquisition (a keystroke's, `options.speculative`) from a launch.
+type RefusalListener = (name: CommandName, error: IpcError, machine: MachineRef, input: unknown) => void;
 const refusalListeners = new Set<RefusalListener>();
 export function onCommandRefused(listener: RefusalListener): () => void {
   refusalListeners.add(listener);
@@ -44,10 +45,10 @@ export function onCommandRefused(listener: RefusalListener): () => void {
 
 // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §9): the one guard in front of the renderer's
 // commands that start or resume an engine (`sessions/thread-standing.ts`, installed by `connectThreadStanding`). It
-// answers null at once for a command it lets through unasked; otherwise a promise of the refusal, or null to send. A
-// refused command is answered with the refusal and nothing is sent. It is handed the client it guards, through which it
-// asks what it needs to know.
-export type LaunchGuard = (name: CommandName, input: unknown, client: MawsBridge) => Promise<IpcError | null> | null;
+// answers null at once for a command it lets through unasked; `{ input }` at once for one sent as that input instead (a
+// rule main judges where it resumes); otherwise a promise of the refusal, or null to send. A refused command is answered
+// with the refusal and nothing is sent. It is handed the client it guards, through which it asks what it needs to know.
+export type LaunchGuard = (name: CommandName, input: unknown, client: MawsBridge) => Promise<IpcError | null> | { input: unknown } | null;
 let launchGuard: LaunchGuard | null = null;
 export function guardLaunches(guard: LaunchGuard): () => void {
   launchGuard = guard;
@@ -71,12 +72,13 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
     get localMachine() {
       return bridge().localMachine;
     },
-    async invoke(name, input, ...[opts]) {
+    async invoke(name, asked, ...[opts]) {
+      let input = asked;
       const guarded = launchGuard?.(name, input, client) ?? null; // Peers M3: a launching command for a thread Peers showed
-      if (guarded !== null) {
+      if (guarded instanceof Promise) {
         const refusal = await guarded;
         if (refusal !== null) return { ok: false, error: refusal } as CommandResult<typeof name>;
-      }
+      } else if (guarded !== null) input = guarded.input as typeof asked;
       let lowered: { value: unknown; machines: ReadonlySet<MachineRef> };
       try {
         lowered = addressing.input(name).lower(input);
@@ -115,7 +117,7 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
         // A listener's fault is its own: the caller still gets the refusal, and the other listeners still hear it.
         for (const listener of refusalListeners) {
           try {
-            listener(name, envelope.data.error, machine);
+            listener(name, envelope.data.error, machine, asked);
           } catch (error) {
             console.error(`[ipc] a refusal listener failed on ${name}`, error);
           }

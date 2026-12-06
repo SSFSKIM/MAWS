@@ -46,6 +46,7 @@ export interface ReapView { state: ReapState; observer: ObserverState }
 export const LEASE_MS = 10_000;
 export const LEASE_MARGIN_MS = 1_000; // the host signals only within the lease less this, by its own clock
 export const REAP_TERM_MS = 5_000; // an idle reap's wait for the exit after its one SIGTERM (session.ts `reap`)
+const INTEREST_HELD = 'interest held'; // the veto `cancelled` names (M14: an attention-only hold keeps the row's clock)
 
 export interface ReapDeps {
   gate: GateChannel; // the row's channel
@@ -59,7 +60,7 @@ export interface ReapDeps {
   now(): number; // the wall clock
   monotonic?(): number; // performance.now() unless a test gives one
   log(line: string): void;
-  cancelled(reason: ReapReason): void; // the reap ended without a signal: the row's clock restarts, the budget's `releasing` clears
+  cancelled(reason: ReapReason, vetoedByInterest: boolean): void; // the reap ended without a signal: the row's clock restarts, the budget's `releasing` clears; M14: whether interest's veto ended it
   ignored(reason: ReapReason): void; // the engine ignored the reap: the row's clock restarts, the budget's `releasing` clears
   changed(view: ReapView): void; // the session's status carries it
   leaseMs?: number;
@@ -76,6 +77,7 @@ export function isVerifiedEmpty(status: EngineSessionStatus, stateful: ReadonlyS
 export class Reap {
   private current: ReapState = 'idle';
   private reason: ReapReason = 'idle';
+  private told: string | null | undefined = undefined; // the engine session sminos was asked about (MAWS #974); undefined: none
   private fence = 0;
   private armSentAt = 0; // the latest arm's send, by both clocks
   private armSentMono = 0;
@@ -111,13 +113,16 @@ export class Reap {
 
   // The row's clock ran out (`idle`), or the budget picked it (`budget`). True when this request is the reap now under
   // way (armed or signalled); false when another was already under way (it keeps its own reason) or the row was held at
-  // once, so the budget marks a row releasing only for a reap that carries its request.
-  due(reason: ReapReason): boolean {
+  // once, so the budget marks a row releasing only for a reap that carries its request. MAWS #974: `told`, the engine
+  // session sminos was asked to hold for (`sminos release`); every read of the row, the step's included, holds a row that
+  // runs another (a /clear between the arm and its `armed`: the new one is unmarked), so its clock starts again.
+  due(reason: ReapReason, told?: string | null): boolean {
     if (this.current !== 'idle' || this.disposed) return false; // a reap under way
     this.reason = reason;
+    this.told = told;
     const veto = this.veto();
     if (veto !== null) {
-      this.end(`${reason} reap of ${this.label} held: ${veto}`);
+      this.end(`${reason} reap of ${this.label} held: ${veto}`, false, veto === INTEREST_HELD);
       return false;
     }
     if (this.observer === 'absent') this.signal();
@@ -189,7 +194,7 @@ export class Reap {
   // The linearization point: everything read again, the signal in the same synchronous step.
   private step(): void {
     const veto = this.veto() ?? (this.observer === 'healthy' ? null : `the observer is ${this.observer}`);
-    if (veto !== null) return this.end(`${this.reason} reap of ${this.label} cancelled at the step: ${veto}`);
+    if (veto !== null) return this.end(`${this.reason} reap of ${this.label} cancelled at the step: ${veto}`, false, veto === INTEREST_HELD);
     if (!this.confirmed()) return this.sendArm(); // renewed before any signal
     this.signal();
   }
@@ -223,15 +228,29 @@ export class Reap {
   }
 
   // The SIGTERM's gate (D70), at its instant: a fenced row's confirmed live lease (`confirm`), then the host's own turn
-  // state, read last. Its answer reaches the session's kill within the same task, so no frame lands between.
+  // state and (an idle reap's; perf-under-load M14, MAWS #974) the engine session sminos was told of and interest, read
+  // last: the end_session cannot be recalled, but a session looked at again since, or one a /clear moved on to an
+  // unmarked engine session, is not sent the fallback. Its answer reaches the session's kill within the same task, so no
+  // frame lands between.
   private mayTerm(): Promise<boolean> {
     const lease = this.fenced ? this.confirm() : Promise.resolve(!this.disposed && this.current === 'signalled');
     return lease.then((ok) => {
       if (!ok) return false;
       const status = this.deps.current();
-      if (status !== null && !turnUnderWay(status)) return true;
-      this.withhold(status === null ? 'the row is gone' : 'a turn is under way by the host\'s own status');
-      return false;
+      if (status === null || turnUnderWay(status)) {
+        this.withhold(status === null ? 'the row is gone' : 'a turn is under way by the host\'s own status');
+        return false;
+      }
+      const moved = this.reason === 'idle' ? this.movedOn(status) : null; // a budget reap's later rungs are forced
+      if (moved !== null) {
+        this.withhold(moved);
+        return false;
+      }
+      if (this.reason === 'idle' && this.deps.interest()) {
+        this.withhold(INTEREST_HELD, true);
+        return false;
+      }
+      return true;
     });
   }
 
@@ -253,14 +272,14 @@ export class Reap {
 
   // The SIGTERM withheld: the reap ends with no signal, its fence (if any) disarmed, the row's clock restarted (an
   // unhealthy observer's row is held by its unknown work as at any due).
-  private withhold(why: string): void {
+  private withhold(why: string, vetoedByInterest = false): void {
     const confirming = this.confirming;
     this.confirming = null;
     this.clearTimers();
     if (this.fenced) this.deps.gate.disarm(this.fence);
     this.deps.log(`${this.reason} reap of ${this.label}: no SIGTERM: ${why}${this.observer === 'unhealthy' ? '; the observer is unhealthy' : ''}`);
     this.set('idle');
-    this.deps.cancelled(this.reason);
+    this.deps.cancelled(this.reason, vetoedByInterest);
     confirming?.(false);
   }
 
@@ -289,7 +308,7 @@ export class Reap {
 
   // A reap that ends without a signal: disarmed (when anything was armed), idle, the row's clock restarted. A turn's
   // cancel writes its `disarm` after the turn's `proceed`, which the gate writes once this returns.
-  private end(line: string, afterAnswer = false): void {
+  private end(line: string, afterAnswer = false, vetoedByInterest = false): void {
     const armed = this.current === 'arming' || this.current === 'armed';
     this.clearTimers();
     if (armed) {
@@ -299,21 +318,28 @@ export class Reap {
     }
     this.deps.log(line);
     this.set('idle');
-    this.deps.cancelled(this.reason);
+    this.deps.cancelled(this.reason, vetoedByInterest);
   }
 
   private veto(): string | null {
     const status = this.deps.current();
     if (status === null) return 'the row is gone';
+    const moved = this.movedOn(status);
+    if (moved !== null) return moved;
     if (this.observer === 'unhealthy') return 'the observer seen on the process is silent or away';
     if (this.reason === 'idle' && status.kept === true) return 'kept running';
-    if (this.reason === 'idle' && this.deps.interest()) return 'interest held';
+    if (this.reason === 'idle' && this.deps.interest()) return INTEREST_HELD;
     const descendants = status.pid === null ? 0 : this.deps.descendants();
     if (!isVerifiedEmpty(status, this.deps.stateful(), descendants)) {
       if (descendants === 'unreadable') return 'the process tree under the engine cannot be read';
       return descendants === 0 ? 'its work is not verified empty' : `${descendants} process${descendants === 1 ? '' : 'es'} of its work under the engine`;
     }
     return null;
+  }
+
+  // MAWS #974: the row runs an engine session other than the one sminos was told of, or null
+  private movedOn(status: EngineSessionStatus): string | null {
+    return this.told === undefined || status.engineSessionId === this.told ? null : `it moved on from engine session ${this.told}`;
   }
 
   private set(state: ReapState): void {

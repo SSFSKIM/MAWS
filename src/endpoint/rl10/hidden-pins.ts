@@ -53,6 +53,11 @@ export class HiddenPins {
   }
 
   /** Whether anything is hidden or held (a read that fails is worth a line only then). */
+  /** MAWS #974: whether any first frame is held early now. */
+  get anyEarly(): boolean {
+    return this.#early.size > 0;
+  }
+
   get empty(): boolean {
     return this.#hidden.size === 0 && this.#held.size === 0;
   }

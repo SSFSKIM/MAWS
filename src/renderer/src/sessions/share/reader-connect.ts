@@ -3,6 +3,7 @@
 //   forgotten, and a lane B session main ended as `READ_REFUSED` is opened again (`retryRemoteSession`);
 // - a pane opens the session again (its first holder): the same, for that session.
 // - another member signs in: the prompts this app sent are forgotten with it (they were the previous member's).
+// - each record main says of another machine's session notes it served for the reader now (`served-for.ts`).
 // Nothing polls. Also the member's own prompts to such a session that entered lane A by a delivery main followed (a send
 // whose fate `laneA.send` could not name in time), kept as theirs; and a send the host queued, kept as theirs when its
 // queue entry is submitted and has its message uuid.
@@ -14,6 +15,7 @@ import { remoteLaneBStateOf, useRemoteLaneB } from '../../lane-b/remote-session'
 import { useLaneA } from '../../stores/lane-a';
 import { useQueueStore } from '../../stores/queue';
 import { useSessions, type ListedSession } from '../../stores/sessions';
+import { connectServedRecords } from './served-for';
 import { forgetOwnPrompts, forgetReaderGrade, learntStands, noteOwnPrompt, othersRow, useReader } from './reader';
 
 const refusedRead = (appSessionId: AppSessionId): boolean => {
@@ -46,10 +48,12 @@ export function connectReaderGrades(retry: () => void = retryRemoteSession): () 
       for (const entry of queue.entries) if (queued.has(entry.queueId)) noteOwnPrompt(appSessionId, entry.messageUuid);
     }
   });
+  const offServed = connectServedRecords(); // Peers (scalpel-1#1): a record main read of another machine's session, for the reader now
   return () => {
     offSessions();
     offLaneA();
     offQueue();
+    offServed();
   };
 }
 

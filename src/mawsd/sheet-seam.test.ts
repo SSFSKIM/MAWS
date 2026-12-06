@@ -22,8 +22,8 @@ describe('the sheet seam, over the spine as it is loaded now', () => {
   it('is not ready while no spine is loaded, nor while its index is unavailable; once loaded it reads the bindings sheet.session answers from', async () => {
     let ready = true;
     const rows = new Map([
-      [BOUND, { appSessionId: 'app-bound', launchedBy: null }],
-      [SPAWNED, { appSessionId: 'app-spawned', launchedBy: 'member-spawner' }],
+      [BOUND, { appSessionId: 'app-bound', launchedBy: null, engineSessionId: BOUND }],
+      [SPAWNED, { appSessionId: 'app-spawned', launchedBy: 'member-spawner', engineSessionId: SPAWNED }],
     ]);
     const bindings: SheetBindings = { ready: () => ready, of: (session) => rows.get(session) ?? null };
     let root: SpineRoot | null = null;
@@ -33,8 +33,8 @@ describe('the sheet seam, over the spine as it is loaded now', () => {
     expect(seam.ready()).toBe(false);
     root = { sheetBindings: bindings } as SpineRoot;
     expect(seam.ready()).toBe(true);
-    expect(seam.of(BOUND)).toEqual({ appSessionId: 'app-bound' });
-    expect(seam.of(SPAWNED)).toEqual({ appSessionId: 'app-spawned', launchedBy: { member: 'member-spawner' } });
+    expect(seam.of(BOUND)).toEqual({ appSessionId: 'app-bound', engineSessionId: BOUND }); // MAWS #974: the engine session the record names now
+    expect(seam.of(SPAWNED)).toEqual({ appSessionId: 'app-spawned', launchedBy: { member: 'member-spawner' }, engineSessionId: SPAWNED });
     expect(seam.of(UNKNOWN)).toBeNull();
     ready = false; // the index unavailable
     expect(seam.ready()).toBe(false);
@@ -45,7 +45,8 @@ describe('the sheet seam, over the spine as it is loaded now', () => {
     for (const session of [BOUND, SPAWNED, UNKNOWN]) {
       const answered = await bus.main('sheet.session', { session });
       const placement = answered.ok ? answered.value.placement : 'failed';
-      expect(seam.of(session), session).toEqual(placement);
+      const bound = seam.of(session);
+      expect(bound === null ? null : { appSessionId: bound.appSessionId, ...(bound.launchedBy === undefined ? {} : { launchedBy: bound.launchedBy }) }, session).toEqual(placement); // the placement's fields; the engine session is the endpoint's alone
     }
     root = null; // released, or yielded to an older app
     expect(seam.ready()).toBe(false);

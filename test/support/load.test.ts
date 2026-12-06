@@ -577,7 +577,7 @@ describe('the validity checks', () => {
     expect(clock).toBe(15_000);
   });
   test('prompt asks: a process ended with an ask in flight leaves that one unanswered, and only that one', () => {
-    // the idle release ends a session with no tab after its idle time, which can land within the host's 4 s answer of an
+    // the idle release ends a session 15 minutes after its last turn, which lands within the host's 4 s answer of its 30th
     // ask (30 s apart): the release, not a missed answer, leaves it open; a live process answers every ask
     const ended = (asked: number, answered: number) => counts({ prompts: { asked, answered }, exited: true });
     expect(promptAskCheck([{ id: 's1', counts: [ended(30, 29)], liveSeconds: 905 }]).ok).toBe(true);

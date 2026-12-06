@@ -1,0 +1,67 @@
+// MAWS #974 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, DL-19 and DL-57): before MAWS stops
+// a session's engine to save memory, sminos is told, `sminos release <engine session id>`, so a message said to the
+// session while it is stopped is held for MAWS to run it again rather than recorded to nobody (doperpowers
+// `sminos/types/released/`). The ask answers whether the engine may stop, and whether sminos marked it:
+//
+// - a command is found (../services/sheet/release.ts `locateReleaseCli`, wherever the engine could have loaded sminos
+//   from): it is asked, whatever the engine's plugin list says, since that list describes this launch and not whether
+//   sminos holds a record for the session. Exit 0 (marked) or 4 (sminos holds no record of it) lets it stop; anything
+//   else keeps it running: exit 1 (a lane A session among them, which sminos would wake itself outside MAWS, #1099), an
+//   older sminos with no `release` verb, no answer in time, a command that does not start, or no engine session id to
+//   name;
+// - no command is found: a session that loaded sminos (its `system/init` plugin list, and each reload's, as
+//   `EngineSession.sminosRoots()` reads it) stays running, since nothing could hold its messages; one that loaded none,
+//   or has not said (the engine sends its init with its first turn), stops: nothing of sminos is installed anywhere it
+//   could have loaded it from;
+// - sminos could not be looked for (the locator failed): it stays running.
+//
+// A stopped session sminos cannot hold for is the failure the owner ruled out, so the idle release keeps the row and
+// asks once more an idle time later (process-table.ts `idleDue`). The memory budget's stop asks the same way and stops
+// whatever the answer, its bound being hard (process-table.ts `budgetDue`).
+import type { SminosCli } from '../services/sheet/door';
+import { callRelease, type ReleaseAnswer } from '../services/sheet/release';
+
+export interface ReleaseTarget {
+  appSessionId: string;
+  engineSessionId: string | null;
+  sminosRoots: readonly string[] | null; // null: the engine has not said which plugins it loaded
+  cwd: string | null; // the session's directory: where a project's sminos would be installed
+  home: string | null; // the sminos home its engine registered in (EngineSession.sminosHome); null: MAWS's rule gives it
+}
+
+/** Whether the engine may stop now, and whether sminos marked the session (exit 0). */
+export interface ReleaseVerdict {
+  stop: boolean;
+  marked: boolean;
+  why: string | null; // what kept it from a mark, for the caller's log
+}
+
+type Cli = Pick<SminosCli, 'path' | 'env'>;
+
+export interface ReleaseGateDeps {
+  locate(target: ReleaseTarget): Promise<Cli | null>; // located afresh at each call: a plugin update moves the command
+  call?(cli: Cli, session: string, end: boolean): Promise<ReleaseAnswer>;
+}
+
+/** The ask; never rejects. */
+export function releaseGate(deps: ReleaseGateDeps): (target: ReleaseTarget) => Promise<ReleaseVerdict> {
+  const call = deps.call ?? ((cli: Cli, session: string, end: boolean) => callRelease(cli, session, end));
+  return async (target) => {
+    const kept = (why: string): ReleaseVerdict => ({ stop: false, marked: false, why });
+    let cli: Cli | null;
+    try {
+      cli = await deps.locate(target);
+    } catch (error) {
+      return kept(`sminos could not be looked for (${error instanceof Error ? error.message : String(error)})`);
+    }
+    if (cli === null) {
+      if (target.sminosRoots !== null && target.sminosRoots.length > 0) return kept('it loaded sminos, and no sminos command is found to hold its messages');
+      return { stop: true, marked: false, why: null }; // no sminos anywhere it could have loaded one from: nothing to hold for
+    }
+    if (target.engineSessionId === null) return kept('it has no engine session id to tell sminos');
+    const answer = await call(cli, target.engineSessionId, false).catch((): ReleaseAnswer => 'none');
+    if (answer === 'done') return { stop: true, marked: true, why: null };
+    if (answer === 'unknown') return { stop: true, marked: false, why: null };
+    return kept(answer === 'refused' ? 'sminos refused `release` (exit 1)' : 'sminos gave no answer to `release` (an older sminos, a timeout or a command that did not start)');
+  };
+}

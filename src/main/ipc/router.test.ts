@@ -979,11 +979,13 @@ describe('the peers wall', () => {
     const { NAMES } = await import('@shared/ipc/names');
     const { REGISTRY } = await import('@shared/ipc/registry');
     // besides it, a watch's `on`, and M4's wake's `text` (the words) and receipt's `id` (a message's id sminos gave it,
-    // eight hex digits, which no session id is)
+    // eight hex digits, which no session id is). The wake's `session` alone is a session id: the one the window drew the
+    // peer with, which main only compares with its own record's and never sends (src/main/peers/index.ts `wake`; the
+    // closing review's sweep#1), so what reaches sminos is still main's.
     const NAMES_NO_SESSION = new Set(['on', 'text', 'id']);
     for (const name of NAMES.peers.commands) {
       const shape = (REGISTRY.commands[name].input as unknown as { shape: Record<string, unknown> }).shape;
-      expect(Object.keys(shape).filter((key) => !NAMES_NO_SESSION.has(key)), name).toEqual(['appSessionId']);
+      expect(Object.keys(shape).filter((key) => !NAMES_NO_SESSION.has(key)), name).toEqual(name === 'peers.wake' ? ['appSessionId', 'session'] : ['appSessionId']);
     }
     expect(REGISTRY.commands['peers.receipt'].input.safeParse({ appSessionId: 'app-1', id: '6d000000-0000-4000-8000-000000000002' }).success).toBe(false);
   });
@@ -1001,7 +1003,7 @@ describe('the peers wall', () => {
     // M4: main refuses another machine's wake itself, never handing it to that machine
     router.registerMainHandler('peers.wake', (_input, context) => (targets.push(context.target), { outcome: 'refused' as const, words: 'no', id: null }));
     router.registerMainHandler('peers.receipt', (_input, context) => (targets.push(context.target), { seen: false }));
-    await expect(invoke(appWindow(), 'peers.wake', { appSessionId: 'app-1', text: 'hello' }, OTHER)).resolves.toEqual({ ok: true, value: { outcome: 'refused', words: 'no', id: null } });
+    await expect(invoke(appWindow(), 'peers.wake', { appSessionId: 'app-1', session: '6d000000-0000-4000-8000-000000000002', text: 'hello' }, OTHER)).resolves.toEqual({ ok: true, value: { outcome: 'refused', words: 'no', id: null } });
     await expect(invoke(appWindow(), 'peers.receipt', { appSessionId: 'app-1', id: 'ebd5fd84' }, OTHER)).resolves.toEqual({ ok: true, value: { seen: false } });
     expect(targets).toEqual([OTHER, OTHER, OTHER, OTHER, OTHER]);
     expect(remote).not.toHaveBeenCalled();
