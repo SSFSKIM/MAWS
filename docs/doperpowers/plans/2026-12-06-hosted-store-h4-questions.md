@@ -252,6 +252,18 @@ Where the composite's clauses are seen: a question on the hub with its reference
 
 **What it proves.** Acceptance 3 to 16, clause by clause, and with it the whole `unit` gate, in whose log clauses 1 and 2 are seen again in M1's and M2's suites.
 
+**As built (M5).**
+- **The scene.** FV2's scene takes options and nothing else in it changed (`env`, `launch`, `project`, `relay`, and `CaptureProxy.refuse`). Its suite is unedited. A question machine takes Fleet's switch away, so the store carries the question kind alone and "the bytes uploaded" are the question kind's.
+- **The older road.** The hub's log plane takes only a UUID project (`PROJECT_ID`, `apps/desk-hub/src/objects/project.ts`). So the three cases that count the older road's pushes use one, and sminos sends a log-plane `hello` for it. The rest push by the store road alone.
+- **The older road's baseline is a trap for a suite.** A question asked before the sheet tally's first whole count (V19) raises no push. `sheet-counted.json` written with `sheets` non-null is the signal to wait for.
+- **Exits 5 and 6.** Exit 6 is a real move of the record while the door waits at its barrier. Exit 5 is staged through the door's settings.
+- **Shared machines.** Clauses that follow on from each other share a machine: 3 with 8, 4 with 7, 5 with 15 and the reconnect, and 16 with clause 5's switch-unset part.
+- **Seen on H2's double alone** (M3 and M4's suites):
+  - clause 3's single load of the spine;
+  - clause 5's frames before the list's answer, after the link's end, and in which the requests' count also rose;
+  - clause 13's file the hub no longer holds;
+  - clause 14's press for a session the endpoint holds no record of, on its spawner's bridge. That needs a session MAWS runs, which the scene cannot make; FV2 met the same.
+
 ## Concrete Steps
 
 M1 from the worktree `.claude/worktrees/hosted-store-h4-m1`, on branch `hosted-store-h4-m1` from `origin/master`; when its review is clean the controller opens the first part's pull request from it. M2 onward in `.claude/worktrees/hosted-store-h4`, on branch `hosted-store-h4`, made from master once M1 lands or from `hosted-store-h4-m1` before that, which merges master once the first part has landed, and before M5 at the latest (the dispatching session's brief, 2026-12-05).
@@ -498,6 +510,7 @@ Each is a staleness or a refusal the owner can see, accepted here with its reaso
 - **A press whose record was removed reads `not-theirs` or `none`,** by whether sminos still reports the session: the standing check comes before the door.
 - **A page reads that a line waits for its session's next start only from the receipt's evidence** (QS13), which is of the moment of the append and can be wrong after a reload of the plugin (C10's J7).
 - **The kind's door set can be stale on a quiet machine:** the status says the set read at the last read, so after an earlier sminos is upgraded the page hides an answer that admission, which asks the door, would take, until a sheet or a session next changes. FV2 accepted the same. A probe that merely failed hides nothing (QS12). *Closes with:* the installed sminos's token in the stamp, which needs it read outside the spine.
+- **The daemon's log does not say why a press waits.** The store's road logs every wait of a kind under its own words (`kind-wait` for `admit`'s, `door` for `known`'s and `door`'s, `stage` for `stage`'s), so a press waiting on sminos's link reads in the log as one waiting on a private session or on exit 6. *Closes with:* the engine carrying a kind's reason into its log line (`press-check.ts`, `road.ts`), which is H2's.
 - **A session that comes, goes or changes hands costs the kind one read that sends nothing** (QS9).
 - **A sheet whose keeper sminos has not reported is not on the hub** until it is (QS4).
 - **Taking `MAWS_QUESTION_STORE` away after it was `1` leaves the machine's last copy at the hub** until the hub's thirty days of silence; `0` withdraws it (QS2).
