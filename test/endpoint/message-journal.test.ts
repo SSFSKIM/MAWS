@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isStoreRecord, streamWriter, type MemberId } from 'org-protocol';
-import { journalFileName, MessageJournal, type HostMessage, type ReplyTaken } from '../../src/endpoint/message/journal';
+import { HIGH_KEPT_MS, journalFileName, MessageJournal, type HostMessage, type ReplyTaken } from '../../src/endpoint/message/journal';
 import { removeFile, syncDirectory, syncFile, writeAtomic } from '../../src/endpoint/state/files';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS, ReplyBodySchema, replyRecord, type JournaledMessage, type JournaledReply } from '../../src/shared/message-store/records';
@@ -607,6 +607,73 @@ describe('a reply kept (MS17)', () => {
     const later = T0 + 1 + MESSAGE_KEPT_MS;
     expect(w.journal.takeReply(reply('reply-key-3', { at: at(later) }), later)).toBe(true);
     expect(replies(w.journal)).toEqual([[PROJECT, stream, [['reply-key-3', later]]]]);
+  });
+
+  it('numbers a delayed retry after a partial lapse above the stream’s high-water, kept across a restart and never in the mark', async () => {
+    const w = await world();
+    const stream = streamWriter(writer(SESSION), [MEMBER]);
+    const at = (ms: number) => new Date(ms).toISOString();
+    const t = T0;
+    w.journal.takeReply(reply('reply-key-1', { at: at(t) }), t);
+    w.journal.takeReply(reply('reply-key-2', { at: at(t - 20 * DAY) }), t + 1); // a retry: numbered t + 1, lapses first
+    const before = w.journal.mark();
+    w.journal.prune(t - 20 * DAY + MESSAGE_KEPT_MS);
+    expect(replies(w.journal)).toEqual([[PROJECT, stream, [['reply-key-1', t]]]]);
+    // the marker is the file's, its own closed shape
+    const file = join(w.journalDir, journalFileName(PROJECT));
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines.filter((l) => 'high' in l)).toEqual([{ v: 1, project: PROJECT, writer: stream, high: t + 1 }]);
+    // the mark digests what is sent: the dropped reply moved it, the marker adds nothing
+    const mark = w.journal.mark();
+    expect(mark).not.toBe(before);
+    const reopened = w.open();
+    expect(reopened.mark()).toBe(mark);
+    expect(reopened.replyStreams()).toEqual(w.journal.replyStreams());
+    // a press recorded ten days before the first, retried now, after a restart: above the high-water, not at t + 1
+    const retry = t - 20 * DAY + MESSAGE_KEPT_MS + 1;
+    expect(reopened.takeReply(reply('reply-key-3', { at: at(t - 10 * DAY) }), retry)).toBe(true);
+    expect(replies(reopened)).toEqual([[PROJECT, stream, [['reply-key-1', t], ['reply-key-3', t + 2]]]]);
+  });
+
+  it('drops a high-water only once its stream has held no reply until thirty-one days past its number', async () => {
+    const w = await world();
+    const stream = streamWriter(writer(SESSION), [MEMBER]);
+    const at = (ms: number) => new Date(ms).toISOString();
+    const file = join(w.journalDir, journalFileName(PROJECT));
+    const markers = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter((l) => l.includes('"high"')) : []);
+    w.journal.takeReply(reply('reply-key-1', { at: at(T0) }), T0);
+    w.journal.takeReply(reply('reply-key-2', { at: at(T0) }), T0); // numbered T0 + 1
+    w.journal.prune(T0 + MESSAGE_KEPT_MS); // both lapse: the stream holds none, its high-water T0 + 1
+    expect(w.journal.replyStreams()).toEqual([]);
+    expect(markers()).toEqual([JSON.stringify({ v: 1, project: PROJECT, writer: stream, high: T0 + 1 })]);
+    // a message of the project lapsing between the thirtieth day and the thirty-first rewrites the file: the marker stays
+    expect(w.journal.take(host(1, { ts: at(T0 + DAY / 2) }), NEWS, T0 + MESSAGE_KEPT_MS)).toBe(true);
+    w.journal.prune(T0 + DAY / 2 + MESSAGE_KEPT_MS);
+    expect(w.journal.streams()).toEqual([]);
+    expect(markers()).toHaveLength(1);
+    const mark = w.journal.mark();
+    w.journal.prune(T0 + 1 + HIGH_KEPT_MS - 1);
+    expect(markers()).toHaveLength(1);
+    expect(w.open().replyStreams()).toEqual([]); // read back, the marker alone
+    w.journal.prune(T0 + 1 + HIGH_KEPT_MS);
+    expect(markers()).toEqual([]);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(w.journal.mark()).toBe(mark);
+    // every press still live by then was recorded after it, and numbers above it by its time alone
+    const later = T0 + 1 + HIGH_KEPT_MS;
+    const journal = w.open();
+    expect(journal.takeReply(reply('reply-key-4', { at: at(later - 29 * DAY) }), later)).toBe(true);
+    expect(replies(journal)).toEqual([[PROJECT, stream, [['reply-key-4', later - 29 * DAY]]]]);
+  });
+
+  it('is unreadable where a marker line is out of shape', async () => {
+    const w = await world();
+    w.journal.takeReply(reply('reply-key-1'), T0);
+    const file = join(w.journalDir, journalFileName(PROJECT));
+    fs.appendFileSync(file, `${JSON.stringify({ v: 1, project: PROJECT, writer: streamWriter(writer(SESSION), [MEMBER]), high: T0 + 5, extra: 1 })}\n`);
+    expect(w.open().readable()).toBe(false);
+    fs.writeFileSync(file, `${JSON.stringify({ v: 1, project: PROJECT, writer: writer(SESSION), high: T0 })}\n`, { mode: 0o600 }); // a stream for no audience
+    expect(w.open().readable()).toBe(false);
   });
 
   it('drops a reply thirty days after its press, and keeps none pressed that long ago', async () => {

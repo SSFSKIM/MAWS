@@ -26,9 +26,15 @@
 //
 // MS17: it also keeps each reply the words door applied, once by the press's key, on a stream of its own (the session's
 // writer for an audience of one, the replier: `streamWriter(base, [member])`), numbered by the press's recorded time in
-// milliseconds, or next above the highest it keeps of that stream where that is higher, in the project's file beside
-// the messages, under the same thirty days and removal. The project's bound counts and drops messages alone: a reply is
-// dropped only by its thirty days, earliest-recorded first, so no number it was given is freed while a lower one stays.
+// milliseconds, or next above the stream's high-water where that is higher, in the project's file beside the messages,
+// under the same thirty days and removal. The project's bound counts and drops messages alone: a reply is dropped only
+// by its thirty days. A lapse can still drop a stream's highest number while a lower one stays (a retried press,
+// recorded earlier, numbered above a later one), and the hub keeps an expired record's row until a list omits it, so
+// the high-water, the highest number the stream ever took, is kept durably: a marker line of its own shape, written
+// with every rewrite of the project's file while the stream holds no reply that high. It is never sent and is not in
+// the mark, which digests what is sent. It goes once the stream holds no reply and `HIGH_KEPT_MS` (thirty-one days)
+// has passed since that number's moment: a press lives at most `STORE_PRESS_MAX_AGE_MS` (thirty days), so every press
+// still live was recorded more than a day after it, and numbers above it by its time alone.
 // A reply's line holds `member` and `key` where a message's holds `from`, `src` and `notice`, each closed, so neither is
 // ever read as the other. A reply never changes once journaled.
 //
@@ -38,7 +44,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as z from 'zod';
-import { isMemberId, isStoreId, isStoreKey, isStoreName, isStreamName, streamOf, streamWriter, writerSession, type MemberId } from 'org-protocol';
+import { isMemberId, isStoreId, isStoreKey, isStoreName, isStreamName, STORE_PRESS_MAX_AGE_MS, streamOf, streamWriter, writerSession, type MemberId } from 'org-protocol';
 import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-path';
 import { cutUnits, messageNotice } from '@shared/message-store/notice';
 import { MESSAGE_FROM_MAX, MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS, messageId, type JournaledMessage, type JournaledReply } from '@shared/message-store/records';
@@ -54,6 +60,11 @@ export type JournaledReplyStream = { project: string; writer: string; session: s
 export type ReplyTaken = { project: string; session: string; writer: string; member: MemberId; key: string; at: string; text: string };
 /** What a project's file holds: messages and kept replies. */
 type Entry = JournaledMessage | JournaledReply;
+/** MS17: a reply stream's high-water, the highest number it ever took. */
+type High = { project: string; writer: string; high: number };
+/** How long a high-water outlives its stream's last reply, past its own moment: a press's longest life and a day. */
+export const HIGH_KEPT_MS = STORE_PRESS_MAX_AGE_MS + 86_400_000;
+const highKey = (at: { project: string; writer: string }) => `${at.project}\n${at.writer}`;
 const isReply = (entry: Entry): entry is JournaledReply => 'member' in entry;
 /** A `host` message as the link hands it over, not yet held to MS4. */
 export type HostMessage = { project: string; session: unknown; event: Record<string, unknown> };
@@ -105,6 +116,18 @@ const LineSchema = z.strictObject({
   journaled: Time,
   notice: z.strictObject({ line: z.string().min(1).max(240), alias: z.string().min(1).max(MESSAGE_FROM_MAX).optional() }).nullable(),
 });
+/** MS17: a reply stream's high-water marker line, closed: `high` where an entry has `seq`. */
+const HighLineSchema = z.strictObject({ v: z.literal(1), project: z.string(), writer: z.string(), high: z.number().int().min(1) });
+
+/** A marker line read back, held to its shape: a reply stream's name, a number; else null. */
+function highOf(parsed: unknown): High | null {
+  const line = HighLineSchema.safeParse(parsed);
+  if (!line.success) return null;
+  const { project, writer, high } = line.data;
+  if (!isStreamName({ project, writer }) || streamOf(writer).digest === null || writerSession(writer) === null || !Number.isSafeInteger(high)) return null;
+  return { project, writer, high };
+}
+
 /** MS17: a kept reply's line, closed: `member` and `key` where a message's line has `from`, `src` and `notice`. */
 const ReplyLineSchema = z.strictObject({
   v: z.literal(1),
@@ -164,8 +187,21 @@ function entryOf(parsed: unknown): Entry | null {
 }
 const lineOf = (m: Entry) => JSON.stringify({ v: 1, ...m });
 
+/** Raises the high-water of `project`'s stream `writer` to `seq`, where that is higher. */
+function raise(highs: Map<string, High>, project: string, writer: string, seq: number): void {
+  const key = highKey({ project, writer });
+  if ((highs.get(key)?.high ?? 0) < seq) highs.set(key, { project, writer, high: seq });
+}
+/** The high-waters of `project` whose stream holds no reply among `entries`. */
+function standing(highs: Map<string, High>, project: string, entries: readonly Entry[]): High[] {
+  const held = new Set(entries.filter(isReply).map((r) => r.writer));
+  return [...highs.values()].filter((h) => h.project === project && !held.has(h.writer));
+}
+/** Those of them whose time has passed at `now`: they go. */
+const expired = (highs: Map<string, High>, project: string, entries: readonly Entry[], now: number): High[] => standing(highs, project, entries).filter((h) => h.high + HIGH_KEPT_MS <= now);
+
 /** What the files hold: each project's entries, each entry by its place, and each kept reply by its press's key. */
-type Held = { projects: Map<string, Entry[]>; at: Map<string, Entry>; keys: Map<string, JournaledReply> };
+type Held = { projects: Map<string, Entry[]>; at: Map<string, Entry>; keys: Map<string, JournaledReply>; highs: Map<string, High> };
 
 export class MessageJournal {
   readonly #dir: string;
@@ -214,7 +250,7 @@ export class MessageJournal {
   }
 
   /**
-   * What memory holds now, with nothing read, dropped or tried: the mark, and the earliest moment a message held lapses
+   * What memory holds now, with nothing read, dropped or tried: the mark, and the earliest moment something held lapses
    * (Infinity: none). Null where nothing readable is held, or a drop of what lapsed is owed. For a reader that must
    * change nothing (the kind's read, MS8), which leaves loading and dropping to the next `mark()` or `prune()`.
    */
@@ -285,8 +321,8 @@ export class MessageJournal {
 
   /**
    * Writes `journaled` into its project's file, dropping the oldest messages past the project's bound (which counts
-   * messages alone, MS17), and holds it: true once written. False where it lapsed already, would itself be the oldest
-   * message dropped, or was not written.
+   * messages alone, MS17), and holds it, a reply raising its stream's high-water: true once written. False where it
+   * lapsed already, would itself be the oldest message dropped, or was not written.
    */
   #keep(journaled: Entry, now: number): boolean {
     if (lapsesAt(journaled) <= now) return false;
@@ -301,7 +337,7 @@ export class MessageJournal {
       if (!this.#append(name, lineOf(journaled))) return false;
     } else {
       try {
-        this.#files.writeAtomic(this.#dir, name, after.map((m) => `${lineOf(m)}\n`).join(''));
+        this.#rewrite(journaled.project, after, now, isReply(journaled) ? journaled : null);
       } catch (error) {
         this.#sayOnce('write', `endpoint: the message journal could not be written (${codeOf(error)}); a message is not taken, and the journal is read again, said once`);
         this.#reread();
@@ -310,7 +346,10 @@ export class MessageJournal {
     }
     held.projects.set(journaled.project, after);
     held.at.set(position(journaled), journaled);
-    if (isReply(journaled)) held.keys.set(journaled.key, journaled);
+    if (isReply(journaled)) {
+      held.keys.set(journaled.key, journaled);
+      raise(held.highs, journaled.project, journaled.writer, journaled.seq);
+    }
     this.#forget(dropped);
     this.#changed();
     return true;
@@ -318,7 +357,7 @@ export class MessageJournal {
 
   /**
    * MS17: keeps a reply the words door applied, once by its press's key, on the session's stream for its replier,
-   * numbered by its recorded time in milliseconds or next above the highest number that stream holds, whichever is higher. True where it is kept now or was already; false where it could not be
+   * numbered by its recorded time in milliseconds or next above that stream's high-water, whichever is higher. True where it is kept now or was already; false where it could not be
    * (not readable, out of MS4's shape, past its thirty days, or not written): the caller waits.
    */
   takeReply(reply: ReplyTaken, now: number): boolean {
@@ -331,9 +370,9 @@ export class MessageJournal {
       return false;
     }
     const writer = streamWriter(reply.writer, [reply.member]);
-    // numbered by the press's recorded time, so a later press numbers above every earlier one with no high-water mark
-    // kept: a number the hub may still hold (a reply dropped by the project's bound, or lapsed) is never given again
-    const highest = (held.projects.get(reply.project) ?? []).reduce((top, e) => (e.writer === writer ? Math.max(top, e.seq) : top), 0);
+    // numbered by the press's recorded time, or above the stream's high-water: a number the hub may still hold (a reply
+    // lapsed, its row erased and kept until a list omits it) is never given again
+    const highest = held.highs.get(highKey({ project: reply.project, writer }))?.high ?? 0; // every number it took, kept or not
     const journaled: JournaledReply = { project: reply.project, writer, seq: Math.max(recorded, highest + 1), session: reply.session, member: reply.member, key: reply.key, at: reply.at, text: reply.text, journaled: new Date(now).toISOString() };
     const error = replyError(journaled);
     if (error !== null) {
@@ -408,18 +447,17 @@ export class MessageJournal {
     let changed = false;
     for (const [project, messages] of held.projects) {
       const kept = messages.filter((m) => lapsesAt(m) > now);
-      if (kept.length === messages.length) continue;
-      const name = journalFileName(project);
+      if (kept.length === messages.length && expired(held.highs, project, kept, now).length === 0) continue;
       try {
-        if (kept.length === 0) this.#files.removeFile(this.#dir, name);
-        else this.#files.writeAtomic(this.#dir, name, kept.map((m) => `${lineOf(m)}\n`).join(''));
+        this.#rewrite(project, kept, now, null);
       } catch (error) {
         this.#sayOnce('prune', `endpoint: the message journal could not drop what lapsed (${codeOf(error)}); it gives no list until it can, said once`);
         this.#reread();
         return;
       }
       this.#forget(messages.filter((m) => lapsesAt(m) <= now));
-      if (kept.length === 0) held.projects.delete(project);
+      for (const high of expired(held.highs, project, kept, now)) held.highs.delete(highKey(high));
+      if (kept.length === 0 && ![...held.highs.values()].some((h) => h.project === project)) held.projects.delete(project);
       else held.projects.set(project, kept);
       changed = true;
     }
@@ -437,7 +475,11 @@ export class MessageJournal {
     this.#replyStreams = null;
     this.#mark = null;
     this.#nextLapse = Infinity;
-    if (this.#held !== null) for (const messages of this.#held.projects.values()) for (const m of messages) this.#nextLapse = Math.min(this.#nextLapse, lapsesAt(m));
+    if (this.#held !== null) {
+      for (const messages of this.#held.projects.values()) for (const m of messages) this.#nextLapse = Math.min(this.#nextLapse, lapsesAt(m));
+      // a high-water whose stream holds no reply goes at its time
+      for (const [project, messages] of this.#held.projects) for (const high of standing(this.#held.highs, project, messages)) this.#nextLapse = Math.min(this.#nextLapse, high.high + HIGH_KEPT_MS);
+    }
     for (const listener of this.#listeners) {
       try {
         listener();
@@ -457,6 +499,27 @@ export class MessageJournal {
    * Appends one line to a project's file and fsyncs it. Where that fails, the file is cut back to what it held before,
    * so nothing of the line is left to be counted at the next read; where the cut fails too, the files are read again.
    */
+  /**
+   * Writes `project`'s file whole: `entries`, and a marker for each of its reply streams whose high-water (with
+   * `adding`'s number, a reply about to be held) is above every reply of it kept and has not gone; removed where that
+   * is nothing. Throws where it cannot.
+   */
+  #rewrite(project: string, entries: readonly Entry[], now: number, adding: JournaledReply | null): void {
+    const tops = new Map<string, number>();
+    for (const r of entries) if (isReply(r)) tops.set(r.writer, Math.max(tops.get(r.writer) ?? 0, r.seq));
+    const markers: string[] = [];
+    for (const h of this.#held!.highs.values()) {
+      if (h.project !== project) continue;
+      const high = adding?.writer === h.writer ? Math.max(h.high, adding.seq) : h.high;
+      const top = tops.get(h.writer) ?? 0;
+      if (high > top && (top > 0 || now < high + HIGH_KEPT_MS)) markers.push(JSON.stringify({ v: 1, project, writer: h.writer, high }));
+    }
+    const lines = [...entries.map(lineOf), ...markers];
+    const name = journalFileName(project);
+    if (lines.length === 0) this.#files.removeFile(this.#dir, name);
+    else this.#files.writeAtomic(this.#dir, name, lines.map((line) => `${line}\n`).join(''));
+  }
+
   #append(name: string, line: string): boolean {
     const path = join(this.#dir, name);
     let before: number;
@@ -502,7 +565,7 @@ export class MessageJournal {
   /** Reads the files whole into `#held`, or leaves it null where they cannot be read (said once). */
   #load(): void {
     try {
-      const held: Held = { projects: new Map(), at: new Map(), keys: new Map() };
+      const held: Held = { projects: new Map(), at: new Map(), keys: new Map(), highs: new Map() };
       if (this.#present()) {
         sweepTemporaries(this.#dir);
         // a made entry, a rename or a removal whose directory fsync failed is counted only once it is on disk
@@ -513,6 +576,7 @@ export class MessageJournal {
           if (!checkPrivateFile(path)) continue; // gone since the listing
           this.#files.sync(path); // what a crashed endpoint wrote and never synced is counted only once it is on disk
           const messages: Entry[] = [];
+          let project: string | null = null;
           const lines = fs.readFileSync(path, 'utf8').split('\n');
           const tail = lines.pop()!; // '' after a whole last line
           for (const [index, text] of [...lines, tail].entries()) {
@@ -524,14 +588,25 @@ export class MessageJournal {
               if (index === lines.length) continue; // a torn last write: no line
               throw new Unreadable('a line that is no JSON');
             }
+            const high = highOf(parsed);
+            if (high !== null) {
+              if (journalFileName(high.project) !== entry) throw new Unreadable('a line out of shape');
+              raise(held.highs, high.project, high.writer, high.high);
+              project = high.project;
+              continue;
+            }
             const m = entryOf(parsed);
             if (m === null || journalFileName(m.project) !== entry) throw new Unreadable('a line out of shape');
+            project = m.project;
             if (held.at.has(position(m)) || (isReply(m) && held.keys.has(m.key))) continue; // a line written again after a failed fsync: the first is the entry
             held.at.set(position(m), m);
-            if (isReply(m)) held.keys.set(m.key, m);
+            if (isReply(m)) {
+              held.keys.set(m.key, m);
+              raise(held.highs, m.project, m.writer, m.seq);
+            }
             messages.push(m);
           }
-          if (messages.length > 0) held.projects.set(messages[0]!.project, messages);
+          if (project !== null) held.projects.set(project, messages); // a file of markers alone holds its project's high-waters
         }
       }
       this.#held = held;

@@ -98,7 +98,9 @@ async function world(options: { registry?: string } = {}) {
   records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'] });
   records.held.set(RUN, { session: RUN, lane: 'B', owners: [SIGNER_OWNER] });
   const began = Date.now();
-  const now = () => Date.parse(SIGNER_NOW) + 1_000 + (Date.now() - began);
+  /** The machine's clock, `skew` ahead of the world's (the hub's double keeps its own). */
+  const clock = { skew: 0 };
+  const now = () => Date.parse(SIGNER_NOW) + 1_000 + (Date.now() - began) + clock.skew;
   const owners = { value: [SIGNER_OWNER] as readonly string[] };
   const machineOwners = () => ({ owners: Promise.resolve(owners.value), stands: () => true });
   const readOnly = { value: false };
@@ -230,7 +232,7 @@ async function world(options: { registry?: string } = {}) {
   const kept = (): Record<string, { signed: string; verdict: Record<string, unknown> }> => (existsSync(files.kept) ? (JSON.parse(readFileSync(files.kept, 'utf8')) as never) : {});
   /** The registry an installed sminos is read from, naming the scripted door's plugin. */
   const installed = () => registry(JSON.stringify({ version: 2, plugins: { 'sminos@market': [{ scope: 'user', installPath: plugin }] } }));
-  return { s, hub, records, owners, readOnly, spine, files, logs, now, start, press, fate, knobs, runs, acts, kept, installed };
+  return { s, hub, records, owners, readOnly, spine, files, logs, now, clock, start, press, fate, knobs, runs, acts, kept, installed };
 }
 
 const receipt = (fate: PressFate | undefined) => (fate !== undefined && 'receipt' in fate ? fate.receipt : undefined);
@@ -642,6 +644,32 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
     w.start();
     await until(() => answered(w.fate(z.key)) && replies(w).length === 3, 'reply Z on the hub');
     expect([seqOf(x.key), seqOf(y.key), seqOf(z.key)]).toEqual([t, t + 1, t + 2]);
+    expect(replies(w).find((r) => keyOf(r) === z.key)!.body.reply).toEqual({ key: z.key, at: z.at, text: z.line.text });
+  });
+
+  it('numbers a retried press above a reply that lapsed while the hub still holds it, by the stream’s high-water', async () => {
+    const w = await world();
+    const DAY = 86_400_000;
+    const t = Date.parse(SIGNER_NOW) - 9 * DAY;
+    const keyOf = (r: StoreRecord) => (r.body.reply as { key: string }).key;
+    const seqOf = (key: string) => replies(w).find((r) => keyOf(r) === key)?.envelope.stream?.seq;
+    // X recorded at t journaled first; Y recorded twenty days before it, handed later, numbered above it
+    const { d } = w.start();
+    const x = await w.press(TERMINAL, 'owner', {}, t);
+    d.connect();
+    await until(() => answered(w.fate(x.key)) && replies(w).length === 1, 'reply X on the hub');
+    const y = await w.press(TERMINAL, 'owner', {}, t - 20 * DAY);
+    d.connect();
+    await until(() => answered(w.fate(y.key)) && replies(w).length === 2, 'reply Y on the hub');
+    expect([seqOf(x.key), seqOf(y.key)]).toEqual([t, t + 1]);
+    // the machine's clock passes Y's thirty days (X's stand); the hub's double, sent no list since, still holds Y
+    w.clock.skew = Date.parse(y.at) + MESSAGE_KEPT_MS - w.now() + 1_000;
+    // Z, recorded ten days before X, handed now: above the high-water Y left, never at Y's number
+    const z = await w.press(TERMINAL, 'owner', {}, t - 10 * DAY);
+    d.connect();
+    await until(() => answered(w.fate(z.key)) && replies(w).some((r) => keyOf(r) === z.key), 'reply Z on the hub');
+    await until(() => seqOf(y.key) === undefined, 'reply Y gone from the hub');
+    expect([seqOf(x.key), seqOf(z.key)]).toEqual([t, t + 2]);
     expect(replies(w).find((r) => keyOf(r) === z.key)!.body.reply).toEqual({ key: z.key, at: z.at, text: z.line.text });
   });
 
