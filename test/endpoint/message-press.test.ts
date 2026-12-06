@@ -445,6 +445,28 @@ describe('M4: a reply between its judgment and the door', () => {
     expect(w.acts()).toHaveLength(2);
   });
 
+  it('sends no receipt where sminos’s link ended while the door ran, its old public record still cached; re-linked, the door’s kept verdict is the receipt', async () => {
+    const w = await world();
+    rmSync(w.files.barrier); // the run keeps the reply, then waits to print
+    const { key, line } = await w.press();
+    const d = w.start();
+    await until(() => w.kept()[line.key] !== undefined, 'the reply kept');
+    w.records.end(); // the link drops; the public record stays held, as Members.stop() leaves it
+    expect(w.records.recordOf(TERMINAL)?.access).toBeUndefined();
+    writeFileSync(w.files.barrier, '');
+    await until(() => w.logs.some((l) => l.includes('link is not whole')), 'the wait said');
+    await sleep(200);
+    expect(w.fate(key)).toEqual({ key, state: 'handed' });
+    expect(w.logs.filter((l) => l.includes(key))).toHaveLength(1);
+    expect(w.acts()).toHaveLength(1);
+    w.records.link();
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
+    expect(Object.keys(w.kept())).toEqual([line.key]);
+    expect(w.acts()).toHaveLength(2);
+  });
+
   it('waits where the installed sminos cannot be read, never old-door, and is applied once it reads', async () => {
     const w = await world({ registry: '{"version": 2, "plugins": ' }); // a registry torn mid-write
     const { key } = await w.press();
@@ -540,6 +562,7 @@ describe('the door’s run, as the kind reads it', () => {
     const scripted: WordsDoor = { doorSet: async () => set, act: async (line, _token, stands) => (stands() ? (runs.push(line), { started: true, timedOut: false, code: 0, stdout: '' }) : { started: false }), ...door };
     const records = new Records();
     records.held.set(SESSION, { session: SESSION, lane: 'A', owners: ['@machine'] });
+    records.link();
     const presses = messagePresses({ on: true, door: scripted, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), setRead: () => {}, log: (l) => void lines.push(l) });
     const admission = (await presses.admit(signed)) as Extract<KindAdmit, { ok: true }>;
     const ctx: DoorContext = { recorded: '2026-12-04T09:00:12.345Z', files: new Map(), holds: () => true };
@@ -601,5 +624,20 @@ describe('the door’s run, as the kind reads it', () => {
     turnPrivate = () => a.records.held.set(SESSION, { session: SESSION, lane: 'A', owners: ['@machine'], access: 'private' });
     expect(await a.presses.run(a.signed, a.ctx)).toEqual({ is: 'wait', why: 'not-carried' });
     expect(a.lines).toEqual([`endpoint: the store's message press ${a.signed.key} waits: its session is not one the store may carry now`]);
+  });
+
+  it('sends no receipt where sminos’s link ended while the door ran, its old public record still held, and waits', async () => {
+    let unlink = () => {};
+    const a = await admitted({
+      act: async (line) => {
+        unlink();
+        const { key } = JSON.parse(line) as { key: string };
+        return { started: true, timedOut: false, code: 0, stdout: `${JSON.stringify({ v: 1, key, act: 'reply', verdict: 'applied', delivery: 'running', words: 'recorded' })}\n` };
+      },
+    });
+    unlink = () => a.records.end(); // the records stay as the link left them: public
+    expect(await a.presses.run(a.signed, a.ctx)).toEqual({ is: 'wait', why: 'not-linked' });
+    expect(await a.presses.run(a.signed, a.ctx)).toEqual({ is: 'wait', why: 'not-linked' });
+    expect(a.lines).toEqual([`endpoint: the store's message press ${a.signed.key} waits: sminos's link is not whole, so its session's policy cannot be told`]);
   });
 });

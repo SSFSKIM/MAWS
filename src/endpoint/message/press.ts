@@ -14,8 +14,9 @@
 // private, its owners resolving to between one and `STORE_OWNERS_MAX`; the door's verdict says more of a session than a
 // count, so a reply to a session that is not carried waits, and is applied if it is made public again. Carried is asked
 // once the machine's owners are read, again with the engine's judgment (`DoorContext.holds()`) in the step the command
-// starts, and once more in the step that makes a verdict the receipt: a session no longer carried by then gets no
-// receipt, and the press waits, the door keeping its verdict for the next try. The line written is the signed line serialised again with `press` added (`doorLine`): `at`
+// starts, and once more in the step that makes a verdict the receipt, with sminos's link whole (`linked()`; before the
+// launch the engine's judgment asks it): a session no longer carried by then, or one whose records a link left behind,
+// gets no receipt, and the press waits, the door keeping its verdict for the next try. The line written is the signed line serialised again with `press` added (`doorLine`): `at`
 // the time the hub recorded the press, `proof` the press as proved. The run is bound to the door the admission proved:
 // the token last read goes with the line, and the service runs nothing where the installed sminos is another by then.
 //
@@ -34,7 +35,8 @@ export type MessagePressDeps = {
   /** MS2: the kind is on; off, every press is `switched-off`. */
   on: boolean;
   door: WordsDoor;
-  records: { recordOf(session: string): SessionRecord | null };
+  /** The endpoint's records; `linked()` false: they are what a link left behind, and prove nothing of a session's policy. */
+  records: { recordOf(session: string): SessionRecord | null; linked(): boolean };
   /** The machine's owners as member ids under the head held now, and whether that head still stands (no spine). */
   machineOwners(): { owners: Promise<readonly string[]>; stands(): boolean };
   /** The door's set as `admit` last read it, a set's number or null for a sminos with no door (MS8). */
@@ -133,6 +135,11 @@ export function messagePresses(deps: MessagePressDeps): { admit(press: Press): P
       // asked again in the step that makes the receipt, with no await between: a verdict says more of a session than a
       // count, so none goes for a session that turned private (or was withdrawn) while the door ran; the door keeps it
       // for the next try, should the session be carried again
+      if (!deps.records.linked()) {
+        // the records are what a link left behind: they cannot show the session has not turned private since
+        once(`${press.key}:linked`, `endpoint: the store's message press ${press.key} waits: sminos's link is not whole, so its session's policy cannot be told`);
+        return wait('not-linked');
+      }
       if (!carried()) return notCarried();
       return { is: 'receipt', receipt: verdict };
     },
