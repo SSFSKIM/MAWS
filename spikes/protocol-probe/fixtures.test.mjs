@@ -1914,8 +1914,9 @@ test('question sheet C7 prestart-unused: held after initialize, ended with no us
 // of an MP4, a QuickTime and a WebM file from a probe mod, beside a stand-in guard, a settings PreToolUse hook and a deny
 // rule; the stand-in model; both halves, the wire's journals (.jsonl) and the terminal's records (.ndjson). The facts
 // are judgeQc9's (qsheet-c9-facts.mjs), the one function the rerun's command (qsheet-c9-reprobe.mjs) holds a new
-// build's records to: here it is given the committed records, which are the proved build's.
-const J9=judgeQc9(fileURLToPath(dirQ5));
+// build's records to: here it is given the committed records, which are the proved build's, in its legacy mode (M0's
+// run predates the cell wd-launch and the terminal's read after /add-dir).
+const J9=judgeQc9(fileURLToPath(dirQ5),{legacy:true});
 const filesQ9=readdirSync(dirQ5).filter(f=>/^qsheet-c9-.*\.(jsonl|ndjson)$/.test(f));
 for(const file of filesQ9)test(`qsheet/${file}: no path or socket of the machine`,()=>{
  const text=readFileSync(new URL(file,dirQ5),'utf8');

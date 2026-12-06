@@ -15,8 +15,10 @@
 // already proved. Why a run is not valid or not the same goes to stderr, with the scratch root, which keeps the records
 // and reprobe.json (the line, the halves' exits and every control and fact) for the composite's holder.
 //
-// Judging records already made, as the tests do (nothing is run; `--build` stands for the engine's own build):
-//   node spikes/protocol-probe/qsheet-c9-reprobe.mjs --records <dir> [--build <x.y.z>]
+// Judging records already made, as the tests do (nothing is run; `--build` stands for the engine's own build; `--legacy`
+// judges M0's committed records, made before the rerun, which lack the cell wd-launch and the terminal's read of the
+// directories after /add-dir):
+//   node spikes/protocol-probe/qsheet-c9-reprobe.mjs --records <dir> [--build <x.y.z>] [--legacy]
 import {judgeQc9} from './qsheet-c9-facts.mjs';
 import {spawnSync,execFileSync} from 'node:child_process';
 import {existsSync,mkdtempSync,realpathSync,writeFileSync} from 'node:fs';
@@ -30,29 +32,30 @@ const say=m=>process.stderr.write(`qsheet-c9-reprobe: ${m}\n`);
 function usage(m){
  say(m);
  process.stderr.write('usage: QC9_ENGINE=<the engine\'s binary> QC9_FEATURES=<the feature-gate cache\'s JSON> node qsheet-c9-reprobe.mjs\n'
-  +'       node qsheet-c9-reprobe.mjs --records <dir> [--build <x.y.z>]\n');
+  +'       node qsheet-c9-reprobe.mjs --records <dir> [--build <x.y.z>] [--legacy]\n');
  process.exit(2);
 }
 
-const args=process.argv.slice(2);let records=null,build=null;
+const args=process.argv.slice(2);let records=null,build=null,legacy=false;
 for(let i=0;i<args.length;i++){
  const a=args[i],v=args[i+1];
  if(a==='--records'&&v){records=resolve(v);i++;}
+ else if(a==='--legacy')legacy=true;
  else if(a==='--build'&&v){if(!/^\d+\.\d+\.\d+$/.test(v))usage(`--build takes a build such as 2.1.337, not ${v}`);build=v;i++;}
  else usage(`unknown argument ${a}`);
 }
-if(build&&!records)usage('--build goes with --records: a run takes its build from QC9_ENGINE');
+if((build||legacy)&&!records)usage('--build and --legacy go with --records: a run takes its build from QC9_ENGINE, and is never legacy');
 
 let halves=null,root=null;
 if(records){if(!existsSync(records))usage(`no directory ${records}`);}
 else{
  for(const k of ['QC9_ENGINE','QC9_FEATURES'])if(!process.env[k])usage(`${k} is required (never a bare claude)`);
- const engine=realpathSync(process.env.QC9_ENGINE);
+ const engine=realpathSync(process.env.QC9_ENGINE),features=realpathSync(process.env.QC9_FEATURES);
  build=execFileSync(engine,['--version'],{encoding:'utf8',timeout:15000}).trim().split(/\s+/)[0];
  root=realpathSync(mkdtempSync('/tmp/qc9-reprobe-'));records=join(root,'fixtures','qsheet');
  say(`engine ${build}; records under ${root}`);
- // Every cell of both halves, whatever the caller's QC9_ONLY says.
- const env={...process.env,PROBE_FIXTURE_ROOT:root};delete env.QC9_ONLY;
+ // Every cell of both halves, whatever the caller's QC9_ONLY says, on the engine and the cache resolved here.
+ const env={...process.env,QC9_ENGINE:engine,QC9_FEATURES:features,PROBE_FIXTURE_ROOT:root};delete env.QC9_ONLY;
  halves={};
  for(const [half,scenario] of [['wire','qsheet-c9'],['terminal','qsheet-c9-terminal']]){
   say(`running the ${half} half (${scenario})`);
@@ -61,7 +64,9 @@ else{
  }
 }
 
-const j=judgeQc9(records,{build});
+let j;
+try{j=judgeQc9(records,{build,legacy});}
+catch(e){j={line:{build,builtAt:null,valid:false,authorization:'invalid',provenance:'invalid',compaction:'invalid',addDirAtLaunch:{wire:null,terminal:null},same:false},invalid:[`the records could not be judged: ${e.message}`],differs:[],controls:[],facts:[]};}
 // A half that exited other than 0 threw somewhere, its records say where or not: the run is not valid.
 for(const [half,x] of Object.entries(halves??{}))if(x.status!==0)j.invalid.push(`the ${half} half exited ${JSON.stringify(x)}`);
 if(j.invalid.length){j.line.valid=false;j.line.same=false;}
