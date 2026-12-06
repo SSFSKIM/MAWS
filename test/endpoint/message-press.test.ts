@@ -202,7 +202,10 @@ async function world(options: { registry?: string } = {}) {
     });
     d = daemon(stateDir, hub, [kind.kind], { check, now, readOnly, ...(options.pollMs === undefined ? {} : { timing: { pollMs: options.pollMs } }) });
     kind.start();
-    const stop = async () => d!.stop();
+    const stop = async () => {
+      kind.stop();
+      await d!.stop();
+    };
     cleanups.push(stop);
     const connect = () => {
       welcome.value = hub.welcomeCapabilities();
@@ -705,6 +708,71 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
   });
 });
 
+// The branch review: a receipt queued while its session turns private leaves only once it is carried again.
+describe('a receipt leaves only while its session is carried', () => {
+  const sentAnswers = (w: Awaited<ReturnType<typeof world>>) => w.hub.calls('answers').length;
+
+  it('sends nothing at the retry of a receipt whose first send failed once its session turned private; public again, it is sent', async () => {
+    const w = await world();
+    w.hub.fault('answers', 'fail'); // the first send of the answer is answered 503
+    const { key, line } = await w.press();
+    const { d } = w.start();
+    await until(() => w.kept()[line.key] !== undefined && sentAnswers(w) >= 1, 'the receipt sent once, and refused');
+    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+    const tried = sentAnswers(w);
+    await until(() => d.lines.some((l) => l.includes(`answer to press ${key} is held`)), 'the hold said');
+    await sleep(500); // several of the retry's rounds (40 to 200 ms)
+    expect(sentAnswers(w)).toBe(tried);
+    expect(w.fate(key)).toEqual({ key, state: 'handed' });
+    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the receipt sent once the session is public');
+    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
+    expect(w.acts()).toHaveLength(1); // its door ran once: the answer kept is what left
+  });
+
+  it('holds it across a restart: the daemon started again with the session private sends nothing, and public again it is sent', async () => {
+    const w = await world();
+    w.hub.fault('answers', 'drop'); // the answer never reaches the hub
+    const { key, line } = await w.press();
+    const first = w.start();
+    await until(() => w.kept()[line.key] !== undefined && sentAnswers(w) >= 1, 'the receipt sent once, and lost');
+    await first.stop();
+    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
+    const tried = sentAnswers(w);
+    const { d } = w.start();
+    await until(() => d.lines.some((l) => l.includes(`answer to press ${key} is held`)), 'the hold said');
+    await sleep(500);
+    expect(sentAnswers(w)).toBe(tried);
+    expect(w.fate(key)).toEqual({ key, state: 'handed' });
+    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the receipt sent once the session is public');
+    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
+    expect(w.acts()).toHaveLength(1);
+  });
+});
+
+// The branch review: the hub's recorded time is its word, unsigned.
+describe('a press the hub says it recorded ahead of the machine’s clock', () => {
+  it('waits before anything runs, said once by key, and runs once the clock reaches it', async () => {
+    const w = await world();
+    const ahead = Date.parse(SIGNER_NOW) + 10 * 60_000; // ten minutes ahead of the machine's clock, past the skew
+    const { key } = await w.press(TERMINAL, 'owner', {}, ahead);
+    const { d } = w.start();
+    await until(() => w.logs.some((l) => l.includes(`${key} waits: the hub says it was recorded later`)), 'the wait said');
+    d.connect();
+    await sleep(300);
+    expect(w.fate(key)).toEqual({ key, state: 'handed' });
+    expect(w.acts()).toEqual([]); // the door never run (admit read its set)
+    expect(w.logs.filter((l) => l.includes(key))).toHaveLength(1);
+    w.clock.skew = ahead - w.now();
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toMatchObject({ verdict: 'applied' });
+  });
+});
+
 describe('acceptance 5’s loads: only a press loads the spine', () => {
   const host = (at: number, seq: number): HostMessage => ({ project: PROJECT, session: TERMINAL, event: { kind: 'message', writer: `mini/${TERMINAL}`, seq, text: `Report ${seq}. ***Ready?***`, from: 'seat-1', ts: new Date(at - 60_000).toISOString(), src: null } });
 
@@ -752,7 +820,7 @@ describe('the door’s run, as the kind reads it', () => {
     const records = new Records();
     records.held.set(SESSION, { session: SESSION, lane: 'A', owners: ['@machine'] });
     records.link();
-    const presses = messagePresses({ on: true, door: scripted, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), journalReply: () => true, setRead: () => {}, log: (l) => void lines.push(l) });
+    const presses = messagePresses({ on: true, door: scripted, records, machineOwners: () => ({ owners: Promise.resolve([SIGNER_OWNER]), stands: () => true }), journalReply: () => true, setRead: () => {}, now: () => Date.parse('2026-12-04T09:00:12.345Z'), log: (l) => void lines.push(l) });
     const admission = (await presses.admit(signed)) as Extract<KindAdmit, { ok: true }>;
     const ctx: DoorContext = { recorded: '2026-12-04T09:00:12.345Z', files: new Map(), holds: () => true };
     return { signed, presses, admission, ctx, lines, runs, records, setDoor: (next: typeof set) => (set = next) };

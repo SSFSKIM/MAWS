@@ -45,7 +45,7 @@ import type { SessionRecord } from '../sources';
 import type { WordsDoor } from '@shared/message-store/reply';
 import type { KindRead, StoreKind } from '../store/kind';
 import { MessageJournal, type HostMessage, type JournaledReplyStream, type JournaledStream } from './journal';
-import { messagePresses } from './press';
+import { carriedBy, messagePresses } from './press';
 
 /** What the kind reads of the endpoint's records (`rl10.members`), all of it synchronous and writing nothing. */
 export type MessageRecords = {
@@ -70,11 +70,16 @@ export type MessageKindDeps = {
   removeJournal(): void;
   /** MS17: this machine's enrolled name, the machine part of its sessions' writers; null while no enrollment is held. */
   machineName(): string | null;
+  /** How often the journal drops what lapsed on its own, whatever the hub link is; `PRUNE_EVERY_MS` unless given. */
+  pruneEveryMs?: number;
   /** MS1: whether the hub's welcome on the present RL1 connection lists `store-waits`. */
   hubReads(): boolean;
   now(): number;
   log(line: string): void;
 };
+
+/** How often a kind that is on drops what lapsed from its journal, link or none: a message's thirty days end within it. */
+export const PRUNE_EVERY_MS = 3_600_000;
 
 const OFF_READ: KindRead = { form: 'streams', status: { on: false, set: null, private: [] }, streams: [] };
 
@@ -102,6 +107,10 @@ export class MessageKind {
   readonly #said = new Set<string>();
   /** The words door's set as `admit` last read it (MS8, MS12): null before any read, and for a sminos with no door. */
   #set: number | null = null;
+  /** The machine's owners as the kind last read them, with that read's standing: what `leaves` asks "carried" under. */
+  #owners: { owners: readonly string[]; stands(): boolean } | null = null;
+  /** The journal's own pruning, whatever the hub link is (`start`); null while it does not run. */
+  #pruning: ReturnType<typeof setInterval> | null = null;
 
   constructor(deps: MessageKindDeps) {
     this.#deps = deps;
@@ -109,19 +118,22 @@ export class MessageKind {
       on: deps.on,
       door: deps.door,
       records: deps.records,
-      machineOwners: () => deps.machineOwners(),
+      machineOwners: () => this.#ownersRead(),
       journalReply: (reply) => {
         const project = deps.records.projectOf(reply.session);
         const machine = deps.machineName();
         const journal = this.#journalNow();
         if (project === null || machine === null || journal === null) return false;
-        return journal.takeReply({ ...reply, project, writer: `${machine}/${reply.session}` }, deps.now());
+        const now = deps.now();
+        journal.prune(now);
+        return journal.takeReply({ ...reply, project, writer: `${machine}/${reply.session}` }, now);
       },
       setRead: (set) => {
         if (set === this.#set) return;
         this.#set = set;
         this.#tell(); // the stamp holds the set as read
       },
+      now: deps.now,
       log: deps.log,
     });
     this.kind = {
@@ -134,12 +146,40 @@ export class MessageKind {
       open: async () => null, // a message names no file
       admit: (press) => presses.admit(press),
       door: (press, ctx) => presses.run(press, ctx),
+      leaves: (session) => this.#leaves(session),
     };
   }
 
-  /** The endpoint's state is open and not refused: a kind that is off empties the journal (MS2). */
+  /** The machine's owners, read through `deps`, each read that answers kept for `leaves`. */
+  #ownersRead(): { owners: Promise<readonly string[]>; stands(): boolean } {
+    const read = this.#deps.machineOwners();
+    read.owners.then(
+      (owners) => void (this.#owners = { owners, stands: read.stands }),
+      () => {},
+    );
+    return read;
+  }
+
+  /** A receipt about `session` may leave now: sminos's link whole, and the session carried under the owners last read. */
+  #leaves(session: string): boolean {
+    const read = this.#owners;
+    return this.#deps.records.linked() && read !== null && read.stands() && carriedBy(this.#deps.records, session, read.owners);
+  }
+
+  /**
+   * The endpoint's state is open and not refused: a kind that is off empties the journal (MS2); one that is on drops
+   * what lapsed now and every `pruneEveryMs`, whether or not a hub is linked, so text past its thirty days leaves the
+   * disk of a machine that is offline too.
+   */
   start(): void {
-    if (this.#deps.on) return;
+    if (this.#deps.on) {
+      this.#prune();
+      if (this.#pruning === null) {
+        this.#pruning = setInterval(() => this.#prune(), this.#deps.pruneEveryMs ?? PRUNE_EVERY_MS);
+        this.#pruning.unref?.();
+      }
+      return;
+    }
     try {
       this.#deps.removeJournal();
     } catch (error) {
@@ -147,10 +187,25 @@ export class MessageKind {
     }
   }
 
+  /** The journal's pruning ends with the endpoint. */
+  stop(): void {
+    if (this.#pruning !== null) clearInterval(this.#pruning);
+    this.#pruning = null;
+  }
+
+  /** Drops what lapsed from the journal of the enrollment held, at the machine's clock. */
+  #prune(): void {
+    this.#journalNow()?.prune(this.#deps.now());
+  }
+
   /** One `host` message from RL10, with MS6's two tests; the journal holds it to MS4 (a kind that is off takes nothing). */
   take(message: HostMessage, is: { news: boolean; private: boolean }): void {
     if (!this.#deps.on) return;
-    this.#journalNow()?.take(message, is, this.#deps.now());
+    const journal = this.#journalNow();
+    if (journal === null) return;
+    const now = this.#deps.now();
+    journal.prune(now); // what lapsed goes at each take, the hub linked or not
+    journal.take(message, is, now);
   }
 
   /** The org's head or its certificates moved: the machine's owners, which a session's `@machine` resolves to, may have. */
@@ -192,7 +247,7 @@ export class MessageKind {
     const bound: Binding = { filled: false };
     this.#bound = bound; // a read begun now is bound to this call, whatever it finds
     if (!this.#deps.records.linked() || !this.#deps.hubReads()) return null;
-    const ownersRead = this.#deps.machineOwners();
+    const ownersRead = this.#ownersRead();
     const owners = await ownersRead.owners.catch(() => null);
     // a call that a newer one began after binds nothing: its pass is gone (the engine does not wait for an old link's)
     if (call !== this.#calls || owners === null || !ownersRead.stands() || !this.#deps.records.linked() || !this.#deps.hubReads()) return null;
@@ -232,7 +287,7 @@ export class MessageKind {
     if (!this.#deps.on) return this.#deps.hubReads() ? OFF_READ : null;
     const bound = this.#bound;
     if (bound === null || !bound.filled) return null;
-    const ownersRead = this.#deps.machineOwners();
+    const ownersRead = this.#ownersRead();
     const owners = await ownersRead.owners.catch(() => null);
     if (owners === null) return null;
     // the synchronous step

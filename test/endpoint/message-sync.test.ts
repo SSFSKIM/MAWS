@@ -11,6 +11,7 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { STORE_LIST_MAX_STREAMS, type StoreRecord } from 'org-protocol';
+import { MESSAGE_KEPT_MS } from '../../src/shared/message-store/records';
 import { journalFileName, type HostMessage } from '../../src/endpoint/message/journal';
 import { MessageKind } from '../../src/endpoint/message/kind';
 import { EndpointState } from '../../src/endpoint/state/store';
@@ -56,7 +57,7 @@ async function machine(options: { hub?: StoreHub; stateDir?: string } = {}) {
   /** What the hub's welcome on the present connection listed, as the endpoint's hub link holds it. */
   const welcome: { value: readonly string[] } = { value: [] };
   const lines: string[] = [];
-  const start = (on = true) => {
+  const start = (on = true, pruneEveryMs?: number) => {
     let d: ReturnType<typeof daemon> | null = null;
     const kind = new MessageKind({
       on,
@@ -77,6 +78,7 @@ async function machine(options: { hub?: StoreHub; stateDir?: string } = {}) {
       removeJournal: () => d?.state.current.removeMessages(),
       hubReads: () => welcome.value.includes('store-waits'),
       now: () => clock.value,
+      ...(pruneEveryMs === undefined ? {} : { pruneEveryMs }),
       log: (line) => void lines.push(line),
     });
     let reads = 0;
@@ -84,7 +86,10 @@ async function machine(options: { hub?: StoreHub; stateDir?: string } = {}) {
     const counted = { ...kind.kind, read: () => (reads++, read()) };
     d = daemon(stateDir, hub, [counted]);
     kind.start();
-    const stop = async () => d!.stop();
+    const stop = async () => {
+      kind.stop();
+      await d!.stop();
+    };
     cleanups.push(stop);
     /** The hub link welcomed, as the endpoint's: what it lists is read by the kind before the relay's ask. */
     const connect = () => {
@@ -490,6 +495,42 @@ describe('acceptance 7, the engine’s word: the kind syncs once a list of it se
     await until(() => started.d.engine.syncs(KIND), 'the kind synced');
     started.drop();
     expect(started.d.engine.syncs(KIND)).toBe(false);
+  });
+});
+
+// The branch review: what lapsed leaves the disk by the journal's own clock, whatever the hub link is.
+describe('the journal drops what lapsed with no hub linked', () => {
+  const fileOf = (m: Machine, d: ReturnType<Machine['start']>['d']) => {
+    const state = d.state.current;
+    return join(state.messageJournalDir(state.storeOf()!), journalFileName(PROJECT));
+  };
+
+  it('drops a message past its thirty days at the next take, no link named', async () => {
+    const m = await machine();
+    m.records.put(seat(TERMINAL));
+    const { kind, d } = m.start();
+    m.take(kind, host(m.clock.value, TERMINAL, 1));
+    const file = fileOf(m, d);
+    expect(fs.readFileSync(file, 'utf8')).toContain('Report 1.');
+    m.clock.value += MESSAGE_KEPT_MS;
+    m.take(kind, host(m.clock.value, TERMINAL, 2));
+    const text = fs.readFileSync(file, 'utf8');
+    expect(text).not.toContain('Report 1.');
+    expect(text).toContain('Report 2.');
+    expect(m.hub.calls('list')).toEqual([]); // no link was named
+  });
+
+  it('drops it on the kind’s own timer, with nothing taken and no link named', async () => {
+    const m = await machine();
+    m.records.put(seat(TERMINAL));
+    const { kind, d } = m.start(true, 20);
+    m.take(kind, host(m.clock.value, TERMINAL, 1));
+    const file = fileOf(m, d);
+    expect(fs.existsSync(file)).toBe(true);
+    m.clock.value += MESSAGE_KEPT_MS;
+    await until(() => !fs.existsSync(file), 'the lapsed message gone from the files');
+    expect(m.hub.calls('list')).toEqual([]);
+    kind.stop();
   });
 });
 

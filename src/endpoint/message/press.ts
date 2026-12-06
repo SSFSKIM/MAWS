@@ -30,7 +30,15 @@
 // whatever its `delivery`, and under the same two checks, the reply's words are handed to the journal (`journalReply`),
 // once by the press's key; a journal that cannot take them answers a wait and no receipt, so the door's kept verdict
 // comes back on the next try and is journaled then. A refusal is journaled nowhere.
-import { STORE_OWNERS_MAX, type MemberId, type Press } from 'org-protocol';
+//
+// **A receipt leaves only while its session is carried**: it is given with its session as its `about`, which the road
+// keeps beside it, and `leaves(session)` (the kind's) asks "carried" and `linked()` again before each send of it, a
+// retry's and one after a restart's too, so a receipt queued before its session turned private waits, unsent.
+//
+// **The hub's recorded time is its word, unsigned** (`DoorContext.recorded`): later than the machine's clock and
+// `STORE_CLOCK_MS`, the press waits before anything runs, said once by key, since that time becomes a kept reply's
+// number and the start of its thirty days.
+import { STORE_CLOCK_MS, STORE_OWNERS_MAX, type MemberId, type Press } from 'org-protocol';
 import { doorLine, isWordsVerdict, proofOf, REPLY_ACT, replyLineOf, WORDS_DOOR_SET, type WordsDoor, type WordsVerdict } from '@shared/message-store/reply';
 import { resolveOwners } from '../fleet/select';
 import type { SessionRecord } from '../sources';
@@ -48,6 +56,8 @@ export type MessagePressDeps = {
   journalReply(reply: { session: string; member: MemberId; key: string; at: string; text: string }): boolean;
   /** The door's set as `admit` last read it, a set's number or null for a sminos with no door (MS8). */
   setRead(set: number | null): void;
+  /** The machine's clock: a press the hub says it recorded later than this and the protocol's skew waits. */
+  now(): number;
   log(line: string): void;
 };
 
@@ -70,6 +80,14 @@ function verdictOf(stdout: string, key: string): WordsVerdict | null {
     return null;
   }
   return isWordsVerdict(parsed) && parsed.key === key ? parsed : null;
+}
+
+/** MS12's "carried" (MS5's first case): the endpoint holds `session`'s record, not private, its owners resolving under the machine's `owners` to between one and `STORE_OWNERS_MAX`. */
+export function carriedBy(records: { recordOf(session: string): SessionRecord | null }, session: string, owners: readonly string[]): boolean {
+  const record = records.recordOf(session);
+  if (record === null || record.access === 'private') return false;
+  const resolved = resolveOwners(record.owners, owners);
+  return resolved.length >= 1 && resolved.length <= STORE_OWNERS_MAX;
 }
 
 /** The `message` kind's `admit` and its door, over `deps.door`. */
@@ -106,18 +124,17 @@ export function messagePresses(deps: MessagePressDeps): { admit(press: Press): P
       const token = seen; // read before anything awaits: the token the step's `stands()` held to
       const line = replyLineOf(press);
       if (line === null) return { is: 'refusal', refusal: 'malformed' }; // admitted presses only reach here
+      const recorded = Date.parse(ctx.recorded);
+      if (!Number.isFinite(recorded) || recorded > deps.now() + STORE_CLOCK_MS) {
+        once(`${press.key}:recorded`, `endpoint: the store's message press ${press.key} waits: the hub says it was recorded later than this machine's clock allows`);
+        return wait('recorded-ahead');
+      }
       if (token === null) return wait('door-unknown');
       const read = deps.machineOwners();
       const owners = await read.owners.catch(() => null);
       if (owners === null) return wait('owners-unread');
       /** MS12: the store may carry things of the session now (MS5's first case), by the record and the owners as they are. */
-      const carried = (): boolean => {
-        if (!read.stands()) return false;
-        const record = deps.records.recordOf(line.session);
-        if (record === null || record.access === 'private') return false;
-        const resolved = resolveOwners(record.owners, owners);
-        return resolved.length >= 1 && resolved.length <= STORE_OWNERS_MAX;
-      };
+      const carried = (): boolean => read.stands() && carriedBy(deps.records, line.session, owners);
       const notCarried = (): DoorAnswer => {
         once(`${press.key}:carried`, `endpoint: the store's message press ${press.key} waits: its session is not one the store may carry now`);
         return wait('not-carried');
@@ -152,7 +169,7 @@ export function messagePresses(deps: MessagePressDeps): { admit(press: Press): P
         once(`${press.key}:journal`, `endpoint: the store's message press ${press.key} waits: the message journal could not keep its reply`);
         return wait('not-journaled');
       }
-      return { is: 'receipt', receipt: verdict };
+      return { is: 'receipt', receipt: verdict, about: line.session };
     },
   };
 }

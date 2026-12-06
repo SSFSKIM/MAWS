@@ -266,10 +266,13 @@ const StoreTaskKeySchema = z.strictObject({ v: z.literal(1), of: StoreOfSchema, 
  * the hub holds a receipt, the lines still owed a verdict are known only here, so one that does not hold its shape is
  * moved aside, never written over.
  */
+/** The longest `about` an answered entry keeps (a kind's words for what its receipt is about). */
+export const ANSWER_ABOUT_MAX = 256;
 const AnsweredPartSchema = z.strictObject({ answer: custom<PressAnswer>(isPressAnswer), confirmed: z.number().int().nonnegative().nullable() });
-// `heldBack`: the hub hands another press under the key, so nothing of the entry is sent while it does (road.ts)
+// `heldBack`: the hub hands another press under the key, so nothing of the entry is sent while it does (road.ts);
+// `about`: what the kind said its receipt is about, which its `leaves` is asked of before each send (store/kind.ts)
 const AnsweredEntrySchema = z.union([
-  z.strictObject({ fingerprint: Hex64Text, kind: z.string().min(1), record: z.string().min(1).nullable(), signed: z.string().min(1), first: AnsweredPartSchema, lines: z.record(z.string().min(1), AnsweredPartSchema.nullable()), heldBack: z.literal(true).optional() }),
+  z.strictObject({ fingerprint: Hex64Text, kind: z.string().min(1), record: z.string().min(1).nullable(), signed: z.string().min(1), first: AnsweredPartSchema, lines: z.record(z.string().min(1), AnsweredPartSchema.nullable()), heldBack: z.literal(true).optional(), about: z.string().min(1).max(ANSWER_ABOUT_MAX).optional() }),
   z.strictObject({ shapeless: z.literal(true), recorded: z.string().min(1), first: AnsweredPartSchema, heldBack: z.literal(true).optional() }),
 ]);
 /**

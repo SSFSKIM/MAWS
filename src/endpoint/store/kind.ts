@@ -58,7 +58,9 @@ export type DoorContext = {
   holds(): boolean;
 };
 export type DoorAnswer =
-  | { is: 'receipt'; receipt: Record<string, unknown>; verdicts?: string[] } // verdicts: line keys whose verdict follows
+  // verdicts: line keys whose verdict follows. about: what the receipt says something of, in the kind's own words, kept
+  // beside it and handed to the kind's `leaves` before each send of the press's answer (road.ts)
+  | { is: 'receipt'; receipt: Record<string, unknown>; verdicts?: string[]; about?: string }
   | { is: 'refusal'; refusal: PressRefusal; detail?: string }
   | { is: 'wait'; why: string };
 
@@ -91,6 +93,12 @@ export type StoreKind = {
   known?(press: Press, ctx: Pick<DoorContext, 'kept' | 'standing'>): Promise<DoorAnswer | null>;
   /** Runs the door, and does nothing else before it. */
   door(press: Press, ctx: DoorContext): Promise<DoorAnswer>;
+  /**
+   * Whether an answer whose receipt was given with `about` may leave now, asked synchronously in the step of each send
+   * of it, a retry's and one after a restart's among them; false keeps it queued, unsent. Absent, or a receipt given
+   * with no `about`: every answer leaves as it is owed.
+   */
+  leaves?(about: string): boolean;
   /** A line's verdict from the record, by its key; null: not yet; 'never': it will not come. Absent where no receipt names one. */
   verdict?(press: { key: string; record: string | null }, line: string): Promise<Record<string, unknown> | null | 'never'>;
 };

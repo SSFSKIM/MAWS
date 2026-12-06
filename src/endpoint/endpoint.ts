@@ -1229,6 +1229,7 @@ export class Endpoint implements EndpointModule {
     await this.store?.stop();
     this.#fleet?.stop();
     this.#tasks?.stop();
+    this.#message?.stop(); // H5: the journal's own pruning
     this.registry.stop();
   }
 
