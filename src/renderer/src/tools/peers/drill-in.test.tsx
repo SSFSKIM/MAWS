@@ -373,6 +373,26 @@ describe('the wake', () => {
     expect(fake.invoked('peers.wake')).toHaveLength(1);
   });
 
+  // the closing review's scalpel-4#5: a retired seat stays listed as Ended; its input goes, what is unresolved stays
+  it('keeps a recorded message, its receipt asked and its Dismiss, once the peer ends, with no input', async () => {
+    await stoppedPeer();
+    await type('are you there?');
+    await act(() => fake.reply('peers.wake', RECORDED));
+    await settle();
+    await act(() => fake.reply('peers.receipt', { seen: false }));
+    await act(async () => fake.event('peers.changed', { revision: 2, reader: false }));
+    await act(() => fake.reply('peers.list', read(2, [peer(H, 'helper', { state: 'ended' })])));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(recordedLine()?.textContent).toContain('are you there?');
+    act(() => useSessions.setState({ digests: new Map([[H, digest(H, { phase: 'idle', revision: 4 })]]) }));
+    await settle();
+    expect(fake.invoked('peers.receipt')).toHaveLength(2);
+    await act(() => fake.reply('peers.receipt', { seen: false }));
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.dismiss }));
+    expect(recordedLine()).toBeNull();
+    expect(document.querySelector('[data-part="peer-input"]')).toBeNull(); // nothing left to say: no input's place
+  });
+
   it('shows a held message with sminos’s reason, never as sent', async () => {
     await stoppedPeer();
     await type('are you there?');

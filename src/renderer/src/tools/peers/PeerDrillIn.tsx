@@ -12,7 +12,8 @@
 //   pane's session's.
 // - While a tab of the peer is open in this window, one line says so, with Go to tab, and nothing else is drawn: one
 //   place draws a session with an input. A peer the reader may list and not read says so, with whom to ask.
-// - The input is the boundary's (`sendToPeer`), by the peer's route now: none for an ended peer; the port's words for one
+// - The input is the boundary's (`sendToPeer`), by the peer's route now: none for an ended peer
+//   (what earlier sends to it left unresolved stays drawn); the port's words for one
 //   the reader may not converse with; Stopped on ‹machine› for a stopped thread of another machine; otherwise the field
 //   (for a stopped thread of this Mac, one that wakes it, M4), a Stop while its turn runs, a line for what a send came
 //   to, and the pending sends of a terminal session, whose Send again goes back through the boundary.
@@ -199,6 +200,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
   const { target } = peer;
   const { draft: text, line, recorded } = useSyncExternalStore(handle.subscribe, () => handle.inputOf(target));
   const busy = useSyncExternalStore(handle.subscribe, () => handle.snapshot().sending.has(target));
+  const pendingSends = useLaneA((s) => s.pendingSends.get(target)?.some((send) => send.hidden !== true) ?? false); // drawn by `PendingSends`
   // a message refused late while the input was elsewhere is offered back as it opens; one refused while it is open, then
   useEffect(() => {
     handle.refill(target, useLaneA.getState().pendingSends.get(target));
@@ -235,7 +237,9 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
     settle(sent, words);
   };
 
-  if (route.kind === 'ended') return null;
+  // an ended peer has no input; what is still unresolved of earlier sends stays (the closing review's scalpel-4#5)
+  const ended = route.kind === 'ended';
+  if (ended && line === null && recorded.length === 0 && !pendingSends) return null;
   const place = route.kind === 'closed' ? route.words : route.kind === 'stopped' ? stoppedOn(route.machine) : null;
   return (
     <div data-part="peer-input" className="flex shrink-0 flex-col gap-2 border-t border-border px-3 py-3">
@@ -262,7 +266,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
           </button>
         </div>
       )}
-      {place !== null ? (
+      {ended ? null : place !== null ? (
         <p role="status" data-part="input-place" className="m-0 text-ui-sm text-fg-muted">
           {place}
         </p>
