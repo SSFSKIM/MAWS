@@ -2149,10 +2149,17 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       // own story, so two staged one after another would repeat a `seq` or undo the one before)
       // (B8: `made`, where given, makes the acted task from the store's own, for a step whose own task is not the one the
       // case acts on as it stands)
-      stageOn: (fixture: string, task: string, made?: (now: Record<string, unknown>) => Record<string, unknown>) => {
+      // (B8: `line`, where given, changes the step's line as the stand-in is to receive it, for an act whose note the pin's
+      // step does not carry)
+      stageOn: (fixture: string, task: string, made?: (now: Record<string, unknown>) => Record<string, unknown>, line?: (stdin: string) => string) => {
         stageStep(home, fixture);
         const next = join(home, 'tasks.next');
-        const file = join(next, String(Math.max(...readdirSync(next).filter((entry) => /^[0-9]+$/.test(entry)).map(Number))), 'after', 'tasks', 'state.json');
+        const staged = join(next, String(Math.max(...readdirSync(next).filter((entry) => /^[0-9]+$/.test(entry)).map(Number))));
+        if (line) {
+          const step = JSON.parse(readFileSync(join(staged, 'case.json'), 'utf8')) as { stdin: string };
+          writeFileSync(join(staged, 'case.json'), JSON.stringify({ ...step, stdin: line(step.stdin) }, null, 1));
+        }
+        const file = join(staged, 'after', 'tasks', 'state.json');
         type Store = { seq: number; tasks: Record<string, Record<string, unknown>>; applied?: Record<string, unknown> };
         const step = JSON.parse(readFileSync(file, 'utf8')) as Store;
         const now = JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as Store;
@@ -3299,8 +3306,12 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await sizedTo(c, width);
       const closing = taskCard(page, 't3').locator('[data-task-closing="done"]');
       await expect(closing).toContainText('rotated', { timeout: 20_000 });
+      // the board laid out at its new width first, then the block scrolled to as it stands: its picture may still be
+      // settling its size, which moves the block without making it again
+      await expect(boardPage(page).locator('[data-task-board]')).toHaveAttribute('data-task-board', width === 'wide' ? 'wide' : 'narrow');
       await expect(closing.locator(`[data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
-      await closing.scrollIntoViewIfNeeded();
+      await expect.poll(() => closing.locator(`[data-attached-file="${picture.id}"] img`).evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0), { timeout: 10_000 }).toBe(true);
+      await closing.evaluate((element) => element.scrollIntoView({ block: 'nearest' }));
       await b7Picture(page, width, 'light', '7-done-with-a-file');
     }
   });
@@ -3759,11 +3770,16 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     board.edit((tasks) => void (tasks.t1!.revision = 2));
     await expect.poll(() => board.heard().length, { timeout: 10_000 }).toBeGreaterThan(reads + 1);
     await page.waitForTimeout(1_000);
-    board.stageOn('defer-stale', 't1');
+    // a note typed, which the deferral carries and the stale answer leaves in the field (the pin's step carries none: its
+    // line is staged with this note)
+    const STALE_NOTE = 'not before the audit';
+    board.stageOn('defer-stale', 't1', undefined, (stdin) => stdin.replace('"text":""', `"text":${JSON.stringify(STALE_NOTE)}`));
+    await noteField(page, 't1').fill(STALE_NOTE);
     await deferTo(page, 't1', PIN_DAY);
     await expect(taskCard(page, 't1').locator('[data-task-stale]')).toHaveText(DEFER_STALE, { timeout: 10_000 });
-    expect(lineOf(board.acts().at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 2, text: '', until: PIN_DAY, wake: null });
-    await expect(noteField(page, 't1'), 'the field as it was').toHaveValue('');
+    expect(lineOf(board.acts().at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 2, text: STALE_NOTE, until: PIN_DAY, wake: null });
+    await expect(noteField(page, 't1'), 'the note kept in the field').toHaveValue(STALE_NOTE);
+    await noteField(page, 't1').fill(''); // the closed case's line, as the pin's, carries none
 
     // closed, at the list's head (K15): t1 at revision 2 again, which the door finds done
     const again = board.heard().length;
