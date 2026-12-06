@@ -475,6 +475,24 @@ describe('the wake', () => {
     expect(document.querySelector('[data-part="peer-input"]')).toBeNull(); // nothing left to say: no input's place
   });
 
+  // the fix check of scalpel-4#5: an ended peer keeps what is unresolved and its Dismiss, with no Send again of either kind
+  it('offers no Send again once the peer ends, keeping the lines and their Dismiss', async () => {
+    await stoppedPeer();
+    await type('are you there?');
+    await act(() => fake.reply('peers.wake', { outcome: 'unknown', words: 'sminos did not answer in time; the message may already be recorded.', id: null }));
+    await settle();
+    act(() => holdPendingSend(H, { writer: 'w', seq: 1 }, 'carry on'));
+    act(() => useLaneA.setState((s) => ({ pendingSends: new Map(s.pendingSends).set(H, s.pendingSends.get(H)!.map((send) => ({ ...send, state: 'refused' as const, reason: 'the bridge went' }))) })));
+    expect(screen.getAllByRole('button', { name: PEERS_COPY.sendAgain })).toHaveLength(2);
+    await act(async () => fake.event('peers.changed', { revision: 2, reader: false }));
+    await act(() => fake.reply('peers.list', read(2, [peer(H, 'helper', { state: 'ended' })])));
+    expect(screen.queryByRole('button', { name: PEERS_COPY.sendAgain })).toBeNull();
+    expect(sendLine()?.textContent).toContain(PEERS_COPY.mayBeOnItsWay);
+    expect(screen.getByText('Not sent: the bridge went')).toBeTruthy();
+    expect(screen.getByRole('button', { name: PEERS_COPY.discard })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
+  });
+
   it('shows a held message with sminos’s reason, never as sent', async () => {
     await stoppedPeer();
     await type('are you there?');

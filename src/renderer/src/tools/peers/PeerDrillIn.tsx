@@ -256,13 +256,14 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
     settle(sent, words);
   };
 
-  // an ended peer has no input; what is still unresolved of earlier sends stays (the closing review's scalpel-4#5)
+  // an ended peer has no input; what is still unresolved of earlier sends stays, with its Dismiss and no Send again (the
+  // closing review's scalpel-4#5)
   const ended = route.kind === 'ended';
   if (ended && line === null && recorded.length === 0 && !pendingSends) return null;
   const place = route.kind === 'closed' ? route.words : route.kind === 'stopped' ? stoppedOn(route.machine) : null;
   return (
     <div data-part="peer-input" className="flex shrink-0 flex-col gap-2 border-t border-border px-3 py-3">
-      <PendingSends appSessionId={target} sendAgain={(pendingSend) => send(pendingSend.text, pendingSend)} />
+      <PendingSends appSessionId={target} sendAgain={ended ? null : (pendingSend) => send(pendingSend.text, pendingSend)} />
       <RecordedLines peer={peer} recorded={recorded} handle={handle} />
       {line !== null && (
         <div role="alert" data-part="send-line" className="flex flex-wrap items-center gap-2 rounded-sm border border-border px-2 py-1 text-ui-sm text-fg">
@@ -275,7 +276,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
               {PEERS_COPY.openInTab}
             </button>
           )}
-          {line.again && (
+          {line.again && !ended && (
             <button type="button" disabled={busy} onClick={() => void send(line.text)} className={QUIET}>
               {PEERS_COPY.sendAgain}
             </button>
