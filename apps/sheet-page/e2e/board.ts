@@ -47,7 +47,7 @@ export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6 | 
 });
 
 /** A read of the board's snapshot the page made, answered 200, whose answer passes `check`. */
-export const boardRead = (page: Page, check: (read: { ok: boolean; board?: { seq: number; tasks: { id: string; target: { state: string } }[] } }) => boolean = () => true, timeout?: number): Promise<Response> =>
+export const boardRead = (page: Page, check: (read: { ok: boolean; defers?: boolean; board?: { seq: number; set?: number; tasks: { id: string; target: { state: string } }[] } }) => boolean = () => true, timeout?: number): Promise<Response> =>
   page.waitForResponse(
     async (response) => {
       if (new URL(response.url()).pathname !== '/api/tasks' || response.request().method() !== 'GET' || response.status() !== 200) return false;
