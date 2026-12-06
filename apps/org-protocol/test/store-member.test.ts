@@ -29,6 +29,7 @@ import {
   storeFilePath,
   storeIndexPath,
   storeMarksPath,
+  storePressLinesPath,
   storePressPath,
   storePressesPath,
   storeRecordsPath,
@@ -52,6 +53,7 @@ describe('the member’s shapes', () => {
     expectExact(isStoreIndexStream, stream);
     expectExact(isStorePressSummary, F.pressSummary);
     expectExact(isStorePressView, F.pressView);
+    expectExact(isStorePressView, F.pressViewLines, ['lines']);
     expectExact(isStoreRead, F.read);
     expectExact(isStoreRecordsRead, F.recordsRead);
     expectExact(isStoreRecordsReadAnswer, F.recordsReadAnswer);
@@ -82,6 +84,12 @@ describe('the member’s shapes', () => {
       'a digest that is not hexadecimal': { digest: 'numbers' },
     });
     expectRefused(isStorePressSummary, F.pressSummary, { 'a state no press has': { state: 'cancelled' }, 'parts below zero': { parts: -1 } });
+    expectRefused(isStorePressView, F.pressViewLines, {
+      'lines on an answered press': { fate: { key: F.pressView.fate.key, state: 'answered', at: '2026-12-03T09:00:02.000Z', end: 'cancelled' } },
+      'no lines': { lines: [] },
+      'a line with no key': { lines: [{ act: 'done' }] },
+      'a line key twice': { lines: [F.pressViewLines.lines![0], F.pressViewLines.lines![0]] },
+    });
     expectRefused(isStoreRead, F.read, { 'a digest that is not the record’s': { digest: 'f'.repeat(64) }, 'a body that is no object': { body: [] } });
     expectRefused(isStoreRecordsRead, F.recordsRead, {
       'no ids': { ids: [] },
@@ -139,6 +147,7 @@ describe('the routes', () => {
     expect(storeUploadPath(STORE_MACHINE, sha)).toBe(`${m}/uploads/${sha}`);
     expect(storePressesPath(STORE_MACHINE)).toBe(`${m}/presses`);
     expect(storePressPath(STORE_MACHINE, '00000000-0000-4000-8000-000000000001')).toBe(`${m}/presses/00000000-0000-4000-8000-000000000001`);
+    expect(storePressLinesPath(STORE_MACHINE, '00000000-0000-4000-8000-000000000001')).toBe(`${m}/presses/00000000-0000-4000-8000-000000000001?lines=1`);
     expect(storeCancelPath(STORE_MACHINE, '00000000-0000-4000-8000-000000000001')).toBe(`${m}/presses/00000000-0000-4000-8000-000000000001/cancel`);
     expect(() => storeIndexPath('mini')).toThrow(TypeError);
     expect(() => storeFilePath(STORE_MACHINE, 'x', { kind: 'task', record: 't' })).toThrow(TypeError);

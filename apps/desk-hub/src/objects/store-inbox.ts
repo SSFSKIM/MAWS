@@ -326,10 +326,15 @@ export class StoreInbox {
     return ok({ view: this.viewOf(this.row(press.key)!), made: true });
   }
 
-  /** A press's view, for the member who pressed it alone; `not-found` for any other, as for a key never pressed. */
-  fate(member: MemberId, key: string): Answer<StorePressView> {
+  /** A press's view, for the member who pressed it alone, with its lines while it is open where `lines` asks for them;
+   * `not-found` for any other, as for a key never pressed. */
+  fate(member: MemberId, key: string, lines: boolean): Answer<StorePressView> {
     const row = this.row(key);
-    return row && row.member === member ? ok(this.viewOf(row)) : { ok: false, error: 'not-found' };
+    if (!row || row.member !== member) return { ok: false, error: 'not-found' };
+    const view = this.viewOf(row);
+    if (!lines || row.state === 'answered') return ok(view);
+    const { press } = this.sql.exec<{ press: string }>('SELECT press FROM presses WHERE key = ?', key).one();
+    return ok({ ...view, lines: (JSON.parse(press) as Press).lines });
   }
 
   /** The member's cancel: a waiting press ends `cancelled`; a handed one is `handed`, an answered one `answered`. */
@@ -440,6 +445,8 @@ export class StoreInbox {
     return { ...head, receipt: answer.receipt, verdicts: Object.fromEntries(verdicts.map((v) => [v.line, JSON.parse(v.verdict) as Record<string, unknown>])) };
   }
 
+  /** A press's view, which only its member is given, in the shape of before: its lines are added by `fate` alone, on a
+   * read that asked for them, since a reader of before refuses a view with them. */
   private viewOf(row: PressRow): StorePressView {
     return { fate: this.fateOf(row), kind: row.kind, record: row.record, recorded: iso(row.recorded) };
   }
