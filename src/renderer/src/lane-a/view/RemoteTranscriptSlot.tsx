@@ -2,14 +2,11 @@
 // plane through the page's watch (`../remote-source.ts`), older rows paged in at the top as the reader reaches it, and
 // streams and rests by its controls port as a local one does. `transcript/view/TranscriptSlot.tsx` loads this module
 // only when such a session is shown, so the plane transcript stays out of the transcript chunk every local tab loads.
-// Peers (the closing review's scalpel-1#1): the page keeps a session's rows under its address after the view goes, and
-// the transcript draws what is kept before a fresh snapshot is in. A Peers answer proves the reader may list a peer,
-// not read it, so a peer's mount draws the kept rows only when a snapshot was served for the reader and the session's
-// policy as they are now (`useServedFor`); otherwise it waits, drawing none, for its own watch's snapshot, or for the
-// refusal that closes it.
-import type { AppSessionId } from '@shared/graph/ids';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { create, useStore } from 'zustand';
+// Peers (the closing review's scalpel-1#1): a peer's mount draws the transcript only while the session was served for
+// the reader and its policy as they are now (`sessions/share/served-for.ts`); otherwise it waits, drawing none, holding
+// the transcript so its watch takes a snapshot for them, or meets the refusal that closes it.
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useStore } from 'zustand';
 import { useSessionControls } from '../../session/controls/controls-for';
 import { turnAtRest } from '../../session/controls/types';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -19,7 +16,7 @@ import { useAgentLookup } from '../../transcript/view/agent-lookup';
 import { useRegisteredActions } from '../../transcript/view/registry';
 import type { TranscriptActions } from '../../transcript/view/context'; // UX wave U3b
 import { Transcript, type TranscriptListHandle } from '../../transcript/view/Transcript';
-import { actsOf, LIVE_LINE_ALONE, peerActions, useMountRequestRenderer, useViewLane, type TranscriptSlotProps } from '../../transcript/view/TranscriptSlot'; // Peers M3: actsOf, peerActions, useMountRequestRenderer
+import { actsOf, LIVE_LINE_ALONE, peerActions, PeerWaiting, useMountRequestRenderer, useViewLane, type TranscriptSlotProps } from '../../transcript/view/TranscriptSlot'; // Peers M3: actsOf, peerActions, useMountRequestRenderer; scalpel-1#1: PeerWaiting
 import { useRemoteTranscript } from '../remote-source';
 import { useLaneAStreaming } from '../stream/use-overlay';
 import { drawnRows } from './drawn-rows';
@@ -29,42 +26,9 @@ import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { usePromptAuthor } from '../../sessions/share/reader'; // board 525
 import { useCompactingSince } from '../../stores/compacting'; // UX wave U3b (M4)
 import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
-import { useSessions, type SessionsState } from '../../stores/sessions'; // Peers, scalpel-1#1
-import { QuietSpinner } from '../../ui/spinner'; // Peers, scalpel-1#1
-import { HYDRATION } from '../../transcript/model/copy'; // Peers, scalpel-1#1
-import type { PlaneTranscript } from '../plane-transcript'; // Peers, scalpel-1#1
+import { useServedNow } from '../../sessions/share/served-for'; // Peers, scalpel-1#1
 
 const NO_ROWS: readonly Row[] = [];
-
-// Peers, scalpel-1#1: whom a session's snapshot was last served for (the signed-in member, and its listing's ownership,
-// policy revision and audience at that moment), by its address, for the page's run.
-const useServedFor = create<{ served: ReadonlyMap<AppSessionId, string> }>()(() => ({ served: new Map() }));
-const readerOf = (s: Pick<SessionsState, 'member' | 'listed'>, appSessionId: AppSessionId): string => {
-  const row = s.listed.get(appSessionId);
-  return JSON.stringify([s.member, row?.mine ?? null, row?.policyRev ?? null, row?.audience ?? null]);
-};
-
-// Whether a snapshot of the session was served for the reader and policy now: noted at each snapshot that lands while a
-// view holds the transcript, and read against the listing as it is now.
-function useServedNow(appSessionId: AppSessionId, transcript: PlaneTranscript): boolean {
-  const reader = useSessions((s) => readerOf(s, appSessionId));
-  const served = useServedFor((s) => s.served.get(appSessionId));
-  useEffect(
-    () =>
-      transcript.state.subscribe((state, before) => {
-        if (state.phase !== 'live' || before.phase === 'live') return;
-        const now = readerOf(useSessions.getState(), appSessionId);
-        useServedFor.setState((s) => ({ served: new Map(s.served).set(appSessionId, now) }));
-      }),
-    [appSessionId, transcript],
-  );
-  return served === reader;
-}
-
-/** Tests: no snapshot was served for anyone. */
-export function resetServedFor(): void {
-  useServedFor.setState({ served: new Map() });
-}
 
 export function RemoteTranscriptSlot({ appSessionId, className, startAt, presentation, actions: overrides, mount }: TranscriptSlotProps) {
   const registered = useRegisteredActions();
@@ -81,7 +45,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
   const transcript = useRemoteTranscript(appSessionId)!;
   const state = useStore(transcript.state);
   const storeKey = transcript.key;
-  const served = useServedNow(appSessionId, transcript); // Peers, scalpel-1#1
+  const served = useServedNow(appSessionId); // Peers, scalpel-1#1
   useAgentLookup(storeKey, appSessionId);
   const controls = useSessionControls(appSessionId);
   const atRest = turnAtRest(controls?.turn());
@@ -117,9 +81,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
         </div>
       )}
       {mount !== undefined && !served ? (
-        <div role="status" aria-busy="true" data-hydration="loading" className={`flex items-center justify-center ${className ?? ''}`}>
-          <QuietSpinner label={HYDRATION.loading} />
-        </div>
+        <PeerWaiting className={className} />
       ) : (
         <Transcript
           source={state.source}
