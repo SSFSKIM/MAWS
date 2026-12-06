@@ -218,18 +218,9 @@ async function doOp($, a, where) {
   }
 }
 
-// One registration, kept apart so an event a build does not know fails alone.
-function hook(on, ...args) {
-  try {
-    on(...args)
-  } catch (error) {
-    pendingFailures.push(`${args[0]}: ${msg(error)}`)
-  }
-}
-const pendingFailures = []
 
 export const register = (on) => {
-  hook(on, 'session.start', async ($, e, next) => {
+  on('session.start', async ($, e, next) => {
     dir = await $.env.get('QC9_DIR')
     const result = await next(e)
     let version
@@ -238,7 +229,7 @@ export const register = (on) => {
     } catch (error) {
       version = { error: msg(error) }
     }
-    await log($, 'loaded', { plugin: 'qc9probe', e: { source: e.source, isInteractive: e.isInteractive, cwd: e.cwd }, version, registrationFailures: pendingFailures, dirs: await dirsOf($) })
+    await log($, 'loaded', { plugin: 'qc9probe', e: { source: e.source, isInteractive: e.isInteractive, cwd: e.cwd }, version, dirs: await dirsOf($) })
     try {
       const r = await $.tool.register({
         name: 'ask',
@@ -274,7 +265,7 @@ export const register = (on) => {
   })
 
   // The module's own hook on every Read call it hears: what it was handed, who raised it, what settled beneath.
-  hook(on, 'tool.call', { tool: 'Read' }, async ($, e, next) => {
+  on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const rec = { tool_use_id: e.tool_use_id, agentId: e.agentId, received: argsOf(e), origin: next.origin, startedAt: Date.now() }
     let r
     let failed
@@ -300,7 +291,7 @@ export const register = (on) => {
     return r
   })
 
-  hook(on, 'tool.check', { tool: 'Read' }, async ($, e, next) => {
+  on('tool.check', { tool: 'Read' }, async ($, e, next) => {
     const rec = { tool_use_id: e.tool_use_id, agentId: e.agentId, received: argsOf(e), origin: next.origin, startedAt: Date.now() }
     const r = await next(e)
     rec.endedAt = Date.now()
@@ -310,18 +301,18 @@ export const register = (on) => {
     return r
   })
 
-  hook(on, 'tool.call', { tool: TOOL }, async ($, e, next) => {
+  on('tool.call', { tool: TOOL }, async ($, e, next) => {
     const a = Object.fromEntries(Object.entries(e).filter(([k]) => !['tool', 'tool_use_id', 'agentId', 'consent'].includes(k)))
     const out = await doOp($, a, `tool ${e.tool_use_id}`)
     // The model reads no path and nothing of the answer: the record is the log.
     return { result: `qc9 act ${a.act ?? a.op} done${out && out.error ? ': ' + out.error : ''}` }
   })
 
-  hook(on, 'classic.DirectoryAdded', { hook_event_name: 'DirectoryAdded' }, async ($, e, next) => {
+  on('classic.DirectoryAdded', { hook_event_name: 'DirectoryAdded' }, async ($, e, next) => {
     await log($, 'directory-added', { e })
     return next(e)
   })
-  hook(on, 'classic.CwdChanged', { hook_event_name: 'CwdChanged' }, async ($, e, next) => {
+  on('classic.CwdChanged', { hook_event_name: 'CwdChanged' }, async ($, e, next) => {
     await log($, 'cwd-changed', { e })
     return next(e)
   })
