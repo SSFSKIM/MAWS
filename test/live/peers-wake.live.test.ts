@@ -24,10 +24,10 @@
 // engine that outlives the teardown's minute of waiting writes the key back when it exits (untrusted, for a directory
 // already removed): harmless, and the one trace a run can leave in that file.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { slugOf } from '../../src/engine-host/fs/paths';
 import { createPeersSender, type PeersSender } from '../../src/services/peers/send';
 import { atLeast, PEERS_SEND_FLOOR } from '../../src/services/peers/version';
@@ -134,8 +134,27 @@ const turnClosed = (session: string): boolean => {
   const last = assistant.at(-1);
   return last !== undefined && !content(last).some((block) => (block as { type?: string }).type === 'tool_use');
 };
-const observed = (alias: string, session: string) => () =>
-  `state ${rowOf(alias)?.state ?? 'no row'}, transcript ${transcriptOf(session) ?? 'not found'}, ${toolCalls(session).length} calls, ${toolResults(session).length} results`;
+// The long case's own steps, by the step number its command echoes: the seat may make other calls besides (its brief
+// opens with the project chat, and the note may be answered with one), so the steps are counted, never every call.
+type Block = { type?: string; id?: string; tool_use_id?: string; is_error?: boolean; input?: { command?: unknown } };
+function stepCalls(session: string): Map<string, number> {
+  const calls = new Map<string, number>();
+  for (const block of toolCalls(session) as Block[]) {
+    const step = typeof block.input?.command === 'string' ? /echo step (\d+)/.exec(block.input.command) : null;
+    if (step !== null && block.id !== undefined) calls.set(block.id, Number(step[1]));
+  }
+  return calls;
+}
+// In the transcript's order, repeats kept: a step answered twice (a delivery that replayed the turn) or out of order
+// fails the case's check, which wants 1 to CALLS once each.
+function stepsDone(session: string): number[] {
+  const calls = stepCalls(session);
+  return (toolResults(session) as Block[]).filter((block) => block.is_error !== true && calls.has(block.tool_use_id ?? '')).map((block) => calls.get(block.tool_use_id!)!);
+}
+const observed = (alias: string, session: string) => () => {
+  const calls = (toolCalls(session) as Block[]).map((block) => (typeof block.input?.command === 'string' ? block.input.command.slice(0, 40) : (block as { name?: string }).name ?? '?'));
+  return `state ${rowOf(alias)?.state ?? 'no row'}, transcript ${transcriptOf(session) ?? 'not found'}, ${toolResults(session).length} results, steps done [${stepsDone(session).join(',')}], calls ${JSON.stringify(calls)}`;
+};
 
 let sender: PeersSender;
 
@@ -186,6 +205,22 @@ afterAll(async () => {
   rmSync(scratch, { recursive: true, force: true });
 }, 300_000); // three retires and the engines' exit
 
+// A failed case keeps its seats' transcripts, which the teardown would remove, under test-results/ (the evidence a live
+// run keeps beside its log); a passing case keeps nothing.
+const caseSessions: string[] = [];
+beforeEach(() => {
+  caseSessions.length = 0;
+});
+afterEach((ctx) => {
+  if (ctx.task.result?.state !== 'fail') return;
+  const kept = join(process.cwd(), 'test-results', 'peers-wake-live');
+  mkdirSync(kept, { recursive: true });
+  for (const session of caseSessions) {
+    const path = transcriptOf(session);
+    if (path !== null) copyFileSync(path, join(kept, `${ctx.task.name.slice(0, 24).replace(/[^a-z]+/gi, '-')}-${session}.jsonl`));
+  }
+});
+
 describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${reason === '' ? '' : ` (skipped: ${reason})`}`, () => {
   it(
     'keeps a long turn the thread started before the send: every call runs to its end, and the message reaches it at a tool round',
@@ -193,13 +228,14 @@ describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${r
       const steps = Array.from({ length: CALLS }, (_, i) => `sleep 4; echo step ${i + 1}`);
       spawn('long', `Run exactly these ${CALLS} Bash commands, one Bash call each, in this order, waiting for each to finish: ${steps.map((step) => `\`${step}\``).join(', ')}. If a note arrives while you work, answer it in one short sentence and carry on with the remaining commands. When all ${CALLS} have run, reply with the single word: done.`);
       const session = await until(() => rowOf('long')?.session, TURN_MS, 'the seat’s session');
-      // Under way: a call made and not all of them answered, read from the transcript rather than sminos's state word.
-      await until(() => toolCalls(session).length >= 1 && toolResults(session).length < CALLS, TURN_MS, 'its turn under way', observed('long', session));
+      // Under way: a step called and not every step answered, read from the transcript rather than sminos's state word.
+      caseSessions.push(session);
+      await until(() => stepCalls(session).size >= 1 && stepsDone(session).length < CALLS, TURN_MS, 'its turn under way', observed('long', session));
       const sent = await sender.send(session, 'a note from the person: are you still counting?');
       expect(sent).toMatchObject({ outcome: 'pending', id: expect.stringMatching(/^[0-9a-f]{8}$/) });
-      const turnEnded = await until(() => (toolResults(session).length >= CALLS && turnClosed(session) && rowOf('long')?.state === 'idle' ? true : null), TURN_MS, 'its turn’s end', observed('long', session));
+      const turnEnded = await until(() => (stepsDone(session).length >= CALLS && turnClosed(session) && rowOf('long')?.state === 'idle' ? true : null), TURN_MS, 'its turn’s end', observed('long', session));
       expect(turnEnded).toBe(true);
-      expect(toolResults(session)).toHaveLength(CALLS); // not stopped: every call ran
+      expect(stepsDone(session), observed('long', session)()).toEqual(Array.from({ length: CALLS }, (_, i) => i + 1)); // not stopped: every step ran
       expect(JSON.stringify(transcriptRows(session))).not.toContain('[Request interrupted');
       expect(await sender.seen(session, sent.id!)).toBe(true);
     },
@@ -211,6 +247,7 @@ describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${r
     async () => {
       spawn('filled', 'Reply with the single word: ready.');
       const first = await until(() => rowOf('filled')?.session, TURN_MS, 'the seat’s first session');
+      caseSessions.push(first);
       await until(() => turnClosed(first) && rowOf('filled')?.state === 'idle', TURN_MS, 'its first turn’s end', observed('filled', first));
       expect(sminos('retire', 'filled').code).toBe(0);
       const filled = sminos('fill', 'filled', 'Reply with the single word: again.', '--model', 'haiku');
@@ -219,6 +256,7 @@ describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${r
         const session = rowOf('filled')?.session;
         return session !== undefined && session !== null && session !== first ? session : null;
       }, TURN_MS, 'the seat filled again');
+      caseSessions.push(second);
       const canary = `canary-${Date.now()}`;
       const sent = await sender.send(first, `for the first session only: ${canary}`);
       expect(sent).toMatchObject({ outcome: 'refused', id: null, words: expect.stringMatching(/^no send: session \S+ does not fill seat .*; nothing was recorded$/) });
