@@ -152,4 +152,17 @@ describe('a part’s presses', () => {
     expect(copy.presses(M, 'task').map((p) => p.lines)).toEqual([[line('line-0010')], [line('line-0011')]]);
     copy.stop();
   });
+
+  it('take the index’s word that a press arrived where it showed before its sending settled as unknown', async () => {
+    const { state, copy } = stand();
+    copy.start();
+    state.presses = [summary('press-0012', 'waiting')];
+    state.failLines.add('press-0012');
+    await copy.refresh();
+    copy.noteSent(M, { key: 'press-0012', kind: 'task', record: 't1', lines: [line('line-0012')], arrival: 'unknown' });
+    state.presses = [];
+    await copy.refresh();
+    expect(copy.presses(M, 'task')).toEqual([]);
+    copy.stop();
+  });
 });

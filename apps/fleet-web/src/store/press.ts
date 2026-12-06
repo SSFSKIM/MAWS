@@ -46,7 +46,7 @@ export type PressDeps = {
   client: StoreClient;
   session: FleetSession;
   /** Told each fate the page is answered, so it shows before the index is read again, and each press sent as it settled. */
-  copy?: Partial<Pick<LiveCopy, 'noteFate' | 'noteSent' | 'live'>>;
+  copy?: Partial<Pick<LiveCopy, 'noteFate' | 'noteSent' | 'live' | 'subscribe'>>;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
 };
@@ -85,6 +85,10 @@ export function pressing(deps: PressDeps): Pressing {
   const resending = new Set<string>();
   /** The session's copy runs: once it stopped, nothing more is sent and no retry is kept. */
   const live = () => deps.copy?.live?.() ?? true;
+  // The retries hold the signed text, notes among it: they go when the copy stops, as the rest of the store does.
+  deps.copy?.subscribe?.(() => {
+    if (!live()) unknown.clear();
+  });
   /** Tells the copy, whose listeners never decide what became of a press. */
   const tell = (what: string, telling: () => void) => {
     try {
@@ -145,15 +149,18 @@ export function pressing(deps: PressDeps): Pressing {
       const unknown = (): PressUnknown =>
         new PressUnknown(press.key, async () => {
           try {
+            if (!live()) throw unknown();
             if (await send()) return done;
           } catch (error) {
             // Too old for the hub now: it took the press in before, or never will.
             if (!(error instanceof StoreRefused && error.refusal === 'too-old')) throw error;
           }
-          if (await found()) return done;
+          if (live() && (await found())) return done;
           throw unknown();
         });
 
+      // Signed while the session may have ended: nothing has left yet.
+      if (!live()) throw new StoreUnreachable(SIGNED_OUT);
       try {
         for (;;) {
           if (await send()) return done;

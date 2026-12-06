@@ -300,7 +300,8 @@ export class LiveCopy implements StoreCopy {
     const id = pressId(ref, sent.key);
     this.#lines.set(id, sent.lines);
     // The copy may have shown it arrived already (its fate noted as it was sent again): that stands.
-    const arrival = this.#held.get(ref)?.fates.has(sent.key) ? 'recorded' : sent.arrival;
+    const held = this.#held.get(ref);
+    const arrival = held?.fates.has(sent.key) || held?.index?.presses.some((p) => p.key === sent.key) ? 'recorded' : sent.arrival;
     this.#sent.set(id, { ...sent, arrival, machine: ref });
     this.#publish();
   }

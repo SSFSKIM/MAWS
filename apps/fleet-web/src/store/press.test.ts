@@ -176,6 +176,33 @@ describe('a press as a component’s host answers it', () => {
 });
 
 describe('a press and the session’s copy', () => {
+  it('sends nothing where the session ended while the press was being signed, and is not sent', async () => {
+    let running = true;
+    const road = scripted(() => null, () => down());
+    const acts = pressing({ client: road.client, session: await session(), copy: { live: () => running } });
+    const pressing_ = acts.press(act);
+    running = false; // the copy stops while the press is signed
+    expect(await pressing_).toEqual({ sent: 'no', message: 'Signed out: nothing was sent.' });
+    expect(road.sent).toEqual([]);
+  });
+
+  it('forgets every kept retry when the copy stops', async () => {
+    let running = true;
+    let told = () => {};
+    const copy = { live: () => running, subscribe: (changed: () => void) => ((told = changed), () => {}) };
+    const road = scripted(() => down(), () => new StoreRefused(404, 'not-found'));
+    const acts = pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait, copy });
+    const pressed = await acts.press(act);
+    expect(pressed.sent).toBe('unknown');
+    running = false;
+    told();
+    running = true; // a later copy of the same object would not bring it back
+    const before = road.sent.length;
+    acts.again((pressed as { press: string }).press);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(road.sent).toHaveLength(before);
+  });
+
   it('is recorded whatever the copy’s listeners do with being told it', async () => {
     const road = scripted(() => null, () => down());
     const throwing = () => {
