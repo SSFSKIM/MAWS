@@ -38,7 +38,7 @@ Object.assign(alias, {
 // C8c end
 
 // zod 4.6.5's sources carry explanatory comments beside `@__PURE__` annotations that Rollup reports as
-// INVALID_ANNOTATION on every bundle that includes zod (the preload and the renderer). Harmless; dropped so a real
+// INVALID_ANNOTATION on every bundle that includes zod (main, the preload and the renderer). Harmless; dropped so a real
 // warning is not lost among them. Every other warning passes through.
 const rollupOptions = {
   onwarn(warning: Rollup.RollupLog, warn: (warning: Rollup.RollupLog) => void) {
@@ -57,6 +57,7 @@ export default defineConfig(({ command }) => {
   // committer time and its place on master, the function the pack script uses too. A define of its own, beside the
   // stamp, which nothing spreads: the stamp's two fields reach strict status schemas, and this stays out of them.
   const source = buildIdentity(__dirname);
+  const minify = command === 'build'; // main's files minified with their source maps (see main's `build` below)
 
   // C6: the development harness (src/renderer/harness.html) is a second renderer entry, built by the dev server or
   // under MAWS_HARNESS=1 only, so a production build never contains it; its fixtures are read from the repo root.
@@ -94,13 +95,23 @@ export default defineConfig(({ command }) => {
       // `--render-host`, reading no `__dirname`; the render library both roots compose lands in the chunks they share as
       // the bundler splits them. Not a `manualChunks` entry: a manual chunk takes in its modules' dependencies, mawsd's
       // shared ones among them, and mawsd.js would then require a chunk that requires electron (bundle-guard.test.ts).
+      // Acceptance 14 (P5 Decision Log 128's idle bound): V8 holds every loaded file's whole source in the heap, and Node
+      // keeps a module object for each file it loads. zod and the MCP SDK are bundled rather than required from
+      // node_modules, file by file, so the Latin-1 re-print reaches them too (16 of zod's files hold a character above
+      // U+00FF, which made V8 hold each at two bytes a character); everything they import is bundled with them, and
+      // node-pty alone stays external. A build (not the dev server's) is minified, whitespace and comments only, with a
+      // source map beside each file to read its stack traces through (scripts/map-stack.mjs); the maps carry no source
+      // text, which the build's commit names.
       build: {
+        externalizeDeps: { exclude: ['zod', '@modelcontextprotocol/sdk'] },
+        sourcemap: minify,
         rollupOptions: {
+          ...rollupOptions,
           input: { index: resolve(__dirname, 'src/main/index.ts'), app: resolve(__dirname, 'src/main/app.ts'), mawsd: resolve(__dirname, 'src/mawsd/index.ts'), services: resolve(__dirname, 'src/services/entry.ts') },
           // Every main-process file as Latin-1 text, so V8 holds its source at a byte a character (scripts/latin1-bundles.ts).
           // The `?modulePath` hosts' builds take this config's output options too, so their files are re-printed there;
           // here they arrive as assets, which the plugin's check reads with the rest.
-          output: { plugins: [latin1Bundles()] },
+          output: { plugins: [latin1Bundles({ minify })], sourcemapExcludeSources: true },
         },
       },
     },

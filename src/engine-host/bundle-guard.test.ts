@@ -1,21 +1,26 @@
 // E10 (§Design 6): the app's binary may be replaced under a running supervisor; the running process keeps its loaded
-// modules, so the engine-host chunk must load everything at start: no dynamic `import()`, and nothing required but
-// Node's builtins and `zod` (and, P3-HD, the pinned MCP SDK's own modules). Reads the built chunk under `out/main` when
-// a build is present and is skipped otherwise; the E10 gates run it after `pnpm build`, which makes it mandatory there.
+// modules, so the engine-host chunk must load everything at start: no dynamic `import()` of a file, and nothing required
+// but Node's builtins. zod and the pinned MCP SDK (P3-HD) were required from node_modules at the chunk's top level until
+// acceptance 14's margin fix (2026-12-06) bundled them, with everything they import, into the chunk itself; the SDK's
+// PKCE helper keeps its unreachable `import("node:crypto")` for Node before 18, a builtin, which the E10 ruling admits.
+// Reads the built chunk under `out/main` when a build is present and is skipped otherwise; the E10 gates run it after
+// `pnpm build`, which makes it mandatory there.
 //
 // P5 O2 M5 (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, "The build"): `mawsd` runs under the same rule, outliving
 // the binary that started it, and runs as plain Node where no Electron is installed: `out/main/mawsd.js` and every chunk
-// it requires require only Node's builtins and the externals the engine host allows; the pty host's chunk, which `mawsd`
-// spawns, adds `node-pty`.
+// it requires require only Node's builtins; the pty host's chunk, which `mawsd` spawns, adds `node-pty`.
 //
 // P5 O10 M10 (the architect's ruling on acceptance 14): each is a guarded entry (test/support/guarded-entry.ts, the rule
 // O3's hosts reuse). `mawsd` loads its endpoint (the module, `ws`, org-protocol) only when it is needed, a deferred load
 // of a chunk the same build emits beside it; the hosts admit none.
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { builtinModules } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
-import { guardedEntryProblems, runPathOf } from '../../test/support/guarded-entry';
+import { isBuiltin } from 'node:module';
+import { dirname, join, relative, resolve } from 'node:path';
+import { parse } from 'acorn';
+import { guardedEntryProblems, loadsOf, runPathOf } from '../../test/support/guarded-entry';
+import { mapStack } from '../../scripts/map-stack.mjs';
 import { describe, expect, it } from 'vitest';
 // P5 O10 start
 import { randomBytes } from 'node:crypto';
@@ -30,42 +35,31 @@ import { WebSocket, WebSocketServer } from 'ws';
 const OUT = resolve(__dirname, '../../out/main');
 const MARKER = 'the engine host needs MAWS_USER_DATA'; // index.ts's own refusal, unique to the engine-host chunk
 
-function engineHostChunk(): string | null {
-  if (!existsSync(OUT)) return null;
-  for (const name of readdirSync(OUT).filter((file) => file.endsWith('.js'))) {
-    const text = readFileSync(join(OUT, name), 'utf8');
-    if (text.includes(MARKER)) return text;
-  }
-  return null;
-}
+const ENGINE = hostFile(MARKER);
+const chunk = ENGINE === null ? null : readFileSync(ENGINE, 'utf8');
 
-const chunk = engineHostChunk();
+// The loads a built file makes, read as tokens (a comment's or a string's text is no load; test/support/guarded-entry.ts)
+const loads = (file: string, text: string) => loadsOf(file, text).loads;
+// P3-D: a builtin's bare name too (electron-vite's `?asset` imports emit `require("path")`)
+const allowed = (name: string, extra: readonly string[] = []) => isBuiltin(name) || extra.includes(name);
 
 describe.skipIf(chunk === null)('the built engine-host chunk', () => {
-  // P3-A: the inlined Yjs sources keep their JSDoc, whose type annotations read `import('../ynode.js')`; a comment line
-  // (one starting with `*`, `/*` or `//`) is not code.
-  it('has no dynamic import()', () => {
-    const code = chunk!.split('\n').filter((line) => !/^\s*(\*|\/\*|\/\/)/.test(line));
-    expect(code.filter((line) => /\bimport\s*\(/.test(line))).toEqual([]);
+  it('has no dynamic import() but of a Node builtin', () => {
+    expect(loads(ENGINE!, chunk!).filter((load) => load.deferred && !isBuiltin(load.specifier))).toEqual([]);
   });
 
-  it('requires only Node builtins and zod', () => {
-    const required = [...new Set([...chunk!.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)].map((match) => match[1]))];
+  it('requires only Node builtins', () => {
+    const required = [...new Set(loads(ENGINE!, chunk!).map((load) => load.specifier))];
     expect(required.length).toBeGreaterThan(0);
-    // P3-D: a builtin's bare name too (electron-vite's `?asset` imports emit `require("path")`)
-    // P3-HD (architect's E10 ruling): the pinned MCP SDK stays an external production dependency, required at the
-    // chunk's top level like zod; nothing else joins it.
-    const sdk = (name: string) => name === '@modelcontextprotocol/sdk' || name.startsWith('@modelcontextprotocol/sdk/');
-    expect(required.filter((name) => !name.startsWith('node:') && !builtinModules.includes(name) && name !== 'zod' && !sdk(name))).toEqual([]);
+    expect(required.filter((name) => !allowed(name))).toEqual([]);
   });
 });
 
 // P5 O2 M5 start
 const MAWSD = join(OUT, 'mawsd.js');
 const PTY_MARKER = 'the pty host runs as a utility process (process.parentPort) or detached'; // its index.ts's own refusal
-const REQUIRES = /\brequire\(\s*["']([^"']+)["']\s*\)/g;
 
-// An entry and every chunk it requires, transitively, by path
+// An entry and every chunk it requires, deferred or not, transitively, by path
 function graphOf(entry: string): Map<string, string> | null {
   if (!existsSync(entry)) return null;
   const graph = new Map<string, string>();
@@ -73,13 +67,12 @@ function graphOf(entry: string): Map<string, string> | null {
     if (graph.has(file)) return;
     const text = readFileSync(file, 'utf8');
     graph.set(file, text);
-    for (const [, name] of text.matchAll(REQUIRES)) if (name.startsWith('.')) visit(resolve(dirname(file), name));
+    for (const load of loads(file, text)) if (load.specifier.startsWith('.')) visit(resolve(dirname(file), load.specifier));
   };
   visit(entry);
   return graph;
 }
 
-const ENGINE_MARKER = MARKER;
 // The built file whose text holds `marker`, by path
 function hostFile(marker: string): string | null {
   if (!existsSync(OUT)) return null;
@@ -87,22 +80,11 @@ function hostFile(marker: string): string | null {
   return null;
 }
 
-function ptyHostChunk(): string | null {
-  if (!existsSync(OUT)) return null;
-  for (const name of readdirSync(OUT).filter((file) => file.endsWith('.js'))) {
-    const text = readFileSync(join(OUT, name), 'utf8');
-    if (text.includes(PTY_MARKER)) return text;
-  }
-  return null;
-}
-
-const externals = (text: string) => [...new Set([...text.matchAll(REQUIRES)].map((match) => match[1]))].filter((name) => !name.startsWith('.'));
-const allowed = (name: string, extra: readonly string[] = []) =>
-  name.startsWith('node:') || builtinModules.includes(name) || name === 'zod' || name === '@modelcontextprotocol/sdk' || name.startsWith('@modelcontextprotocol/sdk/') || extra.includes(name);
-const code = (text: string) => text.split('\n').filter((line) => !/^\s*(\*|\/\*|\/\/)/.test(line));
+const externals = (file: string, text: string) => [...new Set(loads(file, text).map((load) => load.specifier))].filter((name) => !name.startsWith('.'));
 
 const graph = graphOf(MAWSD);
-const pty = ptyHostChunk();
+const PTY = hostFile(PTY_MARKER);
+const pty = PTY === null ? null : readFileSync(PTY, 'utf8');
 
 describe.skipIf(graph === null)('the built mawsd’s run path', () => {
   // The architect's lever (a): an unenrolled mawsd doesn't pay for the endpoint, `ws` or org-protocol; each is in a
@@ -234,8 +216,10 @@ describe.skipIf(!existsSync(ENTRY) || !existsSync(APP))('main’s entry and its 
   it('loads the render host’s root only on --render-host, deferred, from a chunk that is no host bundle’s name', () => {
     expect(rootChunk).not.toBeNull();
     expect(rootChunk!.startsWith('index-')).toBe(false);
-    expect(code(entry).filter((line) => line.includes(rootChunk!))).toEqual([expect.stringMatching(/^const root = rendering \? Promise\.resolve\(\)\.then\(\(\) => require\("\.\/chunks\/root-/)]);
-    expect(code(entry)).toContain('const rendering = process.argv.includes("--render-host");');
+    // named once, in the deferred load `rendering` chooses (whitespace aside: a build is minified)
+    expect(entry.split(rootChunk!)).toHaveLength(2);
+    expect(entry).toMatch(new RegExp(String.raw`\bconst root\s*=\s*rendering\s*\?\s*Promise\.resolve\(\)\.then\(\(\)\s*=>\s*require\("\./chunks/${rootChunk!.replace(/[.]/g, '\\.')}"\)`));
+    expect(entry).toMatch(/\bconst rendering\s*=\s*process\.argv\.includes\("--render-host"\);/);
     expect([...graphOf(APP)!.keys()]).not.toContain(join(OUT, 'chunks', rootChunk!));
     const renderHost = graphOf(join(OUT, 'chunks', rootChunk!))!;
     expect([...renderHost.keys()]).not.toContain(APP);
@@ -246,17 +230,24 @@ describe.skipIf(!existsSync(ENTRY) || !existsSync(APP))('main’s entry and its 
     const chunks = readdirSync(join(OUT, 'chunks')).filter((name) => name.endsWith('.js'));
     const joins = chunks.flatMap((name) => [...readFileSync(join(OUT, 'chunks', name), 'utf8').matchAll(/\bjoin\(__dirname,\s*"([^"]+)"\)/g)].map((match) => `${name}: ${match[1]}`));
     expect(joins.filter((found) => !/: \.\.\/index-[A-Za-z0-9_-]+\.js$/.test(found))).toEqual([]);
-    expect(readFileSync(APP, 'utf8')).toMatch(/\bjoin\(__dirname, "\.\.\/preload\/index\.js"\)/);
+    expect(readFileSync(APP, 'utf8')).toMatch(/\bjoin\(__dirname,\s*"\.\.\/preload\/index\.js"\)/);
   });
 });
 
 describe.skipIf(graph === null)('the built mawsd and its chunks', () => {
-  it('are a guarded entry: Node builtins and the engine host’s externals at start, never electron, and deferred only chunks beside it', () => {
-    expect(guardedEntryProblems({ entry: MAWSD, root: resolve(OUT, '..'), externals: (name) => allowed(name), deferred: true })).toEqual([]);
+  it('are a guarded entry: Node builtins at start, never electron, and deferred only chunks beside it', () => {
+    expect(guardedEntryProblems({ entry: MAWSD, root: resolve(OUT, '..'), deferred: true })).toEqual([]);
   });
 
-  it('require only Node builtins and the engine host’s externals, never electron', () => {
-    for (const [file, text] of graph!) expect(externals(text).filter((name) => !allowed(name)), file).toEqual([]);
+  it('require only Node builtins, never electron', () => {
+    for (const [file, text] of graph!) expect(externals(file, text).filter((name) => !allowed(name)), file).toEqual([]);
+  });
+
+  // Acceptance 14: the load probe asks for node:inspector and node:perf_hooks only when it is switched on
+  // (src/shared/perf/load-probe.ts), so an idle mawsd loads neither
+  it('load neither node:inspector nor node:perf_hooks on the run path', () => {
+    const probe = ['inspector', 'node:inspector', 'perf_hooks', 'node:perf_hooks'];
+    expect([...runPathOf(MAWSD)].flatMap(([file, text]) => externals(file, text).filter((name) => probe.includes(name)).map((name) => `${file}: ${name}`))).toEqual([]);
   });
 
   // P5 O10 M10: the bundler stands an empty object in for an optional dependency that is not installed (`ws`'s
@@ -264,7 +255,7 @@ describe.skipIf(graph === null)('the built mawsd and its chunks', () => {
   // of 48 bytes or more with a `mask` that isn't there. electron.vite.config.ts's defines keep `ws` off both, in mawsd's
   // graph and in main's (its remote links bundle `ws` too).
   it('carry no stand-in for an optional dependency, nor does main', () => {
-    for (const [file, text] of [...graph!, ...graphOf(join(OUT, 'index.js'))!]) expect(code(text).filter((line) => line.includes('__viteOptionalPeerDep_')), file).toEqual([]);
+    for (const [file, text] of [...graph!, ...graphOf(join(OUT, 'index.js'))!]) expect(text.includes('__viteOptionalPeerDep_'), file).toBe(false);
   });
 
   it('name the host bundles main names (one build, one build id)', () => {
@@ -281,17 +272,17 @@ describe.skipIf(graph === null)('the built mawsd and its chunks', () => {
 // P5 O3-C start (docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, Interfaces §E; D13, D26): the services
 // entry (`out/main/services.js`, main's third input) is what O3-D's `mawsd` will compose the spine from, so it is held to
 // mawsd's rule: a guarded entry (P5 Decision Log 114: a deferred load only of a chunk the same build emits beside it, by
-// a relative literal path), requiring only Node's builtins, zod and the MCP SDK, never electron.
+// a relative literal path), requiring only Node's builtins, never electron (zod and the MCP SDK are bundled).
 const SERVICES = join(OUT, 'services.js');
 const services = graphOf(SERVICES);
 
 describe.skipIf(services === null)('the built services entry and its chunks', () => {
-  it('are a guarded entry: Node builtins, zod and the MCP SDK at start, never electron, and deferred only chunks beside it', () => {
-    expect(guardedEntryProblems({ entry: SERVICES, root: resolve(OUT, '..'), externals: (name) => allowed(name), deferred: true })).toEqual([]);
+  it('are a guarded entry: Node builtins at start, never electron, and deferred only chunks beside it', () => {
+    expect(guardedEntryProblems({ entry: SERVICES, root: resolve(OUT, '..'), deferred: true })).toEqual([]);
   });
 
-  it('require only Node builtins, zod and the MCP SDK, never electron', () => {
-    for (const [file, text] of services!) expect(externals(text).filter((name) => !allowed(name)), file).toEqual([]);
+  it('require only Node builtins, never electron', () => {
+    for (const [file, text] of services!) expect(externals(file, text).filter((name) => !allowed(name)), file).toEqual([]);
   });
 });
 // P5 O3-C end
@@ -315,19 +306,19 @@ describe.skipIf(services === null || !existsSync(join(OUT, 'app.js')))('main’s
 });
 
 describe.skipIf(chunk === null || pty === null)('the built hosts as guarded entries', () => {
-  it('load nothing deferred, the engine host only builtins, zod and the MCP SDK, the pty host node-pty besides', () => {
-    expect(guardedEntryProblems({ entry: hostFile(ENGINE_MARKER)!, root: resolve(OUT, '..'), externals: (name) => allowed(name), deferred: false })).toEqual([]);
-    expect(guardedEntryProblems({ entry: hostFile(PTY_MARKER)!, root: resolve(OUT, '..'), externals: (name) => allowed(name, ['node-pty']), deferred: false })).toEqual([]);
+  it('load no chunk deferred, the engine host only builtins, the pty host node-pty besides', () => {
+    expect(guardedEntryProblems({ entry: ENGINE!, root: resolve(OUT, '..'), deferred: false })).toEqual([]);
+    expect(guardedEntryProblems({ entry: PTY!, root: resolve(OUT, '..'), externals: (name) => name === 'node-pty', deferred: false })).toEqual([]);
   });
 });
 
 describe.skipIf(pty === null)('the built pty-host chunk', () => {
   it('has no dynamic import()', () => {
-    expect(code(pty!).filter((line) => /\bimport\s*\(/.test(line))).toEqual([]);
+    expect(loads(PTY!, pty!).filter((load) => load.deferred)).toEqual([]);
   });
 
-  it('requires only Node builtins, zod and node-pty', () => {
-    expect(externals(pty!).filter((name) => !allowed(name, ['node-pty']))).toEqual([]);
+  it('requires only Node builtins and node-pty', () => {
+    expect(externals(PTY!, pty!).filter((name) => !allowed(name, ['node-pty']))).toEqual([]);
   });
 });
 // P5 O2 M5 end
@@ -454,6 +445,31 @@ describe.skipIf(!existsSync(OUT))('the built main, host and preload files', () =
     );
     expect(files.length).toBeGreaterThan(2);
     expect(files.filter((file) => /[\u0100-\uffff]/.test(readFileSync(file, 'utf8')))).toEqual([]);
+  });
+});
+
+// Acceptance 14: V8 holds a loaded file's comments and indentation as source too, so main's build is minified (whitespace
+// and comments only; electron.vite.config.ts), each file with a source map beside it, and a stack trace from a minified
+// file reads back to the line it came from (scripts/map-stack.mjs): here the engine host's own refusal, thrown by its
+// built bundle run without MAWS_USER_DATA.
+describe.skipIf(chunk === null)('the built main files, minified', () => {
+  it('carry no comment but a legal one and their map\u2019s link, and each has its map beside it', () => {
+    const files = readdirSync(OUT, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.js'));
+    for (const name of files) {
+      const comments: string[] = [];
+      parse(readFileSync(join(OUT, name), 'utf8'), { ecmaVersion: 'latest', allowHashBang: true, onComment: (_block, text) => void comments.push(text) });
+      expect(comments.filter((text) => !/^!|@license|@preserve|^# sourceMappingURL=/.test(text)), name).toEqual([]);
+      expect(existsSync(join(OUT, `${name}.map`)), name).toBe(true);
+    }
+  });
+
+  it('read a stack trace back to the source line that threw', () => {
+    const ran = spawnSync(process.execPath, [ENGINE!], { env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 30_000 });
+    const frame = /^\s+at .*\(.*\/out\/main\/[^)]+\)$/m.exec(ran.stderr)?.[0];
+    expect(frame, ran.stderr.slice(-2_000)).toMatch(new RegExp(`/out/main/${relative(OUT, ENGINE!).replace(/[.]/g, '\\.')}:\\d+:\\d+\\)$`));
+    const [, source, line] = /\((.+):(\d+):\d+\)$/.exec(mapStack(frame!, OUT)) ?? [];
+    expect(source).toBe('src/engine-host/index.ts');
+    expect(readFileSync(resolve(OUT, '../..', source!), 'utf8').split('\n')[Number(line) - 1]).toContain(MARKER);
   });
 });
 
