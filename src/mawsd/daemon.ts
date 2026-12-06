@@ -124,7 +124,7 @@ import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/clien
 import { ipcError } from '@shared/ipc/errors';
 import { HostCommandError } from '@shared/host/runtime';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M12: INTEREST_SHOWN_MINOR
+import { INTEREST_ATTENDED_MINOR, INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M12: INTEREST_SHOWN_MINOR; M14: INTEREST_ATTENDED_MINOR
 import { REGISTRY } from '@shared/ipc/registry'; // perf-under-load M12: host.interest read as the cross-build contract reads it
 import { codecOf } from '@shared/ipc/validate';
 import type { DaemonHost, DaemonStatus } from '@shared/ipc/schema/daemon';
@@ -137,7 +137,7 @@ import { settingsPaths } from '@shared/settings/paths'; // P5 O5 M4: the export 
 import type { MachineRef } from '@shared/machine/ref';
 import { readMachineRole, type MachineRole } from '../engine-host/role';
 import { buildIdOf, currentBuildIdOf, isAlive, procStartOf, readLock, START_EXIT_HELD, takeLock } from '../engine-host/supervisor-files';
-import { ENGINE_HOST_SPAWNER_ENV } from '../engine-host/spawner'; // P5 O17 M7 fix 4
+import { ENGINE_HOST_IDLE_RELEASE_ENV, ENGINE_HOST_SPAWNER_ENV } from '../engine-host/spawner'; // P5 O17 M7 fix 4; MAWS #974: the idle release's switch
 import { RELAY_URL } from '../engine-host/relay-url'; // P5 O7 M9: engine.models to an older host (not launch.ts, whose graph is off mawsd's run path)
 import { effectiveBaseUrl, type BaseUrlResolution } from '../engine-host/models-cache'; // P5 O7 M9
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
@@ -149,6 +149,9 @@ import { engineRequests } from './engine-requests';
 import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint'; // P5 O5 M2
 import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointExtras, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
+import { watchHeldForSpine, type HeldWatch } from './held-watch'; // MAWS #974
+import { HELD_TAKEN_FILE, readHeldTaken } from '../services/sheet/held'; // MAWS #974: the held reader's record
+import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: what the held watch saw
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
 import { storeExtras } from './store-seam'; // the hosted store's H2: the kinds the machine keeps on the hub (none yet)
 import { fleetExtras } from './fleet-seam'; // Fleet View's FV2: its two kinds, behind MAWS_FLEET_STORE
@@ -163,7 +166,7 @@ import { createRenderHandle, loadRenderChunk, type RenderChunk } from './render-
 import { readRenderRuntime, renderCacheRoot, watchRenderCache } from './render-runtime'; // P5 O5 M6: the Linux render runtime, read at each check
 import type { RenderChild, RenderRuntime, RenderService } from './render-seam'; // types alone: the chunk loads at the first request
 import { DEPARTURE_BOUND_MS, Relay, type RelayRequest } from './relay';
-import { createLazySpine, loadServicesEntry, type SpineEntry, type SpineTiming } from './spine-seam';
+import { createLazySpine, loadServicesEntry, SpineUnavailable, type SpineEntry, type SpineTiming } from './spine-seam';
 import { refusalLog } from './refusal-log';
 import { SpineReaders } from './spine-readers';
 import { discoveryWake } from './discovery-wake';
@@ -452,10 +455,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // --- the upstreams --------------------------------------------------------------------------------------------------
   let stopping: Promise<void> | null = null;
   const parked = { 'engine-host': true, 'pty-host': true };
+  const noIdleRelease = engineHostIdleReleaseOff({ kind, env, packaged });
   const hosts = createHostSupervisor({
     hosts: {
       // P5 O17 M7 fix 4: the engine host's spawn names mawsd as its spawner (engine-host/spawner.ts); the pty host's does not
-      'engine-host': { modulePath: options.modules.engineHost, serviceName: 'maws-supervisor', transport: 'detached', readyBy: 'external', onDemand: true, detached: { buildPolicy: 'replace', identity: engineIdentity, env: () => ({ ...(options.detached?.env?.() ?? env), [ENGINE_HOST_SPAWNER_ENV]: 'mawsd' }) }, requestBudgetsMs: ENGINE_HOST_BUDGETS_MS },
+      'engine-host': { modulePath: options.modules.engineHost, serviceName: 'maws-supervisor', transport: 'detached', readyBy: 'external', onDemand: true, detached: { buildPolicy: 'replace', identity: engineIdentity, env: () => ({ ...(options.detached?.env?.() ?? env), [ENGINE_HOST_SPAWNER_ENV]: 'mawsd', ...(noIdleRelease && { [ENGINE_HOST_IDLE_RELEASE_ENV]: 'off' }) }) }, requestBudgetsMs: ENGINE_HOST_BUDGETS_MS },
       'pty-host': {
         modulePath: options.modules.ptyHost,
         serviceName: 'maws-pty-host',
@@ -513,6 +517,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
 
   // --- the spine (P5 O3-D M2; spine-seam.ts): cold at start, loaded from the services chunk at the first trigger ---------
   const spineQuietMs = positiveInteger(env.MAWS_SPINE_QUIET_MS); // the measured scene's quiet period (D6)
+  let heldWatch: HeldWatch | null = null; // MAWS #974: made once the spine is (below)
   const spine = createLazySpine({
     profileDir,
     build: `${options.build.version}+${options.build.commit}`,
@@ -574,12 +579,43 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       sheetPage.spineState(state); // the question sheet's C4 (T15)
       sheetWaiting.spineState(state); // the question sheet's C6.3: the loaded service's inventories, for the count
       sheetReach.spineState(state); // the question sheet's C6.4: no cards registration while yielded to an older app (R6)
+      if (state === 'cold') heldWatch?.spineReleased(); // MAWS #974: what its reader left pending is asked for again
     },
     onYield: (yielding) => sheetReach.yielding(yielding), // C6.4: withdrawn from the yield's first moment, not only at `yielded`
     log,
     // a provisional yield waits as long as a hello may wait for its upstream (the relay's hold)
     timing: { ...(options.helloHoldMs !== undefined && { provisionalYieldMs: options.helloHoldMs }), ...options.spine?.timing },
     ...(options.spine?.lockWaitMs !== undefined && { lockWaitMs: options.spine.lockWaitMs }),
+  });
+
+  // MAWS #974 (held-watch.ts): sminos's held listing watched while the spine is released, so a message to a session MAWS
+  // released loads it (as an event, waking no engine host) and its held reader starts the session. An event stays
+  // pending until the reader took or passed it (its record in the profile); the loads asked for each are kept beside
+  // the log, so a daemon started again counts on.
+  const heldAskedPath = join(dir, 'held-asked.json');
+  let heldAsked: Record<string, number> = {};
+  try {
+    const kept = JSON.parse(fs.readFileSync(heldAskedPath, 'utf8')) as unknown;
+    if (typeof kept === 'object' && kept !== null && !Array.isArray(kept)) heldAsked = Object.fromEntries(Object.entries(kept).filter((pair): pair is [string, number] => Number.isInteger(pair[1])));
+  } catch {
+    // none kept yet, or unreadable: nothing asked
+  }
+  heldWatch = watchHeldForSpine({
+    home: sheetHome,
+    loaded: () => spine.state() === 'loaded' || spine.state() === 'loading',
+    load: () => spine.ensure('event').then(
+      () => 'loaded' as const,
+      (error: unknown) => (error instanceof SpineUnavailable ? ('refused' as const) : Promise.reject(error)), // a refusal waits for a change outside; a failure is counted
+    ),
+    taken: () => readHeldTaken(join(profileDir, HELD_TAKEN_FILE)),
+    asked: {
+      get: () => heldAsked,
+      set: (asked) => {
+        heldAsked = asked;
+        void atomicWriteFile(heldAskedPath, JSON.stringify(asked)).catch((error: unknown) => log(`[held watch] what it asked for was not kept: ${error instanceof Error ? error.message : String(error)}`));
+      },
+    },
+    log,
   });
 
   // --- the lock's daemon side (P5 O3-D M5a, Interfaces §L) -------------------------------------------------------------
@@ -714,18 +750,28 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): with what the
   // app shows. A remote viewer's sessions are listed as shown, since no reader reports whether its page is visible, so a
   // session a reader has open keeps its follow as it did. The list goes upstream only while the app names one, and only
-  // to an engine host of its minor; otherwise the union alone, all of it shown (today's reading).
-  type Holding = { sessions: readonly AppSessionId[]; shown?: readonly AppSessionId[] };
+  // to an engine host of its minor; otherwise the union alone, all of it shown (today's reading). M14 (Design §3): with
+  // what the app attends, on the same terms: a remote viewer's sessions are listed as attended too, so a session a reader
+  // has open holds as it did; the list goes upstream only while the app names one, independently of `shown` (an app that
+  // names no attended list keeps today's hold for its whole set), and only to an engine host of its own minor.
+  type Holding = { sessions: readonly AppSessionId[]; shown?: readonly AppSessionId[]; attended?: readonly AppSessionId[] };
   const interests = new Map<string, Holding>(); // 'app', or a remote viewer's `viewer:<id>`
   let interestSent = '';
   const union = (pick: (holding: Holding, holder: string) => readonly AppSessionId[] = (holding) => holding.sessions): AppSessionId[] =>
     [...new Set([...interests].flatMap(([holder, holding]) => pick(holding, holder)))].sort();
   const interestInput = (): CommandInput<'host.interest'> => {
     const sessions = union().slice(0, MAX_INTEREST);
-    const shown = interests.get('app')?.shown;
-    if (shown === undefined || (hosts.peer('engine-host')?.minor ?? -1) < INTEREST_SHOWN_MINOR) return { sessions };
+    const app = interests.get('app');
+    const minor = hosts.peer('engine-host')?.minor ?? -1;
+    if (app?.shown === undefined && app?.attended === undefined) return { sessions };
     const kept = new Set(sessions);
-    return { sessions, shown: union((holding, holder) => (holder === 'app' ? shown : holding.sessions)).filter((id) => kept.has(id)) };
+    // the app's own list, with every viewer's sessions beside it
+    const list = (own: readonly AppSessionId[]) => union((holding, holder) => (holder === 'app' ? own : holding.sessions)).filter((id) => kept.has(id));
+    return {
+      sessions,
+      ...(app.shown !== undefined && minor >= INTEREST_SHOWN_MINOR && { shown: list(app.shown) }),
+      ...(app.attended !== undefined && minor >= INTEREST_ATTENDED_MINOR && { attended: list(app.attended) }), // M14
+    };
   };
   const sendInterest = async (force = false): Promise<HostResponse> => {
     const all = union();
@@ -744,9 +790,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (all.length > MAX_INTEREST) log(`the interest union holds ${all.length} sessions; sending the first ${MAX_INTEREST}`);
     return hosts.forward('engine-host', { name: 'host.interest', input });
   };
-  const setInterest = (holder: string, sessions: readonly AppSessionId[] | null, shown?: readonly AppSessionId[]) => {
+  const setInterest = (holder: string, sessions: readonly AppSessionId[] | null, lists: Omit<Holding, 'sessions'> = {}) => {
     if (sessions === null) interests.delete(holder);
-    else interests.set(holder, { sessions, ...(shown !== undefined && { shown }) });
+    else interests.set(holder, { sessions, ...(lists.shown !== undefined && { shown: lists.shown }), ...(lists.attended !== undefined && { attended: lists.attended }) });
   };
 
   // --- browser work (P5 O17 M3; browser-work.ts): the fence's daemon side ----------------------------------------------
@@ -926,10 +972,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         // perf-under-load M12 (its reviews): read as the cross-build contract reads any command (a key this build does not
         // know is dropped; a known key with a bad value is refused) and refused here when it fails. Never forwarded as it
         // came: an older engine host would read its `sessions` alone and replace the union, dropping the readers' holds.
-        // The last accepted report stands.
+        // The last accepted report stands. M14: with `attended`, read the same way.
         const read = interestCodec.readCommandInput('host.interest', request.input);
         if (!read.ok) return Promise.resolve({ t: 'res', id: request.id, ok: false, error: read.error });
-        setInterest('app', read.value.sessions as AppSessionId[], read.value.shown as AppSessionId[] | undefined);
+        setInterest('app', read.value.sessions as AppSessionId[], { shown: read.value.shown as AppSessionId[] | undefined, attended: read.value.attended as AppSessionId[] | undefined });
         return sendInterest();
       }
       case 'host.stopAll':
@@ -1830,6 +1876,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       log(`exiting (${reason})`);
       for (const server of servers) server.close(); // no new client
       await sheetPage.stop(); // the question sheet's C4: its listeners and connections, bounded (STOP_MS), before the endpoint's
+      heldWatch?.stop(); // MAWS #974
       clocks.stop();
       idle.stop(); // nothing collects through the bounded exit, an entry the last evaluation queued included
       if (endpoint) {
@@ -1985,6 +2032,14 @@ function runCommand(command: string, args: string[]): { status: number | null; s
 
 // A host's start, as its lock recorded it, when the lock names `pid`; otherwise its process's start as `ps` reads it, the
 // same at each welcome (a client keys the process by pid and start), now only when `ps` knows no such process.
+// MAWS #974 (engine-host/spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): a private daemon exits once its hosts park, and nothing
+// then watches sminos's held listing, so its engine host runs no idle release. The e2e harness's daemons, all private and
+// all run from a checkout's build, stand in for the unit's; MAWS_E2E alone is no such fact (an installed app's daemon can
+// inherit it from the shell that opened it), so a packaged build never takes the exception.
+export function engineHostIdleReleaseOff(daemon: { kind: DaemonOptions['kind']; env: Readonly<Record<string, string | undefined>>; packaged: boolean }): boolean {
+  return daemon.kind === 'private' && !(daemon.env.MAWS_E2E === '1' && !daemon.packaged);
+}
+
 export function lockStartedAt(dir: string, pid: number): string {
   const lock = readLock(dir);
   return lock?.pid === pid ? lock.startedAt : (procStartOf(pid) ?? new Date().toISOString());

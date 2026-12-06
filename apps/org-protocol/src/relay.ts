@@ -114,7 +114,10 @@ export type Rl1Welcome = { t: 'welcome'; generation: number; heartbeat_ms: numbe
  * hub's parts up at different moments); on the hello, the endpoint syncs and takes presses. A machine sends nothing of
  * the store to a hub that has not said it, and the hub no `store-ask` to an endpoint that has not.
  */
-export const RL1_CAPABILITIES = { audience: 'audience', projects: 'projects', store: 'store' } as const;
+/** `store-waits` (H5): the hub reads a status's `waits`, a notice's `alias` and a push's `alias` and `waiting`, so a
+ * machine may send them. Listed beside `store` only where the Worker that routed the connection and the machine's
+ * `Store` object both say they read them. */
+export const RL1_CAPABILITIES = { audience: 'audience', projects: 'projects', store: 'store', storeWaits: 'store-waits' } as const;
 /** The capabilities this hub's welcome advertises whatever its Registry object runs. `projects` is added per connection,
  * once the Registry has answered that it keeps projects records. */
 export const HUB_CAPABILITIES: readonly string[] = [RL1_CAPABILITIES.audience];

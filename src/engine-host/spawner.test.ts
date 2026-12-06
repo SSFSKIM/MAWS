@@ -1,6 +1,6 @@
 // P5 O17 M7 fix 4: who spawned this engine host, read once from its own launch and taken out of its environment
 import { describe, expect, it } from 'vitest';
-import { ENGINE_HOST_SPAWNER_ENV, spawnerProcess, takeSpawnedByMawsd } from './spawner';
+import { ENGINE_HOST_IDLE_RELEASE_ENV, ENGINE_HOST_SPAWNER_ENV, spawnerProcess, takeIdleReleaseAllowed, takeSpawnedByMawsd } from './spawner';
 import { isAlive, isSameProcess, procStartOf as psProcStart } from './supervisor-files';
 
 describe('the engine host\'s spawner (P5 O17 M7 fix 4)', () => {
@@ -29,5 +29,13 @@ describe('the engine host\'s spawner (P5 O17 M7 fix 4)', () => {
     expect(gone).not.toBeNull();
     expect(isSameProcess(gone!, { isAlive, procStartOf: psProcStart })).toBe(false); // a producer that reads dead
     expect(reads).toEqual([]);
+  });
+
+  // MAWS #974: a private daemon tells its engine host to run no idle release
+  it('reads the idle release switched off from the variable mawsd sets, and takes it out of the environment', () => {
+    const env: NodeJS.ProcessEnv = { HOME: '/home/x', [ENGINE_HOST_IDLE_RELEASE_ENV]: 'off' };
+    expect(takeIdleReleaseAllowed(env)).toBe(false);
+    expect(env).toEqual({ HOME: '/home/x' });
+    expect(takeIdleReleaseAllowed({ HOME: '/home/x' })).toBe(true);
   });
 });

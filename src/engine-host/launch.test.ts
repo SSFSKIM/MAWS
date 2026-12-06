@@ -8,6 +8,7 @@ import { GATEWAY_KEYS } from '@shared/engine/route'; // P5 O7 M9
 import { FULL_MAWS_TOOL_SET, withArtifacts, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import {
   buildLaunch,
+  launchSminosHome,
   CHARTER_PIN,
   ENGINE_FLAGS,
   GATEWAY_AUTH_TOKEN,
@@ -672,6 +673,25 @@ it('disables paid tool summaries even when the login shell enables them', () => 
 });
 
 // P5 O16 M2: a hosted launch (D48's --await-initialize; Interfaces §C's environment)
+// MAWS #974: the engine's sminos registers in the home MAWS's `release`, its `--end` and its held listing use, so every
+// launch names it in its settings' env, where its argument list records it for an adopter; a sheet launch's own stands
+describe('the sminos home on every launch (MAWS #974)', () => {
+  it('names the home the launcher gives in the settings’ env, never the capture’s, and reads it back from the arguments', () => {
+    const plan = buildLaunch(spec({ sessionId: null }), { ...CAPTURED, SMINOS_HOME: '/elsewhere' }, { ...OPTS, sminosHome: '/scratch/sminos' });
+    expect(settingsOf(plan.args)).toMatchObject({ env: { SMINOS_HOME: '/scratch/sminos' } });
+    expect(plan.env).not.toHaveProperty('SMINOS_HOME');
+    expect(launchSminosHome(plan.args)).toBe('/scratch/sminos');
+  });
+
+  it('keeps a sheet launch’s own home, and names none where the launcher gives none', () => {
+    const own = '/scratch/sheet-home';
+    const sheet = buildLaunch(spec({ mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' }, extraSettings: { env: { SMINOS_HOME: own } }, sessionId: null }), CAPTURED, { ...OPTS, sminosHome: '/scratch/other' });
+    expect(launchSminosHome(sheet.args)).toBe(own);
+    expect(sheet.env.MAWS_QUESTION_SHEET).toBeDefined();
+    expect(launchSminosHome(buildLaunch(spec({ sessionId: null }), CAPTURED, OPTS).args)).toBeNull();
+  });
+});
+
 describe('a launch under a session host (P5 O16 M2)', () => {
   it('passes --await-initialize right after the fixed flags only when the binary declares it', () => {
     expect(buildLaunch(spec(), CAPTURED, OPTS).args).not.toContain('--await-initialize');

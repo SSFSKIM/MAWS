@@ -117,7 +117,7 @@ describe('settings tab writes one field per row', () => {
     expect(labelsIn(region('Gateway'))).toEqual(['Default route', 'If the relay is down', 'Switch to Direct in Session info', 'Direct login', 'Relay']);
     expect(labelsIn(region('Engine'))).toEqual(['Binary']);
     // the word cut (G133, G136, G139): the daemon connected, its row is not drawn; Stop all's label is its name alone
-    expect(labelsIn(region('Supervisor'))).toEqual(['Status', 'Exit when idle', 'Stop all', 'Release idle sessions over a memory limit', 'Limit', 'Stateful MCP servers']);
+    expect(labelsIn(region('Supervisor'))).toEqual(['Status', 'Stop idle sessions after', 'Stop all', 'Release idle sessions over a memory limit', 'Limit', 'Stateful MCP servers']);
     expect(within(region('Supervisor')).getByRole('group', { name: 'Background supervisor' })).toBeTruthy(); // its rows keep their group, named
     expect(within(region('Supervisor')).queryByRole('heading', { name: 'Background supervisor' })).toBeNull(); // the section's heading stands in its place
     expect(screen.queryByRole('group', { name: 'Plugins' })).toBeNull();
@@ -565,8 +565,9 @@ describe('settings tab: the memory budget rows', () => {
     expect(useNotices.getState().notices.map((n) => n.text)).toContain('Enter the memory budget in GB, at least 0.5');
   });
 
-  // W7: the switch (settings version 7), on by default; off hides the limit and the stateful servers
-  it('Memory budget: a switch, on by default, writes the switch whole; off hides the limit and the stateful servers and says what off means', async () => {
+  // W7: the switch (settings version 7), on by default; off hides the limit (perf-under-load M14, DL-21: and the stateful
+  // servers only while the idle release is off too)
+  it('Memory budget: a switch, on by default, writes the switch whole; off hides the limit and says what off means', async () => {
     renderView({ ...SETTINGS_DEFAULTS_V21, engine: { ...SETTINGS_DEFAULTS_V21.engine, memoryBudgetMiB: 6144 } });
     const toggle = within(row('Release idle sessions over a memory limit')).getByRole('switch', { name: 'Release idle sessions to stay under a memory limit' }); // the word cut (G139)
     expect(toggle.getAttribute('aria-checked')).toBe('true');
@@ -576,13 +577,26 @@ describe('settings tab: the memory budget rows', () => {
     await vi.waitFor(() => expect(b.sets).toEqual([{ engine: { memoryBudget: { enabled: false } } }]));
     await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
     expect(screen.queryByRole('group', { name: 'Limit' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Stateful MCP servers' })).toBeNull();
+    expect(row('Stateful MCP servers')).toBeTruthy(); // the idle release, on by default, still releases sessions
     expect(describedBy('Release idle sessions over a memory limit', 'Session info still shows the memory they use.')).toBeTruthy(); // the word cut (G140)
     expect(row('Release idle sessions over a memory limit').textContent).not.toContain('Off: an engine process ends only');
     fireEvent.click(toggle);
     await vi.waitFor(() => expect(settings().engine.memoryBudget).toEqual({ enabled: true }));
     expect((within(row('Limit')).getByRole('textbox', { name: 'Memory budget' }) as HTMLInputElement).value).toBe('6.0'); // the limit was kept while off
     expect(b.sets).toEqual([{ engine: { memoryBudget: { enabled: false } } }, { engine: { memoryBudget: { enabled: true } } }]);
+  });
+
+  // Perf-under-load M14 (DL-21): the stateful servers' row is drawn whenever a session can be released, by the budget or
+  // by the idle time, and ships no server's name
+  it.each([
+    [true, 15, true],
+    [false, 15, true],
+    [true, null, true],
+    [false, null, false],
+  ])('Stateful MCP servers: with the budget %s and the idle time %s, drawn: %s', (budget, idleExitMinutes, drawn) => {
+    renderView({ ...SETTINGS_DEFAULTS_V21, engine: { ...SETTINGS_DEFAULTS_V21.engine, memoryBudget: { enabled: budget } }, supervisor: { ...SETTINGS_DEFAULTS_V21.supervisor, idleExitMinutes } });
+    expect(screen.queryAllByRole('group', { name: 'Stateful MCP servers' })).toHaveLength(drawn ? 1 : 0);
+    expect(SETTINGS_DEFAULTS_V21.engine.statefulMcpServers).toEqual([]);
   });
 
   it('Stateful MCP servers: adds a typed name, suggests the names live sessions report, and removes a chip', async () => {

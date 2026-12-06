@@ -37,6 +37,7 @@ import { READER } from '../sessions/share/copy'; // board 525
 import { resetReader } from '../sessions/share/reader'; // board 525
 import { firstSendPending, queueFirstSend, resetRemoteSpawn, restoreHeldAttempts, SPAWN_WORDS, takeFirstSend, useRemoteSpawn } from '../sessions/remote-spawn'; // P5 O7 M4
 import { resetPrestarts } from '../sessions/prestart'; // ticket 851, M3
+import { resetTypingResume } from '../sessions/typing-resume'; // board 951
 import { DRAFT_CLAIM, HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { useDialogs } from '../sessions/dialogs'; // P5 O7 M9
 import { connectKeys } from '../keymap/dispatcher';
@@ -2046,6 +2047,92 @@ describe('Send on a session with a record and no ready process', () => {
 // A send says "Sending to <machine>…" while on its way (A4's hold can take a minute), clears the draft only once the
 // machine took it, and on an error keeps the text with main's words and Send again. P5 O8 M6a: the draft is the member's
 // own on the machine (`session.drafts.*`), or in this app's memory where the machine offers none.
+// Board 951 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "Typing resumes", DL-18): the first
+// keystroke in a released session's composer acquires the session, once per release, through Send's path; a refusal is
+// not shown at the keystroke (Send reports it as before), and nothing but a released session is acquired by typing
+describe('typing in a released session (board 951)', () => {
+  const RELEASED_AT = '2026-12-02T10:00:00.000Z';
+  const READY = { status: 'ready', appSessionId: A_ID, launched: true, joined: false };
+  let revision = 0;
+  const releasedAt = (at: string) => {
+    live(A, { status: { process: 'exited', exit: { code: 0, signal: null, reason: 'budget', at, release: null } } });
+    useSessions.getState().applyDigest(digest(A, { phase: 'idle', released: { at, reason: 'idle', limitKiB: null }, revision: (revision += 1) }), TEST_MACHINE); // a later digest is kept
+  };
+  // the session's machine reads `speculative` (main lists it for this Mac from its daemon's welcome)
+  const onMachine = (capabilities?: string[]) =>
+    useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'this Mac', local: true, state: 'up', since: '2026-12-02T09:00:00.000Z', generation: 1, carrier: 'socket', ...(capabilities && { capabilities }) }]);
+  beforeEach(() => {
+    useSetup.setState({ cards: new Map() });
+    resetTypingResume();
+    onMachine(['rl2.speculative-acquire']);
+  });
+  afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map() }));
+
+  // perf-under-load M14's confirming review: a machine whose reader does not know `speculative` (an older daemon, an
+  // older endpoint) is asked nothing at the keystroke, since it would drop the flag or refuse the request; Send acquires
+  it.each([
+    ['a machine that does not list it', ['rl2.git-reads']],
+    ['a machine whose capabilities are not known yet', undefined],
+  ])('the keystroke asks nothing of %s', async (_, capabilities) => {
+    onMachine(capabilities);
+    releasedAt(RELEASED_AT);
+    mount([{ index: 0, id: A }]);
+    await type('carry on');
+    expect(invoked('session.acquire')).toEqual([]);
+    onMachine(['rl2.speculative-acquire']); // it says so later: the next keystroke of the same release asks
+    await type('!');
+    await waitFor(() => expect(invoked('session.acquire')).toHaveLength(1));
+  });
+
+  it('the first keystroke acquires the session once; typing on does not; a later release acquires again', async () => {
+    releasedAt(RELEASED_AT);
+    mount([{ index: 0, id: A }]);
+    await type('c');
+    await waitFor(() => expect(invoked('session.acquire')).toEqual([{ appSessionId: A_ID, reason: 'send', options: { requireEmptyMessage: true, speculative: true } }])); // never a retained prompt; nothing of it shown before Send
+    await type('arry on');
+    expect(invoked('session.acquire')).toHaveLength(1);
+    await act(() => fake.reply('session.acquire', READY));
+    act(() => releasedAt('2026-12-02T11:00:00.000Z'));
+    await type('!');
+    await waitFor(() => expect(invoked('session.acquire')).toHaveLength(2));
+    await type('!');
+    expect(invoked('session.acquire')).toHaveLength(2);
+  });
+
+  it.each([
+    ['a refusal', (f: FakeClient) => f.reply('session.acquire', { status: 'missing_directory', appSessionId: A_ID, directory: '/work/gone' })],
+    ['a trust card', (f: FakeClient) => f.reply('session.acquire', { status: 'needs_trust', appSessionId: A_ID, trust: trustState() })],
+    ['a failed command', (f: FakeClient) => f.fail('session.acquire', 'the engine host is not available')],
+    // a prompt retained behind an earlier refusal (a card's): the keystroke's acquisition is refused and forwards nothing
+    ['a retained prompt', (f: FakeClient) => f.reply('session.acquire', { status: 'refused', appSessionId: A_ID, reason: 'busy', message: 'A prompt is waiting in this session · open it to send or discard the prompt first' })],
+  ])('%s at the keystroke shows nothing and docks nothing; the text stays', async (_, answer) => {
+    releasedAt(RELEASED_AT);
+    mount([{ index: 0, id: A }]);
+    await type('carry on');
+    await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
+    await act(() => answer(fake));
+    expect(useNotices.getState().notices).toEqual([]);
+    expect(useSetup.getState().cards.get(A)).toBeUndefined();
+    expect(editorOf().editor.getText()).toBe('carry on');
+    expect(invoked('session.send')).toEqual([]);
+  });
+
+  it('a live session, an exited one that was not released, and an unstarted New chat acquire nothing by typing', async () => {
+    live(A);
+    live(B, { status: { process: 'exited', exit: { code: 0, signal: null, reason: 'stop', at: RELEASED_AT, release: null } } });
+    mount([{ index: 0, id: A }, { index: 1, id: B }]);
+    await type('still here', 0);
+    await type('stopped by hand', 1);
+    expect(invoked('session.acquire')).toEqual([]);
+    cleanup();
+    useSessions.setState({ records: new Map(), engine: new Map(), digests: new Map() });
+    stubIntent();
+    mount([{ index: 0, id: A }]);
+    await type('a new chat');
+    expect(invoked('session.acquire')).toEqual([]);
+  });
+});
+
 describe('a lane B session on another machine', () => {
   const R = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
   let remote: FakeClient;

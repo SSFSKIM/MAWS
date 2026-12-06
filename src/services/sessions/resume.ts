@@ -35,7 +35,7 @@ export const RETRY_DETAIL = 'No output from the engine for 30 s · trying once m
 export async function runResume(
   s: Setup,
   record: SessionRecord,
-  input: { decision: 'accepted' | 'declined' | null; options: StartOptions; message: FirstMessage | null; onSent: () => void; onFailed: () => void; paused?: PausedHolder },
+  input: { decision: 'accepted' | 'declined' | null; options: StartOptions; message: FirstMessage | null; onSent: () => void; onFailed: () => void; paused?: PausedHolder; onLaunched?: () => void /* MAWS #974: each process launched */ },
 ): Promise<void> {
   const appSessionId = record.appId;
   let watch: LaunchWatch | null = null;
@@ -91,11 +91,20 @@ export async function runResume(
     const scope = launchScopeOf(s.sessions, record.lineage); // P2-E1: a side thread's ancestors' artifacts, resolved at every resume
     for (;;) {
       await writeSpawnerProof(s, appSessionId, record.launchedBy); // P5 O12 M11: from the record, before each launch that names it
+      // MAWS #974: the holder read again at each launch itself, the last await before it behind (the no-output retry's
+      // too): a terminal's `claude --resume` (the person's, or one racing a start for the same held message) found since
+      // the guards' read is never joined by a second process; a paused holder's resume is checked under its own rule
+      if (input.paused === undefined) {
+        const verdict = await holderAuthority({ dispatch: s.dispatch, sessions: s.sessions }, { engineSessionId: record.engineSessionId, appSessionId });
+        if (verdict.live === 'foreign') throw HeldFailure.holding(verdict.holder);
+        if (verdict.live === 'self' && previousLaunchId === null) throw new SetupFailure('launching', 'the session is already running in MAWS');
+      }
       watch = new LaunchWatch(s, appSessionId, previousLaunchId, input.paused ? PAUSED_READY_MS : undefined);
       const answer = await launchOnHost(s, 'launching', { spec, ...scope }); // P5 O7 M9
       if (answer.status === 'relay_unreachable') throw new RelayFailure(answer.health);
       if (answer.status === 'refused') throw new SetupFailure('launching', `${answer.reason}: ${answer.message}`);
       launched = true;
+      input.onLaunched?.(); // MAWS #974: the held reader counts each process its start launched, a retry's too
       previousLaunchId = answer.session.launchId;
       ownerChannelLaunched(s, decided.record, { launchId: answer.session.launchId, at: s.now(), launchedAt: answer.session.launchedAt /* U2b */ }); // P2-C (2026-10-09)
       end = await watch.untilReady();
