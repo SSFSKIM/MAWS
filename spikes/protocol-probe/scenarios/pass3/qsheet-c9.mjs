@@ -31,9 +31,9 @@
 //   auth        authorization: each decider's pair (a readable text, the control; a recording) for each type, check and
 //               call as acts of their own; the deny rule's outside control; a name against its bytes; a link
 //   prov-a      provenance with the mods loaded qc9probe then qc9guard: the plain call of a recording beside a redirect
-//               to a second recording, a stand-in answer without `next` and one after `next` (each with the answer's
-//               `ref` and without), per type; a stand-in after `next` on a text; the text route under a redirect; a call
-//               from a timer, outside any dispatch
+//               to a second recording, a forged refusal without `next` and after `next`, and core's own refusal of the
+//               plain call held by the guard and given again without `next` and after `next`, per type; a forged and a
+//               held refusal after `next` on a text; the text route under a redirect; a call from a timer
 //   prov-b      the same, the mods loaded qc9guard then qc9probe
 //   wd          the working directories: the check outside the project in the default mode, for a directory the settings
 //               add, after the model changed directory, for a directory the host adds while it runs, and in the bypass
