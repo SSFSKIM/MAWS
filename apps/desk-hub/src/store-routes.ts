@@ -388,7 +388,7 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
       if (!isStoreMarkCall(body.value)) return refuseMember('bad-shape', 'the body is a StoreMarkCall');
       return memberAnswer(await store.mark(caller.value, body.value));
     case 'press':
-      return memberAnswer(await store.fate(member, at.key));
+      return memberAnswer(await store.fate(member, at.key, url.searchParams.get('lines') === '1'));
     case 'cancel':
       return memberAnswer(await store.cancel(member, at.key));
     case 'uploads': {

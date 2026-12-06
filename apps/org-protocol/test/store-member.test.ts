@@ -29,6 +29,7 @@ import {
   storeFilePath,
   storeIndexPath,
   storeMarksPath,
+  storePressLinesPath,
   storePressPath,
   storePressesPath,
   storeRecordsPath,
@@ -146,6 +147,7 @@ describe('the routes', () => {
     expect(storeUploadPath(STORE_MACHINE, sha)).toBe(`${m}/uploads/${sha}`);
     expect(storePressesPath(STORE_MACHINE)).toBe(`${m}/presses`);
     expect(storePressPath(STORE_MACHINE, '00000000-0000-4000-8000-000000000001')).toBe(`${m}/presses/00000000-0000-4000-8000-000000000001`);
+    expect(storePressLinesPath(STORE_MACHINE, '00000000-0000-4000-8000-000000000001')).toBe(`${m}/presses/00000000-0000-4000-8000-000000000001?lines=1`);
     expect(storeCancelPath(STORE_MACHINE, '00000000-0000-4000-8000-000000000001')).toBe(`${m}/presses/00000000-0000-4000-8000-000000000001/cancel`);
     expect(() => storeIndexPath('mini')).toThrow(TypeError);
     expect(() => storeFilePath(STORE_MACHINE, 'x', { kind: 'task', record: 't' })).toThrow(TypeError);

@@ -328,10 +328,11 @@ export class StoreInbox {
     return ok({ view: this.viewOf(this.row(press.key)!), made: true });
   }
 
-  /** A press's view, for the member who pressed it alone; `not-found` for any other, as for a key never pressed. */
-  fate(member: MemberId, key: string): Answer<StorePressView> {
+  /** A press's view, for the member who pressed it alone, with its lines while it is open where `lines` asks for them;
+   * `not-found` for any other, as for a key never pressed. */
+  fate(member: MemberId, key: string, lines: boolean): Answer<StorePressView> {
     const row = this.row(key);
-    return row && row.member === member ? ok(this.viewOf(row)) : { ok: false, error: 'not-found' };
+    return row && row.member === member ? ok(this.viewOf(row, lines)) : { ok: false, error: 'not-found' };
   }
 
   /** The member's cancel: a waiting press ends `cancelled`; a handed one is `handed`, an answered one `answered`. */
@@ -442,11 +443,12 @@ export class StoreInbox {
     return { ...head, receipt: answer.receipt, verdicts: Object.fromEntries(verdicts.map((v) => [v.line, JSON.parse(v.verdict) as Record<string, unknown>])) };
   }
 
-  /** A press's view, which only its member is given: with its lines while it is open, which its member's every
-   * surface draws it from; once it is answered they are erased, and the view has none. */
-  private viewOf(row: PressRead): StorePressView {
+  /** A press's view, which only its member is given. With `lines`, a read that asked for them, it carries the press's
+   * lines while it is open, which its member's every surface draws it from; once it is answered they are erased. A
+   * press's take and cancel never carry them: a reader of before refuses a view with them. */
+  private viewOf(row: PressRead, lines = false): StorePressView {
     const view: StorePressView = { fate: this.fateOf(row), kind: row.kind, record: row.record, recorded: iso(row.recorded) };
-    return row.press === null ? view : { ...view, lines: (JSON.parse(row.press) as Press).lines };
+    return !lines || row.press === null ? view : { ...view, lines: (JSON.parse(row.press) as Press).lines };
   }
 
   /** A summary of each of the member's own presses, in the order they were recorded: what the index carries. `parts` is

@@ -3,7 +3,7 @@
 // is handed it, fetches the file and answers; the member reads the fate, or cancels while it waits. The hub never
 // judges a press: it records one proven and present, and moves it between three states by its own clock and the
 // machine's word, each move one step of the machine's Store.
-import { STORE_PATHS, type PressAnswer, type PressLine } from 'org-protocol';
+import { STORE_PATHS, storePressLinesPath, type PressAnswer, type PressLine } from 'org-protocol';
 import { pressTranscripts } from 'org-protocol/vectors';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DAY_MS, SILENCE_MS } from '../src/objects/store-times';
@@ -33,6 +33,8 @@ async function machine(): Promise<StoreMachine> {
 const iso = (ms: number) => new Date(ms).toISOString();
 const bytesOf = (seed: number, length: number) => Uint8Array.from({ length }, (_, i) => (i * 19 + seed) % 257);
 const index = (member: StoreMember, m: StoreMachine, way: Way = 'app') => member.fetch(way, `/api/store/machines/${m.ref}/index`);
+/** A press's read that asks for its lines. */
+const linesOf = (member: StoreMember, way: Way, m: StoreMachine, key: string) => member.fetch(way, storePressLinesPath(m.ref, key));
 const refusalOf = (key: string): PressAnswer => ({ v: 1, key, at: iso(Date.now()), part: 'refusal', refusal: 'not-theirs' });
 const receiptOf = (key: string, receipt: Record<string, unknown> = { verdict: 'applied' }): PressAnswer => ({ v: 1, key, at: iso(Date.now()), part: 'receipt', receipt });
 const verdictOf = (key: string, line: string, verdict: Record<string, unknown>): PressAnswer => ({ v: 1, key, at: iso(Date.now()), part: 'verdict', line, verdict });
@@ -91,26 +93,29 @@ describe('a press', () => {
     expect((await m.presses()).body).toEqual({ v: 1, presses: [], more: false });
   });
 
-  it('read by its presser carries its lines while it waits or is handed, and none once answered; another member reads nothing of it', async () => {
+  it('read by its presser with its lines asked for carries them while it waits or is handed, and none once answered; another member reads nothing of it', async () => {
     const m = await machine();
     const press = await owner.press('browser', m.ref);
     const { lines } = press;
+    // The take answers the shape of before: a reader of before refuses a view with lines.
     const sent = await owner.send('browser', press);
-    expect(sent).toMatchObject({ status: 201, body: { ...waiting(press.key), lines } });
-    const view = (state: string) => ({ fate: { key: press.key, state }, kind: 'task', record: 't-1', recorded: sent.body.recorded, lines });
+    expect(sent).toMatchObject({ status: 201, body: waiting(press.key) });
+    expect(sent.body).not.toHaveProperty('lines');
+    const view = (state: string) => ({ fate: { key: press.key, state }, kind: 'task', record: 't-1', recorded: sent.body.recorded });
     const unread = { status: 404, body: { error: 'not-found' } };
-    for (const way of ['browser', 'app'] as const) {
-      expect(await owner.fate(way, m.ref, press.key), way).toMatchObject({ status: 200, body: view('waiting') });
-      expect((await owner.fate(way, m.ref, press.key)).body, way).toEqual(view('waiting'));
-      expect(await other.fate(way, m.ref, press.key), way).toMatchObject(unread);
-    }
+    const read = async (state: string) => {
+      for (const way of ['browser', 'app'] as const) {
+        expect(await owner.fate(way, m.ref, press.key), way).toMatchObject({ status: 200 });
+        expect((await owner.fate(way, m.ref, press.key)).body, `${way}, not asked`).toEqual(view(state));
+        expect((await linesOf(owner, way, m, press.key)).body, `${way}, asked`).toEqual({ ...view(state), lines });
+        expect(await linesOf(other, way, m, press.key), way).toMatchObject(unread);
+      }
+    };
+    await read('waiting');
     expect((await handed(m)).presses.map((p) => p.press.key)).toEqual([press.key]);
-    for (const way of ['browser', 'app'] as const) {
-      expect((await owner.fate(way, m.ref, press.key)).body, way).toEqual(view('handed'));
-      expect(await other.fate(way, m.ref, press.key), way).toMatchObject(unread);
-    }
+    await read('handed');
     await m.answers([receiptOf(press.key)]);
-    expect((await owner.fate('browser', m.ref, press.key)).body).toEqual({
+    expect((await linesOf(owner, 'browser', m, press.key)).body).toEqual({
       fate: { key: press.key, state: 'answered', at: expect.any(String), receipt: { verdict: 'applied' }, verdicts: {} },
       kind: 'task',
       record: 't-1',
@@ -118,17 +123,18 @@ describe('a press', () => {
     });
     // A press cancelled while it waits, and one refused by the machine once handed, carry none either.
     const cancelled = await owner.press('mac', m.ref);
-    expect((await owner.send('app', cancelled)).body.lines).toEqual(cancelled.lines);
+    await owner.send('app', cancelled);
     const ended = await owner.cancel('app', m.ref, cancelled.key);
     expect(ended).toMatchObject({ status: 200, body: { fate: { end: 'cancelled' } } });
     expect(ended.body).not.toHaveProperty('lines');
-    expect((await owner.fate('app', m.ref, cancelled.key)).body).not.toHaveProperty('lines');
+    expect((await linesOf(owner, 'app', m, cancelled.key)).body).toMatchObject({ fate: { end: 'cancelled' } });
+    expect((await linesOf(owner, 'app', m, cancelled.key)).body).not.toHaveProperty('lines');
     const refused = await owner.press('mac', m.ref);
     await owner.send('app', refused);
     await m.presses();
     await m.answers([refusalOf(refused.key)]);
-    expect((await owner.fate('app', m.ref, refused.key)).body).toMatchObject({ fate: { state: 'answered', refusal: 'not-theirs' } });
-    expect((await owner.fate('app', m.ref, refused.key)).body).not.toHaveProperty('lines');
+    expect((await linesOf(owner, 'app', m, refused.key)).body).toMatchObject({ fate: { state: 'answered', refusal: 'not-theirs' } });
+    expect((await linesOf(owner, 'app', m, refused.key)).body).not.toHaveProperty('lines');
   });
 
   it('is cancelled while it waits and never handed; a handed or answered one is not, and a cancel and a delivery sent together have one winner', async () => {
@@ -242,7 +248,7 @@ describe('a press', () => {
     await m.sync('task', []);
     await hub.storeClock(m.ref, 15 * DAY_MS + 1000);
     expect((await owner.fate('app', m.ref, press.key)).body.fate).toEqual({ key: press.key, state: 'answered', at: iso(Date.parse(press.signed) + 30 * DAY_MS), end: 'expired' });
-    expect((await owner.fate('app', m.ref, press.key)).body).not.toHaveProperty('lines');
+    expect((await linesOf(owner, 'app', m, press.key)).body).not.toHaveProperty('lines');
     expect((await m.presses()).body.presses).toEqual([]);
     expect((await m.answers([receiptOf(press.key)])).body.gone).toEqual([{ key: press.key, part: 'receipt' }]);
   });
@@ -502,7 +508,7 @@ describe('a machine that goes', () => {
     const heard = (await hub.storeView(m.ref)).heard!;
     await hub.storeClock(m.ref, SILENCE_MS + 1000);
     expect((await owner.fate('app', m.ref, press.key)).body.fate).toEqual({ key: press.key, state: 'answered', at: iso(heard + SILENCE_MS), end: 'machine-gone' });
-    expect((await owner.fate('app', m.ref, press.key)).body).not.toHaveProperty('lines');
+    expect((await linesOf(owner, 'app', m, press.key)).body).not.toHaveProperty('lines');
     expect((await index(owner, m)).body).toMatchObject({ silent: true, presses: [{ key: press.key, state: 'answered' }] });
     expect((await m.presses()).body.presses).toEqual([]);
   });

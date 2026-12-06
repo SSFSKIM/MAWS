@@ -31,8 +31,9 @@ export function shownStreamDigest(shown: ReadonlyArray<{ seq: number; digest: He
 }
 type IndexKind = { kind: string; listed: string; status: { on: boolean; readOnly: boolean; set: number | null }; private: number };
 export type StoreIndexKind = (IndexKind & { form: 'whole'; records: Array<{ id: string; digest: Hex64 }> }) | (IndexKind & { form: 'streams'; streams: StoreIndexStream[] });
-/** `lines`: the press's lines, given to the member who pressed it while it waits or is handed, and never once it is
- * answered, when the hub has erased them. A view without them is the shape of before they were given. */
+/** `lines`: the press's lines, given only to the member who pressed it, only on a read that asks for them
+ * (`storePressLinesPath`), and only while the press waits or is handed: once it is answered the hub has erased them.
+ * Every other answer is the shape of before, which a reader of before takes. */
 export type StorePressView = { fate: PressFate; kind: string; record: string | null; recorded: string; lines?: PressLine[] };
 /** `parts`: the answer's parts held; it rises when the fate is worth reading again. */
 export type StorePressSummary = { key: string; kind: string; record: string | null; recorded: string; state: PressState; parts: number };
@@ -116,6 +117,9 @@ export function storePressPath(ref: string, key: string): string {
   return `${storePressesPath(ref)}/${key}`;
 }
 export const storeCancelPath = (ref: string, key: string) => `${storePressPath(ref, key)}/cancel`;
+/** A press's read that asks for its lines while it is open: a reader that takes `StorePressView.lines` says so here,
+ * since a reader of before refuses a view with them. */
+export const storePressLinesPath = (ref: string, key: string) => `${storePressPath(ref, key)}?lines=1`;
 
 // ---- The guards --------------------------------------------------------------------------------------------------
 
