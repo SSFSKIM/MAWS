@@ -2586,6 +2586,23 @@ test.describe('the pictures for the owner (B8, M3)', () => {
       await tab(page, 'Later').click();
       await expect(row(page, 't2').locator('[data-task-until]')).toContainText('until Dec 10', { timeout: 20_000 });
       await expect(row(page, 't3').locator('[data-task-until]')).toHaveText('no date');
+      // each row's second line within the row: who asked kept before the age, the due date and the day whole
+      for (const id of ['t2', 't3']) {
+        const line = row(page, id).locator('[data-task-who]').locator('..');
+        const fits = await line.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          const inside = (selector: string) => {
+            const part = element.querySelector(selector);
+            if (part === null) return true;
+            const at = part.getBoundingClientRect();
+            return at.left >= box.left - 0.5 && at.right <= box.right + 0.5 && (part as HTMLElement).scrollWidth <= Math.ceil(at.width) + 1;
+          };
+          const width = (selector: string) => element.querySelector(selector)?.getBoundingClientRect().width ?? 0;
+          return { until: inside('[data-task-until]'), due: inside('[data-task-due]'), who: width('[data-task-who]'), age: width('[data-task-age]') };
+        });
+        expect(fits.until && fits.due, `${id}: the due date and the day whole, inside the row`).toBe(true);
+        expect(fits.who, `${id}: who asked is not the first to go`).toBeGreaterThan(fits.age > 0 ? 0 : 20);
+      }
       await shot(page, width, '5-later-dated-and-undated');
 
       // a deferred card: until when, its note, Move to Open; and the deferral in its history
