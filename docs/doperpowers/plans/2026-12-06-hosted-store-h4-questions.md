@@ -34,7 +34,7 @@ An agent on a Mac asks the owner a question on its sheet. Today the owner answer
 - [ ] The first part's pull request (M1), landed; the hub deployed to staging and to production from a master that holds it (the owner's act).
 - [x] (2026-12-05 22:31Z) M2 — MAWS reads a press's lines. Reviewed clean after one fix round (a key's verdict read from each map's own entries; the snapshot's second inbox size read strictly, an unknown size verifying nothing); `static,unit,probes` green on its head.
 - [x] (2026-12-06 00:25Z) M3 — the question kind syncs. Reviewed clean after four fix rounds (the owners' `stands()` in the stamp; the read bound to the root listing and its files' stamps; a storage-exact read; a root that cannot be listed is no empty one; the secret's fingerprint in the stamp), with master's #1071 merged; one finding is a Limit (a read bound as a metadata stamp observes it). `static,unit,probes` green on its head.
-- [ ] M4 — a Send is a press.
+- [x] (2026-12-06 02:01Z) M4 — a Send is a press. Reviewed clean after two fix rounds (a press lands only on the record pressed; `carried` before each staged file; a successor named only where owned, public and linked; `keys`'s `none` only for a directory seen absent; the door's output held to its schema; the shared `sminosToken`); two findings are Limits, one of them closed by #1072. `static,unit,probes` green on its head.
 - [ ] M5 — the acceptance on the hub's local runtime.
 - [ ] The branch review (doperpowers:review-code, high).
 - [ ] The second part's pull request (M2 to M5), behind `MAWS_QUESTION_STORE`, off.
