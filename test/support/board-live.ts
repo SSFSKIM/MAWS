@@ -1262,7 +1262,8 @@ export interface ControlLine {
 
 /** The one outcome key `task` holds that `before` did not (what an act made of it), or what is wrong instead. */
 export function oneMadeKey(before: Sendings, task: SendingTask): { key: string | null; problems: string[] } {
-  return { key: task.outcomes?.[0]?.key ?? null, problems: [] }; // RED: not yet built
+  const made = (task.outcomes ?? []).map((o) => o.key).filter((key) => before[task.id]?.[key] === undefined);
+  return made.length === 1 ? { key: made[0]!, problems: [] } : { key: null, problems: [`${task.id} has ${made.length} new outcomes, not one: ${made.join(', ') || 'none'}`] };
 }
 
 /**
@@ -1271,7 +1272,7 @@ export function oneMadeKey(before: Sendings, task: SendingTask): { key: string |
  * made or moved (reopenMadeProblems). [] for none.
  */
 export function nothingMadeProblems(before: MadeReading, after: MadeReading, ownLine: ControlLine): string[] {
-  return reopenMadeProblems(before, after); // RED: not yet built
+  return [...logControlProblems(before.log, after.log, ownLine), ...reopenMadeProblems(before, after)];
 }
 
 /**
@@ -1280,7 +1281,14 @@ export function nothingMadeProblems(before: MadeReading, after: MadeReading, own
  * and one new `tasks` notice, the act's form for `task`, to the asker alone (doneNoticeProblems). [] for none.
  */
 export function sessionActMadeProblems(before: MadeReading, after: MadeReading, ownLine: ControlLine, want: { task: string; key: string; kind: 'session-done' | 'session-reopen'; asker: string }): string[] {
-  return movedSendingProblems(before.sendings, after.sendings); // RED: not yet built
+  const made = newOutcomeKeys(before.sendings, after.sendings);
+  const one = made.length === 1 && made[0]!.task === want.task && made[0]!.key === want.key;
+  return [
+    ...(one ? [] : [`the outcomes made are ${JSON.stringify(made)}, not ${want.key} of ${want.task} alone`]),
+    ...movedSendingProblems(before.sendings, after.sendings),
+    ...logControlProblems(before.log, after.log, ownLine),
+    ...doneNoticeProblems(tasksNotices(newEvents(before.log, after.log)), { notice: { kind: want.kind, task: want.task, words: '', clause: 'asker', agent: null }, session: want.asker }),
+  ];
 }
 
 /** A card's history entry as a rig reads it from the drawn card: its kind, its closer where it has one, its text, and whether a line on a sending stands under it. */
@@ -1297,7 +1305,14 @@ export interface DrawnEntry {
  * `sent`, the line on what was sent. [] when it reads so.
  */
 export function reopenedHistoryProblems(history: readonly DrawnEntry[], want: { closer: string; closing: readonly string[]; comment: string; sent?: boolean }): string[] {
-  return []; // RED: not yet built
+  const drawn = history.map((e) => (e.closer === null ? e.kind : `${e.kind} (${e.closer})`)).join(', ') || 'nothing';
+  const closedAt = history.findIndex((e) => e.kind === 'closed' && e.closer === want.closer && want.closing.every((w) => e.text.includes(w)));
+  const commentAt = history.findIndex((e) => e.kind === 'agent' && e.text.includes(want.comment));
+  if (closedAt < 0) return [`no ${want.closer} closing holding ${JSON.stringify(want.closing)} in the history: ${drawn}`];
+  if (commentAt < 0) return [`no comment holding “${want.comment}” in the history: ${drawn}`];
+  if (commentAt < closedAt) return [`the comment stands before the closing it undid: ${drawn}`];
+  if (want.sent === true && !history[commentAt]!.sent) return ['no line on what was sent stands under the comment'];
+  return [];
 }
 
 /**

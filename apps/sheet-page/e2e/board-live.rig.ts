@@ -82,7 +82,8 @@ import {
   cardTimesOf, doneFromCard, latencyVerdict, logControlProblems, reopenEvidence, showHistoryProblem, softFailure, withdrawnThenReopenedProblem, writerAliases,
   OLDER_SMINOS, shownFilePath,
   dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, SET_B8, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome,
-  dismissedProblems, movedSendingProblems, newOutcomeKeys, OTHERS_DONE, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer,
+  dismissedProblems, OTHERS_DONE, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer,
+  nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems,
 } from '../../../test/support/board-live';
 import { media, pinStaged } from '../../../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../../../test/support/task-board-html';
@@ -1953,8 +1954,14 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const returnedAt = Date.now();
       expect(done.status, done.stderr).toBe(0);
       expect(printed(done), 'what the command prints').toBe(`${id} done`);
+      // within the two seconds: gone from Open, its Closed row and its card's closing saying a session marked it done
       await m6Counts({ open: 3, blocking: 0, later: 0 });
-      const closedIn = twoSeconds6('the task gone from Open from the command’s return', returnedAt);
+      await closedRowSays(id, 'session', 'Done by ');
+      await row(page, id).click();
+      const closing = card(page, id).locator('[data-task-closing]');
+      await expect(closing, 'the card’s closing says who').toHaveAttribute('data-task-closer', 'session', { timeout: MEASURED });
+      await expect(closing, 'with the note').toContainText(M6_TYPED.done, { timeout: MEASURED });
+      const closedIn = twoSeconds6('the task under Closed, its row and its card saying who, from the command’s return', returnedAt);
       const read = sessionDoneProblems(await taskOf(scratch, id), { session: M6_SECOND, text: M6_TYPED.done, own: false, before: keys });
       expect(read.problems, 'done, its closing S2’s with the note, one outcome made').toEqual([]);
       const outcome = await sentOutcome(id, read.made!.key);
@@ -1962,14 +1969,11 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const after = await chatSince(scratch, m6Since);
       expect(doneNoticeProblems(tasksNotices(newEvents(before, after)), { notice: { kind: 'session-done', task: id, words: '', clause: 'asker', agent: null }, session: M6_ASKER }).map(writers.text), 'one new tasks notice, another session’s done, to S').toEqual([]);
       expect(wordsInLogProblems(after, [M6_TYPED.done]).map(writers.text), 'the note in no event of the log').toEqual([]);
+      // the name the row and the card drew within the two seconds, read whole now the store says whose it is
       const by = (await taskOf(scratch, id)).closed!.by!;
-      await closedRowSays(id, 'session', `Done by ${boardName(by)}`);
-      await row(page, id).click();
-      const closing = card(page, id).locator('[data-task-closing]');
-      await expect(closing, 'the card’s closing says who').toHaveAttribute('data-task-closer', 'session', { timeout: 15_000 });
-      await expect(closing).toContainText(`Done by ${boardName(by)}`);
-      await expect(closing, 'the note').toContainText(M6_TYPED.done);
-      await expect(closing.locator('[data-task-sent]'), 'the line on what was sent to S').toHaveCount(1);
+      await expect(row(page, id).locator('[data-task-who]'), 'the Closed row names S2').toHaveText(startsWith(`Done by ${boardName(by)}`));
+      await expect(closing, 'the card’s closing names S2').toContainText(`Done by ${boardName(by)}`);
+      await expect(closing.locator('[data-task-sent]'), 'the line on what was sent to S').toHaveCount(1, { timeout: 15_000 });
       await picture(page, '39-session-done');
       const text = (await shell(['task', 'show', id])).stdout;
       put('39-show.txt', text);
@@ -1987,32 +1991,27 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const returnedAt = Date.now();
       expect(reopened.status, reopened.stderr).toBe(0);
       expect(printed(reopened), 'what the command prints').toBe(`${id} reopened: revision 2`);
+      // within the two seconds: under Open, its row marked Updated
       await m6Counts({ open: 4, blocking: 1, later: 0 });
-      const openIn = twoSeconds6('the task under Open from the command’s return', returnedAt);
       await openTab().click();
       await expect(row(page, id).locator('.transcript-badge'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
+      const openIn = twoSeconds6('the task under Open and marked Updated from the command’s return', returnedAt);
       const shown = await taskOf(scratch, id);
       expect({ state: shown.state, revision: shown.revision }, 'open at revision 2').toEqual({ state: 'open', revision: 2 });
-      const fresh = (shown.outcomes ?? []).map((o) => o.key).filter((key) => before.sendings[id]?.[key] === undefined);
-      expect(fresh, 'one outcome made').toHaveLength(1);
-      const outcome = await sentOutcome(id, fresh[0]!);
+      const made = oneMadeKey(before.sendings, shown);
+      expect(made.problems, 'one outcome made').toEqual([]);
+      const outcome = await sentOutcome(id, made.key!);
       expect(sessionOutcomeProblems(outcome, { kind: 'session-reopen', by: M6_THIRD, asker: M6_ASKER, revision: 2 }), 'form 6 by S3, no words, no wake, sent to S for the live alone').toEqual([]);
       const after = await readMade();
       put('40-sendings.json', reopenEvidence(writers, before, after, ownLine));
-      expect(newOutcomeKeys(before.sendings, after.sendings), 'that outcome and no other').toEqual([{ task: id, key: fresh[0] }]);
-      expect(movedSendingProblems(before.sendings, after.sendings).map(writers.text), 'no sending record moved').toEqual([]);
-      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
-      expect(doneNoticeProblems(tasksNotices(newEvents(before.log, after.log)), { notice: { kind: 'session-reopen', task: id, words: '', clause: 'asker', agent: null }, session: M6_ASKER }).map(writers.text), 'one new tasks notice, another session’s reopen, to S').toEqual([]);
+      expect(sessionActMadeProblems(before, after, ownLine, { task: id, key: made.key!, kind: 'session-reopen', asker: M6_ASKER }).map(writers.text), 'that outcome and no other, nothing moved, the reader calibrated, one new tasks notice: another session’s reopen, to S').toEqual([]);
       expect(wordsInLogProblems(after.log, [M6_TYPED.reopen]).map(writers.text), 'the comment in no event of the log').toEqual([]);
       await row(page, id).click();
       await expect(card(page, id).locator('[data-task-event="closed"]'), 'K56: the done the reopen undid').toHaveCount(1, { timeout: 15_000 });
       const history = await historyRead(id);
       put('40-history.json', JSON.stringify(history, null, 2));
       const name = boardName((await taskOf(scratch, id)).outcomes!.find((o) => o.form === 5)!.by!);
-      const doneAt = history.findIndex((e) => e.kind === 'closed' && e.closer === 'session' && e.text.includes(name) && e.text.includes(BOARD_WORDS.acted.done) && e.text.includes(M6_TYPED.done));
-      const commentAt = history.findIndex((e) => e.kind === 'agent' && e.text.includes(M6_TYPED.reopen));
-      expect(doneAt >= 0 && commentAt > doneAt, 'K56: S2 had marked it done, with the note; then S3’s comment').toBe(true);
-      expect(history[commentAt]?.sent, 'K59: the line on what was sent to S, under S3’s comment').toBe(true);
+      expect(reopenedHistoryProblems(history, { closer: 'session', closing: [name, BOARD_WORDS.acted.done, M6_TYPED.done], comment: M6_TYPED.reopen, sent: true }), 'K56: S2 had marked it done, with the note; then S3’s comment, K59’s line under it').toEqual([]);
       await picture(page, '40-session-reopen');
       const withdraw = await shell(['task', 'withdraw', id], asS3);
       const revise = await shell(['task', 'revise', id, '--title', 'x'], asS3);
@@ -2033,8 +2032,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       expect(sessionDoneProblems(shown, { session: M6_ASKER, text: M6_TYPED.own, own: true, before: [] }).problems, 'S’s own done: its closing, kept in closings, no outcome').toEqual([]);
       const after = await readMade();
       put('41-sendings.json', reopenEvidence(writers, before, after, ownLine));
-      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
-      expect(reopenMadeProblems(before, after).map(writers.text), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      expect(nothingMadeProblems(before, after, ownLine).map(writers.text), 'the reader calibrated; no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
       await closedRowSays(id, 'session', `Done by ${boardName(shown.closed!.by!)}`);
       await row(page, id).click();
       const closing = card(page, id).locator('[data-task-closing]');
@@ -2056,20 +2054,21 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const { line, answer, pressedAt } = await dismissFrom(id, M6_TYPED.dismissed);
       expect(line, 'one dismiss of the card’s task at its revision, the note, no wake, no files').toEqual({ v: 1, key: expect.any(String), act: 'dismiss', task: id, revision: 1, text: M6_TYPED.dismissed });
       expect(answer, 'applied, done').toMatchObject({ act: 'dismiss', verdict: 'applied', task: id, state: 'done' });
+      // within the two seconds: gone from Open, the list kept on Open, the card's closing saying Dismissed with the note,
+      // and under Closed its row reading Dismissed
       await m6Counts({ open: 2, blocking: 1, later: 0 });
-      const closedIn = twoSeconds6('the task gone from Open from the press', pressedAt);
       await expect(openTab(), 'the list stays on Open').toHaveAttribute('aria-selected', 'true');
-      expect(dismissedProblems(await taskOf(scratch, id), { text: M6_TYPED.dismissed }), 'done, dismissed, the note, kept in closings').toEqual([]);
       const closing = card(page, id).locator('[data-task-closing]');
-      await expect(closing, 'the card’s closing says Dismissed').toHaveAttribute('data-task-closer', 'dismissed', { timeout: 15_000 });
+      await expect(closing, 'the card’s closing says Dismissed').toHaveAttribute('data-task-closer', 'dismissed', { timeout: MEASURED });
       await expect(closing).toContainText(startsWith('Dismissed'));
       await expect(closing).toContainText(M6_TYPED.dismissed);
       await expect(closing.locator('[data-task-nobody-told]'), 'K55').toHaveText(NOBODY_TOLD);
+      await closedRowSays(id, 'dismissed', 'Dismissed');
+      const closedIn = twoSeconds6('the task under Closed, its card and its row reading Dismissed, from the press', pressedAt);
+      expect(dismissedProblems(await taskOf(scratch, id), { text: M6_TYPED.dismissed }), 'done, dismissed, the note, kept in closings').toEqual([]);
       const after = await readMade();
       put('42-sendings.json', reopenEvidence(writers, before, after, ownLine));
-      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
-      expect(reopenMadeProblems(before, after).map(writers.text), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
-      await closedRowSays(id, 'dismissed', 'Dismissed');
+      expect(nothingMadeProblems(before, after, ownLine).map(writers.text), 'the reader calibrated; no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
       await picture(page, '42-dismissed');
       // S's next start: its stand-in started again by the plugin's start hooks, which leave it running
       const started = await keepS();
@@ -2106,14 +2105,15 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const { line, answer, pressedAt } = await dismissFrom(id, M6_TYPED.later);
       expect(line, 'one dismiss of the deferred task').toEqual({ v: 1, key: expect.any(String), act: 'dismiss', task: id, revision: 1, text: M6_TYPED.later });
       expect(answer, 'applied, done').toMatchObject({ act: 'dismiss', verdict: 'applied', task: id, state: 'done' });
+      // within the two seconds: gone from Later, the list kept on Later, and under Closed its row reading Dismissed
       await m6Counts({ open: 1, blocking: 1, later: 0 });
-      const closedIn = twoSeconds6('the task gone from Later from the press', pressedAt);
+      await expect(laterTab(), 'the list stays on Later').toHaveAttribute('aria-selected', 'true');
+      await closedRowSays(id, 'dismissed', 'Dismissed');
+      const closedIn = twoSeconds6('the task under Closed, its row reading Dismissed, from the press', pressedAt);
       expect(dismissedProblems(await taskOf(scratch, id), { text: M6_TYPED.later }), 'done, dismissed, no deferral').toEqual([]);
       const after = await readMade();
       put('43-sendings.json', reopenEvidence(writers, before, after, ownLine));
-      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
-      expect(reopenMadeProblems(before, after).map(writers.text), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
-      await closedRowSays(id, 'dismissed', 'Dismissed');
+      expect(nothingMadeProblems(before, after, ownLine).map(writers.text), 'the reader calibrated; no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
       await picture(page, '43-dismissed-from-later');
       return { closedIn, deferral, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
     }, { b8Step: true });
@@ -2147,21 +2147,16 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await m6Counts({ open: 3, blocking: 1, later: 0 });
       await openTab().click();
       await expect(row(page, later).locator('.transcript-badge'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
-      const fresh = (await keysOf(later)).filter((key) => before.sendings[later]?.[key] === undefined);
-      expect(fresh, 'one outcome made').toHaveLength(1);
-      expect(sessionOutcomeProblems(await sentOutcome(later, fresh[0]!), { kind: 'session-reopen', by: M6_THIRD, asker: M6_ASKER, revision: 2 }), 'form 6 by S3, sent to S for the live alone').toEqual([]);
+      const made = oneMadeKey(before.sendings, await taskOf(scratch, later));
+      expect(made.problems, 'one outcome made').toEqual([]);
+      expect(sessionOutcomeProblems(await sentOutcome(later, made.key!), { kind: 'session-reopen', by: M6_THIRD, asker: M6_ASKER, revision: 2 }), 'form 6 by S3, sent to S for the live alone').toEqual([]);
       const after = await readMade();
-      expect(newOutcomeKeys(before.sendings, after.sendings), 'that outcome and no other').toEqual([{ task: later, key: fresh[0] }]);
-      expect(movedSendingProblems(before.sendings, after.sendings).map(writers.text), 'no sending record moved').toEqual([]);
-      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
-      expect(doneNoticeProblems(tasksNotices(newEvents(before.log, after.log)), { notice: { kind: 'session-reopen', task: later, words: '', clause: 'asker', agent: null }, session: M6_ASKER }).map(writers.text), 'one new tasks notice, the sixth form, to S').toEqual([]);
+      expect(sessionActMadeProblems(before, after, ownLine, { task: later, key: made.key!, kind: 'session-reopen', asker: M6_ASKER }).map(writers.text), 'that outcome and no other, nothing moved, the reader calibrated, one new tasks notice: the sixth form, to S').toEqual([]);
       await row(page, later).click();
       await expect(card(page, later).locator('[data-task-event="closed"]'), 'K56').toHaveCount(1, { timeout: 15_000 });
       const history = await historyRead(later);
       put('44-history.json', JSON.stringify(history, null, 2));
-      const dismissedAt = history.findIndex((e) => e.kind === 'closed' && e.closer === 'dismissed' && e.text.includes(M6_TYPED.later));
-      const commentAt = history.findIndex((e) => e.kind === 'agent' && e.text.includes(M6_TYPED.reopenLater));
-      expect(dismissedAt >= 0 && commentAt > dismissedAt, 'You dismissed it, then S3’s comment').toBe(true);
+      expect(reopenedHistoryProblems(history, { closer: 'dismissed', closing: [M6_TYPED.later], comment: M6_TYPED.reopenLater }), 'You dismissed it, then S3’s comment').toEqual([]);
       await picture(page, '44b-reopened-by-a-session');
 
       const own = m6.own;
@@ -2173,8 +2168,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await m6Counts({ open: 4, blocking: 1, later: 0 });
       const afterOwn = await readMade();
       put('44-sendings.json', reopenEvidence(writers, quiet, afterOwn, quietLine));
-      expect(logControlProblems(quiet.log, afterOwn.log, quietLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
-      expect(reopenMadeProblems(quiet, afterOwn).map(writers.text), 'S’s reopen of its own done: no outcome, no notice').toEqual([]);
+      expect(nothingMadeProblems(quiet, afterOwn, quietLine).map(writers.text), 'S’s reopen of its own done: the reader calibrated; no outcome, no notice').toEqual([]);
       return { ownLine: { ...ownLine, writer: writers.of(ownLine.writer) }, quietLine: { ...quietLine, writer: writers.of(quietLine.writer) } };
     }, { b8Step: true });
 
@@ -2187,12 +2181,13 @@ test('the board live: a terminal session assigns the human tasks and is answered
         asker: asS,
         second: asS2,
         afterName: 'dismiss',
+        // within the two seconds of the first dismiss: gone from Open, and under Closed its row reading Dismissed
         after: async (returnedAt) => {
           await m6Counts({ open: 3, blocking: 1, later: 0 });
-          return twoSeconds6('the task gone from Open from the command’s return', returnedAt);
+          await closedRowSays(m6.dismissed, 'dismissed', 'Dismissed');
+          return twoSeconds6('the task under Closed, its row reading Dismissed, from the command’s return', returnedAt);
         },
       });
-      await closedRowSays(m6.dismissed, 'dismissed', 'Dismissed');
       await m6Counts({ open: 3, blocking: 1, later: 0 });
       const blocking = await taskOf(scratch, m6.blocking);
       expect({ state: blocking.state, revision: blocking.revision }, 'the stale task open at revision 3').toEqual({ state: 'open', revision: 3 });
