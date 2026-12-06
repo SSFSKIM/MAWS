@@ -236,7 +236,7 @@ describe('the pin’s files under the model', () => {
     expect(read.task.comments.map((comment) => [comment.files, comment.wordless])).toEqual(shown.task.comments.map((comment) => [comment.files, comment.wordless]));
     expect(read.task.outcomes.map((outcome) => outcome.files)).toEqual(shown.task.outcomes.map((outcome) => outcome.files));
     expect(read.task.comments.map((comment) => [comment.by === 'human', comment.text, comment.wordless ?? false])).toEqual([
-      [false, 'the page after step 2', false],
+      [false, 'the page after step 2, and [the log](run.log)', false], // the set's version 11: a link to a file in its words
       [true, '(1 file)', true], // the store's text for a comment of a file and no words, which a reader of before B7 still reads
     ]);
     const list = BoardSnapshotSchema.parse(readJson('examples/list.json'));

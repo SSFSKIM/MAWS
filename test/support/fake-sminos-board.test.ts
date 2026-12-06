@@ -11,8 +11,8 @@
 // plays the set's version 9 unless told otherwise (a closing's `by` and `dismissed` as they read, an outcome's and a waiting
 // row's `by`, a task's `closings`, and the door's `dismiss` replayed), and version 8 as a sminos of before M4. The Task
 // Board's B10 (M2, docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54): it plays the set's version 11
-// unless told otherwise (an outcome's `delivery` from 10, from FAKE_SMINOS_BOARD_RECEIPTS or a sending's own push, and a
-// task's and a comment's `links` from 11), and version 9 as a sminos of before B10.
+// unless told otherwise (an outcome's `delivery` from 10, from FAKE_SMINOS_BOARD_RECEIPTS or a sending's own push; B9's
+// `links`, which MAWS's model does not yet take, printed by no version), and version 9 as a sminos of before B10.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -525,7 +525,7 @@ describe('the board’s stand-in, at the set’s version 8 and playing version 7
     writeFileSync(targets, JSON.stringify({ '5eed0000-0000-4000-8000-0000000000a1': { project_name: null } }));
     const ran = standIn(home, step.argv, '', { ...knob('FAKE_SMINOS_BOARD_TODAY', step.now.slice(0, 10)), FAKE_SMINOS_TARGETS: targets });
     expect(ran.code).toBe(step.exit);
-    expect(json(ran.stdout)).toEqual(json(step.stdout));
+    expect(json(ran.stdout)).toEqual(withoutLinks(json(step.stdout)));
     expect(BoardSnapshotSchema.safeParse(json(ran.stdout)).error).toBeUndefined();
     expect(store(home)).toBe(storeOf('list-deferrals', 'after')); // a reader writes nothing
   });
@@ -689,8 +689,8 @@ describe('the board’s stand-in, at the set’s version 9 and playing version 8
   });
 });
 
-// The Task Board's B10 (M2, §54): the set's version 10, an outcome's `delivery`, and 11, B9's `links`; and a sminos of
-// before B10 played at 9
+// The Task Board's B10 (M2, §54): the set's version 10, an outcome's `delivery`, played as 11 is but for B9's `links`; and
+// a sminos of before B10 played at 9
 describe('the board’s stand-in, at the set’s version 11 and playing versions 10 and 9', { timeout: 30_000 }, () => {
   const knob = (name: 'FAKE_SMINOS_BOARD_SET' | 'FAKE_SMINOS_BOARD_RECEIPTS' | 'FAKE_SMINOS_TARGETS', value: unknown): Record<string, string> => {
     const file = join(tempDir(), name);
@@ -699,9 +699,15 @@ describe('the board’s stand-in, at the set’s version 11 and playing versions
   };
   const noName = () => knob('FAKE_SMINOS_TARGETS', { '5eed0000-0000-4000-8000-0000000000a1': { project_name: null } });
   type Shown = { set?: number; task: { links?: unknown; comments: { links?: unknown }[]; outcomes: { key: string; delivery?: unknown }[] } };
+  /** A reader's answer less B9's `links`, on the task and each comment: the one field of the set's version 11 the stand-in leaves to B9's M2. */
+  const withoutLinks = (answer: unknown) => {
+    const copy = structuredClone(answer) as { task: Record<string, unknown> & { comments: Record<string, unknown>[] } };
+    for (const holder of [copy.task, ...copy.task.comments]) delete holder.links;
+    return copy;
+  };
   const shownOf = (home: string, knobs: Record<string, string> = {}) => json(standIn(home, ['task', 'show', 't1', '--json'], '', knobs).stdout) as Shown;
 
-  it('prints the pin’s reader step `show-delivery` as the pin’s reader does, given the deliveries it judged', () => {
+  it('prints the pin’s reader step `show-delivery` as the pin’s reader does, given the deliveries it judged, but for B9’s `links`', () => {
     const home = tempDir();
     seedStore(home, DELIVERY_STEP);
     const step = boardStep(DELIVERY_STEP);
@@ -748,12 +754,12 @@ describe('the board’s stand-in, at the set’s version 11 and playing versions
     expect(waiting.waiting.some((row) => 'delivery' in row)).toBe(false);
   });
 
-  it('gives every task and comment its `links` at 11, `[]` where the store holds none; at 10 `delivery` and no `links`; at 9 neither, the receipts unread', () => {
+  it('gives `delivery` and no `links` at 11 and at 10; at 9 neither, the receipts unread', () => {
     const home = tempDir();
     seedStore(home, DELIVERY_STEP);
     const receipts = knob('FAKE_SMINOS_BOARD_RECEIPTS', pinDeliveries());
     const eleven = shownOf(home, receipts);
-    expect([eleven.set, eleven.task.links, eleven.task.comments.every((comment) => Array.isArray(comment.links))]).toEqual([11, [], true]);
+    expect([eleven.set, 'links' in eleven.task, eleven.task.comments.some((comment) => 'links' in comment), eleven.task.outcomes[0]!.delivery]).toEqual([11, false, false, pinDeliveries()['t1.1']]);
     const ten = shownOf(home, { ...receipts, ...knob('FAKE_SMINOS_BOARD_SET', '10\n') });
     expect([ten.set, 'links' in ten.task, ten.task.comments.some((comment) => 'links' in comment), ten.task.outcomes[0]!.delivery]).toEqual([10, false, false, pinDeliveries()['t1.1']]);
     const nine = shownOf(home, { ...receipts, ...knob('FAKE_SMINOS_BOARD_SET', '9\n') });

@@ -67,9 +67,9 @@
 // from sminos's receipt: the delivery FAKE_SMINOS_BOARD_RECEIPTS's file gives for the outcome's key, read at each call, so a
 // test moves a notice from owed to delivered without writing the store; else, for a sent notice whose own answer was a
 // push, the pin's two rows for it (`sent` or `sent?` delivered, `woken` or `woken?` woken, at the sending's time); else
-// null. The version 11 (the Task Board's B9), what it plays unless told otherwise: every task and comment a reader prints
-// carries `links`, as stored, `[]` where the store holds none. Played at 9 (or below), it prints neither, as a sminos of
-// before B10 does; at 10, `delivery` and no `links`. The door is the same at 9, 10 and 11.
+// null. It plays the version 11 unless told otherwise, as 10: the readers' `links` (the Task Board's B9) are no field MAWS's
+// model takes until B9's M2, and the stand-in prints none. Played at 9 (or below), it prints no `delivery`, as a sminos of
+// before B10 does. The door is the same at 9, 10 and 11.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
 // step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
@@ -179,7 +179,6 @@ const SEVEN = playing >= 7; // a line's files, the readers' files, `stage` and `
 const EIGHT = playing >= 8; // the readers' judged `deferred`, and the door's `defer` and `undefer`
 const NINE = playing >= 9; // the readers' `by` and `closings`, a closing's `by` and `dismissed` as they read, and the door's `dismiss`
 const TEN = playing >= 10; // an outcome's `delivery` on the readers (B10)
-const ELEVEN = playing >= 11; // a task's and a comment's `links` on the readers (B9)
 
 // The set's version 8: the date the readers judge a deferral's day by, YYYY-MM-DD
 function today() {
@@ -239,8 +238,6 @@ function deliveryOf(outcome, given) {
   if (send.answer === 'woken' || send.answer === 'woken?') return { state: 'woken', at: send.at, answer: send.answer };
   return null;
 }
-// The set's version 11: a task's and a comment's `links` as stored, `[]` where the store holds none
-const linksOf = (holder) => (Array.isArray(holder?.links) ? holder.links : []);
 // When a task last changed, as a reader of the set's version 6 gives it: the later of the stored time and every time
 // the task carries (each is the set's one form of a time, so the later is the greater string)
 const changedAt = (task) =>
@@ -267,9 +264,9 @@ function readerTask(task, given, day, delivered = {}) {
   // From version 8 each outcome carries its `deferred`, and the task the deferral that stands on `day`; from version 9
   // each outcome its `by`, and the task its `closings` and its `closed` as they read.
   const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}), ...(TEN ? { delivery: deliveryOf(outcome, delivered) } : {}) }));
-  const comments = SEVEN ? (task.comments ?? []).map((comment) => ({ ...comment, files: comment.by === 'human' ? filesOf((task.outcomes ?? []).find((o) => o.key === comment.outcome)) : filesOf(comment), ...(ELEVEN ? { links: linksOf(comment) } : {}) })) : task.comments;
+  const comments = SEVEN ? (task.comments ?? []).map((comment) => ({ ...comment, files: comment.by === 'human' ? filesOf((task.outcomes ?? []).find((o) => o.key === comment.outcome)) : filesOf(comment) })) : task.comments;
   const times = SIX ? { updatedAt: changedAt(task), reopens: task.reopens ?? [] } : {};
-  return { ...task, ...(EIGHT ? { deferred: deferredOf(task, day) } : {}), outcomes, comments, ...times, ...(SEVEN ? { files: filesOf(task) } : {}), ...(NINE ? { closed: readerClosed(task.closed), closings: closingsOf(task) } : {}), ...(ELEVEN ? { links: linksOf(task) } : {}), ...named, target, updated: task.agentSeq > task.seenSeq };
+  return { ...task, ...(EIGHT ? { deferred: deferredOf(task, day) } : {}), outcomes, comments, ...times, ...(SEVEN ? { files: filesOf(task) } : {}), ...(NINE ? { closed: readerClosed(task.closed), closings: closingsOf(task) } : {}), ...named, target, updated: task.agentSeq > task.seenSeq };
 }
 
 const [, verb, ...rest] = argv;

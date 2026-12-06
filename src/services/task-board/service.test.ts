@@ -899,7 +899,7 @@ describe('the board’s service and deferrals', { timeout: 30_000 }, () => {
     seedStore(home, 'list-deferrals'); // t1's day has come, t2's stands, t3's an older door left on a task it closed and the human reopened
     const read = await board.board();
     if (!read.ok) throw new Error(JSON.stringify(read));
-    expect(read.board.set).toBe(9);
+    expect(read.board.set).toBe(11); // the stand-in plays the pin's version, which keeps version 8's deferrals
     expect(read.board.tasks.map((task) => [task.id, task.deferred?.until ?? null, task.outcomes.map((outcome) => outcome.deferred)])).toEqual([
       ['t1', null, [{ until: '2026-11-20' }]],
       ['t2', '2099-12-10', [{ until: '2099-12-10' }]],
@@ -1049,7 +1049,7 @@ describe('the board’s service and dismissals', { timeout: 30_000 }, () => {
     seedStore(home, 'list-closings');
     const closed = await board.closed();
     if (!closed.ok) throw new Error(JSON.stringify(closed));
-    expect(closed.board.set).toBe(9);
+    expect(closed.board.set).toBe(11); // the stand-in plays the pin's version, which keeps version 9's closers
     expect(closed.board.tasks.map((task) => [task.id, task.closed?.by?.session ?? null, task.closed?.dismissed ?? false, task.outcomes.map((outcome) => outcome.by?.session ?? null), task.closings?.map((entry) => ('by' in entry ? entry.by.session : 'dismissed'))])).toEqual([
       ['t1', A2, false, [A2], []],
       ['t2', null, true, [], [A1, 'dismissed']],

@@ -73,7 +73,7 @@ describe('a reader of either side of the set’s version 6', () => {
 
   it('keeps all three from a sminos of version 6, and says it takes a reopen', () => {
     const snapshot = BoardSnapshotSchema.parse(list);
-    expect(snapshot.set).toBe(9); // the pin's readers are of version 9, which takes a reopen too
+    expect(snapshot.set).toBe(11); // the pin's readers are of version 11, which takes a reopen too
     const t3 = snapshot.tasks.find((entry) => entry.id === 't3')!;
     expect([t3.updatedAt, t3.reopens]).toEqual([v6.updatedAt, v6.reopens]);
     expect(setTakesReopen(snapshot.set)).toBe(true);
@@ -311,7 +311,7 @@ describe('a reader of either side of the set’s version 8', () => {
     const eight = BoardSnapshotSchema.parse(list);
     const t4 = eight.tasks.find((entry) => entry.id === 't4')!;
     expect([t4.deferred, t4.outcomes.map((outcome) => outcome.deferred)]).toEqual([deferredTask().deferred, [{ until: '2099-12-10' }]]);
-    expect(eight.tasks.map((entry) => [entry.id, isDeferred(entry)])).toEqual([['t1', false], ['t2', false], ['t3', false], ['t4', true], ['t5', false]]);
+    expect(eight.tasks.map((entry) => [entry.id, isDeferred(entry)])).toEqual([['t1', false], ['t2', false], ['t3', false], ['t4', true], ['t5', false], ['t6', false]]);
     expect(setTakesDefer(eight.set)).toBe(true);
   });
 
