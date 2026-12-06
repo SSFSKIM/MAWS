@@ -11,10 +11,19 @@
 // own key, and trying again sends the same bytes, which the hub takes once, answers as the same press, or refuses as too
 // old. A refusal is the press's answer and is never sent again.
 //
+// Once a send has gone unanswered the press may stand at the hub, so whatever fails after it (a refusal of a later send,
+// a lost session at the lookup) leaves the outcome unknown too, never refused: a press told as not sent is one the owner
+// presses again, as another press.
+//
 // A file is uploaded before the press that names it (H1 as it landed, 1).
+//
+// A component's host is handed `press` and `again` (M7a; H7's Z7): `press` answers `Pressed`, the three ends of
+// `pressAct` (taken, unknown, refused) as the components read them, and never rejects; `again` sends a press of unknown
+// arrival again by its kept retry. Each press settled is told to the copy with its lines (`noteSent`).
+import type { Pressed } from '@shared/store-host/host';
 import { signPress, STORE_CLOCK_MS, type Hex64, type PressFate, type PressLine, type UnsignedPress } from 'org-protocol';
 import type { FleetSession } from '../session/sign-in';
-import { StoreRefused, StoreUnreachable, type StoreClient } from './client';
+import { AccessEnded, StoreRefused, StoreUnreachable, type StoreClient } from './client';
 import type { LiveCopy } from './copy';
 
 export type PressAct = { machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: Hex64[] };
@@ -36,8 +45,8 @@ export const RESEND_MS = 5_000;
 export type PressDeps = {
   client: StoreClient;
   session: FleetSession;
-  /** Told each fate the page is answered, so it shows before the index is read again. */
-  copy?: Pick<LiveCopy, 'noteFate'>;
+  /** Told each fate the page is answered, so it shows before the index is read again, and each press sent as it settled. */
+  copy?: Partial<Pick<LiveCopy, 'noteFate' | 'noteSent'>>;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
 };
@@ -47,7 +56,19 @@ export type Pressing = {
   /** The press's fate after the cancel: `cancelled`, or the fate that kept it (`handed`, answered). */
   cancelPress(machine: string, key: string): Promise<PressFate>;
   upload(machine: string, bytes: Uint8Array): Promise<Hex64>;
+  /** One press as a component's host answers it: `recorded`, `unknown` (its retry kept by its key for `again`), or `no`
+   * with the refusal's words. Never rejects. */
+  press(act: PressAct): Promise<Pressed>;
+  /** A press of unknown arrival sent again: the same bytes under the same key. What came of it shows in the copy. */
+  again(key: string): void;
 };
+
+/** What a refusal says, in the hub's words where it gave some. */
+export function refusalWords(error: unknown): string {
+  if (error instanceof StoreRefused) return error.said ?? [error.error, error.refusal, error.detail === undefined ? undefined : `(${error.detail})`].filter(Boolean).join(' ');
+  if (error instanceof AccessEnded) return 'Signed out of Access: sign in again, then press again.';
+  return error instanceof Error ? error.message : String(error);
+}
 
 const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -56,8 +77,11 @@ export function pressing(deps: PressDeps): Pressing {
   const { client, session } = deps;
   const now = deps.now ?? Date.now;
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  /** The retries of presses of unknown arrival, by key; and those being sent again now. */
+  const unknown = new Map<string, () => Promise<{ key: string }>>();
+  const resending = new Set<string>();
 
-  return {
+  const acts: Pressing = {
     async pressAct(act) {
       const unsigned: UnsignedPress = {
         v: 1,
@@ -77,15 +101,20 @@ export function pressing(deps: PressDeps): Pressing {
       const text = JSON.stringify({ v: 1, press });
       const until = Date.parse(press.signed) + STORE_CLOCK_MS;
       const done = { key: press.key };
+      /** A send went unanswered: the press may stand at the hub from then on. */
+      let unanswered = false;
       /** The press sent; false where the site gave no answer to read. */
       const send = async (): Promise<boolean> => {
         try {
           // Asked first: `copy?.noteFate(…)` would skip its arguments, the request among them, where there is no copy.
           const { view } = await client.press(act.machine, text);
-          deps.copy?.noteFate(act.machine, view);
+          deps.copy?.noteFate?.(act.machine, view);
           return true;
         } catch (error) {
-          if (error instanceof StoreUnreachable) return false;
+          if (error instanceof StoreUnreachable) {
+            unanswered = true;
+            return false;
+          }
           throw error;
         }
       };
@@ -93,7 +122,7 @@ export function pressing(deps: PressDeps): Pressing {
       const found = async (): Promise<boolean> => {
         try {
           const view = await client.fate(act.machine, press.key);
-          deps.copy?.noteFate(act.machine, view);
+          deps.copy?.noteFate?.(act.machine, view);
           return true;
         } catch (error) {
           if ((error instanceof StoreRefused && error.error === 'not-found') || error instanceof StoreUnreachable) return false;
@@ -112,29 +141,34 @@ export function pressing(deps: PressDeps): Pressing {
           throw unknown();
         });
 
-      for (;;) {
-        if (await send()) return done;
-        if (now() + RESEND_MS > until) break;
-        await wait(RESEND_MS);
-        // A tab suspended in the wait sends nothing past its minute.
-        if (now() > until) break;
+      try {
+        for (;;) {
+          if (await send()) return done;
+          if (now() + RESEND_MS > until) break;
+          await wait(RESEND_MS);
+          // A tab suspended in the wait sends nothing past its minute.
+          if (now() > until) break;
+        }
+        // Past the minute the hub takes a press in, by the page's clock.
+        if (now() <= until) await wait(until - now() + 1);
+        if (await found()) return done;
+      } catch (error) {
+        // Refused only where nothing of it can have arrived: no send before went unanswered.
+        if (!unanswered) throw error;
       }
-      // Past the minute the hub takes a press in, by the page's clock.
-      if (now() <= until) await wait(until - now() + 1);
-      if (await found()) return done;
       throw unknown();
     },
 
     async cancelPress(machine, key) {
       try {
         const view = await client.cancel(machine, key);
-        deps.copy?.noteFate(machine, view);
+        deps.copy?.noteFate?.(machine, view);
         return view.fate;
       } catch (error) {
         if (!(error instanceof StoreRefused && (error.error === 'handed' || error.error === 'answered'))) throw error;
         // Too late to cancel: what kept it is what the page shows.
         const view = await client.fate(machine, key);
-        deps.copy?.noteFate(machine, view);
+        deps.copy?.noteFate?.(machine, view);
         return view.fate;
       }
     },
@@ -145,5 +179,31 @@ export function pressing(deps: PressDeps): Pressing {
       await client.upload(machine, sha256, own);
       return sha256;
     },
+
+    async press(act) {
+      const sent = (key: string, arrival: 'recorded' | 'unknown') => deps.copy?.noteSent?.(act.machine, { key, kind: act.kind, record: act.record, lines: act.lines, arrival });
+      try {
+        const { key } = await acts.pressAct(act);
+        sent(key, 'recorded');
+        return { sent: 'recorded', press: key };
+      } catch (error) {
+        if (!(error instanceof PressUnknown)) return { sent: 'no', message: refusalWords(error) };
+        unknown.set(error.key, error.retry);
+        sent(error.key, 'unknown');
+        return { sent: 'unknown', press: error.key };
+      }
+    },
+
+    again(key) {
+      const retry = unknown.get(key);
+      if (retry === undefined || resending.has(key)) return;
+      resending.add(key);
+      retry().then(
+        // Taken: the copy was told its fate as it was answered.
+        () => void unknown.delete(key),
+        () => undefined, // not known still: kept for the next
+      ).finally(() => resending.delete(key));
+    },
   };
+  return acts;
 }

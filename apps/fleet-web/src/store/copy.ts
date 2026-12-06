@@ -13,6 +13,11 @@
 //
 // A press's fate is the summary's while it is open (`waiting`, `handed`); once answered it is read by its key, and read
 // again whenever the summary's `parts` rises past what was read (H1 as it landed, 3 to 5).
+//
+// A press's lines, which the components draw a press from (M7a; H7's Z7, S4 and S7): those of each press this page sent,
+// kept by its key, and those of an open press another page made, read once by its key with the lines asked for (MAWS
+// #1087, `storePressLinesPath`), since the hub erases them once the press is answered. They are kept for the session's
+// life and go with the rest at `stop`, so a lost session or another identity keeps nothing of the store.
 import {
   isStoreFeedFrame,
   shownStreamDigest,
@@ -20,6 +25,7 @@ import {
   storeFilePath,
   type Hex64,
   type PressFate,
+  type PressLine,
   type StoreIndex,
   type StoreIndexKind,
   type StoreIndexStream,
@@ -27,6 +33,7 @@ import {
   type StorePressView,
   type StoreRead,
 } from 'org-protocol';
+import type { PressStanding } from '@shared/store-host/host';
 import { AccessEnded, StoreRefused, type FeedSocket, type StoreClient } from './client';
 
 export type MachineCopy = { ref: string; name: string; store: boolean; heard: string | null; silent: boolean; kinds: StoreIndexKind[]; presses: StorePressSummary[] };
@@ -36,9 +43,19 @@ export interface StoreCopy {
   /** Whole kinds; a stream kind's records come stream by stream, in rising number (by stream is FV4's to add). */
   records(machine: string, kind: string): StoreRead[];
   fate(machine: string, key: string): PressFate | null;
+  /** Every press of the member's the copy shows for a kind of a machine, and every one this page sent from the moment
+   * its sending settled, whether or not the index has caught up (Z7, a part's `presses`). */
+  presses(machine: string, kind: string): CopiedPress[];
   bytesUrl(machine: string, kind: string, record: string, sha256: Hex64): string;
   subscribe(changed: () => void): () => void;
 }
+
+/** One press as a part's `presses` holds it (Z7's `StorePress`), its lines as signed: a host reads them back into its
+ * unit's line. `recorded` is null while its arrival is not known; `lines` null where the page holds none (S7). */
+export type CopiedPress = { key: string; record: string; recorded: string | null; lines: PressLine[] | null; standing: PressStanding };
+
+/** A press this page sent, as its sending settled: taken at the hub, or of unknown arrival. */
+export type SentPress = { key: string; kind: string; record: string | null; lines: PressLine[]; arrival: 'recorded' | 'unknown' };
 
 /** How often everything is read again, whatever the feed says. */
 export const RE_READ_MS = 120_000;
@@ -55,9 +72,12 @@ type Held = {
   whole: Map<string, Map<string, StoreRead>>;
   /** By kind, by stream (`project\nwriter`), by number. */
   streams: Map<string, Map<string, Map<number, StoreRead>>>;
-  /** Presses' fates as read or answered, with the `parts` they hold and when they were noted (`#tick`). */
-  fates: Map<string, { fate: PressFate; parts: number; tick: number }>;
+  /** Presses' fates as read or answered, with the `parts` they hold, when they were noted (`#tick`), and the view's kind,
+   * record and time. */
+  fates: Map<string, Noted>;
 };
+
+type Noted = { fate: PressFate; parts: number; tick: number; kind: string; record: string | null; recorded: string };
 
 export type CopyOptions = {
   /** The feed closed `4403`: what admitted it ended, which the page reads as a session that ended. */
@@ -78,6 +98,13 @@ export class LiveCopy implements StoreCopy {
   #listeners = new Set<() => void>();
   #snapshot: MachineCopy[] = [];
   #records = new Map<string, StoreRead[]>();
+  #presses = new Map<string, CopiedPress[]>();
+  /** Lines by press key: of each press this page sent, and of each open press read with its lines. */
+  #lines = new Map<string, PressLine[]>();
+  /** Presses read once for their lines, whatever came back: a hub of before #1087 gives none. */
+  #linesAsked = new Set<string>();
+  /** Presses this page sent, by key, with their machine. */
+  #sent = new Map<string, SentPress & { machine: string }>();
   /** Raised at every stop: a read that began before it writes nothing after it. */
   #generation = 0;
   #running = false;
@@ -126,6 +153,32 @@ export class LiveCopy implements StoreCopy {
     return read?.fate ?? null;
   };
 
+  presses = (machine: string, kind: string): CopiedPress[] => {
+    const name = `${machine}\n${kind}`;
+    const cached = this.#presses.get(name);
+    if (cached !== undefined) return cached;
+    const held = this.#held.get(machine);
+    const keys = new Set<string>();
+    for (const summary of held?.index?.presses ?? []) if (summary.kind === kind) keys.add(summary.key);
+    for (const [key, noted] of held?.fates ?? []) if (noted.kind === kind) keys.add(key);
+    for (const [key, sent] of this.#sent) if (sent.machine === machine && sent.kind === kind) keys.add(key);
+    const presses: CopiedPress[] = [];
+    for (const key of keys) {
+      const summary = held?.index?.presses.find((p) => p.key === key);
+      const noted = held?.fates.get(key);
+      const sent = this.#sent.get(key);
+      const record = summary?.record ?? noted?.record ?? sent?.record ?? null;
+      if (record === null) continue;
+      const fate = this.fate(machine, key);
+      const lines = this.#lines.get(key) ?? null;
+      if (fate !== null) presses.push({ key, record, recorded: summary?.recorded ?? noted?.recorded ?? null, lines, standing: fate.state === 'answered' ? fate : { state: fate.state } });
+      // Sent with no answer and not found by its key: never drawn as not sent.
+      else if (sent?.arrival === 'unknown') presses.push({ key, record, recorded: null, lines, standing: { state: 'unknown' } });
+    }
+    this.#presses.set(name, presses);
+    return presses;
+  };
+
   /** Whether the feed is down and waiting to be opened again (the shell's Band); not while it first opens. */
   feedDown = (): boolean => this.#down;
 
@@ -157,6 +210,9 @@ export class LiveCopy implements StoreCopy {
     this.#socket = null;
     feed?.close();
     this.#held.clear();
+    this.#lines.clear();
+    this.#linesAsked.clear();
+    this.#sent.clear();
     this.#order = [];
     this.#reading.clear();
     this.#down = false;
@@ -228,8 +284,22 @@ export class LiveCopy implements StoreCopy {
       held = { machine: { ref, name: ref, store: true }, index: null, whole: new Map(), streams: new Map(), fates: new Map() };
       this.#held.set(ref, held);
     }
-    held.fates.set(view.fate.key, { fate: view.fate, parts: partsOf(view.fate), tick: ++this.#tick });
+    this.#note(held, view);
     this.#publish();
+  }
+
+  /** A press this page sent, as its sending settled (`pressing`'s `press`): its lines kept by its key, and one of unknown
+   * arrival shown as such until the copy shows it arrived. */
+  noteSent(ref: string, sent: SentPress): void {
+    if (!this.#running) return;
+    this.#lines.set(sent.key, sent.lines);
+    this.#sent.set(sent.key, { ...sent, machine: ref });
+    this.#publish();
+  }
+
+  #note(held: Held, view: StorePressView): void {
+    held.fates.set(view.fate.key, { fate: view.fate, parts: partsOf(view.fate), tick: ++this.#tick, kind: view.kind, record: view.record, recorded: view.recorded });
+    if (view.lines !== undefined) this.#lines.set(view.fate.key, view.lines);
   }
 
   // ---- Reading -----------------------------------------------------------------------------------------------------
@@ -329,17 +399,26 @@ export class LiveCopy implements StoreCopy {
     }
   }
 
-  /** Drops the fates of presses the index no longer names (but one noted since it was asked for), and reads each answered
-   * press whose `parts` rose past what was read. */
+  /** Drops the fates of presses the index no longer names (but one noted since it was asked for), reads each open press
+   * whose lines the page holds none of once with its lines, and each answered press whose `parts` rose past what was
+   * read. */
   async #readFates(ref: string, presses: StorePressSummary[], since: number, live: () => boolean): Promise<void> {
     const held = this.#held.get(ref)!;
     const keys = new Set(presses.map((p) => p.key));
     for (const [key, read] of [...held.fates]) if (!keys.has(key) && read.tick <= since) held.fates.delete(key);
     for (const summary of presses) {
-      if (summary.state !== 'answered' || (held.fates.get(summary.key)?.parts ?? -1) >= summary.parts) continue;
+      if (summary.state !== 'answered') {
+        if (this.#lines.has(summary.key) || this.#linesAsked.has(summary.key)) continue;
+        const view = await this.client.pressLines(ref, summary.key);
+        if (!live()) return;
+        this.#linesAsked.add(summary.key);
+        this.#note(held, view);
+        continue;
+      }
+      if ((held.fates.get(summary.key)?.parts ?? -1) >= summary.parts) continue;
       const view = await this.client.fate(ref, summary.key);
       if (!live()) return;
-      held.fates.set(summary.key, { fate: view.fate, parts: partsOf(view.fate), tick: ++this.#tick });
+      this.#note(held, view);
     }
   }
 
@@ -410,6 +489,7 @@ export class LiveCopy implements StoreCopy {
 
   #publish(): void {
     this.#records.clear();
+    this.#presses.clear();
     this.#snapshot = this.#order.flatMap((ref) => {
       const held = this.#held.get(ref);
       if (held === undefined) return [];

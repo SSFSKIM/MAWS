@@ -107,3 +107,75 @@ describe('a press while the site is out of reach', () => {
     expect(road.asked).toEqual([]);
   });
 });
+
+describe('a failure after a send went unanswered', () => {
+  it('is unknown, never refused: a 401 at the lookup by key leaves it unknown, and trying again sends the same bytes under the same key', async () => {
+    let lost = true;
+    // Unanswered for its minute, then the session lost at the lookup by key; then the site answers again.
+    const road = scripted(() => (lost ? down() : null), () => (lost ? new StoreRefused(401, 'no-session', 'ended') : down()));
+    const acts = pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait });
+    const pressed = await acts.press(act);
+    expect(pressed.sent).toBe('unknown');
+    const key = pressed.sent === 'unknown' ? pressed.press : '';
+    expect((JSON.parse(road.sent[0]) as { press: { key: string } }).press.key).toBe(key);
+    expect(road.asked).toEqual([key]);
+    const before = road.sent.length;
+    lost = false;
+    acts.again(key);
+    await until(() => road.sent.length > before);
+    expect(new Set(road.sent).size).toBe(1);
+  });
+
+  it('a refusal of a later send is unknown too: the first may have arrived', async () => {
+    const road = scripted((n) => (n === 1 ? down() : new StoreRefused(401, 'no-session', 'ended')), () => down());
+    await expect(pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait }).pressAct(act)).rejects.toBeInstanceOf(PressUnknown);
+    expect(road.sent).toHaveLength(2);
+  });
+});
+
+describe('a press as a component’s host answers it', () => {
+  it('is recorded under its key, told to the copy with its lines as it settled', async () => {
+    const road = scripted(() => null, () => down());
+    const told: unknown[] = [];
+    const acts = pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait, copy: { noteSent: (machine, sent) => void told.push({ machine, ...sent }) } });
+    const pressed = await acts.press(act);
+    expect(pressed).toEqual({ sent: 'recorded', press: (JSON.parse(road.sent[0]) as { press: { key: string } }).press.key });
+    expect(told).toEqual([{ machine: MACHINE, key: (pressed as { press: string }).press, kind: 'task', record: 't-1', lines: act.lines, arrival: 'recorded' }]);
+  });
+
+  it('is refused in the hub’s words, and sent nothing more', async () => {
+    const road = scripted(() => new StoreRefused(422, 'press-refused', 'expired', 'not-proven', 'the certificate has ended'), () => down());
+    const told: unknown[] = [];
+    const acts = pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait, copy: { noteSent: (_m, sent) => void told.push(sent) } });
+    expect(await acts.press(act)).toEqual({ sent: 'no', message: 'the certificate has ended' });
+    expect(road.sent).toHaveLength(1);
+    expect(told).toEqual([]);
+    const bare = scripted(() => new StoreRefused(409, 'unknown-bytes'), () => down());
+    expect(await pressing({ client: bare.client, session: await session(), now: bare.now, wait: bare.wait }).press(act)).toEqual({ sent: 'no', message: 'unknown-bytes' });
+  });
+
+  it('of unknown arrival is told so, kept by its key, and sent again only by `again`, the same bytes', async () => {
+    let hubTakes = false;
+    const road = scripted(() => (hubTakes ? null : down()), () => new StoreRefused(404, 'not-found'));
+    const told: Array<{ arrival: string; key: string }> = [];
+    const acts = pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait, copy: { noteSent: (_m, sent) => void told.push(sent) } });
+    const pressed = await acts.press(act);
+    expect(pressed.sent).toBe('unknown');
+    const key = (pressed as { press: string }).press;
+    expect(told).toMatchObject([{ key, arrival: 'unknown' }]);
+    const before = road.sent.length;
+    hubTakes = true;
+    acts.again(key);
+    acts.again(key); // one resend at a time
+    await until(() => road.sent.length > before);
+    expect(road.sent).toHaveLength(before + 1);
+    expect(new Set(road.sent).size).toBe(1);
+    acts.again('not-a-press-of-this-page');
+    expect(road.sent).toHaveLength(before + 1);
+  });
+});
+
+async function until(ready: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  if (!ready()) throw new Error('never');
+}
