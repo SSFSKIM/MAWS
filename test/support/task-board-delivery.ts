@@ -112,9 +112,9 @@ const timeOf = (iso: string, now: number): string => {
 };
 
 /** K68: delivered to `who` at `at`. */
-export const deliveredLine = (who: string, at: string, now = Date.now()): RegExp => new RegExp(`^Delivered to ${escaped(who)} at ${timeOf(at, now)}$`);
+export const deliveredTo = (who: string, at: string, now = Date.now()): RegExp => new RegExp(`^Delivered to ${escaped(who)} at ${timeOf(at, now)}$`);
 /** K69: `who` woken for it at `at`. */
-export const wokenLine = (who: string, at: string, now = Date.now()): RegExp => new RegExp(`^${escaped(who)} was woken for it at ${timeOf(at, now)}$`);
+export const wokenFor = (who: string, at: string, now = Date.now()): RegExp => new RegExp(`^${escaped(who)} was woken for it at ${timeOf(at, now)}$`);
 /** K70. */
 export const waitingLine = (who: string): RegExp => plain(`A notice to ${who} is waiting to be delivered`);
 /** K71, no start having shown the act. */
@@ -131,10 +131,10 @@ export const shownLine = (who: string): RegExp => plain(`Shown to ${who} at its 
  */
 export function pinLines(pin: Record<string, Delivery>, now = Date.now()): RegExp[] {
   return [
-    deliveredLine(PIN_WHO, pin['t1.1']!.at!, now),
-    wokenLine(PIN_WHO, pin['t1.2']!.at!, now),
+    deliveredTo(PIN_WHO, pin['t1.1']!.at!, now),
+    wokenFor(PIN_WHO, pin['t1.2']!.at!, now),
     notDeliveredLine(PIN_WHO),
-    deliveredLine(PIN_WHO, pin['t1.4']!.at!, now),
+    deliveredTo(PIN_WHO, pin['t1.4']!.at!, now),
     plain(OWED_LINE),
     noLongerWaitingLine(PIN_WHO),
     waitingLine(PIN_WHO),
@@ -149,7 +149,7 @@ export const MASTER_LINES = [OWED_LINE, OWED_LINE, OWED_LINE, `Sent to ${PIN_WHO
 /** The picture tasks' lines (`pictureStore`): t2's delivered, woken and shown at a start; t3's no longer waiting, not delivered and waiting. */
 export function pictureLines(receipts: Record<string, Delivery>, now = Date.now()): { t2: RegExp[]; t3: RegExp[] } {
   return {
-    t2: [deliveredLine(PICTURE_ASKER, receipts['t2.1']!.at!, now), wokenLine(PICTURE_ASKER, receipts['t2.2']!.at!, now), shownLine(PICTURE_ASKER)],
+    t2: [deliveredTo(PICTURE_ASKER, receipts['t2.1']!.at!, now), wokenFor(PICTURE_ASKER, receipts['t2.2']!.at!, now), shownLine(PICTURE_ASKER)],
     t3: [noLongerWaitingLine(PICTURE_ASKER), notDeliveredLine(PICTURE_ASKER), waitingLine(PICTURE_ASKER)],
   };
 }
