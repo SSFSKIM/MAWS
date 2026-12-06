@@ -61,7 +61,7 @@ function wired() {
     stageBytes: () => Promise.reject(new Error('not asked here')),
     stop: () => {},
   };
-  const watch: BoardWatch = { state: () => STATE, snapshot: () => null, onRead: () => () => {}, onStamp: () => () => {}, feed: (read) => void fed.push(read), stop: () => {} };
+  const watch: BoardWatch = { state: () => ({ on: false }), answer: () => Promise.resolve(STATE), snapshot: () => null, onRead: () => () => {}, onStamp: () => () => {}, feed: (read) => void fed.push(read), stop: () => {} };
   const handlers = new Map<string, (input: never, context: never) => unknown>();
   const taken: (BoardRead | TaskRead)[] = [];
   registerTaskBoard(service, watch, ((name: string, handler: (input: never, context: never) => unknown) => void handlers.set(name, handler)) as never, { takeClosed: (read) => void taken.push(read), takeTask: (read) => void taken.push(read) });

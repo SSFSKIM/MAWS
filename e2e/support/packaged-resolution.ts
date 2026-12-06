@@ -55,7 +55,8 @@ try {
   if (out.chunk !== null) {
     const text = fs.readFileSync(out.chunk, 'utf8');
     const builtin = (name) => name.startsWith('node:') || builtinModules.includes(name) || name === 'electron';
-    const specifiers = [...new Set([...text.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)].map((match) => match[1]))].filter((name) => !builtin(name) && !name.startsWith('.'));
+    // a call, not its text in a string or a template (a bundled ajv's code generator writes require("ajv/dist/...") into one)
+    const specifiers = [...new Set([...text.matchAll(/(?<![\w$.'"\x60])require\(\s*["']([^"']+)["']\s*\)/g)].map((match) => match[1]))].filter((name) => !builtin(name) && !name.startsWith('.'));
     const fromChunk = createRequire(out.chunk);
     const packageName = (specifier) => specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
     const locate = (fromFile, name) => {

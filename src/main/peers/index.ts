@@ -5,7 +5,10 @@
 //   the kept listing from `mawsd` (`peers.listing`), and this machine's history (`peers.history`) only where the shown
 //   session is this Mac's and has no live row, or its spawner ran here and is in no live row; then the projection
 //   (./projection.ts). It reads only while some window watches (the hold), answering `not-watching` otherwise, and looks
-//   again before the history read: a read nobody holds is `peers.fresh`'s, which a window does not send. `mawsd`'s own words for a failed route stay in
+//   again before the history read: a read nobody holds is `peers.fresh`'s, which a window does not send. Nor is a read
+//   sent while `mawsd` does not stream: the link would keep it for the next, where it would go out ahead of a hold's
+//   release and read with nobody watching; the ask waits for the streaming, whose raise drops its answer and has the
+//   window ask again. `mawsd`'s own words for a failed route stay in
 //   main's log; a window is told a fixed sentence. Each
 //   answer is stamped with the revision as it stood when the ask began, so an answer whose inputs moved under it is
 //   stamped below the raise that said so, and the window drops it and asks again.
@@ -13,7 +16,8 @@
 //   left the mirror or changed the ids it joins by, the reader's held listings changed (a share granted or withdrawn for
 //   the same member as much as another member's sign-in), the org state changed, main's remote records changed, or
 //   `mawsd` streams again. `peers.changed` says each rise with `reader` set where what the reader may see could have
-//   shrunk: a reader changed, a held listing or a remote record left, or the names changed.
+//   shrunk: a reader changed, a held listing or a remote record left, the names changed, or a listing main reads has a
+//   row that no longer publishes the spawner it did (a spawner made private: no held listing need leave for it).
 // - The hold: while some window watches some session (`peers.watch`), main holds the listing in `mawsd` under its own
 //   client (`peers.hold`), and asks again each time `mawsd` streams; at the last window's watch let go, or its page's end,
 //   main lets it go.
@@ -23,9 +27,10 @@
 // - Where a thread stands (`peers.standing`, M3): a read made for the ask, with no hold, for the renderer's guard before
 //   it starts an engine for a thread Peers showed (§9).
 // - The wake (`peers.wake`, M4; §9): a window names a stopped peer by its target and gives the text. Main finds the
-//   record by that target in its mirror and takes its session ids; the kept listing must hold one of them as a row of
-//   this Mac with `thread` set whose target, as this reader may see it, is that record; only then does main send
-//   `peers.send` to `mawsd`, naming the row's session. No window names a session to sminos. The receipt
+//   record by that target in its mirror, which must hold the engine session the window drew the peer with (a `/clear`
+//   since binds it to another conversation), as it still does after every read; the kept listing must hold that session
+//   as a row of this Mac with `thread` set whose target, as this reader may see it, is that record; only then does main
+//   send `peers.send` to `mawsd`, naming the row's session. No window names a session to sminos. The receipt
 //   (`peers.receipt`) asks `mawsd` whether a message the wake recorded is in that session's conversation yet, by the
 //   session main sent it to.
 import type { ClientRef } from '@shared/ipc/client';
@@ -33,7 +38,7 @@ import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/sch
 import type { OrgRows } from '@shared/ipc/schema/org';
 import type { MachineRef } from '@shared/machine/ref';
 import { addressOf } from '@shared/machine/address';
-import { peerStateOf, type PeersRead, type SminosRow, type WireListingRead } from '@shared/peers/model';
+import { type PeersRead, type SminosRow, type WireListingRead } from '@shared/peers/model';
 import type { SpineView } from '@shared/spine/view';
 import type { OrgSession } from '../org/session';
 import { namesOf, NO_NAMES, type RefOf } from './names';
@@ -52,6 +57,10 @@ export interface PeersDeps {
   onListingChanged(listener: () => void): () => void;
   /** Each time `mawsd` streams again (the `machine` host's `onStreaming`). */
   onStreaming(listener: () => void): () => void;
+  /** Whether `mawsd` streams now (the `machine` host's `streaming`). */
+  streaming(): boolean;
+  /** How long an ask waits for `mawsd` to stream before it is answered as a failure: the listing read's own budget. */
+  streamWaitMs: number;
   view: Pick<SpineView, 'records' | 'on'>;
   rows: { rows(): OrgRows; onRows(listener: () => void): () => void };
   session: Pick<OrgSession, 'current' | 'onChanged'>;
@@ -65,6 +74,8 @@ export interface PeersDeps {
 export interface Peers {
   /** The answer `peers.list` gives, for the session `bare` names on `machine`. */
   list(machine: MachineRef, bare: string): Promise<PeersRead>;
+  /** The answer `peers.standing` gives, for the remote lane B adapter's resume of a thread (§9). */
+  standing(machine: MachineRef, bare: string): Promise<Standing>;
   revision(): number;
   holding(): boolean;
   stop(): void;
@@ -86,8 +97,22 @@ export function startPeers(deps: PeersDeps): Peers {
   // ---- what the kept listing holds, for the arrival signal ----
 
   let listed = new Set<string>(); // the sessions of the last listing main was handed
+  let published = new Map<string, string>(); // its rows, by machine name and session, to the spawner each publishes
+  const rowKey = (row: SminosRow) => `${row.machine}\0${row.session}`;
   const heard = (read: WireListingRead) => {
-    if (read.ok) listed = new Set(read.rows.map((row) => row.session));
+    if (!read.ok) return;
+    listed = new Set(read.rows.map((row) => row.session));
+    const next = new Map<string, string>();
+    for (const row of read.rows) {
+      const spawner = row.origin?.spawnerSession;
+      if (typeof spawner === 'string') next.set(rowKey(row), `${row.by_machine ?? ''}\0${spawner}`);
+    }
+    // a row still listed that no longer publishes the spawner it did: an edge a window holds may be one the reader may
+    // no longer see, though no held listing left
+    const present = new Set(read.rows.map(rowKey));
+    const withdrawn = [...published].some(([key, spawner]) => present.has(key) && next.get(key) !== spawner);
+    published = next;
+    if (withdrawn) raise(true);
   };
 
   // ---- the hold ----
@@ -112,11 +137,18 @@ export function startPeers(deps: PeersDeps): Peers {
 
   // ---- the revision's sources ----
 
+  // asks that came while `mawsd` did not stream, each answered once it streams again (after its raise), its wait runs
+  // out, or main stops
+  const unstreamed = new Set<() => void>();
+  const streamed = () => {
+    for (const answer of [...unstreamed]) answer();
+  };
   offs.push(deps.onListingChanged(() => raise(false)));
   offs.push(
     deps.onStreaming(() => {
       if (held) hold(true); // a `mawsd` that streams again holds nothing of main's until asked
       raise(false);
+      streamed();
     }),
   );
 
@@ -186,10 +218,26 @@ export function startPeers(deps: PeersDeps): Peers {
   // ---- the answer ----
 
   const failure = (at: number, detail: string): PeersRead => ({ ok: false, revision: at, why: 'failed', detail });
+  // An ask while `mawsd` does not stream sends nothing: the link would keep the read for the next, where it would go out
+  // ahead of a hold's release. It is answered when `mawsd` streams again, below the raise that streaming makes, so the
+  // window drops it and asks again, and draws no failure meanwhile, as it drew none for a read the link kept. A `mawsd`
+  // that does not stream within the listing read's own budget, the bound that read had, is a failure the window draws
+  // with Try again (the streaming, when it comes, raises and the window asks again).
+  const unstreamedAnswer = (at: number): Promise<PeersRead> =>
+    new Promise((resolve) => {
+      const answer = () => {
+        clearTimeout(timer);
+        unstreamed.delete(answer);
+        resolve(failure(at, 'MAWS could not reach the listing.'));
+      };
+      const timer = setTimeout(answer, deps.streamWaitMs);
+      unstreamed.add(answer);
+    });
 
   async function list(machine: MachineRef, bare: string): Promise<PeersRead> {
     const at = revision; // the inputs read below are the ones of this revision or a later one: a later raise drops this answer
     if (!held) return { ok: false, revision: at, why: 'not-watching', detail: 'Peers are read only for a session a window watches.' };
+    if (!deps.streaming()) return unstreamedAnswer(at);
     const answer = await deps.invoke('peers.listing', undefined);
     if (!answer.ok) {
       deps.log(`peers: the listing was not answered: ${answer.error.code}`); // the code alone: the message may name a path
@@ -204,6 +252,7 @@ export function startPeers(deps: PeersDeps): Peers {
     let made = read();
     let shown = shownOf(made, machine, bare, rows);
     if (shown !== null && held && wantsHistory(rows, shown)) {
+      if (!deps.streaming()) return unstreamedAnswer(at);
       const history = await deps.invoke('peers.history', undefined);
       if (history.ok && history.value.ok) rows = withHistory(listing.rows, history.value.rows);
       made = read();
@@ -214,6 +263,16 @@ export function startPeers(deps: PeersDeps): Peers {
   }
 
   // ---- where a thread stands, before the renderer starts an engine for it (M3; §9) ----
+
+  // sminos's state words MAWS knows, as a standing; any other is unknown
+  const STANDING: ReadonlyMap<string, Standing> = new Map<string, Standing>([
+    ['busy', 'live'],
+    ['idle', 'live'],
+    ['waiting', 'live'],
+    ['stopped', 'stopped'],
+    ['retired', 'ended'],
+    ['gone', 'ended'],
+  ]);
 
   // From a read made for the ask (`peers.fresh`, which needs no hold), never the kept listing however new: a thread
   // retired a second before the owner types in its tab is ended. This Mac's session by its record's engine id, or a
@@ -230,9 +289,12 @@ export function startPeers(deps: PeersDeps): Peers {
     if (!listing.ok) return 'unknown';
     let row: SminosRow | undefined;
     if (machine === deps.local) {
-      const record = deps.view.records().find((r) => r.appId === bare);
+      const records = deps.view.records();
+      const record = records.find((r) => r.appId === bare);
       if (record === undefined || record.engineSessionId === null) return 'unknown';
-      for (const id of [record.engineSessionId, ...(record.continuedFrom ?? [])]) {
+      // a continued id another record holds as its current session is that record's conversation, never this one's
+      const continued = (record.continuedFrom ?? []).filter((id) => !records.some((r) => r.appId !== bare && r.engineSessionId === id));
+      for (const id of [record.engineSessionId, ...continued]) {
         row ??= listing.rows.find((r) => r.local && r.session === id);
       }
     } else {
@@ -241,8 +303,7 @@ export function startPeers(deps: PeersDeps): Peers {
       row = listing.rows.find((r) => targetOf(joins, r)?.target === address);
     }
     if (row === undefined) return 'ended';
-    const state = peerStateOf(row.state);
-    return state === 'ended' || state === 'stopped' ? state : 'live';
+    return STANDING.get(row.state) ?? 'unknown'; // a word newer than this MAWS admits no launch
   }
 
   // ---- the wake, and its receipt (M4; §9) ----
@@ -252,24 +313,27 @@ export function startPeers(deps: PeersDeps): Peers {
     noRecord: 'MAWS holds no record of this session; nothing was sent.',
     unread: 'Peers could not read sminos’s listing; nothing was sent.',
     notThread: 'sminos does not list it as a thread of this Mac; nothing was sent.',
+    moved: 'This session moved to another conversation since it was shown; nothing was sent.',
     unreached: 'MAWS lost its way to sminos while it sent; the message may already be recorded.',
   } as const;
   const refusedWake = (words: string): Woken => ({ outcome: 'refused', words, id: null });
   const sentTo = new Map<string, { appId: string; session: string }>(); // a recorded message's id: the session it went to
 
-  async function wake(machine: MachineRef, bare: string, text: string): Promise<Woken> {
+  // `drawn`: the engine session the window drew the peer with; main sends to no other.
+  async function wake(machine: MachineRef, bare: string, drawn: string, text: string): Promise<Woken> {
     if (machine !== deps.local) return refusedWake(WAKE.notHere);
     const record = deps.view.records().find((r) => r.appId === bare);
     if (record === undefined || record.engineSessionId === null) return refusedWake(WAKE.noRecord);
+    if (record.engineSessionId !== drawn) return refusedWake(WAKE.moved); // a `/clear` bound it to another before main heard the ask
     const answer = await deps.invoke('peers.listing', undefined);
     if (!answer.ok) deps.log(`peers: the wake's listing was not answered: ${answer.error.code}`);
     const listing = answer.ok ? answer.value : null;
     if (listing === null || !listing.ok) return refusedWake(WAKE.unread);
     heard(listing);
     const resolve = await refOf();
-    // after every read, the record still holds the session it held when the owner asked: never one it continued from,
-    // which can be reopened as a record of its own before main hears of it, nor another a `/clear` bound it to (§9)
-    const session = record.engineSessionId;
+    // after every read, the record still holds the session the owner asked for: never one it continued from, which can
+    // be reopened as a record of its own before main hears of it, nor another a `/clear` bound it to (§9)
+    const session = drawn;
     if (deps.view.records().find((r) => r.appId === bare)?.engineSessionId !== session) return refusedWake(WAKE.notThread);
     const joins = joinsOf({ local: deps.local, records: deps.view.records(), held: deps.rows.rows().rows, remote: deps.remote.records(), refOf: resolve });
     const row = listing.rows.find((r) => r.local && r.session === session);
@@ -328,11 +392,12 @@ export function startPeers(deps: PeersDeps): Peers {
   });
   deps.register('peers.touch', () => dirty('turn-ended'));
   deps.register('peers.standing', async ({ appSessionId }, { target }) => ({ standing: await standing(target, appSessionId) }));
-  deps.register('peers.wake', ({ appSessionId, text }, { target }) => wake(target, appSessionId, text));
+  deps.register('peers.wake', ({ appSessionId, session, text }, { target }) => wake(target, appSessionId, session, text));
   deps.register('peers.receipt', async ({ appSessionId, id }, { target }) => ({ seen: await receipt(target, appSessionId, id) }));
 
   return {
     list,
+    standing,
     revision: () => revision,
     holding: () => held,
     stop() {
@@ -343,6 +408,7 @@ export function startPeers(deps: PeersDeps): Peers {
       if (held) hold(false);
       held = false;
       stopped = true;
+      streamed();
     },
   };
 }

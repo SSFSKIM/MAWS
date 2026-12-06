@@ -4,7 +4,9 @@ What a second repository reads of the Task Board, frozen at one revision of dope
 X6 of `docs/doperpowers/specs/2026-11-27-task-board-design.md`; its child B1's execution document
 `docs/doperpowers/plans/2026-11-27-task-board-b1.md`, §1 to §3 and §5, gate G1; from version 6 its child B6's,
 `docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md`, §23 and §24; from version 7 its child B7's,
-`docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md`, §29 and §30). Every file here is written by
+`docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md`, §29 and §30; from version 8 its child B8's,
+`docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md`, §38 and §39, and from version 9 §43 and §44). Every file
+here is written by
 `sminos/tests/tasks-contract.gen.py`, by hand from those documents, never by an implementation;
 `sminos/tests/test_tasks_contract.py` holds sminos to it. A change after the set is published is a ruling of the
 composite's writer, and raises `version` in `MANIFEST.json`.
@@ -25,7 +27,7 @@ composite's writer, and raises `version` in `MANIFEST.json`.
 | `examples/invalid.json` | lines the schema refuses, and the door with them (exit 2, nothing applied), in the same shape |
 | `grammar/texts.md` | the notice, the ended line, the start line and what `remind` prints: their grammar and the pattern a reader matches |
 | `grammar/texts.examples.json` | each form with the fields it was built from |
-| `grammar/texts.near-misses.json` | texts close to a second- or third-form notice that no form's pattern reads |
+| `grammar/texts.near-misses.json` | texts close to a notice of the second form or a later one that no form's pattern reads |
 | `fixtures/<case>/` | one step: `case.json` `{name, covers, now, session, argv, stdin, world, exit, stdout, stderr}` and, where the step needs them, `cwd` and `stdinFile`; `before/` and `after/` (each a `$SMINOS_HOME`); `src/` and `stdin.bin` where `case.json` names them |
 
 The schemas are JSON Schema 2020-12 held to the question sheet's subset (`type`, `properties`, `required`,
@@ -257,8 +259,56 @@ a reader's `waiting` row are closed; a line with a field its act does not list i
   that is no session, `sminos task done|decline <id> --attach F` and the human's `sminos task comment <id> --attach
   F` stage each file and name it in the line they make. A door before version 7 refuses a whole call that holds a
   line with `files` (exit 2): a surface sends one only where a reader on the same connection says `set` 7 or more.
+- **Deferring** (version 8; B8's §38). The human's `defer` puts an open task off, to a day or with no date. Its line
+  is `{"v","key","act":"defer","task","revision","text","until","wake"}`: `until` null or a `YYYY-MM-DD` the calendar
+  has (`2026-02-30` is refused whole, exit 2: `examples/rejected.json`), `text` the note, 0 to 10,000 characters, and
+  no `files`. After the key's check, its order: an unknown id; a task not open, `closed`; another revision, `stale`;
+  a day not after the machine's date (the local date of the machine the store is on, read when the line is
+  applied), `refused` with `until-past`, kept by its key. Applied: the task stays open at its revision; `acts` + 1;
+  an outcome of the kind `comment` (an outcome's `kind` stays one of three, so every reader before this version
+  reads it, as a comment), `form` 4 and its own `deferred`, `{"until"}`, and no entry in `comments`; the task's
+  `deferred` is `{seq, at, until, text, outcome}`, replacing one that stood; `updatedAt`; `state`, `revision`,
+  `closed`, `comments`, `agentSeq` and `seenSeq` untouched. Its wake is the line's, false where the line gives none,
+  whatever the class, and a running target is told `now` whatever the class; otherwise the telling is any act's.
+  `undefer` (`{"v","key","act":"undefer","task"}`) answers `unknown`, `closed`, `open` for an open task with no
+  deferral standing, or `applied`: `deferred` null and `updatedAt`, and nothing else: no outcome, nothing sent.
+  A done, a decline, a withdrawal and either reopen set `deferred` to null in their own step; a revise and a
+  comment leave it. **A deferral stands** where the task is open, no outcome of a done or a decline and no reopen
+  has a `seq` above the record's (an older sminos closes a deferred task and leaves the record), and the day is null
+  or after the machine's date; nothing is written when the day comes. The readers give every task `deferred`, the
+  record that stands at the read or null, and every outcome and `waiting` row its `deferred`, null but on a
+  deferral's. The text form of `list` prints every open task, those whose deferral stands after the others, each
+  ending `deferred until <day>` or `deferred, no date`; `show` says the same under its times and prints each
+  deferral in the history; `status` (the tasks' mod's read) counts no task whose deferral stands. `sminos task defer
+  <id>[@<revision>] [--until D] [--note N] [--wake|--no-wake] [--key K]` and `sminos task undefer <id> [--key K]`,
+  from a terminal that is no session, are the two lines made for the human, as `done` is. A door before version 8
+  refuses a whole call that holds either line (exit 2). A deferral that is to stand in this set names a day in 2099,
+  so the set reads alike on any clock while it is pinned.
+- **How a task closes** (version 9; B8's §43). Any session marks an open task done once its act is done:
+  `sminos task done <id> --note N` inside a session, the note required, no revision, key, wake or file. The task is
+  done and its `closed` carries `by`, the closer `{thread, session, alias, project}` (the session, its thread or
+  null, its alias and project in the membership it had, each null where none). Where the session is the task's
+  target the done is its own: the same closing is appended to the task's `closings`, and nothing else changes; nobody
+  is told. Else it is another session's: `acts` + 1 and an outcome of kind `done`, its text the note, its wake true
+  for a blocking task and false otherwise, `form` 5 and `by` the closer, told as the human's done with no wake choice
+  would be, in the notice's fifth form. Any session reopens a done task with `sminos task reopen <id> --comment C`,
+  open at the next revision, `closed` null, the comment entered; where it is not the task's target, `acts` + 1 and an
+  outcome of kind `comment` with no words, wake false, `form` 6 and `by` the closer, which the comment's `outcome`
+  names, told in the sixth form and never woken for. No door line makes a form-5 or form-6 outcome, so no verdict
+  names one. The human's `dismiss` (`{"v","key","act":"dismiss","task","revision","text"}`, no `wake`, no `files`)
+  answers `unknown`, `closed`, `stale` or `applied` (state `done`): the closing `{how: "done", seq, at, text,
+  dismissed: true}`, the same appended to `closings`, a deferral ended, `updatedAt`, and nothing else: no outcome,
+  nobody told. `closings` is optional in the store, never changed by a reopen of any sminos, so a closing that made
+  no outcome is not lost when an older one reopens the task; a human's reopen keeps `dismissed` and `by` in its
+  `was`. The readers give every outcome and `waiting` row `by`, the closer where it reads and null otherwise (the
+  human's acts among them); every task `closings`, `[]` where none, each entry a dismissal (given without `by`) or a
+  session's done (given without `dismissed`), the others passed over; and `closed` as stored but with `by` only where
+  it reads and `dismissed` only where it is true. A closing or an outcome with no `by` that reads is the human's.
+  `sminos task dismiss <id>[@<revision>] [--note N] [--key K]`, from a terminal that is no session, is the line made
+  for the human. A door before version 9 refuses a whole call that holds a `dismiss` line (exit 2), and tells an
+  outcome of form 5 or 6 in the first form as the human's done or comment.
 - **What `remind` prints** is `grammar/texts.md`'s `remind`: the keys line is empty when nothing waits, and a
-  start line with neither part prints nothing after it.
+  start line with no part prints nothing after it.
 
 ## Versions
 
@@ -312,6 +362,39 @@ a reader's `waiting` row are closed; a line with a field its act does not list i
   `examples/show.json` a wordless comment; `examples/invalid.json` and `rejected.json` lines with files. Every
   existing fixture's `before` and `after` are as they were; a reader's answer in one says `set` 7. The store's
   `version` stays 1.
+- **8** (2026-12-04, the Task Board's child B8): deferring. A task's `deferred`, optional in the store and given by
+  every reader as the deferral that stands or null; an outcome's `deferred` and `form` 4, given always (null but on
+  a deferral's), on a reader's outcome and a `waiting` row; the door's `defer` (its verdicts `applied`, `stale`,
+  `closed`, `unknown`, `refused` with `until-past` or `key-reused`) and `undefer` (`applied`, `open`, `closed`,
+  `unknown`, `refused` with `key-reused`); `sminos task defer` and `undefer`; the notice's fourth form `[tasks v4]`
+  with its pattern, examples (which carry `until`) and near-misses, and the word `deferred` in the start line and
+  the ended line; `set` 8 (the schemas' `set` stays an integer of at least 7). An outcome's `kind` keeps its three values.
+  New fixtures: a defer to a day with a note, with no date, of a blocking task with no wake asked, with the wake
+  asked of a MAWS-run asker, of a task already deferred, the same line twice, `stale`, `closed`, `unknown`,
+  `until-past`; an undefer, one `open` for a task never deferred and one for a task whose day has come, one
+  `closed`; a done on a deferred task; `list --json` over a deferral that stands, one whose day has come and one an
+  older sminos left; a `tell` of a deferral's outcome in the fourth form; `defer` and `undefer` from a terminal; and a
+  `remind` naming a deferral. Every existing fixture's `before` and `after` are as they were; a reader's answer in
+  one says `set` 8 and gives `deferred`. The store's `version` stays 1.
+- **9** (2026-12-05, the Task Board's child B8, its owner's rulings R49 and R50): how a task closes. A closing's
+  `by` and `dismissed`, and a task's `closings`, optional in the store; an outcome's `by` and `form` 5 and 6, an
+  agent's comment's `outcome` naming another session's reopen; the door's `dismiss` (its verdicts `applied`, `stale`,
+  `closed`, `unknown`, `refused` with `key-reused`); a session's `done` and any session's `reopen`; `sminos task
+  dismiss`; on the readers `by` on every outcome and `waiting` row and `closings` on every task, required, and a
+  closing's two members, optional; the notice's fifth form `[tasks v5]` and sixth `[tasks v6]` with their patterns,
+  examples (which carry `by`) and near-misses, the start line's sentences `others` and `reopened`, and the ended
+  line's word `reopened`; `set` 9 (the schemas' `set` stays an integer of at least 7). An outcome's `kind`, a task's
+  `state` and a closing's `how` keep their values. New fixtures: a session's done of a blocking and of a needed task
+  another session asked, running; of one whose asker is stopped; of a subagent's task; of its own task; of a
+  deferred task; with no note, with `--key`, and of a closed task; a reopen by a session that did not ask, its asker
+  running and stopped; a session's reopen of its own task another session marked done, of one it marked done itself
+  and of a dismissed one; a session's reopen of a declined task, and a `revise` and a `withdraw` by a session that
+  did not ask; a `dismiss` with a note, with none and of a deferred task, `stale`, `closed`, `unknown`, the same
+  line twice and another under its key; the human's reopen of a dismissed task; `sminos task dismiss` from a
+  terminal and inside a session; a `tell` of a fifth-form outcome and one naming a reopen's outcome; two `remind`s
+  with other sessions' acts; and `list --closed --json` and `show --json` over the three closings. Every existing
+  fixture's `before` and `after` are as they were; a reader's answer in one says `set` 9 and gives `by` and
+  `closings`. The store's `version` stays 1.
 
 ## Pinning
 

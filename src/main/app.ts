@@ -145,6 +145,7 @@ import { shutdownSteps } from './lifecycle/shutdown';
 import { startReaper } from './lifecycle/reaper'; // the quit reaper
 import { flushSessions } from './lifecycle/flush-sessions'; // the quit reaper's flush
 import { session as electronSession } from 'electron'; // the quit reaper's flush: `session` below is the org's
+import { REQUEST_TIMEOUT_MS } from '@shared/host/host-supervisor';
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
 import { ENGINE_PROVISIONAL_WINDOW_CAPABILITY, MACHINE_DELIVERY_CAPABILITY, MACHINE_RENDER_CAPABILITY } from '@shared/host/socket-protocol'; // P5 O5 M4; P5 O7 M5c: delivery; tail-first
 // E11 end
@@ -519,6 +520,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // The org rows (made below, over the spine's view) say which of a machine's sessions are lane A: O9's, never placed here.
   let laneOfRow: (machine: MachineRef, session: string) => 'A' | 'B' | null = () => null;
   let othersRow: (machine: MachineRef, session: string) => boolean = () => false; // board #525
+  // the Peers spec (§9): a thread's standing for a send's resume, Peers' own read (started below); unread until then
+  let standingOf: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> = async () => 'unknown';
   const artifactMachines = new ArtifactMachines(); // P5 O7 M5a (src/main/artifacts/machines.ts)
   // P5 O4 M2: the window that shows a page, for the connectors' window veto (P5 O7 M5c: per RL2 machine too)
   const windowShownOf = (client: ClientRef) => {
@@ -531,6 +534,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     layout,
     laneOf: (machine, session) => laneOfRow(machine, session),
     othersOf: (machine, session) => othersRow(machine, session), // board #525
+    standing: (machine, session) => standingOf(machine, session), // the Peers spec, §9
     remote: (ref) => machines.remote(ref),
     onRemote: (listener) => machines.onRemote(listener),
     emit: (machine, name, payload) => void emitFrom(machine, name, payload),
@@ -801,6 +805,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     invoke: (name, input) => bus.invoke(name, input, { client: mainClient }) as never,
     onListingChanged: (listener) => bus.onEmitted('peers.listingChanged', () => listener()),
     onStreaming: (listener) => hosts.onStreaming('machine', listener),
+    streaming: () => hosts.streaming('machine'),
+    streamWaitMs: COMMAND_BUDGETS_MS['peers.listing'] ?? REQUEST_TIMEOUT_MS, // as the supervisor bounds the read
     view,
     rows: { rows: () => remoteRows.rows(), onRows: (listener) => (rowsListeners.add(listener), () => void rowsListeners.delete(listener)) },
     session,
@@ -809,6 +815,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     register: registerMainHandler,
     log: (line) => console.log(line),
   });
+  standingOf = (machine, session) => peers.standing(machine, session);
   shutdown.add('peers', () => peers.stop());
   // P5 O8 M6b: a session's reach (src/main/org/policy.ts): another machine's over its link, this Mac's over its own
   // endpoint's local door (mawsd's main-only endpoint.local.*, through main's own route); after each act the rows read

@@ -7,8 +7,13 @@
 // whole list on the Closed tab; "Newest" and "Oldest" are the id's number, the order of creation. Nothing here decides
 // what a surface keeps: the app keeps the whole view (`BoardViewSchema`) and the page each tab's class and sort alone
 // (`pageKept`), since the page stores nothing the board sent (W17).
+//
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, L18): the deferred open tasks are
+// the Open tab's other half, Later, drawn by the same rule under the same class headings with the Open tab's filters and
+// sort; under the board's own order a class's rows stand by their day, the soonest first, those with no date last. No
+// view is added, so what a surface keeps does not change.
 import * as z from 'zod';
-import { setTakesReopen, type BoardTask } from './model';
+import { isDeferred, setTakesReopen, type BoardTask } from './model';
 import { boardOrder, byNumber, closedOrder } from './order';
 
 export const OPEN_SORTS = ['board', 'updated', 'newest', 'oldest', 'due'] as const;
@@ -119,22 +124,44 @@ function sorted(tasks: readonly BoardTask[], sort: OpenSort | ClosedSort): Board
 /** The sort a tab draws: "Recently updated" reads as the board's order over a sminos older than the set's version 6 (W18). */
 export const openSortOf = (sort: OpenSort, set: number | undefined): OpenSort => (sort === 'updated' && !setTakesReopen(set) ? 'board' : sort);
 
-/**
- * The Open tab's rows under their class headings, each heading with a row under it, in the class's order; how many are
- * shown; and how many open tasks the filters and the search hide, the blocking ones apart (K24). `set` is the read's.
- */
-export function openRows(
-  tasks: readonly BoardTask[],
-  view: BoardView['open'],
-  search: string,
-  set: number | undefined,
-): { groups: { class: BoardClass; rows: BoardTask[] }[]; shown: number; hidden: { open: number; blocking: number } } {
-  const open = tasks.filter((task) => task.state === 'open');
-  const rows = sorted(filtered(open, view.filters, search), openSortOf(view.sort, set));
+type Grouped = { groups: { class: BoardClass; rows: BoardTask[] }[]; shown: number; hidden: { open: number; blocking: number } };
+
+// A tab's open tasks under their class headings, each heading with a row under it, in the class's order; how many are
+// shown; and how many of the tab's tasks the filters and the search hide, the blocking ones apart (K24)
+function grouped(tab: readonly BoardTask[], view: BoardView['open'], search: string, order: (tasks: readonly BoardTask[]) => BoardTask[]): Grouped {
+  const rows = order(filtered(tab, view.filters, search));
   const shown = new Set(rows.map((task) => task.id));
   const groups = BOARD_CLASSES.map((name) => ({ class: name, rows: rows.filter((task) => task.class === name) })).filter((group) => group.rows.length > 0);
-  const hidden = open.filter((task) => !shown.has(task.id));
+  const hidden = tab.filter((task) => !shown.has(task.id));
   return { groups, shown: rows.length, hidden: { open: hidden.length, blocking: hidden.filter((task) => task.class === 'blocking').length } };
+}
+
+/**
+ * The Open tab's rows under their class headings, each heading with a row under it, in the class's order; how many are
+ * shown; and how many open tasks the filters and the search hide, the blocking ones apart (K24). `set` is the read's. A
+ * deferred task is Later's, not Open's (B8's L18).
+ */
+export function openRows(tasks: readonly BoardTask[], view: BoardView['open'], search: string, set: number | undefined): Grouped {
+  const open = tasks.filter((task) => task.state === 'open' && !isDeferred(task));
+  return grouped(open, view, search, (rows) => sorted(rows, openSortOf(view.sort, set)));
+}
+
+// Under the board's own order, Later's rows within a class stand by their day, the soonest first, no date last, then by
+// the id's number (B8's L18); the day is written YYYY-MM-DD, so its text orders as the calendar does
+const byDay = (a: BoardTask, b: BoardTask): number => {
+  const x = a.deferred?.until ?? UNDATED;
+  const y = b.deferred?.until ?? UNDATED;
+  return x < y ? -1 : x > y ? 1 : byNumber(a.id, b.id);
+};
+
+/**
+ * The Later tab's rows (B8's L18, K43): the deferred open tasks, in the same answer's shape as the Open tab's and under
+ * its filters, its search and its sort, but for the board's own order, which stands a class's rows by their day.
+ */
+export function laterRows(tasks: readonly BoardTask[], view: BoardView['open'], search: string, set: number | undefined): Grouped {
+  const later = tasks.filter((task) => task.state === 'open' && isDeferred(task));
+  const sort = openSortOf(view.sort, set);
+  return grouped(later, view, search, (rows) => (sort === 'board' ? [...rows].sort(byDay) : sorted(rows, sort)));
 }
 
 /** The Closed tab's rows in its sort, how many are shown, and how many closed tasks the filters and the search hide. */

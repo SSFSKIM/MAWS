@@ -62,7 +62,7 @@ export class TaskMachine {
       `#!/bin/sh\n${knob('FAKE_SMINOS_BOARD_HEARD', 'heard.jsonl')} ${knob('FAKE_SMINOS_TARGETS', 'targets.json')} ${knob('FAKE_SMINOS_BOARD_SHIFT', 'shift')} ${knob('FAKE_SMINOS_BOARD_HOLD', 'hold')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS_BOARD)} "$@"\n`,
     );
     chmodSync(launcher, 0o755);
-    copyFileSync(join(TASK_BOARD_SET, 'MANIFEST.json'), join(knobs, 'types', 'tasks', 'MANIFEST.json')); // the door's version: the pin's, 7
+    copyFileSync(join(TASK_BOARD_SET, 'MANIFEST.json'), join(knobs, 'types', 'tasks', 'MANIFEST.json')); // the door's version: the pin's
     const env = machine.env;
     delete env.MAWS_FLEET_STORE;
     Object.assign(env, { MAWS_SMINOS_CLI: launcher, MAWS_STORE_TASKS: '1', MAWS_TASK_BOARD: '1', MAWS_TASK_BOARD_WAKE: '0' });

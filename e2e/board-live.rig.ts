@@ -22,7 +22,7 @@
 // variable has a default (test/support/board-app-live.ts, BoardAppConfig): BOARD_APP_DOPERPOWERS (the git source cloned,
 // the public repository), BOARD_APP_DOPERPOWERS_REF (main), BOARD_APP_OUT (test-results/board-app-live, a new
 // directory), BOARD_APP_CLAUDE (`claude` on PATH, else ~/.local/bin/claude), BOARD_APP_BUDGET (US$1.00), BOARD_APP_UNTIL
-// (22, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
+// (30, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
 // it on its gateway route through a model stand-in of the run's (e2e/support/model-stub.ts, the sheet's C5 run's), the
 // only base URL the engine's wrapper lets a launch carry; in a paid run it forwards every request to ClaudeUsage's relay
 // under Haiku and refuses any whose bound would pass the cap, the relay looked at first, from this process. No file
@@ -42,7 +42,14 @@
 // asker a session the plugin's own start hooks made a member. The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-
 // board-b7-files-html.md, M8) adds steps 15 to 22, the dry run's alone too: files the installed sminos copied, drawn and
 // attached in the built app, a block run in a sealed frame, and the sminos released before B7 over the store, after a
-// refusal to run on any installed board but the pinned set's or a later set's that keeps its acts (LATER_SETS). The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
+// refusal to run on any installed board but the pinned set's or a later set's that keeps its acts (LATER_SETS). The Task
+// Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3) adds steps 23 to 30, the dry run's alone
+// too: Defer and Move to Open in the built app against the installed plugin's door, a deferral the door tells `now` to
+// a session MAWS runs (the composite's A15), the day's turn by the zone the app runs its daemon under (L22), and `sminos
+// task defer` and `undefer` from the rig's shell. Its M6 adds steps 31 to 38, the dry run's alone too: another session's
+// done, any session's reopen and the person's Dismiss in the built app against the installed plugin's door, another
+// session's done and reopen made from the rig's shell under that session's id and sent to an asker MAWS runs (the
+// composite's A16), and `sminos task dismiss` from the shell. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
 // hosts, sweeps every process that carries the scratch's marks, and removes the scratch only when a scan shows none left.
 // The engine daemon's directory outside the scratch (/tmp/cc-daemon-<uid>) is listed before and after: nothing of this
 // run should start one, so a new entry of the scratch's name is a fault, removed only once the run's last step settled,
@@ -61,12 +68,14 @@ import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, cardTimesOf, doneFromCard, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, OLDER_SMINOS, PROBE_NAME, reopenMadeProblems, rowsDiagnostic, sendingsOf, shownFilePath, spendBreach, tasksNotices, textsOf, reopenEvidence, softFailure, withdrawnThenReopenedProblem, writerAliases, type Row } from '../test/support/board-live';
+import { dayInZone, deferOutcomeProblems, msToZoneMidnight, SET_B8, untilRowOf, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome } from '../test/support/board-live';
+import { dismissedProblems, doneNoticeProblems, nothingMadeProblems, oneMadeKey, OTHERS_DONE, reopenedHistoryProblems, runShellSteps, sessionActMadeProblems, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer } from '../test/support/board-live';
 import { media, pinStaged } from '../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../test/support/task-board-html';
 import { machineLoad } from '../test/support/latency-budget';
 import { holdsNotice, isNotice, type NoticeWant } from '../test/support/task-notice';
 import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
-import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, filesHeld, gitEnv, hookMember, logControl, logFileEvents, nothingStarted, membersOf, olderSminos, openTasks, readerSetOk, releasedSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, taskOf, type StoreTask } from '../test/support/board-live-run';
+import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, filesHeld, gitEnv, hookMember, logControl, logFileEvents, nothingStarted, membersOf, olderSminos, openTasks, readerSetOk, releasedSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeDigest, taskOf, type StoreTask } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
 import { haltWaitsWhen, refuseOnceHalted, until } from '../test/support/live-waits';
 import { appConfig, bridgeOf, doorBefore, engineProcessOf, engineWant, holderDeliveries, launchApp, removeDoorRecords, scratchDaemonLock, scratchDaemonWords, setSminosPlugin, startScratchDaemon, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
@@ -107,8 +116,22 @@ const B6_TYPED = { done: 'Signed and scanned.', decline: 'The pass is not mine t
 // tasks it assigns
 const B7_ASKER = '5eed0000-0000-4000-8000-0000000000c7';
 const B7_TITLES = { shown: 'Rotate the signing key', plain: 'Check the old key' };
+// B8's steps (23 to 30): S2, a second member beside S (an app session the steps start), the tasks they assign, and what
+// the person and the shell type
+const B8_SECOND = '5eed0000-0000-4000-8000-0000000000d9';
+const B8_TITLES = { first: 'Sign the berth contract', needed: 'Check the tide tables', second: 'Pay the harbour dues' };
+const B8_TYPED = { deferred: 'After the hull inspection.', done: 'Checked, all clear.', revised: 'Sign the berth contract for the winter' };
 // A Done's notice as the run looks for it: the second form (the set's version 6, B6), its note the human's words
 // a Done's notice as the run expects it: to the session that assigned the task itself (S1's, S2's), the asker's clause
+// B8's M6 steps (31 to 38): S2 and S3, two members beside S (an app session the steps start), each with an id of its own
+// first eight; the tasks S assigns, and what the sessions and the person write. The words the product draws that
+// BOARD_WORDS names under its own keys are written here as the plan's K53 and K55 give them
+const M6_SECOND = '5eed0002-0000-4000-8000-0000000000e2';
+const M6_THIRD = '5eed0003-0000-4000-8000-0000000000e3';
+const M6_TITLES = { blocking: 'Clear the customs form', own: 'Book the harbour pilot', dismissed: 'File the crew list', later: 'Order the fenders' };
+const M6_TYPED = { done: 'Cleared it at the port office.', own: 'Booked for Tuesday.', reopen: 'The form came back unsigned.', dismissed: 'Already filed by the agent.', later: 'Ordered with the last batch.', reopenLater: 'The fenders are the wrong size.', ownReopen: 'The pilot cancelled.' };
+const DISMISS_TITLE = 'Close it as done. Nobody is told.'; // K53
+const NOBODY_TOLD = 'Nobody was told.'; // K55
 const doneOf = (task: string, note: string): NoticeWant => ({ kind: 'done', task, words: note, clause: 'asker', agent: null });
 
 const boardPage = (page: Page) => page.locator('[data-region="page"][data-destination="taskBoard"]');
@@ -228,11 +251,12 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     let stepTimeline: (() => unknown) | null = null; // step 6's timeline of the launch, the tells and sminos's reading of the target
     // `b6Step`: one of the Task Board's B6 steps (9 to 14), the dry run's alone (M6's Decisions): the paid run's acceptance is B3's
     // `b7Step`: one of the Task Board's B7 steps (15 to 22), the dry run's alone as B6's are (B7's M8)
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, b6Step = false, b7Step = false }: { model?: boolean; b6Step?: boolean; b7Step?: boolean } = {}) => {
+    // `b8Step`: one of the Task Board's B8 steps (23 to 30), the dry run's alone as B6's are (B8's M3)
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, b6Step = false, b7Step = false, b8Step = false }: { model?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
-      if (!dry && (b6Step || b7Step)) {
-        log(label, { skipped: `${b6Step ? 'B6' : 'B7'}’s steps are the dry run’s: they need no model, and the paid run’s acceptance is B3’s` });
+      if (!dry && (b6Step || b7Step || b8Step)) {
+        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : 'B8'}’s steps are the dry run’s: they need no model, and the paid run’s acceptance is B3’s` });
         return false;
       }
       try {
@@ -1623,6 +1647,691 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         await b7Relaunch();
       }
     }, { b7Step: true });
+
+    // ---- 23 to 30: the Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3's Concrete Steps,
+    // the app's 1 to 8), the dry run's alone: Defer and Move to Open in the built app against the installed plugin's door,
+    // with no model but the stand-in's scripted turns. S is an app session the rig starts and holds (kept), so the door
+    // reads it as running while MAWS runs it and tells it `now` (the composite's A15), and its start line is read from its
+    // own transcript when the app starts it again; S2 is a session the rig made a member by the plugin's own start hooks,
+    // its stand-in gone (hookMember). Every agent's act is run from the rig's shell. The board holds the open tasks the
+    // steps before left, so each count is read as theirs (B8's base) and B8's own on top; what an act did not make is read
+    // as B6's steps read it. The app runs under the second zone from step 28 on.
+    const b8 = { first: '', needed: '', second: '' };
+    let b8Since = '';
+    let b8Base = { open: 0, blocking: 0 };
+    const s8 = () => made.sessions.get('S8')!;
+    const laterTab = () => boardPage(page()).getByRole('tab', { name: new RegExp(`^${BOARD_WORDS.later}`) });
+    const boardTabs = () => boardPage(page()).locator('[data-task-list] [role="tab"]');
+    const needsYou = async (sess: Session) => sidebarOf(page()).getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page(), sess.appId)}"]`);
+    const markOf = async (sess: Session) => (await sidebarRow(page(), { appSessionId: sess.appId })).getByRole('img', { name: TASK_FOR_YOU });
+    /** The board's counts as drawn: the Open tab's and the Tasks row's over B8's base, and the Later tab's. */
+    const b8Counts = async (want: { open: number; blocking: number; later: number }, timeout = MEASURED) => {
+      await expect(openTab(), 'the Open tab’s count').toHaveText(`${BOARD_WORDS.open}${b8Base.open + want.open}`, { timeout });
+      await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
+      await expect(tasksRow(page()).locator('[data-tasks-count="warning"]'), 'the Tasks row’s count of open blocking tasks').toHaveText(blocking(b8Base.blocking + want.blocking), { timeout });
+    };
+    /** A choice of a card's Defer menu pressed, its own wake box left as it opens: the line the door was handed (its day too), and its verdict. */
+    const deferFrom = async (id: string, item: 'tomorrow' | 'next-week' | 'no-date') => {
+      await cardButton(page(), id, BOARD_WORDS.defer).click(); // opens the menu: no act
+      const menu = page().locator(`[data-task-defer-menu="${id}"]`);
+      await expect(menu).toBeVisible({ timeout: 15_000 });
+      const wakeRow = menu.locator('[data-task-defer-wake]');
+      const wakeDrawn = (await wakeRow.count()) > 0;
+      if (wakeDrawn) await expect(wakeRow, 'the menu’s own wake box, clear at its opening').toHaveAttribute('data-state', 'unchecked');
+      refuseOnceHalted('an act');
+      const before = acts().length;
+      const pressedAt = Date.now();
+      await menu.locator(`[data-task-defer="${item}"]`).click();
+      const sent = await until(`the door handed a defer of ${id}`, 30_000, () => {
+        const fresh = acts().slice(before).filter((a) => a.act !== 'seen');
+        return fresh.length > 0 ? fresh : null;
+      });
+      const line = JSON.parse(sent[0]!.text) as { act: string; task: string; revision: number; text: string; until: string | null; wake: boolean | null };
+      return { sent, line, verdict: await verdict(sent[0]!), pressedAt, wakeDrawn };
+    };
+    /** A deferral's outcome, once what was sent for it has settled (`sent` true: a sending made; false: none, at once). */
+    const deferOutcomeOf = async (id: string, key: string, sent: boolean) =>
+      until(`${key}’s sending settled`, 30_000, async () => {
+        const o = ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key) as DeferOutcome | undefined;
+        return o !== undefined && (!sent || o.send?.state === 'sent') ? o : null;
+      }).catch(async () => ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key) as DeferOutcome | undefined);
+    /** S started again in the app by a message, as the person starts it: its start context once it names `act`, from its own transcript. */
+    const startLineOf = async (sess: Session, act: string) => {
+      if (await boardPage(page()).isVisible()) await backToTabs(page());
+      const from = rows(sess).length;
+      await say(sess, 'Reply with only OK.');
+      const text = await until(`${sess.name}’s start line naming ${act}`, TURN_MS, () => {
+        const context = hookContextFrom(rows(sess), from).map((c) => c.text).join('\n');
+        return startNamesProblems(context, [act], []).length === 0 ? context : null;
+      });
+      await idle(sess);
+      return text;
+    };
+    const b8Forbidden = [...Object.values(B8_TITLES), B8_TYPED.deferred, B8_TYPED.done];
+    // B8's two seconds, judged as B6's are on the machine as it was when B8's steps began
+    const b8Load = machineLoad();
+    const b8Started = Date.now();
+    const twoSeconds8 = (label: string, from: number) => {
+      const judged = latencyVerdict(label, Date.now() - from, 2_000, b8Load, b8Started);
+      expect(judged.problem, label).toBeNull();
+      return judged;
+    };
+    /** The app launched again under `zone`, the board on and read and shown. */
+    const zoneRelaunch = async (zone: string) => {
+      await relaunch(scratch, '1', { env: { TZ: zone } });
+      appProcesses(scratch, '1');
+      await boardReady(true);
+      await openBoard();
+    };
+
+    // ---- 23 (B8's 1): the installed reader at 8 or more; S an app session the rig holds, S2 a member; three tasks -------
+    await step(23, 'b8-assigned', async () => {
+      b8Since = new Date(Date.now() - 1_000).toISOString();
+      const { set } = await readerSetOk(scratch, SET_B8); // a SetupFault: the run stops here
+      const standing = await openTasks(scratch);
+      expect(standing.filter((t) => t.deferred).map((t) => t.id), 'no deferral before B8’s steps').toEqual([]);
+      b8Base = { open: standing.length, blocking: standing.filter((t) => t.class === 'blocking').length };
+      if (await boardPage(page()).isVisible()) await backToTabs(page()); // a New chat is made from the tabs, as step 0's S1 is
+      const sess = await startSession('S8', 'Reply with only OK.');
+      await idle(sess);
+      proven(sess);
+      const second = await hookMember(scratch, scratch.sminosPlugin, B8_SECOND);
+      writeFileSync(join(config.out, '23-member.json'), publicOf(JSON.stringify({ S: { session: sess.sid }, S2: { hooks: second.hooks.map((h) => ({ command: h.command, status: h.status })), member: second.member, after: second.after } }, null, 2)));
+      expect.soft(await stoppedMemberProblem(scratch, B8_SECOND), 'S2 a stopped member').toBeNull();
+      const assign = async (args: string[], asker: string) => {
+        const r = await shell(['task', 'assign', ...args], { CLAUDE_CODE_SESSION_ID: asker });
+        expect(r.status, r.stderr).toBe(0);
+        return /^(t[0-9]+) /.exec(r.stdout)![1]!;
+      };
+      b8.first = await assign(['--class', 'blocking', '--title', B8_TITLES.first], sess.sid);
+      b8.needed = await assign(['--class', 'needed', '--title', B8_TITLES.needed], sess.sid);
+      b8.second = await assign(['--class', 'blocking', '--title', B8_TITLES.second], B8_SECOND);
+      const tasks = await openTasks(scratch);
+      const target = (id: string) => tasks.find((t) => t.id === id)?.target;
+      // A15's first half: the door reads S, which MAWS runs, as running, so an act on its tasks tells it now
+      for (const id of [b8.first, b8.needed]) expect(target(id), `${id} asked by S, MAWS’s and running`).toMatchObject({ session: sess.sid, runner: 'maws', state: 'running' });
+      expect(target(b8.second), `${b8.second} asked by S2`).toMatchObject({ session: B8_SECOND });
+      writeFileSync(join(config.out, '23-list.txt'), publicOf((await shell(['task', 'list'])).stdout));
+      return { set, base: b8Base, ids: b8, session: sess.sid, second: { member: second.member, after: second.after }, targets: tasks.filter((t) => Object.values(b8).includes(t.id)).map((t) => ({ id: t.id, class: t.class, state: t.target.state, runner: t.target.runner })) };
+    }, { b8Step: true });
+
+    // ---- 24 (B8's 2): the three under Open, the tabs Open, Later, Closed; the Tasks row two more; S marked, in Needs you --
+    await step(24, 'b8-open', async () => {
+      await wide();
+      await openBoard();
+      await expect(boardTabs(), 'three tabs').toHaveText([new RegExp(`^${BOARD_WORDS.open}\\d+$`), new RegExp(`^${BOARD_WORDS.later}\\d+$`), BOARD_WORDS.closed], { timeout: 30_000 });
+      await openTab().click();
+      for (const id of Object.values(b8)) await expect(taskRow(page(), id), `${id} under Open`).toBeVisible({ timeout: 15_000 });
+      await b8Counts({ open: 3, blocking: 2, later: 0 });
+      await expect(await markOf(s8()), 'S’s row shows the task’s mark').toHaveText(TASK_MARK, { timeout: 15_000 });
+      await expect(await needsYou(s8()), 'S in Needs you').toHaveAccessibleName(/ · Task for you$/, { timeout: 15_000 });
+      await picture('24-open');
+      return { tabs: await boardTabs().allInnerTexts() };
+    }, { b8Step: true });
+
+    // ---- 25 (B8's 3): Defer's Tomorrow on the first blocking task, a note typed: under Later; told now; S unmarked ------
+    let b8Tomorrow = '';
+    await step(25, 'b8-tomorrow', async () => {
+      await idle(s8());
+      const before = await chatSince(scratch, b8Since);
+      await openBoard();
+      await openTab().click();
+      await choose(b8.first);
+      await noteField(page(), b8.first).fill(B8_TYPED.deferred);
+      const { sent, line, verdict: answered, pressedAt, wakeDrawn } = await deferFrom(b8.first, 'tomorrow');
+      expect(sent.map(actEvidence), 'one line, the Defer').toMatchObject([{ act: 'defer', task: b8.first, revision: 1 }]);
+      expect({ text: line.text, until: line.until }, 'the note and a day').toEqual({ text: B8_TYPED.deferred, until: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+      b8Tomorrow = line.until!;
+      // A15: applied and told now, the door reading S, which MAWS runs, as running
+      expect(answered, 'applied, told now').toMatchObject({ verdict: 'applied', told: 'now' });
+      // within the two seconds: gone from Open, S unmarked and out of Needs you, and under Later its row with its day
+      await b8Counts({ open: 2, blocking: 1, later: 1 });
+      await expect(taskRow(page(), b8.first), 'gone from Open').toHaveCount(0);
+      await expect(await markOf(s8()), 'S’s row shows no task’s mark').toHaveCount(0, { timeout: MEASURED });
+      await expect(await needsYou(s8()), 'S has left Needs you').toHaveCount(0, { timeout: MEASURED });
+      await laterTab().click();
+      await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(b8Tomorrow, Date.now(), BOARD_WORDS.untilRow), { timeout: MEASURED });
+      const underLater = twoSeconds8('the task under Later with its day, S unmarked, from the press', pressedAt);
+      await pick(b8.first);
+      await expect(taskCard(page(), b8.first).locator('[data-task-deferred]'), 'the card says so, its day').toHaveAttribute('data-task-deferred', b8Tomorrow, { timeout: 15_000 });
+      const shown = await taskOf(scratch, b8.first);
+      expect({ state: shown.state, revision: shown.revision, until: shown.deferred?.until }, 'open at revision 1, deferred to that day').toEqual({ state: 'open', revision: 1, until: b8Tomorrow });
+      const outcome = await deferOutcomeOf(b8.first, answered.outcome!, true);
+      expect(deferOutcomeProblems(outcome, { key: answered.outcome!, until: b8Tomorrow, text: B8_TYPED.deferred, session: s8().sid, sent: 'live' }), 'form 4, sent for the live alone').toEqual([]);
+      const fresh = await until('the deferral’s notice in the project’s log', 30_000, async () => {
+        const got = tasksNotices(newEvents(before, await chatSince(scratch, b8Since)));
+        return got.length > 0 ? got : null;
+      }).catch(async () => tasksNotices(newEvents(before, await chatSince(scratch, b8Since))));
+      expect(writers.events(fresh), 'one new tasks notice').toHaveLength(1);
+      expect(isNoticeTo(fresh[0]!, s8().sid) && typeof fresh[0]!.text === 'string' && isNotice(fresh[0]!.text, { kind: 'deferred', task: b8.first, words: B8_TYPED.deferred, clause: 'asker', agent: null, until: b8Tomorrow }), 'the deferral, its day and its note, to S').toBe(true);
+      await picture('25-later');
+      return { line: { ...actEvidence(sent[0]!), until: line.until }, wakeDrawn, verdict: answered, underLater, notices: fresh.length };
+    }, { b8Step: true });
+
+    // ---- 26 (B8's 4): S stopped; "No date" on the needed task: nothing sent, nothing due, no notice; S started again
+    // in the app, its start line naming both deferrals ------------------------------------------------------------------
+    await step(26, 'b8-no-date', async () => {
+      await stopSession(s8());
+      const before = await chatSince(scratch, b8Since);
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 26, ${b8.needed}`);
+      const quietFrom = { launches: launches(s8()), tells: tells().length };
+      await openBoard();
+      await openTab().click();
+      await choose(b8.needed);
+      const { sent, line, verdict: answered, pressedAt, wakeDrawn } = await deferFrom(b8.needed, 'no-date');
+      expect(sent.map(actEvidence), 'one line, the Defer, its wake not asked').toMatchObject([{ act: 'defer', task: b8.needed, revision: 1 }]);
+      expect(sent[0]!.wake ?? null, 'no wake asked').not.toBe(true);
+      expect({ text: line.text, until: line.until }, 'no day and no note').toEqual({ text: '', until: null });
+      expect(answered, 'applied, told at the next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
+      // within the two seconds: under Later, its row saying no date
+      await b8Counts({ open: 1, blocking: 1, later: 2 });
+      await laterTab().click();
+      await expect(taskRow(page(), b8.needed).locator('[data-task-until]'), 'no date on its row').toHaveText(BOARD_WORDS.noDateRow, { timeout: MEASURED });
+      const underLater = twoSeconds8('the needed task under Later with no date, from the press', pressedAt);
+      expect(deferOutcomeProblems(await deferOutcomeOf(b8.needed, answered.outcome!, false), { key: answered.outcome!, until: null, text: '', session: s8().sid, sent: 'none' }), 'nothing sent, nothing due').toEqual([]);
+      await quiet(15_000, nothingOf(s8(), quietFrom));
+      const after = await chatSince(scratch, b8Since);
+      expect(logControlProblems(before, after, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(writers.events(tasksNotices(newEvents(before, after))), 'no notice added').toEqual([]);
+      await openBoard();
+      await laterTab().click();
+      await picture('26-later-two');
+      const startLine = await startLineOf(s8(), `deferred ${b8.needed}`);
+      writeFileSync(join(config.out, '26-start-line.txt'), publicOf(startLine));
+      expect(startNamesProblems(startLine, [`deferred ${b8.first}`, `deferred ${b8.needed}`], b8Forbidden), 'S’s start line names both deferrals').toEqual([]);
+      return { line: { ...actEvidence(sent[0]!), until: line.until }, wakeDrawn, verdict: answered, underLater, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 27 (B8's 5): Move to Open on the first task: under Open and counted, S marked again; nothing made but the
+    // deferral's end ---------------------------------------------------------------------------------------------------
+    await step(27, 'b8-move-to-open', async () => {
+      const before = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b8Since) };
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 27, ${b8.first}`);
+      await openBoard();
+      await laterTab().click();
+      await pick(b8.first);
+      const pressedAt = Date.now();
+      const sent = await press(b8.first, BOARD_WORDS.moveToOpen);
+      expect(sent.map(actEvidence), 'one undefer, nothing else').toMatchObject([{ act: 'undefer', task: b8.first }]);
+      expect(JSON.parse(sent[0]!.text), 'its members, exactly').toEqual({ v: 1, key: expect.any(String), act: 'undefer', task: b8.first });
+      // within the two seconds: under Open, its row there, and S marked again
+      await b8Counts({ open: 2, blocking: 2, later: 1 });
+      await openTab().click();
+      await expect(taskRow(page(), b8.first), 'its row under Open').toBeVisible({ timeout: MEASURED });
+      await expect(await markOf(s8()), 'S’s row shows the task’s mark again').toHaveText(TASK_MARK, { timeout: MEASURED });
+      const underOpen = twoSeconds8('the task under Open, its row there, S marked again, from the press', pressedAt);
+      expect(await verdict(sent[0]!), 'applied').toMatchObject({ verdict: 'applied' });
+      expect((await taskOf(scratch, b8.first)).deferred ?? null, 'no deferral stands').toBeNull();
+      const after = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b8Since) };
+      writeFileSync(join(config.out, '27-sendings.json'), publicOf(reopenEvidence(writers, before, after, ownLine)));
+      expect(logControlProblems(before.log, after.log, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
+      expect(reopenMadeProblems(before, after).map(writers.text), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      await picture('27-moved-to-open');
+      return { underOpen, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 28 (B8's 6): S2's task deferred from the shell by the zone (L22): under Later while the app's daemon reads under
+    // the first zone; under Open once the app is launched again under the second; the store byte for byte the same -------
+    await step(28, 'b8-zones', async () => {
+      // the first zone's date must not turn while the step runs: a turn close ahead is waited out
+      const close = msToZoneMidnight(Date.now(), ZONES.behind.hours);
+      if (close < 5 * 60_000) await sleep(close + 5_000);
+      const turn = zoneTurn(Date.now());
+      await zoneRelaunch(ZONES.behind.name);
+      const revision = (await taskOf(scratch, b8.second)).revision;
+      const deferred = await shell(['task', 'defer', `${b8.second}@${revision}`, '--until', turn.until], { TZ: ZONES.behind.name });
+      expect(deferred.status, deferred.stderr).toBe(0);
+      expect(verdictLine(deferred.stdout), 'applied under the first zone').toMatchObject({ act: 'defer', verdict: 'applied', task: b8.second });
+      await b8Counts({ open: 1, blocking: 1, later: 2 }, 30_000);
+      await laterTab().click();
+      await expect(taskRow(page(), b8.second), 'S2’s task under Later').toBeVisible({ timeout: 15_000 });
+      await picture('28a-behind');
+      const digest = storeDigest(scratch);
+      await zoneRelaunch(ZONES.ahead.name);
+      await b8Counts({ open: 2, blocking: 2, later: 1 }, 30_000);
+      await openTab().click();
+      await expect(taskRow(page(), b8.second), 'S2’s task under Open, its day come').toBeVisible({ timeout: 15_000 });
+      expect(storeDigest(scratch), 'the store’s file as it was').toBe(digest);
+      await picture('28b-ahead');
+      writeFileSync(join(config.out, '28-zones.json'), publicOf(JSON.stringify({ zones: ZONES, turn, digest, verdict: verdictLine(deferred.stdout) }, null, 2)));
+      return { turn, digest };
+    }, { b8Step: true });
+
+    // ---- 29 (B8's 7): the needed task, under Later, marked done from its card with a note: closed as from Open; S started
+    // again, its start line naming the done ------------------------------------------------------------------------------
+    await step(29, 'b8-done', async () => {
+      await openBoard();
+      await laterTab().click();
+      await choose(b8.needed);
+      await noteField(page(), b8.needed).fill(B8_TYPED.done);
+      const box = taskCard(page(), b8.needed).getByRole('checkbox');
+      const boxDrawn = (await box.count()) > 0;
+      if (boxDrawn && (await box.isChecked())) await box.click();
+      const sent = await press(b8.needed, BOARD_WORDS.done);
+      expect(sent.map(actEvidence), 'one line, the Done, no wake').toMatchObject([{ act: 'done', task: b8.needed }]);
+      expect(sent[0]!.wake ?? null, 'no wake asked').not.toBe(true);
+      const answered = await verdict(sent[0]!);
+      expect(answered, 'applied, told at the next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
+      await b8Counts({ open: 2, blocking: 2, later: 0 });
+      await closedTab().click();
+      await expect(taskRow(page(), b8.needed), 'under Closed').toBeVisible({ timeout: 15_000 });
+      const shown = await taskOf(scratch, b8.needed);
+      expect({ state: shown.state, deferred: shown.deferred ?? null }, 'done, no deferral').toEqual({ state: 'done', deferred: null });
+      const done = (shown.outcomes ?? []).find((o) => o.key === answered.outcome);
+      expect({ kind: done?.kind, text: done?.text, send: done?.send ?? null, deferred: done?.deferred ?? null }, 'a done’s outcome, as any done’s').toEqual({ kind: 'done', text: B8_TYPED.done, send: null, deferred: null });
+      expect(done?.form, 'not a deferral’s form').not.toBe(4);
+      await picture('29-closed');
+      const startLine = await startLineOf(s8(), `marked ${b8.needed} done`);
+      writeFileSync(join(config.out, '29-start-line.txt'), publicOf(startLine));
+      expect(startNamesProblems(startLine, [`marked ${b8.needed} done`], b8Forbidden), 'S’s start line names the done').toEqual([]);
+      return { boxDrawn, line: actEvidence(sent[0]!), verdict: answered };
+    }, { b8Step: true });
+
+    // ---- 30 (B8's 8): `sminos task defer` and `undefer` from the rig's shell; stale after a revise, and a past day ------
+    await step(30, 'b8-terminal', async () => {
+      await openBoard();
+      const later = dayInZone(Date.now() + 30 * 86_400_000, 0); // after today in every zone
+      // the six commands in order, each held to its exit and its verdict, the revise to the line it prints
+      // (test/support/board-live.ts, shellDeferrals): the same sequence as the other rig's
+      const { ran, afterDefer: underLater } = await runShellDeferrals(shell, {
+        task: b8.first,
+        until: later,
+        title: B8_TYPED.revised,
+        asker: { CLAUDE_CODE_SESSION_ID: s8().sid },
+        // within the two seconds of the defer: under Later, its row with the day the command gave
+        afterDefer: async (returnedAt) => {
+          await b8Counts({ open: 1, blocking: 1, later: 1 });
+          await laterTab().click();
+          await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(later, Date.now(), BOARD_WORDS.untilRow), { timeout: MEASURED });
+          return twoSeconds8('the task under Later with its day, from the command’s return', returnedAt);
+        },
+      });
+      await b8Counts({ open: 2, blocking: 2, later: 0 });
+      await openTab().click();
+      await expect(taskRow(page(), b8.first), 'still under Open').toBeVisible({ timeout: 15_000 });
+      writeFileSync(join(config.out, '30-terminal.json'), publicOf(JSON.stringify({ later, ran }, null, 2)));
+      await picture('30-terminal');
+      return { later, underLater, ran };
+    }, { b8Step: true });
+    // ---- 31 to 38: the Task Board's B8, its M6 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M6's Concrete
+    // Steps, the app's 1 to 8), the dry run's alone, with no model but the stand-in's scripted turns: a session's done, any
+    // session's reopen and the person's Dismiss on the built app against the installed plugin's door. S is an app session
+    // the rig starts and holds (kept) for these steps, with one blocking task and no other so its mark is the task's, so
+    // the door reads it running while MAWS runs it and what is made for it is sent now (the composite's A16); it is stopped
+    // once, at step 35, and started again by a message for its start line. S2 and S3 are members the plugin's own start
+    // hooks make, their stand-ins gone. Every session's act is run from the rig's shell under that session's id. Counts
+    // are read over what the steps before left (M6's base); what an act did not make is read as B6's steps read it.
+    const m6 = { blocking: '', own: '', dismissed: '', later: '' };
+    let m6Since = '';
+    let m6Base = { open: 0, blocking: 0 };
+    const s9 = () => made.sessions.get('S9')!;
+    const asS = () => ({ CLAUDE_CODE_SESSION_ID: s9().sid });
+    const asS2 = { CLAUDE_CODE_SESSION_ID: M6_SECOND };
+    const asS3 = { CLAUDE_CODE_SESSION_ID: M6_THIRD };
+    /** The board's counts as drawn: the Open tab's and the Tasks row's over M6's base, and the Later tab's. */
+    const m6Counts = async (want: { open: number; blocking: number; later: number }, timeout = MEASURED) => {
+      await expect(openTab(), 'the Open tab’s count').toHaveText(`${BOARD_WORDS.open}${m6Base.open + want.open}`, { timeout });
+      await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
+      const count = tasksRow(page()).locator('[data-tasks-count="warning"]');
+      const blockingNow = m6Base.blocking + want.blocking;
+      if (blockingNow > 0) await expect(count, 'the Tasks row’s count of open blocking tasks').toHaveText(blocking(blockingNow), { timeout });
+      else await expect(count, 'no count of open blocking tasks on the Tasks row').toHaveCount(0, { timeout });
+    };
+    // M6's two seconds, judged as B6's are on the machine as it was when M6's steps began
+    const m6Load = machineLoad();
+    const m6Started = Date.now();
+    const twoSeconds6 = (label: string, from: number) => {
+      const judged = latencyVerdict(label, Date.now() - from, 2_000, m6Load, m6Started);
+      expect(judged.problem, label).toBeNull();
+      return judged;
+    };
+    /** The name the board draws for a session that closed a task (K54): its alias, or "session" and the first eight of its id. */
+    const boardName = (by: Closer) => by.alias ?? BOARD_WORDS.session(by.session);
+    const startsWith = (words: string) => new RegExp(`^${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+    /** An element's text as read once, its white space run together as Playwright's text checks read it. */
+    const drawnText = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
+    const put = (name: string, text: string) => writeFileSync(join(config.out, name), publicOf(text));
+    /** Every task's sendings and the log, read together: what an act made is read between two of these. */
+    const readMade = async () => ({ sendings: sendingsOf(await allShown()), log: await chatSince(scratch, m6Since) });
+    /** An outcome once a sending of it is recorded sent, or as it stands after 30 s (the check that reads it then says what is wrong). */
+    const sentOutcome = async (id: string, key: string) =>
+      until(`${key}’s sending`, 30_000, async () => {
+        const o = ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key);
+        return o?.send?.state === 'sent' ? o : null;
+      }).catch(async () => ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key));
+    const keysOf = async (id: string) => ((await taskOf(scratch, id)).outcomes ?? []).map((o) => o.key);
+    const printed = (r: { stdout: string }) => r.stdout.trim().split('\n').at(-1) ?? '';
+    /** A Dismiss pressed on the card shown, a note typed: drawn directly before Done with its title; the line the door was handed, and its verdict. */
+    const dismissFrom = async (id: string, note: string) => {
+      await noteField(page(), id).fill(note);
+      const button = cardButton(page(), id, 'Dismiss');
+      await expect(button, 'Dismiss on the card').toBeEnabled({ timeout: 15_000 });
+      await expect(button, 'Dismiss’s title').toHaveAttribute('title', DISMISS_TITLE);
+      const names = await taskCard(page(), id).locator('[data-task-acts] button').allInnerTexts();
+      expect(names.indexOf(BOARD_WORDS.done) - names.indexOf('Dismiss'), `Dismiss directly before Done: ${names.join(', ')}`).toBe(1);
+      const pressedAt = Date.now();
+      const sent = await press(id, 'Dismiss');
+      return { sent, line: JSON.parse(sent[0]!.text) as Record<string, unknown>, answered: await verdict(sent[0]!), pressedAt };
+    };
+    /** A closed row, under the Closed tab: who closed it (K54), its second line beginning with `words`. */
+    const closedRowSays = async (id: string, closer: 'person' | 'session' | 'dismissed', words: string) => {
+      await openBoard();
+      await closedTab().click();
+      const who = taskRow(page(), id).locator('[data-task-who]');
+      await expect(who, `${id}’s Closed row says who closed it`).toHaveAttribute('data-task-closer', closer, { timeout: MEASURED });
+      await expect(who).toHaveText(startsWith(words));
+    };
+    /** A card's history read whole: each entry's kind, its closer where it has one, its text and whether a line on a sending stands under it. */
+    const historyRead = (id: string) =>
+      taskCard(page(), id)
+        .locator('[data-task-event]')
+        .evaluateAll((all) => all.map((e) => ({ kind: e.getAttribute('data-task-event'), closer: e.getAttribute('data-task-closer'), text: e.textContent ?? '', sent: e.querySelector('[data-task-sent]') !== null })));
+    const m6Forbidden = [...Object.values(M6_TITLES), ...Object.values(M6_TYPED)];
+
+    // ---- 31 (M6's 1): the installed reader at 9 or more; S an app session the rig holds, S2 and S3 members; four tasks
+    // as S, its one blocking task marking it -----------------------------------------------------------------------------
+    await step(31, 'b8-closers-assigned', async () => {
+      m6Since = new Date(Date.now() - 1_000).toISOString();
+      const { set } = await readerSetOk(scratch, SET_B8_CLOSERS); // a SetupFault: the run stops here
+      const standing = await openTasks(scratch);
+      expect(standing.filter((t) => t.deferred).map((t) => t.id), 'no deferral before M6’s steps').toEqual([]);
+      m6Base = { open: standing.length, blocking: standing.filter((t) => t.class === 'blocking').length };
+      if (await boardPage(page()).isVisible()) await backToTabs(page()); // a New chat is made from the tabs, as step 0's S1 is
+      const sess = await startSession('S9', 'Reply with only OK.');
+      await idle(sess);
+      proven(sess);
+      const second = await hookMember(scratch, scratch.sminosPlugin, M6_SECOND);
+      const third = await hookMember(scratch, scratch.sminosPlugin, M6_THIRD);
+      const hooked = (m: typeof second) => ({ hooks: m.hooks.map((h) => ({ command: h.command, status: h.status })), member: m.member, after: m.after });
+      put('31-members.json', JSON.stringify({ S: { session: sess.sid }, S2: hooked(second), S3: hooked(third) }, null, 2));
+      expect.soft(await stoppedMemberProblem(scratch, M6_SECOND), 'S2 a stopped member').toBeNull();
+      expect.soft(await stoppedMemberProblem(scratch, M6_THIRD), 'S3 a stopped member').toBeNull();
+      const assign = async (args: string[]) => {
+        const r = await shell(['task', 'assign', ...args], asS());
+        expect(r.status, r.stderr).toBe(0);
+        return /^(t[0-9]+) /.exec(r.stdout)![1]!;
+      };
+      m6.blocking = await assign(['--class', 'blocking', '--title', M6_TITLES.blocking]);
+      m6.own = await assign(['--class', 'needed', '--title', M6_TITLES.own]);
+      m6.dismissed = await assign(['--class', 'needed', '--title', M6_TITLES.dismissed]);
+      m6.later = await assign(['--class', 'needed', '--title', M6_TITLES.later]);
+      const tasks = await openTasks(scratch);
+      // A16's first half: the door reads S, which MAWS runs, as running, so what is made for it is sent now
+      for (const id of Object.values(m6)) expect(tasks.find((t) => t.id === id)?.target, `${id} asked by S, MAWS’s and running`).toMatchObject({ session: sess.sid, runner: 'maws', state: 'running' });
+      await wide();
+      await openBoard();
+      await openTab().click();
+      for (const id of Object.values(m6)) await expect(taskRow(page(), id), `${id} under Open`).toBeVisible({ timeout: 15_000 });
+      await m6Counts({ open: 4, blocking: 1, later: 0 });
+      await expect(await markOf(s9()), 'S’s row shows the task’s mark').toHaveText(TASK_MARK, { timeout: 15_000 });
+      put('31-list.txt', (await shell(['task', 'list'])).stdout);
+      return { set, base: m6Base, ids: m6, session: sess.sid, second: second.member, third: third.member };
+    }, { b8Step: true });
+
+    // ---- 32 (M6's 2): S2's done of S's blocking task: refused with no note; with one, closed, "Done by" S2, S unmarked, the
+    // fifth form sent to S, the note in no event of the log, and `sminos task show` saying who ------------------------------
+    await step(32, 'b8-session-done', async () => {
+      const id = m6.blocking;
+      const digest = storeDigest(scratch);
+      const bare = await shell(['task', 'done', id], asS2);
+      expect(bare.status, `a session’s done with no note exits 2: ${bare.stderr.trim()}`).toBe(2);
+      expect(storeDigest(scratch), 'the store’s file as it was').toBe(digest);
+      const before = await chatSince(scratch, m6Since);
+      const keys = await keysOf(id);
+      await openBoard();
+      const done = await shell(['task', 'done', id, '--note', M6_TYPED.done], asS2);
+      const returnedAt = Date.now();
+      expect(done.status, done.stderr).toBe(0);
+      expect(printed(done), 'what the command prints').toBe(`${id} done`);
+      // within the two seconds: gone from Open, S unmarked, its Closed row and its card's closing saying a session marked it done
+      await m6Counts({ open: 3, blocking: 0, later: 0 });
+      await expect(await markOf(s9()), 'S’s row shows no task’s mark').toHaveCount(0, { timeout: MEASURED });
+      await closedRowSays(id, 'session', 'Done by ');
+      await pick(id);
+      const closing = taskCard(page(), id).locator('[data-task-closing]');
+      await expect(closing, 'the card’s closing says who').toHaveAttribute('data-task-closer', 'session', { timeout: MEASURED });
+      await expect(closing, 'with the note').toContainText(M6_TYPED.done, { timeout: MEASURED });
+      // what the row and the closing drew within the two seconds, kept to be held to S2's name once the store says it
+      const drawn = { row: drawnText(await taskRow(page(), id).locator('[data-task-who]').textContent()), closing: drawnText(await closing.textContent()) };
+      const closedIn = twoSeconds6('the task under Closed, S unmarked, its row and its card saying who, from the command’s return', returnedAt);
+      const read = sessionDoneProblems(await taskOf(scratch, id), { session: M6_SECOND, text: M6_TYPED.done, own: false, before: keys });
+      expect(read.problems, 'done, its closing S2’s with the note, one outcome made').toEqual([]);
+      const outcome = await sentOutcome(id, read.made!.key);
+      expect(sessionOutcomeProblems(outcome, { kind: 'session-done', by: M6_SECOND, asker: s9().sid, text: M6_TYPED.done, blocking: true }), 'form 5 by S2, sent to S as a notice that can wake').toEqual([]);
+      const after = await chatSince(scratch, m6Since);
+      expect(doneNoticeProblems(tasksNotices(newEvents(before, after)), { notice: { kind: 'session-done', task: id, words: '', clause: 'asker', agent: null }, session: s9().sid }).map(writers.text), 'one new tasks notice, another session’s done, to S').toEqual([]);
+      expect(wordsInLogProblems(after, [M6_TYPED.done]).map(writers.text), 'the note in no event of the log').toEqual([]);
+      // the name the row and the card drew within the two seconds, held to S2's as the store records it
+      const by = (await taskOf(scratch, id)).closed!.by!;
+      expect(drawn.row, 'the Closed row named S2').toMatch(startsWith(`Done by ${boardName(by)}`));
+      expect(drawn.closing, 'the card’s closing named S2').toContain(`Done by ${boardName(by)}`);
+      await expect(closing.locator('[data-task-sent]'), 'the line on what was sent to S').toHaveCount(1, { timeout: 15_000 });
+      await picture('32-session-done');
+      const text = (await shell(['task', 'show', id])).stdout;
+      put('32-show.txt', text);
+      expect(showClosedProblems(text, { who: showWho(by), note: M6_TYPED.done }), '`sminos task show` says S2 marked it done, with the note').toEqual([]);
+      return { closedIn, by: { alias: by.alias }, outcome: { key: outcome?.key, form: outcome?.form, send: outcome?.send ?? null } };
+    }, { b8Step: true });
+
+    // ---- 33 (M6's 3): S3 reopens it with a comment: under Open, Updated, at revision 2, S marked again; the history keeps
+    // S2's done; one outcome of form 6 by S3 sent to S for the live alone, nothing else moved; S3's withdraw and revise
+    // refused ---------------------------------------------------------------------------------------------------------
+    await step(33, 'b8-session-reopen', async () => {
+      const id = m6.blocking;
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 33, ${id}`);
+      await openBoard();
+      const reopened = await shell(['task', 'reopen', id, '--comment', M6_TYPED.reopen], asS3);
+      const returnedAt = Date.now();
+      expect(reopened.status, reopened.stderr).toBe(0);
+      expect(printed(reopened), 'what the command prints').toBe(`${id} reopened: revision 2`);
+      // within the two seconds: under Open, its row marked Updated
+      await m6Counts({ open: 4, blocking: 1, later: 0 });
+      await openTab().click();
+      await expect(taskRow(page(), id).locator('.transcript-badge'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
+      const openIn = twoSeconds6('the task under Open and marked Updated from the command’s return', returnedAt);
+      await expect(await markOf(s9()), 'S’s row shows the task’s mark again').toHaveText(TASK_MARK, { timeout: MEASURED });
+      const shown = await taskOf(scratch, id);
+      expect({ state: shown.state, revision: shown.revision }, 'open at revision 2').toEqual({ state: 'open', revision: 2 });
+      const made = oneMadeKey(before.sendings, shown);
+      expect(made.problems, 'one outcome made').toEqual([]);
+      const outcome = await sentOutcome(id, made.key!);
+      expect(sessionOutcomeProblems(outcome, { kind: 'session-reopen', by: M6_THIRD, asker: s9().sid, revision: 2 }), 'form 6 by S3, no words, no wake, sent to S for the live alone').toEqual([]);
+      const after = await readMade();
+      put('33-sendings.json', reopenEvidence(writers, before, after, ownLine));
+      expect(sessionActMadeProblems(before, after, ownLine, { task: id, key: made.key!, kind: 'session-reopen', asker: s9().sid }).map(writers.text), 'that outcome and no other, nothing moved, the reader calibrated, one new tasks notice: another session’s reopen, to S').toEqual([]);
+      expect(wordsInLogProblems(after.log, [M6_TYPED.reopen]).map(writers.text), 'the comment in no event of the log').toEqual([]);
+      await pick(id);
+      await expect(taskCard(page(), id).locator('[data-task-event="closed"]'), 'K56: the done the reopen undid').toHaveCount(1, { timeout: 15_000 });
+      const history = await historyRead(id);
+      put('33-history.json', JSON.stringify(history, null, 2));
+      const name = boardName((await taskOf(scratch, id)).outcomes!.find((o) => o.form === 5)!.by!);
+      expect(reopenedHistoryProblems(history, { closer: 'session', closing: [name, BOARD_WORDS.acted.done, M6_TYPED.done], comment: M6_TYPED.reopen, sent: true }), 'K56: S2 had marked it done, with the note; then S3’s comment, K59’s line under it').toEqual([]);
+      await picture('33-session-reopen');
+      const withdraw = await shell(['task', 'withdraw', id], asS3);
+      const revise = await shell(['task', 'revise', id, '--title', 'x'], asS3);
+      expect({ withdraw: withdraw.status, revise: revise.status }, 'S3, which did not ask it, withdraws and revises nothing').toEqual({ withdraw: 3, revise: 3 });
+      return { openIn, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) }, outcome: { key: outcome?.key, form: outcome?.form } };
+    }, { b8Step: true });
+
+    // ---- 34 (M6's 4): S's own done of its task: "Done by" S, no outcome, no notice --------------------------------------
+    await step(34, 'b8-own-done', async () => {
+      const id = m6.own;
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 34, ${id}`);
+      const done = await shell(['task', 'done', id, '--note', M6_TYPED.own], asS());
+      expect(done.status, done.stderr).toBe(0);
+      expect(printed(done), 'what the command prints').toBe(`${id} done`);
+      await openBoard();
+      await m6Counts({ open: 3, blocking: 1, later: 0 });
+      const shown = await taskOf(scratch, id);
+      expect(sessionDoneProblems(shown, { session: s9().sid, text: M6_TYPED.own, own: true, before: [] }).problems, 'S’s own done: its closing, kept in closings, no outcome').toEqual([]);
+      const after = await readMade();
+      put('34-sendings.json', reopenEvidence(writers, before, after, ownLine));
+      expect(nothingMadeProblems(before, after, ownLine).map(writers.text), 'the reader calibrated; no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      await closedRowSays(id, 'session', `Done by ${boardName(shown.closed!.by!)}`);
+      await pick(id);
+      const closing = taskCard(page(), id).locator('[data-task-closing]');
+      await expect(closing).toHaveAttribute('data-task-closer', 'session', { timeout: 15_000 });
+      await expect(closing.locator('[data-task-sent]'), 'no line on a sending: nobody was told').toHaveCount(0);
+      await picture('34-own-done');
+      return { ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 35 (M6's 5): Dismiss on a card, a note typed, S running: under Closed, "Dismissed"; nothing made; S started again,
+    // its start line naming S2's done among other sessions' and nothing of this; `sminos task show` says the human dismissed it
+    await step(35, 'b8-dismiss', async () => {
+      const id = m6.dismissed;
+      await openBoard();
+      await openTab().click();
+      await choose(id);
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 35, ${id}`);
+      const { sent, line, answered, pressedAt } = await dismissFrom(id, M6_TYPED.dismissed);
+      expect(sent.map(actEvidence), 'one line, the Dismiss').toMatchObject([{ act: 'dismiss', task: id, revision: 1 }]);
+      expect(line, 'the card’s task at its revision, the note, no wake, no files').toEqual({ v: 1, key: expect.any(String), act: 'dismiss', task: id, revision: 1, text: M6_TYPED.dismissed });
+      expect(answered, 'applied').toMatchObject({ act: 'dismiss', verdict: 'applied', task: id });
+      // within the two seconds: gone from Open, the list kept on Open, the card's closing saying Dismissed with the note,
+      // and under Closed its row reading Dismissed
+      await m6Counts({ open: 2, blocking: 1, later: 0 });
+      await expect(openTab(), 'the list stays on Open').toHaveAttribute('aria-selected', 'true');
+      const closing = taskCard(page(), id).locator('[data-task-closing]');
+      await expect(closing, 'the card’s closing says Dismissed').toHaveAttribute('data-task-closer', 'dismissed', { timeout: MEASURED });
+      await expect(closing).toContainText(startsWith('Dismissed'));
+      await expect(closing).toContainText(M6_TYPED.dismissed);
+      await expect(closing.locator('[data-task-nobody-told]'), 'K55').toHaveText(NOBODY_TOLD);
+      await closedRowSays(id, 'dismissed', 'Dismissed');
+      const closedIn = twoSeconds6('the task under Closed, its card and its row reading Dismissed, from the press', pressedAt);
+      expect(dismissedProblems(await taskOf(scratch, id), { text: M6_TYPED.dismissed }), 'done, dismissed, the note, kept in closings').toEqual([]);
+      const after = await readMade();
+      put('35-sendings.json', reopenEvidence(writers, before, after, ownLine));
+      expect(nothingMadeProblems(before, after, ownLine).map(writers.text), 'the reader calibrated; no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      await picture('35-dismissed');
+      // S's next start: stopped from the app, then started again by a message as the person starts it, its start context read
+      await stopSession(s9());
+      const startLine = await startLineOf(s9(), m6.blocking);
+      put('35-start-line.txt', startLine);
+      expect(startSentenceProblems(startLine, OTHERS_DONE, [m6.blocking], [id]), 'S’s start line names S2’s done among other sessions’, and nothing of the dismissed task').toEqual([]);
+      expect(startNamesProblems(startLine, [], m6Forbidden), 'and none of the titles or the words').toEqual([]);
+      expect((await taskOf(scratch, m6.later)).target, 'S running again').toMatchObject({ session: s9().sid, state: 'running' });
+      const text = (await shell(['task', 'show', id])).stdout;
+      put('35-show.txt', text);
+      expect(showClosedProblems(text, { dismissed: true, note: M6_TYPED.dismissed }), '`sminos task show` says the human dismissed it').toEqual([]);
+      return { closedIn, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 36 (M6's 6): a task deferred with No date, which tells S; then dismissed from its card under Later: under
+    // Closed, "Dismissed", no deferral, and nothing made against the reading after the deferral ------------------------------
+    await step(36, 'b8-dismiss-later', async () => {
+      const id = m6.later;
+      await openBoard();
+      await openTab().click();
+      await choose(id);
+      const { verdict: deferral } = await deferFrom(id, 'no-date');
+      expect(deferral, 'deferred, S told now').toMatchObject({ verdict: 'applied', told: 'now' });
+      const toldKey = deferral.outcome ?? '';
+      const told = await deferOutcomeOf(id, toldKey, true);
+      expect(deferOutcomeProblems(told, { key: toldKey, until: null, text: '', session: s9().sid, sent: 'live' }), 'its notice sent to S').toEqual([]);
+      await m6Counts({ open: 1, blocking: 1, later: 1 });
+      await laterTab().click();
+      await expect(taskRow(page(), id), 'under Later').toBeVisible({ timeout: 15_000 });
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 36, ${id}`);
+      await pick(id);
+      await expect(taskCard(page(), id).locator('[data-task-deferred]'), 'its card, deferred').toBeVisible({ timeout: 15_000 });
+      const { sent, line, answered, pressedAt } = await dismissFrom(id, M6_TYPED.later);
+      expect(sent.map(actEvidence), 'one line, the Dismiss').toMatchObject([{ act: 'dismiss', task: id, revision: 1 }]);
+      expect(line, 'one dismiss of the deferred task').toEqual({ v: 1, key: expect.any(String), act: 'dismiss', task: id, revision: 1, text: M6_TYPED.later });
+      expect(answered, 'applied').toMatchObject({ act: 'dismiss', verdict: 'applied', task: id });
+      // within the two seconds: gone from Later, the list kept on Later, and under Closed its row reading Dismissed
+      await m6Counts({ open: 1, blocking: 1, later: 0 });
+      await expect(laterTab(), 'the list stays on Later').toHaveAttribute('aria-selected', 'true');
+      await closedRowSays(id, 'dismissed', 'Dismissed');
+      const closedIn = twoSeconds6('the task under Closed, its row reading Dismissed, from the press', pressedAt);
+      expect(dismissedProblems(await taskOf(scratch, id), { text: M6_TYPED.later }), 'done, dismissed, no deferral').toEqual([]);
+      const after = await readMade();
+      put('36-sendings.json', reopenEvidence(writers, before, after, ownLine));
+      expect(nothingMadeProblems(before, after, ownLine).map(writers.text), 'the reader calibrated; no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      await picture('36-dismissed-from-later');
+      return { closedIn, deferral, ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 37 (M6's 7): the dismissed task reopened from its card, its history keeping the dismissal; the one dismissed
+    // from Later reopened by S3, S told in the sixth form; S's own done reopened by S, nothing made -------------------------
+    await step(37, 'b8-reopen-dismissed', async () => {
+      const id = m6.dismissed;
+      await openBoard();
+      await closedTab().click();
+      await pick(id);
+      const sent = await press(id, BOARD_WORDS.reopen);
+      expect(sent.map(actEvidence), 'one line, the Reopen at the card’s revision').toMatchObject([{ act: 'reopen', task: id, revision: 1 }]);
+      expect(await verdict(sent[0]!), 'applied').toMatchObject({ verdict: 'applied' });
+      await m6Counts({ open: 2, blocking: 1, later: 0 });
+      await expect(cardButton(page(), id, BOARD_WORDS.done), 'the open card, once read').toBeVisible({ timeout: 15_000 });
+      const dismissal = taskCard(page(), id).locator('[data-task-event="closed"][data-task-closer="dismissed"]');
+      await expect(dismissal, 'K56: You dismissed it, with the note').toContainText('dismissed it', { timeout: 15_000 });
+      await expect(dismissal).toContainText(M6_TYPED.dismissed);
+      expect((await taskOf(scratch, id)).revision, 'at revision 2').toBe(2);
+      await picture('37a-dismissal-reopened');
+
+      const later = m6.later;
+      const before = await readMade();
+      const ownLine = await logControl(scratch, `The run’s own line between the reads of step 37, ${later}`);
+      const reopened = await shell(['task', 'reopen', later, '--comment', M6_TYPED.reopenLater], asS3);
+      expect(reopened.status, reopened.stderr).toBe(0);
+      expect(printed(reopened), 'what the command prints').toBe(`${later} reopened: revision 2`);
+      await m6Counts({ open: 3, blocking: 1, later: 0 });
+      await openTab().click();
+      await expect(taskRow(page(), later).locator('.transcript-badge'), 'marked Updated').toHaveText(startsWith(BOARD_WORDS.updated), { timeout: MEASURED });
+      const made = oneMadeKey(before.sendings, await taskOf(scratch, later));
+      expect(made.problems, 'one outcome made').toEqual([]);
+      expect(sessionOutcomeProblems(await sentOutcome(later, made.key!), { kind: 'session-reopen', by: M6_THIRD, asker: s9().sid, revision: 2 }), 'form 6 by S3, sent to S for the live alone').toEqual([]);
+      const after = await readMade();
+      expect(sessionActMadeProblems(before, after, ownLine, { task: later, key: made.key!, kind: 'session-reopen', asker: s9().sid }).map(writers.text), 'that outcome and no other, nothing moved, the reader calibrated, one new tasks notice: the sixth form, to S').toEqual([]);
+      await pick(later);
+      await expect(taskCard(page(), later).locator('[data-task-event="closed"]'), 'K56').toHaveCount(1, { timeout: 15_000 });
+      const history = await historyRead(later);
+      put('37-history.json', JSON.stringify(history, null, 2));
+      expect(reopenedHistoryProblems(history, { closer: 'dismissed', closing: [M6_TYPED.later], comment: M6_TYPED.reopenLater }), 'You dismissed it, then S3’s comment').toEqual([]);
+      await picture('37b-reopened-by-a-session');
+
+      const own = m6.own;
+      const quiet = await readMade();
+      const quietLine = await logControl(scratch, `The run’s own line between the reads of step 37, ${own}`);
+      const mine = await shell(['task', 'reopen', own, '--comment', M6_TYPED.ownReopen], asS());
+      expect(mine.status, mine.stderr).toBe(0);
+      expect(printed(mine), 'what the command prints').toBe(`${own} reopened: revision 2`);
+      await m6Counts({ open: 4, blocking: 1, later: 0 });
+      const afterOwn = await readMade();
+      put('37-sendings.json', reopenEvidence(writers, quiet, afterOwn, quietLine));
+      expect(nothingMadeProblems(quiet, afterOwn, quietLine).map(writers.text), 'S’s reopen of its own done: the reader calibrated; no outcome, no notice').toEqual([]);
+      return { ownLine: { ...ownLine, writer: writers.of(ownLine.writer) }, quietLine: { ...quietLine, writer: writers.of(quietLine.writer) } };
+    }, { b8Step: true });
+
+    // ---- 38 (M6's 8): `sminos task dismiss` from the rig's shell: applied, then `closed`; refused inside S2's session;
+    // `stale` after S's revise ---------------------------------------------------------------------------------------------
+    await step(38, 'b8-dismiss-terminal', async () => {
+      await openBoard();
+      // the five commands in order, each held to its exit and its verdict, the revise to the line it prints
+      // (test/support/board-live.ts, shellDismissals): the same sequence as the other rig's
+      const { ran, after: closedIn } = await runShellSteps(shell, shellDismissals({ dismissed: m6.dismissed, refused: m6.later, stale: m6.blocking }), {
+        asker: asS(),
+        second: asS2,
+        afterName: 'dismiss',
+        // within the two seconds of the first dismiss: gone from Open, and under Closed its row reading Dismissed
+        after: async (returnedAt) => {
+          await m6Counts({ open: 3, blocking: 1, later: 0 });
+          await closedRowSays(m6.dismissed, 'dismissed', 'Dismissed');
+          return twoSeconds6('the task under Closed, its row reading Dismissed, from the command’s return', returnedAt);
+        },
+      });
+      await m6Counts({ open: 3, blocking: 1, later: 0 });
+      const stale = await taskOf(scratch, m6.blocking);
+      expect({ state: stale.state, revision: stale.revision }, 'the stale task open at revision 3').toEqual({ state: 'open', revision: 3 });
+      put('38-terminal.json', JSON.stringify({ ran }, null, 2));
+      await picture('38-terminal');
+      return { closedIn, ran };
+    }, { b8Step: true });
     // every step ran and passed, each containment check among them held; a partial run's later steps never ran, so it
     // proves nothing and leaves the shared entry
     made.contained = !config.partial;

@@ -39,7 +39,7 @@ const tabsOf = (...apps: string[]) => {
 };
 const permission: SessionEvent = { id: `${APP}:L1:3:0`, sessionId: `eng-${APP}`, at: '2026-10-31T00:00:00.000Z', seq: 3, agentId: null, parentToolUseId: null, kind: 'permission.requested', requestId: 'req-1', toolUseId: 'tu-1', toolName: 'Bash', displayName: null, input: { command: 'ls' }, description: null, decisionReasonType: null, suggestions: [], blockedPath: null } as unknown as SessionEvent;
 
-function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; laneA?: string[]; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null } = {}) {
+function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; laneA?: string[]; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null; standing?: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> } = {}) {
   const link = new FakeLink();
   let links: Map<MachineRef, FakeLink> = new Map([[MINI, link]]);
   const remoteListeners = new Set<(machines: readonly MachineRef[]) => void>();
@@ -61,6 +61,7 @@ function lab(options: { tabs?: string[]; timing?: Parameters<typeof createRemote
     laneOf: (machine, session) => (machine === MINI && options.laneA?.includes(session) ? 'A' : null),
     othersOf: (machine, session) => machine === MINI && options.others?.includes(session) === true, // board #525
     ...(options.owns !== undefined && { owns: () => options.owns! }), // the UX wave (U6f): whether the person owns the machine
+    ...(options.standing !== undefined && { standing: options.standing }), // Peers: a thread's standing, read for the resume
     timing: { sendPendingMs: 60_000, ...options.timing },
     log: (line) => void logs.push(line),
   });
@@ -101,6 +102,16 @@ async function live(l: ReturnType<typeof lab>, app = APP, launch = 'L1') {
 const settleWith = (outcome: Parameters<FakeAct['settle']>[0]) => (act: FakeAct) => act.settle(outcome);
 
 describe('routeLaneB', () => {
+  it('drops a send’s Peers resume rule for a machine no RL2 link reaches, whose host decides no resume and may not know the field', async () => {
+    const asked: unknown[] = [];
+    const l = lab();
+    const route = routeLaneB(async (_m, _name, input) => (asked.push(input), { ok: true, value: 'base' }) as unknown as CommandResult<CommandName>, (m) => (m === MINI ? l.link : null), l.adapter);
+    const ctx: MainContext = { client: endableClientRef('page-1'), target: OTHER };
+    await route(OTHER, 'session.send', { appSessionId: APP, content: 'hi', resume: 'standing' }, ctx);
+    await route(OTHER, 'session.steer', { appSessionId: APP, content: 'hi', resume: 'never' }, ctx);
+    expect(asked).toEqual([{ appSessionId: APP, content: 'hi' }, { appSessionId: APP, content: 'hi' }]);
+  });
+
   it('takes the acts and substitutes for a machine an RL2 link reaches; everything else, and any name for another machine, goes on', async () => {
     const l = lab();
     expect(await l.cmd('session.status', { appSessionId: APP })).toEqual({ ok: true, value: 'base' });
@@ -249,6 +260,106 @@ describe('acts', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(await sending).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini didn’t resume the session in time' } });
     expect(l.link.acts.filter((a) => a.request.action === 'session.send')).toEqual([]);
+  });
+
+  // Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8, §9): a session sminos owns is never started here
+  // as a second owner. The rule rides the act (`resume`) and is judged where the resume is decided, after the act's turn
+  // in the queue, never from what the window saw when it sent; it never crosses to the machine.
+  describe('a send’s resume rule', () => {
+    const acquires = (l: ReturnType<typeof lab>) => l.link.acts.filter((a) => a.request.action === 'session.acquire');
+    const ready = (act: FakeAct) => (act.request.action === 'session.acquire' ? act.settle({ state: 'done', result: { status: 'ready', appSessionId: APP, launched: true, joined: false } }) : act.settle({ state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q1' } }));
+
+    it('`never`: a send or a steer to a session with no launch is refused not running, and nothing is acquired', async () => {
+      const standing = vi.fn(async () => 'stopped' as const);
+      const l = lab({ standing });
+      await vi.advanceTimersByTimeAsync(0);
+      l.link.open()[0].sink.ended('unavailable'); // released
+      l.link.onAct = ready;
+      for (const [name, input] of [['session.send', { content: 'hi' }], ['session.steer', { content: 'hi', priority: 'next' }]] as const) {
+        expect(await l.cmd(name, { appSessionId: APP, ...input, resume: 'never' })).toEqual({ ok: false, error: { code: 'internal', message: 'The session is not running', issues: { refusal: 'not-running' } } });
+      }
+      expect(l.link.acts).toEqual([]);
+      expect(standing).not.toHaveBeenCalled();
+    });
+
+    it('`never`: a send queued behind another while the launch was live is refused at its turn once the launch ended', async () => {
+      const l = lab();
+      const sub = await live(l);
+      const held: FakeAct[] = [];
+      l.link.onAct = (act) => void held.push(act);
+      const first = l.cmd('session.send', { appSessionId: APP, content: 'one', resume: 'never' });
+      const second = l.cmd('session.steer', { appSessionId: APP, content: 'two', resume: 'never' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(held.map((a) => a.request.action)).toEqual(['session.send']);
+      expect(held[0].request.args).toEqual({ appSessionId: APP, content: 'one' }); // the rule is main's: never carried
+      sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: { ...statusOf(APP, 'L1'), process: 'exited', exit: { code: 0, signal: null, reason: 'stop', at: '2026-10-31T00:00:00.000Z', release: null } } });
+      held[0].settle({ state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q1' } });
+      expect(await first).toMatchObject({ ok: true });
+      expect(await second).toMatchObject({ ok: false, error: { issues: { refusal: 'not-running' } } });
+      expect(acquires(l)).toEqual([]);
+    });
+
+    it('`never`: a launch already on its way is waited for, with no resume of its own', async () => {
+      const l = lab();
+      const sub = await live(l);
+      sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: { ...statusOf(APP, 'L1'), process: 'initializing' } });
+      l.link.onAct = ready;
+      const sending = l.cmd('session.send', { appSessionId: APP, content: 'hi', resume: 'never' });
+      await vi.advanceTimersByTimeAsync(0);
+      sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: statusOf(APP, 'L1') });
+      expect(await sending).toMatchObject({ ok: true });
+      expect(l.link.acts.map((a) => a.request.action)).toEqual(['session.send']);
+    });
+
+    it('`standing`: an ended or unread thread is refused in its words and not acquired; a stopped one is resumed, its standing read at the resume', async () => {
+      let said: 'live' | 'stopped' | 'ended' | 'unknown' = 'ended';
+      const standing = vi.fn(async () => said);
+      const l = lab({ standing });
+      await vi.advanceTimersByTimeAsync(0);
+      l.link.open()[0].sink.ended('unavailable');
+      l.link.onAct = ready;
+      expect(await l.cmd('session.steer', { appSessionId: APP, content: 'hi', resume: 'standing' })).toEqual({ ok: false, error: { code: 'internal', message: 'Ended', issues: { standing: 'ended' } } });
+      said = 'unknown';
+      expect(await l.cmd('session.send', { appSessionId: APP, content: 'hi', resume: 'standing' })).toEqual({ ok: false, error: { code: 'internal', message: 'Could not check it with sminos', issues: { standing: 'unknown' } } });
+      expect(l.link.acts).toEqual([]);
+      expect(standing).toHaveBeenCalledWith(MINI, APP);
+      said = 'stopped';
+      const sending = l.cmd('session.send', { appSessionId: APP, content: 'hi', resume: 'standing' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(acquires(l)).toHaveLength(1);
+      const resumed = l.link.open()[0];
+      resumed.sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
+      resumed.sink.snapshot({ epoch: 'L2', seq: 0 }, { status: statusOf(APP, 'L2') });
+      expect(await sending).toMatchObject({ ok: true });
+      expect(l.link.acts[1].request.args).toEqual({ appSessionId: APP, content: 'hi' });
+    });
+
+    it('`standing`: a read past its share of the send’s bound is taken as unread and refused, leaving the resume its time, and the next send begins', async () => {
+      const standing = vi.fn(() => new Promise<'stopped'>(() => {})); // a read queued behind another listing on a loaded Mac
+      const l = lab({ standing, timing: { sendPendingMs: 60_000, resumeReserveMs: 25_000 } });
+      await vi.advanceTimersByTimeAsync(0);
+      l.link.open()[0].sink.ended('unavailable');
+      l.link.onAct = ready;
+      let first: CommandResult<CommandName> | undefined;
+      void l.cmd('session.send', { appSessionId: APP, content: 'one', resume: 'standing' }).then((r) => (first = r));
+      const second = l.cmd('session.send', { appSessionId: APP, content: 'two', resume: 'never' });
+      await vi.advanceTimersByTimeAsync(34_999);
+      expect(first).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first).toEqual({ ok: false, error: { code: 'internal', message: 'Could not check it with sminos', issues: { standing: 'unknown' } } });
+      expect(await second).toMatchObject({ ok: false, error: { issues: { refusal: 'not-running' } } }); // its turn came at once
+      expect(acquires(l)).toEqual([]);
+    });
+
+    it('`standing`: with no way to read the standing it is refused; a live launch is sent to with nothing read', async () => {
+      const l = lab();
+      const sub = await live(l);
+      l.link.onAct = ready;
+      expect(await l.cmd('session.send', { appSessionId: APP, content: 'hi', resume: 'standing' })).toMatchObject({ ok: true });
+      sub.sink.ended('unavailable');
+      expect(await l.cmd('session.send', { appSessionId: APP, content: 'hi', resume: 'standing' })).toMatchObject({ ok: false, error: { message: 'Could not check it with sminos' } });
+      expect(acquires(l)).toEqual([]);
+    });
   });
 
   it('refuses an act on a session no tab holds: open the session to drive it', async () => {

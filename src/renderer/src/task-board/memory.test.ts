@@ -3,7 +3,7 @@
 // and when a `seen` goes. Over the pin's own list and lines, so a line here is one the door reads.
 import { describe, expect, it } from 'vitest';
 import { readLine } from '@shared/task-board/lines';
-import type { BoardActResult, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import type { BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 import { lineText } from '@shared/task-board/lines';
 import type { AttachedCheck } from '@shared/attached-files/stage';
 import { again, answered, attach, carriesFiles, checked, detach, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
@@ -447,5 +447,171 @@ describe('a draft’s files (B7)', () => {
     expect(line).toEqual({ v: 1, key: KEY, act: 'done', task: 't1', revision: 2, text: 'rotated', wake: true, files: [{ id: SHOT.id, name: 'shot.png' }, { id: RUN.id, name: 'run.mp4' }] });
     expect(taskMemory(after, 't1')).toMatchObject({ queued: null, pending: { key: KEY, line, state: 'sending' } });
     expect(readLine(lineText(line))).toEqual(line);
+  });
+});
+
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, M3's Proves; L19, L20, L23; K50):
+// a Defer's line and a Move to Open's, what each answer of the door leaves of them, and the same line again.
+describe('a deferral and a Move to Open (B8)', () => {
+  const SHOT = { id: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', kind: 'image/png' as const, bytes: 28 };
+  const OPEN = pinTask({ revision: 2 });
+  const DEFERRED = pinTask({ revision: 2, deferred: { seq: 7, at: '2026-11-27T16:20:00.000Z', until: '2099-12-10', text: 'after the release', outcome: 't1.1' } });
+  // a draft with a note and a staged file
+  const drafted = (note: string) => staged(checked(attach(withNote(note), 't1', 'r1', 'shot.png'), 't1', 'r1', { ok: true, kind: 'image/png' }), 't1', 'r1', { ok: true, file: SHOT });
+  const deferred = (key: string, verdict: Partial<BoardDeferVerdict> = {}): BoardActResult => ({ ok: true, verdicts: [], deferred: [{ v: 1, key, act: 'defer', verdict: 'applied', task: 't1', revision: 2, state: 'open', outcome: 't1.1', told: 'now', ...verdict } as BoardDeferVerdict] });
+  const undeferred = (key: string, verdict: Partial<BoardDeferVerdict> = {}): BoardActResult => ({ ok: true, verdicts: [], deferred: [{ v: 1, key, act: 'undefer', verdict: 'applied', task: 't1', revision: 2, state: 'open', ...verdict } as BoardDeferVerdict] });
+
+  it('a Defer builds its line from the task’s revision, the note, the day and the wake it was given, and keeps it pending: a line the door reads', () => {
+    const { memory, line } = press(withNote('after the release'), OPEN, 'defer', KEY, null, '2099-12-10');
+    expect(line).toEqual({ v: 1, key: KEY, act: 'defer', task: 't1', revision: 2, text: 'after the release', until: '2099-12-10', wake: null });
+    expect(lineText(line)).toBe('{"v":1,"key":"5eed0000-0000-4000-8000-00000000c001","act":"defer","task":"t1","revision":2,"text":"after the release","until":"2099-12-10","wake":null}');
+    expect(readLine(lineText(line))).toEqual(line);
+    expect(taskMemory(memory, 't1').pending).toEqual({ key: KEY, line, state: 'sending' });
+    expect(press(EMPTY_BOARD_MEMORY, OPEN, 'defer', KEY, false).line, 'no date and no note: `until` null, the text empty').toEqual({ v: 1, key: KEY, act: 'defer', task: 't1', revision: 2, text: '', until: null, wake: false });
+    expect(press(EMPTY_BOARD_MEMORY, OPEN, 'defer', KEY, true, '2099-12-07').line).toMatchObject({ until: '2099-12-07', wake: true });
+  });
+
+  it('a Defer carries the note and no file, whatever the draft holds (L23)', () => {
+    const { line } = press(drafted('after the release'), OPEN, 'defer', KEY, null, '2099-12-10');
+    expect(line).toEqual({ v: 1, key: KEY, act: 'defer', task: 't1', revision: 2, text: 'after the release', until: '2099-12-10', wake: null });
+    expect(carriesFiles(line)).toBe(false);
+  });
+
+  it('a Move to Open names the task alone, whatever the draft and the wake hold', () => {
+    const { memory, line } = press(drafted('a note kept'), DEFERRED, 'undefer', KEY, true, '2099-12-10');
+    expect(line).toEqual({ v: 1, key: KEY, act: 'undefer', task: 't1' });
+    expect(lineText(line)).toBe('{"v":1,"key":"5eed0000-0000-4000-8000-00000000c001","act":"undefer","task":"t1"}');
+    expect(taskMemory(memory, 't1').pending).toEqual({ key: KEY, line, state: 'sending' });
+  });
+
+  it('a press while a deferral is pending answers that line, a Move to Open pressed meanwhile among them', () => {
+    const first = press(withNote('x'), OPEN, 'defer', KEY, null, '2099-12-10');
+    expect(press(first.memory, DEFERRED, 'undefer', NEXT, null).line).toBe(first.line);
+    expect(press(first.memory, OPEN, 'done', NEXT, null).line).toBe(first.line);
+  });
+
+  it('a deferral applied: the note and the pending line go, the draft’s files stay on the card (L23), and nothing is said at the list’s head', () => {
+    const memory = answered(press(drafted('after the release'), OPEN, 'defer', KEY, null, '2099-12-10').memory, KEY, deferred(KEY));
+    const kept = taskMemory(memory, 't1');
+    expect(kept).toMatchObject({ note: '', pending: null, verdict: { act: 'defer', verdict: 'applied' } });
+    expect(kept.files.map((file) => [file.name, file.state])).toEqual([['shot.png', 'staged']]);
+    expect(memory.second).toEqual([]);
+  });
+
+  it('a Move to Open applied, or answered `open`: the pending line goes, the note and the files stay, and nothing is said', () => {
+    for (const verdict of ['applied', 'open'] as const) {
+      const memory = answered(press(drafted('a note kept'), DEFERRED, 'undefer', KEY, null).memory, KEY, undeferred(KEY, { verdict }));
+      const kept = taskMemory(memory, 't1');
+      expect(kept, verdict).toMatchObject({ note: 'a note kept', pending: null });
+      expect(kept.files.map((file) => file.name), verdict).toEqual(['shot.png']);
+      expect(memory.second, `${verdict}: no note at the list’s head`).toEqual([]);
+    }
+  });
+
+  it('stale, until-past, unknown and key-reused: the pending line goes, the note and the verdict stay, and the list’s head says nothing', () => {
+    for (const verdict of [
+      { v: 1, key: KEY, act: 'defer', verdict: 'stale', task: 't1', revision: 3, state: 'open' },
+      { v: 1, key: KEY, act: 'defer', verdict: 'refused', reason: 'until-past' },
+      { v: 1, key: KEY, act: 'defer', verdict: 'unknown', task: 't1' },
+      { v: 1, key: KEY, act: 'defer', verdict: 'refused', reason: 'key-reused' },
+    ] as BoardDeferVerdict[]) {
+      const memory = answered(press(withNote('after the release'), OPEN, 'defer', KEY, null, '2020-01-01').memory, KEY, { ok: true, verdicts: [], deferred: [verdict] });
+      expect(taskMemory(memory, 't1'), JSON.stringify(verdict)).toMatchObject({ note: 'after the release', pending: null, verdict });
+      expect(memory.second).toEqual([]);
+    }
+  });
+
+  it('closed, for either act: the pending line goes, and the list’s head says what the task had become (K15)', () => {
+    const defer = answered(press(withNote('x'), OPEN, 'defer', KEY, null).memory, KEY, { ok: true, verdicts: [], deferred: [{ v: 1, key: KEY, act: 'defer', verdict: 'closed', task: 't1', revision: 2, state: 'done' }] });
+    expect(taskMemory(defer, 't1')).toMatchObject({ note: 'x', pending: null });
+    expect(defer.second).toEqual([{ task: 't1', state: 'done' }]);
+    const undefer = answered(press(EMPTY_BOARD_MEMORY, DEFERRED, 'undefer', KEY, null).memory, KEY, { ok: true, verdicts: [], deferred: [{ v: 1, key: KEY, act: 'undefer', verdict: 'closed', task: 't1', revision: 2, state: 'withdrawn' }] });
+    expect(undefer.second).toEqual([{ task: 't1', state: 'withdrawn' }]);
+  });
+
+  it('no verdict for its key, busy or failed: not sent under the same key, offered again as the same bytes (P11)', () => {
+    for (const act of ['defer', 'undefer'] as const) {
+      for (const result of [{ ok: true, verdicts: [] }, { ok: true, verdicts: [], deferred: [] }, { ok: false, why: 'busy', message: 'no' }, { ok: false, why: 'failed', message: 'no' }] as BoardActResult[]) {
+        const { memory, line } = press(withNote('after the release'), act === 'defer' ? OPEN : DEFERRED, act, KEY, null, '2099-12-10');
+        const after = answered(memory, KEY, result);
+        expect(taskMemory(after, 't1').pending, `${act} ${JSON.stringify(result)}`).toEqual({ key: KEY, line, state: 'not-sent' });
+        const offered = again(after, 't1')!;
+        expect(lineText(offered.line)).toBe(lineText(line));
+        expect(offered.line.key).toBe(KEY);
+      }
+    }
+  });
+
+  it('a call refused whole: the line goes, the note stays for a new press', () => {
+    const memory = answered(press(withNote('after the release'), OPEN, 'defer', KEY, null, '2099-12-10').memory, KEY, { ok: false, why: 'refused', message: 'no' });
+    expect(taskMemory(memory, 't1')).toMatchObject({ note: 'after the release', pending: null });
+  });
+
+  it('verdictFor finds a deferral’s verdict in `deferred`', () => {
+    const result = deferred(NEXT);
+    expect(verdictFor(result, NEXT)).toBe(result.ok ? result.deferred![0] : undefined);
+    expect(verdictFor(result, KEY)).toBeUndefined();
+  });
+});
+
+describe('a dismissal (B8, M6; §47, L39, K57)', () => {
+  const OPEN = pinTask({ revision: 2 });
+  const DEFERRED = pinTask({ revision: 2, deferred: { seq: 7, at: '2026-11-27T16:20:00.000Z', until: null, text: '', outcome: 't1.1' } });
+  const dismissed = (key: string, verdict: Partial<BoardDismissVerdict> = {}): BoardActResult => ({ ok: true, verdicts: [], dismissed: [{ v: 1, key, act: 'dismiss', verdict: 'applied', task: 't1', revision: 2, state: 'done', ...verdict } as BoardDismissVerdict] });
+
+  it('builds its line from the task’s revision and the note, with no wake and no file, whatever the wake and the draft hold, and keeps it pending', () => {
+    const { memory, line } = press(withNote('already merged'), OPEN, 'dismiss', KEY, true);
+    expect(line).toEqual({ v: 1, key: KEY, act: 'dismiss', task: 't1', revision: 2, text: 'already merged' });
+    expect(lineText(line)).toBe('{"v":1,"key":"5eed0000-0000-4000-8000-00000000c001","act":"dismiss","task":"t1","revision":2,"text":"already merged"}');
+    expect(readLine(lineText(line))).toEqual(line);
+    expect(carriesFiles(line)).toBe(false);
+    expect(taskMemory(memory, 't1').pending).toEqual({ key: KEY, line, state: 'sending' });
+    expect(press(EMPTY_BOARD_MEMORY, DEFERRED, 'dismiss', KEY, null).line, 'with no note, of a deferred task').toEqual({ v: 1, key: KEY, act: 'dismiss', task: 't1', revision: 2, text: '' });
+  });
+
+  it('a press while a dismissal is pending answers that line', () => {
+    const first = press(withNote('x'), OPEN, 'dismiss', KEY, null);
+    expect(press(first.memory, OPEN, 'done', NEXT, null).line).toBe(first.line);
+  });
+
+  it('applied, found in `dismissed`: the note and the pending line go, the verdict stays to be read, and the list’s head says nothing', () => {
+    const memory = answered(press(withNote('already merged'), OPEN, 'dismiss', KEY, null).memory, KEY, dismissed(KEY));
+    expect(taskMemory(memory, 't1')).toMatchObject({ note: '', pending: null, verdict: { act: 'dismiss', verdict: 'applied' } });
+    expect(memory.second).toEqual([]);
+  });
+
+  it('stale, unknown and key-reused: the pending line goes, the note and the verdict stay (K57)', () => {
+    for (const verdict of [
+      { v: 1, key: KEY, act: 'dismiss', verdict: 'stale', task: 't1', revision: 3, state: 'open' },
+      { v: 1, key: KEY, act: 'dismiss', verdict: 'unknown', task: 't1' },
+      { v: 1, key: KEY, act: 'dismiss', verdict: 'refused', reason: 'key-reused' },
+    ] as BoardDismissVerdict[]) {
+      const memory = answered(press(withNote('already merged'), OPEN, 'dismiss', KEY, null).memory, KEY, { ok: true, verdicts: [], dismissed: [verdict] });
+      expect(taskMemory(memory, 't1'), JSON.stringify(verdict)).toMatchObject({ note: 'already merged', pending: null, verdict });
+      expect(memory.second).toEqual([]);
+    }
+  });
+
+  it('closed: the pending line goes, the note stays, and the list’s head says what the task had become (K15)', () => {
+    const memory = answered(press(withNote('x'), OPEN, 'dismiss', KEY, null).memory, KEY, dismissed(KEY, { verdict: 'closed', state: 'declined' }));
+    expect(taskMemory(memory, 't1')).toMatchObject({ note: 'x', pending: null });
+    expect(memory.second).toEqual([{ task: 't1', state: 'declined' }]);
+  });
+
+  it('no verdict for its key, busy or failed: not sent under the same key, offered again as the same bytes (P11)', () => {
+    for (const result of [{ ok: true, verdicts: [] }, { ok: true, verdicts: [], dismissed: [] }, { ok: false, why: 'busy', message: 'no' }, { ok: false, why: 'failed', message: 'no' }] as BoardActResult[]) {
+      const { memory, line } = press(withNote('already merged'), OPEN, 'dismiss', KEY, null);
+      const after = answered(memory, KEY, result);
+      expect(taskMemory(after, 't1').pending, JSON.stringify(result)).toEqual({ key: KEY, line, state: 'not-sent' });
+      const offered = again(after, 't1')!;
+      expect(lineText(offered.line)).toBe(lineText(line));
+      expect(offered.line.key).toBe(KEY);
+    }
+  });
+
+  it('verdictFor finds a dismissal’s verdict in `dismissed`', () => {
+    const result = dismissed(NEXT);
+    expect(verdictFor(result, NEXT)).toBe(result.ok ? result.dismissed![0] : undefined);
+    expect(verdictFor(result, KEY)).toBeUndefined();
   });
 });
