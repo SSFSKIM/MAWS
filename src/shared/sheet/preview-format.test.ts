@@ -37,8 +37,8 @@ const storedPreviews = (name: string, side: (typeof SIDES)[number]) => (readJson
 afterEach(stopSheets);
 
 describe('the set at version 5', () => {
-  it('is version 5, and publishes what a reader of version 4 computes for each of its two new cases, the marker as stored', () => {
-    expect((readJson(join(SET, 'MANIFEST.json')) as { version: number }).version).toBe(5);
+  it('is version 5 or later, and publishes what a reader of version 4 computes for each of its two new cases, the marker as stored', () => {
+    expect((readJson(join(SET, 'MANIFEST.json')) as { version: number }).version).toBeGreaterThanOrEqual(5); // version 6 keeps version 5's cases
     for (const name of NEW) {
       for (const side of SIDES) expect(earlierOf(name, side), `${name} ${side}`).not.toBeUndefined();
     }
