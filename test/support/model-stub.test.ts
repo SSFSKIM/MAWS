@@ -5,7 +5,7 @@
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { holdOne, startModelStub, textTurn, type ModelStub, type StubAnswer, type StubPrice, type StubTurn } from '../../e2e/support/model-stub';
+import { CLAUDE_CODE_IDENTITY, holdOne, startModelStub, textTurn, type ModelStub, type StubAnswer, type StubPrice, type StubTurn } from '../../e2e/support/model-stub';
 
 const PRICE: StubPrice = { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 }; // per million tokens
 const USAGE = { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
@@ -72,9 +72,9 @@ const sse = (usage: object, delta: boolean) => (res: ServerResponse) => {
 // the preflight's answer of the counting upstream below: 8 tokens in, 1 out
 const PREFLIGHT_COST = (8 * 1 + 1 * 5) / 1_000_000;
 // One Messages request of a given body, answered as { status, text }
-function postBody(s: ModelStub, body: Record<string, unknown>): Promise<{ status: number; text: string }> {
+function postBody(s: ModelStub, body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
-    const req = request(`${s.url}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
+    const req = request(`${s.url}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
@@ -452,6 +452,36 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
     up.release(sse(USAGE, true));
     up.release(sse(USAGE, true));
     await Promise.all([first, second]);
+  });
+
+  it('sends its own preflight as the engine sends: the first request’s headers and Claude Code’s system block, one token of answer', async () => {
+    const up = await serving('claude-test');
+    const s = await guard(up, 0.1, /^claude-test$/);
+    const engine = { authorization: 'Bearer marker', 'anthropic-beta': 'claude-code-20250219,oauth-2025-04-20', 'anthropic-version': '2023-06-01', 'user-agent': 'claude-cli/2.1.312' };
+    await postBody(s, { model: 'x', stream: true, max_tokens: 100, tools: [{ name: 'Bash' }], system: [{ type: 'text', text: 'You are Claude Code, Anthropic’s official CLI for Claude.' }, { type: 'text', text: 'a long prompt' }], messages: [{ role: 'user', content: 'hi' }] }, engine);
+    await until(() => up.asked.length >= 2);
+    expect(up.asked[0]).toMatchObject({ model: 'claude-test', max_tokens: 1, system: [{ type: 'text', text: CLAUDE_CODE_IDENTITY }] });
+    expect(up.asked[0]).not.toHaveProperty('stream');
+    expect(up.headers[0]).toMatchObject(engine);
+    expect(s.preflighted()).toMatchObject({ servedBy: 'claude-test', status: 200 });
+  });
+
+  it('names a preflight the gateway answers 429 as a run not run, and sends nothing paid', async () => {
+    const limited = createServer((req: IncomingMessage, res: ServerResponse) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(429, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'Error' } }));
+      });
+    });
+    await new Promise<void>((resolve) => limited.listen(0, '127.0.0.1', resolve));
+    closers.push(() => new Promise<void>((resolve) => { limited.closeAllConnections(); limited.close(() => resolve()); }));
+    const s = await guard({ url: `http://127.0.0.1:${(limited.address() as AddressInfo).port}` }, 0.1, /^claude-test$/);
+    const answer = await post(s, 100, 1_000, true);
+    expect(answer.status).toBe(400);
+    expect(s.halted()).toMatch(/^not run: .*429/);
+    expect(s.spentUsd(), 'a 429 bills nothing').toBe(0);
+    expect(s.preflighted()).toMatchObject({ servedBy: null, status: 429 });
   });
 
   it('refuses every forward where its own preflight finds another model', async () => {
