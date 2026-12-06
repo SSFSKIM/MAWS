@@ -62,12 +62,15 @@ net.Server.prototype.listen = function (...args) {
   );
 }
 
+/** A request body sent under `/machine/store/`: its path, its text, its bytes as sent, and when the proxy had it whole. */
+export type CapturedBody = { path: string; body: string; raw: Buffer; at: number };
+
 /** An HTTP proxy to `upstream` that keeps every request body sent under `/machine/store/`; upgrades are piped as they come. */
 export class CaptureProxy {
   private constructor(
     private readonly server: Server,
     readonly url: string,
-    readonly bodies: Array<{ path: string; body: string }>,
+    readonly bodies: CapturedBody[],
     private readonly sockets: Set<Socket>,
     private readonly away: { cut: boolean },
   ) {}
@@ -75,7 +78,7 @@ export class CaptureProxy {
   static async start(upstream: string): Promise<CaptureProxy> {
     const target = new URL(upstream);
     const host = `${target.hostname}:${target.port}`;
-    const bodies: Array<{ path: string; body: string }> = [];
+    const bodies: CapturedBody[] = [];
     const sockets = new Set<Socket>();
     const away = { cut: false };
     const server = createServer((req, res) => {
@@ -84,7 +87,7 @@ export class CaptureProxy {
       req.on('data', (chunk: Buffer) => chunks.push(chunk));
       req.on('end', () => {
         const body = Buffer.concat(chunks);
-        if ((req.url ?? '').startsWith('/machine/store/')) bodies.push({ path: req.url!, body: body.toString('utf8') });
+        if ((req.url ?? '').startsWith('/machine/store/')) bodies.push({ path: req.url!, body: body.toString('utf8'), raw: body, at: Date.now() });
         const up = httpRequest({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: { ...req.headers, host }, agent: false }, (answer) => {
           res.writeHead(answer.statusCode ?? 502, answer.headers);
           answer.pipe(res);
@@ -128,6 +131,11 @@ export class CaptureProxy {
 
   mend(): void {
     this.away.cut = false;
+  }
+
+  /** The bytes uploaded from the `from`th body on, joined: what a search for a file's bytes reads. */
+  uploadedBytes(from = 0): Buffer {
+    return Buffer.concat(this.bodies.slice(from).map((b) => b.raw));
   }
 
   /** The bodies uploaded from the `from`th on, joined: what a search for a literal string reads. */
