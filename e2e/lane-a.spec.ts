@@ -3714,7 +3714,10 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await boardTab(page, 'Open').click();
     await taskRow(page, 't3').getByRole('button').first().click();
     await expect(taskCard(page, 't3')).toBeVisible({ timeout: 10_000 });
+    // the window's own write of its page at t3 landed first, so the address written after it is the one kept
+    await expect.poll(() => storedPage(page), { timeout: 10_000 }).toEqual({ kind: 'taskBoard', task: 't3' });
     value(await invoke(page, 'layout.set', { key: 'destination', value: { version: 1, destination: { kind: 'taskBoard', task: 't2' } } }));
+    await expect.poll(() => storedPage(page), { timeout: 10_000 }).toEqual({ kind: 'taskBoard', task: 't2' });
     await reloaded(page);
     await expect(taskCard(page, 't2')).toBeVisible({ timeout: 30_000 });
     await expect(boardTab(page, 'Later')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
