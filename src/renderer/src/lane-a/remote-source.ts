@@ -19,7 +19,8 @@
 //   too (`sessionPresence`): no live record there is the session's process gone, which ends the agents it left running
 //   (X-168). Only a machine that is up publishes one; a link down pauses the watch and says nothing of the process.
 // - One transcript per session, and one per subagent drilled into, for the page, held while a view shows it
-//   (`useRemoteTranscript`, `useRemoteAgentTranscript`): opened at its first holder, closed at its last.
+//   (`useRemoteTranscript`, `useRemoteAgentTranscript`): opened at its first holder, closed at its last. Each snapshot a
+//   session's takes notes it served for the reader now (`sessions/share/served-for.ts`), which a peer's mount reads.
 import { useEffect, useMemo } from 'react';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { SUBSCRIPTION_KINDS, type SessionMessage } from 'desk-hub/protocol';
@@ -28,6 +29,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
+import { noteServed } from '../sessions/share/served-for'; // Peers, scalpel-1#1
 import { useTranscriptStore } from '../stores/transcript';
 import { PlaneTranscript } from './plane-transcript';
 import { ReadError, type SessionPlane, type SubscriptionMessage, type UnansweredAsk } from './session-plane';
@@ -109,6 +111,8 @@ export function remoteTranscriptOf(appSessionId: AppSessionId, client: MawsBridg
   const target = { machine: machineOf(appSessionId), session: bareOf(appSessionId), agentId: null };
   const plane = remotePlane(client, { presence: (presence) => transcript.sessionPresence(presence) });
   const transcript: PlaneTranscript = new PlaneTranscript({ plane, target, sessionKey: appSessionId, store: useTranscriptStore });
+  // Peers (scalpel-1#1, its fix check): each snapshot it takes, whatever holds it, was served for the reader now
+  transcript.state.subscribe((state, before) => (state.phase === 'live' && before.phase !== 'live' ? noteServed(appSessionId) : undefined));
   held.set(appSessionId, { transcript, holders: 0 });
   return transcript;
 }

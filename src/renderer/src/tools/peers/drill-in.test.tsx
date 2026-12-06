@@ -177,6 +177,25 @@ describe('the drill-in', () => {
     expect(screen.getByRole('heading', { name: 'sub' })).toBeTruthy();
   });
 
+  // the closing review's scalpel-1#3: the path from the shown session is the proof, not the last answer alone
+  it('closes a nested peer once the shown session’s answer no longer holds the peer whose level held it', async () => {
+    await mount(read(1, [peer(H, 'helper', { spawned: 1 })]));
+    fireEvent.click(document.querySelector(`[data-peer-row="${H}"] [data-part="under"]`)!);
+    await settle();
+    await act(() => fake.reply('peers.list', read(1, [peer(SUB, 'sub')])));
+    open(SUB);
+    await settle();
+    await act(async () => fake.event('peers.changed', { revision: 2, reader: false }));
+    await settle();
+    const asked = (fake.invoked('peers.list') as { appSessionId: AppSessionId }[]).slice(-fake.pending('peers.list'));
+    expect(asked.map((input) => input.appSessionId).sort()).toEqual([S, H].sort());
+    await act(() => fake.reply('peers.list', read(2, [peer(SUB, 'sub')]), asked.findIndex((input) => input.appSessionId === H)));
+    expect(screen.getByRole('heading', { name: 'sub' })).toBeTruthy(); // H's own answer still lists it
+    await act(() => fake.reply('peers.list', read(2, [])));
+    expect(document.querySelector('[data-view="peer"]')).toBeNull();
+    expect(conversation()).toBeNull();
+  });
+
   it('keeps the draft typed to a peer across Back', async () => {
     await mount();
     open(H);
@@ -184,6 +203,69 @@ describe('the drill-in', () => {
     fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.back }));
     open(H);
     expect((screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }) as HTMLTextAreaElement).value).toBe('half a thought');
+  });
+});
+
+// the closing review's scalpel-1#5 (§3): a draft typed to a peer is discarded with it once an answer confirms its
+// removal; Back and a failed read keep it
+describe('a withdrawn peer’s input', () => {
+  const field = () => screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }) as HTMLTextAreaElement;
+  const withdraw = async (revision: number) => {
+    await act(async () => fake.event('peers.changed', { revision, reader: true }));
+    await act(() => fake.reply('peers.list', read(revision, [])));
+  };
+  const regrant = async (revision: number) => {
+    await act(async () => fake.event('peers.changed', { revision, reader: true }));
+    await act(() => fake.reply('peers.list', read(revision, [peer(H, 'helper')])));
+  };
+
+  it('discards the draft once the peer is withdrawn from the open drill-in, so a regrant shows none', async () => {
+    await mount();
+    open(H);
+    fireEvent.change(field(), { target: { value: 'half a thought' } });
+    await withdraw(2);
+    await regrant(3);
+    open(H);
+    expect(field().value).toBe('');
+  });
+
+  it('discards the draft of a peer withdrawn while the list is shown', async () => {
+    await mount();
+    open(H);
+    fireEvent.change(field(), { target: { value: 'half a thought' } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.back }));
+    await withdraw(2);
+    await regrant(3);
+    open(H);
+    expect(field().value).toBe('');
+  });
+
+  it('keeps the draft through a read that failed', async () => {
+    await mount();
+    open(H);
+    fireEvent.change(field(), { target: { value: 'half a thought' } });
+    await act(async () => fake.event('peers.changed', { revision: 2, reader: true }));
+    await act(() => fake.reply('peers.list', { ok: false, revision: 2, why: 'failed', detail: 'no listing' }));
+    await act(async () => fake.event('peers.changed', { revision: 3, reader: false }));
+    await act(() => fake.reply('peers.list', read(3, [peer(H, 'helper')])));
+    expect(field().value).toBe('half a thought');
+  });
+
+  it('draws nothing of a send that settles after the peer was withdrawn', async () => {
+    const slow = fakeClient({ 'session.acquire': { status: 'ready', appSessionId: 'app-helper', launched: true, joined: false } }); // laneA.send waits
+    window.maws = slow.client as unknown as PreloadBridge;
+    await mount();
+    open(H);
+    fireEvent.change(field(), { target: { value: 'once' } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+    await settle();
+    await withdraw(2);
+    await act(() => slow.fail('laneA.send', 'the bridge refused it'));
+    await settle();
+    await regrant(3);
+    open(H);
+    expect(document.querySelector('[data-part="send-line"]')).toBeNull();
+    expect(field().value).toBe('');
   });
 });
 
@@ -315,7 +397,7 @@ describe('the input', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
     await settle();
     expect(fake.calls.filter((call) => /invoke (session\.(acquire|start|send|launch|takeOver)|laneA\.send)$/.test(call))).toEqual([]);
-    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', text: 'carry on' }]); // M4: by the wake
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', session: `eng-${H}`, text: 'carry on' }]); // M4: by the wake
   });
 });
 
@@ -340,7 +422,7 @@ describe('the wake', () => {
   it('wakes it with what is typed, and shows the message as recorded until the message itself is in its conversation, whatever else wakes it', async () => {
     await stoppedPeer();
     await type('are you there?');
-    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', text: 'are you there?' }]);
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', session: `eng-${H}`, text: 'are you there?' }]);
     await act(() => fake.reply('peers.wake', RECORDED));
     await settle();
     expect(recordedLine()?.textContent).toContain('are you there?');
@@ -371,6 +453,44 @@ describe('the wake', () => {
     fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.dismiss }));
     expect(recordedLine()).toBeNull();
     expect(fake.invoked('peers.wake')).toHaveLength(1);
+  });
+
+  // the closing review's scalpel-4#5: a retired seat stays listed as Ended; its input goes, what is unresolved stays
+  it('keeps a recorded message, its receipt asked and its Dismiss, once the peer ends, with no input', async () => {
+    await stoppedPeer();
+    await type('are you there?');
+    await act(() => fake.reply('peers.wake', RECORDED));
+    await settle();
+    await act(() => fake.reply('peers.receipt', { seen: false }));
+    await act(async () => fake.event('peers.changed', { revision: 2, reader: false }));
+    await act(() => fake.reply('peers.list', read(2, [peer(H, 'helper', { state: 'ended' })])));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(recordedLine()?.textContent).toContain('are you there?');
+    act(() => useSessions.setState({ digests: new Map([[H, digest(H, { phase: 'idle', revision: 4 })]]) }));
+    await settle();
+    expect(fake.invoked('peers.receipt')).toHaveLength(2);
+    await act(() => fake.reply('peers.receipt', { seen: false }));
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.dismiss }));
+    expect(recordedLine()).toBeNull();
+    expect(document.querySelector('[data-part="peer-input"]')).toBeNull(); // nothing left to say: no input's place
+  });
+
+  // the fix check of scalpel-4#5: an ended peer keeps what is unresolved and its Dismiss, with no Send again of either kind
+  it('offers no Send again once the peer ends, keeping the lines and their Dismiss', async () => {
+    await stoppedPeer();
+    await type('are you there?');
+    await act(() => fake.reply('peers.wake', { outcome: 'unknown', words: 'sminos did not answer in time; the message may already be recorded.', id: null }));
+    await settle();
+    act(() => holdPendingSend(H, { writer: 'w', seq: 1 }, 'carry on'));
+    act(() => useLaneA.setState((s) => ({ pendingSends: new Map(s.pendingSends).set(H, s.pendingSends.get(H)!.map((send) => ({ ...send, state: 'refused' as const, reason: 'the bridge went' }))) })));
+    expect(screen.getAllByRole('button', { name: PEERS_COPY.sendAgain })).toHaveLength(2);
+    await act(async () => fake.event('peers.changed', { revision: 2, reader: false }));
+    await act(() => fake.reply('peers.list', read(2, [peer(H, 'helper', { state: 'ended' })])));
+    expect(screen.queryByRole('button', { name: PEERS_COPY.sendAgain })).toBeNull();
+    expect(sendLine()?.textContent).toContain(PEERS_COPY.mayBeOnItsWay);
+    expect(screen.getByText('Not sent: the bridge went')).toBeTruthy();
+    expect(screen.getByRole('button', { name: PEERS_COPY.discard })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
   });
 
   it('shows a held message with sminos’s reason, never as sent', async () => {

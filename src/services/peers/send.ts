@@ -11,16 +11,17 @@
 //   `sendMs`. Below `PEERS_SEND_FLOOR` nothing runs. One send per session at a time; nothing is ever run again.
 // - What it came to is M0's table (`classifySend`), by token, never by a whole sentence, and by the status sminos says,
 //   never the recipient's name it prints before it: an `id:` last line on an exit 0 with `sent to …`, or a status of
-//   the endpoint's or that says the daemon delivers it, is pending; with sminos's held status (`held:lane`, or its other
-//   `recorded and held`) it is held, sminos's reason kept; exit 4 with no `id:` line and sminos's refusal before it
-//   records (`no send:`, or a seat or session it finds retired, vacant or gone) is refused, in those words; exit 2 is
-//   refused as a usage error, logged as a defect of MAWS's own call; anything else, a run past its bound included, is
-//   unknown. Sent is never an outcome of the command.
+//   the endpoint's, that says the daemon delivers it, or that it is owed behind an earlier message, is pending; with
+//   sminos's held status (`held:lane`, or its other `recorded and held`) it is held, sminos's reason kept; exit 4 with
+//   no `id:` line and sminos's refusal before it records (`no send:`, or a seat or session it finds retired, vacant or
+//   gone) is refused, in those words; exit 2 is refused as a usage error, logged as a defect of MAWS's own call;
+//   anything else, a run past its bound included, is unknown. Sent is never an outcome of the command.
 // - The receipt (`seen`): the message is in the conversation once a row of the session's transcript carries its id as
 //   a delivered message (`deliveredMessageIds`, M0's four shapes), read from where the transcript ended when the send
-//   ran, each check going on from where the last stopped (past a row longer than one read, which holds none); for an id this daemon did not send (it started since), the
-//   transcript's last `SEEN_WINDOW_BYTES`. The daemon's log gets an exit code and byte counts, never what was typed or
-//   what sminos said.
+//   ran, each check going on from where the last stopped (past a row longer than one read, which holds none), in the
+//   file that cursor is of (its device and inode); for an id this daemon did not send (it started since), or a
+//   transcript replaced or cut short since, the transcript's last `SEEN_WINDOW_BYTES`. The daemon's log gets an exit
+//   code and byte counts, never what was typed or what sminos said.
 import { open, stat } from 'node:fs/promises';
 import type { SessionId } from '@shared/graph/ids';
 import { deliveredMessageIds } from '@shared/engine/sminos-delivery';
@@ -34,6 +35,7 @@ import { PEERS_TIMING } from './timing';
 import { atLeast, PEERS_SEND_FLOOR } from './version';
 
 export type SendOutcome = { outcome: 'pending' | 'held' | 'refused' | 'unknown'; words: string; id: string | null };
+type FileIdentity = { dev: number; ino: number };
 
 export interface PeersSender {
   /** One guarded `sminos send` to the thread `session` is, as the person at this Mac. */
@@ -80,7 +82,8 @@ const ID_LINE = /^id: ([0-9a-f]{8})$/;
 const RECORDED = /^recorded \S+ for (.+)$/;
 const SENT = /^sent to \S/;
 const statusesOf = (after: string): string[] => [...after.matchAll(/[:;] /g)].map((split) => after.slice(split.index + 2));
-const PENDING = /the endpoint decides its delivery|the daemon delivers it/;
+// `owed behind an earlier message`: recorded behind an earlier event its writer still owes the session (`deliver_sent`)
+const PENDING = /the endpoint decides its delivery|the daemon delivers it|^owed behind an earlier message\b/;
 // sminos's held lines open the status (`held_line`, `LANE_LINE`): its token and the machine it waits on, then its reason
 const HELD = /^recorded and held(?: \(held:[^)]*\))?(?: on [^:]+)?: (.+)$/;
 // sminos's refusals before it records anything, exit 4 with no `id:` line: its guard's (`no send:`), and a seat it finds
@@ -128,7 +131,8 @@ export function createPeersSender(deps: PeersSenderDeps): PeersSender {
   const log = deps.log ?? (() => {});
   for (const input of [deps.home, deps.shell, deps.configHome]) input.catch(() => {}); // each awaited only when a send runs
   const sending = new Set<string>();
-  const marks = new Map<string, { session: string; offset: number }>(); // by message id, the newest `MARKS_KEPT`
+  // by message id, the newest `MARKS_KEPT`: where the session's transcript ended at the send, and which file it was
+  const marks = new Map<string, { session: string; offset: number; file: FileIdentity | null }>();
   const transcripts = new Map<string, string>(); // a session's transcript, as last found
 
   async function transcriptOf(session: string): Promise<string | null> {
@@ -152,27 +156,32 @@ export function createPeersSender(deps: PeersSenderDeps): PeersSender {
     if (!atLeast(version, PEERS_SEND_FLOOR)) return { outcome: 'refused', words: WORDS.tooOld, id: null };
     // where the conversation ends before the message can enter it: its receipt is looked for after this
     const transcript = await transcriptOf(session);
-    const offset = transcript === null ? 0 : ((await stat(transcript).catch(() => null))?.size ?? 0);
+    const at = transcript === null ? null : await stat(transcript).catch(() => null);
+    const offset = at?.size ?? 0;
+    const file = at === null ? null : { dev: at.dev, ino: at.ino };
     const ran = await runBoard({ path: found.path, env: { ...env, SMINOS_HOME: home } }, ['send', '--session', session, '--', session, text], '', sendMs);
     const outcome = classifySend(ran);
     if (ran.started && ran.code === 2) log(`peers: \`sminos send\` refused MAWS’s call as a usage error (exit 2, ${Buffer.byteLength(ran.stderr)} bytes on stderr): a defect of MAWS’s`);
     else if (outcome.outcome === 'unknown') log(`peers: \`sminos send\` ended unread: ${ran.started ? (ran.timedOut ? 'past its bound' : `exit ${ran.code ?? 'none'}, ${Buffer.byteLength(ran.stdout)} bytes out, ${Buffer.byteLength(ran.stderr)} on stderr`) : 'not started'}`);
     if (outcome.id !== null) {
-      marks.set(outcome.id, { session, offset });
+      marks.set(outcome.id, { session, offset, file });
       if (marks.size > MARKS_KEPT) marks.delete(marks.keys().next().value!);
     }
     return outcome;
   }
 
-  // Whether a row from `from` on carries the message, and where the last whole line read ended.
-  async function scan(path: string, id: string, from: number | null): Promise<{ seen: boolean; end: number } | null> {
+  // Whether a row from `from` on carries the message, where the last whole line read ended, and which file it read.
+  async function scan(path: string, id: string, from: { offset: number; file: FileIdentity | null } | null): Promise<{ seen: boolean; end: number; file: FileIdentity } | null> {
     const file = await open(path, 'r').catch(() => null);
     if (file === null) return null;
     try {
       const info = await file.stat();
       if (!info.isFile()) return null;
-      // a mark past the file's end is not this file's: the end's window is read instead
-      const start = from !== null && from <= info.size ? from : Math.max(0, info.size - SEEN_WINDOW_BYTES);
+      // a mark of another file (another device and inode: the transcript replaced since), or past this one's end, is not
+      // this file's: the end's window is read instead
+      const identity = { dev: info.dev, ino: info.ino };
+      const ours = from !== null && (from.file === null || (from.file.dev === identity.dev && from.file.ino === identity.ino)) ? from.offset : null;
+      const start = ours !== null && ours <= info.size ? ours : Math.max(0, info.size - SEEN_WINDOW_BYTES);
       const back = start > 0 ? 1 : 0; // the byte before: whether `start` begins a line
       const length = Math.min(info.size - start, SEEN_READ_BYTES) + back;
       const bytes = Buffer.alloc(length);
@@ -182,7 +191,7 @@ export function createPeersSender(deps: PeersSenderDeps): PeersSender {
         // no whole line past `start`: none yet, or a row longer than one read, which holds no message (a delivered row
         // is the message and its frame); the next check goes on past what this one read of it, the rest of it dropped
         // there as the line `start` falls in
-        return { seen: false, end: length - back === SEEN_READ_BYTES ? start + SEEN_READ_BYTES : start };
+        return { seen: false, end: length - back === SEEN_READ_BYTES ? start + SEEN_READ_BYTES : start, file: identity };
       }
       const whole = bytes.subarray(0, lastBreak).toString('utf8').split('\n');
       if (back === 1) whole.shift(); // the line `start` falls in, or the empty one before it
@@ -195,7 +204,7 @@ export function createPeersSender(deps: PeersSenderDeps): PeersSender {
           return false;
         }
       });
-      return { seen, end: start - back + lastBreak + 1 };
+      return { seen, end: start - back + lastBreak + 1, file: identity };
     } finally {
       await file.close();
     }
@@ -220,12 +229,12 @@ export function createPeersSender(deps: PeersSenderDeps): PeersSender {
       const path = await transcriptOf(session);
       if (path === null) return false;
       const mark = marks.get(id);
-      const from = mark?.session === session ? mark.offset : null;
-      const read = await scan(path, id, from);
+      const own = mark?.session === session ? mark : undefined;
+      const read = await scan(path, id, own ?? null);
       if (read === null) return false;
-      if (mark?.session === session) {
+      if (own !== undefined) {
         if (read.seen) marks.delete(id);
-        else mark.offset = read.end;
+        else Object.assign(own, { offset: read.end, file: read.file });
       }
       return read.seen;
     },
