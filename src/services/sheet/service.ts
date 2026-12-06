@@ -33,7 +33,7 @@ import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { admitPut, byOf, keptOf } from './remote'; // the question sheet's C6.1
 import { HeldRecords, type SheetResolved } from './keepers'; // the question sheet's C8 (§T7), C7
 import type { QuestionDoorSet, QuestionKeys, QuestionPutRun, QuestionStaged, QuestionStart } from '@shared/sheet/store-source';
-import { createSheetPresses, keysOf } from './press'; // the hosted store's H4 (M4)
+import { createSheetPresses, storedKeys } from './press'; // the hosted store's H4 (M4)
 
 export type { DoorState } from '@shared/ipc/schema/sheet';
 export type { SheetResolved } from './keepers';
@@ -142,7 +142,8 @@ export interface SheetStoreCalls {
   doorSet(): Promise<QuestionDoorSet>;
   // M4 (QS13): `sminos sheet version --session`
   start(storage: string): Promise<QuestionStart | null>;
-  // M4: what one verified read of the record `storage` names (`readStored`) holds of `keys`; `busy` with no home
+  // M4: what one verified read of the record `storage` names (`readStored`) holds of `keys`; `busy` with no home, `none`
+  // only where that record's directory is seen absent
   keys(storage: string, keys: readonly string[]): Promise<QuestionKeys>;
   // M4: a fetched file saved as the record's upload under `name` (./files.ts, `stageUpload`)
   stage(storage: string, name: string, from: string): Promise<QuestionStaged>;
@@ -553,7 +554,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
       if (!isSheetSession(storage)) return { is: 'busy' };
       await ready;
       if (home === null) return { is: 'busy' };
-      return keysOf(await readStored(storage), keys);
+      return storedKeys(join(sheetRoot(home), storage), await readStored(storage), keys);
     },
 
     doorSet: () => presses.doorSet(),

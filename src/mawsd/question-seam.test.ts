@@ -269,4 +269,19 @@ describe('questionSource, a press’s calls (M4)', () => {
     seedRecord(home, 'references', 'before', undefined, keptBy(P));
     expect((await sheet.keys(P, []))).toMatchObject({ is: 'read', keeper: P });
   });
+
+  it('answers none, through the real service, only where the record’s directory is absent: one there with no state reads busy', async () => {
+    const home = scratchHome();
+    const P = fixtureSession('press-answer-applied');
+    seedRecord(home, 'press-answer-applied');
+    const sheet = realService(home);
+    expect(await sheet.keys(P, ['desk-3001a001'])).toMatchObject({ is: 'read' });
+    const state = join(home, 'sheet', P, 'state.json');
+    fs.renameSync(state, `${state}.away`); // between two writes of the state
+    expect(await sheet.keys(P, ['desk-3001a001'])).toEqual({ is: 'busy' });
+    fs.renameSync(`${state}.away`, state);
+    expect(await sheet.keys(P, ['desk-3001a001'])).toEqual({ is: 'read', keeper: P, empty: false, keys: { 'desk-3001a001': 'queued' } });
+    fs.rmSync(join(home, 'sheet', P), { recursive: true });
+    expect(await sheet.keys(P, ['desk-3001a001'])).toEqual({ is: 'none' });
+  });
 });

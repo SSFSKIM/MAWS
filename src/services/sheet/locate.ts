@@ -12,7 +12,7 @@
 // directory). The command runs with the login shell's environment, so `python3` resolves as in the person's terminal,
 // with SMINOS_HOME set to the home the reader reads.
 import { readFile, stat } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { managedSettings, managedSettingsDir } from '../../engine-host/session-start-hooks';
 import { runSminos, type SminosCli } from './door';
 import { SHEET_TIMING } from './timing';
@@ -115,4 +115,20 @@ async function probe(cli: SminosCli, timeoutMs: number): Promise<Located> {
   // cannot run here; any other exit is a sminos that runs and does not know the sheet's verbs.
   if (run.code === 126 || run.code === 127 || (run.code === 1 && run.stderr.includes(PYTHON_COMPLAINT))) return { ok: false, reason: 'not-runnable', detail: run.code === 1 ? DETAIL.python : DETAIL.notStarted };
   return { ok: false, reason: 'no-sheet-verbs', detail: DETAIL.noSheetVerbs };
+}
+
+/**
+ * The token of the sminos at `command`, a path already resolved, that a door's run is bound to (the hosted store's
+ * QS12, the channels' act): its plugin's manifest's version beside the launcher (`<plugin>/bin/sminos`), else the
+ * command file's identity.
+ */
+export async function sminosToken(command: string): Promise<string> {
+  try {
+    const manifest = JSON.parse(await readFile(join(dirname(dirname(command)), '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: unknown };
+    if (typeof manifest.version === 'string') return `sminos ${manifest.version}`;
+  } catch {
+    // no manifest: a command named in MAWS_SMINOS_CLI, or one laid out otherwise
+  }
+  const st = await stat(command, { bigint: true }).catch(() => null);
+  return st === null ? command : `${command}\0${st.ino}:${st.mtimeNs}:${st.size}`;
 }

@@ -19,7 +19,7 @@
 //
 // Nothing logs content: a press's key, an exit code, a kind's name.
 import { STORE_OWNERS_MAX, type DeviceClass, type Press } from 'org-protocol';
-import { isSheetSession } from '@shared/sheet/model';
+import { isSheetSession, SheetPutEntrySchema } from '@shared/sheet/model';
 import { pressBy, pressUploadHash, QUESTION_DOOR_SET, questionPressError, type QuestionReceipt } from '@shared/sheet/store';
 import type { QuestionDoorSet, QuestionKeys, QuestionSource } from '@shared/sheet/store-source';
 import { resolveOwners } from '../fleet/select';
@@ -120,25 +120,24 @@ export class QuestionPresses {
   }
 
   /**
-   * Interfaces, `stage`: in the step of the call, the keeper the endpoint's own binding names for the record (the storage
-   * session where it names none) must be carried, else a wait with nothing written; then each image a line names saved
-   * under its name from the file fetched for its hash.
+   * Interfaces, `stage`: each image a line names saved under its name from the file fetched for its hash, each write in
+   * the step of a judgment of its own: the endpoint's binding for the record names the record pressed (`#bound`), and its
+   * keeper is carried, else a wait with nothing more written. A record whose directory is gone stages nothing, and its
+   * door answers `none`.
    */
   async stage(press: Press, files: ReadonlyMap<string, string>): ReturnType<NonNullable<StoreKind['stage']>> {
     const storage = press.record!;
-    const { bindings, source } = this.#deps;
-    let keeper: string;
-    try {
-      if (!bindings.ready()) return { ok: false, wait: 'sheet-unavailable' };
-      const record = bindings.record?.(storage) ?? null;
-      if (record?.unreadable === true) return { ok: false, wait: 'sheet-unavailable' };
-      keeper = record === null ? storage : record.keeper;
-    } catch {
-      return { ok: false, wait: 'sheet-unavailable' };
-    }
-    if (!this.carried(keeper)) return { ok: false, wait: 'not-carried' };
+    const { source } = this.#deps;
     const names = [...new Set(press.lines.flatMap((line) => (Array.isArray(line.images) ? (line.images as string[]) : [])))];
-    for (const name of names) {
+    for (let at = 0; ; at += 1) {
+      // judged again before each write, with no await between the judgment and the write: a first write held for long is
+      // no warrant for the next
+      const bound = this.#bound(storage);
+      if (bound === 'elsewhere') return (await this.#absent(storage)) ? { ok: true } : { ok: false, wait: 'moved' };
+      if (bound === null) return { ok: false, wait: 'sheet-unavailable' };
+      if (!this.carried(bound.keeper)) return { ok: false, wait: 'not-carried' };
+      if (at === names.length) return { ok: true };
+      const name = names[at]!;
       const from = files.get(pressUploadHash(name) ?? '');
       if (from === undefined) return { ok: false, wait: 'file' };
       const staged = await source.stage(storage, name, from).catch(() => 'failed' as const);
@@ -146,7 +145,30 @@ export class QuestionPresses {
       if (staged === 'refused') return { ok: false, refusal: 'malformed', detail: 'image' };
       if (staged === 'failed') return { ok: false, wait: 'stage' };
     }
-    return { ok: true };
+  }
+
+  /**
+   * The record the endpoint's binding names for the storage session, read with no await: its keeper where the binding
+   * names that very record (the storage session itself where it names none); `elsewhere` where it names another record,
+   * which the session keeps or kept (`SheetService.resolve` prefers that one), whose address and pair must never carry
+   * this press; null where the bindings cannot be read now.
+   */
+  #bound(storage: string): { keeper: string } | 'elsewhere' | null {
+    const { bindings } = this.#deps;
+    try {
+      if (!bindings.ready()) return null;
+      const record = bindings.record?.(storage) ?? null;
+      if (record === null) return { keeper: storage };
+      if (record.storage !== storage) return 'elsewhere';
+      return record.unreadable === true ? null : { keeper: record.keeper };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whether the record's own directory is seen absent (`keys`' `none`, storage-exact), so the press lands nowhere (QS11). */
+  async #absent(storage: string): Promise<boolean> {
+    return (await this.#deps.source.keys(storage, []).catch(() => BUSY)).is === 'none';
   }
 
   /** Interfaces, `known`: what the record lists of the press's keys; it never runs the door. */
@@ -170,6 +192,9 @@ export class QuestionPresses {
     if (kept === undefined) return wait('no-pair');
     const deviceClass = this.#deps.deviceClass(press.member, press.device);
     if (deviceClass === null) return wait('no-class');
+    const bound = this.#bound(storage);
+    if (bound === 'elsewhere') return (await this.#absent(storage)) ? NONE : wait('moved');
+    if (bound === null) return wait('sheet-unavailable');
     if (!this.carried(kept.keeper)) return wait('not-carried');
     const token = this.#seen; // read before anything awaits: the token the step's `stands()` held to
     if (token === null) return wait('door-unknown');
@@ -201,9 +226,11 @@ export class QuestionPresses {
           this.#once(`${press.key}:5`, `endpoint: the store's question door printed no fallback of press ${press.key} (exit 5); it waits`);
           return wait('no-fallback');
         }
-        // the successor only where the pressing member owns it (the composite's section 4)
+        // the successor only where the pressing member owns it (the composite's section 4) and the store would carry its
+        // sheet's name: the endpoint's record of it is there and not `private` (owning a session is no test of its privacy)
         const seen = ctx.standing === undefined ? { why: fallback.why } : outcomeAsSeen(ctx.standing, fallback, 'own');
-        return { is: 'receipt', receipt: { sheet: 'fell-back', fallback: seen } satisfies QuestionReceipt };
+        const named = seen.successor !== undefined && this.#named(seen.successor);
+        return { is: 'receipt', receipt: { sheet: 'fell-back', fallback: named ? { why: seen.why, successor: seen.successor! } : { why: seen.why } } satisfies QuestionReceipt };
       }
       case 3:
         return NONE;
@@ -229,20 +256,35 @@ export class QuestionPresses {
     return found === 'queued' ? null : found;
   }
 
-  /** Exit 0's standard output: the door's object, naming the record asked, with one result for each line by its key. */
+  /** Whether a session a receipt would name is one whose record the endpoint holds, not `private`. */
+  #named(session: string): boolean {
+    const record = this.#deps.records.recordOf(session);
+    return record !== null && record.access !== 'private';
+  }
+
+  /**
+   * Exit 0's standard output: the door's object, naming the record asked, with one result for each line by its key, each
+   * a result the door prints (`SheetPutEntrySchema`, the pinned stale dismissal's among them).
+   */
   #printedFor(stdout: string, storage: string, keys: readonly string[]): boolean {
     const printed = parsed(stdout);
     if (!isObject(printed) || printed.session !== storage || !Array.isArray(printed.results) || printed.results.length !== keys.length) return false;
-    const named = printed.results.map((result) => (isObject(result) && typeof result.key === 'string' ? result.key : null));
-    return named.every((key) => key !== null) && new Set(named).size === keys.length && keys.every((key) => named.includes(key));
+    const named: string[] = [];
+    for (const result of printed.results) {
+      const entry = SheetPutEntrySchema.safeParse(result);
+      if (!entry.success) return false;
+      named.push(entry.data.key);
+    }
+    return new Set(named).size === keys.length && keys.every((key) => named.includes(key));
   }
 
-  /** Exit 5's standard output: `{ session, fallback: { successor, why } }` naming the record asked; null otherwise. */
+  /** Exit 5's standard output: `{ session, fallback: { successor?, why } }` naming the record asked, a successor a session id; null otherwise. */
   #fallbackOf(stdout: string, storage: string): { why: 'asked' | 'today'; successor?: string } | null {
     const printed = parsed(stdout);
     if (!isObject(printed) || printed.session !== storage || !isObject(printed.fallback)) return null;
     const { why, successor } = printed.fallback;
     if (why !== 'asked' && why !== 'today') return null;
-    return typeof successor === 'string' && isSheetSession(successor) ? { why, successor } : { why };
+    if (successor === undefined) return { why };
+    return typeof successor === 'string' && isSheetSession(successor) ? { why, successor } : null;
   }
 }

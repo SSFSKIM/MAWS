@@ -16,14 +16,14 @@
 // result into the app's words and takes lines of today's schema; a press's lines carry `press` and `bound`).
 //
 // Nothing logs content: an exit code and a cause, never what sminos printed.
-import { readFile, realpath, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { lstat, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import { isSheetSession, keeperOf } from '@shared/sheet/model';
 import type { QuestionDoorSet, QuestionKeys, QuestionPutRun, QuestionStaged, QuestionStart } from '@shared/sheet/store-source';
 import { boardEnvironment } from '../task-board/cli';
 import { runSminos, type SminosCli } from './door';
 import { stageUpload } from './files';
-import { locateCommand, type LocateDeps } from './locate';
+import { locateCommand, sminosToken, type LocateDeps } from './locate';
 import { sheetRoot } from './reader';
 import type { StoredRead } from './service';
 import { SHEET_TIMING, type SheetTiming } from './timing';
@@ -51,18 +51,6 @@ export interface SheetPresses {
 const PRESS_SET = 4;
 
 type Located = Pick<SminosCli, 'path' | 'env'> & { token: string };
-
-/** The token of the sminos at `command`, a path already resolved: its plugin's manifest's version beside the launcher (`<plugin>/bin/sminos`), else the command file's identity. */
-async function tokenOf(command: string): Promise<string> {
-  try {
-    const manifest = JSON.parse(await readFile(join(dirname(dirname(command)), '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: unknown };
-    if (typeof manifest.version === 'string') return `sminos ${manifest.version}`;
-  } catch {
-    // no manifest: a command named in MAWS_SMINOS_CLI, or one laid out otherwise
-  }
-  const st = await stat(command, { bigint: true }).catch(() => null);
-  return st === null ? command : `${command}\0${st.ino}:${st.mtimeNs}:${st.size}`;
-}
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const parsed = (text: string): unknown => {
@@ -99,6 +87,21 @@ export function keysOf(read: StoredRead, keys: readonly string[]): QuestionKeys 
   return { is: 'read', keeper: keeperOf(model), empty, keys: Object.fromEntries(found) };
 }
 
+/**
+ * `keysOf` of a read of the record whose directory is `dir`, with `none` only where that directory itself is seen absent:
+ * a directory there that reads as no record (its state.json between writes) is `busy`, a read to make again, never a
+ * press's line gone or a record to answer `none` for.
+ */
+export async function storedKeys(dir: string, read: StoredRead, keys: readonly string[]): Promise<QuestionKeys> {
+  const found = keysOf(read, keys);
+  if (found.is !== 'none') return found;
+  const absent = await lstat(dir).then(
+    () => false,
+    (error: NodeJS.ErrnoException) => error.code === 'ENOENT',
+  );
+  return absent ? found : { is: 'busy' };
+}
+
 export function createSheetPresses(deps: SheetPressesDeps): SheetPresses {
   const timing = { probeMs: SHEET_TIMING.probeMs, putMs: SHEET_TIMING.putMs, ...deps.timing };
   const log = deps.log ?? (() => {});
@@ -116,7 +119,7 @@ export function createSheetPresses(deps: SheetPressesDeps): SheetPresses {
     if ('reason' in found) return null;
     const path = await realpath(found.path).catch(() => null);
     if (path === null) return null;
-    return { path, env: { ...env, SMINOS_HOME: home }, token: await tokenOf(path) };
+    return { path, env: { ...env, SMINOS_HOME: home }, token: await sminosToken(path) };
   }
 
   /** One run within what is left before `deadline`; null where the bound passed first. */

@@ -5,13 +5,15 @@
 // with the sheet's reader in place of the spine's service, every read counted, with a gate to hold one where a test
 // needs a moment inside it. Its press's calls (M4) are the sheet service's own (src/services/sheet/press.ts) over the
 // same home, run at a copy of the scripted door (test/support/fake-sminos-cli.mjs) the source owns, so a test can move
-// its token; `keys` is the service's `keysOf` over the sheet's reader. Every id, host and text here is invented or the
+// its token; `keys` is the service's `storedKeys` over the sheet's reader. Every id, host and text here is invented or the
 // pinned set's.
 import { chmodSync, copyFileSync, existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { SeenWhat } from '../../src/endpoint/rl10/members';
 import { refIn, sheetStamps } from '../../src/mawsd/question-seam';
-import { createSheetPresses, keysOf, type SheetPresses } from '../../src/services/sheet/press';
-import { readRecord } from '../../src/services/sheet/reader';
+import { createSheetPresses, storedKeys, type SheetPresses } from '../../src/services/sheet/press';
+import { readRecord, sheetRoot } from '../../src/services/sheet/reader';
+import type { StoredRead } from '../../src/services/sheet/service';
 import type { SheetModel } from '@shared/sheet/model';
 import { sheetCalm, type QuestionKeys, type QuestionPutRun, type QuestionSheetRead, type QuestionSource, type QuestionStaged } from '@shared/sheet/store-source';
 import { FAKE_SMINOS } from '../support/sheet-records';
@@ -117,10 +119,8 @@ export class SheetSourceFake implements QuestionSource {
     this.calls.push('keys');
     if (this.keysAs !== null) return this.keysAs;
     const read = await readRecord(this.home, storage);
-    if (read === null) return { is: 'none' };
-    if ('busy' in read) return { is: 'busy' };
-    if ('unreadable' in read) return { is: 'unreadable' };
-    return keysOf({ fresh: true, is: 'model', model: read.model }, keys);
+    const stored: StoredRead = read === null ? { fresh: true, is: 'none' } : 'busy' in read ? { fresh: false } : 'unreadable' in read ? { fresh: true, is: 'unreadable', kept: null } : { fresh: true, is: 'model', model: read.model };
+    return storedKeys(join(sheetRoot(this.home), storage), stored, keys);
   }
   async stage(storage: string, name: string, from: string): Promise<QuestionStaged> {
     this.calls.push('stage');

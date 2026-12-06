@@ -21,7 +21,7 @@ import { secretIn } from '../../src/endpoint/question/secret';
 import type { SessionTarget } from '../../src/endpoint/sources';
 import type { SheetIndexed, SheetRecordOf } from '../../src/endpoint/targets';
 import { readRecord } from '../../src/services/sheet/reader';
-import { asked, fixtureSession, revised, rewriteState, seedRecord, type StoredState } from '../support/sheet-records';
+import { applied, asked, closedAnswered, delivered, fixtureSession, revised, rewriteState, seedRecord, type StoredState } from '../support/sheet-records';
 import type { FakeMember } from './fleet-support';
 import { QuestionRecordsFake, SheetSourceFake } from './question-support';
 import { answered, nextKey, SIGNER_OTHER, SIGNER_OWNER, storeSigner } from './store-press-rig';
@@ -54,6 +54,7 @@ const pressFile = (home: string, session = R) => {
   const path = join(home, 'sheet', session, 'press.jsonl');
   return fs.existsSync(path) ? fs.readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>) : [];
 };
+const itemsOf = (record: StoreRecord | undefined) => (record?.body as Extract<QuestionBody, { items: unknown }> | undefined)?.items ?? [];
 const uploadsOf = (home: string, session = R) => {
   const dir = join(home, 'sheet', session, 'uploads');
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.startsWith('store-')).sort() : [];
@@ -210,6 +211,7 @@ describe('the kind’s status says the door’s set (QS12)', () => {
 describe('acceptance 9: a Send is one press, applied once', () => {
   it('runs the door once with the three lines, stamped and judged as the record’s, and sends each line’s verdict as the step gives it', async () => {
     const w = await world();
+    rewriteState(w.home, R, asked('A fourth, answered by no one?', AT, 'call-4')); // keeps the copy listed once the three are delivered
     const lines = [await w.answer(1), await w.answer(2), await w.answer(3)];
     const { key, recorded } = await w.press(lines);
     await sleep(50);
@@ -224,13 +226,27 @@ describe('acceptance 9: a Send is one press, applied once', () => {
     expect(run.stdin.split('\n').filter(Boolean).map((line) => JSON.parse(line) as unknown)).toEqual(lines.map((line) => ({ ...line, by: 'desk', press: { at: recorded } })));
     expect(receipt(w.fate(key))).toEqual({ sheet: 'appended', lines: 3, running: false, startSet: 4 });
     // each question reads queued on the copy, and no verdict has come
-    await until(() => (w.heldRecord()?.body as Extract<QuestionBody, { items: unknown }> | undefined)?.items.filter((i) => i.part === 'open' && i.question.queued !== undefined).length === 3, 'each queued on the copy');
+    await until(() => itemsOf(w.heldRecord()).filter((i) => i.part === 'open' && i.question.queued !== undefined).length === 3, 'each queued on the copy');
+    expect(itemsOf(w.heldRecord()).flatMap((i) => (i.part === 'open' && i.question.queued !== undefined ? [i.question.id] : []))).toEqual(['q1', 'q2', 'q3']);
     expect(verdicts(w.fate(key))).toEqual({});
-    // the step applies the three: each line's verdict, word for word, under its key
-    const applied = Object.fromEntries(lines.map((line) => [line.key as string, { at: AT, id: line.id, kind: 'answer', verdict: 'applied' }]));
-    w.step(applied);
-    await until(() => Object.keys(verdicts(w.fate(key)) ?? {}).length === 3, 'the three verdicts');
-    expect(verdicts(w.fate(key))).toEqual(applied);
+    // the step applies the three: each line's verdict, word for word, under its key, and each answer pending (accepted)
+    const model = await modelOf(w.home);
+    const keys = lines.map((line) => line.key as string).sort();
+    const judged = Object.fromEntries(lines.map((line) => [line.key as string, { at: AT, id: line.id, kind: 'answer', verdict: 'applied' }]));
+    const accepted = (state: StoredState) => lines.reduce((s, line) => applied(line.id, [model.open.find((q) => q.id === line.id)!.options[0]!.label], line.key as string, AT, 'desk')(s), state);
+    w.step(judged, { edit: accepted });
+    const pendingOnCopy = () => itemsOf(w.heldRecord()).flatMap((i) => (i.part === 'pending' ? [i.outcome.key] : [])).sort();
+    await until(() => Object.keys(verdicts(w.fate(key)) ?? {}).length === 3 && pendingOnCopy().length === 3, 'the three verdicts, and each answer pending on the copy');
+    expect(verdicts(w.fate(key))).toEqual(judged);
+    expect(pendingOnCopy()).toEqual(keys);
+    expect(itemsOf(w.heldRecord()).flatMap((i) => (i.part === 'open' ? [i.question.id] : []))).toEqual(['q4']);
+    // the step delivers them: none of the three is in the record, and the verdicts sent stand
+    rewriteState(w.home, R, (state) => lines.reduce((s, line) => delivered(line.key as string, AT)(s), state));
+    w.source.changed();
+    const ofTheThree = () => itemsOf(w.heldRecord()).filter((i) => keys.some((k) => JSON.stringify(i).includes(k)) || (i.part === 'open' && lines.some((line) => line.id === i.question.id)));
+    await until(() => ofTheThree().length === 0 && pendingOnCopy().length === 0, 'the three delivered on the copy');
+    expect(itemsOf(w.heldRecord()).map((i) => (i.part === 'open' ? i.question.id : i.part))).toEqual(['q4']); // the copy, at what is left
+    expect(verdicts(w.fate(key))).toEqual(judged);
     expect(pressFile(w.home)).toHaveLength(3);
   });
 
@@ -282,12 +298,20 @@ describe('acceptance 10: a late act loses, and says how', () => {
     const w = await world();
     const line = await w.answer(1);
     const { key } = await w.press([line]);
+    // answered at the Mac before the press is handed: q1 is closed on the disk
+    const label = (await modelOf(w.home)).open.find((q) => q.id === 'q1')!.options[0]!.label;
+    rewriteState(w.home, R, closedAnswered('q1', [label], nextKey('maws-mac'), AT));
     w.start();
     await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toMatchObject({ sheet: 'appended', lines: 1 });
+    // the step finds q1 closed: its verdict, and the copy, which lists q1 open no more
     const closed = { [line.key]: { at: AT, how: 'answered', id: 'q1', kind: 'answer', verdict: 'closed' } };
     w.step(closed);
-    await until(() => verdicts(w.fate(key))?.[line.key] !== undefined, 'the verdict');
+    const openOnCopy = () => itemsOf(w.heldRecord()).flatMap((i) => (i.part === 'open' ? [i.question.id] : []));
+    await until(() => verdicts(w.fate(key))?.[line.key] !== undefined && w.heldRecord() !== undefined, 'the verdict, and the copy');
     expect(verdicts(w.fate(key))).toEqual(closed);
+    expect(openOnCopy()).not.toContain('q1');
+    expect(openOnCopy().length).toBeGreaterThan(0);
   });
 
   it('a retract is a press of one line with no bound, and reads retracted or too-late under its own key', async () => {
@@ -310,13 +334,14 @@ describe('acceptance 10: a late act loses, and says how', () => {
     const w = await world();
     const line = await w.answer(1);
     const { key } = await w.press([line]);
-    w.start();
+    const { kind } = w.start();
     await until(() => answered(w.fate(key)), 'the press answered');
     // the record made again at its path, with no press file: the line is in it no more, and no step judged it
     fs.rmSync(join(w.home, 'sheet', R), { recursive: true });
     seedRecord(w.home, 'answer-applied');
     w.source.changed();
     await sleep(400);
+    expect(await kind.kind.verdict!({ key, record: R }, line.key)).toBe('never'); // the line the road retires
     expect(verdicts(w.fate(key))).toEqual({}); // `never` sends nothing: the wait for it ends
     expect(w.logs.some((l) => l.includes(line.key))).toBe(false);
   });
@@ -411,14 +436,16 @@ describe('acceptance 12: a conversation that moved', () => {
     expect(receipt(w.fate(key))).toMatchObject({ sheet: 'appended', lines: 1 });
   });
 
-  for (const [whose, named] of [
-    ['the pressing member owns', true],
-    ['another member owns', false],
+  for (const [whose, successor, named] of [
+    ['the pressing member owns', keeper(K2), true],
+    ['another member owns', keeper(K2, { owners: [SIGNER_OTHER] }), false],
+    ['the pressing member owns, turned private', keeper(K2, { access: 'private' }), false],
+    ['the endpoint holds no record of', null, false],
   ] as const) {
-    it(`answers a door’s exit 5 fell-back, naming the successor ${named ? 'where' : 'nowhere, where'} ${whose}`, async () => {
+    it(`answers a door’s exit 5 fell-back, naming the successor ${named ? 'where' : 'nowhere, where'} it is a session ${whose}`, async () => {
       const w = await world();
       rewriteState(w.home, R, (state) => ({ ...state, fallback: { successor: K2, at: AT, why: 'today' } }));
-      w.records.put(keeper(K2, { owners: named ? [SIGNER_OWNER] : [SIGNER_OTHER] }));
+      if (successor !== null) w.records.put(successor);
       const { key } = await w.press([await w.answer(1)]);
       w.start();
       await until(() => answered(w.fate(key)), 'the press answered');
@@ -808,6 +835,106 @@ describe('M4: what else a press meets', () => {
     w.start();
     await until(() => runs.length === 0, 'both runs');
     await stillHanded(w, key);
+  });
+
+  it('answers none for a press whose record is gone and whose address another public sheet now names, nothing staged, run or appended there', async () => {
+    const w = await world();
+    // S, another public sheet, kept by K, whose former keeper is R; R's own record then goes, and the endpoint's binding
+    // for R names S's record (the service prefers a record the session kept)
+    const S = fixtureSession('references');
+    seedRecord(w.home, 'references', 'before', undefined, (state) => ({ ...state, keeper: K, keeperGen: 1, formerKeepers: [R] }));
+    fs.mkdirSync(join(w.home, 'sheet', S, 'uploads'), { recursive: true, mode: 0o700 });
+    w.records.put(keeper(K));
+    const sha = w.hub.upload(PNG);
+    const { key } = await w.press([await w.answer(1, { images: [pressUploadName(sha, 'image/png')] })], { bytes: [sha] });
+    fs.rmSync(join(w.home, 'sheet', R), { recursive: true });
+    w.sheets.set(R, { storage: S, keeper: K, keeperGen: 1 });
+    w.start();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toEqual({ sheet: 'none' });
+    expect(w.source.puts()).toEqual([]);
+    expect(pressFile(w.home, S)).toEqual([]);
+    expect(uploadsOf(w.home, S)).toEqual([]);
+  });
+
+  it('keeps waiting where the binding names another record while the record pressed is there, nothing staged or run', async () => {
+    const w = await world();
+    const S = fixtureSession('references');
+    seedRecord(w.home, 'references', 'before', undefined, (state) => ({ ...state, keeper: K, keeperGen: 1, formerKeepers: [R] }));
+    w.records.put(keeper(K));
+    const sha = w.hub.upload(PNG);
+    const { key } = await w.press([await w.answer(1, { images: [pressUploadName(sha, 'image/png')] })], { bytes: [sha] });
+    // the record read as R's own keeper K at the keys, so `known` passes it on; the binding names S's record
+    rewriteState(w.home, R, (state) => ({ ...state, keeper: K, keeperGen: 1 }));
+    w.sheets.set(R, { storage: S, keeper: K, keeperGen: 1 });
+    w.start();
+    await until(() => w.fate(key)?.state === 'handed', 'the press handed');
+    await stillHanded(w, key);
+    expect(w.source.puts()).toEqual([]);
+    expect(uploadsOf(w.home)).toEqual([]);
+    expect(uploadsOf(w.home, S)).toEqual([]);
+  });
+
+  it('judges each file’s write again: a keeper turned private while the first is written stages no second, and the press waits', async () => {
+    const w = await world();
+    const first = w.hub.upload(PNG);
+    const second = w.hub.upload(OTHER_PNG);
+    const images = [pressUploadName(first, 'image/png'), pressUploadName(second, 'image/png')];
+    const { key } = await w.press([await w.answer(1, { images })], { bytes: [first, second] });
+    let held = 0;
+    w.source.beforeStage = async () => {
+      held += 1;
+      if (held === 1) w.records.put(keeper(R, { access: 'private' })); // while the first file is held
+    };
+    w.start();
+    await until(() => held >= 1, 'the first file staged');
+    await stillHanded(w, key, 400);
+    expect(held).toBe(1);
+    expect(uploadsOf(w.home)).toEqual([`store-${first}.png`]);
+    expect(w.source.puts()).toEqual([]);
+  });
+
+  it('sends the verdict of a queued press whose record’s state is briefly absent, its directory there, once the state returns', async () => {
+    const w = await world();
+    const line = await w.answer(1);
+    const { key } = await w.press([line]);
+    const { d } = w.start();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    await d.idle();
+    const state = join(w.home, 'sheet', R, 'state.json');
+    fs.renameSync(state, `${state}.away`);
+    w.source.changed();
+    await sleep(400);
+    expect(verdicts(w.fate(key))).toEqual({}); // no verdict, and the line not given up
+    fs.renameSync(`${state}.away`, state);
+    const judged = { [line.key]: { at: AT, id: 'q1', kind: 'answer', verdict: 'applied' } };
+    w.step(judged);
+    await until(() => verdicts(w.fate(key))?.[line.key] !== undefined, 'the verdict');
+    expect(verdicts(w.fate(key))).toEqual(judged);
+  });
+
+  it('waits through an exit 0 whose results are not the door’s, said once, and finds the keys by `known` at the next handing', async () => {
+    const w = await world();
+    const line = await w.answer(1);
+    // the door's object, naming the record and the key, with a verdict that carries none of its fields
+    w.source.knobs({ put: { stdout: `${JSON.stringify({ session: R, results: [{ key: line.key, state: 'applied' }] })}\n` } });
+    const { key } = await w.press([line]);
+    w.start();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toEqual({ sheet: 'appended', lines: 1 }); // `known`'s, which carries no evidence
+    expect(w.logs.filter((l) => l.includes(`press ${key}`) && l.includes('exit 0'))).toHaveLength(1);
+    expect(w.source.puts()).toHaveLength(1);
+  });
+
+  it('waits through an exit 5 whose successor is no session id, said once, nothing appended', async () => {
+    const w = await world();
+    w.source.knobs({ put: { exit: 5, stdout: `${JSON.stringify({ session: R, fallback: { successor: 'not-a-session', why: 'today' } })}\n` } });
+    const { key } = await w.press([await w.answer(1)]);
+    w.start();
+    await until(() => w.source.puts().length >= 2, 'the door run twice');
+    await stillHanded(w, key);
+    expect(w.logs.filter((l) => l.includes(`press ${key}`) && l.includes('exit 5'))).toHaveLength(1);
+    expect(pressFile(w.home)).toEqual([]);
   });
 
   it('refuses a press out of the kind’s shape malformed, with no stage and no door', async () => {
