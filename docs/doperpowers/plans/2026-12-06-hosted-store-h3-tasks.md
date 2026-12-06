@@ -226,7 +226,7 @@ H3's acceptance in the composite, cut into clauses. Clause 1 is seen in `test/en
 
 ### M5 — The acceptance on the hub's local runtime
 
-**What exists at its end.** `test/endpoint/task-store.local.test.ts`, which runs clauses 2 to 12 and 15 as written, and the limits written where they are kept. But for clauses 13, 14 and 16, H3 is whole.
+**What exists at its end.** `test/endpoint/task-store.local.test.ts`, which runs clauses 2 to 12 as written, and the limits written where they are kept. Clause 15 is the two diff commands of Concrete Steps on the head and the `unit` gate, not a case of the suite: a test that ran `git diff origin/master` would depend on the checkout's history. But for clauses 13, 14 and 16, H3 is whole.
 
 **What it touches.** New: the suite and its scene (`test/endpoint/task-machine.ts`). Edited: `test/support/fake-sminos-board.mjs` (two seams, below, read from its environment as its others are), `vitest.config.ts` (`TIMING_NODE_TESTS`), `docs/tech-debt-tracker.md` (one row for each entry of Limits), this document (Progress, "For the composite's writer"); desk-hub's test support only where the hub's clock is not yet reachable from an endpoint's suite.
 
@@ -429,8 +429,8 @@ The kind's `name` is `TASK_KIND` and its `form` is `whole`. Until M7 it gives no
 ### Test support
 
 - `test/endpoint/task-source.ts`: a scripted `TaskSource` over memory: tasks as printed objects a test writes, a stamp a test moves, a door that records each text it was handed and answers a scripted exit and objects, files by id whose read a test can hold, and failures a test turns on for each call.
-- `test/endpoint/task-machine.ts`: M5's scene (its milestone says what it is made of).
-- The stand-in gains `list --all --json` (M2), and a time offset and a barrier file (M5).
+- `test/endpoint/task-machine.ts`: M5's scene. *As built:* it wraps Fleet View FV2's `FleetMachine` (`test/endpoint/fleet-machine.ts`) and swaps its environment for the board's, so the daemon, enrolment, capturing proxy and RL10 restatement are FV2's code; the one edit to that file is `CaptureProxy.cut()` and `mend()`. "The hub stopped" (clause 11) is one machine's proxy refusing every connection, since the local hub has only a restart; the machine sees what a stopped hub shows it. "Read by the board's service as before" is a window's `taskBoard.board` and `taskBoard.closed` on the built daemon's `machine.sock`. Clause 12's hello is read from the hub's relay note in `hub.runtimeLogs` (`['audience']` with the switch unset, `['audience','store']` with it on). `unbind()` re-stages a step. The pin's steps are not one lineage (`revise`'s after carries `updatedAt`, `done-stale`'s before does not), so a scene that strings steps together starts each from that step's own before.
+- The stand-in gains `list --all --json` (M2), and a time offset and a barrier file (M5): `FAKE_SMINOS_BOARD_SHIFT`, a file holding milliseconds added to every time its readers print, one number a machine (clause 9's machine its own, putting its closed task's closing twenty-nine days back); `FAKE_SMINOS_BOARD_HOLD`, a file the stand-in waits on after applying an act and before printing, `<file>.at` holding the waiting key. Both are functions of their own at the end of `replay` (`shiftTimes`, `holdAfterApplying`).
 - `pressWorld` takes a kind (M4).
 
 ## Limits
