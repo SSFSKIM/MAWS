@@ -469,10 +469,10 @@ describe('the app’s host', () => {
     try {
       const host = appSheetHost(SHOWN, fake.client);
       host.openPath!('docs/notes.md', 42, { main: false });
-      host.openPath!('/abs/x.md', undefined, { main: true, agent: 'a1b2c3' });
+      host.openPath!('/abs/x.md', undefined, { main: true, agent: 'a1b2c3', conversation: SESSION });
       expect(openFile.mock.calls).toEqual([
         ['docs/notes.md', 42, SHOWN, { main: false }],
-        ['/abs/x.md', undefined, SHOWN, { main: true, agent: 'a1b2c3' }],
+        ['/abs/x.md', undefined, SHOWN, { main: true, agent: 'a1b2c3', conversation: SESSION }],
       ]);
     } finally {
       offActions();
@@ -707,8 +707,13 @@ describe('the host of a session on another machine', () => {
     const openFile = vi.fn();
     const offActions = registerTranscriptActions({ openFile });
     try {
-      appSheetHost(REMOTE, fake.client).openPath!('docs/notes.md', 7, { main: false });
-      expect(openFile.mock.calls).toEqual([['docs/notes.md', 7, REMOTE, { main: false }]]);
+      const host = appSheetHost(REMOTE, fake.client);
+      host.openPath!('docs/notes.md', 7, { main: false });
+      host.openPath!('/abs/x.md', undefined, { main: false, agent: 'a1b2c3', conversation: REMOTE }); // its key is an address, no conversation
+      expect(openFile.mock.calls).toEqual([
+        ['docs/notes.md', 7, REMOTE, { main: false }],
+        ['/abs/x.md', undefined, REMOTE, { main: false, agent: 'a1b2c3' }],
+      ]);
     } finally {
       offActions();
     }

@@ -20,6 +20,8 @@ describe('sheetLinkAction', () => {
     ['src/auth.ts', { kind: 'reference', reference: TEXT_REFERENCE }],
     ['src/auth.ts#L41', { kind: 'reference', reference: TEXT_REFERENCE }],
     ['src/auth.ts:41', { kind: 'reference', reference: TEXT_REFERENCE }],
+    ['src/auth.ts#L40-L42', { kind: 'reference', reference: TEXT_REFERENCE }], // a range, read as the transcript's link reads it
+    ['src/auth.ts:40:3', { kind: 'reference', reference: TEXT_REFERENCE }], // a column
     ['maws-path:src/auth.ts', { kind: 'reference', reference: TEXT_REFERENCE }],
     ['/work/harbour/docs/berth.png', { kind: 'reference', reference: IMAGE_REFERENCE }],
     ['maws-path:/work/harbour/docs/berth.png', { kind: 'reference', reference: IMAGE_REFERENCE }],
@@ -121,10 +123,10 @@ describe('a path link naming no reference', () => {
     vi.clearAllMocks();
   });
 
-  const draw = (markdown: string, options: FixtureHostOptions = { openPath: true }, agent?: string) => {
+  const draw = (markdown: string, options: FixtureHostOptions = { openPath: true }, asker: { agent?: string; conversation?: string } = {}) => {
     const host = fixtureHost(options);
     const onReference = vi.fn();
-    const view = render(<SheetMarkdown markdown={markdown} references={REFERENCES} host={host} onReference={onReference} {...(agent !== undefined && { agent })} />);
+    const view = render(<SheetMarkdown markdown={markdown} references={REFERENCES} host={host} onReference={onReference} {...asker} />);
     return { host, onReference, view };
   };
   const pathLink = (root: ParentNode, path: string) => root.querySelector(`[data-chip="path"][data-path="${path}"]`) as HTMLElement;
@@ -170,10 +172,27 @@ describe('a path link naming no reference', () => {
       expect(view.container.querySelectorAll('img')).toHaveLength(0); // nothing is loaded
     });
 
-    it('names the subagent that asked, so the open is read as a link of its text', () => {
-      const { host, view } = draw('[a](/abs/x.md)', { openPath: true }, 'a1b2c3');
+    it('names the subagent that asked and the conversation it asked in, so the open is read as a link of its text', () => {
+      const { host, view } = draw('[a](/abs/x.md)', { openPath: true }, { agent: 'a1b2c3', conversation: '5eed0000-0000-4000-8000-0000000000aa' });
       fireEvent.click(pathLink(view.container, '/abs/x.md'));
-      expect(host.paths).toEqual([{ path: '/abs/x.md', line: undefined, main: false, agent: 'a1b2c3' }]);
+      expect(host.paths).toEqual([{ path: '/abs/x.md', line: undefined, main: false, agent: 'a1b2c3', conversation: '5eed0000-0000-4000-8000-0000000000aa' }]);
+    });
+
+    it('opens a reference named with a line range as that reference, not the file as it is now', () => {
+      const { host, onReference } = draw('[the lines](src/auth.ts#L40-L42)');
+      fireEvent.click(screen.getByText('the lines'));
+      expect(onReference).toHaveBeenCalledWith(TEXT_REFERENCE);
+      expect(host.paths).toEqual([]);
+    });
+
+    it('gives an image naming a reference inside a link its own press: the reference opens, the link does not', () => {
+      const { host, onReference, view } = draw('[![the berth](docs/berth.png)](/abs/other.md)');
+      fireEvent.click(screen.getByText('the berth'));
+      fireEvent.keyDown(screen.getByText('the berth'), { key: 'Enter' });
+      expect(onReference.mock.calls).toEqual([[IMAGE_REFERENCE], [IMAGE_REFERENCE]]);
+      expect(host.paths).toEqual([]);
+      fireEvent.click(pathLink(view.container, '/abs/other.md'));
+      expect(host.paths.map(({ path }) => path)).toEqual(['/abs/other.md']);
     });
 
     it('opens a link naming a reference as that reference, in the card, as before', () => {

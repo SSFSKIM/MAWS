@@ -17,7 +17,7 @@
 import { createContext, useContext, useMemo, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import type { SheetReference } from '@shared/sheet/model';
 import { Markdown } from '../transcript/view/markdown/Markdown';
-import { TranscriptLink } from '../transcript/view/markdown/Link';
+import { pathOf as transcriptPathOf, TranscriptLink } from '../transcript/view/markdown/Link';
 import { OwnTranscriptActionsProvider, type TranscriptActions } from '../transcript/view/context';
 import { SHEET_WORDS as W } from './copy';
 import type { SheetHost } from './host';
@@ -27,7 +27,6 @@ export type SheetLinkAction = { kind: 'open'; url: string } | { kind: 'reference
 
 const WEB = /^https?:/i;
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-const LINE = /(?:#L\d+|:\d+)$/; // `src/x.ts#L42` and `src/x.ts:42` name a line of the file
 const PATH = 'maws-path:';
 const IMAGE = 'maws-image:';
 // Whether a path stands alone, as B7c's task links read one: absolute, or the machine's home (`~`, `~/…`, which the open
@@ -43,17 +42,10 @@ function pathOf(url: string): string | null {
   return SCHEME.test(url) ? null : url;
 }
 
-/** The file a path link names: its path (`pathOf`) decoded once, a line suffix aside. */
+/** The file a path link names: its path (`pathOf`) as the transcript's link reads it, decoded once, its line (a range, a column) aside. */
 function linkedPath(url: string): string | null {
   const path = pathOf(url);
-  if (path === null || path === '') return null;
-  let decoded = path;
-  try {
-    decoded = decodeURI(path);
-  } catch {
-    // an undecodable path is matched as written
-  }
-  return decoded.replace(LINE, '');
+  return path === null || path === '' ? null : transcriptPathOf(path).path;
 }
 
 /**
@@ -113,9 +105,24 @@ function SheetLink({ href, children }: ComponentProps<'a'>): ReactNode {
   }
   if (action?.kind === 'reference') {
     const open = () => scope?.onReference(action.reference);
+    // an image inside a link's text (`[![shot](ref.png)](b.md)`): its press is the image's alone, as the transcript's image chip's
+    const own = href?.startsWith(IMAGE) === true;
     return (
       <Tip content={action.reference.path} description={action.reference.path}>
-        <span role="button" tabIndex={0} className="transcript-inline-link" data-chip="path" onClick={open} onKeyDown={(event) => activateOnKey(event, open)}>
+        <span
+          role="button"
+          tabIndex={0}
+          className="transcript-inline-link"
+          data-chip="path"
+          onClick={(event) => {
+            if (own) event.stopPropagation();
+            open();
+          }}
+          onKeyDown={(event) => {
+            if (own && (event.key === 'Enter' || event.key === ' ')) event.stopPropagation();
+            activateOnKey(event, open);
+          }}
+        >
           {children}
         </span>
       </Tip>
@@ -137,15 +144,18 @@ export interface SheetMarkdownProps {
   host: SheetHost;
   onReference(reference: SheetReference): void;
   agent?: string; // MAWS #1073: the subagent that asked the question, whose text a path link stands in; absent: the session
+  conversation?: string; // with `agent`: the engine session it asked in (the sheet's own), whose subagent's transcript names the link
 }
 
-export function SheetMarkdown({ markdown, references, host, onReference, agent }: SheetMarkdownProps) {
+export function SheetMarkdown({ markdown, references, host, onReference, agent, conversation }: SheetMarkdownProps) {
   const scope = useMemo((): LinkScope => ({ references, host, onReference }), [references, host, onReference]);
   const { openPath } = host;
   const actions = useMemo(
     (): Partial<TranscriptActions> | undefined =>
-      openPath === undefined ? undefined : { openFile: (path, line, _session, options) => openPath(path, line, { main: options?.main === true, ...(agent !== undefined && { agent }) }) },
-    [openPath, agent],
+      openPath === undefined
+        ? undefined
+        : { openFile: (path, line, _session, options) => openPath(path, line, { main: options?.main === true, ...(agent !== undefined && { agent, ...(conversation !== undefined && { conversation }) }) }) },
+    [openPath, agent, conversation],
   );
   return (
     <div className="min-w-0" data-sheet-markdown="">

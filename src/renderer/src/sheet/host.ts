@@ -18,7 +18,8 @@ export interface SheetHost {
   // path and line as the transcript's link reads them (an image's source, its path alone), for the session the sheet is
   // of; `main`, a Command-click's; `agent`, the subagent that asked, whose text the link stands in. One that gives none (C4's
   // page, desk-web) draws a path link naming no reference refused, its title saying it opens in the app.
-  openPath?: (path: string, line: number | undefined, options: { main: boolean; agent?: string }) => void;
+  // `conversation`, with `agent`: the sheet's key, the engine session the subagent asked in.
+  openPath?: (path: string, line: number | undefined, options: { main: boolean; agent?: string; conversation?: string }) => void;
   // MAWS #1073: whether the window holds the sheet's session, against whose folder a relative path resolves; false: a
   // relative path link is drawn refused, its title saying so, and an absolute one still opens. Absent: held.
   sessionHeld?: boolean;

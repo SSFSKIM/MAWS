@@ -9,7 +9,7 @@ export interface RecordingHost extends SheetHost {
   readonly sent: { session: string; lines: SheetLine[] }[];
   readonly links: string[];
   readonly files: { abs: string; line: number | null }[];
-  readonly paths: { path: string; line: number | undefined; main: boolean; agent?: string }[]; // MAWS #1073: path links opened
+  readonly paths: { path: string; line: number | undefined; main: boolean; agent?: string; conversation?: string }[]; // MAWS #1073: path links opened
   readonly bodies: SheetBodyRequest[];
   readonly images: { session: string; mediaType: string; bytes: Uint8Array }[];
 }
@@ -61,7 +61,7 @@ export function fixtureHost(options: FixtureHostOptions = {}): RecordingHost {
     };
   }
   if (options.openFile) host.openFile = (abs, line) => void files.push({ abs, line });
-  if (options.openPath) host.openPath = (path, line, { main, agent }) => void paths.push({ path, line, main, ...(agent !== undefined && { agent }) });
+  if (options.openPath) host.openPath = (path, line, { main, agent, conversation }) => void paths.push({ path, line, main, ...(agent !== undefined && { agent }), ...(conversation !== undefined && { conversation }) });
   if (options.sessionHeld !== undefined) host.sessionHeld = options.sessionHeld;
   return host;
 }
