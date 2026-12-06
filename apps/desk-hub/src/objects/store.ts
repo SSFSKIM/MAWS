@@ -345,10 +345,10 @@ export class Store extends DurableObject<Env> {
     return taken;
   }
 
-  /** A press's view, for its member alone (`StoreInbox.fate`). */
-  async fate(member: MemberId, key: string): Promise<Answer<StorePressView>> {
+  /** A press's view, for its member alone, with its lines while it is open where `lines` asks (`StoreInbox.fate`). */
+  async fate(member: MemberId, key: string, lines = false): Promise<Answer<StorePressView>> {
     if (!this.enterRead()) return Store.GONE;
-    return this.inbox.fate(member, key);
+    return this.inbox.fate(member, key, lines);
   }
 
   /** The member's cancel of a waiting press (`StoreInbox.cancel`). */

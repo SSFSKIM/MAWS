@@ -7,8 +7,9 @@
 // What a kind must hold to, which the engine relies on and cannot check:
 //   - its door applies a key once and answers its first verdict again, before it reads the record, for longer than a
 //     press can arrive (30 days); the engine's own record of answers can be lost, the door's cannot;
-//   - `read` is whole or nothing, at one moment of the source; `stamp` moves whenever a read would differ, private
-//     counts and what a read computes among it; `stamp` and `watch` load no spine, and `watch` alone moves nothing;
+//   - `read` is whole or nothing, at one moment of the source, and bound to the kind's last `stamp` (on `read`); `stamp`
+//     moves whenever a read would differ, private counts and what a read computes among it; `stamp` and `watch` load no
+//     spine, and `watch` alone moves nothing;
 //   - the envelope is the kind's: `whose` with the owners as the machine reads them, `lapses`, `bytes`, and a notice
 //     whose id is the same every time the record is sent for the same cause;
 //   - a private record is not in a read: it is counted in `status.private`;
@@ -19,7 +20,7 @@
 //     press was shown, and a thread by the session its signed line says the owner was shown, which the check holds to
 //     the machine's own listing and records;
 //   - `known` answers what running the door again would, for a key the door applied; `door` runs the door and nothing
-//     before it.
+//     before it, and a door that awaits before its command starts asks `DoorContext.holds()` last, in the step it starts.
 import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
 import type { SheetKept, SheetStanding } from '../sheet-standing';
 
@@ -43,6 +44,12 @@ export type DoorContext = {
   files: ReadonlyMap<Hex64, string>; // each file the press names, fetched and checked, by its path
   kept?: SheetKept; // a sheet target's: the pair the verdict named, which the door is given
   standing?: SheetStanding; // a sheet target's: the step prepared for the member, for the receipt's cut
+  /**
+   * The engine's judgment of the press asked again, with no await: false once anything it rested on moved (the link and
+   * its `sites`, the head, the press's age, read-only, the kind's `stands()`, the standing, a sheet's pair). A door that
+   * awaits before it acts asks it last in its launch look, in the step it launches (MAWS #1074).
+   */
+  holds(): boolean;
 };
 export type DoorAnswer =
   | { is: 'receipt'; receipt: Record<string, unknown>; verdicts?: string[] } // verdicts: line keys whose verdict follows
@@ -56,7 +63,15 @@ export type StoreKind = {
   stamp(): Promise<string | null>;
   /** Tells of a possible change, from outside the spine; returns its stop. A lost call costs at most the slow pass. */
   watch(changed: () => void): () => void;
-  /** One whole read at one moment of the source, in the order records should reach the hub; null or a throw: no list. */
+  /**
+   * One whole read at one moment of the source, in the order records should reach the hub; null or a throw: no list.
+   * Bound to its stamp: a read answers only from exactly the inputs the kind's last `stamp()` captured, or answers null.
+   * The engine keeps a read under the stamp it asked just before, and before it sends from that read checks only that
+   * the stamp is the same again: a record private at the stamp, listed at the read and private again by the check (or
+   * owners that widened and narrowed back) passes that check, and only the kind can see the moment between. Where a
+   * ruling lets the stamp leave a change out (Fleet View's paced state), a read may show that change; never one of
+   * whether a record is sent, or to whom.
+   */
   read(): Promise<KindRead | null>;
   /** The title and the state a record too large for the hub is shown by. */
   stub(record: StoreRecord): { title: string; state: string };

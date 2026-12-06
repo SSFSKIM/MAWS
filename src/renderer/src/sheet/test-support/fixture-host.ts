@@ -9,6 +9,7 @@ export interface RecordingHost extends SheetHost {
   readonly sent: { session: string; lines: SheetLine[] }[];
   readonly links: string[];
   readonly files: { abs: string; line: number | null }[];
+  readonly paths: { path: string; line: number | undefined; main: boolean; agent?: string; conversation?: string }[]; // MAWS issue 1073: path links opened
   readonly bodies: SheetBodyRequest[];
   readonly images: { session: string; mediaType: string; bytes: Uint8Array }[];
 }
@@ -19,6 +20,8 @@ export interface FixtureHostOptions {
   body?: (session: string, of: SheetBodyRequest) => Promise<RemoteSheetBody>; // a remote host's may be too large (C6.1)
   saveImage?: boolean; // offer pasting; each saved image answers `uploads/maws-fixture-<n>.png`
   openFile?: boolean;
+  openPath?: boolean; // MAWS issue 1073: open a path link as the app does, recorded in `paths`
+  sessionHeld?: boolean;
 }
 
 /** Every line queued, as the door answers a stopped session's Send. */
@@ -28,6 +31,7 @@ export function fixtureHost(options: FixtureHostOptions = {}): RecordingHost {
   const sent: RecordingHost['sent'] = [];
   const links: string[] = [];
   const files: RecordingHost['files'] = [];
+  const paths: RecordingHost['paths'] = [];
   const bodies: SheetBodyRequest[] = [];
   const images: RecordingHost['images'] = [];
   let keys = 0;
@@ -36,6 +40,7 @@ export function fixtureHost(options: FixtureHostOptions = {}): RecordingHost {
     sent,
     links,
     files,
+    paths,
     bodies,
     images,
     newKey: () => `maws-fixture-${String((keys += 1)).padStart(4, '0')}`,
@@ -56,5 +61,7 @@ export function fixtureHost(options: FixtureHostOptions = {}): RecordingHost {
     };
   }
   if (options.openFile) host.openFile = (abs, line) => void files.push({ abs, line });
+  if (options.openPath) host.openPath = (path, line, { main, agent, conversation }) => void paths.push({ path, line, main, ...(agent !== undefined && { agent }), ...(conversation !== undefined && { conversation }) });
+  if (options.sessionHeld !== undefined) host.sessionHeld = options.sessionHeld;
   return host;
 }

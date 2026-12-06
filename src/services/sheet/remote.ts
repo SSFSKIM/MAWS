@@ -30,6 +30,7 @@ import type { ServiceHandler } from '@shared/spine/bus';
 import { BOUND_REFUSED, checkBound, type SheetBound } from '@shared/sheet/bind';
 import { cardsItems, cardsReferences } from '@shared/sheet/cards';
 import { SHEET_BINDING_UNREAD, keeperOf, type SheetBody, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
+import { isWireSent } from '@shared/sheet/read';
 import { NEUTRAL_DOOR, SHEET_LOOKUP_ENTRY_BYTES, cutPages, viewItems, withdrawnOf, type SheetLookup, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import type { SheetProvenance, SheetService, VerifiedRead } from './service';
 
@@ -137,7 +138,9 @@ async function pageOf(service: Pick<SheetService, 'read' | 'door'>, session: str
 /**
  * What became of the named keys (of the model's `sent`, a queued one too) and how the named questions closed (of its
  * `closed`). An entry that encodes to more than `SHEET_LOOKUP_ENTRY_BYTES` is not sent: its name is in `tooLarge`, a final
- * answer for it (N24). A name the record does not know is in none of the three; no sheet answers nothing.
+ * answer for it (N24). A name the record does not know is in none of the three; no sheet answers nothing. A dismissal's
+ * `stale` is answered as a key the record does not know (H4; §W10's row 9): a client of before parses `sent` with a
+ * schema that refuses it, and no client of the sealed link sends a press, whose key alone reads so.
  */
 export async function lookup(service: Pick<SheetService, 'read' | 'resolve'>, session: string, keys: readonly string[], ids: readonly string[]): Promise<SheetLookup & SheetKeptAnswer> {
   const model = await service.read(session);
@@ -146,7 +149,7 @@ export async function lookup(service: Pick<SheetService, 'read' | 'resolve'>, se
   answer.seq = model.seq;
   const named = new Set(keys);
   for (const entry of model.sent) {
-    if (!named.has(entry.key)) continue;
+    if (!named.has(entry.key) || !isWireSent(entry)) continue;
     named.delete(entry.key); // a key once
     if (sizeOf(entry) > SHEET_LOOKUP_ENTRY_BYTES) answer.tooLarge.keys.push(entry.key);
     else answer.sent.push(entry);

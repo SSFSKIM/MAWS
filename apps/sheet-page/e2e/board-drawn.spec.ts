@@ -6,8 +6,11 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
-import type { Page, Route } from '@playwright/test';
-import { storeOf } from '../../../test/support/task-board-records';
+import type { Locator, Page, Route } from '@playwright/test';
+import { stageChangedStep, storeOf } from '../../../test/support/task-board-records';
+import { media, PLACING_BODY, pinStaged, recordOf, storeWithFiles } from '../../../test/support/task-board-files';
+import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE, TO_HUMAN } from '../../../test/support/task-board-html';
+import { httpServer, httpsServer } from './sealed-frame';
 import { drawnToolbar, toolbarRowsProblems } from '../../../test/support/task-toolbar';
 import { BAR } from './fixtures';
 import { ASKER, boardRead, expect, test } from './board';
@@ -569,7 +572,7 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
 
   test('a body’s links: a web link with its host beside it, every other link refused, raw HTML as text, no remote image', async ({ page, board }) => {
     seedChanged(board, (tasks) => {
-      tasks.t1!.body = 'Open [the console](https://console.harbour-office.example/login). [mail](mailto:someone@example.com) [script](javascript:alert(1)) [file](docs/notes.md) <b>bold</b> ![shot](https://images.example.com/x.png)';
+      tasks.t1!.body = 'Open [the console](https://console.harbour-office.example/login). [mail](mailto:someone@example.com) [script](javascript:alert(1)) [file](docs/notes.md) <b class="x">bold</b> ![shot](https://images.example.com/x.png)';
     });
     const remote: string[] = [];
     page.on('request', (request) => void (new URL(request.url()).hostname.endsWith('example.com') && remote.push(request.url())));
@@ -585,8 +588,8 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
     }
     await expect(body.getByText('script')).toBeVisible(); // a `javascript:` link is not even a link: the transcript's gate leaves its words
     expect(await body.locator('[href]').evaluateAll((all) => all.map((element) => element.getAttribute('href')))).toEqual(['https://console.harbour-office.example/login']);
-    await expect(body.locator('b')).toHaveCount(0);
-    await expect(body).toContainText('<b>bold</b>');
+    await expect(body.locator('b')).toHaveCount(0); // B7's M6 draws a listed pair with no attribute but `style`; this one has a class
+    await expect(body).toContainText('<b class="x">bold</b>');
     expect(remote).toEqual([]);
   });
 });
@@ -1217,5 +1220,856 @@ test.describe('the pictures for the owner (B6, M6; F.j)', () => {
       await expect(row(page, 't1')).toBeVisible();
       await picture(page, '8-narrow-older-sminos-list');
     });
+  });
+});
+
+// The Task Board's B7 M5 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M5's Proves; Z.g, Z.l, K29 to
+// K34, Y8, Y18, Y31): a task's files drawn on the card from the stand-in's store at the set's version 7, their bytes the
+// generated media under its `tasks/files/` (test/support/task-board-files.ts), fetched with the credential and drawn from
+// memory. The browser suite's Chromium plays the WebM (it has no H.264).
+test.describe('files on a card (B7 M5)', () => {
+  test.use({ boardSet: 7, boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+  const CONSOLE = media('console.png');
+  const RUN = media('run.webm');
+  const GONE = { id: 'f'.repeat(64), name: 'gone.png', kind: 'image/png', bytes: 512 }; // a record whose bytes the store does not hold
+  const AGENT = { agent: null, alias: 'importer', session: ASKER };
+  const seed = (mawsd: Mawsd) =>
+    storeWithFiles(mawsd.home, [CONSOLE, RUN], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: PLACING_BODY,
+        files: [recordOf(CONSOLE), recordOf(RUN)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: AGENT, files: [recordOf(CONSOLE)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
+      });
+      Object.assign(tasks.t2!, { files: [GONE] });
+      tasks.t3 = { ...tasks.t2!, id: 't3', title: 'Proof of the rotation', state: 'done', files: [], closed: { at: '2026-11-27T16:10:00.000Z', how: 'done', seq: 3, text: 'rotated' }, outcomes: [{ at: '2026-11-27T16:10:00.000Z', endedLine: null, files: [recordOf(CONSOLE)], form: 3, key: 't3.1', kind: 'done', revision: 1, send: null, seq: 3, shown: null, text: 'rotated', wake: false }] };
+    });
+  const fileRequests = (page: Page) => {
+    const paths: string[] = [];
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith('/api/tasks/files/')) paths.push(path.slice('/api/tasks/files/'.length));
+    });
+    return paths;
+  };
+  const placed = (page: Page, id: string) => card(page, id).locator('[data-task-markdown] [data-attached-as="placed"]');
+  const attached = (page: Page, id: string) => card(page, id).getByRole('group', { name: 'Attached' });
+
+  test('a picture is drawn where the body places it, inside the list and in a paragraph, at its size; the file it does not place stands under Attached; an image of no file is as before', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const firstItem = card(page, 't1').locator('[data-task-markdown] li').first();
+    const inList = firstItem.locator('[data-attached-as="placed"] img');
+    await expect(inList).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(inList).toHaveAttribute('alt', 'the console');
+    expect(await inList.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight, Math.round(image.getBoundingClientRect().width)])).toEqual([160, 90, 160]);
+    await expect(card(page, 't1').locator('[data-task-markdown] li').nth(1).locator('[data-attached-file]')).toHaveCount(0);
+    await expect(placed(page, 't1')).toHaveCount(2);
+    await expect(placed(page, 't1').nth(1).locator('img')).toHaveAttribute('alt', 'again');
+    await expect(attached(page, 't1').locator('[data-attached-file]')).toHaveCount(1);
+    await expect(attached(page, 't1').locator(`[data-attached-file="${RUN.id}"]`)).toContainText('run.webm');
+    await expect(card(page, 't1').locator('[data-task-markdown] [data-link-refused]')).toHaveText('elsewhere'); // B2's drawing of an image of no file
+  });
+
+  test('a picture pressed opens at full size, and Escape closes it with the keyboard back on the picture (K30)', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const picture = card(page, 't1').locator('[data-task-markdown] li').first().getByRole('button', { name: 'the console' });
+    await expect(picture.locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await picture.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('console.png');
+    await expect(dialog).toContainText('445 bytes');
+    await expect(dialog.locator('img')).toHaveAttribute('src', /^blob:/);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(picture).toBeFocused();
+  });
+
+  test('a video asks for nothing before its press, then is read and plays in its place (K31)', async ({ page, board }) => {
+    seed(board);
+    const asked = fileRequests(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const tile = attached(page, 't1').getByRole('button', { name: 'Play run.webm' });
+    await expect(tile).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => asked.includes(CONSOLE.id)).toBe(true); // the pictures were read: the board is drawn
+    expect(asked).not.toContain(RUN.id);
+    await tile.click();
+    const video = attached(page, 't1').locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(asked.filter((id) => id === RUN.id)).toHaveLength(1);
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+  });
+
+  test('a card left for another revokes every object URL it made and ends its video’s read; opened again, it asks for its picture again (Y31)', async ({ page, board }) => {
+    seed(board);
+    await page.addInitScript(() => {
+      const made: string[] = [];
+      const revoked: string[] = [];
+      const create = URL.createObjectURL.bind(URL);
+      const revoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = (blob: Blob | MediaSource) => {
+        const url = create(blob);
+        made.push(url);
+        return url;
+      };
+      URL.revokeObjectURL = (url: string) => {
+        revoked.push(url);
+        revoke(url);
+      };
+      (window as unknown as { objectUrls: unknown }).objectUrls = { made, revoked };
+    });
+    const asked = fileRequests(page);
+    const urls = () => page.evaluate(() => (window as unknown as { objectUrls: { made: string[]; revoked: string[] } }).objectUrls);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await expect(placed(page, 't1').first().locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    // the video's read held on the wire, so it is still out when the card is left
+    let held: Route | null = null;
+    await page.route(`**/api/tasks/files/${RUN.id}`, (route) => void (held = route));
+    const ended = page.waitForEvent('requestfailed', (request) => request.url().endsWith(RUN.id));
+    await attached(page, 't1').getByRole('button', { name: 'Play run.webm' }).click();
+    await expect.poll(() => held !== null).toBe(true);
+    const before = await urls();
+    expect(before.made.length).toBeGreaterThan(0);
+    await row(page, 't2').click();
+    await expect(card(page, 't2')).toBeVisible();
+    await ended;
+    const after = await urls();
+    expect(before.made.filter((url) => !after.revoked.includes(url))).toEqual([]);
+    await (held as Route | null)?.continue().catch(() => {});
+    const reads = asked.filter((id) => id === CONSOLE.id).length;
+    await row(page, 't1').click();
+    await expect(placed(page, 't1').first().locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(asked.filter((id) => id === CONSOLE.id).length).toBeGreaterThan(reads);
+  });
+
+  test('an agent’s comment and a done draw their files under their words, and a file the store no longer holds is said by its name (K33, K34)', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const comment = card(page, 't1').locator('[data-task-event="agent"]');
+    await expect(comment).toContainText('the page after step 2', { timeout: 15_000 });
+    await expect(comment.locator(`[data-attached-files] [data-attached-file="${CONSOLE.id}"] img`)).toHaveAttribute('src', /^blob:/);
+    await row(page, 't2').click();
+    await expect(attached(page, 't2').locator('[data-attached-cannot]')).toHaveText('gone.pngThis file can’t be shown here.', { timeout: 20_000 });
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await row(page, 't3').click();
+    const closing = card(page, 't3').locator('[data-task-closing="done"]');
+    await expect(closing).toContainText('rotated', { timeout: 20_000 });
+    await expect(closing.locator(`[data-attached-file="${CONSOLE.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  });
+
+  test('over a sminos older than the set’s version 7 whose store holds files, no file is drawn, the body’s image is as before, and no file is asked for (Z.l)', async ({ page, board, playSet }) => {
+    seed(board);
+    playSet(6);
+    const asked = fileRequests(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await expect(card(page, 't1').locator('[data-task-markdown] li').first()).toContainText('the console', { timeout: 15_000 });
+    await expect(card(page, 't1').locator('[data-task-markdown] li').first().locator('[data-link-refused]')).toHaveText('the console');
+    await expect(card(page, 't1').locator('[data-attached-file]')).toHaveCount(0);
+    await expect(card(page, 't1').locator('[data-task-event="agent"]')).toContainText('the page after step 2');
+    await page.waitForTimeout(1_000); // a read the page would make for a file it drew
+    expect(asked).toEqual([]);
+  });
+});
+
+// The Task Board's B7c (MAWS issue 1055): a link on a card to a file. A link whose path is the name of one of the task's files,
+// or of an agent's comment's, opens that file as its tile does, a picture at full size and a video playing, read through
+// the page's own file route; every other path link is refused, since a tab cannot open a file on the Mac and the page
+// serves none, its title naming the app.
+test.describe('links to files on a card (B7c)', () => {
+  test.use({ boardSet: 7, boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+  const CONSOLE = media('console.png');
+  const RUN = media('run.webm');
+  const AGENT = { agent: null, alias: 'importer', session: ASKER };
+  const seed = (mawsd: Mawsd) =>
+    storeWithFiles(mawsd.home, [CONSOLE, RUN], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: 'Compare [console](console.png) with [the run](run.webm), and read [the notes](/Users/someone/notes.md) or [the log](logs/run.log). ![the old shot](/Users/someone/old.png)',
+        files: [recordOf(CONSOLE), recordOf(RUN)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: AGENT, files: [recordOf(CONSOLE)], n: 1, outcome: null, seq: 2, text: 'As it looked: [its shot](console.png), **after** step 2' }],
+      });
+    });
+  const body = (page: Page) => card(page, 't1').locator('[data-task-markdown]');
+
+  test('a link naming a picture of the task opens it at full size, and Escape closes it with the keyboard back on the link', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const link = body(page).getByRole('button', { name: 'console', exact: true });
+    await link.click({ timeout: 15_000 });
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('console.png');
+    const image = dialog.locator('img');
+    await expect(image).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(await image.evaluate((element: HTMLImageElement) => [element.naturalWidth, element.naturalHeight])).toEqual([160, 90]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(link).toBeFocused();
+  });
+
+  test('a link naming a video of the task plays it', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await body(page).getByRole('button', { name: 'the run', exact: true }).click({ timeout: 15_000 });
+    const video = page.getByRole('dialog').locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+  });
+
+  test('an agent’s comment is Markdown, and a link naming its own file opens it at full size', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const comment = card(page, 't1').locator('[data-task-event="agent"]');
+    await expect(comment.locator('[data-streamdown="strong"]')).toHaveText('after', { timeout: 15_000 });
+    await expect(comment.locator(`[data-attached-files] [data-attached-file="${CONSOLE.id}"]`)).toHaveCount(1);
+    await comment.getByRole('button', { name: 'its shot', exact: true }).click();
+    await expect(page.getByRole('dialog').locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  });
+
+  test('an absolute path link, a relative one and an image’s path are refused, their title naming the app; a press opens nothing and asks for nothing', async ({ page, board }) => {
+    seed(board);
+    const asked: string[] = [];
+    page.on('request', (request) => void (/notes|old\.png|run\.log/.test(new URL(request.url()).pathname) && asked.push(request.url())));
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    for (const name of ['the notes', 'the log', 'the old shot']) {
+      const link = body(page).locator('[data-link-refused]', { hasText: name });
+      await expect(link).toHaveCount(1, { timeout: 15_000 });
+      await expect(link).toHaveAttribute('title', 'Opens in the MAWS app');
+      expect(await link.getAttribute('href')).toBeNull();
+      await link.click();
+    }
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(page.context().pages()).toHaveLength(1);
+    expect(asked).toEqual([]);
+  });
+});
+
+// The Task Board's B7, M6 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M6's Proves; Z.h, Z.i, Z.j,
+// K35 to K37, Y27 to Y31): HTML in a task's body on the page, over the stand-in. A block runs in a sealed frame the page
+// mints a ticket for (`POST /api/frames`) and frames from `sealed-frame.localhost`; what a block could reach is its own
+// report, read from its frame's console and its text (test/support/task-board-html.ts); what it opened is the browser's
+// tabs and the rig's servers' requests. A press is the mouse's, at a point read before it: a press inside a frame makes
+// it the active element, and nothing else this suite does would.
+test.describe('HTML on a card (B7 M6)', () => {
+  const blockReport = (page: Page) => {
+    const reports: Record<string, unknown>[] = [];
+    page.on('console', (message) => {
+      if (message.text().startsWith(REPORT)) reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>);
+    });
+    return reports;
+  };
+  const mints = (page: Page) => {
+    const minted: string[] = [];
+    page.on('request', (request) => void (new URL(request.url()).pathname === '/api/frames' && request.method() === 'POST' && minted.push(request.url())));
+    return minted;
+  };
+  const framesOf = (page: Page, id: string) => card(page, id).locator('[data-task-markdown] iframe');
+  const heightOf = (frame: Locator) => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height));
+  // what a frame's own document says of itself: its content's height, and its text's color and font
+  const inside = (frame: Locator, selector = 'body') =>
+    frame.contentFrame().locator(selector).evaluate((element) => ({ height: Math.ceil(document.documentElement.getBoundingClientRect().height), color: getComputedStyle(element).color, font: getComputedStyle(element).fontFamily }));
+
+  test('a block runs in a frame where it stands, its script’s writing in it, as tall as its content within two seconds; one that grows grows its frame to 1,200 px and no further; its colors and font are the board’s, and made again with the theme', async ({ page, board }) => {
+    test.setTimeout(60_000);
+    seedChanged(board, (tasks) => {
+      tasks.t1!.body = ['Before the block.', '', reportingBlock({}), '', '1. A step', '', `   ${GROWING_BLOCK.split('\n').join('\n   ')}`, '', 'After the blocks.'].join('\n');
+    });
+    const minted = mints(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const frames = framesOf(page, 't1');
+    await expect(frames).toHaveCount(2, { timeout: 15_000 });
+    const [first, growing] = [frames.nth(0), frames.nth(1)];
+    await expect(first).toHaveAttribute('src', new RegExp(`^http://sealed-frame\\.localhost:${board.port}/[A-Za-z0-9_-]{43}$`));
+    await expect(first).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(await first.evaluate((element) => element.hasAttribute('srcdoc'))).toBe(false);
+    await expect(card(page, 't1').locator('[data-task-markdown] li').first().locator('iframe')).toHaveCount(1); // the growing block, inside its item
+    // the script's writing is in the frame, and the board's document holds none of the block
+    await expect(first.contentFrame().locator('#report')).toContainText('"done":true', { timeout: 15_000 });
+    expect(await card(page, 't1').locator('#report, #block, #growing, script').count()).toBe(0);
+    // as tall as its content within two seconds of its writing
+    const started = Date.now();
+    await expect.poll(async () => (await heightOf(first)) === (await inside(first)).height, { timeout: 2_000 }).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2_500);
+    // the growing one grows, to 1,200 px and no further
+    await expect.poll(() => heightOf(growing), { timeout: 10_000 }).toBeGreaterThan(200);
+    await expect.poll(() => heightOf(growing), { timeout: 10_000 }).toBe(1200);
+    await page.waitForTimeout(1_000);
+    expect(await heightOf(growing)).toBe(1200);
+    // the board's colors and font: its text in --fg, `var(--accent)` the board's accent
+    const tokens = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      probe.style.color = 'var(--fg)';
+      const fg = getComputedStyle(probe).color;
+      probe.style.color = 'var(--accent)';
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return { fg, accent, font: getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() };
+    });
+    expect((await inside(first)).color).toBe(tokens.fg);
+    expect((await inside(first, '#accent')).color).toBe(tokens.accent);
+    expect((await inside(first)).font.replaceAll(' ', '')).toBe(tokens.font.replaceAll(' ', ''));
+    // the theme changed: each frame is made again, under a new ticket, in the new colors
+    const before = await first.getAttribute('src');
+    const mintedBefore = minted.length;
+    await page.evaluate(() => void (document.documentElement.dataset.theme = 'dark'));
+    await expect(first).not.toHaveAttribute('src', before!, { timeout: 10_000 });
+    expect(minted.length).toBeGreaterThanOrEqual(mintedBefore + 2);
+    const dark = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      probe.style.color = 'var(--fg)';
+      const fg = getComputedStyle(probe).color;
+      probe.remove();
+      return fg;
+    });
+    expect(dark).not.toBe(tokens.fg);
+    await expect.poll(async () => (await inside(first)).color, { timeout: 10_000 }).toBe(dark);
+  });
+
+  test('the seal from the card: the frame reaches the web over https alone and nothing of the board; a web link pressed opens as a new tab with no opener, and a mailto, a local link and an unasked post open nothing', async ({ board, playwright }) => {
+    test.setTimeout(90_000);
+    const PUBLIC = 'public.example';
+    const browser = await playwright.chromium.launch({ ...(process.env.SHEET_E2E_CHANNEL && { channel: process.env.SHEET_E2E_CHANNEL }), args: [`--host-resolver-rules=MAP ${PUBLIC} 127.0.0.1`] });
+    const https = await httpsServer(PUBLIC);
+    const http = await httpServer();
+    try {
+      const httpsOrigin = `https://${PUBLIC}:${https.port}`;
+      const links = ['mailto:someone@example.com', `http://localhost:${http.port}/local-link`, 'https://box.tail1234.ts.net/x', `${httpsOrigin}/opened`];
+      seedChanged(board, (tasks) => {
+        tasks.t1!.body = ['The block:', '', reportingBlock({ links, tries: { page: board.url, https: httpsOrigin, http: `http://${PUBLIC}:${http.port}` }, unasked: `${httpsOrigin}/unasked` })].join('\n');
+      });
+      const context = await browser.newContext({ ignoreHTTPSErrors: true });
+      const page = await context.newPage();
+      const reports = blockReport(page);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      const pageUrl = page.url();
+      const frame = framesOf(page, 't1');
+      await expect(frame).toHaveCount(1, { timeout: 15_000 });
+      await expect.poll(() => reports.length, { timeout: 20_000 }).toBe(1);
+      const report = reports[0] as Record<string, string | string[]>;
+      expect(report.origin).toBe('null');
+      for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
+      expect(report.windowOpen).toBe('gave null');
+      expect(report.pageTasks).toMatch(/^failed: /);
+      expect(report.https).toBe('answered 200 ok');
+      expect(report.http).toMatch(/^failed: /);
+      expect(report.violations).toEqual(expect.arrayContaining([expect.stringMatching(/^connect-src http:\/\/public\.example/), expect.stringMatching(/^connect-src http:\/\/sheet\.localhost/)]));
+      // the board's own document holds no element, attribute or script of the block's
+      expect(await page.locator('#block, #report, #link-0, [onclick]').count()).toBe(0);
+      expect(await page.evaluate(() => [...document.scripts].filter((script) => script.textContent?.includes('sealedFrame')).length)).toBe(0);
+
+      // the unasked post, made right after the frame loaded, opened nothing
+      await page.waitForTimeout(1_000);
+      expect(context.pages()).toHaveLength(1);
+      expect(https.paths).not.toContain('/unasked');
+
+      // presses on the mailto, the local and the tailnet link open nothing; the web link opens one tab, with no opener
+      const box = (await frame.boundingBox())!;
+      const press = (i: number) => page.mouse.click(box.x + linkPoint(i).x, box.y + linkPoint(i).y);
+      for (const i of [0, 1, 2]) await press(i);
+      await page.waitForTimeout(1_000);
+      expect(context.pages()).toHaveLength(1);
+      const opening = context.waitForEvent('page');
+      await press(3);
+      const tab = await opening;
+      await tab.waitForLoadState();
+      expect(tab.url()).toBe(`${httpsOrigin}/opened`);
+      expect(await tab.evaluate(() => ({ opener: window.opener as unknown, referrer: document.referrer }))).toEqual({ opener: null, referrer: '' });
+      await tab.close();
+      expect(page.url()).toBe(pageUrl);
+      await expect(frame).toHaveAttribute('src', /^http:\/\/sealed-frame\.localhost:/);
+      expect(page.frames().some((each) => each.url().startsWith(`${httpsOrigin}`))).toBe(false); // the frame did not follow it
+      expect(https.paths.filter((path) => path !== '/favicon.ico').sort()).toEqual(['/ok', '/opened']);
+      expect(http.paths).toEqual([]);
+      await context.close();
+    } finally {
+      await browser.close();
+      await https.close();
+      await http.close();
+    }
+  });
+
+  test('tags in a sentence draw as their elements and nothing else of a tag does; a placeholder and the transcript’s case are text; 13 blocks draw 12 frames and the last as its source', async ({ page, board }) => {
+    test.setTimeout(60_000);
+    seedChanged(board, (tasks) => {
+      tasks.t1!.body = [TAGS_SENTENCE, '', '<your-token>', '', TO_HUMAN, '', ...Array.from({ length: 13 }, (_, i) => [smallBlock(i + 1), '']).flat()].join('\n');
+    });
+    const remote: string[] = [];
+    page.on('request', (request) => void (new URL(request.url()).hostname.endsWith('example.com') && remote.push(request.url())));
+    const minted = mints(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const body = card(page, 't1').locator('[data-task-markdown]');
+    const span = body.locator('p span[style]').first();
+    await expect(span).toHaveText('red', { timeout: 15_000 });
+    expect(await span.evaluate((element) => [getComputedStyle(element).color, (element as HTMLElement).style.position, element.getAttribute('style')])).toEqual(['rgb(204, 0, 0)', '', 'color: rgb(204, 0, 0);']);
+    await expect(body.locator('p b')).toHaveText('bold');
+    for (const text of ['<span onclick="alert(1)">clicked</span>', '<img src="https://images.example.com/x.png">', '<a href="https://example.com/a">a link</a>', '<your-token>', '<to-human>', '</to-human>']) await expect(body).toContainText(text);
+    await expect(body.locator('[onclick], img, a[href^="https://example.com"]')).toHaveCount(0);
+    await expect(body.locator('[data-streamdown="strong"]')).toHaveText('bold');
+    await expect(body.locator('iframe')).toHaveCount(12, { timeout: 15_000 });
+    const notRun = body.locator('[data-frame-not-run]');
+    await expect(notRun).toHaveCount(1);
+    await expect(notRun).toContainText('Not run here.');
+    await expect(notRun.locator('code')).toHaveText(smallBlock(13));
+    expect(minted).toHaveLength(12);
+    await page.waitForTimeout(1_000);
+    expect(remote).toEqual([]);
+  });
+
+  test('a frame scrolled well out of view is unmounted and made again on its return, under a new ticket, and reports its height', async ({ page, board }) => {
+    test.setTimeout(60_000);
+    seedChanged(board, (tasks) => {
+      tasks.t1!.body = [reportingBlock({}), '', ...Array.from({ length: 150 }, (_, i) => [`Paragraph ${i + 1} of the long body.`, '']).flat(), 'The end of the body.'].join('\n');
+    });
+    const minted = mints(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const frame = framesOf(page, 't1');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect.poll(() => heightOf(frame), { timeout: 10_000 }).toBeGreaterThan(16);
+    const first = await frame.getAttribute('src');
+    await card(page, 't1').getByText('The end of the body.').scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(0, { timeout: 10_000 });
+    await card(page, 't1').getByText('Paragraph 1 of the long body.').scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(1, { timeout: 10_000 });
+    await expect(frame).not.toHaveAttribute('src', first!);
+    expect(minted).toHaveLength(2);
+    await expect(frame.contentFrame().locator('#report')).toContainText('"done":true', { timeout: 15_000 });
+    await expect.poll(async () => (await heightOf(frame)) === (await inside(frame)).height, { timeout: 5_000 }).toBe(true);
+  });
+
+  test('a frame whose ticket answers 404 is minted again once and then reports; one whose host never serves it is drawn as its source after its second wait', async ({ page, board }) => {
+    test.setTimeout(90_000);
+    seedChanged(board, (tasks) => {
+      tasks.t1!.body = reportingBlock({});
+    });
+    let served = 0;
+    let refuseAll = false;
+    await page.route(
+      (url) => url.hostname === 'sealed-frame.localhost',
+      (route) => {
+        served += 1;
+        return refuseAll || served === 1 ? route.fulfill({ status: 404, body: '' }) : route.continue();
+      },
+    );
+    const minted = mints(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const frame = framesOf(page, 't1');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(frame.contentFrame().locator('#report')).toContainText('"done":true', { timeout: 30_000 });
+    expect(minted).toHaveLength(2);
+    expect(await frame.evaluate((element) => [element.hasAttribute('srcdoc'), element.getAttribute('src')!.startsWith('http://sealed-frame.localhost:')])).toEqual([false, true]);
+
+    refuseAll = true;
+    await row(page, 't2').click();
+    await expect(card(page, 't2')).toBeVisible();
+    await row(page, 't1').click();
+    const notRun = card(page, 't1').locator('[data-frame-not-run]');
+    await expect(notRun).toHaveCount(1, { timeout: 30_000 });
+    await expect(notRun.locator('code')).toContainText('<div id="block"');
+    await expect(framesOf(page, 't1')).toHaveCount(0);
+    expect(minted).toHaveLength(4);
+  });
+});
+
+// The Task Board's B7, M7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M7's Proves; Z.k, Z.l, Y13,
+// Y23, Y32, Y35, K38 to K41): the person attaches on the page, over the stand-in. A picked or pasted file is staged at
+// once (`POST /api/tasks/files`, the stand-in's `task stage -` copying it into its store) and carried by the next act.
+// The pin's door steps with files name the picture its `stage` step stages (28 bytes of PNG, `pinStaged`), under the
+// names the steps give, so a line the page builds from it is a line the stand-in replays. A press of Attach opens the
+// browser's chooser, which the test answers.
+test.describe('the person attaches (B7 M7)', () => {
+  const SHOT = pinStaged('shot.png');
+  const tile = (page: Page, id: string, name: string) => card(page, id).locator(`[data-attaching-file="${name}"]`);
+  const stagings = (page: Page) => {
+    const sent: number[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/tasks/files' && request.method() === 'POST') sent.push(request.postDataBuffer()?.length ?? 0);
+    });
+    return sent;
+  };
+  const actsSent = (page: Page) => {
+    const sent: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/tasks/act') sent.push(request.postData() ?? '');
+    });
+    return sent;
+  };
+  async function pick(page: Page, id: string, files: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void> {
+    const chooser = page.waitForEvent('filechooser');
+    await press(page, id, 'Attach').click();
+    await (await chooser).setFiles(files);
+  }
+  // a paste into the note field, as the engine hands it a picture from the clipboard
+  async function paste(page: Page, id: string, bytes: Buffer): Promise<void> {
+    await field(page, id).evaluate((element, data) => {
+      const pasted = new DataTransfer();
+      pasted.items.add(new File([new Uint8Array(data)], 'image.png', { type: 'image/png' }));
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pasted, bubbles: true, cancelable: true }));
+    }, [...bytes]);
+  }
+  const stagedCalls = (mawsd: Mawsd) => mawsd.board.heard().filter((call) => call.argv.join(' ') === 'task stage -');
+  const held = (mawsd: Mawsd, file: { id: string; extension: string }) => readFileSync(join(mawsd.home, 'tasks', 'files', `${file.id}.${file.extension}`));
+  const storeT1 = (mawsd: Mawsd) => (JSON.parse(mawsd.board.store()!) as { tasks: Record<string, { state: string; comments: { by: unknown; text: string }[]; outcomes: { form?: number; text: string; files?: unknown[] }[] }> }).tasks.t1!;
+
+  test.describe('a comment with a picture', () => {
+    test.use({ boardSet: 7, boardOptions: { store: 'comment-by-the-human-with-a-file', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('a picture picked is staged at once, its tile named; Comment with words hands the door one comment line naming it, and within two seconds the comment and its picture are in the card’s history', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'shot.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      expect(stagedCalls(board)).toHaveLength(1);
+      expect(held(board, SHOT).equals(SHOT.data), 'the stand-in’s stage received its bytes').toBe(true);
+      board.board.stage('comment-by-the-human-with-a-file');
+      await field(page, 't1').fill('this is what I see');
+      await press(page, 't1', 'Comment').click();
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      const call = board.board.acts()[0]!;
+      expect(lines(call)).toHaveLength(1);
+      expect(lineOf(call)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: 'this is what I see', wake: null, files: [{ id: SHOT.id, name: 'shot.png' }] });
+      const comment = card(page, 't1').locator('[data-task-event="person"]').last();
+      await expect(comment.locator(`[data-attached-file="${SHOT.id}"]`)).toBeVisible({ timeout: 2_000 });
+      await expect(comment).toContainText('this is what I see');
+      await expect(card(page, 't1').locator('[data-attaching-file]'), 'the draft’s files gone with its note').toHaveCount(0);
+    });
+
+    test('a picture pasted into the note field is attached as pasted-1.png', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await paste(page, 't1', SHOT.data);
+      await expect(tile(page, 't1', 'pasted-1.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      expect(stagedCalls(board)).toHaveLength(1);
+      await expect(field(page, 't1')).toHaveValue('');
+    });
+
+    test('with a file staged and no words Comment can be pressed: the door is handed a comment whose text is empty and whose files name it, and the history shows the picture with no text (Y13); with no file and no words it cannot', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await expect(press(page, 't1', 'Comment')).toBeDisabled();
+      await pick(page, 't1', [{ name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'shot.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      await expect(press(page, 't1', 'Comment')).toBeEnabled();
+      board.board.stage('comment-by-the-human-wordless');
+      await press(page, 't1', 'Comment').click();
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: '', wake: null, files: [{ id: SHOT.id, name: 'shot.png' }] });
+      const comment = card(page, 't1').locator('[data-task-event="person"]').last();
+      await expect(comment.locator(`[data-attached-file="${SHOT.id}"]`)).toBeVisible({ timeout: 10_000 });
+      await expect(comment.locator('p.whitespace-pre-wrap'), 'a wordless comment is its files alone').toHaveCount(0);
+      await expect(comment).not.toContainText('(1 file)');
+    });
+
+    test('a text file, and a picture one byte past 16 MiB, each show their sentence on the tile, and no byte of either was sent', async ({ page, board }) => {
+      const sent = stagings(page);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      const huge = Buffer.concat([SHOT.data, Buffer.alloc(16 * 1024 * 1024 + 1 - SHOT.data.length)]);
+      await pick(page, 't1', [
+        { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the steps, as notes') },
+        { name: 'huge.png', mimeType: 'image/png', buffer: huge },
+      ]);
+      await expect(tile(page, 't1', 'notes.txt')).toHaveAttribute('data-attaching-state', 'refused', { timeout: 10_000 });
+      await expect(tile(page, 't1', 'notes.txt')).toContainText('Not a picture or a video the board takes.');
+      await expect(tile(page, 't1', 'huge.png')).toHaveAttribute('data-attaching-state', 'refused', { timeout: 10_000 });
+      await expect(tile(page, 't1', 'huge.png')).toContainText('Larger than 16 MB.');
+      expect(sent).toEqual([]);
+      expect(stagedCalls(board)).toEqual([]);
+    });
+
+    test('an act the stand-in was told to fail is offered again, and its second line is byte for byte the first, its files among it', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'shot.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      board.board.stage('comment-by-the-human-with-a-file');
+      board.board.fail(1);
+      await field(page, 't1').fill('this is what I see');
+      await press(page, 't1', 'Comment').click();
+      await expect(card(page, 't1').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
+      await press(page, 't1', 'Send again').click();
+      await expect.poll(() => board.board.acts().length).toBe(2);
+      const [first, second] = board.board.acts();
+      expect(second!.stdin).toBe(first!.stdin);
+      expect(lineOf(second!)).toMatchObject({ act: 'comment', files: [{ id: SHOT.id, name: 'shot.png' }] });
+      await expect(card(page, 't1').locator('[data-task-not-sent]')).toHaveCount(0, { timeout: 10_000 });
+      expect(storeT1(board).comments).toHaveLength(1);
+    });
+
+    test('a lost answer across an older door: the line is held, not sent, while the door takes no files, and goes once as its bytes when it does (Y35, K41)', async ({ page, board, playSet }) => {
+      test.setTimeout(150_000);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'shot.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      board.board.stage('comment-by-the-human-with-a-file');
+      await loseNextAnswer(page, board);
+      const sent = actsSent(page);
+      await field(page, 't1').fill('this is what I see');
+      await press(page, 't1', 'Comment').click();
+      await expect(card(page, 't1').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
+      expect(storeT1(board).comments, 'the door applied it').toHaveLength(1);
+      const line = lines(board.board.acts()[0]!)[0]!;
+
+      // the daemon back over a door of the set's version 6: the card waits, and no line for it goes
+      await board.stop();
+      playSet(6);
+      await board.restart();
+      await boardRead(page, (read) => read.ok, 30_000);
+      await expect(card(page, 't1').locator('[data-task-waiting]')).toHaveText('Waiting to send: the board here can’t take files right now.', { timeout: 10_000 });
+      await expect(press(page, 't1', 'Send again')).toHaveCount(0);
+      for (const name of ['Done', 'Comment', 'Decline']) await expect(press(page, 't1', name)).toHaveCount(0);
+      await boardRead(page, (read) => read.ok, 20_000); // a second read at 6 with the card as it was
+      expect(sent, 'only the first went, which the page saw fail').toHaveLength(1);
+      expect(board.board.acts()).toHaveLength(1);
+
+      // back at 7 and read again: the same bytes go once, answered with the first verdict
+      await board.stop();
+      playSet(7);
+      board.board.stage('comment-by-the-human-with-a-file');
+      await board.restart();
+      await expect.poll(() => board.board.acts().length, { timeout: 30_000 }).toBe(2);
+      expect(lines(board.board.acts()[1]!)).toEqual([line]);
+      await expect(card(page, 't1').locator('[data-task-waiting]')).toHaveCount(0, { timeout: 10_000 });
+      await expect(press(page, 't1', 'Comment')).toBeVisible({ timeout: 10_000 });
+      expect(sent).toHaveLength(2);
+      expect(sent.every((body) => body.includes('"files":[')), 'no line under its key went without its files').toBe(true);
+      expect(storeT1(board).comments, 'one comment').toHaveLength(1);
+    });
+  });
+
+  test.describe('a done with a video', () => {
+    test.use({ boardSet: 7, boardOptions: { store: 'done-with-a-staged-file', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('a done with a video picked and no note is applied; the store holds the file on the outcome, its form 3', async ({ page, board }) => {
+      const RUN = media('run.mp4');
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'run.mp4', mimeType: 'video/mp4', buffer: RUN.data }]);
+      await expect(tile(page, 't1', 'run.mp4')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      expect(held(board, RUN).equals(RUN.data)).toBe(true);
+      // the pin's done with a staged file, made the done with this video and no note
+      stageChangedStep(board.home, 'done-with-a-staged-file', (step, after) => {
+        const pinned = JSON.parse(step.stdin!.trim()) as Record<string, unknown>;
+        step.stdin = `${JSON.stringify({ ...pinned, text: '', files: [{ id: RUN.id, name: 'run.mp4' }] })}\n`;
+        const t1 = after.tasks.t1 as { closed: { text: string }; outcomes: { text: string; files: unknown[] }[] };
+        t1.closed.text = '';
+        t1.outcomes[0]!.text = '';
+        t1.outcomes[0]!.files = [recordOf(RUN)];
+      });
+      await press(page, 't1', 'Done').click();
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'done', task: 't1', revision: 1, text: '', wake: null, files: [{ id: RUN.id, name: 'run.mp4' }] });
+      await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible({ timeout: 10_000 });
+      const t1 = storeT1(board);
+      expect(t1.state).toBe('done');
+      expect(t1.outcomes[0]).toMatchObject({ form: 3, files: [recordOf(RUN)] });
+      await expect(card(page, 't1').locator(`[data-task-closing="done"] [data-attached-file="${RUN.id}"]`)).toBeVisible({ timeout: 10_000 });
+    });
+  });
+
+  test.describe('a done whose file the store no longer holds', () => {
+    test.use({ boardSet: 7, boardOptions: { store: 'file-missing', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('a done answered file-missing draws its note, the tiles gone and the note kept (K39)', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'proof.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'proof.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      board.board.stage('file-missing');
+      await field(page, 't1').fill('rotated');
+      await press(page, 't1', 'Done').click();
+      await expect(card(page, 't1').locator('[data-task-stale]')).toHaveText('A file was no longer held, so nothing was applied. Attach it again, then choose again.', { timeout: 10_000 });
+      await expect(card(page, 't1').locator('[data-attaching-file]')).toHaveCount(0);
+      await expect(field(page, 't1')).toHaveValue('rotated');
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'done', text: 'rotated', files: [{ id: SHOT.id, name: 'proof.png' }] });
+    });
+  });
+
+  test.describe('both must take files (Y23)', () => {
+    test.use({ boardSet: 6, boardOptions: { store: 'comment-by-the-human-with-a-file', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('with the stand-in at 6 no Attach is drawn and a paste attaches nothing; moved to 7 and read again on a new connection, Attach is offered', async ({ page, board, playSet }) => {
+      test.setTimeout(120_000);
+      const sent = stagings(page);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await expect(field(page, 't1')).toBeVisible({ timeout: 10_000 });
+      await boardRead(page, (read) => read.ok, 20_000);
+      await expect(press(page, 't1', 'Attach')).toHaveCount(0);
+      await paste(page, 't1', SHOT.data);
+      await expect(card(page, 't1').locator('[data-attaching-file]')).toHaveCount(0);
+      await board.stop();
+      playSet(7);
+      await board.restart();
+      await expect(press(page, 't1', 'Attach')).toBeVisible({ timeout: 30_000 });
+      expect(sent).toEqual([]);
+      expect(stagedCalls(board)).toEqual([]);
+    });
+  });
+});
+
+// The Task Board's B7, M8 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8's Decisions; Z.o): the
+// page's pictures of the built files, frames and attaching for the owner's eye, each wide (1280 px: the list beside the
+// card) and narrow (480 px: the card alone), in the light theme, and the frame in the dark one too. Each is written under
+// the suite's output directory, in `b7-pictures/`, named by surface, width, theme and subject; the gate keeps it with the
+// run's reports (gate.yml's e2e upload, under --evidence or a failure), and none is committed. What a picture shows is
+// asserted before it is taken.
+test.describe('the pictures for the owner (B7, M8; Z.o)', () => {
+  const WIDTHS = { wide: { width: 1280, height: 860 }, narrow: { width: 480, height: 900 } } as const;
+  type Width = keyof typeof WIDTHS;
+  const shot = (page: Page, width: Width, look: 'light' | 'dark', subject: string) =>
+    page.screenshot({ path: join(test.info().project.outputDir, 'b7-pictures', `page-${width}-${look}-${subject}.png`), animations: 'disabled', caret: 'hide' });
+  // the root's theme set (C1's signal, which every frame follows)
+  const theme = (page: Page, name: 'light' | 'dark') => page.evaluate((next) => void (document.documentElement.dataset.theme = next), name);
+  const CONSOLE = media('console.png');
+  const AFTER = media('console.png', 'after.png'); // the same bytes under a second name: a second thumbnail in the row
+  const RUN = media('run.webm');
+  const GONE = { id: 'f'.repeat(64), name: 'gone.png', kind: 'image/png', bytes: 512 };
+  const AGENT = { agent: null, alias: 'importer', session: ASKER };
+  const seed = (mawsd: Mawsd) =>
+    storeWithFiles(mawsd.home, [CONSOLE, RUN], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: PICTURES_BODY,
+        files: [recordOf(CONSOLE), recordOf(AFTER), recordOf(RUN)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: AGENT, files: [recordOf(CONSOLE)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
+      });
+      Object.assign(tasks.t2!, { body: ['Thirteen blocks: the last is not run.', '', ...Array.from({ length: 13 }, (_, i) => [smallBlock(i + 1), '']).flat()].join('\n'), files: [GONE] });
+      tasks.t3 = { ...tasks.t2!, id: 't3', title: 'Proof of the rotation', state: 'done', body: '', files: [], closed: { at: '2026-11-27T16:10:00.000Z', how: 'done', seq: 3, text: 'rotated' }, outcomes: [{ at: '2026-11-27T16:10:00.000Z', endedLine: null, files: [recordOf(CONSOLE)], form: 3, key: 't3.1', kind: 'done', revision: 1, send: null, seq: 3, shown: null, text: 'rotated', wake: false }] };
+    });
+  const body = (page: Page, id: string) => card(page, id).locator('[data-task-markdown]');
+  const attached = (page: Page, id: string) => card(page, id).getByRole('group', { name: 'Attached' });
+  /** A task's address opened and paired wide, where the list stands beside the card, then at `width`: at 480 px the card stands alone. */
+  const openAt = async (page: Page, mawsd: Mawsd, width: Width, path: string) => {
+    await page.setViewportSize(WIDTHS.wide);
+    await open(page, mawsd, path);
+    await page.setViewportSize(WIDTHS[width]);
+  };
+  /** t1's body drawn whole: its picture read, its frame reporting its height, its coloured word. */
+  const bodyDrawn = async (page: Page) => {
+    await expect(body(page, 't1').locator('li').first().locator('[data-attached-as="placed"] img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    const frame = body(page, 't1').locator('iframe');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect.poll(() => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height)), { timeout: 10_000 }).toBeGreaterThan(40);
+    await expect(frame.contentFrame().locator('table')).toContainText('rotated');
+    await expect(body(page, 't1').locator('p span[style]')).toHaveText('active');
+  };
+
+  test.describe('files and frames on a card', () => {
+    test.use({ boardSet: 7, boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    for (const width of ['wide', 'narrow'] as const) {
+      test(`${width}: a body with a picture between two steps, a frame and a coloured word, in both themes; the row of unplaced files; a picture at full size; a video’s tile and the video playing; a comment’s files`, async ({ page, board }) => {
+        test.setTimeout(90_000);
+        seed(board);
+        await openAt(page, board, width, '/tasks/t1');
+        await theme(page, 'light'); // whatever the browser's own preference
+        await bodyDrawn(page);
+        const frame = body(page, 't1').locator('iframe');
+        const scheme = () => frame.contentFrame().locator('body').evaluate((element) => getComputedStyle(element).colorScheme);
+        await expect.poll(scheme, { timeout: 10_000 }).toBe('light');
+        await body(page, 't1').locator('li').first().scrollIntoViewIfNeeded();
+        await shot(page, width, 'light', '1-body-picture-frame-word');
+        // the frame made again in the dark theme, in its colours
+        const lightSrc = await frame.getAttribute('src');
+        await theme(page, 'dark');
+        await expect(frame).not.toHaveAttribute('src', lightSrc!, { timeout: 10_000 });
+        await expect(frame.contentFrame().locator('table')).toContainText('rotated', { timeout: 10_000 });
+        await expect.poll(scheme, { timeout: 10_000 }).toBe('dark');
+        await shot(page, width, 'dark', '1-body-picture-frame-word');
+        await theme(page, 'light');
+        await expect.poll(scheme, { timeout: 10_000 }).toBe('light');
+
+        // the row of unplaced files under Attached: a second picture and the video's tile
+        await expect(attached(page, 't1').locator('[data-attached-file]')).toHaveCount(2);
+        await expect(attached(page, 't1').locator(`[data-attached-file="${AFTER.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+        const tile = attached(page, 't1').getByRole('button', { name: 'Play run.webm' });
+        await tile.scrollIntoViewIfNeeded();
+        await shot(page, width, 'light', '2-unplaced-row-and-video-tile');
+        await tile.click();
+        const video = attached(page, 't1').locator('video');
+        await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+        await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+        await shot(page, width, 'light', '3-video-playing');
+
+        // a comment's files under its words
+        const comment = card(page, 't1').locator('[data-task-event="agent"]');
+        await expect(comment.locator(`[data-attached-file="${CONSOLE.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+        await comment.scrollIntoViewIfNeeded();
+        await shot(page, width, 'light', '4-comment-with-a-file');
+
+        // the picture at full size
+        const picture = body(page, 't1').locator('li').first().getByRole('button', { name: 'the console' });
+        await picture.scrollIntoViewIfNeeded();
+        await picture.click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog).toContainText('console.png');
+        await expect(dialog.locator('img')).toHaveAttribute('src', /^blob:/);
+        await expect.poll(() => dialog.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+        await shot(page, width, 'light', '5-picture-at-full-size');
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+      });
+
+      test(`${width}: a done with a file; a file that can’t be shown (K34) and a block not run (K37)`, async ({ page, board }) => {
+        test.setTimeout(90_000);
+        seed(board);
+        await openAt(page, board, width, '/tasks/t2');
+        await theme(page, 'light');
+        const notRun = body(page, 't2').locator('[data-frame-not-run]');
+        await expect(notRun).toContainText('Not run here.', { timeout: 15_000 });
+        await expect(body(page, 't2').locator('iframe')).toHaveCount(12, { timeout: 15_000 });
+        await expect(attached(page, 't2').locator('[data-attached-cannot]')).toHaveText('gone.pngThis file can’t be shown here.', { timeout: 20_000 });
+        await notRun.scrollIntoViewIfNeeded();
+        await shot(page, width, 'light', '6-block-not-run-and-file-not-shown');
+
+        await page.goto(`${board.url}/tasks/t3`);
+        await theme(page, 'light');
+        const closing = card(page, 't3').locator('[data-task-closing="done"]');
+        await expect(closing).toContainText('rotated', { timeout: 20_000 });
+        await expect(closing.locator(`[data-attached-file="${CONSOLE.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+        await closing.scrollIntoViewIfNeeded();
+        await shot(page, width, 'light', '7-done-with-a-file');
+      });
+    }
+  });
+
+  test.describe('attaching', () => {
+    test.use({ boardSet: 7, boardOptions: { store: 'comment-by-the-human-with-a-file', side: 'before', targets: { [ASKER]: RUNNING } } });
+    const SHOT = pinStaged('shot.png');
+
+    for (const width of ['wide', 'narrow'] as const) {
+      test(`${width}: the note field with a staged picture and a refused file`, async ({ page, board }) => {
+        await openAt(page, board, width, '/tasks/t1');
+        const chooser = page.waitForEvent('filechooser');
+        await press(page, 't1', 'Attach').click();
+        await (await chooser).setFiles([
+          { name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data },
+          { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the steps, as notes') },
+        ]);
+        const tile = (name: string) => card(page, 't1').locator(`[data-attaching-file="${name}"]`);
+        await expect(tile('shot.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+        await expect(tile('notes.txt')).toHaveAttribute('data-attaching-state', 'refused', { timeout: 10_000 });
+        await expect(tile('notes.txt')).toContainText('Not a picture or a video the board takes.');
+        await field(page, 't1').fill('this is what I see');
+        await theme(page, 'light');
+        await field(page, 't1').scrollIntoViewIfNeeded();
+        await shot(page, width, 'light', '8-note-field-staged-and-refused');
+      });
+    }
   });
 });

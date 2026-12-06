@@ -434,3 +434,43 @@ describe('onSeen', () => {
     expect(told).toEqual(['opened', 'gone', 'ended']);
   });
 });
+
+// The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS9): `linked()`, true from the
+// end of a restatement opened on the link still held, false from a link's end or a restatement's opening: the moments
+// `onSeen` tells, read with no await.
+describe('linked', () => {
+  it('is false until a restatement is done, false again from the next opening and from a link’s end', async () => {
+    let release!: () => void;
+    const withdrawing = new Promise<void>((resolve) => (release = resolve));
+    const m = machine({}, { withdrawing });
+    expect(m.members.linked()).toBe(false);
+    await m.members.member(memberFrame(S1, 'A'));
+    m.members.welcome();
+    const restated = m.members.restated();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(m.members.linked()).toBe(false); // the flag is down, the last withdrawal still held
+    release();
+    await restated;
+    expect(m.members.linked()).toBe(true);
+    m.members.welcome();
+    expect(m.members.linked()).toBe(false);
+    await m.members.restated();
+    expect(m.members.linked()).toBe(true);
+    m.members.stop();
+    expect(m.members.linked()).toBe(false);
+  });
+
+  it('stays false for a restatement whose link ended while it withdrew, and for a restated outside one', async () => {
+    let release!: () => void;
+    const withdrawing = new Promise<void>((resolve) => (release = resolve));
+    const m = machine({}, { withdrawing });
+    await m.members.member(memberFrame(S1, 'A'));
+    m.members.welcome();
+    const restated = m.members.restated();
+    m.members.stop();
+    release();
+    await restated;
+    await m.members.restated();
+    expect(m.members.linked()).toBe(false);
+  });
+});

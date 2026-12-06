@@ -25,7 +25,7 @@
 // view for the tab's life, and of it only each tab's class and sort kept in the browser (./view.ts), read again at a
 // pairing's end, so a project or a tag chosen under one pairing goes with it.
 import type { BoardRead, TaskRead } from '@shared/task-board/model';
-import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesReopenOf as takesReopenOfReads, type ReadMark, type Serial } from '@shared/task-board/reads';
+import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesFilesOf as takesFilesOfReads, takesReopenOf as takesReopenOfReads, type ReadMark, type Serial } from '@shared/task-board/reads';
 import type { BoardView } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../../../../src/renderer/src/task-board';
 import type { BoardAnswer, BoardApi, TaskAnswer } from '../api';
@@ -63,6 +63,7 @@ export interface BoardStore {
   acted(task: string): void; // an act on the task was answered: its card draws the store's account of it
   current(task: string): boolean; // P21: the read the task's card draws from is current
   takesReopen(): boolean; // B6's W19: a snapshot read of this connection's present generation says the door takes a reopen
+  takesFiles(): boolean; // B7's Y23: a snapshot read of this connection's present generation says the door and the service take files
   remember(update: (memory: BoardMemory) => BoardMemory): void;
   setView(view: BoardView): void; // the person changed the view: the tab's, and its class and sort kept in the browser
 }
@@ -82,6 +83,9 @@ export const chosenOf: (state: BoardState, id: string) => ReturnType<typeof chos
 
 /** B6's W19: the door takes a reopen, as a snapshot read of the open connection's present generation said (@shared/task-board/reads). */
 export const takesReopenOf: (state: BoardState) => boolean = takesReopenOfReads;
+
+/** B7's Y23: the door and the service take files, as a snapshot read of the open connection's present generation said (@shared/task-board/reads). */
+export const takesFilesOf: (state: BoardState) => boolean = takesFilesOfReads;
 
 /** P12: MAWS on this machine starts a MAWS-run session an act asked to wake, as the last snapshot read said; false where absent. */
 export const wakesMawsOf = (state: BoardState): boolean => state.board?.ok === true && state.board.wakesMaws === true;
@@ -233,6 +237,7 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     },
     current: (task) => cardOf(state, task)?.current ?? false,
     takesReopen: () => takesReopenOf(state),
+    takesFiles: () => takesFilesOf(state),
     remember(update) {
       set({ memory: update(state.memory) });
     },

@@ -8,7 +8,7 @@
 // org-protocol's (RFC 8785, as src/shared/host/request-digest.ts). Pure but for the digest's `crypto.subtle`: no Node
 // builtin, no DOM. The components import neither this file nor ./cards.ts.
 import { canonicalize, utf8 } from 'org-protocol';
-import type { SheetLine, SheetModel, SheetQuestion } from './model';
+import type { SheetLine, SheetModel, SheetQuestion, StoredQuestion } from './model';
 import type { SheetBound } from './bound';
 
 export { SHEET_BOUND_MAX, SheetBoundSchema, type SheetBound } from './bound';
@@ -16,9 +16,10 @@ export { SHEET_BOUND_MAX, SheetBoundSchema, type SheetBound } from './bound';
 /**
  * The value a question's digest is taken over: the fields the person reads and, of each reference, what its viewer shows
  * and reads it by. Never what moves without the question changing: `queued`, `handle`, a reference's `changed`, its
- * `abs`, size and time. Every absent optional field is null, so an absent description and an empty one differ.
+ * `abs`, size and time. Every absent optional field is null, so an absent description and an empty one differ. The
+ * record's question gives the same value as the model's (H4: the reader judges a press's bound on the record's).
  */
-export function boundQuestion(question: SheetQuestion): unknown {
+export function boundQuestion(question: StoredQuestion): unknown {
   const { asker } = question;
   return {
     id: question.id,

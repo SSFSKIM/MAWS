@@ -339,6 +339,8 @@ export class Members implements RecordSource, CheckoutSource {
   #hostLinks = 0;
   /** C6.3 (V21): the listings held across a restart for a sheet that still waits, each with its engine session. */
   readonly #kept = new Map<string, string>();
+  /** The hosted store's H4 (QS9): a restatement opened on the link still held is done (`linked()`). */
+  #linked = false;
 
   constructor(ctx: MembersContext) {
     this.#ctx = ctx;
@@ -352,6 +354,7 @@ export class Members implements RecordSource, CheckoutSource {
     this.#unreported = new Set(this.#ctx.listed());
     this.#deferred.clear(); // MAWS #974: the new restatement judges them again
     this.#links += 1;
+    this.#linked = false;
     this.#see('opened');
   }
 
@@ -380,7 +383,19 @@ export class Members implements RecordSource, CheckoutSource {
       }
       await this.#withdraw(listing);
     }
-    if (link !== null && link === this.#links) this.#see('done');
+    if (link !== null && link === this.#links) {
+      this.#linked = true;
+      this.#see('done');
+    }
+  }
+
+  /**
+   * The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS9): true from the end of a
+   * restatement opened on the link still held, false from a link's end or a restatement's opening, the moments `onSeen`
+   * tells. While it is false the records held are what a link left behind, and prove nothing of a session turned private.
+   */
+  linked(): boolean {
+    return this.#linked;
   }
 
   /** MAWS #974: the listings a `restated` deferred, judged as it would have once no first member is held early. */
@@ -983,6 +998,7 @@ export class Members implements RecordSource, CheckoutSource {
     this.#unreported = null;
     this.#deferred.clear(); // MAWS #974: what it deferred is the unfinished restatement's
     this.#links += 1;
+    this.#linked = false;
     this.#see('ended');
   }
 

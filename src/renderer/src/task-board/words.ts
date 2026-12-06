@@ -5,7 +5,7 @@
 // never of a reading (D9), and a session is woken only where sminos answered that it was. Dates and times are written
 // by the one display locale's module (src/shared/app/date-format.ts).
 import { dateFormats, formatClock, formatDateTime, formatDayTime, formatShortDate } from '@shared/app/date-format';
-import { setTakesReopen, type BoardOutcome, type BoardTarget, type BoardTask } from '@shared/task-board/model';
+import { setTakesReopen, type BoardFile, type BoardOutcome, type BoardTarget, type BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 
 /** Who asked (K5): the asker's alias as it was when it assigned, or "session" and the first eight of its id. */
@@ -77,11 +77,12 @@ export function sentLine(task: BoardTask, outcome: BoardOutcome): string {
 
 /**
  * One entry of a card's history (K7): an agent's comment, one of the person's acts with its outcome (a reopen has
- * none), or a withdrawal the person's reopen undid (B6's K27), which is recorded nowhere else.
+ * none), or a withdrawal the person's reopen undid (B6's K27), which is recorded nowhere else. A comment and an act carry
+ * their files (the Task Board's B7, K33), none where the card draws no file.
  */
 export type HistoryEntry =
-  | { kind: 'agent'; seq: number; at: string; who: string; text: string; isNew: boolean }
-  | { kind: 'person'; seq: number; at: string; act: BoardOutcome['kind'] | 'reopen'; text: string; outcome: BoardOutcome | null }
+  | { kind: 'agent'; seq: number; at: string; who: string; session: string; text: string; isNew: boolean; files: BoardFile[] } // `session`: the engine session that wrote it
+  | { kind: 'person'; seq: number; at: string; act: BoardOutcome['kind'] | 'reopen'; text: string; outcome: BoardOutcome | null; files?: BoardFile[] } // a reopen carries none
   | { kind: 'withdrawn'; seq: number; at: string; text: string };
 
 /**
@@ -89,24 +90,29 @@ export type HistoryEntry =
  * for the act that closed the task, which `closingOf` draws. An agent's comment after `since` (the `seenSeq` the card's
  * viewing began from) is new (K11). Where the read the card is drawn from says the set's version 6 or more (`set`;
  * B6's W18), the person's reopens too, each with its reason, and before one that undid a withdrawal, that withdrawal
- * with its reason (K27); a done or a decline a reopen undid is already in the history as its outcome.
+ * with its reason (K27); a done or a decline a reopen undid is already in the history as its outcome. Where the card
+ * draws files (`files`: the read allows them, B7's Y23), each comment and act carries its own, a human's comment those of
+ * its outcome as the reader gives them, and a comment the store marks wordless is its files alone: its stored text,
+ * which stands for older readers, is not the human's (K33). Elsewhere every entry has none and the stored text stands.
  */
-export function historyOf(task: BoardTask, since: number, set?: number): HistoryEntry[] {
+export function historyOf(task: BoardTask, since: number, set?: number, files = false): HistoryEntry[] {
   const closing = closingOf(task)?.outcome?.key ?? null;
   const entries: HistoryEntry[] = [];
   const told = new Set<string>();
+  const filesOf = (holder: { files?: BoardFile[] } | null): BoardFile[] => (files ? (holder?.files ?? []) : []);
   for (const comment of task.comments) {
+    const text = files && comment.wordless === true ? '' : comment.text;
     if (comment.by === 'human') {
       const outcome = task.outcomes.find((entry) => entry.key === comment.outcome) ?? null;
       if (outcome !== null) told.add(outcome.key);
-      entries.push({ kind: 'person', seq: comment.seq, at: comment.at, act: 'comment', text: comment.text, outcome });
+      entries.push({ kind: 'person', seq: comment.seq, at: comment.at, act: 'comment', text, outcome, files: filesOf(comment) });
     } else {
-      entries.push({ kind: 'agent', seq: comment.seq, at: comment.at, who: comment.by.alias ?? W.session(comment.by.session), text: comment.text, isNew: comment.seq > since });
+      entries.push({ kind: 'agent', seq: comment.seq, at: comment.at, who: comment.by.alias ?? W.session(comment.by.session), session: comment.by.session, text, isNew: comment.seq > since, files: filesOf(comment) });
     }
   }
   for (const outcome of task.outcomes) {
     if (told.has(outcome.key) || outcome.key === closing || outcome.kind === 'comment') continue;
-    entries.push({ kind: 'person', seq: outcome.seq, at: outcome.at, act: outcome.kind, text: outcome.text, outcome });
+    entries.push({ kind: 'person', seq: outcome.seq, at: outcome.at, act: outcome.kind, text: outcome.text, outcome, files: filesOf(outcome) });
   }
   for (const reopen of setTakesReopen(set) ? (task.reopens ?? []) : []) {
     if (reopen.was.how === 'withdrawn') entries.push({ kind: 'withdrawn', seq: reopen.was.seq, at: reopen.was.at, text: reopen.was.text });
@@ -115,12 +121,15 @@ export function historyOf(task: BoardTask, since: number, set?: number): History
   return entries.sort((a, b) => a.seq - b.seq);
 }
 
-/** What became of a closed task (K14): how, when, its text, and the person's outcome that closed it, where one did. */
-export function closingOf(task: BoardTask): { how: 'done' | 'declined' | 'withdrawn'; at: string; text: string; outcome: BoardOutcome | null } | null {
+/**
+ * What became of a closed task (K14): how, when, its text, and the person's outcome that closed it, where one did, with
+ * the files that outcome carries where the card draws files (B7's K33; none elsewhere).
+ */
+export function closingOf(task: BoardTask, files = false): { how: 'done' | 'declined' | 'withdrawn'; at: string; text: string; outcome: BoardOutcome | null; files: BoardFile[] } | null {
   const { closed } = task;
   if (closed === null) return null;
   const outcome = closed.how === 'withdrawn' ? null : (task.outcomes.find((entry) => entry.seq === closed.seq && entry.kind === closed.how) ?? null);
-  return { how: closed.how, at: closed.at, text: closed.text, outcome };
+  return { how: closed.how, at: closed.at, text: closed.text, outcome, files: files ? (outcome?.files ?? []) : [] };
 }
 
 /** The closed tasks, newest first (K6): the board's own, beside its order (B6 moved it there for the view's sorts). */
