@@ -227,6 +227,27 @@ describe('the engine host’s park clock', () => {
     expect(actions.armEnginePark).toHaveBeenCalledExactlyOnceWith('idle');
   });
 
+  // process-spine's A12 on a loaded runner: the host woken for the sheet's need came up past the idle time, was asked to
+  // park at its ready, and left before the session it was woken for was acquired
+  it('a need whose wake outlasts the idle time: the host it wakes has the idle time from its ready, and only that host', () => {
+    const c = clocks();
+    c.configure(MIN);
+    vi.advanceTimersByTime(10 * MIN);
+    c.engineNeeded(); // no host served: a parked one is woken for it
+    c.hosts({ engine: false, pty: true });
+    vi.advanceTimersByTime(MIN + 30_000); // the wake is slow
+    c.engineHost(4001);
+    vi.advanceTimersByTime(MIN - 1);
+    expect(actions.armEnginePark, 'nothing asked of the woken host at its ready').not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(actions.armEnginePark).toHaveBeenCalledExactlyOnceWith('idle');
+    c.hosts({ engine: true, pty: true }); // it parked
+    vi.advanceTimersByTime(MIN);
+    c.hosts({ engine: false, pty: true }); // woken for a request, with no need since
+    c.engineHost(4002);
+    expect(actions.armEnginePark, 'the need was the first host’s: the next is asked on the clock as it runs').toHaveBeenCalledTimes(2);
+  });
+
   it('a need during a discovery wake leaves its park to the clock; a wake with none parks at its pass', () => {
     const c = clocks();
     c.configure(MIN);
