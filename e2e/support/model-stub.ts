@@ -88,6 +88,9 @@ export interface ModelStub {
   // before the first paid request: one token's answer under the forward's model, its cost booked; resolves the model the
   // gateway served, and rejects (and forwards nothing after) where that is not one `forward.served` admits
   preflight(headers: Record<string, string>): Promise<string>;
+  // why no request goes on any more (a preflight or an answer served by another model, an answer that could not be
+  // accounted), or null: a run that reads it non-null has failed, whatever it showed
+  halted(): string | null;
   close(): Promise<void>;
 }
 
@@ -436,6 +439,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     spentUsd: () => spent,
     reservedUsd,
     preflight,
+    halted: () => halted,
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();

@@ -88,13 +88,23 @@ export function liveGuard(gateway: string, capUsd: number, script: ModelStubOpti
  * first answer served by another model halts the run, so the most it can spend is its cap plus that one answer's cost at
  * the other model's price beyond its reservation.
  */
-export const GUARD_BOUND = 'reserved at claude-haiku-5-5’s price after a preflight; at most the cap plus one mismatched answer’s cost beyond its reservation';
+export const GUARD_BOUND =
+  'The preflight confirms the served model; each request is reserved at that model’s price from the gateway’s count and its max_tokens (4,096 for the main loop, the engine’s CLAUDE_CODE_MAX_OUTPUT_TOKENS); the first mismatch or unaccounted answer halts the run and fails the scene. A request already in flight when the routing changes may cost up to about US$0.05 at Haiku 4.5’s price (its count-bounded input at US$1/M plus 4,096 output tokens at US$5/M); with two in flight, the worst case is the scenes’ caps plus about US$0.10.';
+
+/** The engine's own bound on a main-loop answer (CLAUDE_CODE_MAX_OUTPUT_TOKENS) in every live run behind the guard. */
+export const LIVE_MAX_OUTPUT_TOKENS = 4_096;
 
 /** The headers a preflight reaches the gateway with: the token the engine sends (a marker the gateway accepts). */
 export const gatewayHeaders = (token: string | undefined): Record<string, string> => (token ? { authorization: `Bearer ${token}` } : {});
 
-/** A request the guard refused fails the scene, naming it, whenever it is found (a question already written or not). */
-export function noneRefused(requests: readonly ModelRequest[]): void {
+/**
+ * The guard's verdict, checked while a scene waits and again before it is declared passed: a request it refused (of
+ * `requests`, the scene's), or a halt (an answer served by a model the price is not for, or one that could not be
+ * accounted), fails the scene, naming it, a question already written or not.
+ */
+export function guardClean(guard: ModelStub, requests: readonly ModelRequest[] = guard.requests): void {
+  const halted = guard.halted();
+  if (halted !== null) throw new Error(`the guard halted the run: ${halted}`);
   const refused = requests.find((r) => r.answered === 'refused');
   if (refused) throw new Error(`the guard refused request ${refused.n}: ${refused.error}`);
 }
@@ -130,10 +140,11 @@ export async function releasing<T>(body: (own: (what: string, run: () => unknown
 
 /**
  * The terminal's gateway variables with its base address the guard's: the gateway's model list is not the guard's to
- * serve, so the terminal is not told to ask for one.
+ * serve, so the terminal is not told to ask for one; and its answers bounded by the engine's own setting
+ * (LIVE_MAX_OUTPUT_TOKENS), which the guard's bound takes as each request's max_tokens.
  */
 export function guarded(cfg: LiveConfig, guard: ModelStub): LiveConfig {
-  const gateway: Record<string, string> = { ...cfg.gateway, ANTHROPIC_BASE_URL: guard.url };
+  const gateway: Record<string, string> = { ...cfg.gateway, ANTHROPIC_BASE_URL: guard.url, CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(LIVE_MAX_OUTPUT_TOKENS) };
   delete gateway.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY;
   return { ...cfg, gateway };
 }
@@ -681,7 +692,7 @@ for arg in "$@"; do
   case "$prev" in --session-id|--resume) id=$arg ;; esac
   prev=$arg
 done
-export HOME=${q(s.home)} CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
+export HOME=${q(s.home)} CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 CLAUDE_CODE_MAX_OUTPUT_TOKENS=${LIVE_MAX_OUTPUT_TOKENS}
 exec "$engine" --plugin-dir "$(cat ${q(s.pluginFile)})" --debug-file ${q(s.debug)}/"$id-$$.log" "$@"
 `;
   writeFileSync(s.engine, script, { mode: 0o755 });
@@ -783,9 +794,26 @@ export const LIVE_HTML = (() => {
   return { words, previews, contextBlock, markdownBlock, prompt, labels: ['Columns', 'Cards', 'Plain'] as const };
 })();
 
-/** Whether `text` holds `block` on a line of its own (a real line break before and after it, or the text's ends). */
-export const onItsOwnLine = (text: string | undefined, block: string): boolean =>
-  (text ?? '').split('\n').some((line) => line.trim() === block);
+/**
+ * Whether `text` holds `block` as a raw block of its own: on a line of its own (a real line break before and after it,
+ * or the text's ends), indented less than a code block's four spaces, and outside any fenced code block.
+ */
+export function onItsOwnLine(text: string | undefined, block: string): boolean {
+  let fence: string | null = null;
+  for (const line of (text ?? '').split('\n')) {
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence !== null) {
+      if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length && line.trim() === open[1]) fence = null;
+      continue;
+    }
+    if (open) {
+      fence = open[1]!;
+      continue;
+    }
+    if (/^ {0,3}\S/.test(line) && line.trim() === block) return true;
+  }
+  return false;
+}
 
 type LiveQuestion = { id: string; context?: string; options?: { label: string; preview?: string; previewFormat?: string }[] };
 /** The record's question as the scene asked it: the three options in order, the two HTML ones marked, each whole. */

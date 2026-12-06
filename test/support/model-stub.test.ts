@@ -370,6 +370,7 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
     await until(() => s.reservedUsd() === 0);
     expect(s.spentUsd()).toBeCloseTo(bound, 12);
     expect(s.requests[0]!.error).toContain('claude-test');
+    expect(s.halted(), 'the run reads the mismatch as its failure').toContain('claude-test');
     const second = await post(s, 100, 1_000, true);
     expect(second.status).toBe(400);
     expect(up.messages).toBe(1);
@@ -419,7 +420,9 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
   it('refuses to start where the preflight’s answer names another model, and forwards nothing after it', async () => {
     const up = await serving('claude-haiku-4-5-20251001');
     const s = await guard(up, 0.1, /^claude-test(?![0-9])/);
+    expect(s.halted()).toBeNull();
     await expect(s.preflight({})).rejects.toThrow(/claude-haiku-4-5-20251001/);
+    expect(s.halted()).toContain('claude-haiku-4-5-20251001');
     const answer = await post(s, 100, 1_000, true);
     expect(answer.status).toBe(400);
     expect(answer.text).toContain('claude-haiku-4-5-20251001');

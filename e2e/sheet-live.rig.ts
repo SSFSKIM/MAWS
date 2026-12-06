@@ -43,7 +43,7 @@ import { asTheRigDraws, cardOf, closeNotices, needsYouRow, openLookSession, open
 import type { ModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
 import {
-  README, commitOf, envelopes, gatewayHeaders, guarded, GUARD_BOUND, hasRecord, idle, inboxLines, keepRecord, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, noneRefused, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
+  README, commitOf, envelopes, gatewayHeaders, guardClean, guarded, GUARD_BOUND, hasRecord, idle, inboxLines, keepRecord, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
   scratchRoot, processIdentity, SHEET_TOOL, sheetCalls, show, spawnSurface, stopSurface, surfaceRegistered, Terminals, transcriptRows, until, writeScratch, type LiveConfig, type Scratch, type TranscriptRow,
 } from './support/sheet-live';
 
@@ -441,7 +441,8 @@ function guardRecord(guard: ModelStub): Record<string, unknown> {
   return {
     bound: GUARD_BOUND,
     spentUsd: Number(guard.spentUsd().toFixed(5)),
-    requests: guard.requests.map((r) => ({ n: r.n, main: r.main, answered: r.answered, ...(r.forwarded && { servedBy: r.forwarded.servedBy, status: r.forwarded.status, boundUsd: Number(r.forwarded.boundUsd.toFixed(5)), boundBy: r.forwarded.boundBy, costUsd: Number(r.forwarded.costUsd.toFixed(5)), usage: r.forwarded.usage }), ...(r.error !== undefined && { error: r.error.slice(0, 400) }) })),
+    halted: guard.halted(),
+    requests: guard.requests.map((r) => ({ n: r.n, main: r.main, answered: r.answered, maxTokens: r.body.max_tokens, ...(r.forwarded && { servedBy: r.forwarded.servedBy, status: r.forwarded.status, boundUsd: Number(r.forwarded.boundUsd.toFixed(5)), boundBy: r.forwarded.boundBy, costUsd: Number(r.forwarded.costUsd.toFixed(5)), usage: r.forwarded.usage }), ...(r.error !== undefined && { error: r.error.slice(0, 400) }) })),
   };
 }
 
@@ -502,14 +503,14 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
       await asTheRigDraws(launched);
       ({ sid } = await terminals.open('c9'));
       await terminals.say('c9', LIVE_HTML.prompt(SHEET_TOOL));
-      // a request the guard refused stops the scene at once, naming it: nothing past it can be read; and through the turn's
-      // end, a question already written or not (the teardown checks once more)
+      // a request the guard refused, or its halt, stops the scene at once, naming it: nothing past it can be read; and
+      // through the turn's end, a question already written or not (the teardown checks once more)
       const call = await until('the call', 240_000, () => {
-        noneRefused(started.requests);
+        guardClean(started);
         return sheetCalls(transcriptRows(scratch, sid)).find((c) => c.result !== null) ?? null;
       }, () => terminals.pane('c9'));
       await idle(scratch, sid);
-      noneRefused(started.requests);
+      guardClean(started);
       const question = recordState(scratch, sid).questions.find((q) => q.callId === call.id) as Parameters<typeof liveHtmlShape>[0] | undefined;
       expect(question, `the call added a question (its result: ${call.result})`).toBeDefined();
       id = question!.id;
@@ -570,7 +571,7 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
     log('c9-html/teardown', { ok: failed.length === 0 && recording === null, failed, recording: recording === null ? null : String(recording), ...(guard && guardRecord(guard)) });
     if (failure === null && guard) {
       try {
-        noneRefused(guard.requests);
+        guardClean(guard);
       } catch (error) {
         failure = error;
       }

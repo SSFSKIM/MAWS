@@ -59,7 +59,7 @@ import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/s
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
-  commitOf, deliveriesIn, gatewayHeaders, GUARD_BOUND, noneRefused, releasing, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
+  commitOf, deliveriesIn, gatewayHeaders, guardClean, GUARD_BOUND, releasing, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
   settingsOfSpawn, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
   type MawsScratch, type RecordState, type Scratch,
 } from './support/sheet-live';
@@ -1555,9 +1555,10 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
     note('given', { ...given, bound: GUARD_BOUND, ...spend(w) });
     // the gateway serves the model the price is for, or nothing paid starts
     note('preflight', { servedBy: await w.stub.preflight(gatewayHeaders(GATEWAY_AUTH_TOKEN)), ...spend(w) });
-    // every request from here is the scene's: one the guard refused fails it, naming it, through the turn's end and after
+    // every request from here is the scene's: one the guard refused, or its halt, fails it, naming it, through the turn's
+    // end and before the scene passes
     const ours = w.stub.requests.length;
-    const refusals = () => noneRefused(w.stub.requests.slice(ours));
+    const refusals = () => guardClean(w.stub, w.stub.requests.slice(ours));
     w.real.add(w.s.projects[17]!);
     const h = await startSession(w, 'C9', 18, LIVE_HTML.prompt(SHEET_TOOL));
     await until('C9 asked', TURN_MS, () => {
