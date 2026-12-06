@@ -2104,7 +2104,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     writeFileSync(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: opts.targets ?? BOARD_RUNNING }));
     writeFileSync(join(dir, 'set'), `${opts.set ?? 6}\n`);
     if (opts.store) seedStore(boardHome(store), opts.store, opts.side ?? 'before');
-    const command = opts.held === true ? join(dir, 'sminos') : FAKE_SMINOS_BOARD;
+    const command = opts.held === true ? join(dir, 'sminos-held') : FAKE_SMINOS_BOARD;
     if (opts.held === true) writeFileSync(command, `#!/bin/sh\nwhile [ -e '${join(dir, 'hold')}' ]; do sleep 0.1; done\nexec '${FAKE_SMINOS_BOARD}' "$@"\n`, { mode: 0o755 });
     return {
       MAWS_TASK_BOARD: opts.on === false ? '0' : '1',
@@ -3458,6 +3458,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   };
   const weekdayWords = (day: string) => dateTimeFormat(new Date(dayAt(day)).getFullYear() === new Date().getFullYear() ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }).format(dayAt(day));
   const shortDayWords = (day: string) => formatShortDate(dayAt(day), Date.now());
+  // K49's line as the history's entry reads, "You" and the rest in elements of their own
+  const youDeferred = (words: string) => new RegExp(`^You\\s*${words}`); // the words hold no pattern's character
   // The menu's days as the surface reads them from its clock (K45): the day after today, and the first Monday after it
   const menuDays = () => {
     const today = new Date();
@@ -3546,7 +3548,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(deferredLine(page, 't2')).toContainText('after the release');
     await expect(moveToOpen(page, 't2')).toBeVisible();
     const event = taskCard(page, 't2').locator('[data-task-event="deferred"]');
-    await expect(event, 'K49’s line').toContainText(`You deferred it until ${shortDayWords(PIN_DAY)}`);
+    await expect(event, 'K49’s line').toContainText(youDeferred(`deferred it until ${shortDayWords(PIN_DAY)}`));
     await expect(event).toContainText('after the release');
     // K52: the card stays, the list on Open with the row gone from it; L23: the note taken, the file kept
     await expect(boardTab(page, 'Open')).toHaveAttribute('aria-selected', 'true');
@@ -3704,7 +3706,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(lineOf(second!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't2', revision: 1, text: '', until: null, wake: null });
     await expect(deferredLine(page, 't2')).toHaveAttribute('data-task-deferred', '', { timeout: 10_000 });
     await expect(deferredLine(page, 't2')).toContainText('Deferred, no date');
-    await expect(taskCard(page, 't2').locator('[data-task-event="deferred"]')).toContainText('You deferred it, no date');
+    await expect(taskCard(page, 't2').locator('[data-task-event="deferred"]')).toContainText(youDeferred('deferred it, no date'));
     await boardTab(page, 'Later').click();
     await expect(taskRow(page, 't2').locator('[data-task-until]')).toHaveText('no date');
 
@@ -3863,6 +3865,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     });
     await wideWindows(c);
     await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
     for (const width of ['wide', 'narrow'] as const) {
       await sizedTo(c, width);
       await listAlone(page);
@@ -3913,7 +3916,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await expect(moveToOpen(page, 't2')).toBeEnabled({ timeout: 10_000 });
       await b8Picture(page, width, '6-deferred-card');
       const event = taskCard(page, 't2').locator('[data-task-event="deferred"]');
-      await expect(event).toContainText(`You deferred it until ${shortDayWords(PIN_DAY)}`);
+      await expect(event).toContainText(youDeferred(`deferred it until ${shortDayWords(PIN_DAY)}`));
       await expect(event).toContainText('after the release');
       await expect(async () => event.scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
       await b8Picture(page, width, '7-deferral-in-history');
