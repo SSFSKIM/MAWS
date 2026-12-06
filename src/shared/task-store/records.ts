@@ -30,7 +30,7 @@ export type StoreTask = {
   state: string; // for the stub
   blocking: boolean; // class === 'blocking'
   title: string;
-  opening: number; // T5's e
+  opening: number; // T5's e: one more than the done closings (outcomes of kind done, set 9's closings) less the human's reopens of a done
   closedAt: string | null; // closed.at
   asker: string; // askers[0].session
   target: string; // target.session
@@ -132,8 +132,11 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
   const authors =
     closings === null || !askers.every(isObj) ? null : authorsOf(askers as Obj[], target, [...comments, ...outcomes, ...reopens, ...reopens.map((reopen) => reopen.was).filter(isObj), ...closings, ...(isObj(closed) ? [closed] : [])]);
 
-  // T5: every done of a task open now was undone by one reopen, the human's (in `reopens`) or an agent's (not there)
-  const dones = outcomes.filter((outcome) => outcome.kind === 'done').length;
+  // T5: every done of a task open now was undone by one reopen, the human's (in `reopens`) or a session's (not there).
+  // A done is an outcome of kind `done` (the human's, another session's at set 9) or, at set 9, an entry of `closings`
+  // (the target's own done and the human's dismissal, which make no outcome); the two never record the same closing,
+  // and a reader before set 9 prints no `closings`
+  const dones = outcomes.filter((outcome) => outcome.kind === 'done').length + (closings ?? []).filter((entry) => entry.how === 'done').length;
   const undone = reopens.filter((reopen) => isObj(reopen.was) && reopen.was.how === 'done').length;
 
   let files: StoreBytes[] = [];

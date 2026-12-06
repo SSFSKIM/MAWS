@@ -206,6 +206,52 @@ describe('the notice (T5)', () => {
     expect(idOf(stepTask('reopen', 'after', 't1'))).toBe(taskNoticeId('t1', 2)); // the asker's reopen
   });
 
+  describe('set 9’s closings (R49: any session’s done and reopen, the human’s dismissal)', () => {
+    // as sminos_tasks.py at version 9 writes them: the target's own done and a dismissal make no outcome and are kept in
+    // `closings`; another session's done makes an outcome of kind `done` (form 5); a session's reopen is a comment and,
+    // where it is not the target's, an outcome of a comment's kind (form 6), never an entry of `reopens`; the human's
+    // reopen is an entry of `reopens` whose `was` is the closing it undid
+    const TARGET = (OPEN_BLOCKING.target as { session: string }).session;
+    const OTHER_SESSION = '5eed0000-0000-4000-8000-0000000000b7';
+    const closer = (session: string) => ({ thread: null, session, alias: null, project: null });
+    const at = '2026-11-27T16:20:00.000Z';
+    const done = (seq: number, by: string) => ({ how: 'done', seq, at, text: 'ran the migration', by: closer(by) });
+    const dismissal = (seq: number) => ({ how: 'done', seq, at, text: '', dismissed: true });
+    const sessionComment = (seq: number, session: string, outcome: string | null) => ({ n: 1, seq, by: { agent: null, alias: null, session }, at, text: 'not yet', outcome, files: [] });
+    const outcome = (key: string, seq: number, kind: string, form: number, by: string) => ({ key, seq, kind, at, revision: 1, text: '', wake: false, shown: null, send: null, endedLine: null, files: [], form, by: closer(by) });
+    const humanReopen = (seq: number, was: Record<string, unknown>) => ({ seq, at, text: '', was });
+    const v9 = (fields: Task): Task => ({ ...OPEN_BLOCKING, outcomes: [], comments: [], reopens: [], closings: [], ...fields });
+
+    it('opens anew when the target closes its own task and reopens it', () => {
+      expect(read(v9({ closings: [done(5, TARGET)], comments: [sessionComment(6, TARGET, null)] }), 9).opening).toBe(2);
+    });
+
+    it('opens anew when another session closes the task and reopens it', () => {
+      const printed = v9({ outcomes: [outcome('t1.1', 5, 'done', 5, OTHER_SESSION), outcome('t1.2', 6, 'comment', 6, OTHER_SESSION)], comments: [sessionComment(6, OTHER_SESSION, 't1.2')] });
+      expect(read(printed, 9).opening).toBe(2);
+    });
+
+    it('keeps its opening across the human’s reopen of a dismissal and of the target’s own done', () => {
+      expect(read(v9({ closings: [dismissal(5)], reopens: [humanReopen(6, dismissal(5))] }), 9).opening).toBe(1);
+      expect(read(v9({ closings: [done(5, TARGET)], reopens: [humanReopen(6, done(5, TARGET))] }), 9).opening).toBe(1);
+    });
+
+    it('counts each closing once across a history of all three, and reads a task of an older reader, which prints no closings, as before', () => {
+      // the target's done (closings), reopened by it; another session's done (an outcome), reopened by the human; a
+      // dismissal (closings), reopened by the human: two undone by the human, one by a session, so the fourth opening is 2
+      const printed = v9({
+        closings: [done(5, TARGET), dismissal(9)],
+        outcomes: [outcome('t1.1', 7, 'done', 5, OTHER_SESSION)],
+        comments: [sessionComment(6, TARGET, null)],
+        reopens: [humanReopen(8, done(7, OTHER_SESSION)), humanReopen(10, dismissal(9))],
+      });
+      expect(read(printed, 9).opening).toBe(2);
+      const older = { ...printed };
+      delete older.closings;
+      expect(read(older, 8).opening).toBe(1); // a reader before set 9: the done outcomes less the human's reopens of a done
+    });
+  });
+
   it('reads a task with more reopens of a done than done outcomes as opening 1', () => {
     const was = { at: '2026-11-27T16:05:00.000Z', how: 'done', seq: 4, text: '' };
     const printed = { ...OPEN_BLOCKING, outcomes: [], reopens: [{ at: '2026-11-27T16:06:00.000Z', seq: 5, text: '', was }, { at: '2026-11-27T16:07:00.000Z', seq: 6, text: '', was }] };
