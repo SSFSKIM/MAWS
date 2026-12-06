@@ -26,7 +26,7 @@ import { ENGINE_BIN, ENGINE_VERSION } from '../../test/support/engine-pin'; // W
 import { TESTED_ENGINE_VERSION } from './engine-compat';
 // C11 start
 import { createBinaryProbe } from './binary-info';
-import { getBinaryConfig, setBinaryConfig, type LaunchPlan } from './launch';
+import { getBinaryConfig, launchSminosHome, setBinaryConfig, type LaunchPlan } from './launch';
 // C11 end
 import { LADDER_MS } from './session';
 // C12 start
@@ -258,6 +258,21 @@ describe('engine host X2 surface', () => {
     expect(checkRelay).not.toHaveBeenCalled();
     transport.exit(0);
     await direct.ipc.table.get('app-ipc' as AppSessionId)!.exited;
+  });
+
+  // MAWS #974: the engine's sminos registers where MAWS's `release` and held listing look: the home MAWS uses, named on
+  // every launch whatever its set (the allowlist drops the capture's own value)
+  it('a live launch names the sminos home MAWS uses', async () => {
+    const home = join(userData, 'sminos-home');
+    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) });
+    const plans: LaunchPlan[] = [];
+    const spawn = (plan: LaunchPlan) => (plans.push(plan), transport);
+    const host = engineHost({ spawn, binaryProbe: async () => OK_BINARY, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin', SMINOS_HOME: home }) });
+    expect(await host.call('session.launch', { spec: spec({ gateway: 'direct' }) })).toMatchObject({ status: 'launching' });
+    await until(() => plans.length > 0, 'the spawn');
+    expect(launchSminosHome(plans[0]!.args)).toBe(process.env.SMINOS_HOME || home);
+    transport.exit(0);
+    await host.ipc.table.get('app-ipc' as AppSessionId)!.exited;
   });
 
   // P5 O7 M9 (M9 "The relay check and the features"): the machine route's check is advisory and the services' (the start

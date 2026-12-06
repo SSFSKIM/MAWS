@@ -18,11 +18,16 @@
 // many padded `system/status` lines of about 1 KB at once: output nobody asked for, a session host's ring overflow
 // under a reader that stopped reading); `--stub-mcp-status <json>` (every `mcp_status` read answered at once with that
 // response, where the replay would answer an unrecorded read empty: the question sheet's C5, M4, whose ring is written
-// only for a process that shows sminos's tool). `--version` alone answers the tested version. A write the
+// only for a process that shows sminos's tool); `--stub-inbox <dir>` (MAWS #974: the harness's peer inbox, as the
+// engine keeps one: a record `<dir>/sessions/<pid>.json` naming the session and the Unix socket `<dir>/<pid>.sock`, each
+// JSON line written to
+// that socket appended to `<dir>/received.jsonl` with the session it reached, the record and socket gone at the exit).
+// `--version` alone answers the tested version. A write the
 // fixture never recorded ends the replay as a mismatch: the reason on stderr and exit 1. An `end_session` and the end of
 // stdin end it with 0, SIGTERM with the signal, as the engine does.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
@@ -93,6 +98,35 @@ if (burst !== undefined) {
     const line = `${JSON.stringify({ type: 'system', subtype: 'status', status: null, pad: 'x'.repeat(1_000) })}\n`;
     for (let i = 0; i < Number(lines); i += 1) process.stdout.write(line);
   }, 5);
+}
+
+// MAWS #974: the peer inbox a delivery reaches (above)
+const inbox = option('--stub-inbox');
+const inboxSession = engineOption('--session-id') ?? engineOption('--resume');
+if (inbox !== undefined && inboxSession !== undefined) {
+  const socket = join(inbox, `${process.pid}.sock`); // a socket's path is bounded: the scene keeps `<dir>` short
+  const record = join(inbox, 'sessions', `${process.pid}.json`);
+  mkdirSync(join(inbox, 'sessions'), { recursive: true });
+  rmSync(socket, { force: true });
+  const server = createServer((connection) => {
+    let pending = '';
+    connection.on('data', (chunk: Buffer) => {
+      pending += chunk.toString('utf8');
+      for (let end = pending.indexOf('\n'); end !== -1; end = pending.indexOf('\n')) {
+        const line = pending.slice(0, end);
+        pending = pending.slice(end + 1);
+        if (line.trim() !== '') appendFileSync(join(inbox, 'received.jsonl'), `${JSON.stringify({ session: inboxSession, frame: JSON.parse(line) as unknown })}\n`);
+      }
+    });
+  });
+  server.listen(socket, () => {
+    writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId: inboxSession, messagingSocketPath: `uds:${socket}` }));
+  });
+  server.unref();
+  process.on('exit', () => {
+    rmSync(record, { force: true });
+    rmSync(socket, { force: true });
+  });
 }
 
 let child: ChildProcess | null = null;

@@ -145,6 +145,17 @@ describe('refusing a state that is not private', () => {
     expect(open().refusing).toBeNull();
   });
 
+  // MAWS #974: the kept lane B joins (rl10/members.ts), a file of its own that refuses nothing
+  it('keeps the lane B joins 0600 across a start; one that does not hold its shape is nothing kept, not a refusal', () => {
+    open().setLaneBJoins({ 'eng-1': 'app-1' });
+    expect(mode(join(dir, 'lane-b-joins.json'))).toBe(0o600);
+    expect(open().laneBJoins).toEqual({ 'eng-1': 'app-1' });
+    fs.writeFileSync(join(dir, 'lane-b-joins.json'), '{"version": 2}', { mode: 0o600 });
+    const again = open();
+    expect(again.refusing).toBeNull();
+    expect(again.laneBJoins).toEqual({});
+  });
+
   it('refuses a file that does not hold its shape', () => {
     open();
     fs.writeFileSync(join(dir, 'policy.json'), '{"read_only": "yes"}', { mode: 0o600 });

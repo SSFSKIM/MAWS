@@ -130,6 +130,8 @@ import {
   STORE_OWED_PATH,
   STORE_PRESS_CLOCK_PATH,
   STORE_PUSH_HOLD_PATH,
+  RELAY_WORKER_BEFORE_PATH,
+  CLAIMED_READS_HEADER,
 } from './send-fault';
 import { lacksMethod } from '../../src/objects/retry';
 
@@ -621,6 +623,16 @@ export class Machine extends DeployedMachine {
       this.upgradeRelease = undefined;
       release?.();
       return new Response(release ? 'released' : 'none');
+    }
+    if (url.pathname === RELAY_WORKER_BEFORE_PATH) {
+      this.ctx.storage.kv.put('worker-before', ((await request.json()) as { before: boolean }).before);
+      return new Response('armed');
+    }
+    if (url.pathname === '/socket' && this.ctx.storage.kv.get<boolean>('worker-before') === true) {
+      // As a Worker of before H5 forwards an upgrade: the one fixed URL, every header of the caller's copied through.
+      const before = new Request('https://machine/socket', request);
+      before.headers.set(CLAIMED_READS_HEADER, 'waits');
+      return super.fetch(before);
     }
     if (url.pathname === '/socket' && this.upgradeHeld) {
       this.upgradeHeld = false;
