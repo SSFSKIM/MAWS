@@ -246,6 +246,15 @@ Where the composite's clauses are seen: a message from a terminal session and fr
 
 **What it proves.** On the double: acceptance 5's records and loads, 8's bytes and count, and 9 but for its last sentence. On the frame rigs: 7 and 16. Beyond them, on the double: a second engine over the same state directory and an unchanged journal sends its list on the new link with no read; while sminos restates, no stamp is answered; a session that turns private between a stamp call and its read's step makes the read null; a stamp call of the link before, finishing during the new link's read, binds nothing; on a hub whose welcome does not list `store-waits` the stamp is null and no `wrote` carries a cause; a message that arrives before its session's `member` frame is journaled, is left out at that read, and is sent with its notice once the frame arrives; a message at or below the older road's mark is journaled with no notice; a stream left out because sminos withdrew its session and sent again a day later carries no notice on the messages it held, and carries one on a message that arrived an hour before its return; a message journaled under a private session carries no notice after the session is made public; two sessions of one owner set, one private with three messages, count three; with one stream more than `STORE_LIST_MAX_STREAMS` no list is made and the double's copy stands; an unreadable journal gives a null stamp and the double's copy stands; a kind built off sends a list that says so and leaves a journal with no message. In the seam's own suite: `1` writes the mark and gives the kind on; `1` where the mark cannot be written gives it off; unset with the mark gives it off; unset with no mark gives none and writes none; with the constant `true`, unset gives it on whether or not the mark is there.
 
+**As built** (`af5efb88f`, `01629a3e9`).
+
+- *The bundle takes the reader.* The daemon's bundle guard (`static`) holds that `mdast-util-from-markdown` is in mawsd's deferred endpoint chunks and not on its startup path. The kind reaches `messageNotice` only through `MessageJournal`.
+- *The kind's seams:* the endpoint hands it `journalDir()` and `removeJournal()`. It makes a new journal whenever the directory changes, and drops the one it holds at `enrollmentChanged()`. The seam is `messageExtras({ profile, defaultOn? })`; `defaultOn` stands in for the constant in its suite. M4 adds the spine and the door to it.
+- *The stamp's membership part* is the sessions the journal's streams name, with their access and resolved owners, and the machine's owners: a read depends on nothing else.
+- *Narrowings of MS4 to MS8:* `whose.project` is the message's own project. A private session whose owners do not resolve to between one and `STORE_OWNERS_MAX` members is left out of the private count. `news` is false where the link holds no state or the event names no valid writer and number. A body that fails `MessageBodySchema` stops the whole list, said once. A read that finds a notice's day ended since its stamp answers null and tells the watch, so the next pass does not wait for the slow one.
+- *Until M4,* `admit` refuses every press `malformed`, with no detail.
+- *Acceptance 5's "load no spine"* holds by construction in M3, which gives the kind no spine and no command. M4's door is the kind's first such dependency, so the spine stand-in that counts its loads belongs to M4's suite.
+
 ### M4 — A reply is a press
 
 **What exists at its end.** A press of kind `message` is admitted by the kind, judged by the store's check on the new converse target, and handed to `sminos words act` once; the door's verdict goes back under the press. Acceptance 11 and 12, on the double.
@@ -347,6 +356,8 @@ Acceptance 16's diff, on the second part's head with master merged:
 Before each pull request, on the pushed head (the Mac-only groups are run by the dispatching session where the executor cannot):
 
     scripts/ci-gate.sh <sha> --gates static,unit,probes,unit:darwin,e2e:lane-a,e2e:remote,e2e:machines,e2e:supervisor-daemon
+
+and `e2e:desk-web-hub`, which the gate names for `endpoint.ts` and `index.ts` (it runs on the mini, so the dispatching session has it run).
 
 Those are the groups H2, FV2 and H4 named for `daemon.ts`, `endpoint.ts`, `endpoint-seam.ts` and RL10's link, which the second part edits. The first part touches Fleet Web's worker and the hub, so it runs `static,unit,probes` and `e2e:fleet-web`. `ci-gate` prints `missing e2e:<group>` for a group the change reaches and the call left out: its warnings on the head are the final word on groups. All are expected green with no edit to a spec, since the switch is off.
 
