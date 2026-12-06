@@ -2,11 +2,13 @@
 // M3's Proves): a daemon of the rig with the board's switch on and its stand-in, its store seeded from the pin's
 // `done-current` before its step (t1 blocking and Updated, t2 needed), each test's own unless the test names other
 // options; and what a spec reads of the board on the wire. `boardSet` (B6): the set's version the stand-in plays, 6
-// unless a test names 5, an older sminos as it really reads, or 7, one that keeps files (B7; test/support/fake-sminos-
-// board.mjs, FAKE_SMINOS_BOARD_SET); `playSet` moves it while the daemon runs, which the stand-in reads at each call.
+// unless a test names 5, an older sminos as it really reads, 7, one that keeps files (B7), or 8, one that defers (B8;
+// test/support/fake-sminos-board.mjs, FAKE_SMINOS_BOARD_SET); `playSet` moves it while the daemon runs, which the
+// stand-in reads at each call. `playToday` (B8) moves the date the stand-in judges a deferral's day by
+// (FAKE_SMINOS_BOARD_TODAY), its process's own local date until a test names one.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Page, Response } from '@playwright/test';
 import { test as base } from './fixtures';
 import { startMawsd, type BoardOptions, type Mawsd } from './rig';
@@ -15,10 +17,10 @@ export { expect } from './fixtures';
 
 export const ASKER = '5eed0000-0000-4000-8000-0000000000a1'; // the pin's asker of t1 and t2
 
-export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6 | 7; played: string; playSet(set: 5 | 6 | 7): void; board: Mawsd }>({
+export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6 | 7 | 8; played: string; playSet(set: 5 | 6 | 7 | 8): void; playToday(day: string): void; board: Mawsd }>({
   boardOptions: [{ store: 'done-current', side: 'before', targets: { [ASKER]: { state: 'running' } } }, { option: true }],
   boardSet: [6, { option: true }],
-  // the file the stand-in reads the set's version to play from, at each call
+  // the file the stand-in reads the set's version to play from, at each call; the date it judges a day by is beside it
   played: async ({ boardSet }, use) => {
     const dir = mkdtempSync(join(tmpdir(), 'board-set-'));
     writeFileSync(join(dir, 'set'), `${boardSet}\n`);
@@ -28,10 +30,13 @@ export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6 | 
   playSet: async ({ played }, use) => {
     await use((set) => writeFileSync(played, `${set}\n`));
   },
+  playToday: async ({ played }, use) => {
+    await use((day) => writeFileSync(join(dirname(played), 'today'), `${day}\n`));
+  },
   // The test's pages are closed before the daemon stops: a board tab reads every few seconds, and a read the daemon
   // took just before its stop runs the stand-in, which writes into the scratch while the rig removes it
   board: async ({ boardOptions, played, context }, use) => {
-    const mawsd = await startMawsd({ board: boardOptions, env: { FAKE_SMINOS_BOARD_SET: played } });
+    const mawsd = await startMawsd({ board: boardOptions, env: { FAKE_SMINOS_BOARD_SET: played, FAKE_SMINOS_BOARD_TODAY: join(dirname(played), 'today') } });
     await use(mawsd);
     try {
       await context.close();
