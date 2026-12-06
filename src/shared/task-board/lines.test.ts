@@ -2,7 +2,7 @@
 // compact and in B1's §3 order, the same line is the same bytes, and the check of a line as it came takes only the
 // compact form of its own parse, well formed, of a shape a surface may send.
 import { describe, expect, it } from 'vitest';
-import { BOARD_ACT_MAX, commentLine, declineLine, deferLine, doneLine, lineText, readLine, readTellLine, reopenLine, seenLine, TELL_KEYS_MAX, tellLine, undeferLine } from './lines';
+import { BOARD_ACT_MAX, commentLine, declineLine, deferLine, dismissLine, doneLine, lineText, readLine, readTellLine, reopenLine, seenLine, TELL_KEYS_MAX, tellLine, undeferLine } from './lines';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
 
@@ -178,5 +178,25 @@ describe('a defer and an undefer', () => {
     expect(readLine(undefer.replace('"task":"t9"', '"task":"t9","revision":2'))).toBeNull();
     expect(readLine(undefer.replace('"task":"t9"', '"task":"t9","text":""'))).toBeNull();
     expect(readLine(undefer.replace('"task":"t9"', '"task":"t9","wake":null'))).toBeNull();
+  });
+});
+
+// The Task Board's B8 (M5; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §43, §46): the human's dismiss
+describe('a dismiss', () => {
+  const dismiss = `{"v":1,"key":"${KEY}","act":"dismiss","task":"t7","revision":2,"text":"already merged"}`;
+
+  it('is written compact, in §43’s order whatever order the object holds it in, and read back as itself', () => {
+    expect(lineText(dismissLine({ text: 'already merged', revision: 2, task: 't7', key: KEY }))).toBe(dismiss);
+    expect(lineText(dismissLine({ key: KEY, task: 't7', revision: 1, text: '' }))).toBe(`{"v":1,"key":"${KEY}","act":"dismiss","task":"t7","revision":1,"text":""}`);
+    expect(readLine(dismiss)).toEqual({ v: 1, key: KEY, act: 'dismiss', task: 't7', revision: 2, text: 'already merged' });
+  });
+
+  it('is closed: a dismiss with a wake, files, no revision, no text or a lone surrogate is refused', () => {
+    expect(readLine(dismiss.replace('"already merged"}', '"already merged","wake":null}'))).toBeNull();
+    expect(readLine(dismiss.replace('"already merged"}', '"already merged","files":[{"id":"4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7","name":"a.png"}]}'))).toBeNull();
+    expect(readLine(dismiss.replace(',"revision":2', ''))).toBeNull();
+    expect(readLine(dismiss.replace(',"text":"already merged"', ''))).toBeNull();
+    expect(readLine(dismiss.replace('"revision":2', '"revision":2.0'))).toBeNull();
+    expect(readLine(dismiss.replace('"text":"already merged"', '"text":"\\ud800"'))).toBeNull(); // a lone surrogate, escaped
   });
 });

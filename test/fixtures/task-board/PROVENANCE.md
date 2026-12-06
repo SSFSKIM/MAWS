@@ -2,8 +2,9 @@
 
 `set/` is doperpowers' `sminos/types/tasks/`, the published set of the Task Board (contracts X1, X2, X3 and X6 of
 `docs/doperpowers/specs/2026-11-27-task-board-design.md`), copied whole and byte for byte from the merge commit of
-doperpowers pull request #747, the set's version 8 (the Task Board's B8, M1: a task's deferral, the door's `defer` and
-`undefer`, the readers' judged `deferred`, and the notice's fourth form). The gate's runners have no sminos to read it from. Its own `README.md` says what each
+doperpowers pull request #780, the set's version 9 (the Task Board's B8, M4: a session's done and any session's reopen,
+who closed a task on its closing, its outcome and its `closings`, the door's `dismiss`, and the notice's fifth and sixth
+forms; after M1's version 8, the deferral). The gate's runners have no sminos to read it from. Its own `README.md` says what each
 file is. MAWS's model of the board (`src/shared/task-board/model.ts`), the check of a door line
 (`src/shared/task-board/lines.ts`) and the test's stand-in for the board's verbs (`test/support/fake-sminos-board.mjs`)
 are held to it by tests that walk its directories (`src/shared/task-board/*.test.ts`,
@@ -13,7 +14,7 @@ moves.
 
 | Set | doperpowers merge commit | the release that published it | set version | digest |
 |---|---|---|---|---|
-| `set/` | `868b637f0e1a8eeb48e61e98921b21c96a6933c0` (pull request #747) | sminos 1.79.0, task 0.6.3 | 8 | `e6aa0063ec784e88f82d027e030aac5a989d22744e1a63381dd8077fd161173c` |
+| `set/` | `3c11754243c394f63c484bed6293d8348dfa7cbb` (pull request #780) | sminos 1.90.0, task 0.7.0 | 9 | `34033dc1b63778cda1faef795e83fdadc8ade5aa728caefa2dcd75356eb4facc` |
 
 A rig that runs the installed sminos holds it to the set's version (a reader's `set`) and to this digest (its plugin's
 `types/tasks/MANIFEST.json`), never to a plugin's version: a later release may change only help text and ship the same

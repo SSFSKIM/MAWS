@@ -833,7 +833,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     const pinned = pinnedSet(provenance);
     const own = JSON.parse(readFileSync(resolve(__dirname, '../fixtures/task-board/set/MANIFEST.json'), 'utf8')) as { version: number; digest: string };
     expect(pinned).toEqual({ set: own.version, digest: own.digest });
-    expect(pinned).toEqual({ set: 8, digest: 'e6aa0063ec784e88f82d027e030aac5a989d22744e1a63381dd8077fd161173c' }); // B8's M2: the set the rigs once held as a later one
+    expect(pinned).toEqual({ set: 9, digest: '34033dc1b63778cda1faef795e83fdadc8ade5aa728caefa2dcd75356eb4facc' }); // B8's M5: the set M4 published
     expect(() => pinnedSet('# nothing')).toThrow(/no version and digest/);
   });
 

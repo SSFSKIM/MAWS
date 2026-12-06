@@ -879,7 +879,7 @@ export function pinnedSet(provenance: string): { set: number; digest: string } {
 /**
  * The sets after the pinned one that keep every act of it, each taken only under its own digest: B7's steps run on one
  * as on the pin. None since B8's M2 moved the pin to set 8 (doperpowers pull request #747, sminos 1.79.0), which B7's
- * steps ran on as a later set before. A set is added here by its digest, never by a range of versions, since a later
+ * steps ran on as a later set before, and B8's M5 to set 9 (#780, sminos 1.90.0), which no rig had yet run on. A set is added here by its digest, never by a range of versions, since a later
  * set may drop or change an act.
  */
 export const LATER_SETS: readonly { set: number; digest: string }[] = [];
