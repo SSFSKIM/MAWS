@@ -228,7 +228,8 @@ export class QuestionPresses {
         }
         // the successor only where the pressing member owns it (the composite's section 4) and the store would carry its
         // sheet's name: the endpoint's record of it is there and not `private` (owning a session is no test of its privacy)
-        const seen = ctx.standing === undefined ? { why: fallback.why } : outcomeAsSeen(ctx.standing, fallback, 'own');
+        // (`outcomeAsSeen` drops a successor the step does not admit, whatever the type says)
+        const seen: { why: 'asked' | 'today'; successor?: string } = ctx.standing === undefined ? { why: fallback.why } : outcomeAsSeen(ctx.standing, fallback, 'own');
         const named = seen.successor !== undefined && this.#named(seen.successor);
         return { is: 'receipt', receipt: { sheet: 'fell-back', fallback: named ? { why: seen.why, successor: seen.successor! } : { why: seen.why } } satisfies QuestionReceipt };
       }
