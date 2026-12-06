@@ -727,4 +727,29 @@ describe('question-secret.json (QS8), kept as store-synced.json is', () => {
     expect(fs.existsSync(path)).toBe(false);
     expect(fs.existsSync(join(aside, 'question-secret.json'))).toBe(true);
   });
+
+  it('moves the stamp where the secret is lost across a restart that keeps store-synced.json, so the next list carries the new ids', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S, { access: 'private' }));
+    const first = await synced(m);
+    const secretPath = join(m.stateDir, 'question-secret.json');
+    await until(() => fs.existsSync(secretPath), 'the secret made');
+    await until(() => m.hub.list(KIND)?.status.private[0]?.notices.length === 1, 'the first id sent');
+    await first.d.idle();
+    const was = m.hub.list(KIND)!.status.private[0]!.notices[0]!;
+    await first.stop();
+    expect(fs.existsSync(join(m.stateDir, 'store-synced.json'))).toBe(true);
+    fs.rmSync(secretPath); // the secret lost, the held list and its stamp kept
+    const second = m.start();
+    m.records.link();
+    second.d.connect();
+    await until(() => fs.existsSync(secretPath), 'a new secret made');
+    const secret = EndpointState.open(m.stateDir).questionSecret(EndpointState.open(m.stateDir).storeOf()!)!;
+    const now = privateNoticeId(secret, S, 'q2');
+    expect(now).not.toBe(was);
+    await until(() => m.hub.list(KIND)?.status.private[0]?.notices[0] === now, 'the list under the new secret');
+    await second.d.idle();
+    expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [now] }]);
+  });
 });

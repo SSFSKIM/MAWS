@@ -6,8 +6,9 @@
 //
 // **The stamp** reads no record and loads no spine: the sheet's root as listed with each record's files' stamp, whether
 // the kind is on, and the membership part (every session the endpoint holds, its lane, access, resolved owners and
-// project, with the machine's owners). It is null while sminos's link is not whole (`linked()`): the records then are
-// what a link left behind and prove nothing of a session turned private. Nor is it made from owners whose head no longer
+// project, with the machine's owners), and a fingerprint of QS8's secret as held now (the private ids a read makes are
+// keyed under it; `none` until a read makes it). It is null while sminos's link is not whole (`linked()`): the records
+// then are what a link left behind and prove nothing of a session turned private. Nor is it made from owners whose head no longer
 // stands at its last step: the engine asks the stamp again before each upload, and one that matched an old read's would
 // send that read's records to an audience the head has since narrowed.
 //
@@ -21,7 +22,7 @@
 // already told the watch, so the update is late, never lost.
 //
 // Nothing here logs content: a storage session, a count, a kind's name.
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { isStoreId, isStoreName, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_PRIVATE_NOTICES_MAX, type StorePrivate, type StoreRecord } from 'org-protocol';
 import { questionDigest } from '@shared/sheet/bind';
 import { liveIds, waitingIds } from '@shared/sheet/cards';
@@ -32,6 +33,7 @@ import { resolveOwners } from '../fleet/select';
 import type { Member, SeenWhat } from '../rl10/members';
 import type { SessionRecord } from '../sources';
 import type { KindRead, StoreKind } from '../store/kind';
+import type { QuestionSecret } from './secret';
 
 /** What the kind reads of the endpoint's records (`rl10.members`), all of it synchronous. */
 export type QuestionRecords = {
@@ -49,8 +51,8 @@ export type QuestionKindDeps = {
   records: QuestionRecords;
   /** The machine's owners as member ids under the head held now, and whether that head still stands (no spine). */
   machineOwners(): { owners: Promise<readonly string[]>; stands(): boolean };
-  /** QS8's secret under the enrollment held now, made at first need (secret.ts); null: no enrollment is held. */
-  secret(): Uint8Array | null;
+  /** QS8's secret under the enrollment held now (secret.ts): made at first need by a read, held only for the stamp. */
+  secret: QuestionSecret;
   log(line: string): void;
   /** What the stamp carries as the revision of what a record holds; `QUESTION_PROJECTION` unless a suite says another. */
   projection?: number;
@@ -59,9 +61,17 @@ export type QuestionKindDeps = {
 const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null, private: [] }, records: [] };
 
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+/**
+ * What the stamp carries of QS8's secret: a digest under it of a fixed label, never the secret, and only in the stamp,
+ * which stays on this machine. `none` where none is held yet; the read that makes one moves the next stamp.
+ */
+const fingerprint = (secret: Uint8Array | null): string => (secret === null ? 'none' : createHmac('sha256', secret).update('maws question-secret fingerprint').digest('hex'));
 
-/** What a stamp call took: its membership part and its root's listing with the stamps; null while that call has not made them (or could not). */
-type Binding = { membership: string | null; listed: string | null };
+/**
+ * What a stamp call took: its membership part, its root's listing with the stamps, and the secret's fingerprint; null
+ * while that call has not made them (or could not).
+ */
+type Binding = { membership: string | null; listed: string | null; secret: string | null };
 
 export class QuestionKind {
   readonly kind: StoreKind;
@@ -70,7 +80,8 @@ export class QuestionKind {
   /** The latest stamp call's binding: a read takes it before its first await. */
   #bound: Binding | null = null;
   #calls = 0;
-  readonly #heads = new Set<() => void>();
+  /** Each watch's `changed`, told of what moves the stamp with no file or telling of its own: the head, a secret made. */
+  readonly #watchers = new Set<() => void>();
 
   constructor(deps: QuestionKindDeps) {
     this.#deps = deps;
@@ -91,14 +102,18 @@ export class QuestionKind {
 
   /** The org's head or its certificates moved: the machine's owners, which a session's `@machine` resolves to, may have. */
   headMoved(): void {
-    for (const changed of [...this.#heads]) changed();
+    this.#tell();
+  }
+
+  #tell(): void {
+    for (const changed of [...this.#watchers]) changed();
   }
 
   /** QS9's stamp; `off` for a kind that is off; null while not linked, with no sminos home, a root that cannot be listed, or owners whose head moved during the call. */
   async stamp(): Promise<string | null> {
     if (!this.#deps.on) return 'off';
     const call = ++this.#calls;
-    const bound: Binding = { membership: null, listed: null };
+    const bound: Binding = { membership: null, listed: null, secret: null };
     this.#bound = bound; // a read begun now is bound to this call, whatever it finds
     if (!this.#deps.records.linked()) return null;
     const ownersRead = this.#deps.machineOwners();
@@ -108,7 +123,8 @@ export class QuestionKind {
     if (call !== this.#calls || owners === null || listed === null || !this.#deps.records.linked() || !ownersRead.stands()) return null;
     bound.membership = this.#membership(owners);
     bound.listed = JSON.stringify(listed);
-    return digest([QUESTION_KIND, this.#projection, true, listed, bound.membership]);
+    bound.secret = fingerprint(this.#deps.secret.held());
+    return digest([QUESTION_KIND, this.#projection, true, listed, bound.membership, bound.secret]);
   }
 
   /** The source's watch of the sheet's root, every change of what sminos reported, and a change of the org's head. */
@@ -116,11 +132,11 @@ export class QuestionKind {
     if (!this.#deps.on) return () => {};
     const stopRoot = this.#deps.source.watch(changed);
     const stopSeen = this.#deps.records.onSeen(() => changed());
-    this.#heads.add(changed);
+    this.#watchers.add(changed);
     return () => {
       stopRoot();
       stopSeen();
-      this.#heads.delete(changed);
+      this.#watchers.delete(changed);
     };
   }
 
@@ -147,11 +163,11 @@ export class QuestionKind {
     if (listed === null || bound.listed === null || JSON.stringify(listed) !== bound.listed) return null;
     // the synchronous step
     if (!this.#deps.records.linked() || !ownersRead.stands() || bound.membership === null || bound.membership !== this.#membership(owners)) return null;
-    return this.#records(sheets, digests, [...owners].sort());
+    return this.#records(sheets, digests, [...owners].sort(), bound.secret);
   }
 
   /** The records of one read and the private counts, from the endpoint's records as they are in this step (QS4, QS5, QS8). */
-  #records(sheets: readonly QuestionSheetRead[], digests: ReadonlyMap<string, Record<string, string>>, machine: readonly string[]): KindRead | null {
+  #records(sheets: readonly QuestionSheetRead[], digests: ReadonlyMap<string, Record<string, string>>, machine: readonly string[], bound: string | null): KindRead | null {
     const { records: held } = this.#deps;
     const sent: StoreRecord[] = [];
     const privates = new Map<string, { owners: string[]; count: number; ids: Set<string> }>();
@@ -170,8 +186,13 @@ export class QuestionKind {
         privates.set(key, counted);
         counted.count += waitingIds(sheet.model).length;
         if (liveIds(sheet.model).length === 0) continue;
-        secret ??= this.#deps.secret();
+        secret ??= this.#deps.secret.make();
         if (secret === null) return null; // no enrollment held: no id can be made that stays the same
+        // a secret other than the one its stamp fingerprinted makes other ids than that stamp stands for; one made now,
+        // where the stamp held none, moves the stamp the engine asks again before it sends anything more of this read
+        if (bound !== 'none' && fingerprint(secret) !== bound) return null;
+        // nothing else tells of a secret made: the watch is, so a pass stamps it and holds its list under that stamp
+        if (bound === 'none') queueMicrotask(() => this.#tell());
         counted.ids.add(privateNoticeId(secret, sheet.storage, newestQuestion(sheet.model)!));
         continue;
       }

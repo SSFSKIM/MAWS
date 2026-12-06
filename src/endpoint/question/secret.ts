@@ -5,25 +5,43 @@
 import { randomBytes } from 'node:crypto';
 import type { EndpointState, StoreOf } from '../state/store';
 
-export function secretIn(state: () => EndpointState | null, log: (line: string) => void): () => Uint8Array | null {
+/** QS8's secret under the enrollment held now; null from either: no enrollment is held. */
+export type QuestionSecret = {
+  /** The secret, made at first need. */
+  make(): Uint8Array | null;
+  /** The secret as held now (the file, else the one kept in memory), never made: what the stamp fingerprints. */
+  held(): Uint8Array | null;
+};
+
+export function secretIn(state: () => EndpointState | null, log: (line: string) => void): QuestionSecret {
   let memory: { of: string; secret: Uint8Array } | null = null;
   let said = false;
-  return () => {
+  const at = (): { open: EndpointState; of: StoreOf; name: string; kept: Uint8Array | null } | null => {
     const open = state();
     const of: StoreOf | null = open?.storeOf() ?? null;
     if (open === null || of === null) return null;
-    const kept = open.questionSecret(of);
-    if (kept !== null) return kept;
-    const name = JSON.stringify([of.org, of.hub, of.recoveryPub, of.ref]);
-    if (memory?.of === name) return memory.secret;
-    const secret = Uint8Array.from(randomBytes(32));
-    try {
-      open.setQuestionSecret(of, secret);
-    } catch (error) {
-      if (!said) log(`endpoint: question-secret.json could not be written (${(error as Error).message}); the secret is kept in memory`);
-      said = true;
-      memory = { of: name, secret };
-    }
-    return secret;
+    return { open, of, name: JSON.stringify([of.org, of.hub, of.recoveryPub, of.ref]), kept: open.questionSecret(of) };
+  };
+  return {
+    make() {
+      const now = at();
+      if (now === null) return null;
+      if (now.kept !== null) return now.kept;
+      if (memory?.of === now.name) return memory.secret;
+      const secret = Uint8Array.from(randomBytes(32));
+      try {
+        now.open.setQuestionSecret(now.of, secret);
+      } catch (error) {
+        if (!said) log(`endpoint: question-secret.json could not be written (${(error as Error).message}); the secret is kept in memory`);
+        said = true;
+        memory = { of: now.name, secret };
+      }
+      return secret;
+    },
+    held() {
+      const now = at();
+      if (now === null) return null;
+      return now.kept ?? (memory?.of === now.name ? memory.secret : null);
+    },
   };
 }
