@@ -73,6 +73,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/task-presses.test.ts', // the hosted store's H3 M4: the board kind's presses, their retries on real timers against the hub's double
   'test/endpoint/rl10/host-messages.test.ts', // the hosted store's H5 M3: RL10's hand-over of a host message to the journal, polled over a real socket, a `press?` against a real wait
   'test/endpoint/message-sync.test.ts', // the hosted store's H5 M3: the message kind's reads, notices and private counts on real timers against the hub's double
+  'test/endpoint/message-press.test.ts', // the hosted store's H5 M4: the message kind's replies, the scripted words door run, on real timers against the hub's double
   'test/endpoint/hub-link.local.test.ts', // P5 O10 M3: RL1 against desk-hub's Worker in Miniflare (cuts, redeploys, leases)
   'test/endpoint/sheet-push.local.test.ts', // the question sheet's C6.3 M3: the sheet's count and push through desk-hub's Worker in Miniflare, its confirmation by the real hb-ack
   'test/endpoint/sheet-reach.local.test.ts', // the question sheet's C6.4 M2: the cards registration judged at the moments an endpoint enrolled on desk-hub's Worker in Miniflare meets, its beat a real one

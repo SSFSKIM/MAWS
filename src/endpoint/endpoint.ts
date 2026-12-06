@@ -128,6 +128,7 @@ import { FleetReader } from './fleet/reader';
 import { QuestionKind } from './question/kind';
 import { MessageKind } from './message/kind';
 import type { HostMessage } from './message/journal';
+import type { WordsDoor } from '@shared/message-store/reply';
 import { secretIn } from './question/secret';
 import type { QuestionSource } from '@shared/sheet/store-source';
 import type { FleetSource } from '@shared/fleet/source';
@@ -224,8 +225,8 @@ export type EndpointOptions = {
 export type FleetOptions = { source: FleetSource; on: boolean; timing?: Partial<FleetTiming> };
 /** The `question` kind as `mawsd` gives it: the machine's sheets, and whether it is on (QS2's `1`) or off (`0`). */
 export type QuestionOptions = { source: QuestionSource; on: boolean };
-/** The `message` kind as `mawsd` gives it: whether it is on (MS2's `1`) or off (`0`). M4 adds its door. */
-export type MessageOptions = { on: boolean };
+/** The `message` kind as `mawsd` gives it: whether it is on (MS2's `1`) or off (`0`), and the words door a reply reaches (MS12). */
+export type MessageOptions = { on: boolean; door: WordsDoor };
 
 /** A read of the hub's org state: whether it listed the machine, and whether it caught up with the hub's head (org-sync.ts). */
 type SyncRead = Awaited<ReturnType<typeof syncAndPromote>>;
@@ -495,6 +496,7 @@ export class Endpoint implements EndpointModule {
         ? null
         : new MessageKind({
             on: message.on,
+            door: message.door,
             records: {
               recordOf: (session) => this.rl10.members.recordOf(session),
               linked: () => this.rl10.members.linked(),
@@ -545,6 +547,8 @@ export class Endpoint implements EndpointModule {
       },
       // FV2: a thread's standing reads the reader's listing and the endpoint's own record of each session's lane
       channel: this.#fleet === null ? undefined : { ranks: pressRanks, threads: this.#fleet, lane: (session) => this.rl10.members.recordOf(session)?.lane ?? null },
+      // H5 (MS11): a reply's standing reads the endpoint's own record of the session, either lane, and the machine's owners
+      converse: { machineOwners: () => this.#ownersRead(), records: { recordOf: (session) => this.rl10.members.recordOf(session), linked: () => this.rl10.members.linked() } },
       kind: (name) => byName.get(name) ?? null,
       now: this.deps.now,
       log,

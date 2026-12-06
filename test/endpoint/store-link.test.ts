@@ -182,7 +182,7 @@ describe('the hosted store on the hub link', () => {
   // the journal once the state is open
   it('with MAWS_MESSAGE_STORE unset where it was never on, builds no store engine, keeps no journal, and says in its hello what it said before', async () => {
     const profile = scratch(closers as Array<() => void>);
-    const { hub, endpoint, storeCalls, stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile }, {}, () => {}) });
+    const { hub, endpoint, storeCalls, stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile, spine: { ensure: () => Promise.reject(new Error('no spine in this suite')) } }, {}, () => {}) });
     expect(endpoint.store).toBeNull();
     expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience']);
     hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
@@ -201,7 +201,7 @@ describe('the hosted store on the hub link', () => {
         fs.mkdirSync(join(stateDir, 'messages', 'f'.repeat(32)), { recursive: true, mode: 0o700 });
         fs.writeFileSync(join(stateDir, 'messages', 'f'.repeat(32), `p-${'0'.repeat(32)}.jsonl`), '', { mode: 0o600 });
       };
-      const { hub, endpoint, storeCalls, stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile }, { MAWS_MESSAGE_STORE: value }, () => {}), before: left });
+      const { hub, endpoint, storeCalls, stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile, spine: { ensure: () => Promise.reject(new Error('no spine in this suite')) } }, { MAWS_MESSAGE_STORE: value }, () => {}), before: left });
       expect(endpoint.store).not.toBeNull();
       expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
       if (value === '1') {

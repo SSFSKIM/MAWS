@@ -450,7 +450,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const question = questionExtras({ ensure: (reason) => spine.ensure(reason) }, sheetHome, env, log);
   // The hosted store's H5 (message-seam.ts, MS2): the message kind, only where `MAWS_MESSAGE_STORE` asks for it, or asked
   // for it in this profile once (off at landing)
-  const message = messageExtras({ profile: profileDir }, env, (line) => log(`[message store] ${line}`));
+  const message = messageExtras({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason) } }, env, (line) => log(`[message store] ${line}`));
   const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet, ...tasks, ...question, ...message };
   const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects

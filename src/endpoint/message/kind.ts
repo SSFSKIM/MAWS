@@ -10,7 +10,7 @@
 //
 // **The stamp** (MS8) loads no spine and runs no command: whether the kind is on, the journal's mark, which messages
 // carry a notice at that moment (MS6), the membership part (each stream's session as held now, its access and resolved
-// owners, with the machine's owners), and the door's set (M4's; none here). It is null while sminos's link is not whole
+// owners, with the machine's owners), and the words door's set as `admit` last read it (MS12). It is null while sminos's link is not whole
 // (`linked()`), while the hub's welcome on the present connection does not list `store-waits` (MS1), where the machine's
 // owners cannot be read, and where the journal cannot be read or no enrollment is held: the hub's copy then stands. A
 // stamp call drops what has lapsed before it digests.
@@ -25,7 +25,10 @@
 // no streams whose status says off, and to any other hub nothing (MS1); it journals nothing, hears only the welcome, and
 // empties the journal once the endpoint's state is open (`start`), whatever the hub reads.
 //
-// **A press** is M4's. Until then `admit` refuses every press `malformed`, and `door` answers a wait no press can reach.
+// **A press** is one reply (MS10, MS12), whose `admit` and door are press.ts': the press's shape, the words door's set,
+// and a target, one who may converse with the session its line names; the door run once, with nothing started while
+// the store may not carry that session. Only a press loads the spine: `admit` asks the door's set and `door` runs it.
+// The status's `set` is the door's set as `admit` last read it, null before any and for a sminos with no door (MS8).
 //
 // Nothing here logs content: a kind's name, a count, a fixed reason.
 import { createHash } from 'node:crypto';
@@ -34,8 +37,10 @@ import { MESSAGE_KIND, MESSAGE_NOTICE_MS, MessageBodySchema, messageId, messageR
 import { resolveOwners } from '../fleet/select';
 import type { SeenWhat } from '../rl10/members';
 import type { SessionRecord } from '../sources';
+import type { WordsDoor } from '@shared/message-store/reply';
 import type { KindRead, StoreKind } from '../store/kind';
 import { MessageJournal, type HostMessage, type JournaledStream } from './journal';
+import { messagePresses } from './press';
 
 /** What the kind reads of the endpoint's records (`rl10.members`), all of it synchronous and writing nothing. */
 export type MessageRecords = {
@@ -47,6 +52,8 @@ export type MessageRecords = {
 export type MessageKindDeps = {
   /** MS2: `1` on; `0` built and off. */
   on: boolean;
+  /** MS12: the words door, through mawsd's seam; each call loads the spine, and only a press makes one. */
+  door: WordsDoor;
   records: MessageRecords;
   /** The machine's owners as member ids under the head held now, and whether that head still stands (no spine). */
   machineOwners(): { owners: Promise<readonly string[]>; stands(): boolean };
@@ -71,7 +78,7 @@ const noticesAt = (streams: readonly JournaledStream[], now: number): string =>
  * What a stamp call took, filled in its last synchronous step; `filled` false while that call has not got there (or
  * could not). A read answers only from a filled one, and only while each is as it took it.
  */
-type Binding = { filled: false } | { filled: true; journal: MessageJournal; mark: string; notices: string; membership: string; now: number };
+type Binding = { filled: false } | { filled: true; journal: MessageJournal; mark: string; notices: string; membership: string; set: number | null; now: number };
 
 export class MessageKind {
   readonly kind: StoreKind;
@@ -84,9 +91,23 @@ export class MessageKind {
   /** Each watch's `changed`, told of what moves the stamp with no telling of its own. */
   readonly #watchers = new Set<() => void>();
   readonly #said = new Set<string>();
+  /** The words door's set as `admit` last read it (MS8, MS12): null before any read, and for a sminos with no door. */
+  #set: number | null = null;
 
   constructor(deps: MessageKindDeps) {
     this.#deps = deps;
+    const presses = messagePresses({
+      on: deps.on,
+      door: deps.door,
+      records: deps.records,
+      machineOwners: () => deps.machineOwners(),
+      setRead: (set) => {
+        if (set === this.#set) return;
+        this.#set = set;
+        this.#tell(); // the stamp holds the set as read
+      },
+      log: deps.log,
+    });
     this.kind = {
       name: MESSAGE_KIND,
       form: 'streams',
@@ -95,8 +116,8 @@ export class MessageKind {
       read: () => this.read(),
       stub: (record) => messageStub(record),
       open: async () => null, // a message names no file
-      admit: async () => ({ ok: false, refusal: 'malformed' }), // M4
-      door: async () => ({ is: 'wait', why: 'no-door' }), // M4: never reached, since nothing is admitted
+      admit: (press) => presses.admit(press),
+      door: (press, ctx) => presses.run(press, ctx),
     };
   }
 
@@ -166,9 +187,9 @@ export class MessageKind {
     const mark = journal.mark();
     if (mark === null) return null;
     const streams = journal.streams();
-    const filled = { filled: true as const, journal, mark, notices: noticesAt(streams, now), membership: this.#membership(streams, owners), now };
+    const filled = { filled: true as const, journal, mark, notices: noticesAt(streams, now), membership: this.#membership(streams, owners), set: this.#set, now };
     this.#bound = filled;
-    return digest([MESSAGE_KIND, true, filled.mark, filled.notices, filled.membership, null]);
+    return digest([MESSAGE_KIND, true, filled.mark, filled.notices, filled.membership, filled.set]);
   }
 
   /** The journal's telling, every change of what sminos reported, a change of the head, and of the hub's welcome. */
@@ -213,11 +234,11 @@ export class MessageKind {
       queueMicrotask(() => this.#tell());
       return null;
     }
-    return this.#streams(streams, [...owners].sort(), bound.now);
+    return this.#streams(streams, [...owners].sort(), bound.now, bound.set);
   }
 
   /** The sent streams and the private counts of one read, from the endpoint's records as they are in this step (MS5, MS7). */
-  #streams(streams: readonly JournaledStream[], machine: readonly string[], now: number): KindRead | null {
+  #streams(streams: readonly JournaledStream[], machine: readonly string[], now: number, set: number | null): KindRead | null {
     const sent: Array<{ project: string; writer: string; whose: StoreWhose; records: StoreRecord[] }> = [];
     const privates = new Map<string, { owners: string[]; count: number }>();
     for (const stream of streams) {
@@ -248,7 +269,7 @@ export class MessageKind {
       .map((set) => ({ owners: set.owners, count: set.count, notices: [] }))
       .sort((a, b) => b.count - a.count || (a.owners.join(',') < b.owners.join(',') ? -1 : 1))
       .slice(0, STORE_PRIVATE_MAX);
-    return { form: 'streams', status: { on: true, set: null, private: counted }, streams: sent };
+    return { form: 'streams', status: { on: true, set, private: counted }, streams: sent };
   }
 
   /** The membership part: each stream's session as held now, its access and resolved owners, with the machine's owners. */

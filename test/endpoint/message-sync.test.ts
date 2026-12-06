@@ -5,8 +5,8 @@
 // feeds it. "The hub holds" is read from the double; "the bytes uploaded" are every list and records body the machine
 // sent it, searched for literal strings, each search shown first to find its strings in a control.
 //
-// The kind is given no spine and no command in this milestone (its door is M4's), so no stamp, read, reconnect or slow
-// pass of it can load one; what M4 gives it is counted in M4's suite.
+// The kind's words door here fails any call, which no sync makes; that a stamp, a read, a reconnect and a slow pass load
+// no spine through the real seam is counted in M4's suite (message-press.test.ts).
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,6 +15,7 @@ import { journalFileName, type HostMessage } from '../../src/endpoint/message/jo
 import { MessageKind } from '../../src/endpoint/message/kind';
 import { EndpointState } from '../../src/endpoint/state/store';
 import type { MessageBody } from '../../src/shared/message-store/records';
+import type { WordsDoor } from '../../src/shared/message-store/reply';
 import { OTHER, OWNER, type FakeMember } from './fleet-support';
 import { QuestionRecordsFake } from './question-support';
 import { StoreHub } from './store-hub';
@@ -26,6 +27,11 @@ afterEach(async () => {
 });
 
 const KIND = 'message';
+/** The words door, which only a press asks (M4's suite counts its loads): no list here may reach it. */
+const NO_DOOR: WordsDoor = {
+  doorSet: () => Promise.reject(new Error('a sync asked the words door')),
+  act: () => Promise.reject(new Error('a sync ran the words door')),
+};
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const PROJECT = '7a1d2c3b-2222-4222-8222-222222222222';
@@ -54,6 +60,7 @@ async function machine(options: { hub?: StoreHub; stateDir?: string } = {}) {
     let d: ReturnType<typeof daemon> | null = null;
     const kind = new MessageKind({
       on,
+      door: NO_DOOR,
       records,
       machineOwners: () => {
         const at = owners.value;

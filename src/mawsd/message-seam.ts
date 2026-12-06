@@ -1,7 +1,9 @@
-// The `message` kind's seam (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS2 and M3's "The seam"):
-// what the daemon gives the endpoint of the kind, in `question-seam.ts`'s shape. In M3 that is the switch alone; the
-// kind reads its messages from the endpoint's own journal, which RL10 feeds, so nothing of the spine is handed over. M4
-// adds the words door.
+// The `message` kind's seam (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS2, MS12 and M3's "The
+// seam"): what the daemon gives the endpoint of the kind, in `question-seam.ts`'s shape: the switch, and the words door
+// a reply reaches (M4). The kind reads its messages from the endpoint's own journal, which RL10 feeds, so the door is
+// the one thing of the spine it is handed: each of its calls loads the spine as an event (`spine.ensure('event')`, which
+// wakes no engine host), as fleet-seam.ts' do, and answers a failure, never a throw, while the spine cannot be loaded or
+// its service fails. Only a press makes one.
 //
 // MS2's switch is read here, once, where the daemon builds the endpoint's extras, by H3's rule to the letter
 // (`taskExtras`, task-store-seam.ts; H3's T2): an empty file in the daemon's profile directory says the kind was on here
@@ -12,6 +14,9 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MessageOptions } from '../endpoint/index';
+import type { WordsDoor } from '@shared/message-store/reply';
+import type { SpineRoot } from '../services/spine-root';
+import type { LazySpine } from './spine-seam';
 
 /**
  * MS2: what `MAWS_MESSAGE_STORE` decides where it is not set and the kind was never on in this profile. False at landing:
@@ -24,7 +29,22 @@ export const MESSAGE_STORE_DEFAULT_ON = false;
 export const MESSAGE_STORE_MARKER = 'store-messages-was-on';
 
 /** What the seam is given of the daemon. `defaultOn`: the suites' seam for `MESSAGE_STORE_DEFAULT_ON`. */
-export type MessageSeamOwn = { profile: string; defaultOn?: boolean };
+export type MessageSeamOwn = { profile: string; spine: Pick<LazySpine, 'ensure'>; defaultOn?: boolean };
+
+/** MS12: `sminos words act` and its `--set`, through the spine's words service (SpineRoot.words). */
+export function wordsDoor(spine: Pick<LazySpine, 'ensure'>): WordsDoor {
+  const load = (): Promise<SpineRoot | null> => spine.ensure('event').catch(() => null);
+  return {
+    async doorSet() {
+      const words = (await load())?.words;
+      return (await words?.doorSet().catch(() => null)) ?? { is: 'unknown' };
+    },
+    async act(line, token, stands) {
+      const words = (await load())?.words;
+      return (await words?.act(line, token, stands).catch(() => null)) ?? { started: false };
+    },
+  };
+}
 
 /**
  * MS2's switch, from the daemon's own environment: `1`, the kind on, the marker written before it is given; `0`, the
@@ -52,5 +72,5 @@ export function messageExtras(own: MessageSeamOwn, env: Readonly<Record<string, 
       on = false;
     }
   }
-  return { message: { on } };
+  return { message: { on, door: wordsDoor(own.spine) } };
 }

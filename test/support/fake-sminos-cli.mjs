@@ -39,12 +39,15 @@
 //   support"; the words set's README, pinned in src/shared/message-store/words/): `words act --set` prints the set's
 //   line, or exits 2 where FAKE_SMINOS_DOOR's `words` is `none` (a sminos with no door) and 1 where it is `fail`.
 //   `words act` logs `{args, stdin, parent}` to FAKE_SMINOS_LOG (`parent`: the session variable the run kept, which must
-//   be none), and exits 3 where it kept one, as the real door refuses a caller that is a session. `wordsAct: {exit}`
-//   exits that code (75, 1) before anything is kept. Else each line's key is kept once, in `<SMINOS_HOME>/words/kept.json`
+//   be none), and exits 3 where it kept one, as the real door refuses a caller that is a session. `wordsAct: {exit,
+//   stdout}` prints `stdout` (where given) and exits `exit` (0 where not given) before anything is kept: a lock held (75),
+//   no answer (1), or what a door of no set would print. Else each line's key is kept once, in `<SMINOS_HOME>/words/kept.json`
 //   with the signed line (the line less `press`) and the verdict: a key held answers its kept verdict for the same
 //   signed line, whatever `press` holds, and `key-reused` for another; a new key takes FAKE_SMINOS_DOOR's `wordsVerdict`
 //   (`{delivery}`, `{delivery: 'held', hold}`, or `{refused: <words>}`; `running` where none). A run waits at
-//   FAKE_SMINOS_PRINT_BARRIER after it keeps and before it prints, so a suite can end the daemon between the two.
+//   FAKE_SMINOS_PRINT_BARRIER after it keeps and before it prints, so a suite can end the daemon between the two; while it
+//   waits there, the file FAKE_SMINOS_DIE names, once written, ends it with nothing printed (exit 137, as a run killed
+//   with its daemon), and is removed as it goes.
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -266,7 +269,11 @@ async function words() {
   const input = parent === null ? readFileSync(0, 'utf8') : '';
   if (env.FAKE_SMINOS_LOG) appendFileSync(env.FAKE_SMINOS_LOG, `${JSON.stringify({ args, stdin: input, parent })}\n`);
   if (parent !== null) die(3, 'sminos words act: a session may not run the door; nothing read');
-  if (knobs.wordsAct?.exit !== undefined) die(knobs.wordsAct.exit, `stand-in door: exit ${knobs.wordsAct.exit}, as FAKE_SMINOS_DOOR asks`);
+  if (knobs.wordsAct !== undefined) {
+    if (knobs.wordsAct.stdout !== undefined) process.stdout.write(knobs.wordsAct.stdout);
+    if ((knobs.wordsAct.exit ?? 0) === 0) process.exit(0);
+    die(knobs.wordsAct.exit, `stand-in door: exit ${knobs.wordsAct.exit}, as FAKE_SMINOS_DOOR asks`);
+  }
   if (!home) die(1, 'stand-in door: no SMINOS_HOME');
   const dir = join(home, 'words');
   mkdirSync(dir, { recursive: true });
@@ -292,7 +299,15 @@ async function words() {
   }
   writeFileSync(`${file}.tmp`, JSON.stringify(kept));
   renameSync(`${file}.tmp`, file);
-  if (env.FAKE_SMINOS_PRINT_BARRIER) while (!existsSync(env.FAKE_SMINOS_PRINT_BARRIER)) await sleep(20);
+  if (env.FAKE_SMINOS_PRINT_BARRIER) {
+    while (!existsSync(env.FAKE_SMINOS_PRINT_BARRIER)) {
+      if (env.FAKE_SMINOS_DIE && existsSync(env.FAKE_SMINOS_DIE)) {
+        rmSync(env.FAKE_SMINOS_DIE);
+        process.exit(137);
+      }
+      await sleep(20);
+    }
+  }
   process.stdout.write(out.map((verdict) => `${JSON.stringify(verdict)}\n`).join(''));
   process.exit(0);
 }
