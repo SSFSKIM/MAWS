@@ -4,7 +4,7 @@
 // a video, by the hash's being a video's and not by the lookup's finding no reference. The service is the real one over a
 // scratch home seeded from the pin's `mixed-video`, through the wire's handlers.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
@@ -154,12 +154,12 @@ describe('a video’s changed, as the reader reads it', () => {
     const { home } = startSheet((home) => {
       const recording = join(home, 'recording.mov');
       writeFileSync(recording, pinned(MOV));
-      const { size, mtimeMs } = statSync(recording);
+      // its size and time as the reader takes them: the time in whole milliseconds, floored from the nanoseconds
+      const { size, mtimeNs } = statSync(recording, { bigint: true });
       const captured = (state: StoredState): StoredState => ({
         ...state,
-        questions: state.questions.map((q) => (q.id === 'q3' ? { ...q, videos: videosOf(state).map((v) => (v.sha256 === MOV ? { ...v, abs: recording, size, mtimeMs: Math.trunc(mtimeMs) } : v)) } : q)),
+        questions: state.questions.map((q) => (q.id === 'q3' ? { ...q, videos: videosOf(state).map((v) => (v.sha256 === MOV ? { ...v, abs: recording, size: Number(size), mtimeMs: Number(mtimeNs / 1_000_000n) } : v)) } : q)),
       });
-      utimesSync(recording, new Date(Math.trunc(mtimeMs)), new Date(Math.trunc(mtimeMs))); // a whole millisecond, as the record keeps it
       expect(seedRecord(home, 'mixed-video', 'before', undefined, captured)).toBe(SESSION);
     });
     // the reader's own read of the record, made again at each call (`changesOf` stats each file then)
