@@ -35,26 +35,28 @@ export function cutUnits(text: string, max: number): string {
   return text.slice(0, high >= 0xd800 && high <= 0xdbff ? max - 1 : max);
 }
 
-/** The first `text` node in document order that is not all white space under a `strong` and an `emphasis`, with its block. */
+/**
+ * The first `text` node in document order that is not all white space under a `strong` and an `emphasis`, with its block.
+ * A walk with a stack of its own, as `flatten`'s is: valid Markdown can nest deeper than the call stack.
+ */
 function firstBoldItalic(root: MdNode): { node: MdText; block: MdNode } | null {
-  const ancestors: MdNode[] = [];
-  let found: { node: MdText; block: MdNode } | null = null;
-  const walk = (node: MdNode): void => {
-    if (found !== null) return;
+  type Frame = { node: MdNode; strong: boolean; emphasis: boolean; block: MdNode | null };
+  const stack: Frame[] = [{ node: root, strong: false, emphasis: false, block: null }];
+  while (stack.length > 0) {
+    const { node, strong, emphasis, block } = stack.pop()!;
     if (node.type === 'text') {
-      const { value } = node;
-      if (typeof value === 'string' && /\S/.test(value) && ancestors.some((a) => a.type === 'strong') && ancestors.some((a) => a.type === 'emphasis')) {
-        found = { node: node as MdText, block: ancestors.findLast((a) => a.type === 'paragraph' || a.type === 'heading') ?? node };
-      }
-      return;
+      if (strong && emphasis && typeof node.value === 'string' && /\S/.test(node.value)) return { node: node as MdText, block: block ?? node };
+      continue;
     }
-    if (node.children === undefined) return;
-    ancestors.push(node);
-    for (const child of node.children) walk(child);
-    ancestors.pop();
-  };
-  walk(root);
-  return found;
+    if (node.children === undefined) continue;
+    const inner = {
+      strong: strong || node.type === 'strong',
+      emphasis: emphasis || node.type === 'emphasis',
+      block: node.type === 'paragraph' || node.type === 'heading' ? node : block,
+    };
+    for (let i = node.children.length - 1; i >= 0; i--) stack.push({ node: node.children[i]!, ...inner });
+  }
+  return null;
 }
 
 /**
@@ -65,14 +67,15 @@ function firstBoldItalic(root: MdNode): { node: MdText; block: MdNode } | null {
 function flatten(block: MdNode, node: MdText): { text: string; at: number } {
   let raw = '';
   let target = -1;
-  const walk = (n: MdNode): void => {
+  const stack: MdNode[] = [block];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
     if (n === node) target = raw.length + node.value.search(/\S/);
     if ((n.type === 'text' || n.type === 'inlineCode') && typeof n.value === 'string') raw += n.value;
     else if (n.type === 'image' || n.type === 'imageReference') raw += typeof n.alt === 'string' ? n.alt : '';
     else if (n.type === 'break') raw += ' ';
-    else if (n.children !== undefined) for (const child of n.children) walk(child);
-  };
-  walk(block);
+    else if (n.children !== undefined) for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i]!);
+  }
   let text = '';
   let at = 0;
   for (let i = 0; i < raw.length; ) {

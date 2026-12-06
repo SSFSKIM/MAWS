@@ -4,12 +4,25 @@
 // the state layer's removal of it.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { journalFileName, MessageJournal, type HostMessage } from '../../src/endpoint/message/journal';
-import { syncFile } from '../../src/endpoint/state/files';
+import { removeFile, syncFile, writeAtomic } from '../../src/endpoint/state/files';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS, type JournaledMessage } from '../../src/shared/message-store/records';
 import { enrolledState, ENROLLED, scratch } from './store-rig';
+
+// A notice reading that throws, as one that met a text it cannot read would
+const noticeFault = vi.hoisted(() => ({ throws: false }));
+vi.mock('@shared/message-store/notice', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/shared/message-store/notice')>();
+  return {
+    ...real,
+    messageNotice: (text: string) => {
+      if (noticeFault.throws) throw new RangeError('Maximum call stack size exceeded');
+      return real.messageNotice(text);
+    },
+  };
+});
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -37,17 +50,30 @@ async function world() {
   const logs: string[] = [];
   const state = EndpointState.open(dir, { log: (line) => void logs.push(line) });
   const journalDir = state.messageJournalDir(state.storeOf()!);
-  const faults = { syncs: 0 };
+  // `syncs`: fsyncs to fail, counted down. `whole` and `remove`: the next whole write or removal fails before it touches
+  // anything, or after its rename or unlink is done (its directory's fsync failing)
+  const faults = { syncs: 0, whole: null as 'before' | 'after' | null, remove: null as 'before' | 'after' | null };
+  const failing = (fault: 'whole' | 'remove', run: () => void) => {
+    const when = faults[fault];
+    faults[fault] = null;
+    if (when === 'before') throw Object.assign(new Error('the disk is full'), { code: 'ENOSPC' });
+    run();
+    if (when === 'after') throw Object.assign(new Error('the disk failed'), { code: 'EIO' });
+  };
   const open = () =>
     new MessageJournal({
       dir: journalDir,
       log: (line) => void logs.push(line),
-      sync: (path) => {
-        if (faults.syncs > 0) {
-          faults.syncs--;
-          throw new Error('the disk is full');
-        }
-        syncFile(path);
+      files: {
+        sync: (path) => {
+          if (faults.syncs > 0) {
+            faults.syncs--;
+            throw Object.assign(new Error('the disk failed'), { code: 'EIO' });
+          }
+          syncFile(path);
+        },
+        writeAtomic: (into, name, text) => failing('whole', () => writeAtomic(into, name, text)),
+        removeFile: (into, name) => failing('remove', () => removeFile(into, name)),
       },
     });
   return { dir, state, journalDir, logs, faults, open, journal: open() };
@@ -137,6 +163,33 @@ describe('taking a message', () => {
   });
 });
 
+describe('what is logged', () => {
+  it('names a stream only once its names are the store’s, and says another once under a key of its own', async () => {
+    const w = await world();
+    const bad = (project: string) => host(1, {}, SESSION, project);
+    w.journal.take(bad('evil\nproject: INJECTED'), NEWS, T0);
+    w.journal.take(bad('evil\nproject: INJECTED'), NEWS, T0);
+    w.journal.take(bad('other\rINJECTED'), NEWS, T0);
+    w.journal.take(host(1, { writer: 'mini/x\nINJECTED' }), NEWS, T0);
+    const passed = w.logs.filter((line) => line.includes('passes by'));
+    expect(passed).toHaveLength(3);
+    for (const line of passed) {
+      expect(line).toContain('a stream that is no store name');
+      expect(line).not.toMatch(/INJECTED|[\n\r]/);
+    }
+  });
+
+  it('names no entry it found in a directory it cannot read', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    fs.writeFileSync(join(w.journalDir, 'notes\nINJECTED.txt'), 'x', { mode: 0o600 });
+    expect(w.open().readable()).toBe(false);
+    const line = w.logs.find((l) => l.includes('cannot be read'))!;
+    expect(line).toContain('(an entry that is no journal file)');
+    expect(line).not.toMatch(/INJECTED|[\n\r]/);
+  });
+});
+
 describe('a message never changes', () => {
   it('the same event again changes nothing, and another event at a held number is passed by and said once', async () => {
     const w = await world();
@@ -192,20 +245,78 @@ describe('the mark', () => {
     expect(other.journal.mark()).toBe(mark);
   });
 
-  it('does not count a message appended and not yet synced', async () => {
+  it('does not count a message appended and not yet synced, and leaves nothing of it for a reopen to count', async () => {
     const w = await world();
     w.journal.take(host(1), NEWS, T0);
     const mark = w.journal.mark();
     const changes: number[] = [];
     w.journal.onChange(() => changes.push(1));
     w.faults.syncs = 1;
-    expect(w.journal.take(host(2), NEWS, T0)).toBe(false);
+    expect(w.journal.take(host(2, { text: ASK }), NEWS, T0)).toBe(false);
     expect(w.journal.mark()).toBe(mark);
     expect(changes).toEqual([]);
-    expect(w.logs.some((line) => line.includes('could not be written'))).toBe(true);
-    // sminos's resend brings it again, and it is taken once
-    expect(w.journal.take(host(2), NEWS, T0)).toBe(true);
-    expect(w.open().streams()[0]!.messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(w.logs.some((line) => line.includes('could not be written (EIO)'))).toBe(true);
+    // another append syncs the file: the failed line is not in it
+    expect(w.journal.take(host(3), NEWS, T0)).toBe(true);
+    expect(w.open().mark()).toBe(w.journal.mark());
+    expect(seqs(w.open())).toEqual([[PROJECT, writer(SESSION), [1, 3]]]);
+    // sminos's resend brings it again, by then not news: taken once, with no notice, the same in memory and on disk
+    expect(w.journal.take(host(2, { text: ASK }), { news: false, private: false }, T0)).toBe(true);
+    const live = w.journal.streams()[0]!.messages;
+    const reopened = w.open().streams()[0]!.messages;
+    expect(reopened).toEqual(live);
+    expect(live.map((m) => m.notice)).toEqual([null, null, null]);
+    expect(w.open().mark()).toBe(w.journal.mark());
+  });
+
+  it('reads the files again where a failed append cannot be cut back, and gives a mark only once they agree with memory', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    const mark = w.journal.mark();
+    w.faults.syncs = 3; // the append's fsync, the cut's, and the next read's
+    expect(w.journal.take(host(2), NEWS, T0)).toBe(false);
+    expect(w.logs.some((line) => line.includes('could not cut back a failed write (EIO)'))).toBe(true);
+    expect(w.journal.mark()).toBeNull();
+    expect(w.journal.readable()).toBe(true);
+    expect(w.journal.mark()).toBe(mark);
+    expect(w.open().mark()).toBe(mark);
+  });
+
+  it('reads the files again where a whole write fails after its rename, so memory is what they hold', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    const line = (seq: number): JournaledMessage => ({
+      project: PROJECT,
+      writer: writer(SESSION),
+      seq,
+      session: SESSION,
+      from: '',
+      text: `Message ${seq}.`,
+      at: new Date(T0 - DAY + seq * 1000).toISOString(),
+      src: null,
+      journaled: new Date(T0).toISOString(),
+      notice: null,
+    });
+    fs.writeFileSync(join(w.journalDir, journalFileName(PROJECT)), Array.from({ length: MESSAGE_KEPT_MAX }, (_, i) => `${JSON.stringify({ v: 1, ...line(i + 1) })}\n`).join(''), { mode: 0o600 });
+    const journal = w.open();
+    w.faults.whole = 'after';
+    expect(journal.take(host(9001), NEWS, T0)).toBe(false);
+    expect(journal.mark()).toBe(w.open().mark());
+    expect(journal.streams()[0]!.messages.at(-1)!.seq).toBe(9001);
+  });
+
+  it('keeps a message whose text cannot be read for its notice, with none', async () => {
+    const w = await world();
+    noticeFault.throws = true;
+    try {
+      expect(w.journal.take(host(1, { text: ASK }), NEWS, T0)).toBe(true);
+    } finally {
+      noticeFault.throws = false;
+    }
+    expect(w.journal.streams()[0]!.messages[0]!.notice).toBeNull();
+    expect(w.logs.filter((line) => line.includes('could not read a text for its notice (error)'))).toHaveLength(1);
+    expect(w.journal.take(host(2, { text: ASK }), NEWS, T0)).toBe(true);
+    expect(w.journal.streams()[0]!.messages[1]!.notice).toEqual({ line: 'Can I push to main?', alias: 'release-train' });
   });
 });
 
@@ -262,6 +373,51 @@ describe('the bounds', () => {
     expect(held[0]).toBe(2);
     expect(held.at(-1)).toBe(9001);
     expect(w.open().mark()).toBe(journal.mark());
+  });
+});
+
+describe('a drop that fails', () => {
+  it.each<['whole' | 'remove', 'before' | 'after']>([
+    ['whole', 'before'],
+    ['whole', 'after'],
+    ['remove', 'before'],
+    ['remove', 'after'],
+  ])('a %s that fails %s it touches the file gives no mark until the drop is made', async (fault, when) => {
+    const w = await world();
+    w.journal.take(host(1, { ts: new Date(T0 - 10 * DAY).toISOString() }), NEWS, T0);
+    if (fault === 'whole') w.journal.take(host(2, { ts: new Date(T0 - DAY).toISOString() }), NEWS, T0);
+    w.faults[fault] = when;
+    w.journal.prune(T0 + 20 * DAY);
+    expect(w.logs.some((line) => /could not drop what lapsed \((ENOSPC|EIO)\)/.test(line))).toBe(true);
+    // the failed drop's own ask gave no mark; the next ask makes the drop, and the mark it gives is the files'
+    const expected = fault === 'whole' ? [[PROJECT, writer(SESSION), [2]]] : [];
+    expect(w.journal.mark()).not.toBeNull();
+    expect(seqs(w.journal)).toEqual(expected);
+    expect(w.open().mark()).toBe(w.journal.mark());
+  });
+
+  it('gives no mark, takes nothing and lists nothing while the drop keeps failing', async () => {
+    const w = await world();
+    w.journal.take(host(1, { ts: new Date(T0 - 10 * DAY).toISOString() }), NEWS, T0);
+    w.journal.take(host(2, { ts: new Date(T0 - DAY).toISOString() }), NEWS, T0);
+    let failures = 4;
+    const journal = new MessageJournal({
+      dir: w.journalDir,
+      log: () => {},
+      files: {
+        writeAtomic: (into, name, text) => {
+          if (failures-- > 0) throw Object.assign(new Error('the disk is full'), { code: 'ENOSPC' });
+          writeAtomic(into, name, text);
+        },
+      },
+    });
+    journal.prune(T0 + 20 * DAY);
+    expect(journal.mark()).toBeNull();
+    expect(journal.readable()).toBe(false);
+    expect(journal.streams()).toEqual([]);
+    expect(journal.take(host(3), NEWS, T0 + 20 * DAY)).toBe(false);
+    expect(journal.readable()).toBe(true); // the fifth try
+    expect(seqs(journal)).toEqual([[PROJECT, writer(SESSION), [2]]]);
   });
 });
 

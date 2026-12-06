@@ -19,30 +19,53 @@
 // each ask, so the owner removing the directory starts a new one. A torn last line, which a crash between a write and
 // its fsync leaves and nothing counted, is no line.
 //
-// Nothing logged here carries a message's text, alias or line: a stream's project and writer, a number and a reason.
+// Memory and the files never disagree where a mark is given (M2's review). An append that fails is cut back to what
+// was there before it; where that fails too, or a whole file's write or removal fails at a point that cannot be told
+// (its rename done and the directory's fsync not), what is held is dropped and read again from the files at the next
+// ask, which fsyncs each before it counts. A prune that fails is owed: no mark is given until it is done.
+//
+// Nothing logged here carries a message's text, alias or line, nor any string sminos sent that MS4 did not admit: a
+// stream's project and writer once they are store names, a number, a fixed reason and an error's code.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as z from 'zod';
 import { isStoreId, isStoreName, isStreamName, writerSession } from 'org-protocol';
-import { assertPrivateDirectory } from '@shared/host/private-path';
+import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-path';
 import { cutUnits, messageNotice } from '@shared/message-store/notice';
 import { MESSAGE_FROM_MAX, MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS, messageId, type JournaledMessage } from '@shared/message-store/records';
 import { hasLoneSurrogate } from '@shared/sheet/text';
-import { appendLines, checkPrivateFile, removeFile, sweepTemporaries, syncDirectory, syncFile, writeAtomic } from '../state/files';
+import { appendLines, checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, syncFile, writeAtomic } from '../state/files';
 
 /** One stream as the journal holds it. */
 export type JournaledStream = { project: string; writer: string; session: string; messages: readonly JournaledMessage[] };
 /** A `host` message as the link hands it over, not yet held to MS4. */
 export type HostMessage = { project: string; session: unknown; event: Record<string, unknown> };
 
+/** The file operations the journal's writes go through (state/files.ts's; a suite's faults). */
+export type JournalFiles = {
+  sync(path: string): void;
+  writeAtomic(dir: string, name: string, text: string): void;
+  removeFile(dir: string, name: string): void;
+};
+
 export type MessageJournalOptions = {
   /** The enrollment's journal directory (`EndpointState.messageJournalDir`). */
   dir: string;
   log(line: string): void;
-  /** Fsyncs a file the journal appended to (`syncFile`; a suite's fault). */
-  sync?: (path: string) => void;
+  files?: Partial<JournalFiles>;
 };
+
+/** A file or directory of the journal's that cannot be read; its message is a fixed reason, never a name it found. */
+class Unreadable extends Error {}
+
+/** What a log line may say of an error: its code or reason, never its message, which can name what was found. */
+function codeOf(error: unknown): string {
+  if (error instanceof Unreadable) return error.message;
+  if (error instanceof StateFileError || error instanceof PrivatePathError) return error.reason;
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === 'string' && /^[A-Z0-9_]{1,32}$/.test(code) ? code : 'error';
+}
 
 const FILE = /^p-[0-9a-f]{32}\.jsonl$/;
 
@@ -88,11 +111,13 @@ type Held = { projects: Map<string, JournaledMessage[]>; at: Map<string, Journal
 export class MessageJournal {
   readonly #dir: string;
   readonly #log: (line: string) => void;
-  readonly #sync: (path: string) => void;
+  readonly #files: JournalFiles;
   readonly #said = new Set<string>();
   readonly #listeners = new Set<() => void>();
-  /** What the files hold; null while they cannot be read. */
+  /** What the files hold; null while they cannot be read, or must be read again to agree with memory. */
   #held: Held | null = null;
+  /** The latest moment a prune was asked for: a message that lapsed by then is owed a drop, and no mark is given until it is done. */
+  #prunedTo = -Infinity;
   #streams: readonly JournaledStream[] | null = null;
   #mark: string | null = null;
   /** The earliest moment a message held lapses (Infinity: none held), so a prune with nothing due reads nothing. */
@@ -101,13 +126,18 @@ export class MessageJournal {
   constructor(options: MessageJournalOptions) {
     this.#dir = options.dir;
     this.#log = options.log;
-    this.#sync = options.sync ?? syncFile;
+    this.#files = { sync: syncFile, writeAtomic, removeFile, ...options.files };
     this.#load();
   }
 
-  /** False while the files are there and cannot be read (M2): nothing is taken and no mark is given. */
+  /**
+   * False while the files are there and cannot be read (M2), or a drop of what lapsed is owed and cannot be made: nothing
+   * is taken and no mark is given. What must be read again is read here, and an owed drop is tried here.
+   */
   readable(): boolean {
     if (this.#held === null) this.#load();
+    // a drop that fails drops what is held, so nothing lapsed is ever held where this answers true
+    if (this.#held !== null && this.#nextLapse <= this.#prunedTo) this.#drop();
     return this.#held !== null;
   }
 
@@ -129,9 +159,12 @@ export class MessageJournal {
     const held = this.#held!;
     const { event } = message;
     const writer = event.writer;
-    const stream = `${String(message.project).slice(0, 64)} ${typeof writer === 'string' ? writer.slice(0, 160) : '(no writer)'}`;
+    // A stream is named in the log only once its names are the store's; another is said under an opaque key of its own
+    const named = isStreamName({ project: message.project, writer });
+    const stream = named ? `${message.project} ${writer as string}` : 'a stream that is no store name';
+    const key = named ? stream : createHash('sha256').update(JSON.stringify([message.project, writer])).digest('hex').slice(0, 16);
     const pass = (reason: string) => {
-      this.#sayOnce(`passes:${stream}`, `endpoint: the message journal passes by a message of ${stream} (${reason}), said once a stream`);
+      this.#sayOnce(`passes:${key}`, `endpoint: the message journal passes by a message of ${stream} (${reason}), said once a stream`);
       return false;
     };
     if (event.kind !== 'message') return pass('an event that is no message');
@@ -154,7 +187,7 @@ export class MessageJournal {
     const said = typeof event.ts === 'string' ? Date.parse(event.ts) : NaN;
     const at = new Date(Number.isFinite(said) && said <= now ? said : now).toISOString();
     const from = cutUnits(fromRaw, MESSAGE_FROM_MAX);
-    const found = is.news && !is.private ? messageNotice(place.text) : null;
+    const found = is.news && !is.private ? this.#notice(place.text) : null;
     const journaled: JournaledMessage = {
       project: place.project,
       writer,
@@ -174,17 +207,16 @@ export class MessageJournal {
     if (dropped.includes(journaled)) return false;
     const after = dropped.length === 0 ? kept : kept.filter((m) => !dropped.includes(m));
     const name = journalFileName(place.project);
-    try {
-      this.#makeDirectory();
-      if (dropped.length === 0) {
-        appendLines(this.#dir, name, [lineOf(journaled)], { sync: false });
-        this.#sync(join(this.#dir, name));
-      } else {
-        writeAtomic(this.#dir, name, after.map((m) => `${lineOf(m)}\n`).join(''));
+    if (dropped.length === 0) {
+      if (!this.#append(name, lineOf(journaled))) return false;
+    } else {
+      try {
+        this.#files.writeAtomic(this.#dir, name, after.map((m) => `${lineOf(m)}\n`).join(''));
+      } catch (error) {
+        this.#sayOnce('write', `endpoint: the message journal could not be written (${codeOf(error)}); a message is not taken, and the journal is read again, said once`);
+        this.#reread();
+        return false;
       }
-    } catch (error) {
-      this.#sayOnce('write', `endpoint: the message journal could not be written (${(error as Error).message}); a message is not taken, said once`);
-      return false;
     }
     held.projects.set(place.project, after);
     held.at.set(position(journaled), journaled);
@@ -212,21 +244,31 @@ export class MessageJournal {
     return sorted;
   }
 
-  /** Drops what is past its thirty days at `now`, reading no text. */
+  /**
+   * Drops what is past its thirty days at `now`, reading no text. Where a drop cannot be made it is owed: no mark is
+   * given, and it is tried again at each ask, until it is made.
+   */
   prune(now: number): void {
-    if (!this.readable() || now < this.#nextLapse) return;
+    this.#prunedTo = Math.max(this.#prunedTo, now);
+    this.readable();
+  }
+
+  /** Makes the drop `#prunedTo` owes, project by project; a failure reads the files again and leaves the rest owed. */
+  #drop(): void {
     const held = this.#held!;
+    const now = this.#prunedTo;
     let changed = false;
     for (const [project, messages] of held.projects) {
       const kept = messages.filter((m) => lapsesAt(m) > now);
       if (kept.length === messages.length) continue;
       const name = journalFileName(project);
       try {
-        if (kept.length === 0) removeFile(this.#dir, name);
-        else writeAtomic(this.#dir, name, kept.map((m) => `${lineOf(m)}\n`).join(''));
+        if (kept.length === 0) this.#files.removeFile(this.#dir, name);
+        else this.#files.writeAtomic(this.#dir, name, kept.map((m) => `${lineOf(m)}\n`).join(''));
       } catch (error) {
-        this.#sayOnce('prune', `endpoint: the message journal could not drop what lapsed (${(error as Error).message}), said once`);
-        continue;
+        this.#sayOnce('prune', `endpoint: the message journal could not drop what lapsed (${codeOf(error)}); it gives no list until it can, said once`);
+        this.#reread();
+        return;
       }
       for (const m of messages) if (lapsesAt(m) <= now) held.at.delete(position(m));
       if (kept.length === 0) held.projects.delete(project);
@@ -246,13 +288,63 @@ export class MessageJournal {
     this.#streams = null;
     this.#mark = null;
     this.#nextLapse = Infinity;
-    for (const messages of this.#held!.projects.values()) for (const m of messages) this.#nextLapse = Math.min(this.#nextLapse, lapsesAt(m));
+    if (this.#held !== null) for (const messages of this.#held.projects.values()) for (const m of messages) this.#nextLapse = Math.min(this.#nextLapse, lapsesAt(m));
     for (const listener of this.#listeners) {
       try {
         listener();
       } catch (error) {
-        this.#log(`endpoint: a message journal listener failed: ${(error as Error).message}`);
+        this.#log(`endpoint: a message journal listener failed (${codeOf(error)})`);
       }
+    }
+  }
+
+  /** Drops what is held, so the next ask reads the files again: memory may no longer be what they hold. */
+  #reread(): void {
+    this.#held = null;
+    this.#changed();
+  }
+
+  /**
+   * Appends one line to a project's file and fsyncs it. Where that fails, the file is cut back to what it held before,
+   * so nothing of the line is left to be counted at the next read; where the cut fails too, the files are read again.
+   */
+  #append(name: string, line: string): boolean {
+    const path = join(this.#dir, name);
+    let before: number;
+    try {
+      this.#makeDirectory();
+      appendLines(this.#dir, name, [], { sync: false }); // settles a torn tail first, so what is cut back to is whole lines
+      before = fs.lstatSync(path, { throwIfNoEntry: false })?.size ?? 0;
+    } catch (error) {
+      this.#sayOnce('write', `endpoint: the message journal could not be written (${codeOf(error)}); a message is not taken, said once`);
+      return false;
+    }
+    try {
+      appendLines(this.#dir, name, [line], { sync: false });
+      this.#files.sync(path);
+      return true;
+    } catch (error) {
+      this.#sayOnce('write', `endpoint: the message journal could not be written (${codeOf(error)}); a message is not taken, said once`);
+    }
+    try {
+      if (fs.lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
+        fs.truncateSync(path, before);
+        this.#files.sync(path);
+      }
+    } catch (error) {
+      this.#sayOnce('rollback', `endpoint: the message journal could not cut back a failed write (${codeOf(error)}); it is read again, said once`);
+      this.#reread();
+    }
+    return false;
+  }
+
+  /** MS6's notice of a text, or none where the text cannot be read: the message is kept all the same. */
+  #notice(text: string): { line: string } | null {
+    try {
+      return messageNotice(text);
+    } catch (error) {
+      this.#sayOnce('notice', `endpoint: the message journal could not read a text for its notice (${codeOf(error)}); it is kept with none, said once`);
+      return null;
     }
   }
 
@@ -262,11 +354,12 @@ export class MessageJournal {
       const held: Held = { projects: new Map(), at: new Map() };
       if (this.#present()) {
         sweepTemporaries(this.#dir);
+        syncDirectory(this.#dir); // a rename or a removal whose directory fsync failed is counted only once it is on disk
         for (const entry of fs.readdirSync(this.#dir)) {
-          if (!FILE.test(entry)) throw new Error(`${entry} is no journal file`);
+          if (!FILE.test(entry)) throw new Unreadable('an entry that is no journal file');
           const path = join(this.#dir, entry);
           if (!checkPrivateFile(path)) continue; // gone since the listing
-          syncFile(path); // what a crashed endpoint wrote and never synced is counted only once it is on disk
+          this.#files.sync(path); // what a crashed endpoint wrote and never synced is counted only once it is on disk
           const messages: JournaledMessage[] = [];
           const lines = fs.readFileSync(path, 'utf8').split('\n');
           const tail = lines.pop()!; // '' after a whole last line
@@ -277,10 +370,10 @@ export class MessageJournal {
               parsed = JSON.parse(text);
             } catch {
               if (index === lines.length) continue; // a torn last write: no line
-              throw new Error(`${entry} has a line that is no JSON`);
+              throw new Unreadable('a line that is no JSON');
             }
             const line = LineSchema.safeParse(parsed);
-            if (!line.success || placeError(line.data) !== null || journalFileName(line.data.project) !== entry) throw new Error(`${entry} has a line out of shape`);
+            if (!line.success || placeError(line.data) !== null || journalFileName(line.data.project) !== entry) throw new Unreadable('a line out of shape');
             const { project, writer, seq, session, from, text: body, at, src, journaled, notice } = line.data;
             const m: JournaledMessage = { project, writer, seq, session, from, text: body, at, src, journaled, notice: notice === null ? null : { line: notice.line, ...(notice.alias !== undefined && { alias: notice.alias }) } };
             if (held.at.has(position(m))) continue; // a line written again after a failed fsync: the first is the message
@@ -297,7 +390,7 @@ export class MessageJournal {
       this.#held = null;
       this.#streams = null;
       this.#mark = null;
-      this.#sayOnce('unreadable', `endpoint: the message journal cannot be read (${(error as Error).message}); it takes nothing and gives no list until it is removed, said once`);
+      this.#sayOnce('unreadable', `endpoint: the message journal cannot be read (${codeOf(error)}); it takes nothing and gives no list until it reads, said once`);
     }
   }
 

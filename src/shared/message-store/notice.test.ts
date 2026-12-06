@@ -92,6 +92,17 @@ describe('its line', () => {
   });
 });
 
+describe('a deeply nested text', () => {
+  // Valid Markdown nested deeper than a recursive walk's stack (MAWS's M2 review): read whole, with no throw.
+  it('is read through 10,000 block quotes', () => {
+    expect(line(`${'>'.repeat(10_000)} Deep. ***Still read?*** Yes.`)).toBe('Still read?');
+  });
+
+  it('is read through emphasis nested a thousand deep inside 10,000 block quotes', () => {
+    expect(line(`${'>'.repeat(10_000)} ${'*'.repeat(2_000)}x${'*'.repeat(2_000)} and ***this***.`)).toBe(`x and this.`);
+  });
+});
+
 describe('cutUnits', () => {
   it('leaves a short text whole, and cuts before half a pair', () => {
     expect(cutUnits('abc', 3)).toBe('abc');
