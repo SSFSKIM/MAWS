@@ -395,8 +395,8 @@ export async function mockupShown(page: Page, id: string, label: keyof typeof MO
 
 /**
  * §I7's picture 5: the card laid out as the standing rule draws a question of Markdown previews, the preview beside the
- * options from 560 px, by giving its grid that rule's class in the page (nothing in the product does); `under` puts
- * the built class back.
+ * options from 560 px, by giving its grid that rule's class in the page (nothing in the product does); `beside` false
+ * puts the built class back.
  */
 export async function previewBeside(page: Page, id: string, beside: boolean): Promise<void> {
   await previewIn(page, id).evaluate((preview, on) => {

@@ -493,7 +493,12 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
       await asTheRigDraws(launched);
       ({ sid } = await terminals.open('c9'));
       await terminals.say('c9', LIVE_HTML.prompt(SHEET_TOOL));
-      const call = await until('the call', 240_000, () => sheetCalls(transcriptRows(scratch, sid)).find((c) => c.result !== null) ?? null, () => terminals.pane('c9'));
+      // a request the guard refused stops the scene at once, naming it: nothing past it can be read
+      const call = await until('the call', 240_000, () => {
+        const refused = started.requests.find((r) => r.answered === 'refused');
+        if (refused) throw new Error(`the guard refused request ${refused.n}: ${refused.error}`);
+        return sheetCalls(transcriptRows(scratch, sid)).find((c) => c.result !== null) ?? null;
+      }, () => terminals.pane('c9'));
       await idle(scratch, sid);
       const question = recordState(scratch, sid).questions.find((q) => q.callId === call.id) as Parameters<typeof liveHtmlShape>[0] | undefined;
       expect(question, `the call added a question (its result: ${call.result})`).toBeDefined();

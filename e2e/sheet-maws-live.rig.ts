@@ -1552,7 +1552,12 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
     note('given', { ...given, ...spend(w) });
     w.real.add(w.s.projects[17]!);
     const h = await startSession(w, 'C9', 18, LIVE_HTML.prompt(SHEET_TOOL));
-    await until('C9 asked', TURN_MS, () => state(w, h).questions.length >= 1 || null);
+    // a request the guard refused stops the scene at once, naming it: nothing past it can be read
+    await until('C9 asked', TURN_MS, () => {
+      const refused = requestsOf(w, h).find((r) => r.answered === 'refused');
+      if (refused) throw new Error(`the guard refused request ${refused.n}: ${refused.error}`);
+      return state(w, h).questions.length >= 1 || null;
+    });
     await idle(w, h);
     const question = state(w, h).questions[0]! as Parameters<typeof liveHtmlShape>[0];
     const shape = liveHtmlShape(question);
