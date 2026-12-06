@@ -128,7 +128,8 @@ import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
 import { admitsItem, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, successorsAsSeen, VIEWED, VIEWED_RUN } from './sheet-handover';
-import { classFloor, judgedOnce, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { judgedOnce } from './judged-once';
+import { classFloor, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
 
@@ -569,7 +570,7 @@ export class Calls {
       if (!told.ok) return told;
       return kept !== undefined && sameKept(verdict, kept) ? { ok: true, output: successorsAsSeen(step, withoutKept(told.output)) } : unavailable();
     };
-    return judgedOnce(standing, prepare, judge, unavailable);
+    return judgedOnce(standing, prepare, judge, unavailable, SheetUnavailable);
   }
 
   /**
@@ -620,7 +621,7 @@ export class Calls {
       }
       return { ok: true, output: { sessions, door: NEUTRAL_DOOR } };
     };
-    return judgedOnce(standing, prepare, judge, unavailable);
+    return judgedOnce(standing, prepare, judge, unavailable, SheetUnavailable);
   }
 
   /**
