@@ -7,7 +7,9 @@ import { isStoreBytes, isStoreNotice } from 'org-protocol';
 import { readerModel } from '../../../test/support/sheet-records';
 import { sha256Bytes } from '@shared/composer/sha256';
 import { SheetModelSchema, type SheetModel, type SheetQuestion } from './model';
-import { newestQuestion, privateNoticeId, QuestionBodySchema, questionBody, questionBytes, questionLine, questionNotice } from './store';
+import type { Press } from 'org-protocol';
+import { byOf } from '../../services/sheet/remote';
+import { newestQuestion, pressBy, pressUploadHash, pressUploadName, privateNoticeId, QuestionBodySchema, questionBody, questionBytes, questionLine, questionNotice, questionPressError } from './store';
 import { sheetCalm } from './store-source';
 
 const model = (name: string, side: 'before' | 'after'): SheetModel => SheetModelSchema.parse(readerModel(name, side));
@@ -163,5 +165,74 @@ describe('sheetCalm', () => {
     expect(sheetCalm(empty())).toBe(true);
     expect(sheetCalm(model('fallback-asked', 'after'))).toBe(false);
     expect(sheetCalm(model('references', 'before'))).toBe(false);
+  });
+});
+
+describe('a question press (QS10, Interfaces "The press")', () => {
+  const HASH = 'ab'.repeat(32);
+  const OTHER_HASH = 'cd'.repeat(32);
+  const DIGEST = 'ef'.repeat(32);
+  const answer = (fields: Record<string, unknown> = {}) => ({ v: 1, key: 'desk-00000001', kind: 'answer', id: 'q1', revision: 2, picks: ['Yes'], bound: { id: 'q1', revision: 2, digest: DIGEST }, ...fields });
+  const press = (fields: Partial<Press> = {}): Press => ({
+    v: 1,
+    key: 'press-0001',
+    org: 'org-store',
+    machine: 'mref-store-0000001',
+    member: 'a'.repeat(32),
+    device: 'dev-browser',
+    kind: 'question',
+    record: SESSION,
+    bound: null,
+    lines: [answer()],
+    bytes: [],
+    signed: '2026-12-05T10:00:00.000Z',
+    sig: { alg: 'ES256', kid: 'k', sig: 's' } as unknown as Press['sig'],
+    ...fields,
+  });
+
+  it('names an upload by its hash, and reads the hash back only from that form', () => {
+    expect(pressUploadName(HASH, 'image/png')).toBe(`uploads/store-${HASH}.png`);
+    expect(pressUploadName(HASH, 'image/jpeg')).toBe(`uploads/store-${HASH}.jpg`);
+    expect(pressUploadName(HASH, 'image/gif')).toBe(`uploads/store-${HASH}.gif`);
+    expect(pressUploadName(HASH, 'image/webp')).toBe(`uploads/store-${HASH}.webp`);
+    expect(pressUploadHash(`uploads/store-${HASH}.png`)).toBe(HASH);
+    for (const other of [`uploads/store-${HASH}.jpeg`, `uploads/store-${HASH.toUpperCase()}.png`, `uploads/maws-${HASH}.png`, `uploads/store-${HASH.slice(2)}.png`, `store-${HASH}.png`, `uploads/store-${HASH}.png/x`]) {
+      expect(pressUploadHash(other)).toBeNull();
+    }
+  });
+
+  it('stamps a line `desk` for the hosted page and `maws` for a Mac, as the service’s remote put does', () => {
+    for (const deviceClass of ['web-cards', 'native-mac'] as const) expect(pressBy(deviceClass)).toBe(byOf(deviceClass));
+    expect(pressBy('web-cards')).toBe('desk');
+    expect(pressBy('native-mac')).toBe('maws');
+  });
+
+  it('takes an answer, a dismissal and a retract as the set’s press lines less what the machine and the door add', () => {
+    expect(questionPressError(press())).toBeNull();
+    expect(questionPressError(press({ lines: [{ v: 1, key: 'desk-00000002', kind: 'dismiss', id: 'q1', bound: { id: 'q1', revision: 2, digest: DIGEST } }] }))).toBeNull();
+    expect(questionPressError(press({ lines: [{ v: 1, key: 'desk-00000003', kind: 'retract', target: 'desk-00000001' }] }))).toBeNull();
+    expect(questionPressError(press({ bound: { keeper: SESSION, keeperGen: 3 } }))).toBeNull();
+    const image = pressUploadName(HASH, 'image/png');
+    expect(questionPressError(press({ lines: [answer({ images: [image] }), answer({ key: 'desk-00000004', id: 'q2', bound: { id: 'q2', revision: 2, digest: DIGEST }, images: [image] })], bytes: [HASH] }))).toBeNull();
+  });
+
+  it('refuses each shape the door, or the machine, would not take, in its order', () => {
+    const cases: Array<[string, Partial<Press>]> = [
+      ['a record that is no session id', { record: 'not-a-session' }],
+      ['no record', { record: null }],
+      ['a bound of another shape', { bound: { keeper: SESSION } }],
+      ['a bound with a member more', { bound: { keeper: SESSION, keeperGen: 1, page: 'x' } }],
+      ['a bound whose generation is no count', { bound: { keeper: SESSION, keeperGen: -1 } }],
+      ['a bound whose keeper is no session', { bound: { keeper: 'k', keeperGen: 1 } }],
+      ...(['by', 'press', 'at', 'batch'] as const).map((field): [string, Partial<Press>] => [`a line naming ${field}`, { lines: [answer({ [field]: field === 'press' ? { at: '2026-12-05T10:00:00.000Z' } : field === 'by' ? 'desk' : field === 'at' ? '2026-12-05T10:00:00.000Z' : 'batch-0001' })] }]),
+      ['an answer with no bound', { lines: [answer({ bound: undefined })] }],
+      ['a retract with a bound', { lines: [{ v: 1, key: 'desk-00000003', kind: 'retract', target: 'desk-00000001', bound: { id: 'q1', revision: 2, digest: DIGEST } }] }],
+      ['a line of a kind no press carries', { lines: [{ v: 1, key: 'desk-00000003', kind: 'delivered', keys: ['desk-00000001'] }] }],
+      ['an image not named by its hash', { lines: [answer({ images: ['uploads/maws-1.png'] })], bytes: [] }],
+      ['an image whose hash the press does not bring', { lines: [answer({ images: [pressUploadName(OTHER_HASH, 'image/png')] })], bytes: [HASH] }],
+      ['a file no line names', { bytes: [HASH] }],
+      ['more lines than one Send', { lines: Array.from({ length: 51 }, (_, i) => answer({ key: `desk-${String(i).padStart(8, '0')}` })) }],
+    ];
+    for (const [what, fields] of cases) expect(questionPressError(press(fields)), what).toEqual(expect.any(String));
   });
 });

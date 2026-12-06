@@ -1,15 +1,19 @@
 // A sheet as a record of the hosted store, the `question` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md,
 // QS5 to QS8 and Interfaces, "The record"; the composite's sections 8 and 10): the body a record carries, the files it
 // names, the notice its envelope asks for, and the id a private count carries in its stead. The kind that sends them is
-// the endpoint's (src/endpoint/question/); Fleet View's sheet place reads a body with `QuestionBodySchema`.
+// the endpoint's (src/endpoint/question/); Fleet View's sheet place reads a body with `QuestionBodySchema`. And (M4, QS10
+// and QS11; Interfaces, "The press") a Send as a press: its lines as signed, its own bound, the receipt a door's run
+// becomes, the name a pasted picture is staged under, and `questionPressError`, the kind's whole reading of a press.
 //
 // Pure: no Node builtin and no DOM, so a page can import it. The keyed digest is synchronous (the kind makes its records
 // in one synchronous step), so it is HMAC over the dependency-free SHA-256 the composer already carries.
 import * as z from 'zod';
-import { STORE_FILE_MAX_BYTES, STORE_RECORD_MAX_FILES, type StoreBytes, type StoreNotice } from 'org-protocol';
+import { STORE_FILE_MAX_BYTES, STORE_RECORD_MAX_FILES, type DeviceClass, type Press, type StoreBytes, type StoreNotice } from 'org-protocol';
 import { sha256Bytes } from '@shared/composer/sha256';
 import { waitingIds } from './cards';
-import { SheetImageTypeSchema, SheetQuestionSchema, SheetSessionIdSchema, type SheetModel, type SheetQuestion } from './model';
+import { isSheetSession, SheetImageTypeSchema, SheetQuestionSchema, SheetSessionIdSchema, type SheetImageType, type SheetModel, type SheetQuestion } from './model';
+import { pressLineError } from './read';
+import { SEND_MAX_LINES } from './words';
 import { SheetViewItemSchema, SheetViewPageSchema, viewItems, withdrawnOf, type SheetViewItem, type SheetWithdrawn } from './view';
 
 export const QUESTION_KIND = 'question'; // STORE_KINDS.question
@@ -183,4 +187,82 @@ export function questionBody(model: SheetModel, keeper: string, digests: Record<
   };
   QuestionBodySchema.parse(body); // a body out of shape throws, and the read that made it gives no list
   return body;
+}
+
+/** One line of a question press as it is signed: the set's press line (§W2) less `by`, `press`, `at` and `batch`. */
+export type QuestionPressLine = {
+  v: 1;
+  key: string;
+  kind: 'answer' | 'dismiss' | 'retract';
+  id?: string;
+  revision?: number;
+  picks?: string[];
+  text?: string;
+  images?: string[]; // each `uploads/store-<sha256>.<ext>`, the hash among the press's `bytes`
+  target?: string; // a retract's
+  bound?: { id: string; revision: number; digest: string }; // an answer's and a dismissal's; never a retract's
+};
+/** A question press's own `bound`: for the page's use. No machine reads it beyond its shape. */
+export type QuestionPressBound = { keeper: string; keeperGen: number } | null;
+
+/** What the door's run on a press became (QS11, QS13): `running` and `startSet` both or neither. */
+export type QuestionReceipt =
+  | { sheet: 'appended'; lines: number; running?: boolean; startSet?: number | null }
+  | { sheet: 'fell-back'; fallback: { why: 'asked' | 'today'; successor?: string } }
+  | { sheet: 'none' };
+
+const UPLOAD_EXTENSION: Record<SheetImageType, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+const UPLOAD_NAME = /^uploads\/store-([0-9a-f]{64})\.(?:png|jpg|gif|webp)$/;
+
+/**
+ * QS10: the name a press's pasted picture is staged under, `uploads/store-<sha256>.<ext>`: the line is signed before the
+ * machine can name an upload, so the picture is named by its hash, and the same name on a retry is the same file.
+ */
+export const pressUploadName = (sha256: string, type: SheetImageType): string => `uploads/store-${sha256}.${UPLOAD_EXTENSION[type]}`;
+/** The hash an image of a press's line names, where it is in `pressUploadName`'s form exactly; else null. */
+export const pressUploadHash = (image: string): string | null => UPLOAD_NAME.exec(image)?.[1] ?? null;
+
+/**
+ * The `by` a press's line is stamped with: `desk` for `web-cards`, `maws` for `native-mac`. A test holds it equal to the
+ * service's `byOf` (`src/services/sheet/remote.ts`), which the endpoint module cannot import.
+ */
+export const pressBy = (deviceClass: DeviceClass): 'maws' | 'desk' => (deviceClass === 'web-cards' ? 'desk' : 'maws');
+
+/** What a caller's line may not name: the machine adds `by` and `press`, the door `at` and `batch`. */
+const ADDED_BY_OTHERS = ['by', 'press', 'at', 'batch'] as const;
+/** A `press` stand-in for reading a signed line as the door will take it: only its shape is read. */
+const SOME_PRESS = { at: '2000-01-01T00:00:00.000Z' };
+
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const isPressBound = (bound: Record<string, unknown>): boolean => {
+  const keys = Object.keys(bound).sort();
+  return keys.length === 2 && keys[0] === 'keeper' && keys[1] === 'keeperGen' && typeof bound.keeper === 'string' && isSheetSession(bound.keeper) && isCount(bound.keeperGen);
+};
+
+/**
+ * Why a press is not a question press in shape, or null: `admit`'s whole reading of it (Interfaces, "The press"). In this
+ * order: `record` is a sheet's session id; `bound` is null or exactly `QuestionPressBound`; no line names `by`, `press`,
+ * `at` or `batch`; each line, with `by` and a `press` added, is a press's line (`pressLineError`); every image a line
+ * names is `pressUploadName`'s form with its hash among the press's `bytes`; every hash of `bytes` is named by a line.
+ * The reason names a field and a line's place, never a value of the press.
+ */
+export function questionPressError(press: Press): string | null {
+  if (typeof press.record !== 'string' || !isSheetSession(press.record)) return "record is a sheet's session id";
+  if (press.bound !== null && !isPressBound(press.bound)) return 'bound is null or {keeper, keeperGen}';
+  if (press.lines.length > SEND_MAX_LINES) return `a press carries at most ${SEND_MAX_LINES} lines`;
+  const bytes = new Set(press.bytes);
+  const named = new Set<string>();
+  for (const [i, line] of press.lines.entries()) {
+    const field = ADDED_BY_OTHERS.find((name) => Object.hasOwn(line, name));
+    if (field !== undefined) return `line ${i + 1} names ${field}, which the machine or the door adds`;
+    const why = pressLineError({ ...line, by: 'desk', press: SOME_PRESS }, false);
+    if (why !== null) return `line ${i + 1}: ${why}`;
+    for (const image of (line.images as readonly string[] | undefined) ?? []) {
+      const hash = pressUploadHash(image);
+      if (hash === null || !bytes.has(hash)) return `line ${i + 1} names an image that is not uploads/store-<sha256>.<ext> of a file the press brings`;
+      named.add(hash);
+    }
+  }
+  if (press.bytes.some((hash) => !named.has(hash))) return 'every file a press brings is named by a line';
+  return null;
 }

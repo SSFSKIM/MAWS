@@ -1,7 +1,7 @@
 // The `question` kind's seam (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS2, QS3, QS9 and M3's
 // "The seam"): the `QuestionSource` the endpoint's kind reads the machine's sheets through, in `fleet-seam.ts`'s shape.
 // Outside the spine it lists the sheet's root and stamps each record with the sheet's own reader functions, reading no
-// record (`stamps`, `ref`, `watch`). Its `read` loads the spine as an event (`spine.ensure('event')`, which wakes no engine
+// record (`stamps`, `ref`, `watch`). Its `read`, and M4's calls of a press (`doorSet`, `start`, `keys`, `stage`, `put`), load the spine as an event (`spine.ensure('event')`, which wakes no engine
 // host) and reads every record through the spine's sheet service, the one reader of a record, by its storage session
 // exactly (`readStored`): never through the address a keeper is, which can name another directory's record. A failure
 // is an answer, never a throw.
@@ -118,6 +118,27 @@ export function questionSource(spine: Pick<LazySpine, 'ensure'>, home: () => Pro
       const found = await home();
       if (service === undefined || found === null) return null;
       return readSheets(found, service).catch(() => null);
+    },
+    // M4: a press's calls, each through the spine's sheet service, a failure answered and never thrown
+    async doorSet() {
+      const service = (await load())?.sheet;
+      return (await service?.doorSet().catch(() => null)) ?? { is: 'unknown' };
+    },
+    async start(storage) {
+      const service = (await load())?.sheet;
+      return (await service?.start(storage).catch(() => null)) ?? null;
+    },
+    async keys(storage, keys) {
+      const service = (await load())?.sheet;
+      return (await service?.keys(storage, keys).catch(() => null)) ?? { is: 'busy' };
+    },
+    async stage(storage, name, from) {
+      const service = (await load())?.sheet;
+      return (await service?.stage(storage, name, from).catch(() => null)) ?? 'failed';
+    },
+    async put(storage, lines, judged, token) {
+      const service = (await load())?.sheet;
+      return (await service?.pressPut(storage, lines, judged, token).catch(() => null)) ?? { started: false };
     },
   };
 }

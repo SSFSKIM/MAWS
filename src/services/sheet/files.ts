@@ -6,9 +6,13 @@
 // after the schemas held it to a pattern with no separator. An image goes to a window only as one of the four raster
 // types, its bytes that type's signature: bytes an agent chose are never handed to a window as markup (§8.2's fourth
 // rule).
-import { randomBytes } from 'node:crypto';
+//
+// The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, M4, "The named upload"): a
+// picture pasted into an answer on the hosted page is saved under a name its press already signed,
+// `uploads/store-<sha256>.<ext>` (`stageUpload`), so the one name is the one file however often it is staged.
+import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SheetBody, SheetImageType } from '@shared/sheet/model';
 
@@ -131,4 +135,80 @@ export async function writeUpload(record: string, mediaType: SheetImageType, dat
   }
   await handle.close();
   return { ok: true, path: `uploads/${name}` };
+}
+
+/** The name a press's picture is staged under (`pressUploadName` in src/shared/sheet/store.ts), its hash and extension. */
+const STAGED_NAME = /^uploads\/store-([0-9a-f]{64})\.(png|jpg|gif|webp)$/;
+
+/** The bytes of a regular file opened as itself, at most `max` of them; null for anything else, or past `max`. */
+async function regularBytes(path: string, max: number): Promise<Buffer | 'large' | null> {
+  let handle;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) return null;
+    if (st.size > max) return 'large';
+    const bytes = await handle.readFile();
+    return bytes.length > max ? 'large' : bytes;
+  } catch {
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+const sha256Of = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+/**
+ * M4's named upload: `from` (a file the store's engine fetched and hashed) saved as `<record>/<name>`, where `name` is
+ * `uploads/store-<sha256>.<ext>`. `refused` (nothing written) for a name of another form, bytes that are not the image
+ * type its extension names, or past `UPLOAD_MAX_BYTES`; `no-record` where `record` is no record; `failed` for anything
+ * that may come right (a fetched file that is gone or is not the name's bytes, an `uploads/` that is no real
+ * directory, a write the disk refused). A file already under the name is kept only where its own SHA-256 is the
+ * name's: the door checks only that the name is a regular file of the record. Anything else there, a link among it, is
+ * replaced by a rename of a file written whole under a temporary name, so nothing is written through a link and a
+ * death leaves no short file under the name.
+ */
+export async function stageUpload(record: string, name: string, from: string): Promise<'staged' | 'no-record' | 'refused' | 'failed'> {
+  const named = STAGED_NAME.exec(name);
+  if (named === null) return 'refused';
+  const [, sha256, extension] = named as unknown as [string, string, string];
+  if (!(await isRecord(record))) return 'no-record';
+  const bytes = await regularBytes(from, UPLOAD_MAX_BYTES);
+  if (bytes === 'large') return 'refused';
+  if (bytes === null) return 'failed';
+  if (imageTypeOf(bytes) !== BY_EXTENSION[extension]) return 'refused';
+  if (sha256Of(bytes) !== sha256) return 'failed';
+  const uploads = join(record, 'uploads');
+  let kind = await kindOf(uploads);
+  if (kind === null) {
+    await mkdir(uploads, { mode: 0o700 }).catch(() => {}); // made meanwhile: looked at again below
+    kind = await kindOf(uploads);
+  }
+  if (kind !== 'directory') return 'failed';
+  const target = join(record, name);
+  const held = await regularBytes(target, UPLOAD_MAX_BYTES);
+  if (held instanceof Buffer && sha256Of(held) === sha256) return 'staged';
+  const temporary = join(uploads, `.store-${randomBytes(8).toString('hex')}.partial`);
+  let handle;
+  try {
+    handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  } catch {
+    return 'failed';
+  }
+  try {
+    await handle.writeFile(bytes);
+    await handle.close();
+    handle = null;
+    await rename(temporary, target);
+    return 'staged';
+  } catch {
+    await handle?.close().catch(() => {});
+    await unlink(temporary).catch(() => {});
+    return 'failed';
+  }
 }

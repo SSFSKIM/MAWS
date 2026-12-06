@@ -32,6 +32,8 @@ import { SHEET_TIMING, type SheetTiming } from './timing';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { admitPut, byOf, keptOf } from './remote'; // the question sheet's C6.1
 import { HeldRecords, type SheetResolved } from './keepers'; // the question sheet's C8 (§T7), C7
+import type { QuestionDoorSet, QuestionKeys, QuestionPutRun, QuestionStaged, QuestionStart } from '@shared/sheet/store-source';
+import { createSheetPresses, keysOf } from './press'; // the hosted store's H4 (M4)
 
 export type { DoorState } from '@shared/ipc/schema/sheet';
 export type { SheetResolved } from './keepers';
@@ -136,6 +138,16 @@ export interface SheetStoreCalls {
   // QS9: the record whose directory `storage` names, never resolved as an address: the entry the service holds where its
   // files have not moved since that entry's read, else what a read of this call verifies
   readStored(storage: string): Promise<StoredRead>;
+  // M4 (QS12): `sminos sheet version`, kept by the installed sminos's token (./press.ts)
+  doorSet(): Promise<QuestionDoorSet>;
+  // M4 (QS13): `sminos sheet version --session`
+  start(storage: string): Promise<QuestionStart | null>;
+  // M4: what one verified read of the record `storage` names (`readStored`) holds of `keys`; `busy` with no home
+  keys(storage: string, keys: readonly string[]): Promise<QuestionKeys>;
+  // M4: a fetched file saved as the record's upload under `name` (./files.ts, `stageUpload`)
+  stage(storage: string, name: string, from: string): Promise<QuestionStaged>;
+  // M4: one run of the door with a press's lines, at the sminos whose token is `token`, returned as it ran
+  pressPut(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun>;
 }
 
 // One record as the service last verified it: its model (null when unreadable), its summary, what an announcement is
@@ -466,6 +478,20 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
     }
   }
 
+  // QS9: the record whose directory `storage` names, never resolved as an address
+  async function readStored(storage: string): Promise<StoredRead> {
+    if (!isSheetSession(storage)) return NO_STORED;
+    await ready;
+    if (home === null) return NO_STORED;
+    const entry = entries.get(storage);
+    // the files' stamp, as the poll compares it: unchanged since the entry's read, the entry is what the disk holds
+    if (entry !== undefined && entry.stamp !== null && entry.stamp === (await stampOf(storage).catch(() => null))) return storedOf(entry);
+    return refresh(storage);
+  }
+
+  // M4: a press's calls of the door (./press.ts), under the same home, shell and locator as `put`
+  const presses = createSheetPresses({ home: deps.home, shell: deps.shell, env: deps.env, configHome: deps.configHome, ...(deps.locate === undefined ? {} : { locate: deps.locate }), timing: { probeMs: timing.probeMs, putMs: timing.putMs } });
+
   async function modelOf(session: string): Promise<SheetModel | null> {
     if (!entries.has(session)) await refresh(session);
     return entries.get(session)?.model ?? null;
@@ -521,15 +547,19 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
       return verified;
     },
 
-    async readStored(storage) {
-      if (!isSheetSession(storage)) return NO_STORED;
+    readStored,
+
+    async keys(storage, keys) {
+      if (!isSheetSession(storage)) return { is: 'busy' };
       await ready;
-      if (home === null) return NO_STORED;
-      const entry = entries.get(storage);
-      // the files' stamp, as the poll compares it: unchanged since the entry's read, the entry is what the disk holds
-      if (entry !== undefined && entry.stamp !== null && entry.stamp === (await stampOf(storage).catch(() => null))) return storedOf(entry);
-      return refresh(storage);
+      if (home === null) return { is: 'busy' };
+      return keysOf(await readStored(storage), keys);
     },
+
+    doorSet: () => presses.doorSet(),
+    start: (storage) => presses.start(storage),
+    stage: (storage, name, from) => presses.stage(storage, name, from),
+    pressPut: (storage, lines, judged, token) => presses.put(storage, lines, judged, token),
 
     async readStatus(session) {
       if (!isSheetSession(session)) return NO_RECORD;
@@ -679,6 +709,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
 
     stop() {
       stopped = true;
+      presses.stop();
       offSessions();
       watcher?.close();
       watcher = null;

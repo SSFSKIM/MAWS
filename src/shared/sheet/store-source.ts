@@ -1,5 +1,5 @@
 // What the endpoint's `question` kind asks of mawsd (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS3
-// and QS9; Interfaces, "The machine's side"). mawsd's seam (src/mawsd/question-seam.ts) makes one over the sheet's reader
+// and QS9 to QS13; Interfaces, "The machine's side"). mawsd's seam (src/mawsd/question-seam.ts) makes one over the sheet's reader
 // and the spine's sheet service. The type lives here, not in src/services/, because the endpoint module imports nothing
 // of the services library. No call throws.
 import type { SheetModel } from './model';
@@ -16,7 +16,25 @@ export type QuestionSheetRead =
   | { storage: string; is: 'model'; model: SheetModel }
   | { storage: string; is: 'unreadable'; keeper: string | null; keeperGen: number };
 
-/** What a sync needs (M3); a press's calls are M4's. */
+/** QS12: what `sminos sheet version` said, kept for an installed sminos by its `token`; `set` is 4 or more. */
+export type QuestionDoorSet = { is: 'set'; set: number; token: string } | { is: 'earlier'; token: string } | { is: 'unknown' };
+/** QS13: `sminos sheet version --session`, with the keeper it says it looked at. */
+export type QuestionStart = { keeper: string; running: boolean; startSet: number | null };
+/**
+ * What one verified read of a record holds of some keys: each `queued`, or the record's verdict for the key (the `sent`
+ * entry less its `key` and `state`); a key it does not list is absent.
+ */
+export type QuestionKeys =
+  | { is: 'read'; keeper: string; empty: boolean; keys: Record<string, 'queued' | Record<string, unknown>> }
+  | { is: 'none' }
+  | { is: 'unreadable' }
+  | { is: 'busy' };
+/** What the door's one run on a press came to, uninterpreted. */
+export type QuestionPutRun = { started: false } | { started: true; timedOut: boolean; code: number | null; stdout: string };
+/** What saving a fetched file as a record's upload came to (M4, "The named upload"). */
+export type QuestionStaged = 'staged' | 'no-record' | 'refused' | 'failed';
+
+/** What a sync needs (M3) and what a press needs (M4). */
 export interface QuestionSource {
   /**
    * Outside the spine, reading no record: each record the sheet's root lists with its files' stamp, by storage session;
@@ -33,4 +51,20 @@ export interface QuestionSource {
    * null: no spine, a root that could not be listed, or a record that could not be paired now.
    */
   read(): Promise<QuestionSheetRead[] | null>;
+  /** QS12: loads the spine as an event; runs the probe only where the installed sminos is not the one last asked. */
+  doorSet(): Promise<QuestionDoorSet>;
+  /** QS13: loads the spine as an event; null where the command did not answer. */
+  start(storage: string): Promise<QuestionStart | null>;
+  /**
+   * Loads the spine as an event. One verified read of the record by its storage session exactly: `keeper` the record's;
+   * `empty` where it holds no open or hidden question, no pending outcome and no closed entry (the door takes no press
+   * on it). `none`: the record's directory is seen not to be there. `unreadable`: a record that is there and this build
+   * cannot read. `busy`: anything else that is no verified read (no home, no spine, files that could not be paired). A
+   * press's line the step has not judged is in the model's `sent` as queued (M2), so it is listed `queued`.
+   */
+  keys(storage: string, keys: readonly string[]): Promise<QuestionKeys>;
+  /** Loads the spine as an event. Saves a fetched file as the record's upload under `name` (M4, "The named upload"). */
+  stage(storage: string, name: string, from: string): Promise<QuestionStaged>;
+  /** Loads the spine as an event. One call of the door with a press's lines, run only where the installed sminos has `token`. */
+  put(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string): Promise<QuestionPutRun>;
 }
