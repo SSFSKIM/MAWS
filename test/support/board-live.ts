@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
-import { formatDateTime } from '../../src/shared/app/date-format';
+import { formatDateTime, formatShortDate } from '../../src/shared/app/date-format';
 import { BOARD_WORDS } from '../../src/renderer/src/task-board/copy';
 import { budgetVerdict, type MachineLoad } from './latency-budget';
 import { noticeIs, readNotice, type NoticeWant } from './task-notice';
@@ -1020,7 +1020,8 @@ export function startNamesProblems(text: string, named: readonly string[], forbi
  * `now`: "until Dec 10", its year where that is not `now`'s (the board's `laterDay`, held equal by the test).
  */
 export function untilRowOf(day: string, now: number): string {
-  return BOARD_WORDS.untilRow(`${day} ${now}`); // RED: not yet built
+  const [year, month, date] = day.split('-').map(Number);
+  return BOARD_WORDS.untilRow(formatShortDate(new Date(year!, month! - 1, date!).getTime(), now));
 }
 
 /** The page's title over `blocking` open blocking tasks (K18): `(2) Tasks`, or `Tasks` alone over none. */

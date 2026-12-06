@@ -68,7 +68,7 @@ import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
 import { bashCallsFrom, cardTimesOf, doneFromCard, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, latencyVerdict, logControlProblems, modelCalls, newEvents, OLDER_SMINOS, PROBE_NAME, reopenMadeProblems, rowsDiagnostic, sendingsOf, shownFilePath, spendBreach, tasksNotices, textsOf, reopenEvidence, softFailure, withdrawnThenReopenedProblem, writerAliases, type Row } from '../test/support/board-live';
-import { dayInZone, deferOutcomeProblems, msToZoneMidnight, SET_B8, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome } from '../test/support/board-live';
+import { dayInZone, deferOutcomeProblems, msToZoneMidnight, SET_B8, untilRowOf, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome } from '../test/support/board-live';
 import { dismissedProblems, doneNoticeProblems, nothingMadeProblems, oneMadeKey, OTHERS_DONE, reopenedHistoryProblems, runShellSteps, sessionActMadeProblems, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer } from '../test/support/board-live';
 import { media, pinStaged } from '../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../test/support/task-board-html';
@@ -1784,13 +1784,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       b8Tomorrow = line.until!;
       // A15: applied and told now, the door reading S, which MAWS runs, as running
       expect(answered, 'applied, told now').toMatchObject({ verdict: 'applied', told: 'now' });
+      // within the two seconds: gone from Open, S unmarked and out of Needs you, and under Later its row with its day
       await b8Counts({ open: 2, blocking: 1, later: 1 });
-      const underLater = twoSeconds8('the task under Later from the press', pressedAt);
       await expect(taskRow(page(), b8.first), 'gone from Open').toHaveCount(0);
       await expect(await markOf(s8()), 'S’s row shows no task’s mark').toHaveCount(0, { timeout: MEASURED });
       await expect(await needsYou(s8()), 'S has left Needs you').toHaveCount(0, { timeout: MEASURED });
       await laterTab().click();
-      await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(/^until /, { timeout: 15_000 });
+      await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(b8Tomorrow, Date.now()), { timeout: MEASURED });
+      const underLater = twoSeconds8('the task under Later with its day, S unmarked, from the press', pressedAt);
       await pick(b8.first);
       await expect(taskCard(page(), b8.first).locator('[data-task-deferred]'), 'the card says so, its day').toHaveAttribute('data-task-deferred', b8Tomorrow, { timeout: 15_000 });
       const shown = await taskOf(scratch, b8.first);
@@ -1822,15 +1823,18 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(sent[0]!.wake ?? null, 'no wake asked').not.toBe(true);
       expect({ text: line.text, until: line.until }, 'no day and no note').toEqual({ text: '', until: null });
       expect(answered, 'applied, told at the next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
+      // within the two seconds: under Later, its row saying no date
       await b8Counts({ open: 1, blocking: 1, later: 2 });
-      const underLater = twoSeconds8('the needed task under Later from the press', pressedAt);
+      await laterTab().click();
+      await expect(taskRow(page(), b8.needed).locator('[data-task-until]'), 'no date on its row').toHaveText(BOARD_WORDS.noDateRow, { timeout: MEASURED });
+      const underLater = twoSeconds8('the needed task under Later with no date, from the press', pressedAt);
       expect(deferOutcomeProblems(await deferOutcomeOf(b8.needed, answered.outcome!, false), { key: answered.outcome!, until: null, text: '', session: s8().sid, sent: 'none' }), 'nothing sent, nothing due').toEqual([]);
       await quiet(15_000, nothingOf(s8(), quietFrom));
       const after = await chatSince(scratch, b8Since);
       expect(logControlProblems(before, after, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
       expect(writers.events(tasksNotices(newEvents(before, after))), 'no notice added').toEqual([]);
+      await openBoard();
       await laterTab().click();
-      await expect(taskRow(page(), b8.needed).locator('[data-task-until]'), 'no date on its row').toHaveText(BOARD_WORDS.noDateRow, { timeout: 15_000 });
       await picture('26-later-two');
       const startLine = await startLineOf(s8(), `deferred ${b8.needed}`);
       writeFileSync(join(config.out, '26-start-line.txt'), publicOf(startLine));
@@ -1850,12 +1854,13 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const sent = await press(b8.first, BOARD_WORDS.moveToOpen);
       expect(sent.map(actEvidence), 'one undefer, nothing else').toMatchObject([{ act: 'undefer', task: b8.first }]);
       expect(JSON.parse(sent[0]!.text), 'its members, exactly').toEqual({ v: 1, key: expect.any(String), act: 'undefer', task: b8.first });
+      // within the two seconds: under Open, its row there, and S marked again
       await b8Counts({ open: 2, blocking: 2, later: 1 });
-      const underOpen = twoSeconds8('the task under Open from the press', pressedAt);
-      expect(await verdict(sent[0]!), 'applied').toMatchObject({ verdict: 'applied' });
-      await expect(await markOf(s8()), 'S’s row shows the task’s mark again').toHaveText(TASK_MARK, { timeout: MEASURED });
       await openTab().click();
-      await expect(taskRow(page(), b8.first), 'its row under Open').toBeVisible({ timeout: 15_000 });
+      await expect(taskRow(page(), b8.first), 'its row under Open').toBeVisible({ timeout: MEASURED });
+      await expect(await markOf(s8()), 'S’s row shows the task’s mark again').toHaveText(TASK_MARK, { timeout: MEASURED });
+      const underOpen = twoSeconds8('the task under Open, its row there, S marked again, from the press', pressedAt);
+      expect(await verdict(sent[0]!), 'applied').toMatchObject({ verdict: 'applied' });
       expect((await taskOf(scratch, b8.first)).deferred ?? null, 'no deferral stands').toBeNull();
       const after = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b8Since) };
       writeFileSync(join(config.out, '27-sendings.json'), publicOf(reopenEvidence(writers, before, after, ownLine)));
@@ -1933,9 +1938,12 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         until: later,
         title: B8_TYPED.revised,
         asker: { CLAUDE_CODE_SESSION_ID: s8().sid },
+        // within the two seconds of the defer: under Later, its row with the day the command gave
         afterDefer: async (returnedAt) => {
           await b8Counts({ open: 1, blocking: 1, later: 1 });
-          return twoSeconds8('the task under Later from the command’s return', returnedAt);
+          await laterTab().click();
+          await expect(taskRow(page(), b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(later, Date.now()), { timeout: MEASURED });
+          return twoSeconds8('the task under Later with its day, from the command’s return', returnedAt);
         },
       });
       await b8Counts({ open: 2, blocking: 2, later: 0 });
@@ -1980,6 +1988,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     /** The name the board draws for a session that closed a task (K54): its alias, or "session" and the first eight of its id. */
     const boardName = (by: Closer) => by.alias ?? BOARD_WORDS.session(by.session);
     const startsWith = (words: string) => new RegExp(`^${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+    /** An element's text as read once, its white space run together as Playwright's text checks read it. */
+    const drawnText = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
     const put = (name: string, text: string) => writeFileSync(join(config.out, name), publicOf(text));
     /** Every task's sendings and the log, read together: what an act made is read between two of these. */
     const readMade = async () => ({ sendings: sendingsOf(await allShown()), log: await chatSince(scratch, m6Since) });
@@ -2081,6 +2091,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const closing = taskCard(page(), id).locator('[data-task-closing]');
       await expect(closing, 'the card’s closing says who').toHaveAttribute('data-task-closer', 'session', { timeout: MEASURED });
       await expect(closing, 'with the note').toContainText(M6_TYPED.done, { timeout: MEASURED });
+      // what the row and the closing drew within the two seconds, kept to be held to S2's name once the store says it
+      const drawn = { row: drawnText(await taskRow(page(), id).locator('[data-task-who]').textContent()), closing: drawnText(await closing.textContent()) };
       const closedIn = twoSeconds6('the task under Closed, S unmarked, its row and its card saying who, from the command’s return', returnedAt);
       const read = sessionDoneProblems(await taskOf(scratch, id), { session: M6_SECOND, text: M6_TYPED.done, own: false, before: keys });
       expect(read.problems, 'done, its closing S2’s with the note, one outcome made').toEqual([]);
@@ -2089,10 +2101,10 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const after = await chatSince(scratch, m6Since);
       expect(doneNoticeProblems(tasksNotices(newEvents(before, after)), { notice: { kind: 'session-done', task: id, words: '', clause: 'asker', agent: null }, session: s9().sid }).map(writers.text), 'one new tasks notice, another session’s done, to S').toEqual([]);
       expect(wordsInLogProblems(after, [M6_TYPED.done]).map(writers.text), 'the note in no event of the log').toEqual([]);
-      // the name the row and the card drew within the two seconds, read whole now the store says whose it is
+      // the name the row and the card drew within the two seconds, held to S2's as the store records it
       const by = (await taskOf(scratch, id)).closed!.by!;
-      await expect(taskRow(page(), id).locator('[data-task-who]'), 'the Closed row names S2').toHaveText(startsWith(`Done by ${boardName(by)}`));
-      await expect(closing, 'the card’s closing names S2').toContainText(`Done by ${boardName(by)}`);
+      expect(drawn.row, 'the Closed row named S2').toMatch(startsWith(`Done by ${boardName(by)}`));
+      expect(drawn.closing, 'the card’s closing named S2').toContain(`Done by ${boardName(by)}`);
       await expect(closing.locator('[data-task-sent]'), 'the line on what was sent to S').toHaveCount(1, { timeout: 15_000 });
       await picture('32-session-done');
       const text = (await shell(['task', 'show', id])).stdout;

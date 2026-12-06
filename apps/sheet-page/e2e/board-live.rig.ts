@@ -81,7 +81,7 @@ import {
   bashCallsFrom, boundFrom, commandProblems, CREDENTIAL_KEYS, rowsDiagnostic, daemonEntryChanges, daemonLogNames, doneNoticeProblems, engineDaemonEntry, pinnedModelProblems, preWakeDaemonProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, reopenMadeProblems, sendingsOf, spendBreach, taskLine, tasksNotices, textsOf, type BoardLiveConfig, type LogEvent,
   cardTimesOf, doneFromCard, latencyVerdict, logControlProblems, reopenEvidence, showHistoryProblem, softFailure, withdrawnThenReopenedProblem, writerAliases,
   OLDER_SMINOS, shownFilePath,
-  dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, SET_B8, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome,
+  dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, untilRowOf, SET_B8, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome,
   dismissedProblems, OTHERS_DONE, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer,
   nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems,
 } from '../../../test/support/board-live';
@@ -1661,12 +1661,13 @@ test('the board live: a terminal session assigns the human tasks and is answered
       b8Tomorrow = line.until!;
       // A15: applied and told now, the door reading S running while its stand-in runs
       expect(verdict, 'applied, told now').toMatchObject({ act: 'defer', verdict: 'applied', told: 'now' });
+      // within the two seconds: gone from Open, the list kept on Open, and under Later its row with its day
       await b8Counts({ open: 2, blocking: 1, later: 1 });
-      const underLater = twoSeconds8('the task under Later from the press', pressedAt);
       await expect(openTab(), 'the list stays on Open').toHaveAttribute('aria-selected', 'true');
       await expect(row(page, b8.first), 'gone from Open').toHaveCount(0);
       await laterTab().click();
-      await expect(row(page, b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(/^until /, { timeout: 15_000 });
+      await expect(row(page, b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(b8Tomorrow, Date.now()), { timeout: MEASURED });
+      const underLater = twoSeconds8('the task under Later with its day, from the press', pressedAt);
       await row(page, b8.first).click();
       await expect(card(page, b8.first).locator('[data-task-deferred]'), 'the card says so, its day').toHaveAttribute('data-task-deferred', b8Tomorrow, { timeout: 15_000 });
       const shown = await taskOf(scratch, b8.first);
@@ -1695,15 +1696,16 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const { line, verdict, pressedAt, wakeDrawn } = await deferFrom(b8.needed, 'no-date');
       expect(line, 'a defer with no day and no note').toMatchObject({ act: 'defer', task: b8.needed, revision: 1, text: '', until: null });
       expect(verdict, 'applied, told at the next start').toMatchObject({ act: 'defer', verdict: 'applied', told: 'next-start' });
+      // within the two seconds: under Later, its row saying no date
       await b8Counts({ open: 1, blocking: 1, later: 2 });
-      const underLater = twoSeconds8('the needed task under Later from the press', pressedAt);
+      await laterTab().click();
+      await expect(row(page, b8.needed).locator('[data-task-until]'), 'no date on its row').toHaveText(BOARD_WORDS.noDateRow, { timeout: MEASURED });
+      const underLater = twoSeconds8('the needed task under Later with no date, from the press', pressedAt);
       expect(deferOutcomeProblems(await deferOutcomeOf(b8.needed, verdict!.outcome!, false), { key: verdict!.outcome!, until: null, text: '', session: B8_ASKER, sent: 'none' }), 'nothing sent, nothing due').toEqual([]);
       expect(await nothingStarted(scratch, B8_ASKER, 5_000), 'nothing started for S').toBeNull();
       const after = await chatSince(scratch, b8Since);
       expect(logControlProblems(before, after, ownLine).map(writers.text), 'the log reader sees what is written between its reads').toEqual([]);
       expect(writers.events(tasksNotices(newEvents(before, after))), 'no notice added').toEqual([]);
-      await laterTab().click();
-      await expect(row(page, b8.needed).locator('[data-task-until]'), 'no date on its row').toHaveText(BOARD_WORDS.noDateRow, { timeout: 15_000 });
       await picture(page, '33-later-two');
       const startLine = await startLineOf(B8_ASKER);
       put('33-start-line.txt', startLine);
@@ -1724,10 +1726,11 @@ test('the board live: a terminal session assigns the human tasks and is answered
       expect(JSON.parse(request.postData()!.trim()), 'one undefer, nothing else').toEqual({ v: 1, key: expect.any(String), act: 'undefer', task: b8.first });
       const answer = (await (await request.response())!.json()) as { deferred?: { verdict: string }[] };
       expect(answer.deferred?.[0], 'applied').toMatchObject({ act: 'undefer', verdict: 'applied' });
+      // within the two seconds: under Open, its row there
       await b8Counts({ open: 2, blocking: 2, later: 1 });
-      const underOpen = twoSeconds8('the task under Open from the press', pressedAt);
       await openTab().click();
-      await expect(row(page, b8.first), 'its row under Open').toBeVisible({ timeout: 15_000 });
+      await expect(row(page, b8.first), 'its row under Open').toBeVisible({ timeout: MEASURED });
+      const underOpen = twoSeconds8('the task under Open, its row there, from the press', pressedAt);
       expect((await taskOf(scratch, b8.first)).deferred ?? null, 'no deferral stands').toBeNull();
       const after = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b8Since) };
       put('34-sendings.json', reopenEvidence(writers, before, after, ownLine));
@@ -1811,9 +1814,12 @@ test('the board live: a terminal session assigns the human tasks and is answered
         until: later,
         title: B8_TYPED.revised,
         asker: as8,
+        // within the two seconds of the defer: under Later, its row with the day the command gave
         afterDefer: async (returnedAt) => {
           await b8Counts({ open: 1, blocking: 1, later: 1 });
-          return twoSeconds8('the task under Later from the command’s return', returnedAt);
+          await laterTab().click();
+          await expect(row(page, b8.first).locator('[data-task-until]'), 'its day on the row').toHaveText(untilRowOf(later, Date.now()), { timeout: MEASURED });
+          return twoSeconds8('the task under Later with its day, from the command’s return', returnedAt);
         },
       });
       await b8Counts({ open: 2, blocking: 2, later: 0 });
@@ -1856,6 +1862,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
     /** The name the board draws for a session that closed a task (K54): its alias, or "session" and the first eight of its id. */
     const boardName = (by: Closer) => by.alias ?? BOARD_WORDS.session(by.session);
     const startsWith = (words: string) => new RegExp(`^${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+    /** An element's text as read once, its white space run together as Playwright's text checks read it. */
+    const drawnText = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
     /** S's stand-in started again by the plugin's start hooks, the one before it ended: what the hooks printed, its start line. */
     const keepS = async () => {
       await m6Live?.stop();
@@ -1961,6 +1969,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const closing = card(page, id).locator('[data-task-closing]');
       await expect(closing, 'the card’s closing says who').toHaveAttribute('data-task-closer', 'session', { timeout: MEASURED });
       await expect(closing, 'with the note').toContainText(M6_TYPED.done, { timeout: MEASURED });
+      // what the row and the closing drew within the two seconds, kept to be held to S2's name once the store says it
+      const drawn = { row: drawnText(await row(page, id).locator('[data-task-who]').textContent()), closing: drawnText(await closing.textContent()) };
       const closedIn = twoSeconds6('the task under Closed, its row and its card saying who, from the command’s return', returnedAt);
       const read = sessionDoneProblems(await taskOf(scratch, id), { session: M6_SECOND, text: M6_TYPED.done, own: false, before: keys });
       expect(read.problems, 'done, its closing S2’s with the note, one outcome made').toEqual([]);
@@ -1969,10 +1979,10 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const after = await chatSince(scratch, m6Since);
       expect(doneNoticeProblems(tasksNotices(newEvents(before, after)), { notice: { kind: 'session-done', task: id, words: '', clause: 'asker', agent: null }, session: M6_ASKER }).map(writers.text), 'one new tasks notice, another session’s done, to S').toEqual([]);
       expect(wordsInLogProblems(after, [M6_TYPED.done]).map(writers.text), 'the note in no event of the log').toEqual([]);
-      // the name the row and the card drew within the two seconds, read whole now the store says whose it is
+      // the name the row and the card drew within the two seconds, held to S2's as the store records it
       const by = (await taskOf(scratch, id)).closed!.by!;
-      await expect(row(page, id).locator('[data-task-who]'), 'the Closed row names S2').toHaveText(startsWith(`Done by ${boardName(by)}`));
-      await expect(closing, 'the card’s closing names S2').toContainText(`Done by ${boardName(by)}`);
+      expect(drawn.row, 'the Closed row named S2').toMatch(startsWith(`Done by ${boardName(by)}`));
+      expect(drawn.closing, 'the card’s closing named S2').toContain(`Done by ${boardName(by)}`);
       await expect(closing.locator('[data-task-sent]'), 'the line on what was sent to S').toHaveCount(1, { timeout: 15_000 });
       await picture(page, '39-session-done');
       const text = (await shell(['task', 'show', id])).stdout;
