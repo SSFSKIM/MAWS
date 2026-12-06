@@ -41,7 +41,8 @@ import { FINISHED_TURN_LINE } from './support/turn-line'; // the word cut (T1)
 import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutcome, stepToAfter, withdrawn } from '../test/support/sheet-records'; // the question sheet's C3 M4; C8: stepToAfter
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
-import { frameDrawn, frameReading, lowestLineInk } from './support/frame-drawn'; // the question sheet's C9: a frame drawn at its height
+import { frameDrawn, frameReading, lowestLineInk } from './support/frame-drawn';
+import { LIVE_HTML } from './support/sheet-live'; // the question sheet's C9: a frame drawn at its height
 import { frameTimes } from './support/frame-times'; // the question sheet's C9 M4: the figure
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
 import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
@@ -3001,7 +3002,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     }
     await test.info().attach('repick-timelines', { body: JSON.stringify(timelines, null, 1), contentType: 'application/json' });
     console.log(`THROWAWAY repick timelines ${JSON.stringify(timelines)}`);
-    expect(false, 'THROWAWAY: fail to upload the evidence').toBe(true);
     // L6: scrolled well away the frame is unmounted, and back it is made again under a new token
     const before = await frame.getAttribute('src');
     await sheet.locator('[data-sheet-question="q10"]').scrollIntoViewIfNeeded();
@@ -3012,6 +3012,52 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(frame).not.toHaveAttribute('src', before!);
     await mockupRuns(page, frame, 'sidebar');
     expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('THROWAWAY: the live question re-picked, read the moment its word is written', async () => {
+    test.setTimeout(300_000);
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    const { page } = c;
+    const q = {
+      id: 'q1', revision: 1, asker: 'main', askedAt: '2026-12-06T09:01:00.000Z', callId: 'toolu_01Live00000001', multiSelect: false, references: [],
+      header: 'Layout', question: 'Which layout should the timetable page take?', context: 'Two layouts for the timetable page.',
+      options: [
+        { label: 'Columns', preview: LIVE_HTML.previews.Columns, previewFormat: 'html' },
+        { label: 'Cards', preview: LIVE_HTML.previews.Cards, previewFormat: 'html' },
+        { label: 'Plain', preview: 'The page as it is today.' },
+      ],
+    };
+    const sheet = await htmlSheet(c, [q]);
+    const card = sheet.locator('[data-sheet-question="q1"]');
+    const frame = card.locator('[data-sheet-preview] iframe');
+    const word = frame.contentFrame().locator('#word');
+    const rounds: unknown[] = [];
+    for (let round = 1; round <= 12; round++) {
+      for (const label of ['Columns', 'Cards'] as const) {
+        await card.getByRole('radio', { name: new RegExp(`^${label}`) }).click();
+        await expect(word).toHaveText(LIVE_HTML.words[label], { timeout: 20_000 });
+        await frameDrawn(frame, label);
+      }
+      await card.getByRole('radio', { name: /^Plain/ }).click();
+      await expect(frame).toHaveCount(0);
+      await card.getByRole('radio', { name: /^Columns/ }).click();
+      const t0 = Date.now();
+      const how = round % 2 === 1 ? 'toHaveText' : 'tight';
+      if (how === 'toHaveText') await expect(word).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
+      else while ((await word.textContent({ timeout: 50 }).catch(() => null)) !== LIVE_HTML.words.Columns);
+      const seen = Date.now() - t0;
+      const first = await frameReading(frame);
+      const shot = await page.screenshot({ animations: 'disabled', caret: 'hide' });
+      const afterShot = { t: Date.now() - t0, ...(await frameReading(frame)) };
+      const ink = await lowestLineInk(frame);
+      const inkT = Date.now() - t0;
+      const drawn = await frameDrawn(frame, 'Columns again');
+      const odd = !(first.inner === first.place && first.place === first.content) || ink.ink < 20;
+      if (odd || round <= 2) await test.info().attach(`live-repick-${round}-${how}-${odd ? 'ODD' : 'ok'}`, { body: shot, contentType: 'image/png' });
+      rounds.push({ round, how, seen, first, afterShot, ink: ink.ink, inkT, drawn });
+    }
+    console.log(`THROWAWAY live rounds ${JSON.stringify(rounds)}`);
+    expect(false, 'THROWAWAY: fail to upload the evidence').toBe(true);
   });
 
   test('the question sheet’s HTML preview, the seal from a card: the frame reaches the public web over https and nothing of the app; its loopback fetch is refused by main and its plain http by its policy; one press on a web link opens it once in the browser, and the other links, an unasked post and a second post after the press open nothing (C9: L3, L5)', async () => {
