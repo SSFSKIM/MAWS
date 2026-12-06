@@ -5,7 +5,7 @@
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { holdOne, startModelStub, textTurn, type ModelStub, type StubPrice, type StubTurn } from '../../e2e/support/model-stub';
+import { holdOne, startModelStub, textTurn, type ModelStub, type StubAnswer, type StubPrice, type StubTurn } from '../../e2e/support/model-stub';
 
 const PRICE: StubPrice = { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 }; // per million tokens
 const USAGE = { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
@@ -69,6 +69,20 @@ const sse = (usage: object, delta: boolean) => (res: ServerResponse) => {
   if (delta) res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 20 } })}\n\n`);
   res.end('event: message_stop\ndata: {"type":"message_stop"}\n\n');
 };
+// the preflight's answer of the counting upstream below: 8 tokens in, 1 out
+const PREFLIGHT_COST = (8 * 1 + 1 * 5) / 1_000_000;
+// One Messages request of a given body, answered as { status, text }
+function postBody(s: ModelStub, body: Record<string, unknown>): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request(`${s.url}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify(body));
+  });
+}
 const until = async (fn: () => boolean) => {
   for (let n = 0; n < 200 && !fn(); n++) await new Promise((r) => setTimeout(r, 10));
   expect(fn()).toBe(true);
@@ -298,13 +312,14 @@ describe('the model stand-in’s forward under a cap', () => {
 // its bytes where the count cannot be had. And a price is for one model: an answer served by another books its whole
 // bound and stops the forward.
 describe('the live run’s guard: a bound from the upstream’s count, and the model its price is for', () => {
-  type Counting = { url: string; counted: Record<string, unknown>[]; messages: number; release: (answer: (res: ServerResponse) => void) => void };
-  // a Messages API that answers count_tokens at once (with `tokens`, or with an error where it is null) and holds every
-  // message until the test releases it
-  async function counting(tokens: number | null): Promise<Counting> {
+  type Counting = { url: string; counted: Record<string, unknown>[]; messages: number; preflights: number; release: (answer: (res: ServerResponse) => void) => void };
+  // a Messages API that answers count_tokens at once (with `tokens`, or with an error where it is null), a preflight (one
+  // token's answer, not streamed) at once as served by `served`, and holds every other message until the test releases it
+  async function counting(tokens: number | null, served = 'claude-test'): Promise<Counting> {
     const waiting: ServerResponse[] = [];
     const counted: Record<string, unknown>[] = [];
     let messages = 0;
+    let preflights = 0;
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));
@@ -314,16 +329,22 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
           res.writeHead(tokens === null ? 400 : 200, { 'content-type': 'application/json' });
           return res.end(JSON.stringify(tokens === null ? { type: 'error', error: { type: 'invalid_request_error', message: 'no' } } : { input_tokens: tokens }));
         }
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { max_tokens?: number; stream?: boolean };
+        if (body.max_tokens === 1 && !body.stream) {
+          preflights += 1;
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ type: 'message', model: served, content: [], usage: { input_tokens: 8, output_tokens: 1 } }));
+        }
         messages += 1;
         waiting.push(res);
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     closers.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
-    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, counted, get messages() { return messages; }, release: (answer) => answer(waiting.shift()!) };
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, counted, get messages() { return messages; }, get preflights() { return preflights; }, release: (answer) => answer(waiting.shift()!) };
   }
-  const guard = async (up: { url: string }, capUsd: number, served?: RegExp) => {
-    const s = await startModelStub('ok', { script: () => ({ forward: true }), forward: { url: up.url, model: 'claude-test', price: PRICE, capUsd, count: true, ...(served && { served }) } });
+  const guard = async (up: { url: string }, capUsd: number, served?: RegExp, more: { inFlightCapUsd?: number; script?: () => StubAnswer } = {}) => {
+    const s = await startModelStub('ok', { script: more.script ?? (() => ({ forward: true })), forward: { url: up.url, model: 'claude-test', price: PRICE, capUsd, count: true, ...(served && { served }), ...(more.inFlightCapUsd !== undefined && { inFlightCapUsd: more.inFlightCapUsd }) } });
     closers.push(() => s.close());
     return s;
   };
@@ -360,7 +381,7 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
   });
 
   it('books the whole bound and forwards nothing more when an answer was served by a model its price is not for', async () => {
-    const up = await counting(1_000);
+    const up = await counting(1_000, 'claude-other'); // the preflight served as the price's model, the answer not
     const s = await guard(up, 0.1, /^claude-other$/);
     const first = post(s, 100, 1_000, true);
     await until(() => up.messages === 1);
@@ -368,7 +389,7 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
     up.release(sse(USAGE, true)); // its message_start names claude-test
     await first;
     await until(() => s.reservedUsd() === 0);
-    expect(s.spentUsd()).toBeCloseTo(bound, 12);
+    expect(s.spentUsd()).toBeCloseTo(bound + PREFLIGHT_COST, 12);
     expect(s.requests[0]!.error).toContain('claude-test');
     expect(s.halted(), 'the run reads the mismatch as its failure').toContain('claude-test');
     const second = await post(s, 100, 1_000, true);
@@ -415,6 +436,110 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
     expect(up.asked[0]).not.toHaveProperty('stream');
     expect(up.headers[0]!.authorization).toBe('Bearer marker');
     expect(s.spentUsd()).toBeCloseTo((8 * 1 + 1 * 5) / 1_000_000, 12);
+  });
+
+  it('preflights by itself before its first forward, once, and not at all for a run that forwards nothing', async () => {
+    const up = await counting(1_000);
+    const scripted = await guard(up, 0.1, /^claude-test$/, { script: () => textTurn('scripted') });
+    expect((await post(scripted, 100, 1_000, true)).status).toBe(200);
+    expect(up.preflights, 'a scripted answer pays nothing').toBe(0);
+    const s = await guard(up, 0.1, /^claude-test$/);
+    const first = post(s, 100, 1_000, true);
+    const second = post(s, 100, 1_000, true);
+    await until(() => up.messages === 2);
+    expect(up.preflights, 'one preflight, before the first forward').toBe(1);
+    expect(s.spentUsd()).toBeCloseTo(PREFLIGHT_COST, 12);
+    up.release(sse(USAGE, true));
+    up.release(sse(USAGE, true));
+    await Promise.all([first, second]);
+  });
+
+  it('refuses every forward where its own preflight finds another model', async () => {
+    const up = await counting(1_000, 'claude-haiku-4-5-20251001');
+    const s = await guard(up, 0.1, /^claude-test$/);
+    const answer = await post(s, 100, 1_000, true);
+    expect(answer.status).toBe(400);
+    expect(answer.text).toContain('claude-haiku-4-5-20251001');
+    expect(up.messages).toBe(0);
+    expect(s.halted()).toContain('claude-haiku-4-5-20251001');
+  });
+
+  it('holds the requests in flight together to its in-flight cap: one is admitted up to it, the next refused past it', async () => {
+    const up = await counting(1_000);
+    // 1,000 tokens counted: (1,100 + 1,024) at US$2 and 100 of answer at US$5, about US$0.0047 a request
+    const s = await guard(up, 1, undefined, { inFlightCapUsd: 0.01 });
+    const first = post(s, 100, 1_000, true);
+    const second = post(s, 100, 1_000, true);
+    await until(() => up.messages === 2);
+    expect(s.reservedUsd()).toBeLessThanOrEqual(0.01);
+    const third = await post(s, 100, 1_000, true);
+    expect(third.status, 'a third would pass the in-flight cap').toBe(400);
+    expect(third.text).toContain('in flight');
+    expect(up.messages).toBe(2);
+    up.release(sse(USAGE, true));
+    up.release(sse(USAGE, true));
+    await Promise.all([first, second]);
+  });
+
+  it('bounds what the count does not take by its bytes: a field the request forwards outside the counted set raises its bound', async () => {
+    const up = await counting(1_000);
+    const s = await guard(up, 1);
+    const plain = post(s, 100, 1_000, true);
+    await until(() => up.messages === 1);
+    const without = s.requests[0]!.forwarded!.boundUsd;
+    const big = postBody(s, { model: 'x', stream: true, max_tokens: 100, tools: [{ name: 'Bash' }], messages: [{ role: 'user', content: 'p' }], output_config: { format: { schema: 'q'.repeat(50_000) } } });
+    await until(() => up.messages === 2);
+    expect(up.counted[1]).not.toHaveProperty('output_config');
+    expect(s.requests[1]!.forwarded!.boundUsd - without, 'its 50,000 bytes as tokens at US$2').toBeGreaterThanOrEqual((50_000 * 2) / 1_000_000);
+    up.release(sse(USAGE, true));
+    up.release(sse(USAGE, true));
+    await Promise.all([plain, big]);
+  });
+
+  it('at its finish takes nothing more, waits for what is in flight, and books what is still out at its bound, halting', async () => {
+    const up = await counting(1_000);
+    const s = await guard(up, 1);
+    const settled = post(s, 100, 1_000, true);
+    const late = post(s, 100, 1_000, true);
+    await until(() => up.messages === 2);
+    const bound = s.reservedUsd() / 2;
+    const finishing = s.finish(300);
+    up.release(sse(USAGE, true)); // one settles within the wait
+    const after = await post(s, 100, 1_000, true);
+    expect(after.status, 'nothing is taken once the run finishes').toBe(503);
+    expect(s.requests[2]!.answered).toBe('closed');
+    await finishing;
+    await settled;
+    expect(s.reservedUsd()).toBe(0);
+    expect(s.spentUsd()).toBeCloseTo((10 * 1 + 20 * 5) / 1_000_000 + bound, 12);
+    expect(s.halted()).toContain('in flight');
+    up.release(sse(USAGE, true));
+    await late;
+  });
+
+  it('fails a preflight whose answer carries no usage, and books a preflight sent but broken off, halting both', async () => {
+    const noUsage = createServer((req: IncomingMessage, res: ServerResponse) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ type: 'message', model: 'claude-test', content: [] }));
+      });
+    });
+    const broken = createServer((req: IncomingMessage) => {
+      req.resume();
+      req.on('end', () => req.socket.destroy());
+    });
+    for (const server of [noUsage, broken]) {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      closers.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+    }
+    const a = await guard({ url: `http://127.0.0.1:${(noUsage.address() as AddressInfo).port}` }, 0.1, /^claude-test$/);
+    await expect(a.preflight({})).rejects.toThrow(/usage/);
+    expect(a.halted()).toContain('usage');
+    const b = await guard({ url: `http://127.0.0.1:${(broken.address() as AddressInfo).port}` }, 0.1, /^claude-test$/);
+    await expect(b.preflight({})).rejects.toThrow();
+    expect(b.spentUsd(), 'sent, so it may have been billed: its bound booked').toBeGreaterThan(0);
+    expect(b.halted()).not.toBeNull();
   });
 
   it('refuses to start where the preflight’s answer names another model, and forwards nothing after it', async () => {
