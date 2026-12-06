@@ -14,14 +14,20 @@ const line = (key: string) => ({ v: 1, key, act: 'done', task: 't1' });
 
 /** A hub whose index the test sets, and which answers a press read by its key from `views`. */
 function stand() {
-  const state = { presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[] };
+  const state = { presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[], failLines: new Set<string>(), holdLines: Promise.resolve() as Promise<unknown> };
   const index = (): StoreIndex => ({ v: 1, machine: M, heard: AT, silent: false, kinds: [], presses: state.presses });
   const quiet: FeedSocket = { send: () => {}, close: () => {}, listen: () => {} };
   const client = {
     machines: async () => ({ v: 1, machines: [{ ref: M, name: 'studio', store: true }] }),
     index: async () => index(),
     fate: async (_ref: string, key: string) => (state.asked.push(key), state.views.get(key)!),
-    pressLines: async (_ref: string, key: string) => (state.linesAsked.push(key), state.views.get(key)!),
+    pressLines: async (_ref: string, key: string) => {
+      state.linesAsked.push(key);
+      if (state.failLines.has(key)) throw new Error('the read failed');
+      const answer = state.views.get(key)!;
+      await state.holdLines;
+      return answer;
+    },
     feed: async () => quiet,
   } as unknown as StoreClient;
   const copy = new LiveCopy(client, { reReadMs: 3_600_000, log: () => {} });
@@ -97,6 +103,53 @@ describe('a part’s presses', () => {
     state.presses = [summary('press-0005', 'waiting')];
     await copy.refresh();
     expect(state.linesAsked).toEqual(['press-0005', 'press-0005']);
+    copy.stop();
+  });
+
+  it('never take a fate back: a read with lines that left before a cancel was noted keeps its lines and leaves the press cancelled', async () => {
+    const { state, copy } = stand();
+    copy.start();
+    await copy.refresh();
+    state.presses = [summary('press-0008', 'waiting')];
+    state.views.set('press-0008', view({ key: 'press-0008', state: 'waiting' }, [line('line-0008')]));
+    let release!: () => void;
+    state.holdLines = new Promise<void>((resolve) => (release = resolve));
+    const reading = copy.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const cancelled: PressFate = { key: 'press-0008', state: 'answered', at: AT, end: 'cancelled' };
+    copy.noteFate(M, view(cancelled));
+    release();
+    await reading;
+    expect(copy.presses(M, 'task')).toMatchObject([{ key: 'press-0008', lines: [line('line-0008')], standing: cancelled }]);
+    copy.stop();
+  });
+
+  it('never draw a press known to have arrived as unknown again, once the hub forgets it', async () => {
+    const { state, copy } = stand();
+    copy.start();
+    await copy.refresh();
+    copy.noteSent(M, { key: 'press-0009', kind: 'task', record: 't1', lines: [line('line-0009')], arrival: 'unknown' });
+    state.presses = [summary('press-0009', 'waiting')];
+    await copy.refresh();
+    state.presses = [];
+    await copy.refresh();
+    expect(copy.presses(M, 'task')).toEqual([]);
+    copy.stop();
+  });
+
+  it('read every other open press’s lines where one read fails, and ask that one again at the next read', async () => {
+    const { state, copy } = stand();
+    copy.start();
+    await copy.refresh();
+    state.presses = [summary('press-0010', 'waiting'), summary('press-0011', 'waiting')];
+    state.views.set('press-0010', view({ key: 'press-0010', state: 'waiting' }, [line('line-0010')]));
+    state.views.set('press-0011', view({ key: 'press-0011', state: 'waiting' }, [line('line-0011')]));
+    state.failLines.add('press-0010');
+    await copy.refresh();
+    expect(copy.presses(M, 'task').map((p) => p.lines)).toEqual([null, [line('line-0011')]]);
+    state.failLines.clear();
+    await copy.refresh();
+    expect(copy.presses(M, 'task').map((p) => p.lines)).toEqual([[line('line-0010')], [line('line-0011')]]);
     copy.stop();
   });
 });

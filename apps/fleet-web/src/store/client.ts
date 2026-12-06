@@ -191,7 +191,7 @@ export class StoreClient {
   }
 
   /** A press of the member's read by its key with its lines, which the hub gives while it waits or is handed (MAWS
-   * #1087, built as #1090); a hub of before, or an answered press, answers without them. Only this read asks for them. */
+   * issue 1087, built as 1090); a hub of before, or an answered press, answers without them. Only this read asks for them. */
   pressLines(ref: string, key: string): Promise<StorePressView> {
     return this.#call(storePressLinesPath(ref, key), {}, isStorePressView);
   }

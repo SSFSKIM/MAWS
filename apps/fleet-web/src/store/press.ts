@@ -46,7 +46,7 @@ export type PressDeps = {
   client: StoreClient;
   session: FleetSession;
   /** Told each fate the page is answered, so it shows before the index is read again, and each press sent as it settled. */
-  copy?: Partial<Pick<LiveCopy, 'noteFate' | 'noteSent'>>;
+  copy?: Partial<Pick<LiveCopy, 'noteFate' | 'noteSent' | 'live'>>;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
 };
@@ -62,6 +62,9 @@ export type Pressing = {
   /** A press of unknown arrival sent again: the same bytes under the same key. What came of it shows in the copy. */
   again(key: string): void;
 };
+
+/** A press asked of a session that has ended: nothing was sent. */
+const SIGNED_OUT = 'Signed out: nothing was sent.';
 
 /** What a refusal says, in the hub's words where it gave some. */
 export function refusalWords(error: unknown): string {
@@ -80,6 +83,16 @@ export function pressing(deps: PressDeps): Pressing {
   /** The retries of presses of unknown arrival, by key; and those being sent again now. */
   const unknown = new Map<string, () => Promise<{ key: string }>>();
   const resending = new Set<string>();
+  /** The session's copy runs: once it stopped, nothing more is sent and no retry is kept. */
+  const live = () => deps.copy?.live?.() ?? true;
+  /** Tells the copy, whose listeners never decide what became of a press. */
+  const tell = (what: string, telling: () => void) => {
+    try {
+      telling();
+    } catch (error) {
+      console.warn(`fleet: telling the copy of ${what}`, error);
+    }
+  };
 
   const acts: Pressing = {
     async pressAct(act) {
@@ -108,7 +121,7 @@ export function pressing(deps: PressDeps): Pressing {
         try {
           // Asked first: `copy?.noteFate(…)` would skip its arguments, the request among them, where there is no copy.
           const { view } = await client.press(act.machine, text);
-          deps.copy?.noteFate?.(act.machine, view);
+          tell(press.key, () => deps.copy?.noteFate?.(act.machine, view));
           return true;
         } catch (error) {
           if (error instanceof StoreUnreachable) {
@@ -122,7 +135,7 @@ export function pressing(deps: PressDeps): Pressing {
       const found = async (): Promise<boolean> => {
         try {
           const view = await client.fate(act.machine, press.key);
-          deps.copy?.noteFate?.(act.machine, view);
+          tell(press.key, () => deps.copy?.noteFate?.(act.machine, view));
           return true;
         } catch (error) {
           if ((error instanceof StoreRefused && error.error === 'not-found') || error instanceof StoreUnreachable) return false;
@@ -146,15 +159,17 @@ export function pressing(deps: PressDeps): Pressing {
           if (await send()) return done;
           if (now() + RESEND_MS > until) break;
           await wait(RESEND_MS);
-          // A tab suspended in the wait sends nothing past its minute.
+          // A tab suspended in the wait sends nothing past its minute; a session that ended meanwhile, nothing more.
           if (now() > until) break;
+          if (!live()) throw unknown();
         }
         // Past the minute the hub takes a press in, by the page's clock.
         if (now() <= until) await wait(until - now() + 1);
+        if (!live()) throw unknown();
         if (await found()) return done;
       } catch (error) {
         // Refused only where nothing of it can have arrived: no send before went unanswered.
-        if (!unanswered) throw error;
+        if (error instanceof PressUnknown || !unanswered) throw error;
       }
       throw unknown();
     },
@@ -162,13 +177,13 @@ export function pressing(deps: PressDeps): Pressing {
     async cancelPress(machine, key) {
       try {
         const view = await client.cancel(machine, key);
-        deps.copy?.noteFate?.(machine, view);
+        tell(key, () => deps.copy?.noteFate?.(machine, view));
         return view.fate;
       } catch (error) {
         if (!(error instanceof StoreRefused && (error.error === 'handed' || error.error === 'answered'))) throw error;
         // Too late to cancel: what kept it is what the page shows.
         const view = await client.fate(machine, key);
-        deps.copy?.noteFate?.(machine, view);
+        tell(key, () => deps.copy?.noteFate?.(machine, view));
         return view.fate;
       }
     },
@@ -181,20 +196,23 @@ export function pressing(deps: PressDeps): Pressing {
     },
 
     async press(act) {
-      const sent = (key: string, arrival: 'recorded' | 'unknown') => deps.copy?.noteSent?.(act.machine, { key, kind: act.kind, record: act.record, lines: act.lines, arrival });
+      if (!live()) return { sent: 'no', message: SIGNED_OUT };
+      const sent = (key: string, arrival: 'recorded' | 'unknown') => tell(key, () => deps.copy?.noteSent?.(act.machine, { key, kind: act.kind, record: act.record, lines: act.lines, arrival }));
+      let pressed: { key: string };
       try {
-        const { key } = await acts.pressAct(act);
-        sent(key, 'recorded');
-        return { sent: 'recorded', press: key };
+        pressed = await acts.pressAct(act);
       } catch (error) {
         if (!(error instanceof PressUnknown)) return { sent: 'no', message: refusalWords(error) };
-        unknown.set(error.key, error.retry);
+        if (live()) unknown.set(error.key, error.retry);
         sent(error.key, 'unknown');
         return { sent: 'unknown', press: error.key };
       }
+      sent(pressed.key, 'recorded');
+      return { sent: 'recorded', press: pressed.key };
     },
 
     again(key) {
+      if (!live()) return unknown.clear();
       const retry = unknown.get(key);
       if (retry === undefined || resending.has(key)) return;
       resending.add(key);

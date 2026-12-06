@@ -8,7 +8,6 @@ import { checkAttached, inTurn, STAGE_LET_GO } from '@shared/attached-files/stag
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { BoardActLineSchema, BoardTaskSchema, setTakesReopen, type BoardActLine } from '@shared/task-board/model';
 import type { StorePress } from '@shared/store-host/host';
-import type { TaskBody } from '@shared/task-store/records';
 import type { StoreBoardHost } from '../../../../../src/renderer/src/task-board';
 import { openTab } from '../../frames/host';
 import type { StoreCopy } from '../../store/copy';
@@ -30,10 +29,13 @@ export type BoardHostDeps = {
  * record read, which the copy replaces when its digest moves. M7b: this must agree with `boardOfCopy`'s reading of the
  * same record (a stub; a body under `status.set`), and gives way to it where they differ. */
 const reads = new WeakMap<StoreRead, boolean>();
+/** What the host reads of a task record's body (H3's `TaskBody`, src/shared/task-store/records.ts, whose module is
+ * Node's and so stays out of the page's typecheck). */
+type TaskBodyRead = { task?: unknown; wakesMaws?: unknown };
 function readsWhole(record: StoreRead): boolean {
   let whole = reads.get(record);
   if (whole === undefined) {
-    const body = record.body as Partial<TaskBody>;
+    const body = record.body as TaskBodyRead;
     whole = !isStoreStub(record.body) && BoardTaskSchema.safeParse(body.task).success;
     reads.set(record, whole);
   }
@@ -76,7 +78,7 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
     get wakesMawsSessions() {
       // One for the machine as of its sync: every record of it carries the same.
       for (const record of records()) {
-        const wakes = (record.body as Partial<TaskBody>).wakesMaws;
+        const wakes = (record.body as TaskBodyRead).wakesMaws;
         if (typeof wakes === 'boolean') return wakes;
       }
       return false;

@@ -175,6 +175,39 @@ describe('a press as a component’s host answers it', () => {
   });
 });
 
+describe('a press and the session’s copy', () => {
+  it('is recorded whatever the copy’s listeners do with being told it', async () => {
+    const road = scripted(() => null, () => down());
+    const throwing = () => {
+      throw new Error('a listener failed');
+    };
+    const acts = pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait, copy: { noteFate: throwing, noteSent: throwing } });
+    expect(await acts.press(act)).toMatchObject({ sent: 'recorded' });
+    expect(road.sent).toHaveLength(1);
+  });
+
+  it('sends nothing once the copy stopped: a press is not sent, a resend in its wait stops, and `again` sends nothing more', async () => {
+    let running = true;
+    const copy = { live: () => running };
+    const idle = scripted(() => null, () => down());
+    running = false;
+    expect(await pressing({ client: idle.client, session: await session(), copy }).press(act)).toEqual({ sent: 'no', message: 'Signed out: nothing was sent.' });
+    expect(idle.sent).toEqual([]);
+
+    running = true;
+    const road = scripted(() => down(), () => new StoreRefused(404, 'not-found'));
+    // The session ends during the first wait between sends.
+    const acts = pressing({ client: road.client, session: await session(), now: road.now, copy, wait: async (ms) => ((running = false), road.wait(ms)) });
+    const pressed = await acts.press(act);
+    expect(pressed.sent).toBe('unknown');
+    expect(road.sent).toHaveLength(1);
+    expect(road.asked).toEqual([]);
+    acts.again((pressed as { press: string }).press);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(road.sent).toHaveLength(1);
+  });
+});
+
 async function until(ready: () => boolean): Promise<void> {
   for (let i = 0; i < 200 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
   if (!ready()) throw new Error('never');
