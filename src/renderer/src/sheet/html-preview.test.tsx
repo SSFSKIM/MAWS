@@ -98,6 +98,7 @@ describe('an HTML preview (E2, E9)', () => {
     await waitFor(() => expect(container.textContent).toContain('<div id="spaced">a block</div>'));
     expect(container.querySelector('#in-question, #in-context, #in-label, #in-description, #in-preview, #upper, #spaced, script, iframe')).toBeNull();
     expect((window as { __ran?: number }).__ran).toBeUndefined();
+    expect(host.frameAsks).toEqual([]);
     cleanup();
 
     const multi: SheetQuestion = { ...MOCKUPS, id: 'q10', handle: 'q10', multiSelect: true };
