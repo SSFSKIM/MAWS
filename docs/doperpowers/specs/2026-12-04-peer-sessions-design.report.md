@@ -4,7 +4,7 @@ Spec: [2026-12-04-peer-sessions-design.md](2026-12-04-peer-sessions-design.md). 
 
 ## Status
 
-All milestones are done: S1 in doperpowers, then M0 to M5 in MAWS. Every acceptance item passed (Progress, M5). The acceptance text is unchanged. Three rulings read an observable differently from its words: Decision Log 52 (proven by tests), 54 (item 10's listing clause) and 55 (item 17 by a closed drill-in). The branch's closing review runs at the xhigh rung (Decision Log 8, 46). Its findings and their fixes are recorded under the spec's Outcomes.
+All milestones are done: S1 in doperpowers, then M0 to M5 in MAWS. Every acceptance item passed (Progress, M5). The acceptance text is unchanged. Three rulings read an observable differently from its words: Decision Log 52 (proven by tests), 54 (item 10's listing clause) and 55 (item 17 by a closed drill-in). The branch's closing review ran at the xhigh rung (Decision Log 8, 46): 29 findings, fixed in two rounds of workers with a medium check after each, the rest in the tech-debt tracker; the account is under the spec's Outcomes, and the per-finding dispositions are in the commits from `673c40d3d` to `db5a8b2fb`.
 
 ## What landed
 
