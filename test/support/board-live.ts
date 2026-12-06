@@ -1247,6 +1247,59 @@ export function wordsInLogProblems(events: LogEvent[], words: readonly string[])
   return events.flatMap((e) => (typeof e.text === 'string' ? words.filter((w) => w !== '' && (e.text as string).includes(w)).map((w) => `${eventId(e)} holds “${w}”`) : []));
 }
 
+/** What a step reads before and after an act: every task's sendings and the log, read together. */
+export interface MadeReading {
+  sendings: Sendings;
+  log: LogEvent[];
+}
+
+/** The rig's own line, said from its shell between a step's two readings (logControlProblems). */
+export interface ControlLine {
+  writer: string;
+  seq: number;
+  text: string;
+}
+
+/** The one outcome key `task` holds that `before` did not (what an act made of it), or what is wrong instead. */
+export function oneMadeKey(before: Sendings, task: SendingTask): { key: string | null; problems: string[] } {
+  return { key: task.outcomes?.[0]?.key ?? null, problems: [] }; // RED: not yet built
+}
+
+/**
+ * What is wrong where an act must have made nothing between two readings (M6's steps 4 to 7, both rigs): the log
+ * reader calibrated by the rig's own line (logControlProblems), and no outcome key, sending record or `tasks` notice
+ * made or moved (reopenMadeProblems). [] for none.
+ */
+export function nothingMadeProblems(before: MadeReading, after: MadeReading, ownLine: ControlLine): string[] {
+  return reopenMadeProblems(before, after); // RED: not yet built
+}
+
+/**
+ * What is wrong with what another session's done or reopen made between two readings (M6's steps 3 and 7, both rigs):
+ * the outcome `key` of `task` and no other, no sending record moved, the log reader calibrated by the rig's own line,
+ * and one new `tasks` notice, the act's form for `task`, to the asker alone (doneNoticeProblems). [] for none.
+ */
+export function sessionActMadeProblems(before: MadeReading, after: MadeReading, ownLine: ControlLine, want: { task: string; key: string; kind: 'session-done' | 'session-reopen'; asker: string }): string[] {
+  return movedSendingProblems(before.sendings, after.sendings); // RED: not yet built
+}
+
+/** A card's history entry as a rig reads it from the drawn card: its kind, its closer where it has one, its text, and whether a line on a sending stands under it. */
+export interface DrawnEntry {
+  kind: string | null;
+  closer: string | null;
+  text: string;
+  sent: boolean;
+}
+
+/**
+ * What is wrong with the history of a task another session reopened (K56, K59): an entry for the closing the reopen
+ * undid, of `closer` and holding each of `closing`'s words; after it, the reopen's comment; and under that, where
+ * `sent`, the line on what was sent. [] when it reads so.
+ */
+export function reopenedHistoryProblems(history: readonly DrawnEntry[], want: { closer: string; closing: readonly string[]; comment: string; sent?: boolean }): string[] {
+  return []; // RED: not yet built
+}
+
 /**
  * What is wrong with a start line's sentence that begins `head` ("Other sessions marked tasks you assigned done: ", …):
  * the line is there and its list names each of `named` whole (the ids, before ". Read one" or "(and …"); and no

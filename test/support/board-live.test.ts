@@ -19,6 +19,7 @@ import {
   LATER_SETS, OLDER_SMINOS, olderSminosProblem, pinnedSet, releasedSetProblem, shownFilePath,
   dayAfter, dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, runShellDeferrals, SET_B8, shellDeferralProblems, shellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn,
   dismissedProblems, movedSendingProblems, newOutcomeKeys, OTHERS_DONE, OTHERS_REOPENED, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type ClosedStoreTask,
+  nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems,
 } from './board-live';
 import { SET_DEFERS, SET_DISMISS, SET_REOPENS } from '@shared/task-board/model';
 
@@ -1063,6 +1064,51 @@ describe('B8’s M6 steps: who closed a task, what a session’s done and reopen
     const moved = sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', shown: { session: S } }] }]);
     expect(movedSendingProblems(before, moved)).toEqual([`t7.1: what was sent for it moved, from {"send":null,"shown":null,"retold":null} to {"send":null,"shown":{"session":"${S}"},"retold":null}`]);
     expect(movedSendingProblems(before, sendingsOf([{ id: 't7', outcomes: [] }]))).toEqual(['t7 no longer has its outcome t7.1']);
+  });
+
+  describe('what an act made between two readings, and a reopened task’s history: one reading of them for both rigs', () => {
+    const own = { writer: 'm/human', seq: 5, text: 'the run’s own line' };
+    const ownEvent: LogEvent = { writer: own.writer, seq: own.seq, kind: 'say', text: own.text };
+    const reopenNotice = (to: string, task = 't7', seq = 6): LogEvent => ({ writer: 'm/human', seq, kind: 'human', notice: 'tasks', to: [{ session: to }], text: `[tasks v6] Another session reopened ${task}, a task you assigned. Its comment is in the task: sminos task show ${task}` });
+    const before = { sendings: sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', send: { state: 'sent' } }] }, { id: 't8', outcomes: [] }]), log: [] as LogEvent[] };
+    const reopened = sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', send: { state: 'sent' } }, { key: 't7.2', send: { state: 'sent' } }] }, { id: 't8', outcomes: [] }]);
+    const want = { task: 't7', key: 't7.2', kind: 'session-reopen' as const, asker: S };
+
+    it('takes the one outcome key a task holds that the first reading did not', () => {
+      expect(oneMadeKey(before.sendings, { id: 't7', outcomes: [{ key: 't7.1' }, { key: 't7.2' }] })).toEqual({ key: 't7.2', problems: [] });
+      expect(oneMadeKey(before.sendings, { id: 't7', outcomes: [{ key: 't7.1' }] })).toEqual({ key: null, problems: ['t7 has 0 new outcomes, not one: none'] });
+      expect(oneMadeKey(before.sendings, { id: 't8', outcomes: [{ key: 't8.1' }, { key: 't8.2' }] }).problems).toEqual(['t8 has 2 new outcomes, not one: t8.1, t8.2']);
+    });
+
+    it('reads another session’s act as that outcome and no other, nothing moved, the reader calibrated, one notice of its form to the asker', () => {
+      const after = { sendings: reopened, log: [ownEvent, reopenNotice(S)] };
+      expect(sessionActMadeProblems(before, after, own, want)).toEqual([]);
+      expect(sessionActMadeProblems(before, after, own, { ...want, key: 't7.3' }), 'another key').toEqual(['the outcomes made are [{"task":"t7","key":"t7.2"}], not t7.3 of t7 alone']);
+      const moved = sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', send: { state: 'due' } }, { key: 't7.2', send: { state: 'sent' } }] }, { id: 't8', outcomes: [] }]);
+      expect(sessionActMadeProblems(before, { ...after, sendings: moved }, own, want)[0]).toMatch(/^t7\.1: what was sent for it moved/);
+      expect(sessionActMadeProblems(before, { ...after, log: [reopenNotice(S)] }, own, want), 'the reader saw not the rig’s own line').toEqual([expect.stringMatching(/did not see the rig’s own message/)]);
+      expect(sessionActMadeProblems(before, { ...after, log: [ownEvent, reopenNotice(S2)] }, own, want), 'to another session').toEqual([expect.stringMatching(/not the asker/)]);
+      expect(sessionActMadeProblems(before, { ...after, log: [ownEvent, reopenNotice(S), reopenNotice(S, 't7', 7)] }, own, want), 'two notices').toEqual([expect.stringMatching(/2 new events, not one/)]);
+      expect(sessionActMadeProblems(before, after, own, { ...want, kind: 'session-done' }), 'another form').toEqual([expect.stringMatching(/is not the notice of/)]);
+    });
+
+    it('reads an act that made nothing: the reader calibrated, no outcome, sending or notice made or moved', () => {
+      expect(nothingMadeProblems(before, { ...before, log: [ownEvent] }, own)).toEqual([]);
+      expect(nothingMadeProblems(before, { ...before, log: [] }, own)).toEqual([expect.stringMatching(/did not see the rig’s own message/)]);
+      expect(nothingMadeProblems(before, { sendings: reopened, log: [ownEvent, reopenNotice(S)] }, own)).toEqual(['t7 has an outcome it did not have: t7.2', 'the log holds a tasks notice it did not hold: m/human#6']);
+    });
+
+    it('holds a reopened task’s history to the closing it undid, with its words, then the comment, the line on what was sent under it where asked', () => {
+      const closed = { kind: 'closed', closer: 'session', text: 'harbour-two marked it done  ran it', sent: true };
+      const comment = { kind: 'agent', closer: null, text: 'the console still asks', sent: true };
+      const read = { closer: 'session', closing: ['harbour-two', 'ran it'], comment: 'the console still asks', sent: true };
+      expect(reopenedHistoryProblems([{ kind: 'person', closer: null, text: 'asked', sent: false }, closed, comment], read)).toEqual([]);
+      expect(reopenedHistoryProblems([comment, closed], read)).toEqual(['the comment stands before the closing it undid: agent, closed (session)']);
+      expect(reopenedHistoryProblems([closed, { ...comment, sent: false }], read)).toEqual(['no line on what was sent stands under the comment']);
+      expect(reopenedHistoryProblems([closed, { ...comment, sent: false }], { closer: read.closer, closing: read.closing, comment: read.comment }), 'the line not asked for').toEqual([]);
+      expect(reopenedHistoryProblems([{ ...closed, closer: 'dismissed' }, comment], read)).toEqual(['no session closing holding ["harbour-two","ran it"] in the history: closed (dismissed), agent']);
+      expect(reopenedHistoryProblems([closed], read)).toEqual(['no comment holding “the console still asks” in the history: closed (session)']);
+    });
   });
 
   it('finds a session’s words in any event of the log', () => {

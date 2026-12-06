@@ -195,6 +195,23 @@ describe('the page’s board host', () => {
       expect(await deferring.act({ ...DEFER, text: 'something else' })).toEqual(DEFERRED);
       expect(sent, 'the line kept under its key, byte for byte').toEqual([[DEFER], [DEFER]]);
     });
+
+    it('judges the line kept under a key, not the one it is handed: a deferral kept is held whatever act comes under its key, and a done kept goes', async () => {
+      let takes = true;
+      const { host, api, sent } = harness(() => true, undefined, () => BUSY);
+      const deferring = withDefers(host, () => takes);
+      await deferring.act(DEFER);
+      takes = false;
+      const done = doneLine({ key: KEY, task: 't1', revision: 2, text: '', wake: null });
+      expect(await deferring.act(done), 'the deferral kept under the key is held').toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead });
+      expect(api.act).toHaveBeenCalledTimes(1);
+      const other = harness(() => true, undefined, () => BUSY);
+      const plain = withDefers(other.host, () => false);
+      await plain.act(done);
+      await plain.act(DEFER);
+      expect(other.sent, 'the done kept under the key goes again as it was').toEqual([[done], [done]]);
+      expect(sent).toEqual([[DEFER]]);
+    });
   });
 
   // The Task Board's B8 (§47, L36, L39): the board's view hands the page's host on with the store's word on dismissals too
@@ -246,6 +263,35 @@ describe('the page’s board host', () => {
       answer = DISMISSED;
       expect(await dismissing.act({ ...DISMISS, text: 'something else' })).toEqual(DISMISSED);
       expect(sent, 'the line kept under its key, byte for byte').toEqual([[DISMISS], [DISMISS]]);
+    });
+
+    it('judges the line kept under a key, not the one it is handed: a dismissal kept is held whatever act comes under its key, and a done kept goes', async () => {
+      let takes = true;
+      const { host, api, sent } = harness(() => true, undefined, () => BUSY);
+      const dismissing = withDismisses(withDefers(host, () => true), () => takes);
+      await dismissing.act(DISMISS);
+      takes = false;
+      const done = doneLine({ key: KEY, task: 't1', revision: 2, text: '', wake: null });
+      expect(await dismissing.act(done), 'the dismissal kept under the key is held').toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead });
+      expect(api.act).toHaveBeenCalledTimes(1);
+      expect(sent).toEqual([[DISMISS]]);
+      const other = harness(() => true, undefined, () => BUSY);
+      const plain = withDismisses(other.host, () => false);
+      await plain.act(done);
+      await plain.act(DISMISS);
+      expect(other.sent, 'the done kept under the key goes again as it was').toEqual([[done], [done]]);
+    });
+
+    it('forgets what it kept at a pairing’s change, so a line handed under a key then is judged as itself', async () => {
+      let takes = true;
+      const { host, sent, repair } = harness(() => true, undefined, () => BUSY);
+      const dismissing = withDismisses(host, () => takes);
+      const done = doneLine({ key: KEY, task: 't1', revision: 2, text: '', wake: null });
+      await dismissing.act(done);
+      repair();
+      takes = false;
+      expect(await dismissing.act(DISMISS), 'a new line under the new pairing, held').toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead });
+      expect(sent).toEqual([[done]]);
     });
   });
 
