@@ -63,6 +63,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/fleet-presses.test.ts', // Fleet View's FV2: the channel kind's presses, pressed while the daemon is off, on real timers against the hub's double
   'test/endpoint/fleet-store.local.test.ts', // Fleet View's FV2 M4: its acceptance with built mawsd daemons, a scripted sminos and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/store-file.local.test.ts', // the hosted store's H3 M1: the engine and desk-hub's Worker in Miniflare together with a file and a door, an endpoint in process given the kind made for H2's tests
+  'test/endpoint/task-store.local.test.ts', // the hosted store's H3 M5: its acceptance with built mawsd daemons, the board's stand-in and the store's scripted member, through desk-hub's Worker in Miniflare
   'src/mawsd/task-store-seam.test.ts', // the hosted store's H3 M2: the board seam's watch of the store's directory on real file events
   'test/endpoint/task-kind.test.ts', // the hosted store's H3 M3: the board kind's link wait and file copies on real timers
   'test/endpoint/task-sync.test.ts', // the hosted store's H3 M3: the board kind's reads and files on real timers against the hub's double

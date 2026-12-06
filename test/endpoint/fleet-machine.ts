@@ -69,6 +69,7 @@ export class CaptureProxy {
     readonly url: string,
     readonly bodies: Array<{ path: string; body: string }>,
     private readonly sockets: Set<Socket>,
+    private readonly away: { cut: boolean },
   ) {}
 
   static async start(upstream: string): Promise<CaptureProxy> {
@@ -76,7 +77,9 @@ export class CaptureProxy {
     const host = `${target.hostname}:${target.port}`;
     const bodies: Array<{ path: string; body: string }> = [];
     const sockets = new Set<Socket>();
+    const away = { cut: false };
     const server = createServer((req, res) => {
+      if (away.cut) return void req.socket.destroy();
       const chunks: Buffer[] = [];
       req.on('data', (chunk: Buffer) => chunks.push(chunk));
       req.on('end', () => {
@@ -94,6 +97,7 @@ export class CaptureProxy {
       });
     });
     server.on('upgrade', (req, socket: Socket, head: Buffer) => {
+      if (away.cut) return void socket.destroy();
       const up = connect(Number(target.port), target.hostname, () => {
         const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
         for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i]!.toLowerCase() === 'host' ? host : req.rawHeaders[i + 1]}`);
@@ -113,7 +117,17 @@ export class CaptureProxy {
       s.on('close', () => sockets.delete(s));
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-    return new CaptureProxy(server, `http://127.0.0.1:${(server.address() as { port: number }).port}`, bodies, sockets);
+    return new CaptureProxy(server, `http://127.0.0.1:${(server.address() as { port: number }).port}`, bodies, sockets, away);
+  }
+
+  /** The hub away from this machine (the hosted store's H3, M5): every connection ended, and each new one, until `mend`. */
+  cut(): void {
+    this.away.cut = true;
+    for (const s of this.sockets) s.destroy();
+  }
+
+  mend(): void {
+    this.away.cut = false;
   }
 
   /** The bodies uploaded from the `from`th on, joined: what a search for a literal string reads. */
