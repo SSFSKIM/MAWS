@@ -413,7 +413,8 @@ describe('retiring', () => {
       drawing: (work, waitMs) => b.env.drawing(async () => (order.push('draw lock'), await work().finally(() => order.push('draw unlock'))), waitMs),
     };
     expect(await retireSubscription({ env, client: s.client, grants })).toBe('let-go');
-    expect(order).toEqual(['draw lock', 'revoke', 'close shown Review the migration', 'clear badge', 'draw unlock', 'unsubscribe', 'DELETE https://push.test/1']);
+    // What is shown is closed and the badge cleared together, in either order, both under the lock after the revocation.
+    expect([...order.slice(0, 2), ...order.slice(2, 4).sort(), ...order.slice(4)]).toEqual(['draw lock', 'revoke', 'clear badge', 'close shown Review the migration', 'draw unlock', 'unsubscribe', 'DELETE https://push.test/1']);
   });
 
   it('clears the app’s badge where the grant cannot be revoked, and where what is shown cannot be closed', async () => {
