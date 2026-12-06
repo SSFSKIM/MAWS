@@ -12,13 +12,15 @@
 // control. Skipped without a build, as the endpoint's process scene is; class 1a builds first.
 //
 // Every machine's sessions are in a project whose id the hub's log plane takes, which sminos opens there, so the older
-// road lists them and can push (H4's "As built (M5)"). What the scene cannot see stays on the rig its clause names: the
+// road lists them and can push (H4's "As built (M5)"). Each case's machines leave the org at its end, as an admin retires
+// a machine, so the count a push carries (MS14) is the case's own machines' alone: 0 but where a case runs a counted kind
+// beside the message kind (the count seen whole, the last case). What the scene cannot see stays on the rig its clause names: the
 // frames on the hub's link (the proxy pipes the upgrade unread), the spine's loads, a session's record leaving
 // mid-judgment, a message first sent a day after its journaling, and the refusals of clause 12.
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { audienceDigest, canonicalize, storeIndexPath, storeMarksPath, storeStreamPath, type PressFate, type StoreIndex, type StoreIndexKind, type StoreIndexStream, type StoreRead } from 'org-protocol';
+import { audienceDigest, canonicalize, keyId, STORE_MEMBER_PATHS, storeIndexPath, storeMarksPath, storeStreamPath, type PressFate, type StoreIndex, type StoreIndexKind, type StoreIndexStream, type StoreRead } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { pressOfProof } from '@shared/message-store/reply';
 import { MESSAGE_STORE_MARKER } from '../../src/mawsd/message-seam';
@@ -29,6 +31,8 @@ import { StoreMember } from '../../apps/desk-hub/test/support/store-member';
 import { MAWSD, sleep, until, writeFakeTailnet, type HeldMember } from './fleet-machine';
 import { startMiniflareHub } from './miniflare-hub';
 import { MessageMachine, type MessageMachineOptions } from './message-machine';
+import { askedAll, storedQuestion } from './question-machine';
+import type { StoredState } from '../support/sheet-records';
 
 vi.setConfig({ testTimeout: 6 * 60_000, hookTimeout: 180_000 });
 
@@ -72,7 +76,18 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
-  for (const m of machines.splice(0)) await m.fleet.dispose();
+  const done = machines.splice(0);
+  for (const m of done) await m.fleet.dispose();
+  // retired as an admin retires a machine (H4's M6), so the hub asks it no more for a push's count: the count a later
+  // case reads is its own machines' alone
+  const refs = new Set(done.map((m) => m.ref).filter((ref) => ref !== ''));
+  const listed = org?.head.state.machines.filter((m) => refs.has(m.ref)) ?? [];
+  if (listed.length === 0) return;
+  const retired = await Promise.all(listed.map(async ({ ref, pub }) => ({ keyId: await keyId(pub), pub, notAfter: new Date().toISOString(), holder: { machine: ref } })));
+  await org.accept((s) => {
+    s.retired.push(...retired);
+    s.machines = s.machines.filter((m) => !refs.has(m.ref));
+  });
 });
 
 afterAll(async () => {
@@ -83,16 +98,18 @@ afterAll(async () => {
 // --- the scene ----------------------------------------------------------------------------------------------------
 
 /**
- * A machine whose sminos holds `members`, started and enrolled with the owner as its owner. With `linkLater` it enrolls
- * with the hub link refused, sminos linked, and the kind first syncs once the proxy is mended.
+ * A machine whose sminos holds `members`, started and enrolled with the owner as its owner; `seed` fills its sminos home
+ * first. With `linkLater` it enrolls with the hub link refused, sminos linked, and the kind first syncs once the proxy is
+ * mended.
  */
-async function machine(base: string, members: HeldMember[], options: MessageMachineOptions & { linkLater?: boolean } = {}): Promise<MessageMachine> {
+async function machine(base: string, members: HeldMember[], options: MessageMachineOptions & { linkLater?: boolean; seed?: (m: MessageMachine) => void } = {}): Promise<MessageMachine> {
   const name = `${base}-${++made}`; // a name, and a profile, of its own
-  const { linkLater, ...rest } = options;
+  const { linkLater, seed, ...rest } = options;
   const m = await MessageMachine.create(scratch, preload, hub, name, { project: PROJECT, relay: true, ...rest });
   machines.push(m);
   onTestFailed(() => void process.stdout.write(`--- ${name}'s mawsd log\n${m.log()}\n`));
   for (const member of members) m.fleet.put(member);
+  seed?.(m);
   await m.fleet.start();
   if (linkLater === true) m.proxy.refuseLink();
   await m.fleet.enroll(org, [owner.id]);
@@ -108,9 +125,9 @@ const writerOf = (m: MessageMachine, id: string) => `${m.name}/${id}`;
 
 type Sent = { session: string; seq: number; text: string; from: string; at: string; src: string };
 let srcs = 0;
-/** sminos sends a `host` message of `session` at `seq`, by its alias unless `from` says otherwise, written a moment ago. */
-function send(m: MessageMachine, sessionId: string, seq: number, text: string, from = m.fleet.members.get(sessionId)!.alias): Sent {
-  const sent = { session: sessionId, seq, text, from, at: new Date(Date.now() - 1_000).toISOString(), src: `toolu_01Message${String(++srcs).padStart(4, '0')}` };
+/** sminos sends a `host` message of `session` at `seq`, by its alias unless `from` says otherwise, written `ago` ms ago. */
+function send(m: MessageMachine, sessionId: string, seq: number, text: string, from = m.fleet.members.get(sessionId)!.alias, ago = 1_000): Sent {
+  const sent = { session: sessionId, seq, text, from, at: new Date(Date.now() - ago).toISOString(), src: `toolu_01Message${String(++srcs).padStart(4, '0')}` };
   m.fleet.host(sessionId, seq, { text, from, ts: sent.at, src: sent.src });
   return sent;
 }
@@ -182,15 +199,22 @@ async function settledPushes(m: MessageMachine, from: number): Promise<Pushed[]>
   return pushesOf(m, from);
 }
 /**
- * The count a push carries is the hub's sum across the owner's machines (MS14), seen whole in its own case; each other
- * case compares a push without it.
+ * The store's push for a bold-italic message: its record, the session, the alias that sent it, its sentence, and the
+ * owner's count (MS14): 0 where none of the case's machines counts anything, since each case's machines alone are in
+ * the org.
  */
-const counted = (pushed: Pushed[]) => pushed.map(({ to, payload }) => ({ to, payload: Object.fromEntries(Object.entries(payload).filter(([field]) => field !== 'waiting')) }));
-/** The store's push for a bold-italic message: its record, the session, the alias that sent it and its sentence. */
-const notice = (m: MessageMachine, sent: Sent, line: string): Pushed => ({
+const notice = (m: MessageMachine, sent: Sent, line: string, waiting = 0): Pushed => ({
   to: 'store',
-  payload: { v: 1, store: 'notice', machine: m.ref, name: m.name, kind: KIND, record: `${PROJECT}/${writerOf(m, sent.session)}/${sent.seq}`, notice: 'bold-italic', line, session: sent.session, alias: sent.from },
+  payload: { v: 1, store: 'notice', machine: m.ref, name: m.name, kind: KIND, record: `${PROJECT}/${writerOf(m, sent.session)}/${sent.seq}`, notice: 'bold-italic', line, session: sent.session, alias: sent.from, waiting },
 });
+/** The lists of `kind` machine `m` sent, in order, as uploaded. */
+const listsOf = (m: MessageMachine, kind: string) =>
+  m.proxy.bodies
+    .filter((b) => b.path === '/machine/store/list')
+    .map((b) => JSON.parse(b.body) as { kind: string; status: { waits?: Array<{ owners: string[]; count: number }> } & Record<string, unknown> })
+    .filter((l) => l.kind === kind);
+/** A sheet record with nothing in it: no question, no outcome, nothing closed. */
+const calm = (state: StoredState): StoredState => ({ ...state, questions: [], closed: {}, pending: [], nextId: 1 });
 const wrote = (m: MessageMachine, id: string): Pushed => ({ to: 'phone', payload: { project: PROJECT, machine: m.ref, session: id, kind: 'wrote' } });
 
 /** The hub lists `sessionId` of machine `m` (the older road names its owners from it). */
@@ -283,14 +307,16 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
     expect(await settledPushes(m, from)).toEqual([]);
     expect(deliveries(from)).toEqual({ store: 0, phone: 0 });
 
-    // 6: one push for an ask, naming the thread's alias and quoting the sentence; none for a "⚠ Critical" report
+    // 6: one push for an ask, naming the alias the thread wrote under (the event's `from`, not the listing's) and quoting
+    // the whole sentence that holds the bold italics; none for a "⚠ Critical" report
     from = hub.pushes.length;
-    const ask = send(m, T, 3, 'Tests pass. ***Can I push to main?*** The diff is small.');
+    const ask = send(m, T, 3, 'Tests pass. Can I ***push to main*** before the freeze? The diff is small.', 'billing-thread');
+    expect(ask.from).not.toBe(m.fleet.members.get(T)!.alias);
     send(m, T, 4, '⚠ Critical: the deploy to the runner failed twice.');
     await copyWhen(m, (c) => recordsOf(c, m, T).length === 4, 'the ask and the report on the copy');
     const pushed = await settledPushes(m, from);
     expect(deliveries(from)).toEqual({ store: 1, phone: 0 });
-    expect(counted(pushed)).toEqual([notice(m, ask, 'Can I push to main?')]);
+    expect(pushed).toEqual([notice(m, ask, 'Can I push to main before the freeze?')]);
 
     // none again: the same message sent again by sminos, a reconnect (a list sent again), and a daemon started again
     from = hub.pushes.length;
@@ -305,6 +331,25 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
     expect(seqsOf(again, m, T)).toEqual([1, 2, 3, 4]);
     expect(await settledPushes(m, from)).toEqual([]);
     expect(deliveries(from)).toEqual({ store: 0, phone: 0 });
+
+    // 6: a message first sent more than a day after it was journaled raises none. With the hub away an ask is journaled
+    // with its notice; with the daemon stopped it is made to have been journaled a day and an hour ago, before its first
+    // upload. (The fresh ask above is the control.)
+    from = hub.pushes.length;
+    m.proxy.cut();
+    await linkDown(m);
+    const late = send(m, T, 5, 'Overnight the canary failed. Should I ***roll the release back*** before anyone wakes?', 'billing-thread', 2 * DAY_MS);
+    await until(() => m.journal().find((line) => line.seq === 5 && line.writer === writerOf(m, T)), 'the late ask journaled');
+    expect(m.journal().find((line) => line.seq === 5 && line.writer === writerOf(m, T))!.notice).toEqual({ line: 'Should I roll the release back before anyone wakes?', alias: late.from });
+    await m.fleet.stop();
+    m.journaledAt(writerOf(m, T), 5, new Date(Date.now() - DAY_MS - 3_600_000).toISOString());
+    m.proxy.mend();
+    await m.fleet.start();
+    const aged = await copyWhen(m, (c) => recordsOf(c, m, T).length === 5, 'the late ask on the copy');
+    expect(recordsOf(aged, m, T)[4]!.body).toMatchObject({ text: late.text, from: late.from });
+    expect(recordsOf(aged, m, T)[4]!.envelope.notice).toBeUndefined();
+    await settledPushes(m, from);
+    expect(deliveries(from).store).toBe(0);
 
     // 10: the read mark by stream. The browser's session writes one for T's stream; the app's way reads it in the index,
     // and B's is as it was
@@ -377,12 +422,12 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
   it('9: the hub’s copy removed comes back whole and pushes nothing; the switch unset after it was on withdraws the copy and empties the journal', async () => {
     const T = session(0x901);
     const m = await machine('message-kept', [held(T)]);
-    await listed(m, T);
+    await Promise.all([listed(m, T), copyWhen(m, (c) => c.kind !== undefined && c.streams.size === 0, 'the kind’s empty first list')]);
     const start = hub.pushes.length;
     const asked = send(m, T, 1, 'The migration ran. ***Should I drop the old table?***');
     const told = send(m, T, 2, 'The old table is still there.');
     const synced = await copyWhen(m, (c) => recordsOf(c, m, T).length === 2, 'both messages on the copy');
-    expect(counted(await settledPushes(m, start)).filter((p) => p.to === 'store')).toEqual([notice(m, asked, 'Should I drop the old table?')]);
+    expect((await settledPushes(m, start)).filter((p) => p.to === 'store')).toEqual([notice(m, asked, 'Should I drop the old table?')]);
 
     // the hub's copy removed: the machine away meanwhile, the Store's storage cleared as a purge clears it
     const from = hub.pushes.length;
@@ -420,16 +465,23 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
 
   it('11, 13 and 17’s index: a reply waits while the Mac is off, is applied once, and its words are kept for its replier; held words are judged again and nothing of the ask is shown', async () => {
     const T = session(0x1101);
-    const m = await machine('message-reply', [held(T, { owners: [owner.id, other.id] })]);
+    // the daemon runs with a session's variable, as one started from a session's shell would: the door must not get it
+    const m = await machine('message-reply', [held(T, { owners: [owner.id, other.id] })], { env: { CLAUDE_CODE_SESSION_ID: 'shell-session-1' } });
     send(m, T, 1, 'Ready to push when you are.');
     const record = `${PROJECT}/${writerOf(m, T)}/1`;
-    await copyWhen(m, (c) => recordsOf(c, m, T).length === 1, 'the message on the copy');
+    const awake = await copyWhen(m, (c) => recordsOf(c, m, T).length === 1, 'the message on the copy');
     await copyWhen(m, (c) => recordsOf(c, m, T).length === 1, 'the message on the copy, for the other owner', other);
     expect(m.fleet.welcome?.capabilities).toContain('press'); // 13: the kind is on
+    await settled(m);
 
-    // 11: with the daemon stopped the member presses a reply and reads it waiting
+    // the Purpose's walk: with the daemon stopped the member still reads the same records
     await m.fleet.stop();
-    const first = await reply(owner, m, T, 'Yes, push it once the tests pass.', record);
+    const asleep = await copyOf(m);
+    expect(recordsOf(asleep, m, T)).toEqual(recordsOf(awake, m, T));
+    expect([...asleep.streams.keys()]).toEqual([...awake.streams.keys()]);
+
+    // 11: with the daemon stopped the member presses a reply, one that holds bold italics, and reads it waiting
+    const first = await reply(owner, m, T, 'Yes, ***push it*** once the tests pass.', record);
     await sleep(500);
     const { fate: waiting, recorded } = await view(owner, m, first.key);
     expect(waiting).toEqual({ key: first.key, state: 'waiting' });
@@ -473,7 +525,10 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
     expect([...others.streams.keys()]).toEqual([writerOf(m, T)]);
     expect(readOf(others)).not.toContain(first.line.text);
     expect(readOf(replies)).toContain(first.line.text); // the control: the same search finds it in the replier's
-    expect(await settledPushes(m, from)).toEqual([]);
+    // the owner's own words never push, though they hold bold italics: no delivery to any subscription, whatever it names
+    await settled(m);
+    await sleep(1_500);
+    expect(deliveries(from)).toEqual({ store: 0, phone: 0 });
 
     // 13's `words` and its last sentence, around one ask: the settled press's fate is read, sminos asks `press?` for the
     // same reply and reads `words`, the fate is read again and is the same, and no call on the answers route went between
@@ -501,14 +556,20 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
     m.hold();
     const killed = await reply(owner, m, T, 'A reply whose verdict the daemon never read.');
     await until(() => m.kept()[killed.line.key] !== undefined, 'the reply kept by the door');
+    const snapshot = structuredClone(m.kept()[killed.line.key]!); // what the door kept at the barrier
+    expect(snapshot.verdict).toMatchObject({ verdict: 'applied', delivery: 'running' });
     await m.fleet.kill();
     m.die();
     await until(() => m.dead, 'the door’s run ended with nothing printed');
     m.release();
+    // a fresh application would now answer `waking`: a receipt that reads `running` is the kept verdict and no other
+    m.door({ wordsVerdict: { delivery: 'waking' } });
     expect(isAnswered(await fate(owner, m, killed.key))).toBe(false);
     await m.fleet.start();
     const after = await answered(owner, m, killed.key);
-    expect(receipt(after)).toEqual(m.kept()[killed.line.key]!.verdict);
+    expect(receipt(after)).toEqual(snapshot.verdict);
+    expect(m.kept()[killed.line.key]).toEqual(snapshot);
+    m.door({});
     expect(m.runs().filter((r) => r.stdin.includes(killed.line.key))).toHaveLength(2);
     expect(Object.keys(m.kept())).toHaveLength(4); // one reply kept a key
     // 17: each applied reply journaled once, whatever its delivery; the kept verdict handed again added none
@@ -547,7 +608,40 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H5 on the hub’s loca
     await until(() => m.hostsMark(PROJECT, writerOf(m, T)) === 2, 'the older road’s frame sent');
     const pushed = await settledPushes(m, from);
     expect(deliveries(from)).toEqual({ store: 1, phone: 1 });
-    expect(counted(pushed.filter((p) => p.to === 'store'))).toEqual([notice(m, meanwhile, 'Should I resume it from the checkpoint?')]);
+    expect(pushed.filter((p) => p.to === 'store')).toEqual([notice(m, meanwhile, 'Should I resume it from the checkpoint?')]);
     expect(pushed.filter((p) => p.to === 'phone')).toEqual([wrote(m, T)]);
+  });
+
+  it('the count seen whole: with the question kind also on, a bold-italic message’s push carries the `waiting` its list says', async () => {
+    const T = session(0x1601); // writes the message
+    const S = session(0x1602); // keeps a sheet with two questions waiting
+    // MS14's counted kinds that this machine runs. The task kind joins once its half of M6 lands: a task list that is on
+    // and says no `waits` makes the count unknown, so it stays off here until then.
+    const counting = ['question'];
+    const m = await machine('message-count', [held(T), held(S)], {
+      env: { MAWS_QUESTION_STORE: '1' },
+      seed: (mm) => mm.seed('answer-applied', S, (state) => askedAll(storedQuestion(1, 'First', 'The first?'), storedQuestion(2, 'Second', 'The second?'))(calm(state))),
+    });
+    // what each counted kind's latest list says waits on the owner, once every one of them has said it
+    const said = () => {
+      const latest = counting.map((kind) => listsOf(m, kind).at(-1)?.status.waits);
+      if (latest.some((waits) => waits === undefined)) return null;
+      return latest.flatMap((waits) => waits!).reduce((sum, w) => sum + (w.owners.includes(owner.id) ? w.count : 0), 0);
+    };
+    await until(() => said() === 2, () => `the counted kinds' lists: ${JSON.stringify(counting.map((kind) => listsOf(m, kind).at(-1)?.status))}`);
+    expect(listsOf(m, 'question').at(-1)!.status.waits).toEqual([{ owners: [owner.id], count: 2 }]);
+    await copyWhen(m, (c) => c.kind !== undefined, 'the message kind’s first list');
+    await settled(m);
+    // the member's own read of the count says the same number
+    const read = await owner.browserFetch(STORE_MEMBER_PATHS.waiting);
+    expect(read.status).toBe(200);
+    expect(read.body).toEqual({ v: 1, waiting: said() });
+
+    const from = hub.pushes.length;
+    const ask = send(m, T, 1, 'Both sheets are drafted. Should I ***send them to review*** now?');
+    await copyWhen(m, (c) => recordsOf(c, m, T).length === 1, 'the ask on the copy');
+    const pushed = await settledPushes(m, from);
+    expect(deliveries(from).store).toBe(1);
+    expect(pushed.filter((p) => p.to === 'store')).toEqual([notice(m, ask, 'Should I send them to review now?', said()!)]);
   });
 });
