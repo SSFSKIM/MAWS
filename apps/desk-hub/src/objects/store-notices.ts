@@ -76,7 +76,8 @@ export class StoreNotices {
     if (notice === undefined) return;
     const known = this.holds(kind, notice.id, record);
     this.sql.exec('INSERT OR IGNORE INTO notices (kind, notice, record) VALUES (?, ?, ?)', kind, notice.id, record);
-    if (!known && this.had(kind)) this.outgoing.notices.push({ kind, record, notice: notice.id, line: notice.line, whose, session });
+    // The alias goes out with the notice it announces and is written nowhere (H5): the ledger keeps ids alone.
+    if (!known && this.had(kind)) this.outgoing.notices.push({ kind, record, notice: notice.id, line: notice.line, whose, session, ...(notice.alias === undefined ? {} : { alias: notice.alias }) });
   }
 
   /**

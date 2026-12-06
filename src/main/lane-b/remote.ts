@@ -108,7 +108,7 @@ import { requestDigestOf } from '@shared/host/request-digest';
 import type { SessionEvent } from '@shared/graph/events';
 import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
-import { PROJECT_ACTS_CAPABILITY } from '@shared/ipc/schema/session';
+import { PROJECT_ACTS_CAPABILITY, SPECULATIVE_ACQUIRE_CAPABILITY } from '@shared/ipc/schema/session';
 import { ENGINE_MODELS_CAPABILITY } from '@shared/ipc/schema/engine'; // the UX wave (obs 4)
 import { failureWords, REMOTE_NEEDS } from '@shared/ipc/remote-unavailable';
 import { validateCommandOutput } from '@shared/ipc/validate';
@@ -126,6 +126,7 @@ import { budgetedMs } from '../machines/budgets'; // U9 (M2): a fork's answer wi
 import { REMOTE_TIMING } from '../machines/remote/timing'; // the UX wave (U6f): the link's hold of a carried call
 import { peerLists } from '../machines/remote/capabilities';
 import { needsProjectActs } from '../machines/project-acts-peer';
+import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
 import { callOverLink, dispatchOverLink, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
@@ -341,7 +342,9 @@ const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.l
  */
 const GIT_READ_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['git.branchCommits', 'git.commitDiff', 'git.changesSince']);
 /** The capability an act carries as `requires`: the project registry's, else the one REMOTE_NEEDS names. */
-const requiredBy = (name: CommandName, fields: Fields): string | undefined => (needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : REMOTE_NEEDS[name]);
+// board 951: and the keystroke's speculative acquisition, the capability of an endpoint that reads `speculative`
+const requiredBy = (name: CommandName, fields: Fields): string | undefined =>
+  needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : REMOTE_NEEDS[name];
 // `needsProjectActs` (../machines/project-acts-peer.ts) names what needs the capability; this Mac's daemon is checked by it too
 /** Acts the endpoint always asks a step-up of, signed before the first copy goes (no round trip to be asked). */
 const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork']);
@@ -1016,6 +1019,13 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       if (!peers.includes(PROJECT_ACTS_CAPABILITY)) return refusalError(name, link.name, { code: 'not-offered' });
       // only on the channel checked: one that ends fails it `offline`, never carried to the next channel's peer unchecked
       if (PROJECT_CALLS.has(name)) return callOverLink(link, name, fields, { oneChannel: true });
+    }
+    // board 951 (perf-under-load M14): the keystroke's speculative acquisition only to an endpoint that reads the field; an
+    // older one would refuse it as malformed, so nothing goes to it and the keystroke asks nothing of that machine
+    if (name === 'session.acquire' && isSpeculativeAcquire(fields)) {
+      const peers = link.peerCapabilities();
+      if (peers === null) return failure('host_unavailable', `${name}: machine ${link.name} is not reachable`);
+      if (!peers.includes(SPECULATIVE_ACQUIRE_CAPABILITY)) return refusalError(name, link.name, { code: 'not-offered' });
     }
     if (outside.handles(name)) return outside.dispatch(link, name, fields, ctx.client); // the UX wave (U6f): its own module's
     const needs = REMOTE_NEEDS[name];

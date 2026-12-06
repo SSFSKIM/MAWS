@@ -1827,12 +1827,12 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
     const reader = endableClientRef('2');
     let told = 0;
     table.onHoldChanged(() => void (told += 1));
-    table.setInterest(app, ['a', 'b', 'c'] as AppSessionId[], ['b'] as AppSessionId[]);
+    table.setInterest(app, ['a', 'b', 'c'] as AppSessionId[], { shown: ['b'] as AppSessionId[] });
     table.setInterest(reader, ['d'] as AppSessionId[]); // an older client: all it holds is shown
     expect([...table.shown()].sort()).toEqual(['b', 'd']);
     expect([...table.interest()].sort()).toEqual(['a', 'b', 'c', 'd']);
     expect(told).toBe(2);
-    table.setInterest(app, ['a', 'b', 'c'] as AppSessionId[], ['c'] as AppSessionId[]); // a tab switch alone
+    table.setInterest(app, ['a', 'b', 'c'] as AppSessionId[], { shown: ['c'] as AppSessionId[] }); // a tab switch alone
     expect([...table.shown()].sort()).toEqual(['c', 'd']);
     expect(told).toBe(3);
     reader.end();

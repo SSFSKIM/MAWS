@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as z from 'zod';
 import { ClientSettingsSchema, MachineSettingsSchema, SettingsPatchSchema, SettingsSchema, type Settings, type SettingsPatch } from '../ipc/schema/settings';
-import { applyClientPatch, applyMachinePatch, applySettingsPatch, clientSettingsDefaults, isUnifiedSettings, legacyDefaultRoute, machineSettingsDefaults, mergeSettings, migrateClientSettings, migrateMachineRoute, migrateMachineSessionDefaults, migrateMachineSettings, migrateSettings, resolveDefaultRoute, resolveMawsTools, SETTINGS_DEFAULTS_V21, splitSettings, splitSettingsPatch } from './defaults';
+import { applyClientPatch, applyMachinePatch, applySettingsPatch, clientSettingsDefaults, isUnifiedSettings, legacyDefaultRoute, MACHINE_SETTINGS_MIGRATIONS, machineSettingsDefaults, mergeSettings, migrateClientSettings, migrateMachineMigrations, migrateMachineRoute, migrateMachineSessionDefaults, migrateMachineSettings, migrateMachineSettingsFrom, migrateSettings, resolveDefaultRoute, resolveMawsTools, SETTINGS_DEFAULTS_V21, splitSettings, splitSettingsPatch } from './defaults';
 import { FULL_MAWS_TOOL_SET } from '../maws/tool-set'; // board ticket 421
 
 // P3-D: design-system and Space ids (host UUIDs)
@@ -100,7 +100,7 @@ void _permissions;
 const BEFORE_V6 = { ...SECTIONS_BEFORE_V6, engine: ENGINE_BEFORE_V7 };
 const ON = { memoryBudget: { enabled: true } }; // W7: what a migrated engine section gains
 const VOICE = { voice: { locale: null } }; // E9: what every object migrated from before 9 gains
-const SUPERVISOR = { supervisor: { idleExitMinutes: 10, keepRunningDefault: true } }; // E10: what every object migrated from before 10 gains
+const SUPERVISOR = { supervisor: { idleExitMinutes: 15, keepRunningDefault: true } }; // E10: what every object migrated from before 10 gains (perf-under-load M14: the default, 15)
 const BROWSER = { browser: { profile: null, searchUrl: 'https://www.google.com/search?q=%s', linkTarget: 'in-app', bookmarksBar: 'shown' } }; // E4a: what every migrated object gains (cua #90: with the bar shown)
 
 describe('settings migrate v1 and v2 to v3', () => {
@@ -117,7 +117,7 @@ describe('settings migrate v1 and v2 to v3', () => {
       appearance: { monoFont: null, transcriptWidth: 768 /* W2 */ },
       permissions: { autoFallback: 'acceptEdits' }, // W3
       voice: { locale: null }, // E9: the system locale
-      supervisor: { idleExitMinutes: 10, keepRunningDefault: true, shape: 'daemon' }, // E10: exits 10 minutes after its last session; keep is the quit's default; P5 O2 M7: under the machine daemon
+      supervisor: { idleExitMinutes: 15, keepRunningDefault: true, shape: 'daemon' }, // E10: exits 10 minutes after its last session (perf-under-load M14: 15); keep is the quit's default; P5 O2 M7: under the machine daemon
       browser: { profile: null, searchUrl: 'https://www.google.com/search?q=%s', linkTarget: 'in-app', bookmarksBar: 'shown' }, // E4a: the default partition, Google, links in the app; cua #90: the bar shown
       mods: { toHuman: { enabled: true } }, // P2-C: the to-human lane on
       artifacts: { defaultDesignSystem: null, spaceDesignSystems: {}, commentsView: 'expand' /* P4-B1 */ }, // P3-D: the house system, no Space defaults
@@ -307,7 +307,7 @@ describe('settings v9 → v10 adds the supervisor section', () => {
   it('migrates a v9 object to v20 with the supervisor’s defaults and every other value unchanged', () => {
     const v9 = { ...SECTIONS_V9, version: 9, theme: 'dark', keymap: { 'attention.next': 'Cmd+Alt+J' }, voice: { locale: 'en-GB' }, permissions: { autoFallback: 'plan' } };
     const migrated = migrateSettings(structuredClone(v9));
-    expect(migrated).toEqual(toV20({ ...v9, supervisor: { idleExitMinutes: 10, keepRunningDefault: true }, ...BROWSER })); // E4a: then v10 → v11; cua #90: then v11 → v12; P2-C: then v12 → v13
+    expect(migrated).toEqual(toV20({ ...v9, supervisor: { idleExitMinutes: 15, keepRunningDefault: true }, ...BROWSER })); // perf-under-load M14: the default, 15 // E4a: then v10 → v11; cua #90: then v11 → v12; P2-C: then v12 → v13
     expect(SettingsSchema.safeParse(migrated).success).toBe(true);
   });
 
@@ -964,5 +964,50 @@ describe("the machine's default set of MAWS's tools (board ticket 421)", () => {
     expect(machineSettingsDefaults().version).toBe(1);
     expect(clientSettingsDefaults().version).toBe(21);
     expect(() => migrateMachineSettings({ ...machineSettingsDefaults(), mawsTools: PARTIAL })).toThrow(); // still strict
+  });
+});
+
+// Performance under load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17):
+// the idle time's default moves from 10 to 15 minutes. The idle time lives in `machine-settings.json`, whose version
+// stays 1 (its literal is on the wire, so a v2 is a wire major: P5 O7 M9); its migrations are numbered beside it, and
+// `machine-migrations.json` records which have run on this machine's file, so a value written after is never migrated
+describe("the machine file's migrations beside its frozen version (perf-under-load M14)", () => {
+  const withIdle = (idleExitMinutes: number | null) => ({ ...machineSettingsDefaults(), supervisor: { idleExitMinutes } });
+
+  it('gives a new profile 15 minutes, with the machine file still at version 1', () => {
+    expect(machineSettingsDefaults().supervisor).toEqual({ idleExitMinutes: 15 });
+    expect(machineSettingsDefaults().version).toBe(1);
+  });
+
+  it.each([
+    [10, 15],
+    [7, 7],
+    [30, 30],
+    [null, null],
+    [15, 15],
+  ])('migration 1 turns a stored %s into %s', (stored, expected) => {
+    expect(migrateMachineSettingsFrom(withIdle(stored), 0)).toEqual(withIdle(expected));
+  });
+
+  it('runs only the migrations not yet applied, and none a later build applied', () => {
+    expect(migrateMachineSettingsFrom(withIdle(10), 1)).toEqual(withIdle(10));
+    expect(migrateMachineSettingsFrom(withIdle(10), 7)).toEqual(withIdle(10));
+  });
+
+  it('holds each migration to a fixed point: a migrated file is migrated to itself', () => {
+    for (const stored of [10, 7, null]) {
+      const once = migrateMachineSettingsFrom(withIdle(stored), 0);
+      expect(migrateMachineSettingsFrom(once, 0)).toEqual(once);
+    }
+  });
+
+  it('pins the released migrations: a new one is appended, a released one never edited', () => {
+    expect(MACHINE_SETTINGS_MIGRATIONS).toHaveLength(1); // 1: perf-under-load M14, the idle time's 10 to 15
+  });
+
+  it('reads machine-migrations.json at version 1 alone, keeping a key a later build added', () => {
+    expect(migrateMachineMigrations({ version: 1, applied: 1 })).toEqual({ version: 1, applied: 1 });
+    expect(migrateMachineMigrations({ version: 1, applied: 3, later: true })).toEqual({ version: 1, applied: 3, later: true });
+    for (const raw of [{ version: 2, applied: 1 }, { version: 1, applied: -1 }, { version: 1, applied: 1.5 }, { version: 1 }]) expect(() => migrateMachineMigrations(raw)).toThrow();
   });
 });

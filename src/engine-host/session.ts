@@ -37,7 +37,7 @@ import type { BrowserEntry, LaunchKind } from './work-state'; // P5 O2 M2; P5 O1
 import { DurableCronSource, type ReadTextFile } from './durable-crons'; // P5 O2 M2
 import { REAP_TERM_MS, type ReapView } from './holder/reap'; // O16 M5
 import { expectedArgv, type Binding, type StdioServers } from './holder/descendants'; // O16 M5, D52; D69
-import { QUESTION_SHEET_ENV, RELAY_URL, spawnMeta, type LaunchPlan } from './launch'; // the question sheet's C5, M4: QUESTION_SHEET_ENV
+import { launchSminosHome, QUESTION_SHEET_ENV, RELAY_URL, spawnMeta, type LaunchPlan } from './launch'; // the question sheet's C5, M4: QUESTION_SHEET_ENV
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
 import { HostMap } from './holder/checkpoint'; // P5 O16 M2
 import { numbersReadBack, type JournalPosition } from './journal'; // P5 O15 M2b (§L; Decision Log 30)
@@ -967,6 +967,14 @@ export class EngineSession {
   sminosRoots(): string[] | null {
     if (this.tracker.pluginsObservedAt === null) return null;
     return this.tracker.plugins.filter((p) => p.name === 'sminos' && p.path.startsWith('/')).map((p) => p.path);
+  }
+
+  // MAWS #974: the sminos home this launch's engine registered in, as its argument list names it (launch.ts
+  // `launchSminosHome`): null where it names none and the launch is this host's own (the engine then took the home MAWS's
+  // rule gives), 'unknown' for an adopted launch whose arguments name none (its environment is not known here)
+  sminosHome(): string | null | 'unknown' {
+    const home = launchSminosHome(this.plan.args);
+    return home ?? (this.plan.environmentRebuilt === true ? 'unknown' : null);
   }
 
   saveInfrastructure(bindings: readonly Binding[]): void {
