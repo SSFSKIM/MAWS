@@ -28,8 +28,8 @@
 // The board's service hands a call that arrives while a command runs one begun after it, never the running one's
 // answer, but the kind holds no source to that: a source that shared a running command's answer would hand a new read
 // one that read the board before the new read's checks. A read that finds the kind's own `whole()` in flight waits for
-// it to settle, looks at its bound again, and only then starts its own: every answer a read takes is of a command
-// begun after its checks, whatever the source.
+// it to settle, looks at its bound again, and only then starts its own: no read of this kind takes the answer of
+// another of its reads' commands. It cannot stop a source that caches answers or shares one with another caller.
 //
 // **The held read** (Important 1): each read that answered holds the ids it sent, the files those records name and what
 // it was made under; dropped at a change of enrollment and at the stop. `open` is bound to it, and the door's step (M4)
