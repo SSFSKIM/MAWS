@@ -3,7 +3,8 @@
 // `done-current` before its step (t1 blocking and Updated, t2 needed), each test's own unless the test names other
 // options; and what a spec reads of the board on the wire. `boardSet` (B6): the set's version the stand-in plays, 6
 // unless a test names 5, an older sminos as it really reads, 7, one that keeps files (B7), or 8, one that defers (B8;
-// test/support/fake-sminos-board.mjs, FAKE_SMINOS_BOARD_SET); `playSet` moves it while the daemon runs, which the
+// test/support/fake-sminos-board.mjs, FAKE_SMINOS_BOARD_SET), or 9, one that says who closed a task and takes a dismissal
+// (B8's M6); `playSet` moves it while the daemon runs, which the
 // stand-in reads at each call. `playToday` (B8) moves the date the stand-in judges a deferral's day by
 // (FAKE_SMINOS_BOARD_TODAY), its process's own local date until a test names one.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ export { expect } from './fixtures';
 
 export const ASKER = '5eed0000-0000-4000-8000-0000000000a1'; // the pin's asker of t1 and t2
 
-export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6 | 7 | 8; played: string; playSet(set: 5 | 6 | 7 | 8): void; playToday(day: string): void; board: Mawsd }>({
+export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6 | 7 | 8 | 9; played: string; playSet(set: 5 | 6 | 7 | 8 | 9): void; playToday(day: string): void; board: Mawsd }>({
   boardOptions: [{ store: 'done-current', side: 'before', targets: { [ASKER]: { state: 'running' } } }, { option: true }],
   boardSet: [6, { option: true }],
   // the file the stand-in reads the set's version to play from, at each call; the date it judges a day by is beside it
@@ -47,7 +48,7 @@ export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6 | 
 });
 
 /** A read of the board's snapshot the page made, answered 200, whose answer passes `check`. */
-export const boardRead = (page: Page, check: (read: { ok: boolean; defers?: boolean; board?: { seq: number; set?: number; tasks: { id: string; target: { state: string } }[] } }) => boolean = () => true, timeout?: number): Promise<Response> =>
+export const boardRead = (page: Page, check: (read: { ok: boolean; defers?: boolean; dismisses?: boolean; board?: { seq: number; set?: number; tasks: { id: string; target: { state: string } }[] } }) => boolean = () => true, timeout?: number): Promise<Response> =>
   page.waitForResponse(
     async (response) => {
       if (new URL(response.url()).pathname !== '/api/tasks' || response.request().method() !== 'GET' || response.status() !== 200) return false;

@@ -2632,3 +2632,473 @@ test.describe('the pictures for the owner (B8, M3)', () => {
     });
   }
 });
+
+// The Task Board's B8, M6 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M6's Proves; E.v, E.w, K53 to K59;
+// L36, L38, L39): Dismiss on the card, and who closed a task on the Closed row, a closed card's head and its history,
+// over the stand-in playing the set's version 9 and replaying the pin's `dismiss-*` and `reopen-*` steps; a store that
+// holds every kind of closing is written from the pin's own `session-done-needed` (`closers`).
+const RELAY = { alias: 'relay-fix', project: '1c0de000-0000-5000-8000-0000000000aa', session: '5eed0000-0000-4000-8000-0000000000a2', thread: null };
+const OWN = { alias: null, project: '1c0de000-0000-5000-8000-0000000000aa', session: ASKER, thread: '7d000000-0000-4000-8000-0000000000b1' };
+const GAMMA = { alias: 'gamma', project: '1c0de000-0000-5000-8000-0000000000aa', session: '5eed0000-0000-4000-8000-0000000000a3', thread: null };
+const NOTE = 'Ran the migration; see [the run notes](notes/run.md).';
+const dismissalsSent = (page: Page) => {
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/tasks/act' && /"act":"dismiss"/.test(request.postData() ?? '')) sent.push(request.postData()!);
+  });
+  return sent;
+};
+const actsRow = async (page: Page, id: string) => (await card(page, id).locator('[data-task-acts] button').allTextContents()).slice(-5);
+const closing = (page: Page, id: string) => card(page, id).locator('[data-task-closing]');
+const who = (page: Page, id: string) => row(page, id).locator('[data-task-who]');
+const stamp = (minute: number) => `2026-11-27T16:${String(minute).padStart(2, '0')}:00.000Z`;
+/** A read of one task the page made, answered 200, whose answer says the set's version `set`. */
+const taskRead = (page: Page, id: string, set: number) =>
+  page.waitForResponse(
+    async (response) => {
+      if (new URL(response.url()).pathname !== `/api/tasks/${id}` || response.request().method() !== 'GET' || response.status() !== 200) return false;
+      try {
+        return ((await response.json()) as { set?: number }).set === set;
+      } catch {
+        return false;
+      }
+    },
+    { timeout: 30_000 },
+  );
+
+/**
+ * A store of every closing (B8's M6), from the pin's `session-done-needed` after its step: t1 open and blocking; t2 done
+ * by another session, relay-fix, and told, its note holding a path link; t3 done by its asker itself, which told nobody
+ * and stands in `closings`; t4 dismissed; t5 done by the person. And three reopened, open again: t6 done by relay-fix,
+ * then reopened by gamma, whose comment names the outcome that told the asker (K59); t7 dismissed, then reopened by the
+ * person; t8 done by its asker itself, then reopened by it, its comment naming no outcome.
+ */
+function closers(mawsd: Mawsd): void {
+  seedChanged(
+    mawsd,
+    (tasks) => {
+      const t2 = tasks.t2!;
+      const told = (t2.outcomes as Record<string, unknown>[])[0]!;
+      const like = (id: string, born: number, title: string, more: Record<string, unknown>) => ({ ...t2, id, born, title, tags: [], comments: [], outcomes: [], updatedAt: stamp(born + 10), ...more });
+      const done = (seq: number, text: string, more: Record<string, unknown> = {}) => ({ at: stamp(seq + 10), how: 'done', seq, text, ...more });
+      Object.assign(t2, { title: 'Run the fare database migration', closed: done(3, NOTE, { by: RELAY }), outcomes: [{ ...told, at: stamp(13), text: NOTE }] });
+      tasks.t3 = like('t3', 3, 'Merge the harbour map branch', { closed: done(4, 'merged it myself', { by: OWN }), closings: [done(4, 'merged it myself', { by: OWN })] });
+      tasks.t4 = like('t4', 4, 'Renew the harbour data API key', { closed: done(5, 'already renewed', { dismissed: true }), closings: [done(5, 'already renewed', { dismissed: true })] });
+      tasks.t5 = like('t5', 5, 'Pay the printer’s proof invoice', { closed: done(6, 'Paid, receipt R-77120.'), outcomes: [{ ...told, key: 't5.1', seq: 6, at: stamp(16), text: 'Paid, receipt R-77120.', by: null, form: 1 }] });
+      tasks.t6 = like('t6', 6, 'Check the fare API after the migration', {
+        state: 'open',
+        closed: null,
+        revision: 2,
+        outcomes: [{ ...told, key: 't6.1', seq: 7, at: stamp(17), text: NOTE }, { ...told, key: 't6.2', seq: 9, at: stamp(19), kind: 'comment', text: '', wake: false, form: 6, by: GAMMA, revision: 2, send: { ...(told.send as object), at: stamp(19) } }],
+        comments: [{ at: stamp(19), by: { agent: null, alias: 'gamma', session: GAMMA.session }, n: 1, outcome: 't6.2', seq: 9, text: 'The migration did not run on the replica.' }],
+        agentSeq: 9,
+        seenSeq: 9,
+      });
+      tasks.t7 = like('t7', 7, 'Order a paper proof of the harbour map', { state: 'open', closed: null, revision: 2, closings: [done(10, 'already ordered', { dismissed: true })], reopens: [{ at: stamp(21), seq: 11, text: 'the order did not go through', was: done(10, 'already ordered', { dismissed: true }) }] });
+      tasks.t8 = like('t8', 8, 'Tag the release', {
+        state: 'open',
+        closed: null,
+        revision: 2,
+        closings: [done(12, 'tagged it', { by: OWN })],
+        comments: [{ at: stamp(23), by: { agent: null, alias: null, session: ASKER }, n: 1, outcome: null, seq: 13, text: 'The tag points at the wrong commit.' }],
+        agentSeq: 13,
+        seenSeq: 13,
+      });
+    },
+    'session-done-needed',
+  );
+}
+
+test.describe('Dismiss, and who closed a task (B8, M6)', () => {
+  test.use({ boardSet: 9, boardOptions: { store: 'dismiss', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+  test('Dismiss stands directly before Done, pressable with the field empty; pressed with a note it hands the door exactly one line, and within two seconds the task is closed, reading "Dismissed" with its note and "Nobody was told.", the list still on Open (K53, K55, E.v)', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const dismiss = press(page, 't1', 'Dismiss');
+    await expect(dismiss).toBeEnabled({ timeout: 10_000 });
+    expect(await actsRow(page, 't1')).toEqual(['Decline', 'Defer', 'Comment', 'Dismiss', 'Done']);
+    await expect(dismiss).toHaveAttribute('title', 'Close it as done. Nobody is told.');
+    board.board.stage('dismiss');
+    await field(page, 't1').fill('already merged');
+    await dismiss.click();
+    const by = Date.now() + 2_000;
+    await expect.poll(() => board.board.acts().length).toBe(1);
+    const call = board.board.acts()[0]!;
+    expect(lines(call)).toHaveLength(1);
+    expect(lineOf(call)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'dismiss', task: 't1', revision: 1, text: 'already merged' });
+    expect(Object.keys(lineOf(call)), 'the door’s order, no wake and no files').toEqual(['v', 'key', 'act', 'task', 'revision', 'text']);
+    await expect(closing(page, 't1')).toHaveAttribute('data-task-closer', 'dismissed', { timeout: Math.max(1, by - Date.now()) });
+    await expect(row(page, 't1'), 'gone from Open').toHaveCount(0);
+    await expect(closing(page, 't1')).toContainText('Dismissed');
+    await expect(closing(page, 't1')).toContainText('already merged');
+    await expect(closing(page, 't1').locator('[data-task-nobody-told]')).toHaveText('Nobody was told.');
+    await expect(closing(page, 't1').locator('[data-task-sent]')).toHaveCount(0);
+    await expect(tab(page, 'Open'), 'the list stays on the tab it was on').toHaveAttribute('aria-selected', 'true');
+    await tab(page, 'Closed').click();
+    await expect(who(page, 't1')).toHaveText(/^Dismissed · /, { timeout: 10_000 });
+    await expect(who(page, 't1')).toHaveAttribute('data-task-closer', 'dismissed');
+  });
+
+  test.describe('a deferred task', () => {
+    test.use({ boardOptions: { store: 'dismiss-deferred', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('its card offers Dismiss directly before Done; dismissed from Later, it is closed and Later stays picked (E.v)', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      await expect(tab(page, 'Later')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+      await expect(press(page, 't2', 'Dismiss')).toBeEnabled({ timeout: 10_000 });
+      expect((await actsRow(page, 't2')).slice(-2)).toEqual(['Dismiss', 'Done']);
+      board.board.stage('dismiss-deferred');
+      await field(page, 't2').fill('already merged');
+      await press(page, 't2', 'Dismiss').click();
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'dismiss', task: 't2', revision: 1, text: 'already merged' });
+      await expect(closing(page, 't2')).toHaveAttribute('data-task-closer', 'dismissed', { timeout: 10_000 });
+      await expect(deferred(page, 't2')).toHaveCount(0);
+      await expect(tab(page, 'Later')).toHaveText('Later0');
+      await expect(tab(page, 'Later')).toHaveAttribute('aria-selected', 'true');
+    });
+  });
+
+  test.describe('for a stopped asker (L39)', () => {
+    test.use({ boardOptions: { store: 'dismiss', side: 'before', targets: { [ASKER]: STOPPED } } });
+
+    test('the wake box is not Dismiss’s: the card’s box ticked, the dismiss line carries no wake, and a Done on another such card still carries true', async ({ page, board }) => {
+      // t2 blocking too, before the step and after it, so a second card draws the box ticked
+      seedChanged(board, (tasks) => void (tasks.t2!.class = 'blocking'), 'dismiss');
+      stageChangedStep(board.home, 'dismiss', (_step, after) => void (after.tasks.t2!.class = 'blocking'));
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await expect(card(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' })).toBeChecked({ timeout: 10_000 });
+      await field(page, 't1').fill('already merged');
+      await press(page, 't1', 'Dismiss').click();
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).not.toHaveProperty('wake');
+      await expect(closing(page, 't1')).toBeVisible({ timeout: 10_000 });
+      await page.goto(`${board.url}/tasks/t2`);
+      await expect(card(page, 't2').getByRole('checkbox', { name: 'Wake session 5eed0000' })).toBeChecked({ timeout: 20_000 });
+      await press(page, 't2', 'Done').click();
+      await expect.poll(() => board.board.acts().length).toBe(2);
+      expect(lineOf(board.board.acts()[1]!)).toMatchObject({ act: 'done', task: 't2', wake: true });
+    });
+  });
+
+  test('no file is dropped in silence: with a file attached Dismiss cannot be pressed and its title says why; the file removed, it can (L39, K53)', async ({ page, board }) => {
+    const SHOT = pinStaged('shot.png');
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const dismiss = press(page, 't1', 'Dismiss');
+    await expect(dismiss).toBeEnabled({ timeout: 10_000 });
+    const chooser = page.waitForEvent('filechooser');
+    await press(page, 't1', 'Attach').click();
+    await (await chooser).setFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data }]);
+    await expect(card(page, 't1').locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+    await expect(dismiss).toBeDisabled();
+    await expect(dismiss).toHaveAttribute('title', 'A dismissal carries no file. Remove it, or choose Done.');
+    await card(page, 't1').getByRole('button', { name: 'Remove shot.png' }).click();
+    await expect(dismiss).toBeEnabled();
+    await expect(dismiss).toHaveAttribute('title', 'Close it as done. Nobody is told.');
+    expect(board.board.acts()).toEqual([]);
+  });
+
+  test.describe('what the door answered', () => {
+    test('stale: the card draws its note, the note’s text still in the field (K57)', async ({ page, board }) => {
+      // the card reads t1 at revision 2, as the pin's `dismiss-stale` line names it; its door finds it at 1
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { revision: 2 }), 'dismiss-stale');
+      stageChangedStep(board.home, 'dismiss-stale', (step) => void (step.stdin = step.stdin!.replace('"text":""', '"text":"already merged"')));
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await field(page, 't1').fill('already merged');
+      await press(page, 't1', 'Dismiss').click();
+      await expect(card(page, 't1').locator('[data-task-stale]')).toHaveText('The task changed before your Dismiss arrived, so nothing was applied. Your note is kept. Read it again, then choose Dismiss.', { timeout: 10_000 });
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'dismiss', task: 't1', revision: 2, text: 'already merged' });
+      await expect(field(page, 't1')).toHaveValue('already merged');
+      await expect(closing(page, 't1')).toHaveCount(0);
+    });
+
+    test('closed: the task was closed elsewhere, and the list’s head says so (K15)', async ({ page, board }) => {
+      // t1 read open at revision 2, then closed on another surface while the card's reads are held
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { state: 'open', closed: null, outcomes: [], seenSeq: tasks.t1!.agentSeq }), 'dismiss-closed');
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await expect(press(page, 't1', 'Dismiss')).toBeEnabled({ timeout: 10_000 });
+      const reads = await holdReads(page);
+      board.board.replace('dismiss-closed', 'before');
+      board.board.stage('dismiss-closed');
+      await press(page, 't1', 'Dismiss').click();
+      await expect(page.locator('[data-task-second="t1"]')).toHaveText('t1 was already completed', { timeout: 10_000 });
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'dismiss', task: 't1', revision: 2 });
+      await reads.release();
+      await expect(closing(page, 't1')).toBeVisible({ timeout: 10_000 });
+    });
+
+    test('a dismissal the stand-in was told to fail is offered again, and its second line is byte for byte the first', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      board.board.stage('dismiss');
+      board.board.fail(1);
+      await field(page, 't1').fill('already merged');
+      await press(page, 't1', 'Dismiss').click();
+      await expect(card(page, 't1').locator('[data-task-not-sent]')).toContainText('The answer to what you sent was not received.', { timeout: 10_000 });
+      await expect(press(page, 't1', 'Dismiss')).toHaveCount(0);
+      await press(page, 't1', 'Send again').click();
+      await expect.poll(() => board.board.acts().length).toBe(2);
+      const [first, second] = board.board.acts();
+      expect(second!.stdin).toBe(first!.stdin);
+      expect(lineOf(second!)).toMatchObject({ act: 'dismiss', task: 't1', text: 'already merged' });
+      await expect(closing(page, 't1')).toHaveAttribute('data-task-closer', 'dismissed', { timeout: 10_000 });
+    });
+  });
+
+  test('who closed a task: the Closed row and the card’s closing read "Done by" the session’s name, "Dismissed" or "Done by you"; a session’s note is drawn as its words, its path link refused on the page, with what was sent where the done was told (K54, K55, E.v)', async ({ page, board }) => {
+    closers(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await tab(page, 'Closed').click();
+    await expect(who(page, 't2')).toHaveText(/^Done by relay-fix · /, { timeout: 10_000 });
+    await expect(who(page, 't3')).toHaveText(/^Done by session 5eed0000 · /);
+    await expect(who(page, 't4')).toHaveText(/^Dismissed · /);
+    await expect(who(page, 't5')).toHaveText(/^Done by you · /);
+    expect(await Promise.all(['t2', 't3', 't4', 't5'].map((id) => who(page, id).getAttribute('data-task-closer')))).toEqual(['session', 'session', 'dismissed', 'person']);
+
+    await row(page, 't2').click();
+    await expect(closing(page, 't2')).toHaveAttribute('data-task-closer', 'session', { timeout: 10_000 });
+    await expect(closing(page, 't2').locator('span').first()).toHaveText('Done by relay-fix');
+    const link = closing(page, 't2').locator('[data-link-refused]', { hasText: 'the run notes' });
+    await expect(link, 'the note is drawn as Markdown, its path link refused on the page').toHaveAttribute('title', 'Opens in the MAWS app');
+    await expect(closing(page, 't2').locator('[data-task-sent]')).toHaveText('Sent to session 5eed0000');
+    await expect(card(page, 't2')).toContainText('Reopen');
+
+    await row(page, 't3').click();
+    await expect(closing(page, 't3').locator('span').first()).toHaveText('Done by session 5eed0000', { timeout: 10_000 });
+    await expect(closing(page, 't3')).toContainText('merged it myself');
+    await expect(closing(page, 't3').locator('[data-task-sent]'), 'its own done told nobody').toHaveCount(0);
+
+    await row(page, 't4').click();
+    await expect(closing(page, 't4').locator('span').first()).toHaveText('Dismissed', { timeout: 10_000 });
+    await expect(closing(page, 't4').locator('[data-task-nobody-told]')).toHaveText('Nobody was told.');
+
+    await row(page, 't5').click();
+    await expect(closing(page, 't5').locator('span').first()).toHaveText('Done by you', { timeout: 10_000 });
+  });
+
+  test('after a reopen the history keeps who had closed it: "‹name› marked it done" and "You dismissed it", each with its note; under the comment of a session’s reopen that told the asker, what was sent, and under its own none (K56, K59)', async ({ page, board }) => {
+    closers(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t6');
+    const events = (id: string) => card(page, id).locator('[data-task-event]');
+    await expect(events('t6')).toHaveCount(2, { timeout: 10_000 });
+    const relay = events('t6').nth(0);
+    await expect(relay).toHaveAttribute('data-task-event', 'closed');
+    await expect(relay).toHaveAttribute('data-task-closer', 'session');
+    await expect(relay.locator('span').first()).toHaveText('relay-fix');
+    await expect(relay).toContainText('marked it done');
+    await expect(relay.locator('[data-link-refused]')).toHaveText('the run notes');
+    await expect(relay.locator('[data-task-sent]')).toHaveText('Sent to session 5eed0000');
+    const gamma = events('t6').nth(1);
+    await expect(gamma).toHaveAttribute('data-task-event', 'agent');
+    await expect(gamma).toContainText('The migration did not run on the replica.');
+    await expect(gamma.locator('[data-task-sent]'), 'the reopen that was told').toHaveText('Sent to session 5eed0000');
+
+    await page.goto(`${board.url}/tasks/t7`);
+    await expect(events('t7')).toHaveCount(2, { timeout: 20_000 });
+    await expect(events('t7').nth(0)).toHaveAttribute('data-task-closer', 'dismissed');
+    await expect(events('t7').nth(0)).toContainText('dismissed it');
+    await expect(events('t7').nth(0)).toContainText('already ordered');
+    await expect(events('t7').nth(1)).toContainText('reopened it');
+
+    await page.goto(`${board.url}/tasks/t8`);
+    await expect(events('t8')).toHaveCount(2, { timeout: 20_000 });
+    await expect(events('t8').nth(0).locator('span').first()).toHaveText('session 5eed0000');
+    await expect(events('t8').nth(0)).toContainText('marked it done');
+    await expect(events('t8').nth(0)).toContainText('tagged it');
+    await expect(events('t8').nth(1)).toHaveAttribute('data-task-event', 'agent');
+    await expect(events('t8').nth(1).locator('[data-task-sent]'), 'its own reopen told nobody').toHaveCount(0);
+  });
+
+  test.describe('a dismissed task', () => {
+    test.use({ boardOptions: { store: 'reopen-a-dismissed', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('reopened from its card: its history holds "You dismissed it" with the note, then the reopen (K56)', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await expect(closing(page, 't1')).toHaveAttribute('data-task-closer', 'dismissed', { timeout: 10_000 });
+      board.board.stage('reopen-a-dismissed');
+      await press(page, 't1', 'Reopen').click();
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't1', revision: 1, text: '' });
+      const events = card(page, 't1').locator('[data-task-event]');
+      await expect(events).toHaveCount(2, { timeout: 10_000 });
+      await expect(events.nth(0)).toHaveAttribute('data-task-closer', 'dismissed');
+      await expect(events.nth(0)).toContainText('dismissed it');
+      await expect(events.nth(0)).toContainText('already merged');
+      await expect(events.nth(1)).toContainText('reopened it');
+      await expect(closing(page, 't1')).toHaveCount(0);
+    });
+  });
+
+  test('where no Reopen is offered, a done card says any session can reopen it over a door at 9, and that the asker can over a door at 8 (K58)', async ({ page, board, playSet }) => {
+    test.setTimeout(120_000);
+    closers(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t5');
+    await expect(press(page, 't5', 'Reopen')).toBeVisible({ timeout: 10_000 });
+    await expect(card(page, 't5')).toContainText('It is kept for 30 days.');
+    await board.stop(); // the connection lost: no Reopen is offered
+    await expect(press(page, 't5', 'Reopen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(card(page, 't5')).toContainText('Any session can reopen it. It is kept for 30 days.');
+    playSet(8);
+    const eight = taskRead(page, 't5', 8);
+    await board.restart();
+    await eight;
+    await expect(press(page, 't5', 'Reopen')).toBeVisible({ timeout: 15_000 });
+    await board.stop();
+    await expect(press(page, 't5', 'Reopen')).toHaveCount(0, { timeout: 15_000 });
+    await expect(card(page, 't5')).toContainText('The asker can reopen it. It is kept for 30 days.');
+  });
+
+  test('the door’s version and the service’s word are read on the present connection: over a door at 8, and from a daemon of B8a, no card offers Dismiss and no line is a dismissal; through that daemon a closing whose maker it dropped reads "Done by you" (L36, L38, E.w)', async ({ page, board, playSet }) => {
+    test.setTimeout(150_000);
+    closers(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await expect(press(page, 't1', 'Dismiss')).toBeEnabled({ timeout: 10_000 });
+    const sent = dismissalsSent(page);
+
+    // the daemon restarted over a door at 8, a store that holds a session's done and a dismissal
+    await board.stop();
+    playSet(8);
+    const eight = boardRead(page, atSet(8), 30_000);
+    await board.restart();
+    await eight;
+    await expect(press(page, 't1', 'Done')).toBeEnabled({ timeout: 15_000 });
+    await notOffered(press(page, 't1', 'Dismiss'), 'a door at 8: no Dismiss');
+
+    // a daemon of B8a over a door at 9: its reads say `set` 9 and nothing of `dismisses`, and its model, which has no
+    // closer, keeps none of a closing's `by` or `dismissed`, an outcome's `by` or a task's `closings`
+    const reads = (url: URL) => url.pathname === '/api/tasks' || url.pathname === '/api/tasks/closed' || /^\/api\/tasks\/t[0-9]+$/.test(url.pathname);
+    type Task = Record<string, unknown> & { closed?: Record<string, unknown> | null; outcomes?: Record<string, unknown>[] };
+    const older = (task: Task) => {
+      delete task.closings;
+      if (task.closed) {
+        delete task.closed.by;
+        delete task.closed.dismissed;
+      }
+      for (const outcome of task.outcomes ?? []) delete outcome.by;
+    };
+    await page.route(reads, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const read = (await response.json()) as { dismisses?: boolean; board?: { tasks: Task[] }; task?: Task | null };
+      delete read.dismisses;
+      for (const task of read.board?.tasks ?? []) older(task);
+      if (read.task) older(read.task);
+      await route.fulfill({ response, json: read });
+    });
+    const before = boardRead(page, (read: SetRead & { dismisses?: boolean }) => atSet(9)(read) && !('dismisses' in read), 20_000);
+    playSet(9);
+    await before;
+    await expect(press(page, 't1', 'Done')).toBeEnabled({ timeout: 15_000 });
+    await notOffered(press(page, 't1', 'Dismiss'), 'a daemon of B8a: no Dismiss');
+    await page.goto(`${board.url}/tasks/t2`);
+    await expect(closing(page, 't2').locator('span').first()).toHaveText('Done by you', { timeout: 20_000 });
+    expect(sent, 'no request carried a dismissal').toEqual([]);
+    expect(board.board.acts()).toEqual([]);
+  });
+
+  test.describe('over a sminos older than the set’s version 9', () => {
+    test.use({ boardSet: 8 });
+
+    test('a store that holds a session’s done and a dismissal: each card draws its closing with the name or the mark the store holds, and no card offers Dismiss (E.w)', async ({ page, board }) => {
+      closers(board);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await expect(press(page, 't1', 'Done')).toBeEnabled({ timeout: 10_000 });
+      await expect(press(page, 't1', 'Dismiss')).toHaveCount(0);
+      await page.goto(`${board.url}/tasks/t2`);
+      await expect(closing(page, 't2').locator('span').first()).toHaveText('Done by relay-fix', { timeout: 20_000 });
+      await page.goto(`${board.url}/tasks/t4`);
+      await expect(closing(page, 't4').locator('span').first()).toHaveText('Dismissed', { timeout: 20_000 });
+      await page.goto(`${board.url}/tasks/t7`);
+      await expect(card(page, 't7').locator('[data-task-event="closed"]')).toContainText('dismissed it', { timeout: 20_000 });
+      await expect(press(page, 't7', 'Dismiss')).toHaveCount(0);
+    });
+  });
+});
+
+// The Task Board's B8, M6 (M6's Decisions): the page's pictures of Dismiss and of who closed a task for the owner's eye,
+// beside M3's in `b8-pictures/`, wide and narrow: the card's row of five acts; Dismiss disabled with a file attached; a
+// Closed tab with a row a session closed and a dismissed one; the closed card of each, the session's note holding a link;
+// a card's history after each was reopened; a board over an older sminos. What a picture shows is asserted before it is
+// taken.
+test.describe('the pictures for the owner (B8, M6)', () => {
+  test.use({ boardSet: 9, boardOptions: { store: 'session-done-needed', side: 'after', targets: { [ASKER]: RUNNING } } });
+  const WIDTHS = { wide: { width: 1280, height: 860 }, narrow: { width: 480, height: 900 } } as const;
+  const shot = (page: Page, width: keyof typeof WIDTHS, subject: string) =>
+    page.screenshot({ path: join(test.info().project.outputDir, 'b8-pictures', `page-${width}-m6-${subject}.png`), animations: 'disabled', caret: 'hide' });
+
+  for (const width of ['wide', 'narrow'] as const) {
+    test(`${width}: the row of five acts; Dismiss with a file attached; the Closed tab; the closed cards; the histories after a reopen; over an older sminos`, async ({ page, board, playSet }) => {
+      test.setTimeout(120_000);
+      closers(board);
+      await page.setViewportSize(WIDTHS.wide);
+      await open(page, board);
+      await page.setViewportSize(WIDTHS[width]);
+
+      // an open card's five acts
+      await page.goto(`${board.url}/tasks/t1`);
+      await expect(press(page, 't1', 'Dismiss')).toBeEnabled({ timeout: 20_000 });
+      expect(await actsRow(page, 't1')).toEqual(['Decline', 'Defer', 'Comment', 'Dismiss', 'Done']);
+      await shot(page, width, '1-acts');
+
+      // a file attached: Dismiss cannot be pressed, its title says why
+      const chooser = page.waitForEvent('filechooser');
+      await press(page, 't1', 'Attach').click();
+      await (await chooser).setFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: pinStaged('shot.png').data }]);
+      await expect(card(page, 't1').locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      await expect(press(page, 't1', 'Dismiss')).toBeDisabled();
+      await press(page, 't1', 'Dismiss').scrollIntoViewIfNeeded();
+      await shot(page, width, '2-dismiss-disabled');
+      await card(page, 't1').getByRole('button', { name: 'Remove shot.png' }).click();
+
+      // the Closed tab: a row a session closed, one its asker closed, a dismissed one, and the person's
+      await page.goto(`${board.url}/tasks`);
+      await tab(page, 'Closed').click();
+      await expect(who(page, 't2')).toHaveText(/^Done by relay-fix/, { timeout: 20_000 });
+      await expect(who(page, 't4')).toHaveText(/^Dismissed/);
+      await expect(who(page, 't5')).toHaveText(/^Done by you/);
+      await shot(page, width, '3-closed-tab');
+
+      // the closed card a session closed, its note holding a link; the dismissed one
+      await page.goto(`${board.url}/tasks/t2`);
+      await expect(closing(page, 't2').locator('[data-link-refused]')).toHaveText('the run notes', { timeout: 20_000 });
+      await expect(closing(page, 't2').locator('[data-task-sent]')).toBeVisible();
+      await closing(page, 't2').scrollIntoViewIfNeeded();
+      await shot(page, width, '4-closed-by-session');
+      await page.goto(`${board.url}/tasks/t4`);
+      await expect(closing(page, 't4').locator('[data-task-nobody-told]')).toBeVisible({ timeout: 20_000 });
+      await closing(page, 't4').scrollIntoViewIfNeeded();
+      await shot(page, width, '5-dismissed-card');
+
+      // the histories after a reopen: a session's done another session reopened, and a dismissal the person reopened
+      await page.goto(`${board.url}/tasks/t6`);
+      await expect(card(page, 't6').locator('[data-task-event="agent"] [data-task-sent]')).toBeVisible({ timeout: 20_000 });
+      await card(page, 't6').locator('[data-task-event="closed"]').scrollIntoViewIfNeeded();
+      await shot(page, width, '6-history-session-done-reopened');
+      await page.goto(`${board.url}/tasks/t7`);
+      await expect(card(page, 't7').locator('[data-task-event="closed"]')).toContainText('dismissed it', { timeout: 20_000 });
+      await card(page, 't7').locator('[data-task-event="closed"]').scrollIntoViewIfNeeded();
+      await shot(page, width, '7-history-dismissed-reopened');
+
+      // over an older sminos: no Dismiss, the closings as the store holds them
+      const eight = boardRead(page, atSet(8), 20_000);
+      playSet(8);
+      await eight;
+      await page.goto(`${board.url}/tasks/t1`);
+      await expect(press(page, 't1', 'Done')).toBeEnabled({ timeout: 20_000 });
+      await expect(press(page, 't1', 'Dismiss')).toHaveCount(0);
+      await shot(page, width, '8-older-sminos');
+    });
+  }
+});
