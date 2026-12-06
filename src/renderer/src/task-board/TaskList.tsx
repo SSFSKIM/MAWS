@@ -8,17 +8,22 @@
 // closed one when it was created and closed. The ages follow the board's minute clock (`now`), and when a task last
 // changed is drawn only from a read whose `set` says the reader keeps it (W18). A row is an anchor where the surface has
 // addresses; a plain click chooses it through `onRow`, any other click is the browser's.
+//
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, K43, K47, L16, L18): where the
+// board read drawn carries deferrals (`showsLater`), the tabs are Open, Later and Closed, Open and Later each with its
+// count; Later lists the deferred open tasks as Open lists the others, under the Open tab's toolbar, each row's second
+// line ending with its day. Elsewhere the tabs are the two they were, and every open task is under Open.
 import { DropdownMenu, Tabs } from 'radix-ui';
 import type { MouseEvent, ReactNode } from 'react';
 import { boardCounts, TASK_MARK } from '@shared/task-board/counts';
-import { setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-board/model';
-import { BOARD_CLASSES, changedAt, CLOSED_SORTS, closedRows, OPEN_SORTS, openRows, openSortOf, optionsOf, type BoardFilters, type BoardView, type ClosedSort, type OpenSort } from '@shared/task-board/view';
+import { isDeferred, setTakesReopen, showsLater, type BoardRead, type BoardTask } from '@shared/task-board/model';
+import { BOARD_CLASSES, changedAt, CLOSED_SORTS, closedRows, laterRows, OPEN_SORTS, openRows, openSortOf, optionsOf, type BoardFilters, type BoardView, type ClosedSort, type OpenSort } from '@shared/task-board/view';
 import { NamedGlyph } from '../ui/glyph';
 import { BOARD_WORDS as W } from './copy';
 import type { BoardMemory } from './memory';
-import { ageOf, askerName, dueOf, projectOf, stateWord, subagentOf } from './words';
+import { ageOf, askerName, dueOf, laterDay, projectOf, stateWord, subagentOf } from './words';
 
-export type BoardTab = 'open' | 'closed';
+export type BoardTab = 'open' | 'later' | 'closed';
 
 export interface TaskListProps {
   board: BoardRead | null; // the open tasks as last read, or why they could not be; null before the first read
@@ -49,9 +54,12 @@ const MENU = 'z-50 max-h-[60vh] min-w-40 overflow-y-auto rounded-md border borde
 const ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline-none select-none data-highlighted:bg-bg-hover';
 const QUIET = 'rounded-sm text-ui-sm text-fg-muted underline-offset-2 outline-accent hover:text-fg hover:underline focus-visible:outline-2';
 
+/** The view a tab draws under: Later's is the Open tab's (B8's L18), so no view is added to what a surface keeps. */
+export const viewOf = (tab: BoardTab): 'open' | 'closed' => (tab === 'closed' ? 'closed' : 'open');
+
 /** A tab's filters changed, the other tab's view as it was. */
 export const withFilters = (view: BoardView, tab: BoardTab, change: Partial<BoardFilters>): BoardView =>
-  tab === 'open' ? { ...view, open: { ...view.open, filters: { ...view.open.filters, ...change } } } : { ...view, closed: { ...view.closed, filters: { ...view.closed.filters, ...change } } };
+  viewOf(tab) === 'open' ? { ...view, open: { ...view.open, filters: { ...view.open.filters, ...change } } } : { ...view, closed: { ...view.closed, filters: { ...view.closed.filters, ...change } } };
 const NO_FILTER: BoardFilters = { project: null, class: null, tag: null };
 
 // A plain click is the surface's to follow; a modified or middle click is the browser's, as on any link
@@ -114,6 +122,7 @@ const joined = (parts: readonly (string | null)[]) => parts.filter((part): part 
 function OpenSecond({ task, now }: { task: BoardTask; now: number }) {
   const due = dueOf(task.due, now);
   const from = subagentOf(task);
+  const day = laterDay(task, now); // B8's K47: a deferred task's day, after its due date
   return (
     <span className="flex min-w-0 items-baseline gap-2 pl-[30px] text-ui-sm text-fg-muted">
       <span className="min-w-0 truncate" data-task-who="">
@@ -127,6 +136,12 @@ function OpenSecond({ task, now }: { task: BoardTask; now: number }) {
             <span data-task-due="" data-over={due.over ? '' : undefined} className={due.over ? 'text-warning' : ''}>
               {due.text}
             </span>
+          </>
+        )}
+        {day !== null && (
+          <>
+            <span aria-hidden="true"> · </span>
+            <span data-task-until="">{day.row}</span>
           </>
         )}
       </span>
@@ -185,7 +200,8 @@ function ViewMenu(props: { control: string; name: string; chosen: string | null;
 // tab's three filters, each offering "All" and what the tab's rows show, and its sort, each value cut with "…" where it
 // does not fit. A kept filter naming what no row has stays offered.
 function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: number | undefined; view: BoardView; onView(view: BoardView): void; search: string; onSearch(search: string): void }) {
-  const { tab, tasks, set, view, onView, search, onSearch } = props;
+  const { tasks, set, view, onView, search, onSearch } = props;
+  const tab = viewOf(props.tab);
   const { filters } = view[tab];
   const options = optionsOf(tasks);
   const named = (names: string[], chosen: string | null) => [{ choice: null, label: W.all }, ...[...names, ...(chosen !== null && !names.includes(chosen) ? [chosen] : [])].map((choice) => ({ choice, label: choice }))];
@@ -278,8 +294,11 @@ export function TaskList(props: TaskListProps) {
   const { board, trouble = null, closed, closedTrouble = null, tab, onTab, view, onView, search, onSearch, chosen, onRow, hrefOf, second, onCloseNote, now } = props;
   const openTasks = board?.ok ? board.board.tasks.filter((task) => task.state === 'open') : [];
   const openSet = board?.ok ? board.board.set : undefined;
+  const later = showsLater(board); // B8's K43: the third tab, where the board read drawn carries deferrals (L16)
+  const deferredTasks = openTasks.filter(isDeferred);
   const closedTasks = closed?.ok ? closed.board.tasks.filter((task) => task.state !== 'open') : [];
   const opened = openRows(openTasks, view.open, search, openSet);
+  const laterOnes = laterRows(openTasks, view.open, search, openSet);
   const listed = closedRows(closedTasks, view.closed, search);
   // "Show all": the shown tab's filters and the search cleared, its sort as it was
   const showAll = () => {
@@ -289,14 +308,18 @@ export function TaskList(props: TaskListProps) {
   // K25 stands wherever a tab's filters or the search leave it no row, its list empty or not: a kept project or
   // tag whose last task has gone must not read as an empty board with nothing to clear it
   const narrowed = (filters: BoardFilters) => Object.values(filters).some((value) => value !== null) || search.trim() !== '';
-  const tabRead = tab === 'open' ? board : closed;
-  const hidden = tab === 'open' ? { shown: opened.shown, total: openTasks.length, blocking: opened.hidden.blocking } : { shown: listed.shown, total: closedTasks.length, blocking: 0 };
+  const tabRead = tab === 'closed' ? closed : board;
+  // the tasks of the tab shown, and what its view hides of them (K24)
+  const tabTasks = tab === 'open' ? openTasks.filter((task) => !isDeferred(task)) : tab === 'later' ? deferredTasks : closedTasks;
+  const hidden =
+    tab === 'open'
+      ? { shown: opened.shown, total: tabTasks.length, blocking: opened.hidden.blocking }
+      : tab === 'later'
+        ? { shown: laterOnes.shown, total: tabTasks.length, blocking: laterOnes.hidden.blocking }
+        : { shown: listed.shown, total: closedTasks.length, blocking: 0 };
 
-  const openList = () => {
-    if (board === null) return trouble === null ? null : <ReadNote trouble={trouble} />;
-    if (!board.ok) return <ReadNote read={board} />;
-    if (opened.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
-    return opened.groups.map((group) => (
+  const groupsOf = (rows: ReturnType<typeof openRows>) =>
+    rows.groups.map((group) => (
       <section key={group.class} className="flex min-w-0 flex-col" data-task-group={group.class}>
         <h3 className={HEADING}>
           {group.class === 'blocking' && (
@@ -316,6 +339,20 @@ export function TaskList(props: TaskListProps) {
         </ul>
       </section>
     ));
+
+  const openList = () => {
+    if (board === null) return trouble === null ? null : <ReadNote trouble={trouble} />;
+    if (!board.ok) return <ReadNote read={board} />;
+    if (opened.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
+    return groupsOf(opened);
+  };
+
+  // Later (B8's K43, L18): the deferred open tasks, as Open draws its own
+  const laterList = () => {
+    if (board === null) return trouble === null ? null : <ReadNote trouble={trouble} />;
+    if (!board.ok) return <ReadNote read={board} />;
+    if (laterOnes.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="none-deferred" first={W.nothingDeferred} />;
+    return groupsOf(laterOnes);
   };
 
   const closedList = () => {
@@ -356,6 +393,12 @@ export function TaskList(props: TaskListProps) {
             {W.open}
             {board?.ok && <span className="text-fg-muted tabular-nums">{boardCounts(board.board.tasks).open}</span>}
           </Tabs.Trigger>
+          {later && (
+            <Tabs.Trigger value="later" className={TAB}>
+              {W.later}
+              <span className="text-fg-muted tabular-nums">{deferredTasks.length}</span>
+            </Tabs.Trigger>
+          )}
           <Tabs.Trigger value="closed" className={TAB}>
             {W.closed}
           </Tabs.Trigger>
@@ -363,7 +406,7 @@ export function TaskList(props: TaskListProps) {
       </div>
       {tabRead?.ok && (
         <>
-          <Toolbar tab={tab} tasks={tab === 'open' ? openTasks : closedTasks} set={tabRead.board.set} view={view} onView={onView} search={search} onSearch={onSearch} />
+          <Toolbar tab={tab} tasks={tabTasks} set={tabRead.board.set} view={view} onView={onView} search={search} onSearch={onSearch} />
           {hidden.shown < hidden.total && <Hidden shown={hidden.shown} total={hidden.total} blocking={hidden.blocking} onShowAll={hidden.shown > 0 ? showAll : null} />}
         </>
       )}
@@ -387,6 +430,11 @@ export function TaskList(props: TaskListProps) {
       <Tabs.Content value="open" className={PANEL}>
         {openList()}
       </Tabs.Content>
+      {later && (
+        <Tabs.Content value="later" className={PANEL}>
+          {laterList()}
+        </Tabs.Content>
+      )}
       <Tabs.Content value="closed" className={PANEL}>
         {closedList()}
       </Tabs.Content>

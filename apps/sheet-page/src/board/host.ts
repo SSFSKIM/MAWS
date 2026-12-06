@@ -28,6 +28,12 @@
 // a busy wait when either moves is sent no more, so no byte of a file goes under a pairing or to a service it was not
 // chosen for: the credential is read at each request. A line with files, new or let go before, goes out only while the
 // connection takes files: one held stays as it was under its key.
+//
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, L16, L20): the page's host is made
+// once in the page's own file and handed to the board's view, which hands it on with the board's store's word that the
+// connection takes a deferral (`withDefers`): a `defer` or an `undefer` line, new or let go before, goes out only while
+// a snapshot read of the present connection says the door and the service take it, and a new one only for a task that
+// is current, as a done's does (the host's own rule for every line but a reopen).
 import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { inTurn } from '@shared/attached-files/stage';
@@ -125,4 +131,17 @@ export function pageBoardHost(deps: {
       return { ok: true, url, release: () => URL.revokeObjectURL(url) };
     },
   };
+}
+
+/**
+ * The page's host with the board's store's word on deferrals (B8's L16): `takesDefer` as the store answers it at each
+ * ask, and a `defer` or an `undefer` line answered `failed`, with no request made, while it is false, so a line let go
+ * before stays under its key as it was and goes again once it is true. Everything else is the host's own.
+ */
+export function withDefers<H extends TaskBoardHost>(host: H, takesDefer: () => boolean): H & { readonly takesDefer: boolean } {
+  const deferring = (line: BoardActLine) => line.act === 'defer' || line.act === 'undefer';
+  return Object.create(host, {
+    takesDefer: { get: takesDefer, enumerable: true },
+    act: { value: (line: BoardActLine): Promise<BoardActResult> => (deferring(line) && !takesDefer() ? Promise.resolve({ ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead }) : host.act(line)), enumerable: true },
+  }) as H & { readonly takesDefer: boolean };
 }

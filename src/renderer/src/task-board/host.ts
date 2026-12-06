@@ -30,6 +30,11 @@ export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<Sealed
   // applied in the present generation of the connection a line would go out on; read when a card is drawn, at a choice
   // of a file and at a press, as `takesReopen` is
   readonly takesFiles: boolean;
+  // B8's L16: a board read carrying the set's version 8 or more and the service's word that it judges and sends deferrals
+  // was started and applied in the present generation of the connection a line would go out on; read when a card is
+  // drawn and at a press, as `takesReopen` is. A new `defer` or `undefer` line, or one sent before, goes out only while
+  // it is true, and a new one is held to `current` too (L20). Absent: false, a host that offers no deferral
+  readonly takesDefer?: boolean;
   openLink(url: string): void; // an http or https link; no other link reaches a host but through `openPath`
   // B7c (MAWS issue 1055): a surface that opens a file on its machine as a transcript's path link does (the app) gives
   // `openPath`, handed a card's path link's path and line as the transcript's chip reads them (an image's source, its

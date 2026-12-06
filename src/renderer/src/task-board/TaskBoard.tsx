@@ -23,14 +23,21 @@
 // and goes as that from the end of their staging, the board left meanwhile or not. A line with files is sent only while
 // the host says the connection takes files: otherwise it is held unsent under its key, and goes as it was, by itself,
 // once the host says so again; a resend that finds files no longer taken is held again, and tried again at the next.
+//
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, K43, K52; L16, L19, L20): the
+// tabs are Open, Later and Closed where the board read drawn carries deferrals (`showsLater`), and the two they were
+// elsewhere, a picked Later reading as Open there. A card reached by an address whose task is deferred opens under
+// Later. A Defer's choice and a Move to Open are pressed only while the host says the connection takes them
+// (`takesDefer`), and a task deferred or moved back under its card keeps the tab it was chosen under. A deferral's wake
+// is the menu's own box where the card draws one, and elsewhere what any act's line carries there.
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { checkAttached } from '@shared/attached-files/stage';
-import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
+import { isDeferred, showsLater, type BoardActLine, type BoardActResult, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { actTrouble, again, answered, attach, carriesFiles, checked, detach, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
-import { NOTE_MAX, TaskCard, type TaskAct } from './TaskCard';
+import { NOTE_MAX, TaskCard, type Deferral, type TaskAct } from './TaskCard';
 import { ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead } from './TaskList';
 import { cutTo } from './words';
 
@@ -118,8 +125,12 @@ export function TaskBoard(props: TaskBoardProps) {
   const seeing = useRef(new Set<string>()); // the tasks a `seen` is out for
 
   const chosenCard = chosen === null ? null : card(chosen);
-  const chosenState = chosenCard !== null && chosenCard !== 'none' && 'task' in chosenCard ? chosenCard.task.state : null;
-  const tab: BoardTab = picked !== null && picked.chosen === chosen ? picked.tab : chosenState !== null && chosenState !== 'open' ? 'closed' : (picked?.tab ?? 'open');
+  const chosenTask = chosenCard !== null && chosenCard !== 'none' && 'task' in chosenCard ? chosenCard.task : null;
+  const later = showsLater(board);
+  // a task chosen by an address and deferred is shown under Later (K52), where the board drawn has that tab
+  const shownTab: BoardTab =
+    picked !== null && picked.chosen === chosen ? picked.tab : chosenTask !== null && chosenTask.state !== 'open' ? 'closed' : chosenTask !== null && later && isDeferred(chosenTask) ? 'later' : (picked?.tab ?? 'open');
+  const tab: BoardTab = shownTab === 'later' && !later ? 'open' : shownTab;
   const showTab = (next: BoardTab) => setPicked({ tab: next, chosen });
 
   // The surface reads the closed tasks while their tab shows, and is told when it no longer does, the board let go included
@@ -205,27 +216,31 @@ export function TaskBoard(props: TaskBoardProps) {
     if (result.ok) onActed?.(line.task);
   }
 
-  function act(task: BoardTask, kind: TaskAct): void {
+  function act(task: BoardTask, kind: TaskAct, deferral?: Deferral): void {
     // A Reopen asks the host again at the press whether the door takes one (B6's W19); a reopened task keeps the tab it
-    // was chosen under, as a task that closes under its card does (P17), and the list shows it under Open
-    if (kind === 'reopen') {
-      if (!host.takesReopen) return;
+    // was chosen under, as a task that closes under its card does (P17), and the list shows it under Open. A Defer and a
+    // Move to Open likewise (B8's L16, K52): the task leaves the list it was on, and the list stays
+    if (kind === 'reopen' || kind === 'defer' || kind === 'undefer') {
+      if (kind === 'reopen' ? !host.takesReopen : host.takesDefer !== true) return;
       setPicked({ tab, chosen: task.id });
     }
-    pressed(task, kind);
+    pressed(task, kind, deferral);
   }
 
   // A press's line, built in the memory as it stands under a key minted now, and sent where that press claimed it: a
   // task with an act out, or one waiting for its files, takes no other
-  function pressed(task: BoardTask, kind: TaskAct): void {
+  function pressed(task: BoardTask, kind: TaskAct, deferral?: Deferral): void {
     const key = host.newKey();
-    const { wake } = kind === 'reopen' ? { wake: null } : wakeChoice(task, taskMemory(memory, task.id), host.wakesMawsSessions);
+    const choice = wakeChoice(task, taskMemory(memory, task.id), host.wakesMawsSessions);
+    // a reopen and an undefer have nobody to wake; a deferral's wake is the menu's own box where the card draws one (L19)
+    const wake = kind === 'reopen' || kind === 'undefer' ? null : kind === 'defer' && choice.box !== null ? (deferral?.wake ?? false) : choice.wake;
     const line = transact((current) => {
       const kept = taskMemory(current, task.id);
       if (kept.pending !== null || kept.queued !== null) return { memory: current, found: null };
-      // a press while files are checked or attach waits for them (§37), holding what was pressed under its key
-      if (kind !== 'reopen' && kept.files.some((file) => file.state === 'checking' || file.state === 'attaching')) return { memory: queue(current, task, kind, key, wake), found: null };
-      const pressing = press(current, task, kind, key, wake);
+      // a press while files are checked or attach waits for them (§37), holding what was pressed under its key; a
+      // deferral and a Move to Open carry no file, and go at once
+      if ((kind === 'done' || kind === 'decline' || kind === 'comment') && kept.files.some((file) => file.state === 'checking' || file.state === 'attaching')) return { memory: queue(current, task, kind, key, wake), found: null };
+      const pressing = press(current, task, kind, key, wake, deferral?.until ?? null);
       return { memory: pressing.memory, found: pressing.line };
     });
     if (line) void send(line);
@@ -358,11 +373,12 @@ export function TaskBoard(props: TaskBoardProps) {
           trouble={failed !== null && !failed.cannot ? failed.message : null}
           unanswered={failed === null || !failed.answered}
           canReopen={host.takesReopen}
+          canDefer={host.takesDefer === true}
           canAttach={host.stage !== undefined && host.admit !== undefined && host.takesFiles}
           now={now}
           onNote={(note) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), note: cutTo(note, NOTE_MAX) } } }))}
           onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), wake } } }))}
-          onAct={(kind) => act(task, kind)}
+          onAct={(kind, deferral) => act(task, kind, deferral)}
           onAgain={() => resend(task.id)}
           onAttach={(file, name) => void attachFile(task.id, file, name)}
           onDetach={(ref) => onMemory((current) => detach(current, task.id, ref))}

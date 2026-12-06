@@ -4,10 +4,12 @@
 // each row is a real anchor to it. A card draws its task from the one read the store's `cardOf` picks, an address the
 // store has read as naming no task says so, and a task read that failed says why. The list's view is the store's
 // (B6's W17), which keeps of it in the browser what the page may. Until this connection said the board
-// is on (its first `board` message) nothing is drawn (§12's `on`).
-import { useSyncExternalStore } from 'react';
+// is on (its first `board` message) nothing is drawn (§12's `on`). The host is handed on with the store's word on
+// deferrals (B8's L16; ./host.ts's `withDefers`), so the page's own file makes it as it did.
+import { useMemo, useSyncExternalStore } from 'react';
 import { TaskBoard, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
 import { pathOf, type Place } from '../route';
+import { withDefers } from './host';
 import { chosenOf, type BoardStore } from './store';
 
 export interface BoardViewProps {
@@ -19,6 +21,7 @@ export interface BoardViewProps {
 
 export function BoardView({ board, task, host, navigate }: BoardViewProps) {
   const state = useSyncExternalStore(board.subscribe, board.state);
+  const deferring = useMemo(() => withDefers(host, board.takesDefer), [host, board]);
   if (!state.on) return null;
   return (
     <TaskBoard
@@ -32,7 +35,7 @@ export function BoardView({ board, task, host, navigate }: BoardViewProps) {
       view={state.view}
       onView={board.setView}
       hrefOf={(id) => pathOf({ at: 'board', task: id })}
-      host={host}
+      host={deferring}
       memory={state.memory}
       onMemory={board.remember}
       onClosedShown={board.showClosed}

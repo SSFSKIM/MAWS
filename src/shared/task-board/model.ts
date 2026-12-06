@@ -208,7 +208,7 @@ export const BoardTaskSchema = z.object({
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
 
 /** Whether a task is deferred (B8's L17): its `deferred` is there and not null, which the service's rule makes safe to test. */
-export const isDeferred = (task: BoardTask): boolean => task.deferred !== undefined && task.deferred !== null;
+export const isDeferred = (task: Pick<BoardTask, 'deferred'>): boolean => task.deferred !== undefined && task.deferred !== null;
 
 /** `sminos task list --json`, and `list --closed --json`. */
 export const BoardSnapshotSchema = z.object({ v: z.literal(1), seq: Int0, tasks: z.array(BoardTaskSchema), set: Int1.optional() });
@@ -380,6 +380,14 @@ const takesDefers = z.literal(true).optional();
  */
 export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional(), files: takesFiles, defers: takesDefers }), z.object(cannot)]);
 export type BoardRead = z.infer<typeof BoardReadSchema>;
+
+/**
+ * Whether a board read is drawn with its deferred tasks apart, under Later (B8's L16, K43): it was answered, by a service
+ * that said it judges deferrals (`defers`), over a reader of the set's version 8 or more. It is the read's own word, kept
+ * whatever the connection has become since, so a lost connection hides no task; whether a deferral can be sent is the
+ * connection's (`takesDeferOf`).
+ */
+export const showsLater = (read: BoardRead | null): boolean => read !== null && read.ok && read.defers === true && setTakesDefer(read.board.set);
 
 /** One task, none (the store holds no such task), or why it cannot be read. */
 export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional(), files: takesFiles, defers: takesDefers }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);

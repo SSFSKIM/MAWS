@@ -4,7 +4,11 @@
 // what was sent, and the days and times. Each says only what the reader said: what was sent is a report of the sending,
 // never of a reading (D9), and a session is woken only where sminos answered that it was. Dates and times are written
 // by the one display locale's module (src/shared/app/date-format.ts).
-import { dateFormats, formatClock, formatDateTime, formatDayTime, formatShortDate } from '@shared/app/date-format';
+//
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, K45, K47 to K49): a deferral in the
+// history, the day a row and a card say of a deferred task, and the days Defer's menu offers, which are the surface's
+// own, read when the menu opens, and sent as dates: whether a day has come is the door's to say, never the surface's.
+import { dateFormats, dateTimeFormat, formatClock, formatDateTime, formatDayTime, formatShortDate } from '@shared/app/date-format';
 import { setTakesReopen, type BoardFile, type BoardOutcome, type BoardTarget, type BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 
@@ -83,6 +87,7 @@ export function sentLine(task: BoardTask, outcome: BoardOutcome): string {
 export type HistoryEntry =
   | { kind: 'agent'; seq: number; at: string; who: string; session: string; text: string; isNew: boolean; files: BoardFile[] } // `session`: the engine session that wrote it
   | { kind: 'person'; seq: number; at: string; act: BoardOutcome['kind'] | 'reopen'; text: string; outcome: BoardOutcome | null; files?: BoardFile[] } // a reopen carries none
+  | { kind: 'deferred'; seq: number; at: string; until: string | null; text: string; outcome: BoardOutcome } // B8's K49: the person's deferral, by its outcome
   | { kind: 'withdrawn'; seq: number; at: string; text: string };
 
 /**
@@ -94,6 +99,9 @@ export type HistoryEntry =
  * draws files (`files`: the read allows them, B7's Y23), each comment and act carries its own, a human's comment those of
  * its outcome as the reader gives them, and a comment the store marks wordless is its files alone: its stored text,
  * which stands for older readers, is not the human's (K33). Elsewhere every entry has none and the stored text stands.
+ * Each deferral too (B8's K49), by the outcome that told of it, with the day it named and its note: an outcome of a
+ * comment's kind that no comment names and whose `deferred` is a record, which the board's service leaves only from a
+ * reader that judged it (L14), so over an older sminos the history draws no deferral, as it drew none before.
  */
 export function historyOf(task: BoardTask, since: number, set?: number, files = false): HistoryEntry[] {
   const closing = closingOf(task)?.outcome?.key ?? null;
@@ -111,7 +119,11 @@ export function historyOf(task: BoardTask, since: number, set?: number, files = 
     }
   }
   for (const outcome of task.outcomes) {
-    if (told.has(outcome.key) || outcome.key === closing || outcome.kind === 'comment') continue;
+    if (told.has(outcome.key) || outcome.key === closing) continue;
+    if (outcome.kind === 'comment') {
+      if (outcome.deferred !== undefined && outcome.deferred !== null) entries.push({ kind: 'deferred', seq: outcome.seq, at: outcome.at, until: outcome.deferred.until, text: outcome.text, outcome });
+      continue;
+    }
     entries.push({ kind: 'person', seq: outcome.seq, at: outcome.at, act: outcome.kind, text: outcome.text, outcome, files: filesOf(outcome) });
   }
   for (const reopen of setTakesReopen(set) ? (task.reopens ?? []) : []) {
@@ -140,6 +152,44 @@ const dayKey = (ms: number): string => {
   const date = new Date(ms);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
+
+// A day the store writes YYYY-MM-DD, as the time its first moment has in the system's zone
+const dayAt = (day: string): number => {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(year!, month! - 1, date!).getTime();
+};
+
+/**
+ * A day as a deferral's words name it (B8's K45, K48): its weekday, month and date ("Thu, Dec 10"), and its year where
+ * that is not `now`'s.
+ */
+export const weekdayOf = (day: string, now: number): string => {
+  const at = dayAt(day);
+  return dateTimeFormat(new Date(at).getFullYear() === new Date(now).getFullYear() ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }).format(at);
+};
+
+/** A day as a row and the history name it (B8's K47, K49): its short date, "Dec 10", with its year where that is not `now`'s. */
+export const shortDayOf = (day: string, now: number): string => formatShortDate(dayAt(day), now);
+
+/**
+ * What a row and a card say of a deferred task's day (B8's K47, K48), null for a task that is not deferred: a row's line
+ * ends "until Dec 10" or "no date", and a card says "Deferred until Thu, Dec 10" or "Deferred, no date".
+ */
+export function laterDay(task: Pick<BoardTask, 'deferred'>, now: number): { row: string; card: string } | null {
+  const deferral = task.deferred;
+  if (deferral === undefined || deferral === null) return null;
+  return deferral.until === null ? { row: W.noDateRow, card: W.deferredNoDate } : { row: W.untilRow(shortDayOf(deferral.until, now)), card: W.deferredUntil(weekdayOf(deferral.until, now)) };
+}
+
+/**
+ * The days Defer's menu offers (B8's K45), read from the surface's own clock when the menu opens: Tomorrow, the day after
+ * `now`'s, and Next week, the first Monday after it (a Monday's is the Monday a week on), each written YYYY-MM-DD.
+ */
+export function deferDays(now: number): { tomorrow: string; nextWeek: string } {
+  const today = new Date(now);
+  const on = (days: number) => dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() + days).getTime());
+  return { tomorrow: on(1), nextWeek: on((8 - today.getDay()) % 7 || 7) };
+}
 
 /** A due date (K4, K7): "due" and the day, and whether it has passed (the day before today, in the system's zone). */
 export function dueOf(due: string | null, now: number): { text: string; over: boolean } | null {
