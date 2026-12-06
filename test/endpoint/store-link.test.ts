@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEndpoint, type Endpoint, type EndpointOptions } from '../../src/endpoint';
 import { fleetExtras } from '../../src/mawsd/fleet-seam';
+import { questionExtras } from '../../src/mawsd/question-seam';
 import { STORE_TASKS_MARKER, taskExtras } from '../../src/mawsd/task-store-seam';
 import { delegationLapsed, writeEnrollment } from '../../src/endpoint/enroll';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
@@ -32,7 +33,7 @@ afterEach(async () => {
 });
 
 /** An endpoint enrolled with the stand-in hub, listed in its org's state; `kind`: the store's one kind, or none. */
-async function world(options: { store: boolean; welcome: string[]; fetch?: typeof fetch; extras?: Pick<EndpointOptions, 'fleet' | 'tasks'> }) {
+async function world(options: { store: boolean; welcome: string[]; fetch?: typeof fetch; extras?: Pick<EndpointOptions, 'fleet' | 'tasks' | 'question'> }) {
   const owner = memberId();
   const device = await newDevice('a1');
   const recovery = await generateSigningKey();
@@ -150,6 +151,27 @@ describe('the hosted store on the hub link', () => {
       await until(() => storeCalls().some((r) => r.url === STORE_PATHS.list), 'the list');
       const list = JSON.parse(storeCalls().find((r) => r.url === STORE_PATHS.list)!.body.toString('utf8')) as { kind: string; status: { on: boolean }; entries: unknown[] };
       expect(list).toMatchObject({ kind: 'task', status: { on: false }, entries: [] });
+    }
+  });
+
+  // The hosted store's H4 switch (QS2; acceptance 16): unset, as at landing, the endpoint is today's
+  it('with MAWS_QUESTION_STORE unset, builds no store engine and says in its hello what it said before', async () => {
+    const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
+    const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, async () => null, {}, () => {}) });
+    expect(endpoint.store).toBeNull();
+    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience']);
+    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
+    await sleep(300);
+    expect(hub.frames('store-ready')).toEqual([]);
+    expect(storeCalls()).toEqual([]);
+  });
+
+  it('with MAWS_QUESTION_STORE at 1 or 0, builds the store engine with the question kind, and says `store`', async () => {
+    const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
+    for (const value of ['1', '0']) {
+      const { hub, endpoint } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, async () => null, { MAWS_QUESTION_STORE: value }, () => {}) });
+      expect(endpoint.store).not.toBeNull();
+      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
     }
   });
 
