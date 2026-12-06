@@ -13,7 +13,9 @@ import { isAddress, machineOf } from '@shared/machine/address';
 import type { SheetModel } from '@shared/sheet/model';
 import type { SheetTooLarge } from '@shared/sheet/view';
 import { EMPTY_MEMORY, SHEET_WORDS, type SheetHost, type SheetMemory } from '../../sheet';
+import { ipc } from '../../ipc/client';
 import { useMachines } from '../../stores/machines';
+import { useSessions } from '../../stores/sessions';
 import { selectSheetMemory, selectSheetSummary, selectShownSheet, updateSheetMemory, useSheets, watchSheet } from '../../stores/sheet';
 import { appSheetHost } from './host';
 import { useSheetKnown } from './known';
@@ -54,7 +56,8 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
   const tooLarge = useSheets((s) => (machine === null || session === null ? undefined : s.views.get(session)?.tooLarge));
   const where = useMachines((s) => (machine === null ? null : (s.machines.get(machine)?.name ?? machine))); // the machine's name in the roster
   useEffect(() => (session === null || !watch ? undefined : watchSheet(session)), [session, watch]);
-  const host = useMemo(() => appSheetHost(appSessionId), [appSessionId]);
+  const held = useSessions((s) => s.records.has(appSessionId)); // MAWS #1073: a relative path link resolves against its folder
+  const host = useMemo(() => appSheetHost(appSessionId, ipc, held), [appSessionId, held]);
   const onMemory = useCallback((update: (current: SheetMemory) => SheetMemory) => (session === null ? NO_MEMORY_UPDATE() : updateSheetMemory(session, update)), [session]);
   if (session === null) return { shown: 'none' };
   if (unreadable) return { shown: 'unreadable' };

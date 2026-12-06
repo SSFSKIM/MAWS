@@ -10,6 +10,14 @@
 // at the machine (main's adapter makes it one act there and answers it in the sheet's own terms), a body `sheet.body`
 // there, a body the machine could not send to this device `{ kind: 'too-large' }`. It has no `saveImage` (a paste is not
 // offered for another machine in this unit) and no `openFile` (a reference's file lives on the other Mac).
+//
+// MAWS #1073: a path link naming no reference opens as the transcript's path link does, through the window's registered
+// `openFile` (in the app, tools/code/open-file.ts's `codeTranscriptActions.openFile`), for `appSessionId`, the session
+// the sheet is drawn for, whose working folder a relative path resolves against (a subagent asks under its parent, in its
+// folder); a subagent's question names the subagent, so the open is read as a link of its text. Another machine's
+// session's host opens one as the transcript opens that session's links, at its machine (U6f). `held`: whether the
+// window holds that session's record (./use-session-sheet.ts), without which a relative path link is drawn refused, never
+// resolved against another session's folder; no session is none held.
 import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
@@ -23,8 +31,8 @@ import { registeredActions } from '../../transcript/view/registry';
 
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
 
-export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBridge = ipc): SheetHost {
-  if (appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine) return remoteSheetHost(appSessionId, machineOf(appSessionId), client);
+export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBridge = ipc, held = appSessionId !== null): SheetHost {
+  if (appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine) return remoteSheetHost(appSessionId, machineOf(appSessionId), client, held);
   return {
     by: 'maws',
     newKey: () => `maws-${crypto.randomUUID()}`,
@@ -49,11 +57,19 @@ export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBrid
       }
     },
     openFile: (abs, line) => void openFile(appSessionId, abs, line),
+    openPath: openPathFor(appSessionId),
+    sessionHeld: held,
   };
 }
 
+// MAWS #1073: a path link opened as the transcript's open of its session's path link
+const openPathFor =
+  (appSessionId: AppSessionId | null): NonNullable<SheetHost['openPath']> =>
+  (path, line, { main, agent }) =>
+    registeredActions().openFile(path, line, appSessionId, { main, ...(agent !== undefined && { agent }) });
+
 // Z15: another machine's session's host.
-function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client: MawsBridge): SheetHost {
+function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client: MawsBridge, held: boolean): SheetHost {
   return {
     by: 'maws',
     newKey: () => `maws-${crypto.randomUUID()}`,
@@ -69,5 +85,7 @@ function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client
       if (result?.ok) return result.value;
       return (result?.error.issues as { refusal?: unknown } | undefined)?.refusal === 'too-large' ? { kind: 'too-large' } : { kind: 'gone' };
     },
+    openPath: openPathFor(appSessionId),
+    sessionHeld: held,
   };
 }

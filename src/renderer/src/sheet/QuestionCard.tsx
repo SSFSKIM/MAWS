@@ -228,6 +228,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     })();
   };
 
+  const asker = question.asker === 'main' ? {} : { agent: question.asker.agentId }; // MAWS #1073: a subagent's path links stand in its text
   const openReference = (reference: SheetReference) => {
     const at = question.references.indexOf(reference);
     if (at >= 0) setOpened((was) => new Set(was).add(at));
@@ -281,7 +282,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
 
   const body = (
     <>
-      {question.context !== undefined && question.context !== '' && <SheetMarkdown markdown={question.context} references={question.references} host={host} onReference={openReference} />}
+      {question.context !== undefined && question.context !== '' && <SheetMarkdown markdown={question.context} references={question.references} host={host} onReference={openReference} {...asker} />}
       {question.references.length > 0 && (
         <div className="flex min-w-0 flex-col gap-0.5">
           {question.references.map((reference, at) => (
@@ -343,7 +344,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
               {preview && (
                 <div data-sheet-preview={preview.label} className="flex min-w-0 flex-col gap-1.5 rounded-sm border border-border bg-bg px-2.5 py-2 text-ui-sm">
                   <span className="text-fg-muted">{preview.label}</span>
-                  <SheetMarkdown markdown={preview.preview ?? ''} references={question.references} host={host} onReference={openReference} />
+                  <SheetMarkdown markdown={preview.preview ?? ''} references={question.references} host={host} onReference={openReference} {...asker} />
                 </div>
               )}
             </div>
