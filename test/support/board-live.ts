@@ -878,11 +878,13 @@ export function pinnedSet(provenance: string): { set: number; digest: string } {
 
 /**
  * The sets after the pinned one that keep every act of it, each taken only under its own digest: B7's steps run on one
- * as on the pin. None since B8's M2 moved the pin to set 8 (doperpowers pull request #747, sminos 1.79.0), which B7's
- * steps ran on as a later set before, and B8's M5 to set 9 (#780, sminos 1.90.0), which no rig had yet run on. A set is added here by its digest, never by a range of versions, since a later
- * set may drop or change an act.
+ * as on the pin. B8's M2 moved the pin to set 8 (doperpowers pull request #747, sminos 1.79.0), which B7's steps ran on
+ * as a later set before, and B8's M5 to set 9 (#780, sminos 1.90.0). Set 10 is the Task Board's B10, its M1
+ * (doperpowers #786, sminos 1.92.0): it adds what became of a notice (an outcome's `delivery` on every reader, a sent
+ * notice's `event`, `show`'s line for it) and changes no act, verdict or line of set 9's. A set is added here by its
+ * digest, never by a range of versions, since a later set may drop or change an act.
  */
-export const LATER_SETS: readonly { set: number; digest: string }[] = [];
+export const LATER_SETS: readonly { set: number; digest: string }[] = [{ set: 10, digest: '30c6d68e30ff5f537fc817c4d5e5ffdda9613557eebe5da0910a00bed24493fc' }];
 
 /**
  * Why the installed board is not one the run holds it to, or null (M8's refusal): its reader (`sminos task list
