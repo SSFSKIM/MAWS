@@ -36,7 +36,7 @@ After this child the same components draw from a copy. The owner opens one list 
 - [ ] B8's last MAWS landing on master (external; "How it lands").
 - [ ] M2 — the drawn states: pictures from fixtures.
 - [ ] ux-wave's advice on the pictures, then the owner's look (external; before M3).
-- [ ] MAWS #1087 on master: a member's read of its own open press carries its lines (external; before M3).
+- [x] (2026-12-05) MAWS #1087 on master, as #1090 (3db559d0b): a member's read of its own open press carries its lines, on the opt-in read `storePressLinesPath` (external; before M3).
 - [ ] M3 — the board sends and reads a press.
 - [ ] M4 — the sheet sends and reads a press.
 - [ ] M5 — the acceptance, and the pictures of what was built.
