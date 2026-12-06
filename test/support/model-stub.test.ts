@@ -291,6 +291,91 @@ describe('the model stand-in’s forward under a cap', () => {
   });
 });
 
+// The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16): the live run's guard under a
+// cap of a few cents. An engine's prompt is a hundred thousand bytes or more of JSON and a third of that in tokens, so a
+// bound that takes its bytes for tokens passes the long-context line and refuses every request under such a cap. Asked
+// to, the guard bounds a request by the upstream's own count of its prompt (count_tokens, which bills nothing), and by
+// its bytes where the count cannot be had. And a price is for one model: an answer served by another books its whole
+// bound and stops the forward.
+describe('the live run’s guard: a bound from the upstream’s count, and the model its price is for', () => {
+  type Counting = { url: string; counted: Record<string, unknown>[]; messages: number; release: (answer: (res: ServerResponse) => void) => void };
+  // a Messages API that answers count_tokens at once (with `tokens`, or with an error where it is null) and holds every
+  // message until the test releases it
+  async function counting(tokens: number | null): Promise<Counting> {
+    const waiting: ServerResponse[] = [];
+    const counted: Record<string, unknown>[] = [];
+    let messages = 0;
+    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        if ((req.url ?? '').startsWith('/v1/messages/count_tokens')) {
+          counted.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>);
+          res.writeHead(tokens === null ? 400 : 200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify(tokens === null ? { type: 'error', error: { type: 'invalid_request_error', message: 'no' } } : { input_tokens: tokens }));
+        }
+        messages += 1;
+        waiting.push(res);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    closers.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+    return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, counted, get messages() { return messages; }, release: (answer) => answer(waiting.shift()!) };
+  }
+  const guard = async (up: { url: string }, capUsd: number, served?: RegExp) => {
+    const s = await startModelStub('ok', { script: () => ({ forward: true }), forward: { url: up.url, model: 'claude-test', price: PRICE, capUsd, count: true, ...(served && { served }) } });
+    closers.push(() => s.close());
+    return s;
+  };
+
+  it('bounds a request by the upstream’s count of its prompt: 150,000 bytes of 10,000 tokens go on under a cap their bytes would pass', async () => {
+    const up = await counting(10_000);
+    // by its bytes the prompt passes 100K and the bound is past US$1.5; by its count (10,000 tokens, a margin on it, at
+    // US$2 an hour's cache write) and 100 tokens of answer at US$5, under US$0.03
+    const s = await guard(up, 0.1);
+    const answer = post(s, 100, 150_000, true);
+    await until(() => up.messages === 1);
+    expect(s.reservedUsd()).toBeGreaterThan((10_000 * 2 + 100 * 5) / 1_000_000);
+    expect(s.reservedUsd()).toBeLessThan(0.03);
+    expect(s.requests[0]!.forwarded?.boundBy).toBe('count');
+    // what was counted: the forward's model and the request's messages, without its answer size or its stream
+    expect(up.counted).toHaveLength(1);
+    expect(up.counted[0]).toMatchObject({ model: 'claude-test', messages: [{ role: 'user', content: 'p'.repeat(150_000) }], tools: [{ name: 'Bash' }] });
+    expect(up.counted[0]).not.toHaveProperty('max_tokens');
+    expect(up.counted[0]).not.toHaveProperty('stream');
+    up.release(sse(USAGE, true));
+    expect((await answer).status).toBe(200);
+    await until(() => s.reservedUsd() === 0);
+    expect(s.spentUsd()).toBeCloseTo((10 * 1 + 20 * 5) / 1_000_000, 12);
+  });
+
+  it('bounds a request by its bytes where the upstream will not count it: the same prompt is refused under the same cap, and nothing goes on', async () => {
+    const up = await counting(null);
+    const s = await guard(up, 0.1);
+    const answer = await post(s, 100, 150_000, true);
+    expect(answer.status).toBe(400);
+    expect(answer.text).toContain('cap');
+    expect(up.messages).toBe(0);
+    expect(s.requests[0]!.answered).toBe('refused');
+  });
+
+  it('books the whole bound and forwards nothing more when an answer was served by a model its price is not for', async () => {
+    const up = await counting(1_000);
+    const s = await guard(up, 0.1, /^claude-other$/);
+    const first = post(s, 100, 1_000, true);
+    await until(() => up.messages === 1);
+    const bound = s.reservedUsd();
+    up.release(sse(USAGE, true)); // its message_start names claude-test
+    await first;
+    await until(() => s.reservedUsd() === 0);
+    expect(s.spentUsd()).toBeCloseTo(bound, 12);
+    expect(s.requests[0]!.error).toContain('claude-test');
+    const second = await post(s, 100, 1_000, true);
+    expect(second.status).toBe(400);
+    expect(up.messages).toBe(1);
+  });
+});
+
 // The Task Board's B3 M5: the run's one held request, armed by the step that pictures the turn it belongs to. Once the
 // run stops nothing is held or sent on, whichever way the stop and the hold meet.
 describe('the run’s one held request', () => {
