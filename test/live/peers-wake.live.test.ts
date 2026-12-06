@@ -16,13 +16,19 @@
 // (The seatless thread gone with a session of its id on another machine needs no session to run:
 // src/services/peers/send.real.test.ts.)
 //
-// The sessions' transcripts are written where the engine writes them, under the person's config home, in the one
-// project directory the scratch repository's path names; the teardown retires every seat and removes that directory.
-// `claude --bg` launches only in a trusted directory, so the scratch repository is trusted in the person's
-// `.claude.json` for the run (again before each spawn, since a running engine can rewrite the file), and its key is
-// removed whole at the teardown (support/owner-trust.ts) once no engine runs there; no other key is touched. An
-// engine that outlives the teardown's minute of waiting writes the key back when it exits (untrusted, for a directory
-// already removed): harmless, and the one trace a run can leave in that file.
+// The seats run under an engine config made for the run in the scratch directory (support/engine-config.ts), which
+// trusts the scratch repository (`claude --bg` launches only in a trusted directory) and keeps the person's sign-in; the
+// person's own config is never written. The sign-in is the person's keychain entry, shared as their own engines share
+// it: a token refresh during a run is written back there, as any of their engines' would be. Everything the run's engines write (their supervisor's state, session records,
+// transcripts) lands in that config, read back from it here; the teardown retires every seat, waits for their engines
+// to exit and removes the scratch directory, and a run stopped before its teardown leaves nothing outside it. The seats
+// load sminos's plugin from where the sminos found is installed, with its mods, as on the person's machines; nothing
+// else of the person's settings reaches them, so they sign in directly (or by a route the run's own environment carries),
+// whichever route the person's settings name.
+//
+// The route changes with this harness (the Peers branch's closing review, 2026-12-06): a machine whose engines reach the
+// model through a gateway named in the person's settings (the Mac mini's) is bypassed, and the seats spend on the
+// person's own claude.ai sign-in directly. Every live run needs the owner's yes; the ask names this routing change.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -32,7 +38,7 @@ import { slugOf } from '../../src/engine-host/fs/paths';
 import { createPeersSender, type PeersSender } from '../../src/services/peers/send';
 import { atLeast, PEERS_SEND_FLOOR } from '../../src/services/peers/version';
 import { boardEnvironment } from '../../src/services/task-board/cli';
-import { ownerClaudeJson, trustScratch, untrustScratch } from './support/owner-trust';
+import { scratchEngineConfig } from './support/engine-config';
 
 const TURN_MS = 300_000; // one Haiku turn of eight calls under a loaded machine
 const CALLS = 8;
@@ -43,7 +49,7 @@ function realSminos(): { command: string } | { why: string } {
   let command = process.env.PEERS_REAL_SMINOS;
   if (command === undefined) {
     try {
-      const registry = JSON.parse(readFileSync(join(homedir(), '.claude', 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins?: Record<string, { installPath?: string }[]> };
+      const registry = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins?: Record<string, { installPath?: string }[]> };
       const installed = registry.plugins?.['sminos@doperpowers']?.[0]?.installPath;
       if (installed !== undefined) command = join(installed, 'bin', 'sminos');
     } catch {
@@ -72,6 +78,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let scratch = '';
 let repo = '';
 let env: Record<string, string> = {};
+let configDir = ''; // the run's engine config: every engine file below is read from it
 let projectDir = '';
 const spawned: string[] = [];
 
@@ -94,26 +101,20 @@ async function until<T>(read: () => T | null | undefined | false, ms: number, wh
 }
 
 function spawn(alias: string, task: string): void {
-  trustScratch(ownerClaudeJson(env), repo);
   const ran = sminos('spawn', alias, task, '--model', 'haiku');
   if (ran.code !== 0) throw new Error(`sminos spawn ${alias}: exit ${ran.code}: ${ran.err}`);
   spawned.push(alias);
 }
 
 // A session's transcript: in the project directory the scratch repository's real path names, or wherever else under
-// the config home's projects the engine wrote it (a launch's cwd is the engine's to resolve); every directory it is
-// found in is removed at the teardown when it is the run's own.
-const transcriptDirs = new Set<string>();
+// the run's config's projects the engine wrote it (a launch's cwd is the engine's to resolve).
 function transcriptOf(session: string): string | null {
   const named = join(projectDir, `${session}.jsonl`);
   if (existsSync(named)) return named;
   const projects = dirname(projectDir);
   for (const dir of existsSync(projects) ? readdirSync(projects) : []) {
     const path = join(projects, dir, `${session}.jsonl`);
-    if (existsSync(path)) {
-      transcriptDirs.add(join(projects, dir));
-      return path;
-    }
+    if (existsSync(path)) return path;
   }
   return null;
 }
@@ -168,21 +169,39 @@ beforeAll(() => {
   // the file goes with the repository at the teardown.
   mkdirSync(join(repo, '.claude'));
   writeFileSync(join(repo, '.claude', 'settings.json'), `${JSON.stringify({ permissions: { allow: ['Bash(sleep:*)', 'Bash(echo:*)', 'Bash(sminos chat:*)'] } }, null, 2)}\n`);
-  env = { ...boardEnvironment(process.env), SMINOS_HOME: join(scratch, 'sminos') };
-  projectDir = join(homedir(), '.claude', 'projects', slugOf(repo));
+  // sminos's plugin (the directory its `bin/sminos` is in) with its mods: the seat's hook claims its launch for sminos,
+  // and the bridge beside it carries a send into a running turn, as on the person's machines.
+  const engine = scratchEngineConfig(join(scratch, 'engine'), {
+    trusted: [repo],
+    settings: { skipAutoPermissionPrompt: true, env: { CLAUDE_CODE_PLUGIN_DIRS: dirname(dirname(command)), CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1' } },
+    owner: process.env,
+  });
+  configDir = engine.configDir;
+  env = { ...boardEnvironment(process.env), ...engine.env, SMINOS_HOME: join(scratch, 'sminos') };
+  projectDir = join(configDir, 'projects', slugOf(repo));
+  // Signed in before anything is spawned, so a run that cannot be names why instead of timing out on its first seat.
+  const auth = spawnSync('claude', ['auth', 'status', '--json'], { cwd: scratch, env, encoding: 'utf8', timeout: 60_000 });
+  let signedIn = false;
+  try {
+    signedIn = (JSON.parse(auth.stdout ?? '') as { loggedIn?: unknown }).loggedIn === true;
+  } catch {
+    // no answer to read: not signed in, as far as the run can tell
+  }
+  if (!signedIn) throw new Error('the run’s engine config is not signed in: its sessions use the person’s Claude Code sign-in (`claude auth login`), which `claude auth status` does not report');
   sender = createPeersSender({
     home: Promise.resolve(env.SMINOS_HOME!),
     shell: Promise.resolve(env),
     env: { MAWS_SMINOS_CLI: command },
-    configHome: Promise.resolve(join(homedir(), '.claude')),
+    configHome: Promise.resolve(configDir),
     locate: { underTest: true },
   });
 });
 
-// Whether an engine process still runs in the scratch repository, by the harness's own session records: an engine
-// that exits rewrites the person's `.claude.json` with its project's key, so the key is removed only after the last.
+// Whether an engine process still runs in the scratch repository, by the run's config's session records: the scratch
+// directory is removed only after the last, so no engine writes into it while it goes.
 function engineRunsHere(): boolean {
-  const records = join(homedir(), '.claude', 'sessions');
+  if (configDir === '') return false; // the run stopped before it made its config: no engine of its own
+  const records = join(configDir, 'sessions');
   for (const file of existsSync(records) ? readdirSync(records).filter((name) => name.endsWith('.json')) : []) {
     try {
       const record = JSON.parse(readFileSync(join(records, file), 'utf8')) as { cwd?: string; pid?: number };
@@ -200,8 +219,6 @@ afterAll(async () => {
   if (reason !== '') return;
   for (const alias of spawned) sminos('retire', alias);
   for (const end = Date.now() + 60_000; engineRunsHere() && Date.now() < end; ) await sleep(1_000);
-  if (repo !== '') untrustScratch(ownerClaudeJson(env), repo);
-  for (const dir of [projectDir, ...transcriptDirs]) if (dir.includes('maws-peers-live-')) rmSync(dir, { recursive: true, force: true });
   rmSync(scratch, { recursive: true, force: true });
 }, 300_000); // three retires and the engines' exit
 

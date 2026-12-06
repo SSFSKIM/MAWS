@@ -12,6 +12,7 @@ import type { SendContent } from '@shared/engine/session-state-store';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
 import type { SendUpload } from '@shared/ipc/schema/files';
+import { RESUME_REFUSED, type Resume } from '@shared/ipc/schema/session';
 import type { DeliveryKey } from '@shared/ipc/schema/lane-a';
 import { ipc } from '../../ipc/client';
 import { acquireSession, acquisitionWords, cardWords } from '../../sessions/acquire';
@@ -50,7 +51,8 @@ export interface HumanPromptOptions {
   // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8): the send may not start an engine. Where the
   // seam would acquire the session it refuses instead, with `NOT_RUNNING` (or, in a launch already running, its starting
   // words), and nothing is started: a peer that is a sminos thread is never taken over from the panel, however stale
-  // what the panel last read. Absent, the seam acquires as before.
+  // what the panel last read. Absent, the seam acquires as before. A session of another machine, which main resumes for
+  // the send itself at the act's turn, has the rule carried there (`resume: 'never'`), and main's refusal is this one.
   acquire?: 'never';
 }
 export interface HumanPromptResult {
@@ -68,13 +70,13 @@ export interface HumanPromptResult {
 
 // The extracted wire dispatch, also used by the standalone editor's existing explicit send/steer API. Only the
 // shared seam below chooses the action from session state; this primitive preserves that editor API and its tests.
-export const dispatchHumanPrompt = (client: MawsBridge, appSessionId: AppSessionId, content: SendContent, how: 'send' | 'steer', uploads: readonly SendUpload[] = []) =>
+export const dispatchHumanPrompt = (client: MawsBridge, appSessionId: AppSessionId, content: SendContent, how: 'send' | 'steer', uploads: readonly SendUpload[] = [], resume?: Resume) =>
   how === 'steer'
-    ? client.invoke('session.steer', { appSessionId, content, priority: 'next' })
-    : client.invoke('session.send', { appSessionId, content, ...(uploads.length > 0 && { uploads: [...uploads] }) });
+    ? client.invoke('session.steer', { appSessionId, content, priority: 'next', ...(resume !== undefined && { resume }) })
+    : client.invoke('session.send', { appSessionId, content, ...(uploads.length > 0 && { uploads: [...uploads] }), ...(resume !== undefined && { resume }) });
 
 /** Peers M3: why a send that may not acquire was refused where it would have (`HumanPromptOptions.acquire`). */
-export const NOT_RUNNING = 'The session is not running';
+export const NOT_RUNNING = RESUME_REFUSED.notRunning;
 
 const notReady = (process: string | undefined): HumanPromptResult => ({ disposition: 'refused', started: false, reason: process === 'starting' || process === 'initializing' ? STARTING : ENDED });
 const declined = (options: HumanPromptOptions): HumanPromptResult | null =>
@@ -116,7 +118,8 @@ export async function sendWithoutAcquiring(appSessionId: AppSessionId, content: 
   // P5 O7 M8: a message naming uploads is sent (the host queues it behind a running turn): a steer carries none; UX wave
   // U4a: so is one kept for after the turn
   const how = uploads.length === 0 && options.when !== 'after' && status?.process === 'ready' && isBusy(status, entries) ? 'steer' : 'send';
-  const result = await dispatchHumanPrompt(client, appSessionId, content, how, uploads);
+  const result = await dispatchHumanPrompt(client, appSessionId, content, how, uploads, options.acquire);
+  if (!result.ok && (result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'not-running') return { disposition: 'refused', started: false, reason: NOT_RUNNING };
   // main's words (A4's, the pending bound's), shown with Send again; P5 O7 M8: the refusal itself kept as the cause, so a
   // caller can tell a send refused for its uploads (`issues.uploads`)
   if (!result.ok) throw new Error(result.error.message, { cause: result.error });

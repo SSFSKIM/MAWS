@@ -18,13 +18,14 @@ import { useShown } from '../../app/shown';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTool, PanelToolContext } from '../../panel/tool';
 import type { DeliveryKey } from '@shared/ipc/schema/lane-a';
+import type { PeersRead } from '@shared/peers/model';
 import { sameKey, type PendingSend } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { PEERS_COPY } from './copy';
-import { PeerDrillIn } from './PeerDrillIn';
+import { PeerDrillIn, peerAlong } from './PeerDrillIn';
 import { ENDED_AT_FIRST, PeerList } from './PeerList';
 import { PeersIcon } from './PeersIcon';
-import { showPeers, touchPeers } from './store';
+import { showPeers, touchPeers, usePeers } from './store';
 
 export const PEERS_TOOL_ID = 'peers';
 
@@ -35,9 +36,9 @@ export interface PeersParams {
   appSessionId?: AppSessionId;
 }
 
-// M3: the list, or one peer's conversation; `from`, the key of the answer that holds the peer (the shown session's, or a
-// level's), which the drill-in keeps while it is open
-export type PeersView = { kind: 'list' } | { kind: 'peer'; target: AppSessionId; from: AppSessionId };
+// M3: the list, or one peer's conversation; `path`, the keys of the answers that led to the peer, from the shown
+// session's to the one that holds it (a level's, for a nested peer), which the drill-in keeps while it is open
+export type PeersView = { kind: 'list' } | { kind: 'peer'; target: AppSessionId; path: readonly AppSessionId[] };
 
 export interface PeersState {
   appSessionId: AppSessionId | null; // the session the view state belongs to
@@ -60,7 +61,9 @@ export type RecordedSend = { id: string; text: string };
 
 /**
  * M3: a peer's input, kept by the tool so it survives Back, a pinned tab's follow and a send that settles while the
- * drill-in is closed, and goes with the tab. `refilledFrom`: the late refusal whose text the draft is, while untouched.
+ * drill-in is closed, and goes with the tab, or with the peer once an answer on the path it was opened by confirms the
+ * peer is no longer there (§3; the closing review's scalpel-1#5): a failed read or an answer not yet back keeps it. A
+ * send that settles after that is drawn nowhere. `refilledFrom`: the late refusal whose text the draft is, while untouched.
  */
 export interface PeerInputState {
   draft: string;
@@ -77,9 +80,15 @@ export class PeersHandle {
   private state: PeersState;
   private readonly listeners = new Set<() => void>();
   private readonly refusals = new Set<string>(); // M3: the late refusals whose text was offered back, each once
+  private readonly paths = new Map<AppSessionId, readonly AppSessionId[]>(); // each opened peer's path, which confirms its removal
+  private readonly withdrawals = new Map<AppSessionId, number>(); // how many times each peer's input went with it
+  private readonly offAnswers: () => void;
 
   constructor(appSessionId: AppSessionId | null, params: PeersParams | undefined) {
     this.state = { appSessionId, ...AT_FIRST, sending: new Set(), inputs: new Map() };
+    this.offAnswers = usePeers.subscribe((s, before) => {
+      if (s.answers !== before.answers) this.prune(s.answers);
+    });
     this.open(params);
   }
 
@@ -98,11 +107,31 @@ export class PeersHandle {
   open = (params: PeersParams | undefined) => {
     if (params?.appSessionId !== undefined) this.follow(params.appSessionId);
     const session = this.state.appSessionId;
-    if (params?.peer !== undefined && session !== null) this.openPeer(params.peer, session);
+    if (params?.peer !== undefined && session !== null) this.openPeer(params.peer, [session]);
   };
 
   // M3: a row opens its peer's conversation in the panel; Back returns to the list as it was
-  openPeer = (target: AppSessionId, from: AppSessionId) => this.update({ view: { kind: 'peer', target, from } });
+  openPeer = (target: AppSessionId, path: readonly AppSessionId[]) => {
+    this.paths.set(target, path);
+    this.update({ view: { kind: 'peer', target, path } });
+  };
+
+  // §3: a peer an answer on its path no longer holds goes, and its input with it
+  private prune(answers: ReadonlyMap<AppSessionId, PeersRead>): void {
+    for (const [target, path] of this.paths) {
+      if (peerAlong(answers, path, target) !== null) continue;
+      this.paths.delete(target);
+      this.withdrawals.set(target, this.withdrawalsOf(target) + 1);
+      if (this.state.inputs.has(target)) {
+        const inputs = new Map(this.state.inputs);
+        inputs.delete(target);
+        this.update({ inputs });
+      }
+    }
+  }
+
+  /** How many times the peer's input went with it: a send that settles under another count is drawn nowhere. */
+  withdrawalsOf = (target: AppSessionId): number => this.withdrawals.get(target) ?? 0;
 
   back = () => {
     if (this.state.view.kind !== 'list') this.update({ view: LIST });
@@ -177,7 +206,7 @@ export class PeersHandle {
     this.update({ appSessionId, ...AT_FIRST });
   };
 
-  dispose = () => {}; // what the tab holds of main (the watch) is the body's, released as it stops showing
+  dispose = () => this.offAnswers(); // what the tab holds of main (the watch) is the body's, released as it stops showing
 }
 
 // `starting` is no turn: an engine that starts and settles idle has run none
@@ -210,7 +239,7 @@ function PeersBody({ state, ctx }: { state: PeersHandle; ctx: PanelToolContext }
   const own = snapshot.appSessionId === appSessionId; // until the follow lands, another session's view state is not shown
   const view = own ? snapshot : { ...AT_FIRST };
   if (view.view.kind === 'peer') {
-    return <PeerDrillIn key={view.view.target} appSessionId={appSessionId} target={view.view.target} from={view.view.from} handle={state} inView={visible} />;
+    return <PeerDrillIn key={view.view.target} appSessionId={appSessionId} target={view.view.target} path={view.view.path} handle={state} inView={visible} />;
   }
   return (
     <PeerList
@@ -221,7 +250,7 @@ function PeersBody({ state, ctx }: { state: PeersHandle; ctx: PanelToolContext }
       endedShown={view.endedShown}
       scrollTop={view.scrollTop}
       inView={visible}
-      onOpen={(peer, from) => state.openPeer(peer.target, from)}
+      onOpen={(peer, path) => state.openPeer(peer.target, path)}
     />
   );
 }

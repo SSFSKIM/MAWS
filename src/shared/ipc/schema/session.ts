@@ -109,6 +109,15 @@ export const CatalogSchema = z.strictObject({
 const EngineRefused = z.strictObject({ ok: z.literal(false), message: z.string() }); // P4-AGG M4: the engine's error, in its words
 const MemoryTargetSchema = z.strictObject({ kind: z.enum(['user', 'project', 'path']), path: z.string().nullable() });
 const MessageUuidOutput = z.strictObject({ messageUuid: MessageUuidSchema });
+// Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8, §9): whether a send or a steer may resume a session
+// with no live launch, judged where the resume is decided (main's remote lane B adapter; this Mac's host resumes nothing
+// on a send, so it reads nothing of it, and it never crosses to another machine). Waiting for a launch already on its way
+// is no resume. 'never': the Peers panel's send to a thread, refused `not-running` instead; 'standing': a thread Peers
+// showed, resumed only once a read of sminos made then says it stopped or runs, refused with its standing otherwise.
+const ResumeSchema = z.enum(['never', 'standing']);
+export type Resume = z.infer<typeof ResumeSchema>;
+/** The words of a resume `ResumeSchema` refused, which the window shows as they are. */
+export const RESUME_REFUSED = { notRunning: 'The session is not running', ended: 'Ended', unknown: 'Could not check it with sminos' } as const;
 
 // Ticket 851, M2: a prestart's key (what decides its launch beyond the spec, the spine's) and its owner (a spine root)
 export const PrestartKeySchema = z.string().max(4096);
@@ -146,10 +155,10 @@ const c3Commands = {
   // P5 O7 M8 ("The attachment"): `uploads`, files of the session's upload root a remote device sent up, which the
   // machine's endpoint reads into `content` as document blocks before the act reaches the engine host (behind the
   // endpoint capability `rl2.upload-blocks`); the engine host takes a send only once they are read, and refuses one
-  // that still carries them
-  'session.send': host(input({ content: SendContentSchema, uploads: SendUploadsSchema.optional() }), z.strictObject({ messageUuid: MessageUuidSchema.nullable(), disposition: z.enum(['sent', 'queued']), queueId: z.string() })),
+  // that still carries them. Peers: `resume` (`ResumeSchema`)
+  'session.send': host(input({ content: SendContentSchema, uploads: SendUploadsSchema.optional(), resume: ResumeSchema.optional() }), z.strictObject({ messageUuid: MessageUuidSchema.nullable(), disposition: z.enum(['sent', 'queued']), queueId: z.string() })),
   // priority on 2.1.283: 'now' (the default; "Send now") preempts the running turn; 'next' (Enter while a turn runs, W1) folds into it at its next tool boundary (pass3/steer-next)
-  'session.steer': host(input({ content: SendContentSchema, priority: z.enum(['now', 'next']).optional() }), MessageUuidOutput),
+  'session.steer': host(input({ content: SendContentSchema, priority: z.enum(['now', 'next']).optional(), resume: ResumeSchema.optional() }), MessageUuidOutput),
   // W1: "Hold until the turn ends" on a pending `next` steer: withdrawn from the engine (`cancel_async_message`) into the app queue's end; refused once the engine started it (pass3/steer-next-cancelled)
   'session.queue.hold': host(input({ messageUuid: MessageUuidSchema }), QueueEntrySchema),
   'session.queue.list': host(input({}), QueueStateSchema),

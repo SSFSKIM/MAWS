@@ -65,6 +65,17 @@ describe('the receipt of a sminos message', () => {
     expect(deliveredMessageIds(row)).toEqual(['c376b053']);
   });
 
+  // sminos's legacy push joins one writer's owed events in one text (`SendDelivery.runs`, frames after a blank line), but
+  // leaves such a line in a writer's own words as written: a later frame cannot be told from a quote, so it settles
+  // nothing (sminos's own `frame_landed` claims none). A receipt missed so leaves the line recorded, which fails closed.
+  it('reads only the frame a pushed text opens with, never a later one after a blank line', () => {
+    const batch = `${frame('0a0a0a0a')}\nthe earlier one\n\n${frame('ebd5fd84')}\nare you there?`;
+    const live = { type: 'user', uuid: 'b1', origin: { kind: 'plugin', name: 'sminos', asUser: true }, message: { role: 'user', content: batch } };
+    const note = { type: 'attachment', uuid: 'b2', attachment: { type: 'plugin_note', plugin: 'sminos', sentAs: 'system', content: [batch] } };
+    const enveloped = { type: 'user', uuid: 'b3', origin: { kind: 'peer', from: 'unknown', name: 'human' }, message: { role: 'user', content: `Another Claude session sent a message:\n<cross-session-message from-name="human">\n${batch}\n</cross-session-message>` } };
+    for (const row of [live, note, enveloped]) expect(deliveredMessageIds(row)).toEqual(['0a0a0a0a']);
+  });
+
   it('finds none in a row that carries no message: another plugin’s note, a frame with nothing after it, a frame further down', () => {
     const other = { type: 'attachment', uuid: 'n7', attachment: { type: 'plugin_note', plugin: 'elsewhere', content: [`${frame('68910c7d')}\nwords`] } };
     const bare = { type: 'user', uuid: 'u8', origin: { kind: 'human' }, message: { role: 'user', content: frame('ebd5fd84') } };
