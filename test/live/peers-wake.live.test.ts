@@ -20,12 +20,14 @@
 // project directory the scratch repository's path names; the teardown retires every seat and removes that directory.
 // `claude --bg` launches only in a trusted directory, so the scratch repository is trusted in the person's
 // `.claude.json` for the run (again before each spawn, since a running engine can rewrite the file), and its key is
-// removed whole at the teardown (support/owner-trust.ts); no other key is touched.
+// removed whole at the teardown (support/owner-trust.ts) once no engine runs there; no other key is touched. An
+// engine that outlives the teardown's minute of waiting writes the key back when it exits (untrusted, for a directory
+// already removed): harmless, and the one trace a run can leave in that file.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { slugOf } from '../../src/engine-host/fs/paths';
 import { createPeersSender, type PeersSender } from '../../src/services/peers/send';
 import { atLeast, PEERS_SEND_FLOOR } from '../../src/services/peers/version';
@@ -80,12 +82,13 @@ function sminos(...args: string[]): { code: number | null; out: string; err: str
 const rows = (): Row[] => JSON.parse(sminos('list', '--json').out || '[]') as Row[];
 const rowOf = (alias: string) => rows().find((row) => row.alias === alias) ?? null;
 
-async function until<T>(read: () => T | null | undefined | false, ms: number, what: string): Promise<T> {
+// `seen` says what was observed at the timeout, so a failed live run names its cause without another run.
+async function until<T>(read: () => T | null | undefined | false, ms: number, what: string, seen: () => string = () => ''): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const value = read();
     if (value !== null && value !== undefined && value !== false) return value;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}${seen() === '' ? '' : `; seen: ${seen()}`}`);
     await sleep(2_000);
   }
 }
@@ -97,9 +100,26 @@ function spawn(alias: string, task: string): void {
   spawned.push(alias);
 }
 
+// A session's transcript: in the project directory the scratch repository's real path names, or wherever else under
+// the config home's projects the engine wrote it (a launch's cwd is the engine's to resolve); every directory it is
+// found in is removed at the teardown when it is the run's own.
+const transcriptDirs = new Set<string>();
+function transcriptOf(session: string): string | null {
+  const named = join(projectDir, `${session}.jsonl`);
+  if (existsSync(named)) return named;
+  const projects = dirname(projectDir);
+  for (const dir of existsSync(projects) ? readdirSync(projects) : []) {
+    const path = join(projects, dir, `${session}.jsonl`);
+    if (existsSync(path)) {
+      transcriptDirs.add(join(projects, dir));
+      return path;
+    }
+  }
+  return null;
+}
 const transcriptRows = (session: string): Record<string, unknown>[] => {
-  const path = join(projectDir, `${session}.jsonl`);
-  if (!existsSync(path)) return [];
+  const path = transcriptOf(session);
+  if (path === null) return [];
   return readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 };
 const content = (row: Record<string, unknown>): unknown[] => {
@@ -108,6 +128,33 @@ const content = (row: Record<string, unknown>): unknown[] => {
 };
 const toolCalls = (session: string) => transcriptRows(session).flatMap((row) => (row.type === 'assistant' ? content(row).filter((block) => (block as { type?: string }).type === 'tool_use') : []));
 const toolResults = (session: string) => transcriptRows(session).flatMap((row) => (row.type === 'user' ? content(row).filter((block) => (block as { type?: string }).type === 'tool_result') : []));
+// A turn has ended once its last assistant row carries no tool call: the reply that closes it.
+const turnClosed = (session: string): boolean => {
+  const assistant = transcriptRows(session).filter((row) => row.type === 'assistant');
+  const last = assistant.at(-1);
+  return last !== undefined && !content(last).some((block) => (block as { type?: string }).type === 'tool_use');
+};
+// The long case's own steps, by the step number its command echoes: the seat may make other calls besides (its brief
+// opens with the project chat, and the note may be answered with one), so the steps are counted, never every call.
+type Block = { type?: string; id?: string; tool_use_id?: string; is_error?: boolean; input?: { command?: unknown } };
+function stepCalls(session: string): Map<string, number> {
+  const calls = new Map<string, number>();
+  for (const block of toolCalls(session) as Block[]) {
+    const step = typeof block.input?.command === 'string' ? /echo step (\d+)/.exec(block.input.command) : null;
+    if (step !== null && block.id !== undefined) calls.set(block.id, Number(step[1]));
+  }
+  return calls;
+}
+// In the transcript's order, repeats kept: a step answered twice (a delivery that replayed the turn) or out of order
+// fails the case's check, which wants 1 to CALLS once each.
+function stepsDone(session: string): number[] {
+  const calls = stepCalls(session);
+  return (toolResults(session) as Block[]).filter((block) => block.is_error !== true && calls.has(block.tool_use_id ?? '')).map((block) => calls.get(block.tool_use_id!)!);
+}
+const observed = (alias: string, session: string) => () => {
+  const calls = (toolCalls(session) as Block[]).map((block) => (typeof block.input?.command === 'string' ? block.input.command.slice(0, 40) : (block as { name?: string }).name ?? '?'));
+  return `state ${rowOf(alias)?.state ?? 'no row'}, transcript ${transcriptOf(session) ?? 'not found'}, ${toolResults(session).length} results, steps done [${stepsDone(session).join(',')}], calls ${JSON.stringify(calls)}`;
+};
 
 let sender: PeersSender;
 
@@ -116,6 +163,11 @@ beforeAll(() => {
   scratch = realpathSync(mkdtempSync('/tmp/maws-peers-live-'));
   repo = join(scratch, 'work');
   spawnSync('git', ['init', '-q', repo]);
+  // The seats' own project settings allow exactly the commands they are asked to run (and the project chat their brief
+  // reads first), so no permission prompt that no one answers holds a turn as `waiting`; nothing else is allowed, and
+  // the file goes with the repository at the teardown.
+  mkdirSync(join(repo, '.claude'));
+  writeFileSync(join(repo, '.claude', 'settings.json'), `${JSON.stringify({ permissions: { allow: ['Bash(sleep:*)', 'Bash(echo:*)', 'Bash(sminos chat:*)'] } }, null, 2)}\n`);
   env = { ...boardEnvironment(process.env), SMINOS_HOME: join(scratch, 'sminos') };
   projectDir = join(homedir(), '.claude', 'projects', slugOf(repo));
   sender = createPeersSender({
@@ -127,12 +179,46 @@ beforeAll(() => {
   });
 });
 
-afterAll(() => {
+// Whether an engine process still runs in the scratch repository, by the harness's own session records: an engine
+// that exits rewrites the person's `.claude.json` with its project's key, so the key is removed only after the last.
+function engineRunsHere(): boolean {
+  const records = join(homedir(), '.claude', 'sessions');
+  for (const file of existsSync(records) ? readdirSync(records).filter((name) => name.endsWith('.json')) : []) {
+    try {
+      const record = JSON.parse(readFileSync(join(records, file), 'utf8')) as { cwd?: string; pid?: number };
+      if (record.cwd !== repo || typeof record.pid !== 'number') continue;
+      process.kill(record.pid, 0);
+      return true;
+    } catch {
+      // a record being rewritten, or its process gone
+    }
+  }
+  return false;
+}
+
+afterAll(async () => {
   if (reason !== '') return;
   for (const alias of spawned) sminos('retire', alias);
+  for (const end = Date.now() + 60_000; engineRunsHere() && Date.now() < end; ) await sleep(1_000);
   if (repo !== '') untrustScratch(ownerClaudeJson(env), repo);
-  if (projectDir.includes('maws-peers-live-')) rmSync(projectDir, { recursive: true, force: true });
+  for (const dir of [projectDir, ...transcriptDirs]) if (dir.includes('maws-peers-live-')) rmSync(dir, { recursive: true, force: true });
   rmSync(scratch, { recursive: true, force: true });
+}, 300_000); // three retires and the engines' exit
+
+// A failed case keeps its seats' transcripts, which the teardown would remove, under test-results/ (the evidence a live
+// run keeps beside its log); a passing case keeps nothing.
+const caseSessions: string[] = [];
+beforeEach(() => {
+  caseSessions.length = 0;
+});
+afterEach((ctx) => {
+  if (ctx.task.result?.state !== 'fail') return;
+  const kept = join(process.cwd(), 'test-results', 'peers-wake-live');
+  mkdirSync(kept, { recursive: true });
+  for (const session of caseSessions) {
+    const path = transcriptOf(session);
+    if (path !== null) copyFileSync(path, join(kept, `${ctx.task.name.slice(0, 24).replace(/[^a-z]+/gi, '-')}-${session}.jsonl`));
+  }
 });
 
 describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${reason === '' ? '' : ` (skipped: ${reason})`}`, () => {
@@ -142,12 +228,14 @@ describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${r
       const steps = Array.from({ length: CALLS }, (_, i) => `sleep 4; echo step ${i + 1}`);
       spawn('long', `Run exactly these ${CALLS} Bash commands, one Bash call each, in this order, waiting for each to finish: ${steps.map((step) => `\`${step}\``).join(', ')}. If a note arrives while you work, answer it in one short sentence and carry on with the remaining commands. When all ${CALLS} have run, reply with the single word: done.`);
       const session = await until(() => rowOf('long')?.session, TURN_MS, 'the seat’s session');
-      await until(() => toolCalls(session).length >= 1 && rowOf('long')?.state === 'busy', TURN_MS, 'its turn under way');
+      // Under way: a step called and not every step answered, read from the transcript rather than sminos's state word.
+      caseSessions.push(session);
+      await until(() => stepCalls(session).size >= 1 && stepsDone(session).length < CALLS, TURN_MS, 'its turn under way', observed('long', session));
       const sent = await sender.send(session, 'a note from the person: are you still counting?');
       expect(sent).toMatchObject({ outcome: 'pending', id: expect.stringMatching(/^[0-9a-f]{8}$/) });
-      const turnEnded = await until(() => (rowOf('long')?.state === 'idle' ? true : null), TURN_MS, 'its turn’s end');
+      const turnEnded = await until(() => (stepsDone(session).length >= CALLS && turnClosed(session) && rowOf('long')?.state === 'idle' ? true : null), TURN_MS, 'its turn’s end', observed('long', session));
       expect(turnEnded).toBe(true);
-      expect(toolResults(session)).toHaveLength(CALLS); // not stopped: every call ran
+      expect(stepsDone(session), observed('long', session)()).toEqual(Array.from({ length: CALLS }, (_, i) => i + 1)); // not stopped: every step ran
       expect(JSON.stringify(transcriptRows(session))).not.toContain('[Request interrupted');
       expect(await sender.seen(session, sent.id!)).toBe(true);
     },
@@ -159,7 +247,8 @@ describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${r
     async () => {
       spawn('filled', 'Reply with the single word: ready.');
       const first = await until(() => rowOf('filled')?.session, TURN_MS, 'the seat’s first session');
-      await until(() => rowOf('filled')?.state === 'idle', TURN_MS, 'its first turn’s end');
+      caseSessions.push(first);
+      await until(() => turnClosed(first) && rowOf('filled')?.state === 'idle', TURN_MS, 'its first turn’s end', observed('filled', first));
       expect(sminos('retire', 'filled').code).toBe(0);
       const filled = sminos('fill', 'filled', 'Reply with the single word: again.', '--model', 'haiku');
       expect(filled.code, filled.err).toBe(0);
@@ -167,13 +256,19 @@ describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${r
         const session = rowOf('filled')?.session;
         return session !== undefined && session !== null && session !== first ? session : null;
       }, TURN_MS, 'the seat filled again');
+      caseSessions.push(second);
       const canary = `canary-${Date.now()}`;
       const sent = await sender.send(first, `for the first session only: ${canary}`);
       expect(sent).toMatchObject({ outcome: 'refused', id: null, words: expect.stringMatching(/^no send: session \S+ does not fill seat .*; nothing was recorded$/) });
-      await until(() => rowOf('filled')?.state === 'idle', TURN_MS, 'the new session’s turn’s end');
+      await until(() => turnClosed(second) && rowOf('filled')?.state === 'idle', TURN_MS, 'the new session’s turn’s end', observed('filled', second));
       await sleep(10_000);
-      for (const file of readdirSync(projectDir)) {
-        if (file.endsWith('.jsonl')) expect(readFileSync(join(projectDir, file), 'utf8'), file).not.toContain(canary);
+      // Not vacuous: both sessions' transcripts are read, from the directories they are in.
+      const read = [transcriptOf(first), transcriptOf(second)];
+      expect(read).not.toContain(null);
+      for (const dir of new Set(read.map((path) => dirname(path!)))) {
+        for (const file of readdirSync(dir)) {
+          if (file.endsWith('.jsonl')) expect(readFileSync(join(dir, file), 'utf8'), file).not.toContain(canary);
+        }
       }
       expect(second).not.toBe(first);
     },

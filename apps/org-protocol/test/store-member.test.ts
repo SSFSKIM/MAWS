@@ -21,6 +21,7 @@ import {
   isStoreRecordsRead,
   isStoreRecordsReadAnswer,
   isStoreStreamRead,
+  isStoreWaiting,
   shownStreamDigest,
   STORE_MEMBER_PATHS,
   STORE_MEMBER_REFUSALS,
@@ -111,6 +112,22 @@ describe('the member’s shapes', () => {
     expectRefused(isStoreMemberRefused, F.memberRefused, { 'an error no route answers': { error: 'stale-link' }, 'a refusal no machine sends': { refusal: 'busy' } });
   });
 
+  it('take a push that names its thread and what waits, and one of before (H5, M1)', () => {
+    expectExact(isStorePush, F.pushMessage, ['alias', 'waiting']);
+    expectExact(isStorePush, { ...F.pushPrivate, waiting: 3 }, ['waiting']);
+    expectExact(isStoreWaiting, F.waiting);
+    for (const push of [F.pushNotice, F.pushPrivate]) {
+      expect(isStorePush({ ...push, waiting: 0 }), 'nothing waits').toBe(true);
+      expectRefused(isStorePush, push, { 'a negative count': { waiting: -1 }, 'a count that is no integer': { waiting: 1.5 }, 'a count that is no number': { waiting: '5' } });
+    }
+    expect(isStorePush({ ...F.pushNotice, alias: 'x'.repeat(64) }), 'an alias at its bound').toBe(true);
+    expectRefused(isStorePush, F.pushMessage, { 'an empty alias': { alias: '' }, 'an alias past its bound': { alias: 'x'.repeat(65) } });
+    expectRefused(isStorePush, F.pushPrivate, { 'an alias on a private count': { alias: 'release-train' } });
+    expect(isStoreWaiting({ v: 1, waiting: null }), 'a count that cannot be told').toBe(true);
+    expect(isStoreWaiting({ v: 1, waiting: 0 })).toBe(true);
+    expectRefused(isStoreWaiting, F.waiting, { 'a negative count': { waiting: -1 }, 'another version': { v: 2 } });
+  });
+
   it('take a notice’s push whose id is a sheet’s question id, or a key (H4, M1)', () => {
     for (const notice of ['q7', 'q999999999', 'q1234567890', 'notice-0001']) expect(isStorePush({ ...F.pushNotice, notice }), notice).toBe(true);
   });
@@ -138,7 +155,7 @@ describe('the routes', () => {
   it('are each at the path Z4 gives, built for one machine and refused for what names none', () => {
     const m = `/api/store/machines/${STORE_MACHINE}`;
     const sha = STORE_FIXTURES.file;
-    expect(STORE_MEMBER_PATHS).toEqual({ challenge: '/api/store/session/challenge', session: '/api/store/session', machines: '/api/store/machines', push: '/api/store/push', socket: '/api/store/socket' });
+    expect(STORE_MEMBER_PATHS).toEqual({ challenge: '/api/store/session/challenge', session: '/api/store/session', machines: '/api/store/machines', push: '/api/store/push', socket: '/api/store/socket', waiting: '/api/store/waiting' });
     expect(storeIndexPath(STORE_MACHINE)).toBe(`${m}/index`);
     expect(storeRecordsPath(STORE_MACHINE)).toBe(`${m}/records`);
     expect(storeStreamPath(STORE_MACHINE, { kind: 'message', project: 'p', writer: 'mini/s 1', after: 0 })).toBe(`${m}/stream?kind=message&project=p&writer=mini%2Fs%201&after=0`);

@@ -45,6 +45,7 @@ import {
   STORE_PRIVATE_NOTICES_MAX,
   STORE_RECORD_MAX_FILES,
   STORE_RECORDS_MAX,
+  STORE_WAITS_MAX,
   type StoreRecord,
 } from './store.ts';
 import type { MemberId } from './names.ts';
@@ -79,12 +80,19 @@ export type StoreRefused = { error: keyof typeof STORE_REFUSALS; message?: strin
 /** How many records of private sessions wait for one set of owners, with the ids of their notices and no line: a
  * member is told of no record that is not theirs, and of a private one only that it is there. */
 export type StorePrivate = { owners: MemberId[]; count: number; notices: string[] };
+/** How many things of a kind wait on one set of owners now, sent and private alike. `count` is 1 or more: a set with
+ * nothing waiting is not listed. */
+export type StoreWaits = { owners: MemberId[]; count: number };
 /**
  * A kind as it stands on the machine, on every list: whether it is on there, whether the machine is read-only, the
  * version of the kind's published set its door takes (null where the kind has none), and the private counts. A kind
  * that is off sends an empty list with `on: false`.
+ *
+ * `waits` (H5): absent, the machine does not say, and the hub cannot tell what waits there; else at most
+ * `STORE_WAITS_MAX` entries, no owner set twice, `[]` where nothing waits. A machine sends it only to a hub whose
+ * welcome listed `store-waits` (relay.ts). A status that says off says no `waits`, as it names no record.
  */
-export type StoreStatus = { on: boolean; readOnly: boolean; set: number | null; private: StorePrivate[] };
+export type StoreStatus = { on: boolean; readOnly: boolean; set: number | null; private: StorePrivate[]; waits?: StoreWaits[] };
 export type StoreEntry = { id: string; digest: Hex64; whose: Hex64 };
 /**
  * One stream of a kind kept by streams: the range of numbers the machine keeps, how many records lie in it, the digest
@@ -127,13 +135,18 @@ function isPrivate(value: unknown): value is StorePrivate {
   return exactly(value, ['owners', 'count', 'notices']) && isStoreOwners(value.owners) && isStoreCount(value.count, 1) && isListOf(value.notices, STORE_PRIVATE_NOTICES_MAX, isStoreKey, (id) => id);
 }
 
+function isWaits(value: unknown): value is StoreWaits {
+  return exactly(value, ['owners', 'count']) && isStoreOwners(value.owners) && isStoreCount(value.count, 1);
+}
+
 export function isStoreStatus(value: unknown): value is StoreStatus {
   return (
-    exactly(value, ['on', 'readOnly', 'set', 'private']) &&
+    exactly(value, ['on', 'readOnly', 'set', 'private'], ['waits']) &&
     typeof value.on === 'boolean' &&
     typeof value.readOnly === 'boolean' &&
     (value.set === null || isStoreCount(value.set, 1)) &&
-    isListOf(value.private, STORE_PRIVATE_MAX, isPrivate, (p) => p.owners.join(','))
+    isListOf(value.private, STORE_PRIVATE_MAX, isPrivate, (p) => p.owners.join(',')) &&
+    (value.waits === undefined || (value.on && isListOf(value.waits, STORE_WAITS_MAX, isWaits, (w) => w.owners.join(','))))
   );
 }
 

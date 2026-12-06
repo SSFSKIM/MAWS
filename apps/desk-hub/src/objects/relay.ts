@@ -44,6 +44,13 @@
 // (`relayStoreLink`), and asks for one more `store-ask` when a press arrives (`relayStoreAsk`). A `store-ready` on a
 // connection welcomed without `store` is refused as a frame RL1 does not have.
 //
+// `store-waits` (H5, docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS1) is listed beside `store` where
+// the Worker that routed the upgrade said, on the URL it built (`RELAY_SOCKET_URL`), that it reads a status's `waits`
+// and a notice's `alias`, and the machine's `Store` answers `reads()` with `waits`: a machine's list is held to its
+// guards by both. A Worker of before builds the bare URL and copies a caller's headers through, so only the URL can say
+// it; a Store of before lacks the method, and a probe that fails is no as well, with the upgrade going on as before.
+// Either is no, and the machine then sends neither.
+//
 // Both kinds of socket hibernate. Nothing kept in memory is needed after an eviction:
 //   - the endpoint socket's attachment is `{kind: 'endpoint', conn}`; the current connection (its conn, generation,
 //     org, name, credential, whether it said hello) is in `kv` `endpoint`;
@@ -93,13 +100,20 @@ import { storeObjectName } from './store-copy';
  * `:`, so this never names a DX2 object (`<org>:<name>`). */
 export const relayObjectName = (org: string, ref: string) => `${org}:ref:${ref}`;
 
+/** What the Worker reads beyond H0's shapes, said on the URL it hands an endpoint's upgrade on (H5). */
+const WORKER_READS = 'waits';
+/** The internal URL the Worker hands an endpoint's upgrade to its relay on. Its query is the Worker's word on what it
+ * reads; a Worker of before builds `https://machine/socket`, which says nothing. */
+export const RELAY_SOCKET_URL = `https://machine/socket?reads=${WORKER_READS}`;
+
 /** The current endpoint connection: `conn` is this object's number for it, `generation` its name's. */
 /** `capabilities`: what its hello advertised (P5 O18 D9), absent before its hello and from an endpoint of an older build.
  * `projects`: whether the Registry answered, at the upgrade, that it keeps projects records, so the welcome advertises
  * `projects` and the connection is sent them; absent from a connection installed by the build before. `store`: whether
  * the welcome advertises the hosted store (the switch on and the Registry's `keepsStore` answered), and `storeReady`
- * once the endpoint's `store-ready` was answered by a `store-ask` on it; both absent from a connection installed by the build before. */
-type Current = { conn: number; generation: number; org: string; name: string; client: string; welcomed: boolean; capabilities?: string[]; projects?: boolean; store?: boolean; storeReady?: boolean };
+ * once the endpoint's `store-ready` was answered by a `store-ask` on it; both absent from a connection installed by the build before.
+ * `storeWaits` (H5): whether the welcome also advertises `store-waits` (the routing Worker and the Store both read it). */
+type Current = { conn: number; generation: number; org: string; name: string; client: string; welcomed: boolean; capabilities?: string[]; projects?: boolean; store?: boolean; storeReady?: boolean; storeWaits?: boolean };
 type EndpointAttachment = { kind: 'endpoint'; conn: number };
 type AppAttachment = { kind: 'app'; member: string; device?: string; channels: number[] };
 type Attachment = EndpointAttachment | AppAttachment;
@@ -215,8 +229,15 @@ export class Relay {
     let binds: boolean;
     let projects: boolean;
     let store: boolean;
+    let storeWaits: boolean;
+    // The Worker that routed this upgrade says what it reads on the URL it built, never in a header a caller could send.
+    const routed = new URL(request.url).searchParams.getAll('reads').includes(WORKER_READS);
     try {
-      [binds, projects, store] = await Promise.all([this.registry(org).machineBinds(name, ref), this.keepsProjects(org), this.keepsStore(org)]);
+      [binds, projects, [store, storeWaits]] = await Promise.all([
+        this.registry(org).machineBinds(name, ref),
+        this.keepsProjects(org),
+        this.keepsStore(org).then(async (keeps) => [keeps, keeps && routed && (await this.storeReads(org, ref))] as const),
+      ]);
     } catch (error) {
       note({ event: 'binding-failed', machine: name, ref, error: described(error) });
       return json(503, { error: lacksMethod(error, 'machineBinds') ? 'hub-updating' : 'hub-unavailable', message: 'connect again' });
@@ -242,7 +263,7 @@ export class Relay {
     const [outside, inside] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(inside, ['endpoint']);
     inside.serializeAttachment({ kind: 'endpoint', conn } satisfies EndpointAttachment);
-    this.kv.put('endpoint', { conn, generation, org, name, client, welcomed: false, projects, store } satisfies Current);
+    this.kv.put('endpoint', { conn, generation, org, name, client, welcomed: false, projects, store, storeWaits } satisfies Current);
     this.kv.put(projectsKey(conn), { org, name, client, generation, projects: [] } satisfies Opened);
     this.raiseFence(name, generation, 'replaced');
     this.kv.put('installed', { name, arrival: Math.max(arrival, installed?.arrival ?? 0) } satisfies Installed);
@@ -340,7 +361,8 @@ export class Relay {
     if (frame.protocol.major !== RL1_PROTOCOL.major) return this.closeSocket(ws, CLOSE.protocol, 'unsupported-protocol');
     this.kv.put('endpoint', { ...current, welcomed: true, capabilities: frame.capabilities ?? [] } satisfies Current);
     note({ event: 'hello', machine: current.name, generation: current.generation, build: frame.build, leaseGeneration: frame.leaseGeneration ?? null, capabilities: frame.capabilities ?? [] });
-    const capabilities = [...HUB_CAPABILITIES, ...(current.projects === true ? [RL1_CAPABILITIES.projects] : []), ...(current.store === true ? [RL1_CAPABILITIES.store] : [])];
+    const store = current.store === true ? [RL1_CAPABILITIES.store, ...(current.storeWaits === true ? [RL1_CAPABILITIES.storeWaits] : [])] : [];
+    const capabilities = [...HUB_CAPABILITIES, ...(current.projects === true ? [RL1_CAPABILITIES.projects] : []), ...store];
     this.sendTo(ws, JSON.stringify({ t: 'welcome', generation: current.generation, heartbeat_ms: this.timing().heartbeatMs, capabilities } satisfies Rl1Welcome));
     if (current.projects === true) {
       this.endSnapshot();
@@ -383,6 +405,21 @@ export class Relay {
         (error: unknown) => {
           if (lacksMethod(error, 'keepsStore')) return false;
           throw error;
+        },
+      );
+  }
+
+  /** Whether the machine's `Store` reads a status's `waits` (`Store.reads`). Any failure is no: a Store on the code
+   * before it lacks the method, and a probe that fails must not cost RL1 its connection, which most of what it carries
+   * does not need the store for. The machine then sends what a hub of before reads, and its next link asks again. */
+  private storeReads(org: string, ref: string): Promise<boolean> {
+    return this.env.STORE.get(this.env.STORE.idFromName(storeObjectName(org, ref)))
+      .reads()
+      .then(
+        (reads) => reads.includes(WORKER_READS),
+        (error: unknown) => {
+          note({ event: 'store-reads-failed', ref, error: lacksMethod(error, 'reads') ? 'hub-updating' : described(error) });
+          return false;
         },
       );
   }

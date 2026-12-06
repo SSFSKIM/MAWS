@@ -577,8 +577,19 @@ export const StartOptionsSchema = z.strictObject({
   // P5 O7 M9 (M9 "The relay check and the features"): the relay sheet's "Start anyway" on the machine route, whose relay
   // check is advisory: a start past it, the machine's own settings left to decide; read by nothing else
   startAnyway: z.literal(true).optional(),
+  // Board 951 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, DL-18): `session.acquire`'s from a
+  // keystroke in a released session, ahead of Send and invisible until it: the attempt records nothing in the acquisition
+  // memory (nor clears what an earlier attempt recorded, unless it reaches ready), an acquisition without it never joins
+  // it, and the renderer counts it as no launch; read by nothing else
+  speculative: z.literal(true).optional(),
 });
 export type StartOptions = z.infer<typeof StartOptionsSchema>;
+// Board 951: `speculative` goes only to a reader that knows it, since a tolerant one would drop it (and the acquisition
+// would be visible) and a strict one refuse the request: this Mac's daemon by its welcome's minor, another machine by its
+// RL2 handshake's capability (src/main/machines/speculative-acquire-peer.ts); the keystroke asks nothing of any other.
+// The minor is M14's own: no shipped build has it, and M14 takes the next free minor when it merges master.
+export const SPECULATIVE_ACQUIRE_MINOR = 79;
+export const SPECULATIVE_ACQUIRE_CAPABILITY = 'rl2.speculative-acquire';
 
 // What a delete meant to move and what it has moved, in move order (the transcript last).
 export const DeletionManifestSchema = z.strictObject({

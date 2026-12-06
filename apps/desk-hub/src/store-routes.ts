@@ -26,6 +26,10 @@
 // (`GET storeBytesPath`), and its answers.
 //
 // M4 holds a browser's store subscription: `PUT` and `DELETE /api/store/push`, a session's alone (store-push.ts).
+//
+// H5 holds a member's read of their own count (`GET /api/store/waiting`, `StoreWaiting`), by either way in. The Worker
+// takes a list whose status says `waits`, and a notice with an `alias`, by H5's guards; the relay says so in its welcome
+// only for an upgrade this Worker routed (worker.ts, `RELAY_SOCKET_URL`).
 import {
   decodeStoreRequest,
   isHex64,
@@ -345,6 +349,7 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
   if (pathname === STORE_MEMBER_PATHS.session && method === 'GET') return result(await registry.storeSession(identity, asked));
   if (pathname === STORE_MEMBER_PATHS.session && method === 'DELETE') return result(await registry.storeSignOut(identity, asked), { 'Set-Cookie': endedCookie() });
   if (pathname === STORE_MEMBER_PATHS.machines && method === 'GET') return result(await registry.storeMachines(identity, asked));
+  if (pathname === STORE_MEMBER_PATHS.waiting && method === 'GET') return result(await registry.storeWaiting(identity, asked));
   // A body out of shape is refused after the way in, as on every route.
   if (pathname === STORE_MEMBER_PATHS.push && method === 'PUT') return result(await registry.storeKeepPush(identity, asked, body.value));
   if (pathname === STORE_MEMBER_PATHS.push && method === 'DELETE') return result(await registry.storeDropPush(identity, asked, body.value));

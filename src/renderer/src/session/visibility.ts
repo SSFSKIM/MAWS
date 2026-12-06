@@ -10,7 +10,9 @@
 // document, §N): behind a page nothing is on screen, of the main area, the side column or a card; behind the Settings
 // dialog everything is, as under any dialog. Performance under load M12 (board 951): what the page draws goes to main as
 // `attention.onScreen` too, for the engine host's release of a quiet follow: drawn while the page is not hidden, focused
-// or not; this machine's sessions alone.
+// or not; this machine's sessions alone. M14 (board 951) reads it for the idle release as well; what is attended main
+// reads from the native window's focus, which the browser view holding the keys does not take away
+// (src/main/sessions/on-screen.ts).
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { MawsBridge } from '@shared/ipc/schema';

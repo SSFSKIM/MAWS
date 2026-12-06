@@ -6,11 +6,11 @@
 // written only after the hub took a registration, under the epoch its session began in, and revoked first by any
 // retirement, in this tab or another sharing the browser.
 import { base64urlEncode, type StorePushCall } from 'org-protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { StoreRefused, StoreUnreachable } from '../store/client';
 import { authorizedNow, memoryGrants, type GrantStore } from '../sw/grant';
 import { onPush, type WorkerScope } from '../sw/handlers';
-import { memoryPushMarks, PushController, retireSubscription, type PushDeps, type PushEnv, type PushStoreClient } from './push';
+import { browserPushEnv, memoryPushMarks, PushController, retireSubscription, type PushDeps, type PushEnv, type PushStoreClient } from './push';
 
 const KEY = base64urlEncode(Uint8Array.from({ length: 65 }, (_, i) => i + 1));
 const P256DH = base64urlEncode(Uint8Array.from({ length: 65 }, () => 4));
@@ -29,6 +29,7 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
   let made = 0;
   /** How the browser answers a subscription's `unsubscribe`, once it has logged it: let go, by default. */
   let letGo: () => Promise<boolean> = async () => true;
+  let badges = 0;
   const shown: string[] = [];
   const changes = new Set<() => void>();
   const lockOf = () => {
@@ -102,6 +103,7 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
     closeShown: async () => {
       log.push(`close shown ${shown.splice(0).join(', ')}`);
     },
+    clearBadge: async () => { badges += 1; },
     exclusive: lockOf(),
     drawing: lockOf(),
   };
@@ -109,6 +111,8 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
     env,
     log,
     shown,
+    /** How often the app's badge was cleared. */
+    badges: () => badges,
     held: () => held,
     letGoWith(answer: () => Promise<boolean>) {
       letGo = answer;
@@ -371,6 +375,14 @@ describe('turning notifications off', () => {
     expect(b.log.at(-1)).toBe('unsubscribe https://push.test/1');
     expect(b.held()).toBeNull();
     expect(push.state()).toEqual({ kind: 'off' });
+    // No push sets the app's badge again, so the count it shows is cleared, also where the browser would not let go.
+    expect(b.badges()).toBe(1);
+    const c = browser();
+    const off = controller(c, store(), { stepMs: 20 });
+    await off.enable();
+    c.letGoWith(() => Promise.reject(new Error('the push service is away')));
+    await off.disable().catch(() => {});
+    expect(c.badges()).toBe(1);
   });
 
   it('lets the browser’s go even where the hub was not reached: its push service then refuses the endpoint', async () => {
@@ -397,10 +409,25 @@ describe('retiring', () => {
     const env: typeof b.env = {
       ...b.env,
       closeShown: async () => void order.push(...(await b.env.closeShown().then(() => b.log.slice(-1)))),
+      clearBadge: async () => void order.push('clear badge'),
       drawing: (work, waitMs) => b.env.drawing(async () => (order.push('draw lock'), await work().finally(() => order.push('draw unlock'))), waitMs),
     };
     expect(await retireSubscription({ env, client: s.client, grants })).toBe('let-go');
-    expect(order).toEqual(['draw lock', 'revoke', 'close shown Review the migration', 'draw unlock', 'unsubscribe', 'DELETE https://push.test/1']);
+    // What is shown is closed and the badge cleared together, in either order, both under the lock after the revocation.
+    expect([...order.slice(0, 2), ...order.slice(2, 4).sort(), ...order.slice(4)]).toEqual(['draw lock', 'revoke', 'clear badge', 'close shown Review the migration', 'draw unlock', 'unsubscribe', 'DELETE https://push.test/1']);
+  });
+
+  it('clears the app’s badge where the grant cannot be revoked, and where what is shown cannot be closed', async () => {
+    const b = browser({ permission: 'granted', subscribed: true });
+    const grants: GrantStore = { ...memoryGrants(), revoke: () => Promise.reject(new Error('the database is away')) };
+    expect(await retireSubscription({ env: b.env, client: store().client, grants, log: () => {} })).toBe('let-go');
+    expect(b.badges()).toBe(1);
+    for (const closeShown of [() => Promise.reject(new Error('no worker')), () => new Promise<void>(() => {})]) {
+      const c = browser({ permission: 'granted', subscribed: true });
+      const env: typeof c.env = { ...c.env, closeShown };
+      await retireSubscription({ env, client: store().client, grants: await grantedTo(c), log: () => {}, stepMs: 20 });
+      expect(c.badges()).toBeGreaterThanOrEqual(1);
+    }
   });
 
   it('revokes all the same where the draw lock is not had in time', async () => {
@@ -530,6 +557,30 @@ describe('retiring', () => {
     a.answerAsk();
     expect([a.asked(), other.asked()]).toEqual([true, false]);
     return a.retire({ forgetAsk: true }).then(() => expect(a.asked()).toBe(false));
+  });
+});
+
+describe('the browser’s pieces', () => {
+  it('close what the worker shows, and clear the app’s badge, which is the installation’s and not an account’s', async () => {
+    const closed: string[] = [];
+    let cleared = 0;
+    const registration = { getNotifications: async () => [{ close: () => void closed.push('a') }, { close: () => void closed.push('b') }] };
+    const env = () => browserPushEnv(Promise.resolve(registration as unknown as ServiceWorkerRegistration));
+    vi.stubGlobal('Notification', function Notification() {});
+    vi.stubGlobal('PushManager', function PushManager() {});
+    try {
+      // The badge is cleared through the navigator, not the worker's registration, which may never have come up.
+      vi.stubGlobal('navigator', { serviceWorker: { ready: new Promise(() => {}) }, clearAppBadge: async () => { cleared += 1; } });
+      await env().clearBadge();
+      expect(cleared).toBe(1);
+      vi.stubGlobal('navigator', { serviceWorker: { ready: Promise.resolve(registration) } });
+      await env().closeShown();
+      // A browser with no Badging API has nothing to clear.
+      await env().clearBadge();
+      expect([closed, cleared]).toEqual([['a', 'b'], 1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

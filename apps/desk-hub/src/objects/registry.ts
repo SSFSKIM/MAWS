@@ -1691,6 +1691,11 @@ export class Registry extends DurableObject<Env> {
     return this.storeGate.storeMachines(identity, way);
   }
 
+  /** What waits on the caller across their machines (`StoreGate.storeWaiting`). */
+  storeWaiting(identity: AccessIdentity, way: StoreWay): ReturnType<StoreGate['storeWaiting']> {
+    return this.storeGate.storeWaiting(identity, way);
+  }
+
   /** A member's press for the machine `ref`, its way in judged in the same call (`StoreGate.storeAdmitPress`). */
   storeAdmitPress(identity: AccessIdentity, way: StoreWay, ref: string, press: unknown): ReturnType<StoreGate['storeAdmitPress']> {
     return this.storeGate.storeAdmitPress(identity, way, ref, press);

@@ -65,9 +65,10 @@ export function peerIn(answers: ReadonlyMap<AppSessionId, PeersRead>, from: AppS
 const BUTTON = 'h-7 shrink-0 rounded-sm border border-border px-2 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint';
 const QUIET = 'h-7 shrink-0 rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
-/** Opens the peer as a tab, or brings its open tab forward: another machine's through its lane's opener. */
+/** Opens the peer as a tab of its own, or brings its open tab forward: another machine's through its lane's opener. Never
+ * in the place of the tab in front, which is the shown session's, whose side panel this is (M5's sitting). */
 export function openPeerTab(target: AppSessionId): void {
-  if (!openListed(target)) useLayout.getState().openSession(target);
+  if (!openListed(target, { newTab: true })) useLayout.getState().openSession(target, { how: 'tab' });
 }
 
 interface Props {
