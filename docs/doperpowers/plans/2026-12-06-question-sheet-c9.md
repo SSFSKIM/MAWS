@@ -2,7 +2,7 @@
 
 > **Composite:** `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`, child **C9** (A video on a question, HTML in an option's preview). **Parent pin:** master `8cc53e0a4141f5434793128f2f0dda7f6dcd704f`, where the composite's SHA-256 is `dce55649f1c001ddacdd0062e85560a68e39bd841ce6c6839979f95d51cc49c8`. **Ticket:** none yet (the composite's C9 says "to come"). The child's section in the composite ("### C9: A video on a question, HTML in an option's preview") is its spec. Its design is the composite's §1 ("What C9 adds"), §2.3 ("A video"), §8 ("Files and HTML on a card", binding where it is marked), §8.2 (its four rules and "Frames on the page"), §8.4 ("Video and HTML previews on these surfaces"), Acceptance 21 and the entries of X1, X5 and X7 that name C9. This document carries the constraints, the decisions the composite left to this child, the interfaces and the milestones of the MAWS side, and nothing of the design.
 >
-> **Two tracks** (the composite's holder's direction of 2026-12-06). The child is built as two, in this document and in the sminos side's. **Track H**, the HTML preview, is first and waits on nothing of the video's: the pin to the set at version 5, the frame on the card, the hosts, desk-web and another Mac, the frame's proofs, its own live run and landings, and the owner's look at its pictures (M1 to M4). **Track V**, the video, is second: the pin to version 6, the reader, the service and `sheet.file`, the page's video route, the card's placed files, and pictures of its own (M5 to M8). It follows the sminos side's probe (its M0), which runs now.
+> **Two tracks** (the composite's holder's direction of 2026-12-06). The child is built as two, in this document and in the sminos side's. **Track H**, the HTML preview, is first and waits on nothing of the video's: the pin to the set at version 5, the frame on the card, the hosts, desk-web and another Mac, the frame's proofs, its own live run and landings, and the owner's look at its pictures (M1 to M4). **Track V**, the video, is second: the pin to version 6, the reader, the service and `sheet.file`, the page's video route, the card's placed files, and pictures of its own (M5 to M8). It follows the sminos side's probe (its M0), which has run: outcome B on engine build 2.1.337, ruled by the owner on 2026-12-06, so a video is captured, under a stated limit, on the engine builds the plugin lists (the sminos side's V1, V18).
 >
 > **Paid live runs: two, estimated at US$0.18 together, under the owner's cap.** One run a track (M4, M8), each two sessions on a real engine with Haiku, a terminal session's and a MAWS-run one's, read in the app and on the page. The owner approved **US$0.50 for all of this child's live runs together** (E16); with the sminos side's two live cases (estimated US$0.08) they are estimated at US$0.26.
 >
@@ -33,6 +33,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [ ] **Track H.** M2 — the card draws an HTML preview in a frame, with B7's part; the app's host and the page's; the frame's proofs.
 - [ ] **Track H.** M3 — desk-web and another Mac; the mixes.
 - [ ] **Track H.** M4 — the pictures and the owner's look; the live run; the track's acceptance. Then Track H's second landing (M2 to M4; one pull request).
+- [x] (2026-12-06) **Track V.** The sminos side's probe ran (outcome B) and the owner ruled it; that side's storage is revised to it. Of this side only what the outcome touches moved: when M5 may start, what the live run asks of the engine's build and of where its recording lies (M8), and entry 31, on a MAWS-run session's added folders.
 - [ ] **Track V.** M5 — the pin at version 6; the model, the reader, the service and the wire carry a video; the two sealed entrances refuse it; the page's route. Track V's first landing.
 - [ ] **Track V.** M6 — the card draws a placed file, with B7's part; the app's host and the page's.
 - [ ] **Track V.** M7 — desk-web and another Mac; the mixes.
@@ -66,7 +67,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 
 **Paid runs.** The two live runs (M4, M8) are the only ones. Each runs under the owner's cap (E16), and stops before a request that would pass what it was given.
 
-**The tracks.** Track H is built and landed without anything of Track V's: no `videos` in the model, no `sheet.file`, no video route, no placed file, no `file` member on a host. Track V starts from master as Track H left it, pins the set that follows Track H's, and is not built before the sminos side's M0 has its three passes or the composite's writer has ruled its stop. A decision or an interface below says which track it is.
+**The tracks.** Track H is built and landed without anything of Track V's: no `videos` in the model, no `sheet.file`, no video route, no placed file, no `file` member on a host. Track V starts from master as Track H left it, pins the set that follows Track H's, and is built on the owner's ruling of the sminos side's M0 (its V1). A decision or an interface below says which track it is.
 
 **Binding inheritance.**
 
@@ -352,7 +353,7 @@ The child's acceptance is the composite's Acceptance 21 and the list beside it. 
 
 ## Plan of Work
 
-Track H is M1 to M4: M1 is its first landing, M2 to M4 its second. Track V is M5 to M8: M5 is its first landing, M6 to M8 its second. Track H is dispatched now; Track V after the sminos side's probe and its release of version 6.
+Track H is M1 to M4: M1 is its first landing, M2 to M4 its second. Track V is M5 to M8: M5 is its first landing, M6 to M8 its second. Track H is dispatched now; Track V once the sminos side's Track V has a pull request to rehearse on, and its landings after that side's release of version 6.
 
 ### M1 — Track H: the pin at version 5, read by the reader as it stands
 
@@ -462,7 +463,7 @@ Track H is M1 to M4: M1 is its first landing, M2 to M4 its second. Track V is M5
 
 ### M5 — Track V: the pin at version 6; the model, the reader, the service and the wire carry a video; the two sealed entrances refuse it; the page's route
 
-**Not started before** the sminos side's M0 has its three passes, or the composite's writer has ruled its stop in a way that leaves a route; and its pin not before that side's Track V pull request has a head to rehearse on.
+**Not started before** the sminos side's Track V pull request has a head to rehearse on. Nothing else holds it: that side's M0 ended in outcome B, which the owner ruled, and what a video is on disk and on the wire (a question's `videos`, the record's `videos/<sha256>`) is the same under the ruling as before it.
 
 **At its end.** MAWS's pin is the set at version 6, rehearsed and made as M1's was, with master's code first shown to read and answer `mixed-video` as its `earlier.*.json` says. The wire carries a question's videos as they were sent and the adapter reads them. A window of this machine reads a video's bytes in pages, and the page's script fetches one whole with its credential. Neither sealed entrance answers a video's bytes, to anyone. No component asks for any of it yet. It is Track V's first landing.
 
@@ -559,9 +560,10 @@ Track H is M1 to M4: M1 is its first landing, M2 to M4 its second. Track V is M5
 **Decisions.**
 
 - E16, E19.
-- Both rigs are given the engine binary that the sminos side's M0 approved, by the knob each has for it. Before its first paid request a scene reads that binary's build and the list of builds the released plugin accepts for a video (`VIDEO_ROUTE_BUILDS`), and stops, having spent nothing, where the build is not in it. The run's record holds the build beside the plugin's commit.
+- Both rigs are given an engine binary whose build the released plugin lists for a video (`VIDEO_ROUTE_BUILDS`; `2.1.337` is its first, from the sminos side's M0), by the knob each has for it. Before its first paid request a scene reads that binary's build and the list, and stops, having spent nothing, where the build is not in it. The run's record holds the build beside the plugin's commit.
+- Each session's recording and picture lie in the folder the session was launched in. The plugin confines a video to that folder and to the directories the settings' files add (the sminos side's V3), and a folder the host adds to a MAWS-run session while it runs is not among them, so a recording there would be refused before anything is drawn.
 - The live scene's prompt names the files and gives the two previews' text, so the model's output is short.
-- Each scene asserts Acceptance 21's sentences in order, in the app and then on the page: the placed picture and player; the press and the playing; the row of a file not placed; the two frames' heights and the word each script wrote; a third option's Markdown preview and a context, each with a block of HTML drawn as text; a recording outside the working directory and a text under a video's name refused, with nothing of either under the sheet's directory.
+- Each scene asserts Acceptance 21's sentences in order, in the app and then on the page: the placed picture and player; the press and the playing; the row of a file not placed; the two frames' heights and the word each script wrote; a third option's Markdown preview and a context, each with a block of HTML drawn as text; a recording outside the session's folder and a text under a video's name refused, with nothing of either under the sheet's directory.
 - The spend is read from the gateway's ledger and written into Progress.
 
 **Does not touch.** Anything the pictures did not change.
@@ -629,11 +631,11 @@ Each prints the plugin's commit and the budget it was given before its first req
 
 **The order the two repositories land in.**
 
-1. *Now, side by side:* the sminos side's Track H (its M1) and its probe (its M0, whose files are a branch of their own here under `spikes/protocol-probe/`). Nothing here waits for the probe.
+1. *Side by side:* the sminos side's Track H (its M1) and its probe (its M0, whose findings and fixtures are under `spikes/protocol-probe/` here, MAWS #1086). Nothing of Track H waits for the probe.
 2. The doperpowers pull request of Track H. M1's rehearsal runs on its head. Then its merge, which is the release: from it an option may be marked on any machine whose plugin updates, and every MAWS draws the preview as its text until step 4.
 3. Track H's first landing here (M1's pin from the merge).
 4. M2 and M3, the owner's look (M4's pictures and questions), the live run, and Track H's second landing.
-5. Track V, after the probe's outcome: the sminos side's M3 to M5 with M5's rehearsal here on their head; Track V's first landing (M5); M6 and M7, the owner's look (M8), the live run, and Track V's second landing.
+5. Track V, on the owner's ruling of the probe's outcome: the sminos side's M3 to M5 with M5's rehearsal here on their head; Track V's first landing (M5); M6 and M7, the owner's look (M8), the live run, and Track V's second landing.
 
 ## Outcomes & Retrospective
 
@@ -641,7 +643,7 @@ Pending.
 
 ## For the composite's writer
 
-Each entry is a sentence of the composite this side's work overturns or sharpens, with the replacement proposed and a line of evidence. An entry keeps its number: 1 to 10 and 23 to 29 are the sminos side's document's, among them entry 27, which states the two tracks. Entries 11 to 14, 18 to 20 and 22 are Track V's; 15 to 17 are Track H's.
+Each entry is a sentence of the composite this side's work overturns or sharpens, with the replacement proposed and a line of evidence. An entry keeps its number: 1 to 10 and 23 to 29 are the sminos side's document's, among them entry 27, which states the two tracks. Entries 11 to 14, 18 to 20, 22, 30 and 31 are Track V's; 15 to 17 are Track H's. The owner's ruling of the sminos side's entry 1 changes none of this side's entries: entry 18's refusal at the two sealed entrances rests on where a video is stored, which the ruling leaves as it was.
 
 11. **X5:** "A surface's host gains what those parts ask of one: a file's bytes, which `body` answers today for an image and then for a video too, an address for a frame's document, and the opening of a web address that the frame part has checked." **Replacement:** "A surface's host gains two optional members: `file`, which answers one of a question's files as an object URL of the surface's making with its release, an image and a video alike, and `frame`, which answers an address for a frame's document with its release. The opening of a checked web address is the `openLink` a host has. `body` is unchanged and answers no video." **Evidence:** `AttachedFileHost.file(id, kind, signal)` in `src/shared/attached-files/host.ts` answers `{ok, url, release}`; `SheetBodySchema` carries an image as base64 in one message and `readBody` refuses past 16 MiB.
 12. **§8, "A reference is placed by a Markdown image":** "or by the path's last part where one reference alone ends in it, which is how B7 names a file." **Sharpened:** the rule stands; the clause about B7 does not describe it. B7 compares the destination's last part with a file's name, names being distinct within a task (`fileOfImage` in `src/shared/task-board/body.ts`), and that reading is the board's own, so the sheet has its own function (`placedOf`, §I5). **Evidence:** `body.ts`'s head: "the question sheet's frames do not take it".
@@ -656,5 +658,6 @@ Each entry is a sentence of the composite this side's work overturns or sharpens
 21. **Terms, "The Task Board's B7":** "as cited here for a frame's network, links and life off screen on the branch `task-board-b7-m1` at `d78814cc1` until that lands". **Replacement:** B7 landed in MAWS as #1039, #1065 and #1068, and its execution document is on doperpowers `main`.
 22. **C9's acceptance, "nothing in use changes: a sheet with no video and no HTML reads, draws and delivers as before this child, on every surface".** **Sharpened:** "…, but for a Markdown image that names one of the question's image references, which is drawn where it stands in the app and on the page (§8)." (E7). **Evidence:** such an image is a link today (`SheetLink`), and §8 applies placement to an image by design.
 30. **X5, the model:** "C9 adds to the card a placed reference …"; the composite does not say how a build reads what an earlier one sends. **Proposed, for X1's mixes:** "A question's `videos` crosses every wire as it was sent, and is read through one adapter, which leaves out an entry it does not know and reads a missing `changed` as not known. No validator of the wire supplies it." (E1). **Evidence:** the charter's rule that validators in `src/shared/` never transform; an earlier `modelOf` copies `videos` through with no `changed`.
+31. **§8.1 and §5.4, a MAWS-run session:** the composite has an agent attach a video in "a terminal session and … a MAWS-run one on this machine" alike (Acceptance 21). **To add, as a stated limit:** "In a MAWS-run session a recording is taken only from the folder the session was launched in or a directory the settings' files add. A folder MAWS adds to the session while it runs is not one the plugin can establish, so a recording under it is refused, with the reason, and the agent copies it into the session's folder." (the sminos side's V3 and entry 25). **Evidence:** the findings' "The working directories": a directory the host adds over the wire raises no event a module hears, and `$.settings.read()` does not name it.
 
 **For the owner, through the writer:** the cap is given (US$0.50, E16). Still theirs: with M4's pictures, E15's three questions; with M8's, their look at a placed video (E19). **For the dispatcher:** nothing open; the second Mac is named in the dispatch brief. **The notes carried from B7's holder landed here:** `AttachedFileHost.file` takes a signal (§I4, and the hosts' proofs in M6); `admit` and `stage` are not used, since the sheet stages nothing ("What C9 asks"); and the 64 tickets a browser are met by minting at every mount (E6, Q3).
