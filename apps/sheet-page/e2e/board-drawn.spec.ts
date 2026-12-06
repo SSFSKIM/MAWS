@@ -2667,7 +2667,7 @@ const taskRead = (page: Page, id: string, set: number) =>
   );
 
 /**
- * A store of every closing (B8's M6), from the pin's `session-done-needed` after its step: t1 open and blocking; t2 done
+ * A store of every closing (B8's M6), from the pin's `session-done-needed`, its t2 as the step left it: t1 open and blocking; t2 done
  * by another session, relay-fix, and told, its note holding a path link; t3 done by its asker itself, which told nobody
  * and stands in `closings`; t4 dismissed; t5 done by the person. And three reopened, open again: t6 done by relay-fix,
  * then reopened by gamma, whose comment names the outcome that told the asker (K59); t7 dismissed, then reopened by the
@@ -2677,7 +2677,8 @@ function closers(mawsd: Mawsd): void {
   seedChanged(
     mawsd,
     (tasks) => {
-      const t2 = tasks.t2!;
+      // t2 as the step left it: done by relay-fix, its outcome told
+      const t2 = Object.assign(tasks.t2!, (JSON.parse(storeOf('session-done-needed', 'after')!) as { tasks: Record<string, Record<string, unknown>> }).tasks.t2!);
       const told = (t2.outcomes as Record<string, unknown>[])[0]!;
       const like = (id: string, born: number, title: string, more: Record<string, unknown>) => ({ ...t2, id, born, title, tags: [], comments: [], outcomes: [], updatedAt: stamp(born + 10), ...more });
       const done = (seq: number, text: string, more: Record<string, unknown> = {}) => ({ at: stamp(seq + 10), how: 'done', seq, text, ...more });
