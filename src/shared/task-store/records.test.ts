@@ -42,6 +42,9 @@ const LIST = example('list');
 const SHOW = example('show');
 const OPEN_BLOCKING = LIST.tasks![0]!; // t1, open, blocking, no files
 const CLOSED_WITH_FILES = SHOW.task!; // t1, done, its own file, an agent's comment's, a human's comment's (its outcome's) and the done's
+/** The same task as a reader below the set's version 8 prints it: no `deferred` on it or its outcomes. */
+const undeferred = (holder: Task): Task => Object.fromEntries(Object.entries(holder).filter(([key]) => key !== 'deferred'));
+const UNDEFERRED_WITH_FILES = { ...undeferred(CLOSED_WITH_FILES), outcomes: (CLOSED_WITH_FILES.outcomes as Task[]).map(undeferred) };
 
 describe('taskRecord (T3)', () => {
   it('keeps each of the pin’s example tasks as its body, unchanged key for key, and makes a record the store takes', () => {
@@ -138,9 +141,9 @@ describe('taskRecord (T3)', () => {
 
   it('names no file where the reader is older than the files, or printed no set, and still carries what it printed', () => {
     for (const set of [TASK_FILES_SET - 1, 5, null]) {
-      const record = taskRecord(CLOSED_WITH_FILES, read(CLOSED_WITH_FILES, set), true, set);
+      const record = taskRecord(UNDEFERRED_WITH_FILES, read(UNDEFERRED_WITH_FILES, set), true, set);
       expect(record.envelope.bytes).toEqual([]);
-      expect(record.body.task).toBe(CLOSED_WITH_FILES);
+      expect(record.body.task).toBe(UNDEFERRED_WITH_FILES);
     }
   });
 

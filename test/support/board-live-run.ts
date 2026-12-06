@@ -6,9 +6,10 @@
 // directory outside the scratch. What is decided without running anything is board-live.ts's, held by its tests, and
 // which processes are the run's is board-live-lifecycle.ts's. Nothing here names a machine, an account or a home.
 import { execFile, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
+import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, SET_B6, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type Closer, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend, type StoreClosing } from './board-live';
 import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
 
 /** What failed in a run's setup, its step 0's: the run stops there and says so, which proves nothing of the board. */
@@ -112,18 +113,21 @@ export interface StoreTask {
   project_name?: string | null;
   askers: { session: string; alias: string | null }[];
   target: { session: string; state: string; wake: string | null; runner?: string | null; project_name?: string | null };
-  outcomes?: { key: string; kind: string; text: string; wake: boolean | null; shown: { session: string } | null; retold?: string | null; send: Record<string, unknown> | null }[];
+  outcomes?: { key: string; kind: string; text: string; wake: boolean | null; shown: { session: string } | null; retold?: string | null; send: Record<string, unknown> | null; form?: number; deferred?: { until: string | null } | null; revision?: number; by?: Closer | null }[];
   history?: { kind?: string; by?: string; text?: string }[];
+  deferred?: { seq: number; at: string; until: string | null; text: string; outcome: string } | null; // the set's version 8: the deferral that stands at the read
+  closed?: StoreClosing | null; // how it closed; from the set's version 9 with its closer (`by`) and a dismissal's mark
+  closings?: StoreClosing[]; // the set's version 9: the closings that made no outcome, oldest first
 }
 export const openTasks = async (s: SminosScratch) => (await sminosJson<{ seq: number; tasks: StoreTask[] }>(s, ['task', 'list', '--json'])).tasks;
 export const taskOf = async (s: SminosScratch, id: string) => (await sminosJson<{ task: StoreTask }>(s, ['task', 'show', id, '--json'])).task;
 
 // ---- the Task Board's B6 steps (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6) ----------
-/** The installed command's reader, `sminos task list --json`, held to a set of 6 or more: a SetupFault where it is not. */
-export async function readerSetOk(s: SminosScratch): Promise<{ set: number }> {
+/** The installed command's reader, `sminos task list --json`, held to a set of `floor` or more (B6's 6, B8's 8): a SetupFault where it is not. */
+export async function readerSetOk(s: SminosScratch, floor = SET_B6): Promise<{ set: number }> {
   const r = await boardSminos(s, ['task', 'list', '--json']);
-  const why = r.status === 0 ? readerSetProblem(r.stdout) : `sminos task list --json exited ${r.status}: ${r.stderr.slice(-500)}`;
-  if (why !== null) throw new SetupFault(`the B6 steps need the installed sminos at the set’s version 6 or later: ${why}`);
+  const why = r.status === 0 ? readerSetProblem(r.stdout, floor) : `sminos task list --json exited ${r.status}: ${r.stderr.slice(-500)}`;
+  if (why !== null) throw new SetupFault(`the steps need the installed sminos at the set’s version ${floor} or later: ${why}`);
   return { set: (JSON.parse(r.stdout) as { set: number }).set };
 }
 
@@ -178,48 +182,95 @@ export function hourlyDuty(s: SminosScratch): string[] {
   return run('the tasks’ hourly duty', 'python3', ['-c', program, scripts], { cwd: s.work, env: sminosEnv(s), timeout: 120_000 }).split('\n').filter(Boolean);
 }
 
+/** The store file's sha256, byte for byte, '' where there is none yet (B8's L22: a daemon started under another zone writes nothing). */
+export function storeDigest(s: { sminosHome: string }): string {
+  const file = join(s.sminosHome, 'tasks', 'state.json');
+  return existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : '';
+}
+
 /** The names under the store's `tasks/files/`, sorted: none where it is not there yet. */
 export function filesHeld(s: { sminosHome: string }): string[] {
   const dir = join(s.sminosHome, 'tasks', 'files');
   return existsSync(dir) ? readdirSync(dir).sort() : [];
 }
 
+/**
+ * The rig's stand-in for a session's engine: a process of the scratch's marks (`env`), and the record a running
+ * session's engine writes under the configuration's sessions/ (standInRecord), so sminos reads the session as running
+ * while it lives. `stop` ends it (SIGTERM, then SIGKILL) and removes its record, as an engine's exit does; it may be
+ * called again, and does nothing then.
+ */
+export interface StandIn {
+  pid: number;
+  record: string;
+  running(): boolean;
+  stop(): Promise<void>;
+}
+
+export function startStandIn(o: { config: string; sid: string; cwd: string; env: Record<string, string>; seconds?: number }): StandIn {
+  const child = spawn('/bin/sleep', [String(o.seconds ?? 300)], { cwd: o.cwd, env: o.env, stdio: 'ignore' });
+  child.on('error', () => undefined);
+  const gone = new Promise<void>((done) => child.once('exit', () => done()));
+  const pid = child.pid;
+  if (pid === undefined) throw new SetupFault('the stand-in for the session’s engine did not start');
+  const record = join(o.config, 'sessions', `${pid}.json`);
+  const running = () => child.exitCode === null && child.signalCode === null;
+  try {
+    mkdirSync(join(o.config, 'sessions'), { recursive: true });
+    writeFileSync(record, `${JSON.stringify(standInRecord({ pid, session: o.sid, cwd: o.cwd, startedAt: Date.now() }))}\n`);
+  } catch (error) {
+    child.kill('SIGKILL');
+    throw error;
+  }
+  const exitWithin = (ms: number) => Promise.race([gone, new Promise<void>((wait) => setTimeout(wait, ms).unref())]);
+  let stopping: Promise<void> | null = null;
+  const stop = () =>
+    (stopping ??= (async () => {
+      try {
+        if (running()) child.kill('SIGTERM');
+        await exitWithin(10_000);
+        if (running()) child.kill('SIGKILL');
+        await exitWithin(5_000);
+      } finally {
+        rmSync(record, { force: true });
+      }
+    })());
+  return { pid, record, running, stop };
+}
+
 /** What making a session a member left: each start hook run, and sminos's own list of the member while its stand-in ran and after. */
 export interface HookMember {
-  hooks: { command: string; status: number | null; stderr: string }[];
+  hooks: { command: string; status: number | null; stdout: string; stderr: string }[];
   member: { alias: string | null; state: string; engine: string | null } | null; // while the stand-in ran; null: no member
-  after: { state: string } | null; // once the stand-in exited and its record went, as an engine's exit leaves it
+  after: { state: string } | null; // once the stand-in exited and its record went, as an engine's exit leaves it; null where it was kept
+  standIn: StandIn | null; // the stand-in, where `keep` left it running: the caller's to stop, at its teardown whatever the run did
 }
 
 /**
  * `sid` made a member of the project of `cwd` (the scratch's own by default) by the installed plugin's own SessionStart hooks, with no engine: the rig
- * stands in for the engine's part (a process of the scratch's marks, and the record a running session's engine writes
- * under the configuration's sessions/, standInRecord), runs every command hook the plugin's hooks.json gives a start
+ * stands in for the engine's part (startStandIn), runs every command hook the plugin's hooks.json gives a start
  * from `startup` with the payload and the variables an engine hands its hooks, then reads sminos's own list for the
  * member. The stand-in is then ended and its record removed, as an engine's exit does, so the member is stopped and a
- * human's act on its tasks waits for its next start. The transcript the payload names is never written: the
+ * human's act on its tasks waits for its next start; with `keep` it is left running, so sminos reads the session as
+ * running (B8's A15), and handed back for the caller to stop. Run again for a member, it is the session's next start,
+ * whose hooks print its start line (each hook's stdout). The transcript the payload names is never written: the
  * configuration's projects/ holds no session's, so a dry run's count of the sessions it ran stays none.
  */
-export async function hookMember(s: SminosScratch, plugin: string, sid: string, cwd: string = s.work): Promise<HookMember> {
+export async function hookMember(s: SminosScratch, plugin: string, sid: string, cwd: string = s.work, { keep = false }: { keep?: boolean } = {}): Promise<HookMember> {
   const env = sminosEnv(s);
-  const standIn = spawn('/bin/sleep', ['300'], { cwd, env, stdio: 'ignore' });
-  standIn.on('error', () => undefined);
-  const gone = new Promise<void>((done) => standIn.once('exit', () => done()));
-  const pid = standIn.pid;
-  if (pid === undefined) throw new SetupFault('the stand-in for the asker’s engine did not start');
-  const record = join(s.config, 'sessions', `${pid}.json`);
+  // a kept stand-in lives for the steps that need it; the teardown ends it before then in any case
+  const standIn = startStandIn({ config: s.config, sid, cwd, env, seconds: keep ? 3_600 : 300 });
+  let kept = false;
   try {
-    mkdirSync(join(s.config, 'sessions'), { recursive: true });
-    writeFileSync(record, `${JSON.stringify(standInRecord({ pid, session: sid, cwd, startedAt: Date.now() }))}\n`);
     const commands = startHookCommands(JSON.parse(readFileSync(join(plugin, 'hooks', 'hooks.json'), 'utf8')), 'startup');
     const payload = startPayload({ session: sid, transcript: join(s.home, '.stand-in', `${sid}.jsonl`), cwd, source: 'startup' });
-    const hookEnv = { ...env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: cwd, CLAUDE_CODE_SESSION_ID: sid, CLAUDE_PID: String(pid) };
+    const hookEnv = { ...env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: cwd, CLAUDE_CODE_SESSION_ID: sid, CLAUDE_PID: String(standIn.pid) };
     const hooks: HookMember['hooks'] = [];
     for (const command of commands) {
       hooks.push(await new Promise<HookMember['hooks'][number]>((done) => {
-        const child = execFile('/bin/bash', ['-c', command], { cwd, env: hookEnv, encoding: 'utf8', timeout: 60_000 }, (error, _stdout, stderr) => {
+        const child = execFile('/bin/bash', ['-c', command], { cwd, env: hookEnv, encoding: 'utf8', timeout: 60_000 }, (error, stdout, stderr) => {
           const code = (error as { code?: unknown } | null)?.code;
-          done({ command, status: error === null ? 0 : typeof code === 'number' ? code : null, stderr: stderr.slice(-500) });
+          done({ command, status: error === null ? 0 : typeof code === 'number' ? code : null, stdout: stdout.slice(-20_000), stderr: stderr.slice(-500) });
         });
         child.stdin?.on('error', () => undefined); // a hook that exits before it reads its payload
         child.stdin?.end(payload);
@@ -227,14 +278,15 @@ export async function hookMember(s: SminosScratch, plugin: string, sid: string, 
     }
     const seen = (await membersOf(s, cwd)).find((m) => m.session === sid);
     const member = seen === undefined ? null : { alias: seen.alias, state: seen.state, engine: seen.engine?.kind ?? null };
-    standIn.kill('SIGTERM');
-    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 10_000))]);
-    rmSync(record, { force: true });
+    if (keep) {
+      kept = true;
+      return { hooks, member, after: null, standIn };
+    }
+    await standIn.stop();
     const after = (await membersOf(s, cwd)).find((m) => m.session === sid);
-    return { hooks, member, after: after === undefined ? null : { state: after.state } };
+    return { hooks, member, after: after === undefined ? null : { state: after.state }, standIn: null };
   } finally {
-    if (standIn.exitCode === null && standIn.signalCode === null) standIn.kill('SIGKILL');
-    rmSync(record, { force: true });
+    if (!kept) await standIn.stop();
   }
 }
 

@@ -14,7 +14,7 @@ import type { AppSessionId, AttentionId, RequestId, SessionId } from '../graph/i
 import { bareOf, isAddress, machineOf } from '../machine/address';
 import type { MachineRef } from '../machine/ref';
 import { TASK_MARK } from '../task-board/counts';
-import { isTaskId, type BoardSnapshot } from '../task-board/model';
+import { isDeferred, isTaskId, type BoardSnapshot } from '../task-board/model';
 import type { AttentionTone } from './headings';
 
 export const BOARD_ITEM_PREFIX = 'board:';
@@ -45,15 +45,16 @@ export function localTaskOf(id: string, local: MachineRef): string | null {
 export const BOARD_HEADING: { readonly char: string; readonly tone: AttentionTone; readonly text: string } = { char: TASK_MARK, tone: 'warning', text: 'Task for you' } as const;
 
 /**
- * The board items of a snapshot, by the app session each marks (Q9): one for each task that is open, blocking, and
- * whose target has not ended, on the app session `appSessionOf` gives for the target's session (null: none, or one the
- * app does not mark, an archived one). A needed or an optional task marks no session. The target is the reader's, so
+ * The board items of a snapshot, by the app session each marks (Q9): one for each task that is open, blocking, not
+ * deferred (the Task Board's B8, K51: a deferred task waits on nobody until its day), and whose target has not ended,
+ * on the app session `appSessionOf` gives for the target's session (null: none, or one the app does not mark, an
+ * archived one). A needed or an optional task marks no session. The target is the reader's, so
  * after a `/clear` the item stands on the successor the task's outcomes would go to.
  */
 export function boardItemsOf(snapshot: BoardSnapshot, appSessionOf: (engineSession: string) => AppSessionId | null): Map<AppSessionId, AttentionItem[]> {
   const bySession = new Map<AppSessionId, AttentionItem[]>();
   for (const task of snapshot.tasks) {
-    if (task.state !== 'open' || task.class !== 'blocking' || task.target.state === 'ended') continue;
+    if (task.state !== 'open' || task.class !== 'blocking' || task.target.state === 'ended' || isDeferred(task)) continue;
     const appSessionId = appSessionOf(task.target.session);
     if (appSessionId === null) continue;
     const item: AttentionItem = {

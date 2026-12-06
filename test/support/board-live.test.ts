@@ -17,8 +17,11 @@ import {
   LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
   reopenEvidence, softFailure, writerAliases, doneFromCard, namingProcesses,
   LATER_SETS, OLDER_SMINOS, olderSminosProblem, pinnedSet, releasedSetProblem, shownFilePath,
+  dayAfter, dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, runShellDeferrals, SET_B8, shellDeferralProblems, shellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn,
+  dismissedProblems, movedSendingProblems, newOutcomeKeys, OTHERS_DONE, OTHERS_REOPENED, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type ClosedStoreTask,
+  nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems, untilRowOf,
 } from './board-live';
-import { SET_REOPENS } from '@shared/task-board/model';
+import { SET_DEFERS, SET_DISMISS, SET_REOPENS } from '@shared/task-board/model';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
   root: '/work/maws',
@@ -121,7 +124,7 @@ describe('the run’s variables', () => {
     [{ BOARD_LIVE_BUDGET: '0' }, /positive/],
     [{ BOARD_LIVE_BUDGET: 'lots' }, /positive/],
     [{ BOARD_LIVE_UNTIL: '2.5' }, /whole number/],
-    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 29/],
+    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 45/],
     [{ BOARD_LIVE_OUT: '/home/someone/evidence' }, /test-results\/ \(ignored by git\) or a temporary directory/],
     [{ BOARD_LIVE_OUT: 'docs/evidence' }, /test-results/],
     [{ BOARD_LIVE_OUT: '/tmp' }, /test-results/],
@@ -832,7 +835,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     const pinned = pinnedSet(provenance);
     const own = JSON.parse(readFileSync(resolve(__dirname, '../fixtures/task-board/set/MANIFEST.json'), 'utf8')) as { version: number; digest: string };
     expect(pinned).toEqual({ set: own.version, digest: own.digest });
-    expect(pinned.set).toBe(7);
+    expect(pinned).toEqual({ set: 9, digest: '34033dc1b63778cda1faef795e83fdadc8ade5aa728caefa2dcd75356eb4facc' }); // B8's M5: the set M4 published
     expect(() => pinnedSet('# nothing')).toThrow(/no version and digest/);
   });
 
@@ -850,7 +853,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     expect(releasedSetProblem(reader(7), '{', held)).toMatch(/MANIFEST\.json is not JSON/);
   });
 
-  it('takes a later set that keeps the pin’s acts under its own digest alone, and set 8 is one', () => {
+  it('takes a later set that keeps the pin’s acts under its own digest alone; set 10, B10’s, is named after set 9’s pin', () => {
     const later = { set: 8, digest: 'c'.repeat(64) };
     const held = [pin, later];
     expect(releasedSetProblem(reader(8), manifest(8, later.digest), held)).toBeNull();
@@ -858,7 +861,10 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     expect(releasedSetProblem(reader(8), manifest(8, pin.digest), held), 'a later set under the pin’s digest').toMatch(/digest a{64}, not set 8’s c{64}/);
     expect(releasedSetProblem(reader(8), manifest(7, pin.digest), held), 'a reader and a manifest of two sets').toMatch(/version 7, not the reader’s 8/);
     expect(releasedSetProblem(reader(9), manifest(9, 'd'.repeat(64)), held), 'a set not named is refused').toMatch(/gives set 9, not 7 or 8/);
-    expect(LATER_SETS).toEqual([{ set: 8, digest: 'e6aa0063ec784e88f82d027e030aac5a989d22744e1a63381dd8077fd161173c' }]);
+    expect(LATER_SETS).toEqual([
+      { set: 10, digest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      { set: 11, digest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    ]);
   });
 
   it('names the last sminos release before B7’s M1 by its release commit, and refuses an archive that is not it', () => {
@@ -879,5 +885,279 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     expect(shownFilePath(text, '/tmp/b2l.y/s', id), 'another home').toBeNull();
     expect(shownFilePath(text, '/tmp/b2l.x/s', 'f'.repeat(64)), 'a file it does not print').toBeNull();
     expect(shownFilePath(`${text}\n  again.png  image/png  445 bytes  /tmp/b2l.x/s/tasks/files/${id}.png`, '/tmp/b2l.x/s', id), 'printed twice, the one path').toBe(`/tmp/b2l.x/s/tasks/files/${id}.png`);
+  });
+});
+
+describe('B8’s steps: the reader at 8, the day’s turn by the zone, a deferral’s outcome, the start line, the page’s title', () => {
+  it('holds the installed reader to the set’s version 8, the board’s own for a door that takes a deferral', () => {
+    expect(SET_B8).toBe(SET_DEFERS);
+    expect(readerSetProblem('{"v":1,"set":8,"seq":0,"tasks":[]}', SET_B8)).toBeNull();
+    expect(readerSetProblem('{"v":1,"set":9,"seq":0,"tasks":[]}', SET_B8), 'a later set keeps the deferral').toBeNull();
+    expect(readerSetProblem('{"v":1,"set":7,"seq":0,"tasks":[]}', SET_B8)).toMatch(/set 7, older than the set’s version 8/);
+    expect(readerSetProblem('{"v":1,"set":7,"seq":0,"tasks":[]}'), 'B6’s floor still 6').toBeNull();
+  });
+
+  it('turns the day between the two zones at every hour of a day, across a month’s and a year’s end', () => {
+    expect(ZONES.behind.hours - ZONES.ahead.hours).toBe(-26);
+    for (const start of ['2026-12-31T00:00:00Z', '2026-02-28T00:00:00Z', '2028-02-28T00:00:00Z']) {
+      for (let minutes = 0; minutes < 24 * 60; minutes += 17) {
+        const at = Date.parse(start) + minutes * 60_000;
+        const turn = zoneTurn(at);
+        expect(turn.turns, new Date(at).toISOString()).toBe(true);
+        expect(turn.until > turn.behind && turn.until <= turn.ahead).toBe(true);
+      }
+    }
+    // 11:00 UTC: 23:00 the day before under the first zone, 01:00 two days on under the second
+    expect(zoneTurn(Date.parse('2026-12-31T11:00:00Z'))).toEqual({ behind: '2026-12-30', ahead: '2027-01-01', until: '2026-12-31', turns: true });
+    expect(zoneTurn(Date.parse('2026-12-31T13:00:00Z'))).toEqual({ behind: '2026-12-31', ahead: '2027-01-01', until: '2027-01-01', turns: true });
+    expect(dayInZone(Date.parse('2026-12-05T10:00:00Z'), 14)).toBe('2026-12-06');
+    expect(dayAfter('2028-02-28')).toBe('2028-02-29');
+    expect(dayAfter('2026-12-31')).toBe('2027-01-01');
+    // the first zone's date turns at noon UTC
+    expect(msToZoneMidnight(Date.parse('2026-12-05T11:58:00Z'), ZONES.behind.hours)).toBe(120_000);
+    expect(msToZoneMidnight(Date.parse('2026-12-05T12:00:00Z'), ZONES.behind.hours)).toBe(86_400_000);
+    expect(msToZoneMidnight(Date.parse('2026-12-05T09:30:00Z'), ZONES.ahead.hours)).toBe(30 * 60_000);
+  });
+
+  it('reads a deferral’s outcome: form 4, its day, and sent for the live alone or not at all', () => {
+    const sent = { state: 'sent', how: 'notice', liveOnly: true, session: 'S' };
+    const outcome = { key: 't1.1', kind: 'comment', text: 'after the release', form: 4, deferred: { until: '2099-12-10' }, send: sent };
+    const want = { key: 't1.1', until: '2099-12-10', text: 'after the release', session: 'S', sent: 'live' as const };
+    expect(deferOutcomeProblems(outcome, want)).toEqual([]);
+    expect(deferOutcomeProblems(undefined, want)).toEqual(['no outcome t1.1']);
+    expect(deferOutcomeProblems({ ...outcome, form: 1 }, want)).toEqual(['t1.1 is of form 1, not 4']);
+    expect(deferOutcomeProblems({ ...outcome, deferred: { until: null } }, want)).toEqual(['t1.1’s deferral names {"until":null}, not until "2099-12-10"']);
+    expect(deferOutcomeProblems({ ...outcome, send: { ...sent, liveOnly: false } }, want)).toEqual(["t1.1's send has liveOnly false, not true"]);
+    expect(deferOutcomeProblems({ ...outcome, kind: 'done' }, want)[0]).toMatch(/is a done/);
+    const quiet = { ...outcome, deferred: { until: null }, text: '', send: null };
+    expect(deferOutcomeProblems(quiet, { ...want, until: null, text: '', sent: 'none' })).toEqual([]);
+    expect(deferOutcomeProblems({ ...quiet, send: { state: 'due' } }, { ...want, until: null, text: '', sent: 'none' })[0]).toMatch(/where nothing is sent or due/);
+  });
+
+  it('holds a start line to each act named whole, and to none of the titles and notes', () => {
+    const line = 'tasks: the human acted on 3 of your tasks: deferred t2; deferred t12; marked t7 done. Read one: sminos task show t2';
+    expect(startNamesProblems(line, ['deferred t2', 'deferred t12', 'marked t7 done'], ['Sign the lease', 'after the release'])).toEqual([]);
+    expect(startNamesProblems('…: deferred t12. Read one', ['deferred t1'], [])).toEqual(['it does not name “deferred t1”']);
+    expect(startNamesProblems(line, [], ['t12; marked'])).toEqual(['it holds “t12; marked”']);
+  });
+
+  it('writes the page’s title over its open blocking tasks', () => {
+    expect(pageTitleOf(2)).toBe('(2) Tasks');
+    const now = Date.parse('2026-12-05T12:00:00Z');
+    const untilRow = (shown: string) => `until ${shown}`;
+    expect(['2026-12-06', '2026-12-31', '2027-01-04', '2099-12-10'].map((day) => untilRowOf(day, now, untilRow))).toEqual(['until Dec 6', 'until Dec 31', 'until Jan 4, 2027', 'until Dec 10, 2099']);
+    expect(pageTitleOf(0)).toBe('Tasks');
+  });
+});
+
+describe('B8’s terminal step, shared by both rigs', () => {
+  const said = (verdict: Record<string, unknown>) => `key 5eed\n${JSON.stringify({ v: 1, ...verdict })}\n`;
+  const answers: Record<string, { status: number; stdout: string; stderr: string }> = {
+    defer: { status: 0, stdout: said({ act: 'defer', verdict: 'applied', task: 't7' }), stderr: '' },
+    undefer: { status: 0, stdout: said({ act: 'undefer', verdict: 'applied', task: 't7' }), stderr: '' },
+    'undefer-again': { status: 3, stdout: said({ act: 'undefer', verdict: 'open', task: 't7' }), stderr: '' },
+    revise: { status: 0, stdout: 't7 revision 2\n', stderr: '' },
+    stale: { status: 3, stdout: said({ act: 'defer', verdict: 'stale', task: 't7', revision: 2 }), stderr: '' },
+    'until-past': { status: 3, stdout: said({ act: 'defer', verdict: 'refused', reason: 'until-past' }), stderr: '' },
+  };
+
+  it('reads a verdict from a JSON last line alone: a revise’s words are no verdict, and do not throw', () => {
+    expect(verdictLine(answers.defer!.stdout)).toMatchObject({ verdict: 'applied' });
+    expect([verdictLine('t7 revision 2\n'), verdictLine(''), verdictLine('[1]'), verdictLine('null')]).toEqual([null, null, null, null]);
+  });
+
+  it('holds the revise to the line it prints, and each door verb to its exit and verdict', () => {
+    const steps = shellDeferrals('t7', '2099-12-10', 'New title');
+    expect(steps.map((step) => step.name)).toEqual(['defer', 'undefer', 'undefer-again', 'revise', 'stale', 'until-past']);
+    for (const step of steps) expect(shellDeferralProblems(step, answers[step.name]!), step.name).toEqual([]);
+    const revise = steps.find((step) => step.name === 'revise')!;
+    expect(revise.asAsker).toBe(true);
+    expect(shellDeferralProblems(revise, { status: 0, stdout: 't7 revision 3\n', stderr: '' })).toEqual(['revise: printed "t7 revision 3", not "t7 revision 2"']);
+    expect(shellDeferralProblems(steps[4]!, { status: 0, stdout: said({ act: 'defer', verdict: 'applied', task: 't7' }), stderr: '' })).toEqual(['stale: exit 0, not 3', 'stale: verdict "applied", not "stale"', 'stale: revision undefined, not 2']);
+    expect(shellDeferralProblems(steps[0]!, { status: 2, stdout: '', stderr: 'usage\n' })).toEqual(['defer: exit 2, not 0 (usage)', 'defer: no verdict on its last line']);
+  });
+
+  it('runs the six in order, the asker’s session for the revise alone, the board read once after the first defer; and stops at the first wrong answer', async () => {
+    const calls: { args: string[]; extra: Record<string, string> }[] = [];
+    const after: number[] = [];
+    const shell = async (args: string[], extra: Record<string, string>) => {
+      calls.push({ args, extra });
+      const name = ['defer', 'undefer', 'undefer-again', 'revise', 'stale', 'until-past'][calls.length - 1]!;
+      return answers[name]!;
+    };
+    const run = await runShellDeferrals(shell, { task: 't7', until: '2099-12-10', title: 'New title', asker: { CLAUDE_CODE_SESSION_ID: 's' }, afterDefer: async (at) => after.push(at) });
+    expect(calls.map((call) => call.args.slice(0, 3).join(' '))).toEqual(['task defer t7@1', 'task undefer t7', 'task undefer t7', 'task revise t7', 'task defer t7@1', 'task defer t7@2']);
+    expect(calls.map((call) => Object.keys(call.extra).length)).toEqual([0, 0, 0, 1, 0, 0]);
+    expect(after).toHaveLength(1);
+    expect(run.ran.revise).toEqual({ status: 0, answer: null, printed: 't7 revision 2' });
+    let n = 0;
+    const wrong = async () => (++n === 2 ? { status: 3, stdout: said({ act: 'undefer', verdict: 'open', task: 't7' }), stderr: '' } : answers.defer!);
+    await expect(runShellDeferrals(wrong, { task: 't7', until: '2099-12-10', title: 'x', asker: {}, afterDefer: async () => 0 })).rejects.toThrow('undefer: exit 3, not 0');
+    expect(n).toBe(2);
+  });
+});
+
+describe('B8’s M6 steps: who closed a task, what a session’s done and reopen made, a dismissal, the start line’s sentences', () => {
+  const S = '5eed0000-0000-4000-8000-0000000000d8';
+  const S2 = '5eed0000-0000-4000-8000-0000000000d9';
+  const by = (session: string, alias: string | null = 'harbour-two') => ({ thread: null, session, alias, project: 'p' });
+  const sent = (liveOnly: boolean) => ({ state: 'sent', how: 'notice', session: S, liveOnly, at: 'x', agent: null, project: 'p', answer: 'sent' });
+  const done = (over: Partial<ClosedStoreTask> = {}): ClosedStoreTask => ({
+    id: 't7',
+    state: 'done',
+    revision: 1,
+    closed: { how: 'done', seq: 9, at: 'a', text: 'ran it', by: by(S2) },
+    closings: [],
+    outcomes: [{ key: 't7.1', kind: 'done', text: 'ran it', form: 5, wake: true, revision: 1, by: by(S2), send: sent(false) }],
+    ...over,
+  });
+
+  it('holds M6’s steps to the set’s version 9, the board’s own for a door that takes a dismissal', () => {
+    expect(SET_B8_CLOSERS).toBe(SET_DISMISS);
+    expect(readerSetProblem('{"v":1,"set":9,"seq":0,"tasks":[]}', SET_B8_CLOSERS)).toBeNull();
+    expect(readerSetProblem('{"v":1,"set":8,"seq":0,"tasks":[]}', SET_B8_CLOSERS)).toMatch(/set 8, older than the set’s version 9/);
+  });
+
+  it('reads another session’s done: the closing its, one outcome made, a done’s of form 5 by it, sent to the asker as a notice that can wake', () => {
+    const read = sessionDoneProblems(done(), { session: S2, text: 'ran it', own: false, before: [] });
+    expect(read.problems).toEqual([]);
+    expect(sessionOutcomeProblems(read.made, { kind: 'session-done', by: S2, asker: S, text: 'ran it', blocking: true })).toEqual([]);
+    expect(sessionOutcomeProblems(read.made, { kind: 'session-done', by: S2, asker: S, text: 'ran it', blocking: false })).toEqual(['t7.1 has wake true, not false', "t7.1's send has liveOnly false, not true"]);
+    expect(sessionOutcomeProblems({ ...read.made!, form: 1, by: null }, { kind: 'session-done', by: S2, asker: S, text: 'ran it', blocking: true })).toEqual(['t7.1 has form 1, not 5', `t7.1 names null, not the session ${S2}`]);
+    expect(sessionOutcomeProblems(null, { kind: 'session-done', by: S2, asker: S, text: 'ran it', blocking: true })).toEqual(['no outcome was made']);
+    expect(sessionDoneProblems(done(), { session: S2, text: 'ran it', own: false, before: ['t7.1'] }).problems).toEqual(['t7 has 0 new outcomes, not one: none']);
+    expect(sessionDoneProblems(done({ closed: { how: 'done', seq: 9, at: 'a', text: 'ran it' } }), { session: S2, text: 'ran it', own: false, before: [] }).problems).toEqual([`t7’s closing names null, not the session ${S2}`]);
+  });
+
+  it('reads a session’s own done: its closing, the same last in `closings`, and no outcome', () => {
+    const own = done({ closed: { how: 'done', seq: 9, at: 'a', text: 'mine', by: by(S) }, closings: [{ how: 'done', seq: 9, at: 'a', text: 'mine', by: by(S) }], outcomes: [] });
+    expect(sessionDoneProblems(own, { session: S, text: 'mine', own: true, before: [] }).problems).toEqual([]);
+    expect(sessionDoneProblems({ ...own, closings: [] }, { session: S, text: 'mine', own: true, before: [] }).problems).toEqual(['t7’s last closing kept is null, not the session’s own done']);
+    expect(sessionDoneProblems({ ...own, outcomes: done().outcomes }, { session: S, text: 'mine', own: true, before: [] }).problems).toEqual(['t7, the session’s own done, made outcomes: t7.1']);
+  });
+
+  it('reads another session’s reopen: a comment’s kind, no words, no wake, form 6 at its revision, sent for the live alone', () => {
+    const reopen = { key: 't7.2', kind: 'comment', text: '', form: 6, wake: false, revision: 2, by: by(S2), send: sent(true) };
+    expect(sessionOutcomeProblems(reopen, { kind: 'session-reopen', by: S2, asker: S, revision: 2 })).toEqual([]);
+    expect(sessionOutcomeProblems({ ...reopen, text: 'why', send: sent(false) }, { kind: 'session-reopen', by: S2, asker: S, revision: 2 })).toEqual(['t7.2 has text "why", not ""', "t7.2's send has liveOnly false, not true"]);
+  });
+
+  it('reads a dismissal: marked, the note, no closer, the same last in `closings`, no deferral', () => {
+    const closing = { how: 'done', seq: 12, at: 'a', text: 'already merged', dismissed: true };
+    const task = done({ closed: closing, closings: [closing], outcomes: [], deferred: null });
+    expect(dismissedProblems(task, { text: 'already merged' })).toEqual([]);
+    expect(dismissedProblems({ ...task, closed: { ...closing, by: by(S) } }, { text: 'already merged' })).toEqual([`t7’s dismissal names a session, ${JSON.stringify(by(S))}`]);
+    expect(dismissedProblems({ ...task, deferred: { until: null } }, { text: 'already merged' })).toEqual(['t7 still holds a deferral']);
+    expect(dismissedProblems({ ...task, state: 'open', closed: null, closings: [] }, { text: 'already merged' })).toHaveLength(3);
+  });
+
+  it('reads `sminos task show` as text: who marked it done, or that the human dismissed it, each with its history line', () => {
+    expect(showWho({ session: S2, alias: 'harbour-two' })).toBe('harbour-two');
+    expect(showWho({ session: S2, alias: null })).toBe('[5eed0000]');
+    const text = 't7 blocking "Sign it" …\n  asked by quay [5eed0000], at revision 1, done by harbour-two\n  created 2026-12-05 10:00\n\n  done  2026-12-05 10:01  by harbour-two  "ran it"\n    sent to quay';
+    expect(showClosedProblems(text, { who: 'harbour-two', note: 'ran it' })).toEqual([]);
+    expect(showClosedProblems(text, { who: '[5eed0000]', note: 'ran it' })).toHaveLength(2);
+    const dismissed = '  asked by quay, at revision 1, done, dismissed by the human: nobody was told\n\n  dismissed  2026-12-05 10:01  "already merged"';
+    expect(showClosedProblems(dismissed, { dismissed: true, note: 'already merged' })).toEqual([]);
+    expect(showClosedProblems(text, { dismissed: true, note: 'ran it' })).toEqual(['it does not say the human dismissed it and nobody was told', 'no history line “dismissed … "ran it"”']);
+  });
+
+  it('tells what an act made from what moved: a new outcome key by its task, and any sending record that moved or went', () => {
+    const before = sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', send: null }] }, { id: 't8', outcomes: [] }]);
+    const after = sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', send: null }, { key: 't7.2', send: { state: 'sent' } }] }, { id: 't8', outcomes: [] }]);
+    expect(newOutcomeKeys(before, after)).toEqual([{ task: 't7', key: 't7.2' }]);
+    expect(movedSendingProblems(before, after)).toEqual([]);
+    const moved = sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', shown: { session: S } }] }]);
+    expect(movedSendingProblems(before, moved)).toEqual([`t7.1: what was sent for it moved, from {"send":null,"shown":null,"retold":null} to {"send":null,"shown":{"session":"${S}"},"retold":null}`]);
+    expect(movedSendingProblems(before, sendingsOf([{ id: 't7', outcomes: [] }]))).toEqual(['t7 no longer has its outcome t7.1']);
+  });
+
+  describe('what an act made between two readings, and a reopened task’s history: one reading of them for both rigs', () => {
+    const own = { writer: 'm/human', seq: 5, text: 'the run’s own line' };
+    const ownEvent: LogEvent = { writer: own.writer, seq: own.seq, kind: 'say', text: own.text };
+    const reopenNotice = (to: string, task = 't7', seq = 6): LogEvent => ({ writer: 'm/human', seq, kind: 'human', notice: 'tasks', to: [{ session: to }], text: `[tasks v6] Another session reopened ${task}, a task you assigned. Its comment is in the task: sminos task show ${task}` });
+    const before = { sendings: sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', send: { state: 'sent' } }] }, { id: 't8', outcomes: [] }]), log: [] as LogEvent[] };
+    const reopened = sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', send: { state: 'sent' } }, { key: 't7.2', send: { state: 'sent' } }] }, { id: 't8', outcomes: [] }]);
+    const want = { task: 't7', key: 't7.2', kind: 'session-reopen' as const, asker: S };
+
+    it('takes the one outcome key a task holds that the first reading did not', () => {
+      expect(oneMadeKey(before.sendings, { id: 't7', outcomes: [{ key: 't7.1' }, { key: 't7.2' }] })).toEqual({ key: 't7.2', problems: [] });
+      expect(oneMadeKey(before.sendings, { id: 't7', outcomes: [{ key: 't7.1' }] })).toEqual({ key: null, problems: ['t7 has 0 new outcomes, not one: none'] });
+      expect(oneMadeKey(before.sendings, { id: 't8', outcomes: [{ key: 't8.1' }, { key: 't8.2' }] }).problems).toEqual(['t8 has 2 new outcomes, not one: t8.1, t8.2']);
+    });
+
+    it('reads another session’s act as that outcome and no other, nothing moved, the reader calibrated, one notice of its form to the asker', () => {
+      const after = { sendings: reopened, log: [ownEvent, reopenNotice(S)] };
+      expect(sessionActMadeProblems(before, after, own, want)).toEqual([]);
+      expect(sessionActMadeProblems(before, after, own, { ...want, key: 't7.3' }), 'another key').toEqual(['the outcomes made are [{"task":"t7","key":"t7.2"}], not t7.3 of t7 alone']);
+      const moved = sendingsOf([{ id: 't7', outcomes: [{ key: 't7.1', send: { state: 'due' } }, { key: 't7.2', send: { state: 'sent' } }] }, { id: 't8', outcomes: [] }]);
+      expect(sessionActMadeProblems(before, { ...after, sendings: moved }, own, want)[0]).toMatch(/^t7\.1: what was sent for it moved/);
+      expect(sessionActMadeProblems(before, { ...after, log: [reopenNotice(S)] }, own, want), 'the reader saw not the rig’s own line').toEqual([expect.stringMatching(/did not see the rig’s own message/)]);
+      expect(sessionActMadeProblems(before, { ...after, log: [ownEvent, reopenNotice(S2)] }, own, want), 'to another session').toEqual([expect.stringMatching(/not the asker/)]);
+      expect(sessionActMadeProblems(before, { ...after, log: [ownEvent, reopenNotice(S), reopenNotice(S, 't7', 7)] }, own, want), 'two notices').toEqual([expect.stringMatching(/2 new events, not one/)]);
+      expect(sessionActMadeProblems(before, after, own, { ...want, kind: 'session-done' }), 'another form').toEqual([expect.stringMatching(/is not the notice of/)]);
+    });
+
+    it('reads an act that made nothing: the reader calibrated, no outcome, sending or notice made or moved', () => {
+      expect(nothingMadeProblems(before, { ...before, log: [ownEvent] }, own)).toEqual([]);
+      expect(nothingMadeProblems(before, { ...before, log: [] }, own)).toEqual([expect.stringMatching(/did not see the rig’s own message/)]);
+      expect(nothingMadeProblems(before, { sendings: reopened, log: [ownEvent, reopenNotice(S)] }, own)).toEqual(['t7 has an outcome it did not have: t7.2', 'the log holds a tasks notice it did not hold: m/human#6']);
+    });
+
+    it('holds a reopened task’s history to the closing it undid, with its words, then the comment, the line on what was sent under it where asked', () => {
+      const closed = { kind: 'closed', closer: 'session', text: 'harbour-two marked it done  ran it', sent: true };
+      const comment = { kind: 'agent', closer: null, text: 'the console still asks', sent: true };
+      const read = { closer: 'session', closing: ['harbour-two', 'ran it'], comment: 'the console still asks', sent: true };
+      expect(reopenedHistoryProblems([{ kind: 'person', closer: null, text: 'asked', sent: false }, closed, comment], read)).toEqual([]);
+      expect(reopenedHistoryProblems([comment, closed], read)).toEqual(['the comment stands before the closing it undid: agent, closed (session)']);
+      expect(reopenedHistoryProblems([closed, { ...comment, sent: false }], read)).toEqual(['no line on what was sent stands under the comment']);
+      expect(reopenedHistoryProblems([closed, { ...comment, sent: false }], { closer: read.closer, closing: read.closing, comment: read.comment }), 'the line not asked for').toEqual([]);
+      expect(reopenedHistoryProblems([{ ...closed, closer: 'dismissed' }, comment], read)).toEqual(['no session closing holding ["harbour-two","ran it"] in the history: closed (dismissed), agent']);
+      expect(reopenedHistoryProblems([closed], read)).toEqual(['no comment holding “the console still asks” in the history: closed (session)']);
+    });
+  });
+
+  it('finds a session’s words in any event of the log', () => {
+    const events: LogEvent[] = [{ writer: 'w', seq: 3, kind: 'human', notice: 'tasks', text: '[tasks v5] Another session marked t7 done' }, { writer: 'w', seq: 4, kind: 'say', text: 'ran it twice' }];
+    expect(wordsInLogProblems(events, ['ran it', ''])).toEqual(['w#4 holds “ran it”']);
+    expect(wordsInLogProblems(events, ['console'])).toEqual([]);
+  });
+
+  it('reads the start line’s sentences for other sessions’ acts by their ids, whole, and an id that must not be named anywhere', () => {
+    const line = `Tasks you assigned to the human: 2 open (1 blocking).\n${OTHERS_DONE}t7; t17. Read one: sminos task show t7\n${OTHERS_REOPENED}t7 (and 1 more: sminos task waiting --mine). Read one: sminos task show t7`;
+    expect(startSentenceProblems(line, OTHERS_DONE, ['t7', 't17'], ['t1', 't9'])).toEqual([]);
+    expect(startSentenceProblems(line, OTHERS_REOPENED, ['t7'])).toEqual([]);
+    expect(startSentenceProblems(line, OTHERS_DONE, ['t1'])).toEqual([`“${OTHERS_DONE.trim()}” does not name t1: ["t7","t17"]`]);
+    expect(startSentenceProblems(line, OTHERS_DONE, [], ['t17'])).toEqual(['it names t17']);
+    expect(startSentenceProblems('Tasks you assigned to the human: 1 open (0 blocking).', OTHERS_DONE, ['t7'])).toEqual([`no sentence “${OTHERS_DONE.trim()}”`]);
+  });
+});
+
+describe('M6’s terminal step, shared by both rigs', () => {
+  const said = (verdict: Record<string, unknown>) => `${JSON.stringify({ v: 1, ...verdict })}\n`;
+  const answers: Record<string, { status: number; stdout: string; stderr: string }> = {
+    dismiss: { status: 0, stdout: said({ act: 'dismiss', verdict: 'applied', task: 't3', revision: 2, state: 'done' }), stderr: '' },
+    'dismiss-again': { status: 3, stdout: said({ act: 'dismiss', verdict: 'closed', task: 't3', revision: 2, state: 'done' }), stderr: '' },
+    'dismiss-in-a-session': { status: 3, stdout: '', stderr: 'sminos: this act is the human’s …\n' },
+    revise: { status: 0, stdout: 't1 revision 3\n', stderr: '' },
+    stale: { status: 3, stdout: said({ act: 'dismiss', verdict: 'stale', task: 't1', revision: 3, state: 'open' }), stderr: '' },
+  };
+
+  it('runs the five in order, the second member’s session for its refused dismiss and the asker’s for the revise, the board read once after the first', async () => {
+    const steps = shellDismissals({ dismissed: 't3', refused: 't4', stale: 't1' });
+    expect(steps.map((step) => step.name)).toEqual(['dismiss', 'dismiss-again', 'dismiss-in-a-session', 'revise', 'stale']);
+    for (const step of steps) expect(shellDeferralProblems(step, answers[step.name]!), step.name).toEqual([]);
+    expect(shellDeferralProblems(steps[2]!, { status: 0, stdout: said({ act: 'dismiss', verdict: 'applied' }), stderr: '' })).toEqual(['dismiss-in-a-session: exit 0, not 3']);
+    const calls: { args: string[]; extra: Record<string, string> }[] = [];
+    const after: number[] = [];
+    const shell = async (args: string[], extra: Record<string, string>) => {
+      calls.push({ args, extra });
+      return answers[steps[calls.length - 1]!.name]!;
+    };
+    const run = await runShellSteps(shell, steps, { asker: { CLAUDE_CODE_SESSION_ID: 'S' }, second: { CLAUDE_CODE_SESSION_ID: 'S2' }, afterName: 'dismiss', after: async (at) => after.push(at) });
+    expect(calls.map((call) => call.args.join(' '))).toEqual(['task dismiss t3@2', 'task dismiss t3@2', 'task dismiss t4', 'task revise t1 --title x', 'task dismiss t1@2']);
+    expect(calls.map((call) => call.extra.CLAUDE_CODE_SESSION_ID ?? null)).toEqual([null, null, 'S2', 'S', null]);
+    expect(after).toHaveLength(1);
+    expect(run.ran['dismiss-in-a-session']).toEqual({ status: 3, answer: null, printed: '' });
   });
 });
