@@ -263,6 +263,10 @@ Where the composite's clauses are seen: a question on the hub with its reference
   - clause 5's frames before the list's answer, after the link's end, and in which the requests' count also rose;
   - clause 13's file the hub no longer holds;
   - clause 14's press for a session the endpoint holds no record of, on its spawner's bridge. That needs a session MAWS runs, which the scene cannot make; FV2 met the same.
+  - the frames on the link themselves: the `hello`'s capabilities with the switch unset (clause 16) and a `notify`'s `cause` (clause 5), held in `test/endpoint/store-link.test.ts` and `notify-cause.test.ts`. The scene's proxy pipes a link's upgrade without reading its frames, so the built daemon shows the outcome by push and by what the proxy captured over HTTP. Capturing those frames costs a proxy that parses the link, for a rule already held at the frame. Clause 5's frame in which the requests' count also rose has no lever here either: the scene makes no lane A request.
+  - clause 14's restatement that is not done. The scene's sminos restates as soon as it links, and the built daemon shows its sibling, the link down. M4's suite holds the restatement.
+
+The rulings on what stays on the double are the controller's, made at M5's review (2026-12-06).
 
 ## Concrete Steps
 
