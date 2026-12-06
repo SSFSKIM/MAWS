@@ -189,9 +189,10 @@ export const REMOTE_LANE_B_TIMING: RemoteLaneBTiming = {
   idleProbeMaxMs: 30 * 60_000,
   sendPendingMs: REMOTE_ACT_PENDING_MS, // shared with the renderer, whose waits are bounded above it
   sendQueueMax: 8,
-  // a remote resume's acquisition and launch are seconds; the read before it (a listing of sminos, ~32 s on M0's loaded
-  // Mac) gets the rest of the minute
-  resumeReserveMs: 25_000,
+  // the read before a remote resume (a listing of sminos, 11 to 32 s on M0's loaded Mac, and it can queue behind another)
+  // gets nearly the whole minute; the resume takes what remains, under the send's own deadline as before the guard (the
+  // fix check of round 2: a larger reserve refused sends that would have finished)
+  resumeReserveMs: 5_000,
   batchMax: 500,
   // the machine's own bound on a spawn (`session.spawn`'s command budget, 200 s: the configure gate, a git call, the
   // launch watchdog and a margin; src/services/command-budgets.ts) and ten seconds for the round trip

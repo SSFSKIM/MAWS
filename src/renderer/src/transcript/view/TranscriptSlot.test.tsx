@@ -1205,4 +1205,24 @@ describe('a peer’s mount of another machine’s session MAWS runs there', () =
     await settle();
     expect(answer()).toContain('Opened it.');
   });
+
+  it('keeps drawing for the same member when only the session’s policy moves, since nothing rereads its record then', async () => {
+    const b = builder();
+    b.turn('u1', 'Open the file');
+    b.text('m1', 0, 'Opened it.');
+    b.end(['u1']);
+    const events = b.events;
+    const invoke = vi.fn((name: string) => Promise.resolve({ ok: true, value: name === 'session.queue.list' ? EMPTY_QUEUE : name === 'session.appEvents' ? { events: [] } : { events, lastSeq: 3, complete: true } }));
+    window.maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
+    useSessions.setState({ member: 'm1', listed: new Map([[REMOTE_B, { ...remoteRow(OTHER_MACHINE, 'app-b-peer', { lane: 'B', mine: false }), appId: REMOTE_B }]]) });
+    off = connectReaderGrades(() => {});
+    act(() => useSessions.setState({ records: new Map([[REMOTE_B, record(REMOTE_B)]]) }));
+    render(<TranscriptSlot appSessionId={REMOTE_B} mount="peer-read-only" />);
+    await settle();
+    await settle();
+    expect(answer()).toContain('Opened it.');
+    act(() => useSessions.setState((s) => ({ listed: new Map([[REMOTE_B, { ...s.listed.get(REMOTE_B)!, policyRev: 7 }]]) })));
+    await settle();
+    expect(answer()).toContain('Opened it.');
+  });
 });

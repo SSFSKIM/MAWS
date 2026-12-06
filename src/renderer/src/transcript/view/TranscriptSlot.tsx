@@ -148,7 +148,7 @@ export function TranscriptSlot(props: TranscriptSlotProps) {
   // Peers: another machine's session MAWS runs there draws from main's read of its record, which a tab of it keeps;
   // a peer's mount of it waits for one made for the reader and policy now (a lane A one waits in its own slot, which
   // holds its watch)
-  const served = useServedNow(props.appSessionId);
+  const served = useServedNow(props.appSessionId, 'reader'); // a record is reread for a member, not for a policy
   const elsewhere = isAddress(props.appSessionId) && machineOf(props.appSessionId) !== ipc.localMachine;
   if (!remote && props.mount !== undefined && elsewhere && !served) return <PeerWaiting className={props.className} />;
   if (!remote) return <LocalTranscriptSlot {...props} />;
