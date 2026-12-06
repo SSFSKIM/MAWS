@@ -169,6 +169,20 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     expect(await watch.answer(), 'a later ask answers the state as it stands').toEqual(ON);
   });
 
+  it('answers on only once the home has settled too: while it is pending no off slips through, and the answer comes when it settles', async () => {
+    const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') });
+    let settle: (home: string) => void = () => {};
+    const home = new Promise<string>((resolve) => (settle = resolve)); // the sminos home, read from a slow login
+    const watch = watchBoard({ service: { board: () => new Promise<BoardRead>(() => {}) }, home, on: Promise.resolve(true), wakes: () => false, emit: () => {}, clock: manualClock() });
+    watches.push(watch);
+    const answered: BoardState[] = [];
+    void watch.answer().then((s) => void answered.push(s));
+    await sleep(300);
+    expect(answered, 'no answer while the home is pending').toEqual([]);
+    settle(at.home);
+    await vi.waitFor(() => expect(answered).toEqual([ON]), { timeout: 10_000 });
+  });
+
   it('tells of a replace of the store within a second on the tests’ clock, by the poll alone, as one event with the new counts', async () => {
     const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') });
     await readsReach(at, 1);
@@ -401,6 +415,14 @@ describe('the watch, off', () => {
     expect(at.watch.state()).toEqual({ on: false });
     expect(at.reads).toEqual([]);
     expect(at.emitted).toEqual([]);
+  });
+
+  it('answers `{ on: false }` as soon as the switch says off, the home still pending', async () => {
+    const watch = watchBoard({ service: { board: () => new Promise<BoardRead>(() => {}) }, home: new Promise<string>(() => {}), on: Promise.resolve(false), wakes: () => false, emit: () => {}, clock: manualClock() });
+    watches.push(watch);
+    const answered: BoardState[] = [];
+    void watch.answer().then((s) => void answered.push(s));
+    await vi.waitFor(() => expect(answered).toEqual([{ on: false }]), { timeout: 1_000 });
   });
 
   it('answers the windows `{ on: false }` once the switch says off, and not before', async () => {
