@@ -280,7 +280,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
     const converse = ctx.converse;
     if (converse === undefined) return wait('session-unavailable');
     // the session the press names, and no other (MS11); a `lost` refuses whatever it says of reach: that is `press?`'s
-    const standing = await converseOn(press.member, target.session, converse, unmoved, (verdict) => (verdict.is === 'holds' ? { is: 'holds' } : verdict.is === 'lost' ? refused('not-theirs', 'session') : SESSION_WAIT), SESSION_WAIT);
+    const standing = await converseOn<PressHeld>(press.member, target.session, converse, unmoved, (verdict) => (verdict.is === 'holds' ? { is: 'holds' } : verdict.is === 'lost' ? refused('not-theirs', 'session') : SESSION_WAIT), SESSION_WAIT);
     if (standing === null) return wait('session-unavailable');
     step = standing.step;
     now = standing.now;
