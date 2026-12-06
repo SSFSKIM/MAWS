@@ -114,6 +114,7 @@ function mainPeers(first: RawApp) {
     }) as PeersDeps['invoke'],
     onListingChanged: (l) => (listing.add(l), () => void listing.delete(l)),
     onStreaming: (l) => (streaming.add(l), () => void streaming.delete(l)),
+    streaming: () => true, // a request goes to the app linked now
     view: { records: () => records, on: ((_: string, l: (id: string, r: SessionRecord | null) => void) => (recordListeners.add(l), () => void recordListeners.delete(l))) as PeersDeps['view']['on'] },
     rows: { rows: () => ({ machines: [], rows: [], complete: false, pending: [], members: [], member: null }), onRows: () => () => {} },
     session: { current: () => null, onChanged: () => () => {} },
@@ -139,7 +140,8 @@ function mainPeers(first: RawApp) {
     /** A window's `peers.standing` for this Mac's session `appSessionId` (M3). */
     standing: (appSessionId: string) => handlers.get('peers.standing')!({ appSessionId } as never, { client: window('w1'), target: LOCAL } as never) as Promise<{ standing: string }>,
     /** A window's `peers.wake` for this Mac's session `appSessionId` (M4). */
-    wake: (appSessionId: string, text: string) => handlers.get('peers.wake')!({ appSessionId, text } as never, { client: window('w1'), target: LOCAL } as never) as Promise<{ outcome: string; words: string; id: string | null }>,
+    wake: (appSessionId: string, text: string) =>
+      handlers.get('peers.wake')!({ appSessionId, session: records.find((r) => r.appId === appSessionId)?.engineSessionId, text } as never, { client: window('w1'), target: LOCAL } as never) as Promise<{ outcome: string; words: string; id: string | null }>,
     /** main's link made again to a `mawsd` that streams again. */
     relink(next: RawApp) {
       app = next;

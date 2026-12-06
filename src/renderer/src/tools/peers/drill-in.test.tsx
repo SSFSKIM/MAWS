@@ -315,7 +315,7 @@ describe('the input', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
     await settle();
     expect(fake.calls.filter((call) => /invoke (session\.(acquire|start|send|launch|takeOver)|laneA\.send)$/.test(call))).toEqual([]);
-    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', text: 'carry on' }]); // M4: by the wake
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', session: `eng-${H}`, text: 'carry on' }]); // M4: by the wake
   });
 });
 
@@ -340,7 +340,7 @@ describe('the wake', () => {
   it('wakes it with what is typed, and shows the message as recorded until the message itself is in its conversation, whatever else wakes it', async () => {
     await stoppedPeer();
     await type('are you there?');
-    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', text: 'are you there?' }]);
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', session: `eng-${H}`, text: 'are you there?' }]);
     await act(() => fake.reply('peers.wake', RECORDED));
     await settle();
     expect(recordedLine()?.textContent).toContain('are you there?');
