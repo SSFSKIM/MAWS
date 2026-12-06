@@ -9,6 +9,8 @@ export { countsOf, listed, SheetOverview, type SheetOverviewProps } from './Shee
 export { ReferenceView, type ReferenceViewProps } from './ReferenceView';
 export { SheetMarkdown, sheetLinkAction, type SheetLinkAction, type SheetMarkdownProps } from './SheetMarkdown';
 export type { SheetHost, SheetPart, StoreSheetHost } from './host';
+export type { SheetShown } from '@shared/sheet/store-host';
+export type { PartCopy, PressHost, Pressed, PressStanding, StoreMachine, StorePress } from '@shared/store-host/host'; // Z7's neutral part, for a store's host
 export { EMPTY_MEMORY, reconcile, type SentAct, type SheetMemory } from './memory';
 export { SHEET_WORDS } from './copy';
 export { dropAttempt } from './attempts';

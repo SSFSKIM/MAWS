@@ -9,24 +9,25 @@ import { fixturePresses, type FixturePresses, type FixturePressesOptions } from 
 import type { StoreSheetHost } from '../host';
 import { fixtureHost, type FixtureHostOptions, type RecordingHost } from './fixture-host';
 
-export interface FixtureStoreSheetHost extends StoreSheetHost, Pick<RecordingHost, 'links' | 'bodies' | 'images'> {
+export interface FixtureStoreSheetHost extends StoreSheetHost, Pick<RecordingHost, 'links' | 'bodies'> {
   readonly fixture: FixturePresses<SheetLine>; // the sheet's `presses` is `fixture.presses`
   readonly pressed: { session: string; lines: SheetLine[]; shown: SheetShown }[]; // each Send handed to `press`, in order
 }
 
-/** A store's host opens no file and no path, and holds no session (Z7's table for the sheet). */
-export type FixtureStoreSheetOptions = Pick<FixtureHostOptions, 'by' | 'body' | 'saveImage'> & FixturePressesOptions<SheetLine>;
+/** A store's host opens no file and no path, and holds no session (Z7's table for the sheet). `by` is what the machine
+ *  stamps (`pressBy`): `desk` for the hosted page, the default, `maws` for the app. Pasting is not offered here until
+ *  the sheet's milestone that presses an image gives `saveImage` the store's upload name (`pressUploadName`). */
+export type FixtureStoreSheetOptions = Pick<FixtureHostOptions, 'body'> & { by?: 'maws' | 'desk' } & FixturePressesOptions<SheetLine>;
 
 export function storeSheetHost(options: FixtureStoreSheetOptions = {}): FixtureStoreSheetHost {
-  const door = fixtureHost({ by: options.by ?? 'page', body: options.body, saveImage: options.saveImage });
+  const door = fixtureHost({ by: options.by ?? 'desk', body: options.body });
   const fixture = fixturePresses<SheetLine>(options);
   const pressed: FixtureStoreSheetHost['pressed'] = [];
-  const host: FixtureStoreSheetHost = {
+  return {
     fixture,
     pressed,
     links: door.links,
     bodies: door.bodies,
-    images: door.images,
     by: door.by,
     newKey: door.newKey,
     openLink: door.openLink,
@@ -39,6 +40,4 @@ export function storeSheetHost(options: FixtureStoreSheetOptions = {}): FixtureS
     again: (press) => fixture.again(press),
     cancel: (press) => fixture.cancel(press),
   };
-  if (door.saveImage) host.saveImage = door.saveImage;
-  return host;
 }

@@ -3,7 +3,7 @@
 // host and nothing more: `pressAct`'s three outcomes (a key; `PressUnknown`'s key and retry; `StoreRefused`'s words),
 // the index's `StorePressSummary` of an open press, a press's `PressFate` read by its key, and the index's kind for a
 // part's copy. It sends nothing: a test moves each press through every standing by handing it those shapes.
-import type { PressFate, StoreIndex, StoreIndexKind, StorePressSummary } from 'org-protocol';
+import type { PressFate, StoreIndex, StoreIndexKind, StorePressSummary, StorePressView } from 'org-protocol';
 import type { PartCopy, Pressed, StorePress } from '../host';
 
 /** What the store layer did with one press: `pressAct` answered its key; it threw `PressUnknown` (its key and its
@@ -24,17 +24,22 @@ export interface FixturePresses<Line> {
   /** A press the index shows open (`waiting`, `handed`), made by this page or another: kept, or moved to that state.
    *  `lines`: what the host holds of it (MAWS #1087), null where none. An answered summary is read by `fate`. */
   summary(summary: StorePressSummary, lines?: readonly Line[] | null): void;
-  /** A press's fate as read by its key: its standing becomes it. */
+  /** A press's fate as read by its key: its standing becomes it. The press is one this fixture holds. */
   fate(fate: PressFate): void;
+  /** A press read by its key that this fixture may not hold yet, an answered one among them (a page that did not make
+   *  it): kept with the view's record and time, and `lines` where the host holds them. */
+  view(view: StorePressView, lines?: readonly Line[] | null): void;
   /** Every `again` asked so far has had its answer. */
   settled(): Promise<void>;
 }
 
 export interface FixturePressesOptions<Line> {
-  /** How the store layer answers a press; default: recorded under `press-fixture-<n>`. */
+  /** How the store layer answers a press; default: recorded under a key no other fixture gives. */
   outcome?: (record: string, lines: readonly Line[]) => StoreOutcome | Promise<StoreOutcome>;
   now?: () => string; // the hub's clock, as ISO
 }
+
+let made = 0; // across every fixture, so that a press one makes never takes the key of one another shows
 
 export function fixturePresses<Line>(options: FixturePressesOptions<Line> = {}): FixturePresses<Line> {
   const now = options.now ?? (() => new Date().toISOString());
@@ -43,7 +48,6 @@ export function fixturePresses<Line>(options: FixturePressesOptions<Line> = {}):
   const cancelled: string[] = [];
   const retries = new Map<string, () => Promise<{ key: string }>>();
   const pending: Promise<void>[] = [];
-  let made = 0;
 
   const find = (key: string): StorePress<Line> => {
     const found = list.find((press) => press.key === key);
@@ -78,8 +82,9 @@ export function fixturePresses<Line>(options: FixturePressesOptions<Line> = {}):
       pending.push(
         retry().then(
           () => {
-            retries.delete(key);
-            put({ ...find(key), recorded: now(), standing: { state: 'waiting' } });
+            // The copy may have shown it arrived meanwhile (`summary`, `fate`), which stands
+            const press = find(key);
+            if (retries.delete(key) && press.standing.state === 'unknown') put({ ...press, recorded: now(), standing: { state: 'waiting' } });
           },
           () => undefined, // not known still: the press stays as it stands
         ),
@@ -93,11 +98,20 @@ export function fixturePresses<Line>(options: FixturePressesOptions<Line> = {}):
     summary(summary, lines = null) {
       if (summary.state === 'answered') throw new Error('an answered press is read by its fate');
       if (summary.record === null) throw new Error('a press of a task or a sheet names its record');
+      retries.delete(summary.key); // its arrival is known
       const held = list.find((press) => press.key === summary.key);
       put({ key: summary.key, record: summary.record, recorded: summary.recorded, lines: lines ?? held?.lines ?? null, standing: { state: summary.state } });
     },
     fate(fate) {
-      put({ ...find(fate.key), standing: fate.state === 'answered' ? fate : { state: fate.state } });
+      const press = find(fate.key);
+      retries.delete(fate.key);
+      put({ ...press, recorded: press.recorded ?? now(), standing: fate.state === 'answered' ? fate : { state: fate.state } });
+    },
+    view({ fate, record, recorded }, lines = null) {
+      if (record === null) throw new Error('a press of a task or a sheet names its record');
+      retries.delete(fate.key);
+      const held = list.find((press) => press.key === fate.key);
+      put({ key: fate.key, record, recorded, lines: lines ?? held?.lines ?? null, standing: fate.state === 'answered' ? fate : { state: fate.state } });
     },
     async settled() {
       await Promise.all(pending);

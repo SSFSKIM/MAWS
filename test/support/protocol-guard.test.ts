@@ -3,9 +3,10 @@
 // components are bundled into the local page, which does not depend on `org-protocol`, and into the hosted page, where
 // a change to what it bundles is reviewed as a security change; a value import here would put the package's code in
 // both. What a host runs to read a copy (`src/shared/task-board/copied.ts`, `src/shared/sheet/store.ts`) may import its
-// values, and is not scanned. As tokens-guard scans for a colour, this scans the sources for a value import.
+// values, and is not scanned; a component imports those two, and `src/shared/task-store/records.ts`, but for a type. As
+// tokens-guard scans for a colour, this scans the sources for a value import of any of them.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
@@ -19,12 +20,22 @@ const COMPONENT_RUN = [
   'src/renderer/src/sheet',
 ];
 const PROTOCOL = /^org-protocol(\/|$)/;
+/** What a host runs, which imports the package's values (or Node's): a component takes a type of them alone. */
+const HOST_RUN = ['src/shared/task-board/copied', 'src/shared/sheet/store', 'src/shared/task-store/records'];
 
-/** Each import, export or `import()` of the protocol package in `source` that is not `import type` / `export type`. */
-export function protocolValueImports(source: string, file = 'inline.ts'): string[] {
+/** Whether `specifier`, written in `file` (relative to the repository), names the package or a module a host runs. */
+function guarded(specifier: string, file: string): boolean {
+  if (PROTOCOL.test(specifier)) return true;
+  const path = specifier.startsWith('@shared/') ? join('src/shared', specifier.slice('@shared/'.length)) : specifier.startsWith('.') ? relative(ROOT, resolve(ROOT, dirname(file), specifier)) : null;
+  return path !== null && HOST_RUN.includes(path.replace(/\.tsx?$/, ''));
+}
+
+/** Each import, export or `import()` in `source` of the protocol package or of a module a host runs that is not
+ *  `import type` / `export type`. `file` is the source's path from the repository's root. */
+export function protocolValueImports(source: string, file = 'src/renderer/src/sheet/inline.ts'): string[] {
   const found: string[] = [];
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const named = (node: ts.Expression | undefined) => node !== undefined && ts.isStringLiteral(node) && PROTOCOL.test(node.text);
+  const named = (node: ts.Expression | undefined) => node !== undefined && ts.isStringLiteralLike(node) && guarded(node.text, file);
   const at = (node: ts.Node) => `${file}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`;
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node) && named(node.moduleSpecifier) && !node.importClause?.isTypeOnly) found.push(at(node));
@@ -58,8 +69,21 @@ describe('what a component runs imports org-protocol as types alone', () => {
       "import 'org-protocol/vectors';",
       "export const load = () => import('org-protocol');",
       "import { other } from 'org-protocolx';",
+      'export const later = () => import(`org-protocol`);',
     ].join('\n');
-    expect(protocolValueImports(source)).toEqual(['inline.ts:3', 'inline.ts:4', 'inline.ts:5', 'inline.ts:6', 'inline.ts:7']);
+    expect(protocolValueImports(source).map((at) => at.split(':')[1])).toEqual(['3', '4', '5', '6', '7', '9']);
+  });
+
+  it('finds a value import of a module a host runs, by its alias or a relative path, and lets its types through', () => {
+    const source = [
+      "import type { QuestionBody } from '@shared/sheet/store';",
+      "import { pressBy } from '@shared/sheet/store';",
+      "import { boardOfCopy } from '../../../shared/task-board/copied';",
+      "import { taskRecord } from '@shared/task-store/records';",
+      "import type { TaskBody } from '../../../shared/task-store/records';",
+      "import { sheetTakes } from '@shared/sheet/store-host';",
+    ].join('\n');
+    expect(protocolValueImports(source).map((at) => at.split(':')[1])).toEqual(['2', '3', '4']);
   });
 
   it('holds for every source a component runs', () => {

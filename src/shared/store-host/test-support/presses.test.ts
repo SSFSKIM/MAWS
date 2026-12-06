@@ -51,6 +51,32 @@ describe('fixturePresses', () => {
     expect(presses.presses[2]).toMatchObject({ lines: ['done'], standing: { state: 'handed' } });
   });
 
+  it('leaves a press the copy showed arrived while its retry was out, and gives each fixture its own keys', async () => {
+    let answer: () => void = () => undefined;
+    const presses = fixturePresses<string>({ now, outcome: () => ({ unknown: 'p1', retry: () => new Promise((done) => (answer = () => done({ key: 'p1' }))) }) });
+    await presses.press('t1', ['done']);
+    presses.again('p1');
+    presses.summary({ key: 'p1', kind: 'task', record: 't1', recorded: AT, state: 'handed', parts: 0 });
+    answer();
+    await presses.settled();
+    expect(presses.presses[0]!.standing).toEqual({ state: 'handed' });
+
+    const other = fixturePresses<string>({ now });
+    const mine = fixturePresses<string>({ now });
+    const theirs = await other.press('t1', ['done']);
+    if (theirs.sent !== 'recorded') throw new Error('recorded');
+    mine.summary({ key: theirs.press, kind: 'task', record: 't1', recorded: AT, state: 'waiting', parts: 0 });
+    await mine.press('t1', ['comment']);
+    expect(mine.presses.map((press) => press.key)).toHaveLength(2);
+  });
+
+  it('takes an answered press as its first sight, with no lines, from its view', () => {
+    const presses = fixturePresses<string>({ now });
+    const fate = { key: 'p7', state: 'answered' as const, at: AT, refusal: 'read-only' as const };
+    presses.view({ fate, kind: 'task', record: 't4', recorded: AT });
+    expect(presses.presses).toEqual([{ key: 'p7', record: 't4', recorded: AT, lines: null, standing: fate }]);
+  });
+
   it('reads a part’s copy from the index', () => {
     const kind = { kind: 'task', listed: AT, status: { on: true, readOnly: false, set: 7 }, private: 2, form: 'whole' as const, records: [] };
     expect(partCopyOf({ heard: AT, silent: false }, kind)).toEqual({ listed: AT, heard: AT, gone: false, on: true, readOnly: false, set: 7, private: 2 });
