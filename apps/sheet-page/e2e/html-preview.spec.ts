@@ -2,15 +2,15 @@
 // browser against a real daemon of the rig over a record the test seeds. The preview runs in B7's sealed frame part at a
 // ticket the page mints (`POST /api/frames`) from the frame host, `sealed-frame.localhost`. What a frame could reach is
 // judged where its requests would arrive: the rig's https server under a public name (the control, which must be
-// reached), its plain http server, and the browser's own record of every request the frame made, the page server's host
-// among them. What a frame opened is the browser's tabs. A press is the mouse's, at a point read before it.
-import type { Locator, Page, Request, Response } from '@playwright/test';
+// reached), its plain http server, and the page server's own ingress, which the rig records as the daemon takes each
+// request in. What a frame opened is the browser's tabs. A press is the mouse's, at a point read before it.
+import type { Locator, Page, Response } from '@playwright/test';
 import { linkPoint, REPORT } from '../../../test/support/task-board-html';
-import { AGAIN_PATH, MARKDOWN_BLOCK, MOCKUPS, longQuestion, reportingPreview, reportingQuestion, settingsQuestion } from '../../../test/support/sheet-html';
+import { AGAIN_PATH, AGAIN_SENT, dashboardQuestion, MARKDOWN_BLOCK, markdownQuestion, MOCKUP_RAN, MOCKUP_TITLES, MOCKUPS, longQuestion, reportingPreview, reportingQuestion, settingsQuestion } from '../../../test/support/sheet-html';
 import { expect, test } from './fixtures';
 import { questionRecord, type Question } from './records';
 import { httpServer, httpsServer } from './sealed-frame';
-import type { Mawsd } from './rig';
+import { startMawsd, type Mawsd } from './rig';
 
 const S = '5eed0000-0000-4000-8000-0000000000c9';
 const card = (page: Page, id: string) => page.locator(`[data-sheet-question="${id}"]`);
@@ -44,84 +44,163 @@ const tokens = (page: Page) =>
     return { fg, font: getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() };
   });
 
-test('each of two mockups runs in a frame under the options, in the page’s colors with its own style over the part’s, as tall as its content and its script run; picking the other makes its frame anew; nothing of the page’s origin carries a preview as a document (L2, L7, L8, Q1, E10)', async ({ page, mawsd }) => {
-  test.setTimeout(90_000);
-  seed(mawsd, [settingsQuestion(1)]);
+// L2 and Q1 for one mockup's frame: its own script drew what only it draws; the frame is as tall as its content; its
+// own style is applied after the part's (its font, its title) and its text is in the page's `--fg`, which the part's
+// variables hand it
+async function runs(page: Page, frame: Locator, mockup: keyof typeof MOCKUP_RAN): Promise<void> {
+  await expect(frame.contentFrame().locator(MOCKUP_RAN[mockup]).first()).toBeAttached({ timeout: 15_000 });
+  await expect.poll(async () => (await heightOf(frame)) === (await contentHeight(frame)), { timeout: 5_000, message: `${mockup}: as tall as its content` }).toBe(true);
+  expect(await heightOf(frame)).toBeGreaterThan(100);
+  const surface = await tokens(page);
+  const inside = await frame.contentFrame().locator('body').evaluate((body) => ({ font: getComputedStyle(body).fontFamily, color: getComputedStyle(body).color, doctype: document.doctype?.name ?? null, title: document.title }));
+  expect(inside.font, `${mockup}: its own font`).toContain('Segoe UI');
+  expect(inside.font.replaceAll(' ', '')).not.toBe(surface.font.replaceAll(' ', ''));
+  expect(inside.color, `${mockup}: in the page’s --fg`).toBe(surface.fg);
+  expect(inside.doctype).toBe('html');
+  expect(MOCKUP_TITLES).toContain(inside.title);
+}
+
+// The card's two parts as the browser lays them out at a card width set in the page: under means the preview's top is
+// at or below the options' bottom and it starts where they start
+async function layoutAt(page: Page, id: string, width: number) {
+  await card(page, id).evaluate((element, px) => Object.assign((element as HTMLElement).style, { width: `${px}px`, maxWidth: 'none', minWidth: `${px}px` }), width);
+  await page.waitForTimeout(100);
+  const options = (await card(page, id).getByRole('radiogroup').boundingBox())!;
+  const preview = (await previewOf(page, id).boundingBox())!;
+  const article = (await card(page, id).boundingBox())!;
+  return { article: Math.round(article.width), under: preview.y >= options.y + options.height - 1 && Math.abs(preview.x - options.x) < 2, beside: preview.x >= options.x + options.width - 1 };
+}
+
+// Every response of the page's origin, its body read as it arrives; a status that carries no body is said so, and a body
+// that cannot be read is `unread`
+type Answered = { path: string; status: number; type: string; body: string | null | 'unread' };
+function answersOf(page: Page, origin: string): () => Promise<Answered[]> {
+  const read: Promise<Answered>[] = [];
+  const bodyless = (status: number) => status < 200 || status === 204 || status === 304 || (status >= 300 && status < 400);
+  const answered = async (response: Response): Promise<Answered> => {
+    const status = response.status();
+    const entry = { path: new URL(response.url()).pathname, status, type: (response.headers()['content-type'] ?? '').split(';')[0]!.trim() };
+    if (bodyless(status)) return { ...entry, body: null };
+    return { ...entry, body: await response.body().then((bytes) => bytes.toString('utf8'), () => 'unread' as const) };
+  };
+  page.on('response', (response) => void (new URL(response.url()).origin === origin && read.push(answered(response))));
+  return () => Promise.all(read);
+}
+
+test('each of the three mockups runs in a frame under the options, in the page’s colors with its own style over the part’s, as tall as its content and its script run; one column at 400 and at 800 px; picking another makes its frame anew; nothing of the page’s origin carries a preview as a document (L2, L7, L8, Q1, E10)', async ({ page, mawsd }) => {
+  test.setTimeout(120_000);
+  seed(mawsd, [settingsQuestion(1), dashboardQuestion(2), markdownQuestion(3)]);
   const minted = mints(page);
-  const responses: Response[] = [];
-  page.on('response', (response) => void (new URL(response.url()).origin === mawsd.url && responses.push(response)));
+  const answers = answersOf(page, mawsd.url);
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, mawsd);
 
-  // the recommended option's mockup, in a frame at a ticket of the frame host, sandboxed, under the options
+  // the recommended options' mockups, each in a frame at a ticket of the frame host, sandboxed
   const frame = frameOf(page, 'q1');
   await expect(frame).toHaveCount(1, { timeout: 15_000 });
   await expect(previewOf(page, 'q1')).toHaveAttribute('data-sheet-preview', 'Sidebar');
   await expect(frame).toHaveAttribute('src', TICKET(mawsd.port));
   await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
   expect(await frame.evaluate((element) => element.hasAttribute('srcdoc'))).toBe(false);
-  const options = card(page, 'q1').getByRole('radiogroup');
-  const [optionsBox, previewBox] = [(await options.boundingBox())!, (await previewOf(page, 'q1').boundingBox())!];
-  expect(previewBox.y, 'the preview under the options').toBeGreaterThanOrEqual(optionsBox.y + optionsBox.height);
-  expect(Math.abs(previewBox.x - optionsBox.x), 'at the card’s full width').toBeLessThan(2);
-  test.info().annotations.push({ type: 'the card’s preview, under its options', description: JSON.stringify({ optionsBox, previewBox }) });
+  await runs(page, frame, 'sidebar');
+  await card(page, 'q2').scrollIntoViewIfNeeded();
+  await expect(frameOf(page, 'q2')).toHaveCount(1, { timeout: 15_000 });
+  await expect(previewOf(page, 'q2')).toHaveAttribute('data-sheet-preview', 'Chart first');
+  await runs(page, frameOf(page, 'q2'), 'dashboard');
 
-  // its script ran, and the frame is as tall as its content
-  await expect(frame.contentFrame().locator('#title')).not.toBeEmpty({ timeout: 15_000 });
-  expect(await frame.contentFrame().locator('#rows > *').count()).toBeGreaterThan(0);
-  await expect.poll(async () => (await heightOf(frame)) === (await contentHeight(frame)), { timeout: 5_000 }).toBe(true);
-  expect(await heightOf(frame)).toBeGreaterThan(200);
-  // Q1: the part's head and the mockup's own document fold into one, the mockup's style applied after the part's: its
-  // own font, and the page's colors through the variables it reads
-  const page_ = await tokens(page);
-  const inside = await frame.contentFrame().locator('body').evaluate((body) => ({ font: getComputedStyle(body).fontFamily, color: getComputedStyle(body).color, fg: getComputedStyle(document.documentElement).getPropertyValue('--fg').trim(), doctype: document.doctype?.name ?? null, title: document.title }));
-  expect(inside.font).toContain('Segoe UI');
-  expect(inside.font.replaceAll(' ', '')).not.toBe(page_.font.replaceAll(' ', ''));
-  expect(inside.color).toBe(page_.fg);
-  expect(inside.fg).not.toBe('');
-  expect(inside).toMatchObject({ doctype: 'html', title: 'Settings, direction A: sidebar' });
+  // one column at a card of 400 px and of 800 px, as laid out; the Markdown-only question beside its options at 800 px
+  await card(page, 'q1').scrollIntoViewIfNeeded();
+  for (const width of [400, 800]) {
+    const laid = await layoutAt(page, 'q1', width);
+    test.info().annotations.push({ type: `q1 at ${width} px`, description: JSON.stringify(laid) });
+    expect(laid.article).toBe(width);
+    expect(laid.under, `the mockup under the options at ${width} px`).toBe(true);
+  }
+  const control = await layoutAt(page, 'q3', 800);
+  expect(control, 'a Markdown preview beside its options at 800 px').toMatchObject({ article: 800, under: false, beside: true });
+  await card(page, 'q1').evaluate((element) => void (element as HTMLElement).removeAttribute('style'));
+  await card(page, 'q3').evaluate((element) => void (element as HTMLElement).removeAttribute('style'));
 
   // pointing at the other option changes nothing; picking it makes its frame anew, under a new ticket
   const first = await frame.getAttribute('src');
+  const mintedBefore = minted.length;
   await card(page, 'q1').getByRole('radio', { name: /^Tabs/ }).hover();
   await card(page, 'q1').getByRole('radio', { name: /^Keep/ }).hover();
   await page.waitForTimeout(500);
   await expect(frame).toHaveAttribute('src', first!);
-  expect(minted).toHaveLength(1);
+  expect(minted).toHaveLength(mintedBefore);
   await card(page, 'q1').getByRole('radio', { name: /^Tabs/ }).click();
   await expect(previewOf(page, 'q1')).toHaveAttribute('data-sheet-preview', 'Tabs');
   await expect(frame).not.toHaveAttribute('src', first!, { timeout: 10_000 });
-  await expect(frame.contentFrame().locator('[role="tab"]').first()).toBeVisible({ timeout: 15_000 });
-  await expect.poll(async () => (await heightOf(frame)) === (await contentHeight(frame)), { timeout: 5_000 }).toBe(true);
-  expect(minted).toHaveLength(2);
+  await runs(page, frame, 'tabs');
+  expect(minted).toHaveLength(mintedBefore + 1);
 
   // L7: the Markdown preview and the context hold their blocks as text
   await card(page, 'q1').getByRole('radio', { name: /^Keep/ }).click();
   await expect(previewOf(page, 'q1')).toContainText(MARKDOWN_BLOCK);
   await expect(card(page, 'q1')).toContainText('<div id="context-block">');
-  expect(await page.locator('#markdown-block, #context-block, #title, #rows').count()).toBe(0);
+  expect(await page.locator('#markdown-block, #context-block, #title, #rows, #tiles').count()).toBe(0);
   expect(await page.evaluate(() => (window as { __contextRan?: number }).__contextRan)).toBeUndefined();
   await expect(frameOf(page, 'q1')).toHaveCount(0);
 
-  // L8: every response of the page's origin while the card was drawn and each preview shown: none of an HTML or SVG type
-  // but the shell, which holds none of a preview, and none holding a preview's text but the read's JSON
-  const markers = [MOCKUPS.sidebar, MOCKUPS.tabs].map((html) => /<title>([^<]+)<\/title>/.exec(html)![1]!);
-  const seen: { path: string; type: string; holds: boolean }[] = [];
-  for (const response of responses) {
-    const type = (response.headers()['content-type'] ?? '').split(';')[0]!.trim();
-    const body = await response.body().then((bytes) => bytes.toString('utf8'), () => '');
-    seen.push({ path: new URL(response.url()).pathname, type, holds: markers.some((marker) => body.includes(marker)) });
-  }
-  test.info().annotations.push({ type: 'the page origin’s responses', description: JSON.stringify(seen) });
+  // L8: every response of the page's origin while the cards were drawn and each mockup shown, each body read as it came.
+  // A status with no body is said so and is no document; every other body was read. Of HTML or SVG type there is the
+  // shell alone, read, holding no mockup; the only bodies holding a mockup are the read's JSON, read
+  const seen = await answers();
+  test.info().annotations.push({ type: 'the page origin’s responses', description: JSON.stringify(seen.map(({ body, ...rest }) => ({ ...rest, body: body === null || body === 'unread' ? body : body.length }))) });
+  const holds = (entry: Answered) => typeof entry.body === 'string' && entry.body !== 'unread' && MOCKUP_TITLES.some((title) => (entry.body as string).includes(title));
+  expect(seen.filter((entry) => entry.body === 'unread'), 'every body read').toEqual([]);
+  expect(seen.filter((entry) => entry.body === null && /html|svg/.test(entry.type)), 'no bodyless document').toEqual([]);
   const documents = seen.filter((entry) => /html|svg/.test(entry.type));
-  expect(documents.length).toBeGreaterThan(0);
-  expect(documents.filter((entry) => entry.path !== `/s/${S}` || entry.holds)).toEqual([]);
-  expect(seen.filter((entry) => entry.holds).every((entry) => entry.path === `/api/sheets/${S}` && entry.type === 'application/json')).toBe(true);
-  expect(seen.some((entry) => entry.holds), 'the read carried the previews').toBe(true);
+  expect(documents.map((entry) => [entry.path, entry.status])).toEqual([[`/s/${S}`, 200]]);
+  expect(documents[0]!.body).toMatch(/^<!doctype html>/i);
+  expect(holds(documents[0]!), 'the shell holds no mockup').toBe(false);
+  const reads = seen.filter((entry) => entry.path === `/api/sheets/${S}` && entry.status === 200);
+  expect(reads.length).toBeGreaterThan(0);
+  for (const entry of reads) expect(entry.type).toBe('application/json');
+  expect(reads.some(holds), 'the read carried the mockups').toBe(true);
+  expect(seen.filter(holds).filter((entry) => !reads.includes(entry))).toEqual([]);
 });
 
-test('the seal from a card: the frame reaches the public web over https and nothing of the page; one press on a web link opens one tab with no opener, and the other links, an unasked post and a second post after the press open nothing (L3, L5)', async ({ mawsd, playwright }) => {
+// The review of M2: focus in an unpicked option's frame holds that preview only while focus is there. Pressed into, the
+// frame stays the same element and nothing is picked; scrolled far enough away that the part unmounts the focused frame,
+// focus falls to the page's body, and back in view the recommended option's preview is shown again.
+test('a press into the frame of a focused, unpicked option keeps that frame, picks nothing and moves no Send; scrolled away and back, the recommended option’s preview is shown (E10)', async ({ page, mawsd }) => {
   test.setTimeout(90_000);
+  seed(mawsd, [settingsQuestion(1), ...Array.from({ length: 8 }, (_, i) => longQuestion(i + 2))]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, mawsd);
+  const frame = frameOf(page, 'q1');
+  await expect(previewOf(page, 'q1')).toHaveAttribute('data-sheet-preview', 'Sidebar');
+  await expect(frame).toHaveCount(1, { timeout: 15_000 });
+  await card(page, 'q1').getByRole('radio', { name: /^Tabs/ }).focus();
+  await expect(previewOf(page, 'q1')).toHaveAttribute('data-sheet-preview', 'Tabs');
+  await runs(page, frame, 'tabs');
+  const src = await frame.getAttribute('src');
+  await frame.evaluate((element) => void (element.dataset.marked = 'tabs'));
+  const box = (await frame.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + Math.min(box.height - 10, 200)); // into the mockup's cards, no link
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME');
+  await expect(previewOf(page, 'q1')).toHaveAttribute('data-sheet-preview', 'Tabs');
+  await expect(frame).toHaveAttribute('data-marked', 'tabs'); // the same element
+  await expect(frame).toHaveAttribute('src', src!);
+  for (const radio of await card(page, 'q1').getByRole('radio').all()) await expect(radio).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('[data-sheet-foot]').getByRole('button', { name: /^Send/ })).toHaveText('Send');
+
+  await card(page, 'q9').scrollIntoViewIfNeeded();
+  await expect(frameOf(page, 'q1')).toHaveCount(0, { timeout: 10_000 });
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('IFRAME');
+  await card(page, 'q1').scrollIntoViewIfNeeded();
+  await expect(previewOf(page, 'q1')).toHaveAttribute('data-sheet-preview', 'Sidebar', { timeout: 10_000 });
+  await expect(frameOf(page, 'q1')).toHaveCount(1, { timeout: 15_000 });
+  await runs(page, frameOf(page, 'q1'), 'sidebar');
+  await expect(page.locator('[data-sheet-foot]').getByRole('button', { name: /^Send/ })).toHaveText('Send');
+});
+
+test('the seal from a card: the frame reaches the public web over https and nothing of the page; one press on a web link opens one tab with no opener, and the other links, an unasked post and a second post after the press open nothing (L3, L5)', async ({ playwright }) => {
+  test.setTimeout(90_000);
+  const mawsd = await startMawsd({ ingress: true });
   const PUBLIC = 'public.example';
   const browser = await playwright.chromium.launch({ ...(process.env.SHEET_E2E_CHANNEL && { channel: process.env.SHEET_E2E_CHANNEL }), args: [`--host-resolver-rules=MAP ${PUBLIC} 127.0.0.1`] });
   const https = await httpsServer(PUBLIC);
@@ -134,19 +213,8 @@ test('the seal from a card: the frame reaches the public web over https and noth
     const page = await context.newPage();
     const reports: Record<string, unknown>[] = [];
     page.on('console', (message) => void (message.text().startsWith(REPORT) && reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
-    // every answer a request of a frame of the frame host had, as the browser received it: a request that arrived anywhere
-    // has one (the receiver for the page server's own host); one the frame's policy refused before sending has none
-    const fromFrames: string[] = [];
-    const refused: string[] = [];
-    const ofFrame = (request: Request) => {
-      try {
-        return request.frame().url().startsWith('http://sealed-frame.localhost') && !request.url().startsWith('http://sealed-frame.localhost');
-      } catch {
-        return false;
-      }
-    };
-    page.on('response', (response) => void (ofFrame(response.request()) && fromFrames.push(response.url())));
-    page.on('requestfailed', (request) => void (ofFrame(request) && refused.push(`${request.url()} ${request.failure()?.errorText ?? ''}`)));
+    let again = 0;
+    page.on('console', (message) => void (message.text() === AGAIN_SENT && (again += 1)));
     await page.setViewportSize({ width: 1280, height: 900 });
     await open(page, mawsd);
     const pageUrl = page.url();
@@ -154,7 +222,8 @@ test('the seal from a card: the frame reaches the public web over https and noth
     await expect(frame).toHaveCount(1, { timeout: 15_000 });
     await expect.poll(() => reports.length, { timeout: 20_000 }).toBe(1);
     const report = reports[0] as Record<string, string | string[]>;
-    test.info().annotations.push({ type: 'what a preview reached from the page’s card', description: JSON.stringify({ report, fromFrames, refused }) });
+    const ingress = mawsd.ingress();
+    test.info().annotations.push({ type: 'what a preview reached from the page’s card', description: JSON.stringify({ report, ingress, https: https.paths, http: http.paths }) });
     // the surface's document, storage (the credential's) and cookies answer nothing; no window; the page's own host, by
     // plain http, refused before it was sent; the public web over https reached
     expect(report.origin).toBe('null');
@@ -165,8 +234,14 @@ test('the seal from a card: the frame reaches the public web over https and noth
     expect(report.https).toBe('answered 200 ok');
     expect(https.paths.filter((path) => path !== '/favicon.ico')).toEqual(['/ok']); // the control, reached
     expect(http.paths).toEqual([]); // nothing arrived at the plain http receiver
-    expect(fromFrames.filter((url) => new URL(url).host === new URL(mawsd.url).host)).toEqual([]); // nor at the page server's host
-    expect(fromFrames.filter((url) => !url.startsWith(httpsOrigin))).toEqual([]);
+    // the page server's ingress: the page's own requests and the frame's document arrived, and nothing of the frame's
+    // own (a sandboxed frame's request says Origin `null`)
+    const pageHost = new URL(mawsd.url).host;
+    const frameHost = `sealed-frame.localhost:${mawsd.port}`;
+    expect(ingress.some((entry) => entry.host === pageHost && entry.method === 'GET' && entry.path === `/api/sheets/${S}`), 'the page’s own read arrived').toBe(true);
+    expect(ingress.some((entry) => entry.host === frameHost && entry.method === 'GET' && TICKET(mawsd.port).test(`http://${frameHost}${entry.path}`)), 'the frame’s document arrived').toBe(true);
+    expect(ingress.filter((entry) => entry.origin === 'null'), 'nothing the frame asked arrived').toEqual([]);
+    expect(ingress.filter((entry) => entry.host === frameHost && !TICKET(mawsd.port).test(`http://${frameHost}${entry.path}`))).toEqual([]);
     expect(await page.locator('#block, #report, #link-0').count()).toBe(0);
 
     // the unasked post opened nothing
@@ -184,19 +259,23 @@ test('the seal from a card: the frame reaches the public web over https and noth
     await tab.waitForLoadState();
     expect(tab.url()).toBe(`${httpsOrigin}/opened`);
     expect(await tab.evaluate(() => ({ opener: window.opener as unknown, referrer: document.referrer }))).toEqual({ opener: null, referrer: '' });
-    // the second post, made 1.5 s after the press with no press of its own and before focus is seen to return, opens nothing
-    await page.waitForTimeout(3_000);
+    // the second post, made 1.5 s after the press with no press of its own and before focus is seen to return, was made
+    // (its witness) and opened nothing
+    await expect.poll(() => again, { timeout: 10_000 }).toBe(1);
+    await page.waitForTimeout(1_000);
     expect(context.pages()).toHaveLength(2);
     expect(https.paths).not.toContain(AGAIN_PATH);
     await tab.close();
     expect(https.paths).not.toContain('/unasked');
     expect(page.url()).toBe(pageUrl);
     await expect(frame).toHaveAttribute('src', TICKET(mawsd.port));
+    expect(mawsd.ingress().filter((entry) => entry.origin === 'null'), 'nothing the frame asked arrived, after the presses either').toEqual([]);
     await context.close();
   } finally {
     await browser.close();
     await https.close();
     await http.close();
+    await mawsd.dispose();
   }
 });
 

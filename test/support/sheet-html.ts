@@ -17,6 +17,11 @@ export const MOCKUPS = {
   dashboard: mockup('usage-dashboard'),
 } as const;
 
+/** For each mockup, an element its own script draws, which is there only once the script has run. */
+export const MOCKUP_RAN = { sidebar: '#rows > *', tabs: '[role="tab"]', dashboard: '#tiles > *' } as const;
+/** Each mockup's own `<title>`, which no response of the page's origin may carry but the read's model. */
+export const MOCKUP_TITLES = Object.values(MOCKUPS).map((html) => /<title>([^<]+)<\/title>/.exec(html)![1]!);
+
 /** A Markdown preview and a context, each holding a block of HTML, which a surface draws as its text. */
 export const MARKDOWN_BLOCK = '<div id="markdown-block" style="color: red">a block in Markdown</div>';
 export const CONTEXT_BLOCK = '<div id="context-block"><script>window.__contextRan = 1</script>a block in the context</div>';
@@ -49,6 +54,28 @@ export const settingsQuestion = (n = 1): Stored =>
     ],
   });
 
+/** The usage question: the dashboard mockup recommended, and an option with no preview. */
+export const dashboardQuestion = (n = 2): Stored =>
+  stored(n, {
+    header: 'Usage',
+    question: 'Which way should the usage page lead?',
+    options: [
+      { label: 'Chart first', description: 'The month’s chart, then the table', recommended: true, preview: MOCKUPS.dashboard, previewFormat: 'html' },
+      { label: 'Table first', description: 'The table alone, as today' },
+    ],
+  });
+
+/** A question whose previews are Markdown alone, which keeps the two columns from 560 px. */
+export const markdownQuestion = (n: number): Stored =>
+  stored(n, {
+    header: 'Wording',
+    question: 'Which wording should the banner use?',
+    options: [
+      { label: 'Short', recommended: true, preview: 'Saved.' },
+      { label: 'Long', preview: 'Your changes were saved a moment ago.' },
+    ],
+  });
+
 /** A question of plain options whose context is long, to stand below a preview and scroll it away. */
 export const longQuestion = (n: number): Stored =>
   stored(n, {
@@ -60,6 +87,8 @@ export const longQuestion = (n: number): Stored =>
 
 /** The address a reporting preview posts with no press, a moment after its first press. */
 export const AGAIN_PATH = '/again';
+/** What a reporting preview writes to its console as it posts that address: the witness that the post was made. */
+export const AGAIN_SENT = 'sealed-block-again-sent';
 
 /**
  * A reporting document (`reportingBlock`'s, numbered 1, so its option is the question's first), which 1.5 s after a
@@ -72,7 +101,7 @@ export function reportingPreview(block: ReportingBlock & { again: string }): str
   return [
     reportingBlock(block),
     '<script>',
-    `document.addEventListener('click', (event) => { const link = event.target instanceof Element ? event.target.closest('a') : null; if (link !== null && link.getAttribute('href') === ${last}) setTimeout(() => parent.postMessage({ sealedFrame: 1, open: ${again} }, '*'), 1500); }, true);`,
+    `document.addEventListener('click', (event) => { const link = event.target instanceof Element ? event.target.closest('a') : null; if (link !== null && link.getAttribute('href') === ${last}) setTimeout(() => { parent.postMessage({ sealedFrame: 1, open: ${again} }, '*'); console.log(${JSON.stringify(AGAIN_SENT)}); }, 1500); }, true);`,
     '</script>',
   ].join('\n');
 }

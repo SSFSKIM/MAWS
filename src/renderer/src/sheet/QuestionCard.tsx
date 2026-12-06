@@ -304,15 +304,31 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     onFocus: () => setFocused(label),
     onBlur: (event: FocusEvent<HTMLElement>) => leave(label, event.currentTarget, event.relatedTarget),
   });
-  // The hold ends when focus is seen anywhere outside the preview: a row focused (whose own focus then decides), the text
-  // field, another card
+  // The hold ends once focus is not in the preview: focus seen anywhere outside it (a row focused, whose own focus then
+  // decides; the text field; another card), focus leaving it for nothing, judged a moment later as a row's blur is, and
+  // the focused element taken out of it (the frame part unmounts its frame away from the view, and focus falls to the
+  // document's body with no event). Focus entering the frame stays in it: the frame's element is in the preview.
+  const letGo = () => {
+    if (!inPreview(document.activeElement)) setHeld(null);
+  };
+  const previewBlur = (event: FocusEvent<HTMLElement>) => {
+    if (event.relatedTarget === null) setTimeout(letGo, 0);
+    else if (!inPreview(event.relatedTarget)) setHeld(null);
+  };
   useEffect(() => {
     if (held === null) return;
     const away = (event: globalThis.FocusEvent) => {
       if (!(event.target instanceof Node && place.current !== null && place.current.contains(event.target))) setHeld(null);
     };
+    const removed = new MutationObserver(() => {
+      if (!(place.current !== null && place.current.contains(document.activeElement))) setHeld(null);
+    });
+    if (place.current !== null) removed.observe(place.current, { childList: true, subtree: true });
     document.addEventListener('focusin', away);
-    return () => document.removeEventListener('focusin', away);
+    return () => {
+      removed.disconnect();
+      document.removeEventListener('focusin', away);
+    };
   }, [held]);
   // The frame part's host, made of the host's own functions, the same object while they are the same, so a host made
   // again mints no frame again (the board's useFrameHost); a frame's pressed link opens as the host opens a link
@@ -406,6 +422,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
                   data-sheet-preview={preview.label}
                   className="flex min-w-0 flex-col gap-1.5 rounded-sm border border-border bg-bg px-2.5 py-2 text-ui-sm"
                   onFocus={framed ? () => setHeld(preview.label) : undefined}
+                  onBlur={framed ? previewBlur : undefined}
                 >
                   <span className="text-fg-muted">{preview.label}</span>
                   {isHtmlPreview(preview) ? (
