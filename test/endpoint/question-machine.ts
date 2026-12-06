@@ -5,10 +5,13 @@
 // stand-in door (test/support/fake-sminos-cli.mjs) by the plugin's `bin/sminos`. The door's knobs, its log of runs and
 // its two barriers are files beside the fleet's (`files`), so the suite changes them while the daemon runs: an earlier
 // door, a probe that does not answer, a put's staged exit, the barrier before the put reads the record and the one
-// between its append and its print. "The step" is the suite's: it writes a record's `state.json` as a session's step
-// would have, by a rename. Every id here is the pinned set's or invented in its form.
+// between its append and its print. A run of `sheet put` first passes an entry of the scene's own (`door-entry.mjs`),
+// which records what the record's `uploads/` held as the door was entered, before the stand-in reads anything. "The step"
+// is the suite's: it writes a record's `state.json` as a session's step would have, by a rename. Every id here is the
+// pinned set's or invented in its form.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
@@ -20,6 +23,44 @@ const FAKE_DOOR = resolve(__dirname, '../support/fake-sminos-cli.mjs');
 
 /** One run of the stand-in door, as it logged it. */
 export type DoorRun = { args: string[]; stdin: string };
+
+/**
+ * The scripted door's entry: for a `sheet put`, one line in `door-entries.jsonl` naming each file of the addressed record's
+ * `uploads/` with its bytes' SHA-256, then the stand-in door itself, run in this process with the same arguments.
+ */
+const doorEntry = (entries: string) => `import { createHash } from 'node:crypto';
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+const args = process.argv.slice(2);
+if (args[0] === 'sheet' && args[1] === 'put') {
+  const dir = join(process.env.SMINOS_HOME ?? '', 'sheet', args[3] ?? '', 'uploads');
+  let uploads = [];
+  try {
+    uploads = readdirSync(dir).sort().map((name) => ({ name, sha256: createHash('sha256').update(readFileSync(join(dir, name))).digest('hex') }));
+  } catch {}
+  appendFileSync(${JSON.stringify(entries)}, JSON.stringify({ args, uploads }) + '\\n');
+}
+await import(${JSON.stringify(pathToFileURL(FAKE_DOOR).href)});
+`;
+
+/** What `uploads/` held as one `sheet put` entered the door. */
+export type DoorEntry = { args: string[]; uploads: Array<{ name: string; sha256: string }> };
+
+/**
+ * An answer line of a press accepted by the session's step: its question closed with the line's own picks under the
+ * line's key, and its outcome pending for the main conversation with the line's own text and picks (the pinned set's
+ * `two-surfaces` `after` shape, as `applied` writes one), by `by` at `at`.
+ */
+export const acceptedLine = (line: { key: string; id: string; picks?: string[]; text?: string }, at: string, by: 'desk' | 'maws') => (state: StoredState): StoredState => {
+  const question = state.questions.find((x) => x.id === line.id) as { asker: unknown; header?: string; question: string; revision: number; options: Array<{ label: string }>; askedAt: string; multiSelect: boolean };
+  const picks = line.picks ?? [];
+  const text = line.text ?? '';
+  const snapshot = { askedAt: question.askedAt, asker: question.asker, ...(question.header !== undefined && { header: question.header }), multiSelect: question.multiSelect, options: question.options.map((o) => o.label), question: question.question };
+  const places = picks.map((pick) => question.options.findIndex((o) => o.label === pick) + 1);
+  const closed = { asker: question.asker, ...(question.header !== undefined && { header: question.header }), question: question.question, revision: question.revision, how: 'answered', at, key: line.key, places, receipt: picks.join(', ') };
+  const outcome = { key: line.key, id: line.id, kind: 'answer', revision: question.revision, by, at, acceptedAt: at, recipient: 'main', taken: false, acrossStop: false, images: [], picks, text, question: snapshot };
+  return { ...state, questions: state.questions.filter((x) => x.id !== line.id), closed: { ...state.closed, [line.id]: closed }, pending: [...((state.pending as unknown[]) ?? []), outcome] };
+};
 
 /** A stored question of the record's shape, asked by the main conversation, with two options. */
 export function storedQuestion(n: number, header: string, text: string, references: unknown[] = []): Record<string, unknown> {
@@ -60,7 +101,7 @@ export class QuestionMachine {
     // the paths FleetMachine.create makes for `name`, which the launcher's lines name before it runs
     const files = join(scratch, name, 'fleet');
     const at = (file: string) => shellQuoted(join(files, file));
-    const launch = `if [ "$1" = sheet ]; then FAKE_SMINOS_DOOR=${at('sheet-door.json')} FAKE_SMINOS_LOG=${at('sheet-runs.jsonl')} FAKE_SMINOS_BARRIER=${at('door-open')} FAKE_SMINOS_PRINT_BARRIER=${at('print-open')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_DOOR)} "$@"; fi\n`;
+    const launch = `if [ "$1" = sheet ]; then FAKE_SMINOS_DOOR=${at('sheet-door.json')} FAKE_SMINOS_LOG=${at('sheet-runs.jsonl')} FAKE_SMINOS_BARRIER=${at('door-open')} FAKE_SMINOS_PRINT_BARRIER=${at('print-open')} exec ${shellQuoted(process.execPath)} ${at('door-entry.mjs')} "$@"; fi\n`;
     const question = options.question === undefined ? '1' : options.question;
     const machineOptions: MachineOptions = {
       env: { MAWS_FLEET_STORE: undefined, MAWS_QUESTION_STORE: question ?? undefined, ...options.env },
@@ -70,6 +111,7 @@ export class QuestionMachine {
     };
     const fleet = await FleetMachine.create(scratch, preload, hub, name, machineOptions);
     if (fleet.files !== files) throw new Error(`the machine's files are at ${fleet.files}, not ${files}`);
+    writeFileSync(join(files, 'door-entry.mjs'), doorEntry(join(files, 'door-entries.jsonl')));
     writeFileSync(join(files, 'door-open'), '');
     writeFileSync(join(files, 'print-open'), '');
     return new QuestionMachine(fleet, fleet.env.SMINOS_HOME!);
@@ -155,6 +197,12 @@ export class QuestionMachine {
     return this.runs().filter((run) => run.args[1] === 'put');
   }
 
+  /** What each `sheet put` found in the record's `uploads/` as it entered the door, in order. */
+  entries(): DoorEntry[] {
+    const path = join(this.fleet.files, 'door-entries.jsonl');
+    return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as DoorEntry) : [];
+  }
+
   /** The barrier before a put reads the record (`before`: the judged pair not yet checked), or between its append and its print. */
   hold(barrier: 'before' | 'print'): void {
     rmSync(join(this.fleet.files, barrier === 'before' ? 'door-open' : 'print-open'), { force: true });
@@ -166,11 +214,13 @@ export class QuestionMachine {
 
   /** The door run at the Mac as today, with `lines` on its standard input: the sheet's own `sminos sheet put`. */
   putAtMac(session: string, lines: Array<Record<string, unknown>>): Promise<{ status: number | null; stdout: string }> {
-    return new Promise((done) => {
+    return new Promise((done, fail) => {
       const child = spawn(this.fleet.env.MAWS_SMINOS_CLI!, ['sheet', 'put', '--session', session], { env: { PATH: this.fleet.env.PATH, SMINOS_HOME: this.home }, stdio: ['pipe', 'pipe', 'ignore'] });
       let stdout = '';
       child.stdout.on('data', (chunk: Buffer) => void (stdout += chunk.toString()));
-      child.once('exit', (status) => done({ status, stdout }));
+      child.once('error', fail);
+      // `close`, not `exit`: its standard output is read to its end
+      child.once('close', (status) => done({ status, stdout }));
       child.stdin.end(lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
     });
   }

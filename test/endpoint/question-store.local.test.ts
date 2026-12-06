@@ -13,23 +13,24 @@
 // A clause, or a part of one, that needs a seam only H2's double has is seen there alone, as the Acceptance says (the
 // cause before a list's answer and after a link's end, a file the hub no longer holds); so is a press whose standing
 // rests on a spawner's bridge, which needs a session MAWS runs (test/endpoint/question-press.test.ts).
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { storeFilePath, storeIndexPath, storeRecordsPath, type Hex64, type PressFate, type StoreIndex, type StoreIndexKind, type StoreRead } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { questionDigest } from '@shared/sheet/bind';
-import { pressUploadName, privateNoticeId, type QuestionBody } from '@shared/sheet/store';
+import type { SheetQuestion } from '@shared/sheet/model';
+import { pressUploadName, type QuestionBody } from '@shared/sheet/store';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
 import { decrypt, userAgent, type UserAgent } from '../../apps/desk-hub/test/support/push';
 import { TestOrg } from '../../apps/desk-hub/test/support/rl1';
 import { StoreMember } from '../../apps/desk-hub/test/support/store-member';
 import { readLock } from '../../src/engine-host/supervisor-files';
-import { applied, closedAnswered, delivered, fixtureSession, revised, SHEET_FIXTURES, type StoredState } from '../support/sheet-records';
+import { closedAnswered, delivered, fixtureSession, revised, SHEET_FIXTURES, type StoredState } from '../support/sheet-records';
 import { MAWSD, sleep, until, writeFakeTailnet, type HeldMember } from './fleet-machine';
 import { ADMIN, startMiniflareHub } from './miniflare-hub';
-import { askedAll, QuestionMachine, storedQuestion, type QuestionMachineOptions } from './question-machine';
+import { acceptedLine, askedAll, QuestionMachine, storedQuestion, type QuestionMachineOptions } from './question-machine';
 
 vi.setConfig({ testTimeout: 6 * 60_000, hookTimeout: 180_000 });
 
@@ -107,26 +108,28 @@ const calm = (state: StoredState): StoredState => ({ ...state, questions: [], cl
 type Copy = { index: StoreIndex; kind: StoreIndexKind | undefined; records: Map<string, StoreRead> };
 
 /**
- * What `member` reads of machine `q` through the store's member routes: the index, and every `question` record it names,
- * read again where a list arrived between the two reads.
+ * What `member` reads of machine `q` through the store's member routes: the index, and every `question` record it names;
+ * null where a list arrived between the two reads (a record the index named that the read no longer serves), which the
+ * caller's bounded poll reads again.
  */
-async function copyOf(member: StoreMember, q: QuestionMachine): Promise<Copy> {
-  for (;;) {
-    const answer = await member.appFetch(storeIndexPath(q.ref));
-    if (answer.status !== 200) throw new Error(`the index: ${answer.status} ${JSON.stringify(answer.body)}`);
-    const index = answer.body as StoreIndex;
-    const kind = index.kinds.find((k) => k.kind === KIND);
-    const ids = kind?.form === 'whole' ? kind.records.map((r) => r.id) : [];
-    if (ids.length === 0) return { index, kind, records: new Map() };
-    const read = await member.appFetch(storeRecordsPath(q.ref), { body: { v: 1, kind: KIND, ids } });
-    if (read.status !== 200) throw new Error(`the records: ${read.status} ${JSON.stringify(read.body)}`);
-    const records = new Map((read.body.records as StoreRead[]).map((r) => [r.envelope.id, r]));
-    if (records.size === ids.length) return { index, kind, records };
-  }
+async function readCopy(member: StoreMember, q: QuestionMachine): Promise<Copy | null> {
+  const answer = await member.appFetch(storeIndexPath(q.ref));
+  if (answer.status !== 200) throw new Error(`the index: ${answer.status} ${JSON.stringify(answer.body)}`);
+  const index = answer.body as StoreIndex;
+  const kind = index.kinds.find((k) => k.kind === KIND);
+  const ids = kind?.form === 'whole' ? kind.records.map((r) => r.id) : [];
+  if (ids.length === 0) return { index, kind, records: new Map() };
+  const read = await member.appFetch(storeRecordsPath(q.ref), { body: { v: 1, kind: KIND, ids } });
+  if (read.status !== 200) throw new Error(`the records: ${read.status} ${JSON.stringify(read.body)}`);
+  const records = new Map((read.body.records as StoreRead[]).map((r) => [r.envelope.id, r]));
+  return records.size === ids.length ? { index, kind, records } : null;
 }
 
 /** The copy once `check` takes it. */
-const copyWhen = (q: QuestionMachine, check: (c: Copy) => boolean, what: string, member = owner) => until(async () => ((c) => (check(c) ? c : null))(await copyOf(member, q)), what);
+const copyWhen = (q: QuestionMachine, check: (c: Copy) => boolean, what: string, member = owner) =>
+  until(async () => ((c) => (c !== null && check(c) ? c : null))(await readCopy(member, q)), what);
+/** The copy as it reads now (a consistent read). */
+const copyOf = (member: StoreMember, q: QuestionMachine) => copyWhen(q, () => true, 'a consistent copy', member);
 
 type Items = Extract<QuestionBody, { items: unknown }>['items'];
 const bodyOf = (r: StoreRead | undefined) => r?.body as Extract<QuestionBody, { items: unknown }> | undefined;
@@ -158,6 +161,8 @@ async function pushesOf(q: QuestionMachine, from: number): Promise<Pushed[]> {
   }
   return out;
 }
+/** Every push delivered to each of the owner's subscriptions from the `from`th on, counted before any is read. */
+const deliveries = (from: number) => ({ store: hub.pushes.slice(from).filter((p) => p.endpoint === ownerStore.endpoint).length, phone: hub.pushes.slice(from).filter((p) => p.endpoint === ownerPhone.endpoint).length });
 /** The pushes from `from` on, once the uploads settled and a beat more passed for a push still on its way. */
 async function settledPushes(q: QuestionMachine, from: number): Promise<Pushed[]> {
   await settled(q);
@@ -241,29 +246,42 @@ async function stillWaits(member: StoreMember, q: QuestionMachine, key: string, 
     await sleep(250);
   }
 }
-/** The door's put runs of a press (the at-Mac door's put names no keeper). */
-const pressPuts = (q: QuestionMachine) => q.puts().filter((run) => run.args.includes('--keeper'));
 
 // --- the clauses --------------------------------------------------------------------------------------------------
 
 describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s local runtime', () => {
   it('3 and 8: a question on a quiet machine reaches the hub with its reference’s body and one push, and stays while the daemon is off', async () => {
-    const S = fixtureSession('references');
-    const q = await machine('question-quiet', [held(S)], (m) => m.seed('references', undefined, calm), { env: { MAWS_SPINE_QUIET_MS: '2000' } });
+    const S = fixtureSession('references'); // the record's storage session
+    const K = session(0x301); // the session that keeps it, owned by more than the machine's owners
+    const q = await machine('question-quiet', [held(K, { owners: [owner.id, other.id] })], (m) => m.seed('references', undefined, (state) => ({ ...calm(state), keeper: K, keeperGen: 1 })), {
+      env: { MAWS_SPINE_QUIET_MS: '2000' },
+    });
     await copyWhen(q, (c) => c.kind !== undefined, 'the kind’s first list');
     await until(() => spineCold(q), () => `the spine released:\n${q.log()}`);
     expect(readLock(join(q.fleet.profile, 'supervisor'))).toBeNull(); // no engine host runs
     const from = { pushes: hub.pushes.length, log: q.log().length };
     // the session's step asks the fixture's first question, which has two text references and a picture
-    const asked = fixtureState('references').questions[0]!;
+    const asked = fixtureState('references').questions[0]! as { question: string; header: string; context: string; options: unknown[]; references: Array<Record<string, unknown>> };
     q.rewrite(S, (state) => ({ ...state, questions: [asked], nextId: 2 }));
     const copy = await copyWhen(q, (c) => c.records.has(S), 'the sheet on the copy');
     expect([...copy.records.keys()]).toEqual([S]);
     const record = copy.records.get(S)!;
-    expect(record.envelope.whose).toEqual({ of: 'session', session: S, project: 'work', owners: [owner.id] });
+    const whose = record.envelope.whose as { of: string; session: string; project: string | null; owners: string[] };
+    expect({ ...whose, owners: [...whose.owners].sort() }).toEqual({ of: 'session', session: K, project: 'work', owners: [owner.id, other.id].sort() });
+    // the question received is the fixture's, as the view projects it: its words, its options, each reference's metadata
+    // with no changed mark; its digest is the received question's own
     const model = await q.model(S);
     expect(openOf(record).map((x) => x.id)).toEqual(['q1']);
-    expect(bodyOf(record)!.digests).toEqual({ q1: await questionDigest(model.open[0]!) });
+    const received = openOf(record)[0]!;
+    expect(received).toMatchObject({ id: 'q1', revision: 1, question: asked.question, header: asked.header, context: asked.context, options: asked.options });
+    expect(received.references).toHaveLength(asked.references.length);
+    asked.references.forEach((reference, i) => {
+      const { abs: _abs, mtimeMs: _mtime, ...meta } = reference;
+      expect(received.references[i]).toMatchObject(meta);
+      expect(received.references[i]!.changed).toBeNull();
+    });
+    expect(bodyOf(record)!.digests).toEqual({ q1: await questionDigest(received as SheetQuestion) });
+    expect(bodyOf(record)!.digests.q1).toBe(await questionDigest(model.open[0]!));
     // the reference's body: what the member is served is what the record holds and what was uploaded
     const text = model.open[0]!.references.find((r) => r.kind === 'text')!;
     const onDisk = readFileSync(join(q.record(S), 'refs', text.sha256), 'utf8');
@@ -271,27 +289,34 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     expect(typeof served.body === 'string' ? served.body : JSON.stringify(served.body)).toBe(onDisk);
     expect(q.proxy.bodies.find((b) => b.path === `/machine/store/bytes/${text.sha256}`)?.body).toBe(onDisk);
     // one push, for the question
-    expect(await settledPushes(q, from.pushes)).toEqual([notice(q, S, 'q1', 'Session check')]);
+    expect(await settledPushes(q, from.pushes)).toEqual([notice(q, S, 'q1', 'Session check', K)]);
     // the spine loaded for it as an event, and no engine host ran
     expect(q.log().slice(from.log)).toContain('[spine] loading (event)');
     expect(readLock(join(q.fleet.profile, 'supervisor'))).toBeNull();
 
-    // 8: the daemon off, the member reads the same record and the hub's time of the machine's last sync
-    const before = await copyOf(owner, q);
+    // 8: the hub's time of a sync witnessed while the daemon was up, and the record then; the daemon off, the member reads
+    // both unchanged
+    await settled(q);
+    const up = await copyOf(owner, q);
+    const heard = up.index.heard;
+    const digest = up.records.get(S)?.digest;
+    expect(heard).not.toBeNull();
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
     await q.fleet.stop();
-    const stopped = Date.now();
-    const after = await copyOf(owner, q);
-    expect([...after.records.values()].map((r) => `${r.envelope.id} ${r.digest}`)).toEqual([...before.records.values()].map((r) => `${r.envelope.id} ${r.digest}`));
-    expect(after.index.heard).not.toBeNull();
-    expect(Date.parse(after.index.heard!)).toBeLessThanOrEqual(stopped);
-    await sleep(2_000);
-    expect((await copyOf(owner, q)).index.heard).toBe(after.index.heard);
+    for (const wait of [0, 2_000]) {
+      await sleep(wait);
+      const off = await copyOf(owner, q);
+      expect(off.index.heard).toBe(heard);
+      expect([...off.records.keys()]).toEqual([S]);
+      expect(off.records.get(S)!.digest).toBe(digest);
+    }
   });
 
   it('4 and 7: one push for one ask; an answered question leaves, and a calm sheet leaves', async () => {
     const W = session(0x401); // waiting when the kind first synced
     const S = session(0x402); // asks, one by one
     const A = session(0x403); // asks two and answers the newer before the kind reads
+    const start = hub.pushes.length; // before the machine exists: its first sync is in what is counted
     const q = await machine('question-asks', [held(W), held(S), held(A)], (m) => {
       m.seed('answer-applied', W);
       m.seed('answer-applied', S, calm);
@@ -299,7 +324,6 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     });
     await copyWhen(q, (c) => c.records.has(W), 'the waiting sheet on the copy');
     await settled(q);
-    const start = hub.pushes.length;
     const storeOf = async (from: number) => (await settledPushes(q, from)).filter((p) => p.to === 'store');
     const noticeOn = (record: string) => (c: Copy) => c.records.get(record)?.envelope.notice?.id;
 
@@ -315,8 +339,13 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     // rewritten: none
     from = hub.pushes.length;
     const digest = bodyOf((await copyOf(owner, q)).records.get(S))!.digests.q2;
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
     q.rewrite(S, revised('q2', 'The second, in other words?'));
-    await copyWhen(q, (c) => bodyOf(c.records.get(S))?.digests.q2 !== digest, 'the rewrite on the copy');
+    await copyWhen(
+      q,
+      (c) => openOf(c.records.get(S)).find((x) => x.id === 'q2')?.question === 'The second, in other words?' && /^[0-9a-f]{64}$/.test(bodyOf(c.records.get(S))!.digests.q2 ?? '') && bodyOf(c.records.get(S))!.digests.q2 !== digest,
+      'the rewrite on the copy',
+    );
     expect(await storeOf(from)).toEqual([]);
     // the newest answered at the Mac while the older waits: none
     from = hub.pushes.length;
@@ -330,15 +359,24 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     await copyWhen(q, (c) => noticeOn(S)(c) === 'q4', 'q4 announced');
     expect(await storeOf(from)).toEqual([notice(q, S, 'q4', 'Fourth')]);
 
-    // 7: a question answered and delivered at the Mac is in no item at the next sync
+    // 7: a question answered at the Mac is pending on the copy, where the item search finds it; delivered, it is in no item
+    // at the next sync
     from = hub.pushes.length;
-    q.rewrite(S, closedAnswered('q4', ['No'], 'maws-00000004', AT));
-    await copyWhen(q, (c) => openOf(c.records.get(S)).map((x) => x.id).join() === 'q1,q3', 'q4 out of the items');
-    expect(JSON.stringify(itemsOf((await copyOf(owner, q)).records.get(S)))).not.toContain('The fourth?');
+    const fourth = { key: 'maws-00000004', id: 'q4', picks: ['No'] };
+    const pendingQ4 = (c: Copy) => itemsOf(c.records.get(S)).some((i) => i.part === 'pending' && i.outcome.key === fourth.key);
+    q.rewrite(S, acceptedLine(fourth, AT, 'maws'));
+    const answeredQ4 = await copyWhen(q, (c) => pendingQ4(c) && openOf(c.records.get(S)).map((x) => x.id).join() === 'q1,q3', 'q4 answered, pending on the copy');
+    expect(JSON.stringify(itemsOf(answeredQ4.records.get(S)))).toContain('The fourth?');
+    q.rewrite(S, delivered(fourth.key, AT));
+    const deliveredQ4 = await copyWhen(q, (c) => c.records.has(S) && !pendingQ4(c), 'q4 delivered, out of the items');
+    expect(openOf(deliveredQ4.records.get(S)).map((x) => x.id)).toEqual(['q1', 'q3']);
+    expect(JSON.stringify(itemsOf(deliveredQ4.records.get(S)))).not.toContain('The fourth?');
     expect(await storeOf(from)).toEqual([]);
-    // the sheet calm: the index names it no more
+    // the sheet calm: the index names it no more, and the sheet still waiting beside it stays
     q.rewrite(S, (state) => closedAnswered('q3', ['Yes'], 'maws-00000003', AT)(closedAnswered('q1', ['Yes'], 'maws-00000001', AT)(state)));
-    await copyWhen(q, (c) => c.kind?.form === 'whole' && !c.kind.records.some((r) => r.id === S), 'the calm sheet gone from the index');
+    const left = await copyWhen(q, (c) => c.kind?.form === 'whole' && !c.kind.records.some((r) => r.id === S), 'the calm sheet gone from the index');
+    expect([...left.records.keys()]).toEqual([W]);
+    expect(openOf(left.records.get(W)).map((x) => x.id)).toEqual(['q1', 'q2']);
 
     // a sheet with nothing waiting at the hub: two asked and the newer answered before the kind reads, in one step: one
     // push, the older's header under the newer's id (Limits: the address names a question no longer on the sheet)
@@ -378,38 +416,64 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     q.rewrite(S, askedAll(storedQuestion(1, 'First', 'The first?')));
     await copyWhen(q, (c) => c.records.get(S)?.envelope.notice?.id === 'q1', 'q1 on the copy');
     await until(() => counted(q, S)?.ids.includes('q1'), 'the older frame told and confirmed');
-    expect(await settledPushes(q, from)).toEqual([notice(q, S, 'q1', 'First')]);
+    let pushed = await settledPushes(q, from);
+    expect(deliveries(from)).toEqual({ store: 1, phone: 0 });
+    expect(pushed).toEqual([notice(q, S, 'q1', 'First')]);
     // the baseline: answered at the Mac, the sheet calm, the hub told so
     q.rewrite(S, closedAnswered('q1', ['Yes'], 'maws-00000001', AT));
     await copyWhen(q, (c) => !c.records.has(S), 'the calm sheet gone from the copy');
     await until(() => ((c) => c === null || c.told === 0)(counted(q, S)), 'the older road told the sheet calm');
     await settled(q);
 
-    // 15: the proxy refuses every connection. A question asked and answered through the sheet's own door at the Mac, as
-    // today, on a sheet with nothing else waiting; then a second asked, still waiting when the outage ends
+    // 15: the proxy refuses every connection. While it does, a question is asked and answered through the sheet's own door
+    // at the Mac, as today, on a sheet with nothing else waiting
+    const lists = () => q.proxy.bodies.filter((b) => b.path === '/machine/store/list').length;
+    const connected = () => q.log().split('\n').filter((line) => line.includes('endpoint: connected to the hub')).length;
+    const outage = async () => {
+      q.proxy.refuse(true);
+      await until(() => q.log().lastIndexOf('endpoint: the hub connection') > q.log().lastIndexOf('endpoint: connected to the hub'), 'the hub link down');
+      return { uploads: q.proxy.bodies.length, links: connected(), lists: lists() };
+    };
+    const askedAndAnswered = async (n: number, header: string) => {
+      q.rewrite(S, askedAll(storedQuestion(n, header, `${header}?`)));
+      const line = { v: 1, key: `maws-0000000${n}`, kind: 'answer', id: `q${n}`, revision: 1, picks: ['Yes'], text: '', images: [], by: 'maws' };
+      const put = await q.putAtMac(S, [line]);
+      expect(put).toMatchObject({ status: 0 });
+      expect(JSON.parse(put.stdout)).toEqual({ session: S, results: [{ key: line.key, state: 'queued' }] });
+      const inbox = readFileSync(join(q.record(S), 'inbox.jsonl'));
+      q.rewrite(S, (state) => ({ ...closedAnswered(`q${n}`, ['Yes'], line.key, AT)(state), inbox: { offset: inbox.length, skipped: 0 }, verdicts: { ...(state.verdicts as object), [line.key]: { at: AT, id: `q${n}`, kind: 'answer', verdict: 'applied' } } }));
+      expect((await q.model(S)).open).toEqual([]);
+    };
+    const restored = async (before: { uploads: number; links: number; lists: number }) => {
+      await sleep(2_000);
+      expect(q.proxy.bodies.length).toBe(before.uploads); // nothing reached the hub
+      q.proxy.refuse(false);
+      await until(() => connected() > before.links && lists() > before.lists, 'the link back, and a list on it');
+    };
+
+    // the control: the only question of the outage was asked and answered in it; neither road announces it
     from = hub.pushes.length;
-    const uploads = q.proxy.bodies.length;
-    q.proxy.refuse(true);
-    await until(() => q.log().includes('endpoint: the hub connection') && q.log().lastIndexOf('endpoint: the hub connection') > q.log().lastIndexOf('endpoint: connected to the hub'), 'the hub link down');
-    q.rewrite(S, askedAll(storedQuestion(2, 'Meanwhile', 'Asked and answered meanwhile?')));
-    const line = { v: 1, key: 'maws-00000002', kind: 'answer', id: 'q2', revision: 1, picks: ['Yes'], text: '', images: [], by: 'maws' };
-    const put = await q.putAtMac(S, [line]);
-    expect(put).toMatchObject({ status: 0 });
-    expect(JSON.parse(put.stdout)).toEqual({ session: S, results: [{ key: line.key, state: 'queued' }] });
-    const inbox = readFileSync(join(q.record(S), 'inbox.jsonl'));
-    q.rewrite(S, (state) => ({ ...closedAnswered('q2', ['Yes'], line.key, AT)(state), inbox: { offset: inbox.length, skipped: 0 }, verdicts: { ...(state.verdicts as object), [line.key]: { at: AT, id: 'q2', kind: 'answer', verdict: 'applied' } } }));
-    expect((await q.model(S)).open).toEqual([]);
-    q.rewrite(S, askedAll(storedQuestion(3, 'Still waiting', 'Asked during the outage?')));
-    await sleep(2_000);
-    expect(q.proxy.bodies.length).toBe(uploads); // nothing reached the hub
-    q.proxy.refuse(false);
-    // the copy catches up; the question asked and answered meanwhile is pushed by neither road, the one still waiting
-    // once by the store and once by the older road, whose frame at the welcome precedes the new link's list (Limits)
-    const copy = await copyWhen(q, (c) => c.records.get(S)?.envelope.notice?.id === 'q3', 'the copy caught up');
-    expect(openOf(copy.records.get(S)).map((x) => x.id)).toEqual(['q3']);
-    await until(() => counted(q, S)?.ids.includes('q3'), 'the older frame told and confirmed');
-    const pushed = await settledPushes(q, from);
-    expect(pushed.filter((p) => p.to === 'store')).toEqual([notice(q, S, 'q3', 'Still waiting')]);
+    const control = await outage();
+    await askedAndAnswered(2, 'Only meanwhile');
+    await restored(control);
+    pushed = await settledPushes(q, from);
+    expect(deliveries(from)).toEqual({ store: 0, phone: 0 });
+    expect((await copyOf(owner, q)).records.has(S)).toBe(false);
+
+    // the outage again: one asked and answered meanwhile, then one asked and still waiting when it ends. The copy catches
+    // up; the first is announced by neither road, the one still waiting once by the store and once by the older road,
+    // whose frame at the welcome precedes the new link's list (Limits)
+    from = hub.pushes.length;
+    const down = await outage();
+    await askedAndAnswered(3, 'Meanwhile');
+    q.rewrite(S, askedAll(storedQuestion(4, 'Still waiting', 'Asked during the outage?')));
+    await restored(down);
+    const copy = await copyWhen(q, (c) => c.records.get(S)?.envelope.notice?.id === 'q4', 'the copy caught up');
+    expect(openOf(copy.records.get(S)).map((x) => x.id)).toEqual(['q4']);
+    await until(() => counted(q, S)?.ids.includes('q4'), 'the older frame told and confirmed');
+    pushed = await settledPushes(q, from);
+    expect(deliveries(from)).toEqual({ store: 1, phone: 1 });
+    expect(pushed.filter((p) => p.to === 'store')).toEqual([notice(q, S, 'q4', 'Still waiting')]);
     expect(pushed.filter((p) => p.to === 'phone')).toEqual([{ to: 'phone', payload: { project: PROJECT_ID, machine: q.ref, session: S, kind: 'waiting' } }]);
     expect(JSON.stringify(pushed)).not.toContain('Meanwhile');
   });
@@ -418,51 +482,63 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const P = fixtureSession('references'); // the record's storage session
     const K = session(0x601); // the session that keeps it, private
     const N = session(0x602); // a sheet whose keeper the endpoint holds no record of
-    const q = await machine('question-private', [held(K, { access: 'private' })], (m) => {
+    const Z = session(0x603); // a public sheet, on the copy throughout
+    const q = await machine('question-private', [held(K, { access: 'private' }), held(Z)], (m) => {
       m.seed('references', undefined, (state) => ({ ...calm(state), keeper: K, keeperGen: 1 }));
       m.seed('answer-applied', N);
+      m.seed('answer-applied', Z, (state) => askedAll(storedQuestion(1, 'Public', 'A public question?'))(calm(state)));
     });
-    await copyWhen(q, (c) => c.kind !== undefined, 'the kind’s first list');
+    await copyWhen(q, (c) => c.records.has(Z), 'the public sheet on the copy');
     await settled(q);
     const from = hub.pushes.length;
     // the private session asks a question with references
     const asked = fixtureState('references').questions[0]! as { question: string; header: string; references: Array<{ sha256: string }> };
     q.rewrite(P, (state) => ({ ...state, questions: [asked], nextId: 2 }));
     const counting = await copyWhen(q, (c) => c.kind?.private === 1, 'the private count');
-    expect(counting.records.size).toBe(0);
+    expect([...counting.records.keys()]).toEqual([Z]); // the public sheet survives beside the absence
+    expect(openOf(counting.records.get(Z)).map((x) => x.question)).toEqual(['A public question?']);
+    await settled(q);
+    const sent = q.proxy.uploaded(); // the settled capture, frozen before it is searched
     const secrets = [P, K, asked.question, asked.header, ...asked.references.map((r) => r.sha256)];
     const absentN = [N, (fixtureState('answer-applied').questions[0] as { question: string }).question];
-    const sent = q.proxy.uploaded();
     for (const text of [...secrets, ...absentN]) expect(sent, text).not.toContain(text);
-    // the count is of its waiting questions, for its owners, under QS8's keyed id, and not the unkeyed digest's prefix
+    expect(sent).toContain(Z);
+    // the count is of its waiting questions, for its owners, under QS8's keyed id (computed here with Node's own HMAC,
+    // from the secret on disk), and not the unkeyed digest's prefix
     const secretFile = JSON.parse(readFileSync(join(q.fleet.profile, 'mawsd', 'endpoint', 'question-secret.json'), 'utf8')) as { secret: string };
-    const keyed = privateNoticeId(Buffer.from(secretFile.secret, 'hex'), P, 'q1');
+    const keyed = createHmac('sha256', Buffer.from(secretFile.secret, 'hex')).update(`${P}\nq1`).digest('hex').slice(0, 32);
     const unkeyed = createHash('sha256').update(`${P}\nq1`).digest('hex').slice(0, 32);
     expect(keyed).not.toBe(unkeyed);
-    const lastList = q.proxy.bodies.filter((b) => b.path === '/machine/store/list').at(-1)!;
-    expect((JSON.parse(lastList.body) as { status: { private: unknown } }).status.private).toEqual([{ owners: [owner.id], count: 1, notices: [keyed] }]);
+    const lastList = JSON.parse(q.proxy.bodies.filter((b) => b.path === '/machine/store/list').at(-1)!.body) as { status: { private: unknown } };
+    expect(lastList.status.private).toEqual([{ owners: [owner.id], count: 1, notices: [keyed] }]);
     expect(sent).not.toContain(unkeyed);
     // one push, a private count naming the machine and the kind alone
-    expect(await settledPushes(q, from)).toEqual([{ to: 'store', payload: { v: 1, store: 'private', machine: q.ref, name: q.fleet.name, kind: KIND, count: 1 } }]);
+    const pushed = await settledPushes(q, from);
+    expect(deliveries(from)).toEqual({ store: 1, phone: 0 });
+    expect(pushed).toEqual([{ to: 'store', payload: { v: 1, store: 'private', machine: q.ref, name: q.fleet.name, kind: KIND, count: 1 } }]);
 
-    // The control: the same sheet under the session made public is sent, and the same search finds each string
+    // The control: the same sheet under the session made public is sent, its reference's body served, and the same
+    // search finds each string
     const mark = q.proxy.bodies.length;
     q.put(held(K));
-    await copyWhen(q, (c) => c.records.has(P), 'the public sheet on the copy');
+    await copyWhen(q, (c) => c.records.has(P) && c.records.has(Z), 'the public sheet on the copy');
     await settled(q);
-    for (const text of secrets) expect(q.proxy.uploaded(mark), text).toContain(text);
+    const controlled = q.proxy.uploaded(mark);
+    for (const text of secrets) expect(controlled, text).toContain(text);
+    const file = storeFilePath(q.ref, asked.references[0]!.sha256 as Hex64, { kind: KIND, record: P });
+    await until(async () => (await owner.appFetch(file)).status === 200, 'the reference’s body served while public');
     // turned private again after its sheet was sent: the index names it no more, and its reference's body is not served
     q.put(held(K, { access: 'private' }));
-    await copyWhen(q, (c) => c.kind?.form === 'whole' && c.kind.records.length === 0 && c.kind.private === 1, 'the sheet gone from the index');
-    const served = await owner.appFetch(storeFilePath(q.ref, asked.references[0]!.sha256 as Hex64, { kind: KIND, record: P }));
-    expect(served.status).toBe(404);
+    const gone = await copyWhen(q, (c) => c.kind?.form === 'whole' && !c.kind.records.some((r) => r.id === P) && c.kind.private === 1, 'the sheet gone from the index');
+    expect([...gone.records.keys()]).toEqual([Z]);
+    expect((await owner.appFetch(file)).status).toBe(404);
 
     // the sheet whose keeper the endpoint holds no record of was neither sent nor counted; the same search finds it once
     // sminos reports that session
     for (const text of absentN) expect(q.proxy.uploaded(), text).not.toContain(text);
     const before = q.proxy.bodies.length;
     q.put(held(N));
-    await copyWhen(q, (c) => c.records.has(N) && c.kind?.private === 1, 'the reported sheet on the copy');
+    await copyWhen(q, (c) => c.records.has(N) && c.records.has(Z) && c.kind?.private === 1, 'the reported sheet on the copy');
     await settled(q);
     for (const text of absentN) expect(q.proxy.uploaded(before), text).toContain(text);
   });
@@ -477,7 +553,13 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     });
     await copyWhen(q, (c) => c.records.has(R) && c.records.has(R2), 'both sheets on the copy');
     await q.fleet.stop();
-    const lines = [await answer(q, R, 1), await answer(q, R, 2), await answer(q, R, 3)];
+    // each answer picks its question's first option and says words of its own
+    const labelOf = async (n: number) => (await q.model(R)).open.find((x) => x.id === `q${n}`)!.options[0]!.label;
+    const lines = [
+      await answer(q, R, 1, { picks: [await labelOf(1)], text: 'the first answer, in its own words' }),
+      await answer(q, R, 2, { picks: [await labelOf(2)], text: 'the second answer, in its own words' }),
+      await answer(q, R, 3, { picks: [await labelOf(3)], text: 'the third answer, in its own words' }),
+    ] as Array<Record<string, unknown> & { key: string; id: string; picks: string[]; text: string }>;
     const key = await press(owner, q, R, lines);
     await sleep(500);
     expect(await fate(owner, q, key)).toEqual({ key, state: 'waiting' });
@@ -486,27 +568,32 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const done = await answered(owner, q, key);
     // the door once, three lines on its standard input, the record's own pair, each line the signed one with `by` (signed
     // under a certificate: the hosted page) and the time the hub recorded the press
-    expect(pressPuts(q)).toHaveLength(1);
-    const run = pressPuts(q)[0]!;
+    expect(q.puts()).toHaveLength(1);
+    const run = q.puts()[0]!;
     expect(run.args).toEqual(['sheet', 'put', '--session', R, '--keeper', R, '--keeper-gen', '0']);
     expect(run.stdin.split('\n').filter(Boolean).map((l) => JSON.parse(l) as unknown)).toEqual(lines.map((l) => ({ ...l, by: 'desk', press: { at: recorded } })));
     expect(receipt(done)).toEqual({ sheet: 'appended', lines: 3, running: false, startSet: 4 }); // QS13's evidence beside it
     // each question queued on the copy
     await copyWhen(q, (c) => openOf(c.records.get(R)).filter((x) => x.queued !== undefined).length === 3, 'each queued on the copy');
     expect(openOf((await copyOf(owner, q)).records.get(R)).flatMap((x) => (x.queued !== undefined ? [x.id] : []))).toEqual(['q1', 'q2', 'q3']);
-    // the step applies the three: `applied` under each line's key, each answer pending
-    const model = await q.model(R);
+    // the step applies the three: `applied` under each line's key, and each signed answer itself pending, under its own key
+    // with its own words and picks
     const judged = Object.fromEntries(lines.map((l) => [l.key, { at: AT, id: l.id, kind: 'answer', verdict: 'applied' }]));
-    q.step(R, judged, { edit: (state) => lines.reduce((s, l) => applied(l.id, [model.open.find((x) => x.id === l.id)!.options[0]!.label], l.key, AT, 'desk')(s), state) });
-    const pendingOn = (c: Copy) => itemsOf(c.records.get(R)).flatMap((i) => (i.part === 'pending' ? [i.outcome.key] : [])).sort();
-    await copyWhen(q, (c) => pendingOn(c).length === 3, 'each answer pending on the copy');
+    q.step(R, judged, { edit: (state) => lines.reduce((s, l) => acceptedLine(l, AT, 'desk')(s), state) });
+    const pendingOf = (c: Copy) => itemsOf(c.records.get(R)).flatMap((i) => (i.part === 'pending' ? [i.outcome] : []));
+    const pending = await copyWhen(q, (c) => pendingOf(c).length === 3, 'each answer pending on the copy');
+    for (const l of lines) expect(pendingOf(pending).find((o) => o.key === l.key)).toMatchObject({ id: l.id, kind: 'answer', text: l.text, picks: l.picks, by: 'desk' });
     await until(async () => Object.keys(verdicts(await fate(owner, q, key))).length === 3, 'the three verdicts');
     expect(verdicts(await fate(owner, q, key))).toEqual(judged);
+    // the control: the literal search finds each signed answer in the record while it is pending
+    const held3 = JSON.stringify(pending.records.get(R));
+    for (const l of lines) for (const text of [l.key, l.text]) expect(held3, text).toContain(text);
     // the step delivers them: none of the three in the record
     q.rewrite(R, (state) => lines.reduce((s, l) => delivered(l.key, AT)(s), state));
-    const copy = await copyWhen(q, (c) => pendingOn(c).length === 0, 'the three delivered on the copy');
+    const copy = await copyWhen(q, (c) => c.records.has(R) && pendingOf(c).length === 0, 'the three delivered on the copy');
     expect(openOf(copy.records.get(R)).map((x) => x.id)).toEqual(['q4']);
-    for (const l of lines) expect(JSON.stringify(copy.records.get(R))).not.toContain(l.key);
+    const left = JSON.stringify(copy.records.get(R));
+    for (const l of lines) for (const text of [l.key, l.text]) expect(left, text).not.toContain(text);
     expect(q.pressFile(R)).toHaveLength(3);
 
     // killed after the door appended and before the hub confirmed the receipt
@@ -519,7 +606,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     expect(isAnswered(await fate(owner, q, second))).toBe(false);
     await q.fleet.start();
     expect(receipt(await answered(owner, q, second))).toEqual({ sheet: 'appended', lines: 3 });
-    expect(pressPuts(q).filter((r) => r.args.includes(R2))).toHaveLength(1);
+    expect(q.puts().filter((r) => r.args.includes(R2))).toHaveLength(1);
     expect(q.pressFile(R2)).toHaveLength(3);
   });
 
@@ -540,8 +627,10 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     q.step(R, staleDismissal, { later: true });
     await until(async () => Object.keys(verdicts(await fate(owner, q, key))).length === 2, 'both verdicts');
     expect(verdicts(await fate(owner, q, key))).toEqual({ ...stale, ...staleDismissal });
-    const copy = await copyWhen(q, (c) => openOf(c.records.get(R)).some((x) => x.question === 'The first, in other words?'), 'the copy at the new wording');
-    expect(openOf(copy.records.get(R)).find((x) => x.id === 'q1')).toMatchObject({ revision: 2 });
+    const reworded = (c: Copy) => ['The first, in other words?', 'The second, in other words?'].every((text) => openOf(c.records.get(R)).some((x) => x.question === text));
+    const copy = await copyWhen(q, reworded, 'both questions on the copy at their new wording');
+    expect(openOf(copy.records.get(R)).find((x) => x.id === 'q1')).toMatchObject({ question: 'The first, in other words?', revision: 2 });
+    expect(openOf(copy.records.get(R)).find((x) => x.id === 'q2')).toMatchObject({ question: 'The second, in other words?', revision: 2 });
     // an answer to a question answered at the Mac meanwhile
     await q.fleet.stop();
     const late = await answer(q, R, 3);
@@ -565,7 +654,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     expect(synced.kind!.status.set).toBe(3);
     const refused = await press(owner, earlier, R, [await answer(earlier, R, 1)]);
     expect(refusal(await answered(owner, earlier, refused))).toEqual({ refusal: 'old-door', detail: 'set-4' });
-    expect(pressPuts(earlier)).toEqual([]);
+    expect(earlier.puts()).toEqual([]);
 
     const silent = await machine('question-silent', [held(R)], (m) => {
       m.seed('answer-applied');
@@ -576,10 +665,10 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const waiting = await press(owner, silent, R, [await answer(silent, R, 1)]);
     await until(() => silent.log().includes(`the store's press ${waiting} waits (kind-wait)`), () => `the press waiting on the door's probe:\n${silent.log()}`);
     await stillWaits(owner, silent, waiting, 12_000); // past the probe's own bound
-    expect(pressPuts(silent)).toEqual([]);
+    expect(silent.puts()).toEqual([]);
     silent.door({});
     expect(receipt(await answered(owner, silent, waiting))).toMatchObject({ sheet: 'appended', lines: 1 });
-    expect(pressPuts(silent)).toHaveLength(1);
+    expect(silent.puts().map((r) => r.args)).toEqual([['sheet', 'put', '--session', R, '--keeper', R, '--keeper-gen', '0']]);
   });
 
   it('12: a conversation that moved', async () => {
@@ -587,6 +676,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const K = session(0xc01); // keeps the record now
     const K2 = session(0xc02); // keeps it after a move under a press
     const K3 = session(0xc03); // the fallback's successor
+    const K4 = session(0xc04); // keeps it after a move to a session the signer does not own
     const third = askedAll(storedQuestion(3, 'Third', 'A third?'), storedQuestion(4, 'Fourth', 'A fourth?'), storedQuestion(5, 'Fifth', 'A fifth?'));
     const q = await machine('question-moved', [held(K, { owners: [owner.id] }), held(R, { owners: [other.id] }), held(K3, { owners: [other.id] })], (m) =>
       m.seed('answer-applied', undefined, (state) => ({ ...third(state), keeper: K, keeperGen: 2, formerKeepers: [R] })),
@@ -597,26 +687,26 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     // signed by a member who owns the session that keeps the record now: applied, the door given the record's own pair
     const ok = await press(owner, q, R, [await answer(q, R, 1)], { bound: drawn });
     expect(receipt(await answered(owner, q, ok))).toMatchObject({ sheet: 'appended', lines: 1 });
-    expect(pressPuts(q).at(-1)!.args).toEqual(['sheet', 'put', '--session', R, '--keeper', K, '--keeper-gen', '2']);
+    expect(q.puts().at(-1)!.args).toEqual(['sheet', 'put', '--session', R, '--keeper', K, '--keeper-gen', '2']);
     // the same press signed by a member who owns only the earlier keeper: refused, the door never run
-    const runs = pressPuts(q).length;
+    const runs = q.puts().length;
     const theirs = await press(other, q, R, [await answer(q, R, 2)], { bound: drawn });
     expect(refusal(await answered(other, q, theirs))).toEqual({ refusal: 'not-theirs', detail: 'sheet' });
-    expect(pressPuts(q)).toHaveLength(runs);
+    expect(q.puts()).toHaveLength(runs);
 
     // the record moves between the judgment and the append: the door exits 6, nothing is answered, the press is judged
     // again and the door run with the new pair
     q.hold('before');
     const movedLine = await answer(q, R, 2);
     const moved = await press(owner, q, R, [movedLine]);
-    await until(() => pressPuts(q).length === runs + 1, 'the door run');
+    await until(() => q.puts().length === runs + 1, 'the door run');
     q.put(held(K2, { owners: [owner.id] }));
     q.rewrite(R, (state) => ({ ...state, keeper: K2, keeperGen: 3, formerKeepers: [R, K] }));
     q.release('before');
     await until(() => q.log().includes(`the store's press ${moved} waits (door)`), () => `the door's exit 6:\n${q.log()}`);
     expect(isAnswered(await fate(owner, q, moved))).toBe(false);
     expect(receipt(await answered(owner, q, moved))).toMatchObject({ sheet: 'appended', lines: 1 });
-    const pairs = pressPuts(q).slice(runs).map((r) => r.args.slice(4));
+    const pairs = q.puts().slice(runs).map((r) => r.args.slice(4));
     expect(pairs[0]).toEqual(['--keeper', K, '--keeper-gen', '2']);
     expect(pairs.at(-1)).toEqual(['--keeper', K2, '--keeper-gen', '3']);
     expect(q.pressFile(R).filter((l) => l.key === movedLine.key)).toHaveLength(1); // appended once, by the second run
@@ -629,6 +719,24 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     await sleep(500);
     const named = await press(owner, q, R, [await answer(q, R, 4)]);
     expect(receipt(await answered(owner, q, named))).toEqual({ sheet: 'fell-back', fallback: { why: 'asked', successor: K3 } });
+
+    // the record moves, between the judgment and the append, to a keeper the signer does not own: exit 6, judged again,
+    // refused `not-theirs`, and nothing appended after the move
+    q.door({});
+    const before = q.puts().length;
+    q.hold('before');
+    const lostLine = await answer(q, R, 5);
+    const lost = await press(owner, q, R, [lostLine]);
+    await until(() => q.puts().length === before + 1, 'the door run');
+    q.put(held(K4, { owners: [other.id] }));
+    q.rewrite(R, (state) => ({ ...state, keeper: K4, keeperGen: 4, formerKeepers: [R, K, K2] }));
+    const lines = q.pressFile(R).length;
+    q.release('before');
+    await until(() => q.log().includes(`the store's press ${lost} waits (door)`), () => `the door's exit 6 under a move to another's keeper:\n${q.log()}`);
+    expect(refusal(await answered(owner, q, lost))).toEqual({ refusal: 'not-theirs', detail: 'sheet' });
+    expect(q.puts().slice(before).map((r) => r.args.slice(4))).toEqual([['--keeper', K2, '--keeper-gen', '3']]);
+    expect(q.pressFile(R)).toHaveLength(lines);
+    expect(q.pressFile(R).some((l) => l.key === lostLine.key)).toBe(false);
   });
 
   it('13: a pasted picture is staged under its hash before the door runs; bytes that are no picture are refused', async () => {
@@ -639,8 +747,13 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const name = pressUploadName(sha, 'image/png');
     q.hold('before');
     const key = await press(owner, q, R, [await answer(q, R, 1, { images: [name] })], { bytes: [sha] });
-    await until(() => pressPuts(q).length === 1, 'the door run');
-    expect(readFileSync(join(q.record(R), name)).equals(PNG)).toBe(true); // in the record before the door reads it
+    await until(() => q.puts().length === 1, 'the door run');
+    // as the door was entered, the record's uploads held the picture under the literal name, its bytes the ones pressed
+    expect(name).toBe(`uploads/store-${sha}.png`);
+    expect(q.entries()).toHaveLength(1);
+    expect(q.entries()[0]!.args).toEqual(['sheet', 'put', '--session', R, '--keeper', R, '--keeper-gen', '0']);
+    expect(q.entries()[0]!.uploads).toContainEqual({ name: `store-${sha}.png`, sha256: sha });
+    expect(readFileSync(join(q.record(R), name)).equals(PNG)).toBe(true);
     q.release('before');
     expect(receipt(await answered(owner, q, key))).toMatchObject({ sheet: 'appended', lines: 1 });
     expect(q.pressFile(R).at(-1)).toMatchObject({ images: [name] });
@@ -650,7 +763,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const named = `uploads/store-${textSha}.png`;
     const refused = await press(owner, q, R, [await answer(q, R, 2, { images: [named] })], { bytes: [textSha] });
     expect(refusal(await answered(owner, q, refused))).toEqual({ refusal: 'malformed', detail: 'image' });
-    expect(pressPuts(q)).toHaveLength(1);
+    expect(q.puts()).toHaveLength(1);
     expect(q.staged(R)).toEqual([name.slice('uploads/'.length)]);
   });
 
@@ -670,14 +783,14 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     const refusedKey = await press(other, q, R, [theirs.line], { bytes: theirs.bytes });
     expect(refusal(await answered(other, q, refusedKey))).toEqual({ refusal: 'not-theirs', detail: 'sheet' });
     expect(q.staged(R)).toEqual([]);
-    expect(pressPuts(q)).toEqual([]);
+    expect(q.puts()).toEqual([]);
 
     // a machine set read-only
     expect((await q.fleet.cli(['endpoint', 'policy', '--read-only', 'on'])).status).toBe(0);
     const readOnly = await press(owner, q, R, [await answer(q, R, 1)]);
     expect(refusal(await answered(owner, q, readOnly))).toEqual({ refusal: 'read-only' });
     expect((await q.fleet.cli(['endpoint', 'policy', '--read-only', 'off'])).status).toBe(0);
-    expect(pressPuts(q)).toEqual([]);
+    expect(q.puts()).toEqual([]);
 
     // sminos's link down, the keeper given to another owner meanwhile: the press waits, and is judged on the restatement
     q.fleet.unlink();
@@ -687,7 +800,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     expect((await fate(owner, q, unlinked)).state).toBe('handed');
     await q.fleet.link();
     expect(refusal(await answered(owner, q, unlinked))).toEqual({ refusal: 'not-theirs', detail: 'sheet' });
-    expect(pressPuts(q)).toEqual([]);
+    expect(q.puts()).toEqual([]);
     q.put(held(R, { owners: [owner.id] }));
 
     // pressed, then the session turned private before the press is handed: it waits with nothing staged and no door run,
@@ -701,7 +814,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     await stillWaits(owner, q, privateKey);
     expect((await fate(owner, q, privateKey)).state).toBe('handed');
     expect(q.staged(R)).toEqual([]);
-    expect(pressPuts(q)).toEqual([]);
+    expect(q.puts()).toEqual([]);
     q.put(held(R, { owners: [owner.id] }));
     expect(receipt(await answered(owner, q, privateKey))).toMatchObject({ sheet: 'appended', lines: 1 });
     expect(q.staged(R)).toHaveLength(1);
@@ -717,6 +830,8 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     q.fleet.members.set(R, held(R, { owners: [owner.id], access: 'private' }));
     await q.fleet.start();
     expect(receipt(await answered(owner, q, killed))).toEqual({ sheet: 'appended', lines: 1 });
+    expect(q.puts().filter((r) => r.stdin.includes(line.key))).toHaveLength(1); // no second put
+    expect(q.pressFile(R).filter((l) => l.key === line.key)).toHaveLength(1);
     const judged = { [line.key]: { at: AT, id: 'q2', kind: 'answer', verdict: 'applied' } };
     q.step(R, judged);
     await until(async () => verdicts(await fate(owner, q, killed))[line.key] !== undefined, 'the verdict sent');
