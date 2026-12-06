@@ -9,7 +9,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { SminosRow, WireListingRead } from '@shared/peers/model';
 import type { SessionRecord } from '@shared/graph/session';
 import { startPeers, type PeersDeps } from './index';
-import { joinsOf, targetOf, type RemoteRecord } from './projection';
+import { joinsOf, targetOf, withHistory, type RemoteRecord } from './projection';
 import { RECORDED } from '@shared/peers/fixtures';
 import { cutRow, PeersReadSchema } from '@shared/peers/model';
 
@@ -52,6 +52,7 @@ function scene() {
   let listingGate: Promise<void> | null = null;
   let seenGate: Promise<void> | null = null;
   let unreachable = false;
+  let connected = true;
   let history: SminosRow[] = [];
   let listingAnswer: WireListingRead | null = null;
   let freshAnswer: WireListingRead | null = null;
@@ -88,6 +89,7 @@ function scene() {
     }) as PeersDeps['invoke'],
     onListingChanged: (l) => (listingListeners.add(l), () => void listingListeners.delete(l)),
     onStreaming: (l) => (streamingListeners.add(l), () => void streamingListeners.delete(l)),
+    streaming: () => connected,
     view: {
       records: () => records,
       on: ((event: string, l: (id: string, r: SessionRecord | null) => void) => {
@@ -116,7 +118,9 @@ function scene() {
     setFresh: (answer: WireListingRead) => void (freshAnswer = answer),
     setSend: (answer: unknown) => void (sendAnswer = answer),
     setSeen: (seen: boolean) => void (seenAnswer = seen),
-    wake: (machine: MachineRef, bare: string, text = 'are you there?') => handlers.get('peers.wake')!({ appSessionId: bare, text } as never, { client: reader, target: machine } as never) as Promise<{ outcome: string; words: string; id: string | null }>,
+    /** A window's wake; `session`: the engine session it drew the peer with, by default its record's now. */
+    wake: (machine: MachineRef, bare: string, text = 'are you there?', session = records.find((r) => r.appId === bare)?.engineSessionId ?? ids(99)) =>
+      handlers.get('peers.wake')!({ appSessionId: bare, session, text } as never, { client: reader, target: machine } as never) as Promise<{ outcome: string; words: string; id: string | null }>,
     receipt: (machine: MachineRef, bare: string, id: string) => handlers.get('peers.receipt')!({ appSessionId: bare, id } as never, { client: reader, target: machine } as never) as Promise<{ seen: boolean }>,
     standing: (machine: MachineRef, bare: string) => handlers.get('peers.standing')!({ appSessionId: bare } as never, { client: reader, target: machine } as never) as Promise<{ standing: string }>,
     addRecord(r: SessionRecord) {
@@ -146,7 +150,13 @@ function scene() {
       each(remoteListeners)();
     },
     listingChanged: each(listingListeners),
-    streaming: each(streamingListeners),
+    /** `mawsd` streams again. */
+    streaming() {
+      connected = true;
+      each(streamingListeners)();
+    },
+    /** main's link to `mawsd` is down: what main sends waits for the next. */
+    disconnect: () => void (connected = false),
     /** Holds the next listings until the returned release. */
     gateListing() {
       let open!: () => void;
@@ -340,6 +350,15 @@ describe('the projection', () => {
     expect(JSON.stringify(read)).not.toContain('lead');
   });
 
+  // The closing review's sweep#5: a history row is set beside the live rows of this machine only, so another machine's
+  // live row of the same id leaves the collision in sight of the derivation, which withholds an edge over it.
+  it('keeps this machine’s ended row from the history beside another machine’s live row of the same id', () => {
+    const far = row({ session: SUB, alias: 'far', machine: 'vm-b', local: false });
+    const ended = row({ session: SUB, alias: 'person', state: 'retired', kind: 'interactive' });
+    expect(withHistory([far], [ended]).map((r) => [r.machine, r.session])).toEqual([['vm-b', SUB], ['thismac', SUB]]);
+    expect(withHistory([row({ session: SUB, alias: 'here' })], [ended]).map((r) => r.alias)).toEqual(['here']); // this machine's live row stays
+  });
+
   it('answers the listing’s failure in its words', async () => {
     const s = scene();
     s.setListing({ ok: false, why: 'too-old', detail: 'Peers needs sminos 1.83.0 or newer.' });
@@ -426,6 +445,40 @@ describe('the revision', () => {
   });
 });
 
+// The closing review's scalpel-1#2: a spawner made private redacts its child's published origin while every held listing
+// stays, so the listing's change alone says nothing of the reader; main says it once it reads the redaction.
+describe('a publication withdrawn', () => {
+  it('raises with `reader` when a row the listing keeps no longer publishes the spawner it did, so a window drops what it holds', async () => {
+    const s = scene();
+    s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: HELPER, alias: 'helper', ...by(LEAD) })]);
+    s.addRecord(record('app-lead', LEAD));
+    s.addRecord(record('app-helper', HELPER));
+    expect(await s.list(LOCAL, 'app-lead')).toMatchObject({ ok: true, spawned: [{ alias: 'helper' }] });
+    expect(s.emitted.filter((e) => e.reader)).toEqual([]);
+    s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: HELPER, alias: 'helper', ...by(null) })]); // the spawner made private
+    s.listingChanged();
+    expect(s.emitted.at(-1)).toMatchObject({ reader: false });
+    const stale = await s.list(LOCAL, 'app-lead');
+    expect(s.emitted.at(-1)).toMatchObject({ reader: true });
+    expect(stale.revision).toBeLessThan(s.emitted.at(-1)!.revision); // dropped by the window, which asks again
+    const again = await s.list(LOCAL, 'app-lead');
+    expect(again).toMatchObject({ ok: true, spawned: [] });
+    expect(again.revision).toBe(s.emitted.at(-1)!.revision);
+  });
+
+  it('raises no `reader` for a publication gained, nor for a row that leaves the listing', async () => {
+    const s = scene();
+    s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: HELPER, alias: 'helper', ...by(null) })]);
+    s.addRecord(record('app-lead', LEAD));
+    await s.list(LOCAL, 'app-lead');
+    s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: HELPER, alias: 'helper', ...by(LEAD) })]);
+    await s.list(LOCAL, 'app-lead');
+    s.setLive([row({ session: LEAD, alias: 'lead' })]);
+    await s.list(LOCAL, 'app-lead');
+    expect(s.emitted.filter((e) => e.reader)).toEqual([]);
+  });
+});
+
 describe('the hold and the signals', () => {
   const ctx = (c: ClientRef, target: MachineRef = LOCAL) => ({ client: c, target }) as never;
   const holds = (s: ReturnType<typeof scene>) => s.calls.filter((c) => c.name === 'peers.hold').map((c) => (c.input as { on: boolean }).on);
@@ -478,6 +531,50 @@ describe('the hold and the signals', () => {
     expect(s.calls.filter((c) => c.name === 'peers.history')).toHaveLength(0);
   });
 
+  // The closing review's scalpel-2#5: a read asked while main's link to `mawsd` is down would wait in the link's queue
+  // and go out at the next, ahead of the hold's release, and run with no window watching. It is not sent.
+  it('sends no listing read while `mawsd` does not stream, and asks again only through the raise its streaming makes', async () => {
+    const s = scene();
+    s.setLive([row({ session: LEAD, alias: 'lead' })]);
+    s.addRecord(record('app-lead', LEAD));
+    s.disconnect();
+    const asked = s.list(LOCAL, 'app-lead');
+    s.watch(LOCAL, 'app-lead', false); // the last window lets go before the link is back
+    s.streaming();
+    const read = await asked;
+    expect(read.revision).toBeLessThan(s.emitted.at(-1)!.revision); // dropped by any window that still asks
+    expect(s.calls.filter((c) => c.name === 'peers.listing' || c.name === 'peers.history')).toEqual([]);
+  });
+
+  it('answers once `mawsd` streams for a read asked before it did, and the window’s next ask reads', async () => {
+    const s = scene();
+    s.setLive([row({ session: LEAD, alias: 'lead' })]);
+    s.addRecord(record('app-lead', LEAD));
+    s.disconnect();
+    let answered = false;
+    const asked = s.list(LOCAL, 'app-lead').then((read) => ((answered = true), read));
+    await Promise.resolve();
+    expect(answered).toBe(false); // it waits, as a read queued for the link did: no failure drawn while `mawsd` starts
+    s.streaming();
+    expect((await asked).revision).toBeLessThan(s.emitted.at(-1)!.revision);
+    expect(await s.list(LOCAL, 'app-lead')).toMatchObject({ ok: true });
+    expect(s.calls.filter((c) => c.name === 'peers.listing')).toHaveLength(1);
+  });
+
+  it('starts no history read once the link went down under the listing’s read', async () => {
+    const s = scene();
+    s.setLive([row({ session: HELPER, alias: 'helper', ...by(ids(20)) })]); // its spawner in no live row: it would read the history
+    s.addRecord(record('app-helper', HELPER));
+    const release = s.gateListing();
+    const asked = s.list(LOCAL, 'app-helper');
+    s.disconnect();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0)); // the listing's answer in, the history read next
+    s.streaming();
+    expect((await asked).revision).toBeLessThan(s.emitted.at(-1)!.revision);
+    expect(s.calls.filter((c) => c.name === 'peers.history')).toEqual([]);
+  });
+
   it('sends no arrival for a session the kept listing already has', async () => {
     const s = scene();
     s.setLive([row({ session: ids(40) })]);
@@ -527,6 +624,30 @@ describe('the standing (M3)', () => {
     expect(await s.standing(LOCAL, 'app-helper')).toEqual({ standing: 'unknown' });
     s.unreachable();
     expect(await s.standing(LOCAL, 'app-helper')).toEqual({ standing: 'unknown' });
+  });
+
+  // The closing review's scalpel-3#4: an id this record continued from that another record has reopened as its own is
+  // that record's conversation, and its standing is never this record's.
+  it('takes no standing from a continued id another record holds as its current session', async () => {
+    const s = scene();
+    const before = ids(9);
+    s.addRecord(record('app-a', HELPER, [before]));
+    s.addRecord(record('app-b', before)); // the session A continued from, reopened as B
+    s.setFresh(fresh([row({ session: before, state: 'idle' })]));
+    expect(await s.standing(LOCAL, 'app-a')).toEqual({ standing: 'ended' }); // A's own has no row
+    expect(await s.standing(LOCAL, 'app-b')).toEqual({ standing: 'live' });
+  });
+
+  // The closing review's scalpel-3#5: a state word newer than this MAWS admits no launch.
+  it('is unknown for a state word MAWS does not know, and reads each one it knows', async () => {
+    const s = scene();
+    s.addRecord(record('app-helper', HELPER));
+    const of = async (state: string) => {
+      s.setFresh(fresh([row({ session: HELPER, state })]));
+      return (await s.standing(LOCAL, 'app-helper')).standing;
+    };
+    for (const state of ['paused', 'vacant', 'constructor', '']) expect(await of(state)).toBe('unknown');
+    expect([await of('busy'), await of('idle'), await of('waiting'), await of('stopped'), await of('retired'), await of('gone')]).toEqual(['live', 'live', 'live', 'stopped', 'ended', 'ended']);
   });
 
   it('reads another machine’s thread only through a listing held for the reader, on its own machine', async () => {
@@ -609,6 +730,18 @@ describe('the wake (M4)', () => {
     release();
     expect(await woke).toMatchObject({ outcome: 'refused', id: null });
     expect(sends(s)).toEqual([]);
+  });
+
+  // The closing review's sweep#1: a `/clear` that bound the record to another thread before main heard the ask leaves
+  // the window asking for the conversation it drew; main sends to no other.
+  it('sends none when the record was bound to another thread before main heard the ask, the window having drawn the one before', async () => {
+    const s = stopped();
+    s.setLive([row({ session: LEAD, alias: 'lead', origin: { kind: 'human' } }), row({ session: HELPER, alias: 'helper', state: 'stopped', ...by(LEAD) }), row({ session: SUB, alias: 'helper', state: 'stopped', ...by(LEAD) })]);
+    s.moveRecord(record('app-helper', SUB));
+    expect(await s.wake(LOCAL, 'app-helper', 'carry on', HELPER)).toMatchObject({ outcome: 'refused', id: null });
+    expect(sends(s)).toEqual([]);
+    expect(await s.wake(LOCAL, 'app-helper', 'carry on', SUB)).toMatchObject({ outcome: 'pending' }); // the conversation it draws now
+    expect(sends(s)).toEqual([{ name: 'peers.send', input: { session: SUB, text: 'carry on' } }]);
   });
 
   it('answers unknown, never refused, when its way to `mawsd` fails under a send that may have run', async () => {

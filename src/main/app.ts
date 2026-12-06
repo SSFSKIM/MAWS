@@ -801,6 +801,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     invoke: (name, input) => bus.invoke(name, input, { client: mainClient }) as never,
     onListingChanged: (listener) => bus.onEmitted('peers.listingChanged', () => listener()),
     onStreaming: (listener) => hosts.onStreaming('machine', listener),
+    streaming: () => hosts.streaming('machine'),
     view,
     rows: { rows: () => remoteRows.rows(), onRows: (listener) => (rowsListeners.add(listener), () => void rowsListeners.delete(listener)) },
     session,
