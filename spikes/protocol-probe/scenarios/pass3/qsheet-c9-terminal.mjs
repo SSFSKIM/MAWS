@@ -16,6 +16,7 @@
 import {BIN,ENGINE_VERSION,PROVENANCE,env0,delay,until,scratchRoot,pluginDirs,launchDirs,settingsFor,routeCheck,script,record,logs,related,observed,loaded,setGuard,setSpec,
  sweep,debugLines,transcriptAttachments,cellAuth,cellProv,cellWd,cellCompact,cellWdLaunch,preflight} from './qsheet-c9.mjs';
 import {startStubApi} from '../../stub-api.mjs';
+import {addDirStep} from './qsheet-c9-add-dir.mjs';
 import {redact} from '../../harness.mjs';
 import {execFileSync} from 'node:child_process';
 import {writeFileSync,readFileSync,existsSync,appendFileSync,mkdirSync} from 'node:fs';
@@ -83,16 +84,24 @@ async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},mode
    return {summaryRequests:stub.requests.slice(before,mid).map(x=>({n:x.n,main:x.main,messages:x.messages})),
     next:after[0]?{n:after[0].n,messages:after[0].messages,bytes:after[0].bytes,needles:after[0].needles,digest:after[0].digest}:null};
   },
-  // A directory added while the session runs, as a person adds one: /add-dir, then the first choice of its dialog.
+  // A directory added while the session runs, as a person adds one: /add-dir, each of its dialogs answered as
+  // addDirStep says (the trust dialog yes, the workspace dialog for this session only), until the confirmation names the
+  // directory. No act is typed before that; a dialog it does not expect, or no confirmation in time, fails the cell.
   async addLive(dir){
-   await type(`/add-dir ${dir}`);await delay(2500);const asked=snap('after /add-dir');
-   // The dialog (2.1.337: "❯ No, leave it out" above "Yes, add it", the answer holding for this session) is answered yes.
-   const dialog=/Yes, add it/.test(asked);if(dialog){tmux('send-keys','-t',sock,'Down');await delay(500);tmux('send-keys','-t',sock,'Enter');}
-   // The read of the directories that follows is typed only once the addition is confirmed and the dialog gone (M0's
-   // first run typed it while the dialog closed, and it never ran).
-   await until(()=>/as a working directory/.test(pane())&&!/Yes, add it/.test(pane()),20000,300);
-   await delay(2000);await idle(1500,20000);const after=snap('after the addition');
-   return {by:'/add-dir, typed',dialogAnswered:dialog,paneAsked:asked.split(r.root).join('<root>').split('\n').filter(l=>l.trim()).slice(-14),paneAfter:after.split(r.root).join('<root>').split('\n').filter(l=>l.trim()).slice(-8)};
+   await type(`/add-dir ${dir}`);await delay(1500);const asked=snap('after /add-dir');
+   const answers=[];const end=Date.now()+45000;let done=false;
+   while(Date.now()<end){
+    const step=addDirStep(pane(),dir);
+    if(step.done){done=true;break;}
+    if(step.wait){await delay(300);continue;}
+    snap(`/add-dir: ${step.answer}`);
+    for(const k of step.keys){tmux('send-keys','-t',sock,k);await delay(400);}
+    answers.push(step.answer);
+    if(!await until(()=>!step.gone.test(pane())||addDirStep(pane(),dir).done,15000,300))throw new Error(`/add-dir: the dialog answered "${step.answer}" did not close`);
+   }
+   if(!done){snap('/add-dir: no confirmation');throw new Error(`/add-dir: no confirmation naming ${dir} within 45 s (answered: ${answers.join('; ')||'nothing'})`);}
+   await idle(1500,20000);const after=snap('after the addition');
+   return {by:'/add-dir, typed',dialogAnswered:answers.includes('trust: yes, add it'),answers,confirmed:true,paneAsked:asked.split(r.root).join('<root>').split('\n').filter(l=>l.trim()).slice(-14),paneAfter:after.split(r.root).join('<root>').split('\n').filter(l=>l.trim()).slice(-8)};
   },
   async finish(){
    await idle(1500,20000);snap('at the end');

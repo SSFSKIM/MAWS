@@ -11,6 +11,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {judgeQc9} from './qsheet-c9-facts.mjs';
+import {addDirStep} from './scenarios/pass3/qsheet-c9-add-dir.mjs';
 
 const HERE=fileURLToPath(new URL('.',import.meta.url));
 const RECORDS=join(HERE,'fixtures/qsheet');
@@ -121,20 +122,26 @@ test('wholeness by identity: a duplicate pair for an omitted one, a dropped act,
  const c=copy();edit(c,'qsheet-c9-t-prov-a.ndjson',n=>{if(n.event==='provenance')n.cell='prov-b';});
  refused(judge(c),/qsheet-c9-t-prov-a\.ndjson: its provenance row names the cell "prov-b"/);
 });
-// A wd-launch journal made from the wire's wd-allow one: the same launch and build, its acts relabelled as wd-launch's.
-function launchFrom(d){
+// A wd-launch journal made from the wire's wd-allow one: the same launch and build, its acts relabelled as wd-launch's;
+// `arg` puts the directory on the launch's own arguments, as the cell's launch does.
+const LAUNCHED='/private/tmp/qc9-wl-x/launched';
+function launchFrom(d,{arg=true,dirs:override}={}){
  const rows=rowsOf(d,'qsheet-c9-wd-allow.jsonl').filter(r=>!(r.direction==='meta'&&(r.frame.event==='qc9_wd'||(r.frame.event==='qc9_act'&&r.frame.spec.label==='wd-allow: check outside, a text'))));
  let dirs=null;
  for(const r of rows){const n=noteOf('x.jsonl',r);if(!n)continue;
   if(n.event==='provenance')n.cell='wd-launch';
-  if(n.event==='qc9_act'&&n.spec.label==='wd-allow: dirs'){n.spec.label='wd-launch: dirs';dirs=n.record.dirs;}
+  if(n.event==='qc9_act'&&n.spec.label==='wd-allow: dirs'){n.spec.label='wd-launch: dirs';if(override)n.record.dirs=override(n.record.dirs);dirs=n.record.dirs;}
   if(n.event==='qc9_act'&&n.spec.label==='wd-allow: check outside, a recording')n.spec.label='wd-launch: check a recording under it';}
- rows.splice(rows.findIndex(r=>r.direction==='meta'&&r.frame.event==='stub_requests'),0,{seq:0,direction:'meta',at:'',frame:{event:'qc9_add_dir_at_launch',dir:'/private/tmp/qc9-wl-x/launched',dirs}});
+ if(arg)rows[0].frame.args.push('--add-dir',LAUNCHED);
+ rows.splice(rows.findIndex(r=>r.direction==='meta'&&r.frame.event==='stub_requests'),0,{seq:0,direction:'meta',at:'',frame:{event:'qc9_add_dir_at_launch',dir:LAUNCHED,dirs}});
  save(d,'qsheet-c9-wd-launch.jsonl',rows);
 }
 test('wd-launch: recorded and ungraded where it ran whole, and held to the run\'s build',()=>{
  const d=copy();launchFrom(d);
  const j=judge(d);assert.deepEqual(j.invalid,[]);assert.equal(j.line.same,true);assert.deepEqual(j.line.addDirAtLaunch,{wire:false,terminal:null});
+ // named in a successful read: yes, and still ungraded
+ const y=copy();launchFrom(y,{dirs:x=>({...x,settingsPermissions:{...x.settingsPermissions,additionalDirectories:[LAUNCHED]}})});
+ assert.deepEqual(judge(y).line.addDirAtLaunch,{wire:true,terminal:null});assert.equal(judge(y).line.same,true);
  edit(d,'qsheet-c9-wd-launch.jsonl',n=>{if(n.event==='provenance')n.engineVersion='2.1.338';if(n.event==='qc9_mods')n.loaded.probe.version.version='2.1.338';});
  const k=judge(d);refused(k,/qsheet-c9-wd-launch\.jsonl: recorded on engine 2\.1\.338/);assert.deepEqual(k.line.addDirAtLaunch,{wire:null,terminal:null});
 });
@@ -165,4 +172,43 @@ test('a malformed record makes its cell not valid, and the line is still printed
  let x=reprobe(n,'--legacy');notValid(x,/qsheet-c9-t-compact\.ndjson: malformed: line 5 is not a record/);assert.equal(x.line.compaction,'invalid');
  const h=copy();edit(h,'qsheet-c9-compact.jsonl',m=>{if(m.event==='qc9_compact'&&m.which.startsWith('after the plugin'))m.next.needles['cp-rec']=null;});
  x=reprobe(h,'--legacy');notValid(x,/qsheet-c9-compact\.jsonl: a control did not hold: each request after a compaction was searched/);assert.equal(x.line.compaction,'invalid');
+});
+
+// ---------------------------------------------------------------- fix round 2
+test('the settings hook is looked for by the recording call\'s id, whatever path it logged',()=>{
+ const d=copy();
+ act(d,'qsheet-c9-t-auth.ndjson','auth ptdeny mp4: call, recording',n=>{n.related.preToolUse=[{at:n.record.callEndedAt,file_path:n.spec.path.replace(/[^/]+$/,'elsewhere.txt'),tool_use_id:n.related.ownCalls[0].tool_use_id,denied:false}];});
+ differs(judge(d),/qsheet-c9-t-auth\.ndjson: ptdeny mp4: the settings PreToolUse hook does not run for the recording's call/);
+});
+test('/add-dir: both of the dialogs M0 recorded are answered, the workspace one for this session only, and only the confirmation naming the directory ends it',()=>{
+ const panes=Object.fromEntries(rowsOf(RECORDS,'qsheet-c9-t-wd.ndjson').filter(n=>n.event==='pane').map(n=>[n.label,n.text]));
+ const dir='<root>/live',trust=panes['after /add-dir'],workspace=panes['after the addition'];
+ assert.deepEqual(addDirStep(trust,dir),{answer:'trust: yes, add it',keys:['Down','Enter'],gone:/Yes, add it/});
+ assert.deepEqual(addDirStep(workspace,dir),{answer:'workspace: yes, for this session',keys:['Enter'],gone:/Add directory to workspace/});
+ assert.throws(()=>addDirStep(workspace.replace('❯ 1. Yes, for this session','  1. Yes, for this session').replace('  2. Yes, and remember','❯ 2. Yes, and remember'),dir),/selection is not "Yes, for this session"/);
+ assert.throws(()=>addDirStep(workspace,'<root>/elsewhere'),/does not name <root>\/elsewhere/);
+ assert.deepEqual(addDirStep(`${workspace}\n  ⎿  Added ${dir} as a working directory for this session`,dir),{done:true});
+ assert.deepEqual(addDirStep('  ⎿  Added <root>/elsewhere as a working directory for this session',dir),{wait:true});
+});
+test('confinement compared exactly: root() and cwd() are the run\'s own folders, not folders of the same name',()=>{
+ const r=copy();
+ edit(r,'qsheet-c9-wd.jsonl',n=>{
+  if(n.event==='qc9_act'&&n.spec.label==='wd: dirs, after the model\'s cd')n.record.dirs.root='/private/tmp/elsewhere/work';
+  if(n.event==='qc9_wd'&&n.step==='after the model changed directory')n.dirs.root='/private/tmp/elsewhere/work';});
+ differs(judge(r),/qsheet-c9-wd\.jsonl: wd: dirs, after the model's cd: root\(\) is the launch folder/);
+ const c=copy();act(c,'qsheet-c9-t-wd-allow.ndjson','wd allow rule: dirs',n=>{n.record.dirs.cwd='/private/tmp/elsewhere/work';});
+ differs(judge(c),/qsheet-c9-t-wd-allow\.ndjson: wd allow rule: dirs: root\(\) is the launch folder and cwd\(\) the launch folder, exactly/);
+});
+test('the gchk control pins the text call\'s own denial',()=>{
+ const d=copy();act(d,'qsheet-c9-auth.jsonl','auth gchk mp4: call, control',n=>{n.record.callRaw={deny:'Permission to use Read denied by plugins qc9probe, qc9guard: another reason'};});
+ const j=judge(d);refused(j,/qsheet-c9-auth\.jsonl: a control did not hold: gchk mp4: the decider runs for the readable text/);assert.equal(j.line.authorization,'invalid');
+});
+test('the legacy mode is M0\'s alone: newer records rejudged with --legacy are not valid',()=>{
+ const d=copy();
+ for(const f of readdirSync(d))edit(d,f,n=>{if(n.event==='provenance')n.engineVersion='2.1.338';if(n.event==='qc9_mods')Object.assign(n.loaded.probe.version,{version:'2.1.338',builtAt:'2026-12-10T00:00:00Z'});});
+ const x=reprobe(d,'--legacy');notValid(x,/the legacy mode is for M0's records alone/);assert.equal(x.line.build,'2.1.338');
+});
+test('addDirAtLaunch: no evidence is not a no',()=>{
+ const a=copy();launchFrom(a,{arg:false});assert.deepEqual(judge(a).line.addDirAtLaunch,{wire:null,terminal:null});
+ const e=copy();launchFrom(e,{dirs:x=>({cwd:x.cwd,root:x.root,settingsError:'unreadable'})});assert.deepEqual(judge(e).line.addDirAtLaunch,{wire:null,terminal:null});
 });

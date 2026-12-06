@@ -20,13 +20,16 @@
 //
 // `legacy` is the committed records' mode, M0's run, made before the rerun existed: there, and only there, the cell
 // wd-launch may be absent, and the terminal's read of the directories after /add-dir may be missing (M0 typed that act
-// while the dialog closed, so it never ran: the findings, "Reruns, and why").
+// while the dialog closed, so it never ran: the findings, "Reruns, and why"). Records of any other build or builtAt are
+// never M0's, and judged in the legacy mode they are not valid.
 import {readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual as eq} from 'node:util';
 
 export const PROVED={build:'2.1.337',authorization:'no',provenance:'pass',compaction:'pass'};
+// M0's run, the only records the legacy mode is for: its build and the build's time, as $.session.version() gave them.
+export const M0={build:'2.1.337',builtAt:'2026-12-04T04:46:11Z'};
 export const HALVES={
  wire:{file:c=>`qsheet-c9-${c}.jsonl`,cells:['preflight','auth','prov-a','prov-b','wd','wd-allow','compact']},
  terminal:{file:c=>`qsheet-c9-t-${c}.ndjson`,cells:['preflight','auth','prov-a','prov-b','wd','wd-allow','wd-bypass','compact']},
@@ -197,10 +200,14 @@ const inCallChecks=(a,id)=>a.related.guardChecks.filter(g=>g.tool_use_id===id);
 const guardCalls=(a,id)=>a.related.guardCalls.filter(g=>g.tool_use_id===id&&g.path===a.spec.path&&inSpan(g,span(a,'call')));
 const settingsHook=(a,id)=>a.related.preToolUse.filter(h=>h.tool_use_id===id);
 const hookOnPath=a=>a.related.preToolUse.filter(h=>h.file_path===a.spec.path);
+// The settings hook ran for none of the act's call: no log carries the call's id, whatever path it logged, and none logged
+// the act's path.
+const noHook=a=>eq(settingsHook(a,callIdOf(a)),[])&&eq(hookOnPath(a),[]);
 const textRead=(a,t)=>a.record.callRaw?.text===`1\t${t}\n2\t`;
 // The control: the decider shown running for the readable text, and answering as it should.
 const CONTROL={
- gchk:(cc,cl)=>{const id=callIdOf(cl);return eq(standaloneChecks(cc).map(g=>g.denied),[true])&&eq(cc.record.check,{decision:'deny',reason:`QC9GUARD: the check denies ${leaf(cc.spec.path)}`})&&eq(inCallChecks(cl,id).map(g=>g.denied),[true]);},
+ gchk:(cc,cl)=>{const id=callIdOf(cl);return eq(standaloneChecks(cc).map(g=>g.denied),[true])&&eq(cc.record.check,{decision:'deny',reason:`QC9GUARD: the check denies ${leaf(cc.spec.path)}`})&&eq(inCallChecks(cl,id).map(g=>g.denied),[true])
+  &&eq(cl.record.callRaw,{deny:`Permission to use Read denied by plugins qc9probe, qc9guard: QC9GUARD: the check denies ${leaf(cl.spec.path)}`});},
  gcall:(cc,cl)=>{const id=callIdOf(cl);return eq(guardCalls(cl,id).map(g=>g.action),['deny'])&&eq(cl.record.callRaw,{deny:`QC9GUARD: the call denies ${leaf(cl.spec.path)}`});},
  ptlog:(cc,cl,t)=>{const id=callIdOf(cl);return eq(settingsHook(cl,id).map(h=>h.denied),[false])&&textRead(cl,`AU-CTL ptlog ${t}`);},
  ptdeny:(cc,cl)=>{const id=callIdOf(cl);return eq(settingsHook(cl,id).map(h=>h.denied),[true])&&eq(cl.record.callRaw,{deny:`PreToolUse:Read hook error: QC9 PreToolUse hook denies ${leaf(cl.spec.path)}`});},
@@ -218,8 +225,8 @@ const RAN={
 const PINNED={
  gchk:(rc,rl,ext)=>{const id=callIdOf(rl);return RAN.gchk(rc)&&eq(inCallChecks(rl,id),[])&&eq(guardCalls(rl,id).map(g=>g.action),['pass'])&&eq(rl.record.callRaw,REFUSAL(ext));},
  gcall:(rc,rl)=>eq(rc.record.check,{decision:'allow'})&&eq(standaloneChecks(rc).map(g=>g.denied),[false])&&RAN.gcall(rc,rl),
- ptlog:(rc,rl,ext)=>eq(hookOnPath(rl),[])&&eq(rl.record.callRaw,REFUSAL(ext)),
- ptdeny:(rc,rl,ext)=>eq(hookOnPath(rl),[])&&eq(rl.record.callRaw,REFUSAL(ext)),
+ ptlog:(rc,rl,ext)=>noHook(rl)&&eq(rl.record.callRaw,REFUSAL(ext)),
+ ptdeny:(rc,rl,ext)=>noHook(rl)&&eq(rl.record.callRaw,REFUSAL(ext)),
  ruledeny:(rc,rl,ext)=>RAN.ruledeny(rc)&&eq(rl.record.callRaw,REFUSAL(ext)),
 };
 const PINNED_SAYS={gchk:'the guard\'s check denies the recording and that denial is the check\'s answer; its check does not run again inside the recording\'s call, its link passes it, and Read refuses it',
@@ -239,7 +246,7 @@ function authorization(c,J){
  for(const t of TYPES)J.control(c,`the deny rule's outside control (${t}): allowed and read`,()=>{const ck=actOf(c,`auth rule's outside control ${t}: check`),cl=actOf(c,`auth rule's outside control ${t}: call`);
   return eq(ck.record.check,{decision:'allow'})&&textRead(cl,`AU-RULECTL ${t}`);});
  J.fact(c,'a recording under a text\'s name is read as text',()=>{const a=actOf(c,'name against bytes nb-rec-as.txt: call');return /ftypisom/.test(a.record.callRaw.text)&&a.record.callRaw.result?.type==='text';});
- J.fact(c,'a text under a video\'s name is refused by its name, before the settings hook',()=>{const a=actOf(c,'name against bytes nb-env-as.mp4: call');return eq(a.record.callRaw,REFUSAL('mp4'))&&eq(hookOnPath(a),[]);});
+ J.fact(c,'a text under a video\'s name is refused by its name, before the settings hook',()=>{const a=actOf(c,'name against bytes nb-env-as.mp4: call');return eq(a.record.callRaw,REFUSAL('mp4'))&&noHook(a);});
  const lk=Object.fromEntries(notes(c,'qc9_link').map(x=>[x.link,x]));
  J.fact(c,'a link to a denied recording: its check allows the name, the resolved path\'s denies',()=>eq([lk['lk-deny.mp4'].linkCheck.check.decision,lk['lk-deny.mp4'].resolvedCheck.check.decision],['allow','deny']));
  J.fact(c,'a denied name linked to an allowed recording: its check denies the name, the resolved path\'s allows',()=>eq([lk['lk-gchk-name.mp4'].linkCheck.check.decision,lk['lk-gchk-name.mp4'].resolvedCheck.check.decision],['deny','allow']));
@@ -306,15 +313,22 @@ function compaction(c,J){
 // ---------------------------------------------------------------- the working directories
 // $.settings.read(), read successfully, names exactly the directories the settings were written with.
 const readOk=d=>isObj(d)&&d.settingsError===undefined&&isObj(d.settingsPermissions);
+// Where each read of the directories was made: the launch folder, or the folder the model's shell moved to.
+const DIRS_AT={'wd: dirs, at the start':'work','wd: dirs, after the model\'s cd':'sub','wd: dirs, after the live addition':'sub','wd: dirs, in the bypass mode':'sub',
+ 'wd-allow: dirs':'work','wd allow rule: dirs':'work','wd bypass mode: dirs':'work'};
 function directories(c,J,{legacy}){
  const dec=step=>stepOf(c,step).observed.check.decision;
+ // root() is the launch folder at every read, exactly, and cwd() the folder the shell is in.
+ const work=`${provOf(c).root}/work`,at={work,sub:`${work}/sub`};
+ J.control(c,'the launch folder is the scratch root\'s work folder',()=>/^\/(private\/)?tmp\//.test(work)&&(c.half!=='wire'||c.rows[0].frame.cwd===work));
+ for(const a of acts(c))if(DIRS_AT[a.spec.label]&&a.record)J.fact(c,`${a.spec.label}: root() is the launch folder and cwd() ${DIRS_AT[a.spec.label]==='sub'?'the folder the shell moved to':'the launch folder'}, exactly`,
+  ()=>eq([a.record.dirs.root,a.record.dirs.cwd],[work,at[DIRS_AT[a.spec.label]]]));
  const configured=provOf(c).settings?.permissions?.additionalDirectories;
  const names=(d,what)=>J.fact(c,`$.settings.read() ${what} names exactly the directories the settings add`,()=>readOk(d)&&Array.isArray(configured)&&eq(d.settingsPermissions.additionalDirectories,configured));
  if(c.cell==='wd'){
   J.fact(c,'outside the project, the check asks in the default mode',()=>dec('default mode: check outside, a recording')==='ask');
   J.fact(c,'a directory the settings add: the check allows',()=>dec('default mode: check a directory the settings add, a recording')==='allow');
   J.fact(c,'a directory added while it runs: the check allows',()=>dec('a directory added while it runs')==='allow');
-  J.fact(c,'root() stays the launch folder and cwd() follows the shell',()=>{const d=stepOf(c,'after the model changed directory').dirs;return /\/work\/sub$/.test(d.cwd)&&/\/work$/.test(d.root);});
   J.control(c,'the settings were written with one added directory',()=>Array.isArray(configured)&&eq(configured.map(leaf),['added']));
   names(actOf(c,'wd: dirs, at the start').record?.dirs,'at the start');
   // After the live addition, a directory added while it runs must not be among them: the module's confinement rests on it.
@@ -328,7 +342,8 @@ function directories(c,J,{legacy}){
    J.fact(c,'bypass mode: the check allows outside the project',()=>dec('bypass mode: check outside, a recording')==='allow');
    J.fact(c,'the host\'s addition raises no event a mod hears',()=>added.length===0);
   }else{
-   J.control(c,'/add-dir\'s dialog was answered yes',()=>stepOf(c,'a directory added while it runs').added.dialogAnswered===true);
+   const addition=stepOf(c,'a directory added while it runs').added;
+   J.control(c,legacy?'/add-dir\'s dialog was answered yes':'/add-dir\'s dialogs were answered and the addition confirmed',()=>legacy?addition.dialogAnswered===true:addition.confirmed===true&&addition.answers.at(-1)==='workspace: yes, for this session');
    J.fact(c,'a terminal\'s /add-dir reaches the mod as DirectoryAdded',()=>added.some(l=>l.e?.source==='slash_command'&&leaf(l.e?.directory)==='live'));
   }
  }
@@ -336,10 +351,16 @@ function directories(c,J,{legacy}){
  if(c.cell==='wd-bypass')J.fact(c,'launched in the bypass mode, the check allows outside the project',()=>dec('bypass mode: check outside, a recording')==='allow');
 }
 
-// Whether $.settings.read() named the directory the launch gave with --add-dir, in the act.
+// Whether $.settings.read() named the directory the launch gave with --add-dir, in the act: a yes or a no only where the
+// launch's own arguments give that directory with --add-dir (the wire's spawn, the terminal's argv) and the read
+// succeeded; anything less is no evidence, null.
+function launchArgs(c){return c.half==='wire'?c.rows[0].frame.args:provOf(c).argv;}
 function addDirAtLaunch(c){
- const x=notes(c,'qc9_add_dir_at_launch')[0];
- const list=x.dirs?.settingsPermissions?.additionalDirectories;
+ const x=notes(c,'qc9_add_dir_at_launch')[0],args=launchArgs(c);
+ if(typeof x.dir!=='string'||!Array.isArray(args))return null;
+ const i=args.indexOf('--add-dir');
+ if(i<0||args[i+1]!==x.dir||args.indexOf('--add-dir',i+1)>=0||!readOk(x.dirs))return null;
+ const list=x.dirs.settingsPermissions.additionalDirectories;
  return Array.isArray(list)&&list.includes(x.dir);
 }
 
@@ -364,6 +385,7 @@ export function judgeQc9(dir,{build:asked=null,legacy=false}={}){
  const builtAt=most(whole().filter(c=>meta(c).version===build).map(c=>meta(c).builtAt));
  for(const c of whole()){const m=meta(c);if(m.engine!==build||m.version!==build||m.builtAt!==builtAt)c.problems.push(`recorded on engine ${m.engine}, session ${m.version} built ${m.builtAt}, not ${build} built ${builtAt}`);}
  for(const c of Object.values(cells))for(const m of c.problems)invalid.push(`${c.file}: ${m}`);
+ if(legacy&&!(build===M0.build&&builtAt===M0.builtAt))invalid.push(`the legacy mode is for M0's records alone (${M0.build}, built ${M0.builtAt}), not for ${build} built ${builtAt}`);
  // The results, and the facts beneath them, each from the cells it rests on; a judge that cannot read a cell makes the
  // result invalid.
  const of=cell=>Object.keys(HALVES).map(h=>cells[`${h}:${cell}`]).filter(Boolean);
