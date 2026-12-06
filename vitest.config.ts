@@ -72,6 +72,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/task-sync.test.ts', // the hosted store's H3 M3: the board kind's reads and files on real timers against the hub's double
   'test/endpoint/task-presses.test.ts', // the hosted store's H3 M4: the board kind's presses, their retries on real timers against the hub's double
   'test/endpoint/rl10/host-messages.test.ts', // the hosted store's H5 M3: RL10's hand-over of a host message to the journal, polled over a real socket, a `press?` against a real wait
+  'test/endpoint/rl10/press.test.ts', // the hosted store's H5 M5: `press?` answered over a real socket, its frames polled and a replacement against a real wait
   'test/endpoint/message-sync.test.ts', // the hosted store's H5 M3: the message kind's reads, notices and private counts on real timers against the hub's double
   'test/endpoint/message-press.test.ts', // the hosted store's H5 M4: the message kind's replies, the scripted words door run, on real timers against the hub's double
   'test/endpoint/hub-link.local.test.ts', // P5 O10 M3: RL1 against desk-hub's Worker in Miniflare (cuts, redeploys, leases)

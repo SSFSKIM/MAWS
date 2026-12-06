@@ -23,6 +23,7 @@ import { StoreHub } from './store-hub';
 import { fakeServices } from './fake-services';
 import { genesis, iso, memberId, newDevice, successor } from './org-fixtures';
 import { TestKind } from './store-kind';
+import { FakeSminos } from './rl10/fake-sminos';
 import { FAST, scratch, sleep } from './store-rig';
 
 const ORG = 'org-store-link';
@@ -215,6 +216,22 @@ describe('the hosted store on the hub link', () => {
       await until(() => storeCalls().some((r) => r.url === STORE_PATHS.list), 'the list');
       const list = JSON.parse(storeCalls().find((r) => r.url === STORE_PATHS.list)!.body.toString('utf8')) as { kind: string; status: { on: boolean }; streams: unknown[] };
       expect(list).toMatchObject({ kind: 'message', form: 'streams', status: { on: false }, streams: [] });
+    }
+  });
+
+  // H5 (MS13, acceptance 16): RL10's welcome lists `press` exactly where the message kind is built and on
+  it('lists `press` in RL10’s welcome with MAWS_MESSAGE_STORE at 1, and not at 0 nor unset', async () => {
+    for (const value of ['1', '0', undefined]) {
+      const profile = scratch(closers as Array<() => void>);
+      const env = value === undefined ? {} : { MAWS_MESSAGE_STORE: value };
+      const { stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile, spine: { ensure: () => Promise.reject(new Error('no spine in this suite')) } }, env, () => {}) });
+      await until(() => fs.existsSync(join(stateDir, 'rl10.json')), 'rl10.json');
+      const info = JSON.parse(fs.readFileSync(join(stateDir, 'rl10.json'), 'utf8')) as { socket: string; token: string };
+      const sminos = await FakeSminos.open(info.socket);
+      closers.push(() => sminos.close());
+      sminos.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities: [], token: info.token, sminos: { version: 'store-link' }, policy: { read_only: false, ceiling: 'settings' } });
+      const welcome = await sminos.next((f) => f.t === 'welcome', 'the welcome');
+      expect((welcome.capabilities as string[]).includes('press'), String(value)).toBe(value === '1');
     }
   });
 

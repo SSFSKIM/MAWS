@@ -120,6 +120,7 @@ import { SessionSafe } from './session-safe';
 import { anyCheckout, type CheckoutSource, type RecordSource, type SessionTarget } from './sources';
 import { EndpointState, type SheetCountedFile } from './state/store';
 import type { PressCheckContext } from './press-check';
+import { decidePress } from './rl10/press';
 import { answeredIn, StoreEngine, syncedIn } from './store/engine';
 import type { StoreKind } from './store/kind';
 import { keptIn } from './fleet/kept';
@@ -692,6 +693,8 @@ export class Endpoint implements EndpointModule {
       channel: { record: (entry) => this.#services?.channel.record(entry) },
       // H5 (M3): each `host` message, to the message kind's journal, where mawsd gave the kind
       ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, is: { news: boolean; private: boolean }) => this.#message?.take(m, is) } }),
+      // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where the message kind is built and on
+      ...(message?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, check) } : {}),
       now: this.deps.now,
       log,
       ...(options.uplink === undefined ? {} : { uplink: options.uplink }),
