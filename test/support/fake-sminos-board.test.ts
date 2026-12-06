@@ -49,6 +49,12 @@ const act = (home: string, input: string, knobs: Record<string, string> = {}) =>
 const store = (home: string): string => readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
 const json = (text: string): unknown => JSON.parse(text);
 const lineOf = (name: string): string => boardStep(name).stdin!.trimEnd();
+// The pin's reader step without version 10's `delivery` on each outcome, which the stand-in does not play (its header)
+const undelivered = (printed: unknown): unknown => {
+  const answer = printed as { tasks?: { outcomes: Record<string, unknown>[] }[]; task?: { outcomes: Record<string, unknown>[] } };
+  for (const task of [...(answer.tasks ?? []), ...(answer.task ? [answer.task] : [])]) for (const outcome of task.outcomes) delete outcome.delivery;
+  return answer;
+};
 
 describe('the board’s stand-in, its door', { timeout: 30_000 }, () => {
   it.each(doorSteps().map((name) => ({ name })))('replays $name to the pin’s output and store, and its waiting reads under the model', ({ name }) => {
@@ -524,7 +530,7 @@ describe('the board’s stand-in, at the set’s version 8 and playing version 7
     writeFileSync(targets, JSON.stringify({ '5eed0000-0000-4000-8000-0000000000a1': { project_name: null } }));
     const ran = standIn(home, step.argv, '', { ...knob('FAKE_SMINOS_BOARD_TODAY', step.now.slice(0, 10)), FAKE_SMINOS_TARGETS: targets });
     expect(ran.code).toBe(step.exit);
-    expect(json(ran.stdout)).toEqual(json(step.stdout));
+    expect(json(ran.stdout)).toEqual(undelivered(json(step.stdout)));
     expect(BoardSnapshotSchema.safeParse(json(ran.stdout)).error).toBeUndefined();
     expect(store(home)).toBe(storeOf('list-deferrals', 'after')); // a reader writes nothing
   });
@@ -617,7 +623,7 @@ describe('the board’s stand-in, at the set’s version 9 and playing version 8
     const step = boardStep(name);
     const ran = standIn(home, step.argv, '', noName());
     expect(ran.code).toBe(step.exit);
-    expect(json(ran.stdout)).toEqual(json(step.stdout));
+    expect(json(ran.stdout)).toEqual(undelivered(json(step.stdout)));
     expect((step.argv.includes('show') ? BoardShownSchema : BoardSnapshotSchema).safeParse(json(ran.stdout)).error).toBeUndefined();
     expect(store(home)).toBe(storeOf(name, 'after')); // a reader writes nothing
   });

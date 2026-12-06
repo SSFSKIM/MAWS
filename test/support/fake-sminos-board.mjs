@@ -68,9 +68,9 @@
 // file <id>` prints a linked copy, `<SMINOS_HOME>/tasks/files/<id>.linked`, where no file of the seven holds the id and
 // the copy is a regular file within its kind's bound (its kind read from its bytes, as the pin's `linked_kind` reads it).
 // Played at 10 (or below), it is a sminos of before B9 as it really reads: a stored `links` handed on as the store holds
-// it, none added, and `file` exit 3 for a linked copy. Version 10's own part (B10's `delivery`) is played only as far as
-// the pin's reader steps here need it: every outcome carries `delivery` null, what a sminos that holds no receipt and no
-// delivery record judges of a sending that was no push; a push's own answer and the receipts are not played.
+// it, none added, and `file` exit 3 for a linked copy. Version 10's own part (B10's `delivery` on every outcome) is not
+// played: MAWS's model reads none yet, so a reader here prints what the model passes whole, and the suite's comparisons
+// with the pin's reader steps set `delivery` aside.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
 // step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
@@ -178,7 +178,6 @@ const SIX = playing >= 6; // a reader's `set`, a task's times and reopens, an ou
 const SEVEN = playing >= 7; // a line's files, the readers' files, `stage` and `file`
 const EIGHT = playing >= 8; // the readers' judged `deferred`, and the door's `defer` and `undefer`
 const NINE = playing >= 9; // the readers' `by` and `closings`, a closing's `by` and `dismissed` as they read, and the door's `dismiss`
-const TEN = playing >= 10; // every outcome's `delivery`, null here
 const ELEVEN = playing >= 11; // the readers' `links`, and `file` for a linked copy
 
 // The set's version 8: the date the readers judge a deferral's day by, YYYY-MM-DD
@@ -261,7 +260,7 @@ function readerTask(task, given, day) {
   const filesOf = (holder) => (Array.isArray(holder?.files) ? holder.files : []);
   // From version 8 each outcome carries its `deferred`, and the task the deferral that stands on `day`; from version 9
   // each outcome its `by`, and the task its `closings` and its `closed` as they read.
-  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}), ...(TEN ? { delivery: null } : {}) }));
+  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}) }));
   // From version 11 each task and comment carries its `links`, a human's comment `[]`.
   const comments = SEVEN ? (task.comments ?? []).map((comment) => ({ ...comment, files: comment.by === 'human' ? filesOf((task.outcomes ?? []).find((o) => o.key === comment.outcome)) : filesOf(comment), ...(ELEVEN ? { links: comment.by === 'human' ? [] : linksOf(comment) } : {}) })) : task.comments;
   const times = SIX ? { updatedAt: changedAt(task), reopens: task.reopens ?? [] } : {};

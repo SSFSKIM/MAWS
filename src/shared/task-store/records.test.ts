@@ -165,7 +165,7 @@ describe('taskRecord (T3)', () => {
     const task = read(printed, SET_LINKS);
     expect(task.files).toEqual([bytesOf(1), bytesOf(2), bytesOf(3), linkedBytes(10), linkedBytes(12, 'image/png'), linkedBytes(11, 'application/octet-stream')]);
     expect(isStoreRecord(taskRecord(printed, task, true, SET_LINKS))).toBe(true);
-    for (const set of [SET_LINKS - 1, 7, null]) expect(read(printed, set).files, String(set)).toEqual([bytesOf(1), bytesOf(2), bytesOf(3)]); // a reader before the links' version
+    for (const set of [SET_LINKS - 1, TASK_FILES_SET]) expect(read(printed, set).files, String(set)).toEqual([bytesOf(1), bytesOf(2), bytesOf(3)]); // a reader before the links' version
   });
 
   it('names the pin’s example task’s linked copies after its files', () => {
