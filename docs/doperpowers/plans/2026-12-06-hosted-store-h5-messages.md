@@ -251,7 +251,8 @@ Where the composite's clauses are seen: a message from a terminal session and fr
 - *The bundle takes the reader.* The daemon's bundle guard (`static`) holds that `mdast-util-from-markdown` is in mawsd's deferred endpoint chunks and not on its startup path. The kind reaches `messageNotice` only through `MessageJournal`.
 - *The kind's seams:* the endpoint hands it `journalDir()` and `removeJournal()`. It makes a new journal whenever the directory changes, and drops the one it holds at `enrollmentChanged()`. The seam is `messageExtras({ profile, defaultOn? })`; `defaultOn` stands in for the constant in its suite. M4 adds the spine and the door to it.
 - *The stamp's membership part* is the sessions the journal's streams name, with their access and resolved owners, and the machine's owners: a read depends on nothing else.
-- *Narrowings of MS4 to MS8:* `whose.project` is the message's own project. A private session whose owners do not resolve to between one and `STORE_OWNERS_MAX` members is left out of the private count. `news` is false where the link holds no state or the event names no valid writer and number. A body that fails `MessageBodySchema` stops the whole list, said once. A read that finds a notice's day ended since its stamp answers null and tells the watch, so the next pass does not wait for the slow one.
+- *Narrowings of MS4 to MS8:* `whose.project` is the message's own project. A private session whose owners do not resolve to between one and `STORE_OWNERS_MAX` members is left out of the private count. `news` is false where the link holds no state or the event names no valid writer and number. A body that fails `MessageBodySchema` stops the whole list, said once. A read reads the journal through `MessageJournal.held()` (the mark and the earliest lapse as memory holds them; null while a drop is owed), which loads, drops and tries nothing, so a read changes nothing; it answers null, and tells the watch, where the mark moved, a notice's day ended or a message's thirty days ended since its stamp, and the next stamp call prunes.
+- *The off kind asks the welcome too:* on a hub whose welcome does not list `store-waits` its stamp and read answer null, as the kind's that is on do; it empties the journal at start whatever the hub reads.
 - *Until M4,* `admit` refuses every press `malformed`, with no detail.
 - *Acceptance 5's "load no spine"* holds by construction in M3, which gives the kind no spine and no command. M4's door is the kind's first such dependency, so the spine stand-in that counts its loads belongs to M4's suite.
 
@@ -357,7 +358,7 @@ Before each pull request, on the pushed head (the Mac-only groups are run by the
 
     scripts/ci-gate.sh <sha> --gates static,unit,probes,unit:darwin,e2e:lane-a,e2e:remote,e2e:machines,e2e:supervisor-daemon
 
-and `e2e:desk-web-hub`, which the gate names for `endpoint.ts` and `index.ts` (it runs on the mini, so the dispatching session has it run).
+and `e2e:desk-web-hub`, which the gate names for `endpoint.ts` and `index.ts`, run by the controller on a hosted Mac (`scripts/ci-gate.sh . --gates e2e:desk-web-hub --lane hosted`, as it ran green for #1100).
 
 Those are the groups H2, FV2 and H4 named for `daemon.ts`, `endpoint.ts`, `endpoint-seam.ts` and RL10's link, which the second part edits. The first part touches Fleet Web's worker and the hub, so it runs `static,unit,probes` and `e2e:fleet-web`. `ci-gate` prints `missing e2e:<group>` for a group the change reaches and the call left out: its warnings on the head are the final word on groups. All are expected green with no edit to a spec, since the switch is off.
 
