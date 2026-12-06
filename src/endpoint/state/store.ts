@@ -7,7 +7,7 @@
 // directory until its write set is whole: while it is held nothing is moved aside, and the endpoint's start completes the
 // set from it (provision.ts). `unenroll` takes the directory back to unenrolled: the private keys destroyed, their ids
 // kept, the enrollment's other files moved to a `stale-<time>/` of its own (state/unenroll.ts).
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
@@ -38,7 +38,7 @@ import {
 import * as z from 'zod';
 import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-path';
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
-import { moveAnsweredAside, moveRecordsAside, moveStoreAside, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
+import { MESSAGES, moveAnsweredAside, moveRecordsAside, moveStoreAside, removeMessagesDirectory, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
 import type { ListBody } from '../store/list';
 import { FleetPaceSchema } from '../fleet/kept';
 
@@ -841,6 +841,8 @@ export class EndpointState {
       if (this.#authority === null) this.#setAuthority(authority);
       return false;
     }
+    // the message journal of the authority before is destroyed first: it holds text, and nothing of it is sent after
+    this.removeMessages();
     const moved = moveRecordsAside(this.dir, now) !== null;
     // the hosted store's files of the authority before: nothing of them is sent to the hub after
     if (moveStoreAside(this.dir, now) !== null) {
@@ -871,8 +873,8 @@ export class EndpointState {
   /**
    * Takes the directory back to unenrolled (`mawsd endpoint unenroll`, and `retire`'s local part; O14 M1): every private
    * key it holds, at its top and under each earlier `stale-*\/`, destroyed, their ids kept in the new `stale-<time>/`'s
-   * `keys.json`; the enrollment's files moved there; `signatures/`, `inbound/`, `policy.json`, `hosts.json` and the
-   * profile's `machine.json` kept.
+   * `keys.json`; the enrollment's files moved there; the message journal (`messages/`) destroyed; `signatures/`,
+   * `inbound/`, `policy.json`, `hosts.json` and the profile's `machine.json` kept.
    * The key ids are read before anything is touched; the pending provisioning's record goes first, so no crash can leave
    * a record that would write a destroyed key back.
    */
@@ -883,6 +885,7 @@ export class EndpointState {
     if (authority !== null) this.#setAuthority(authority);
     const ids = new Set<string>();
     for (const dir of [this.dir, ...staleDirectories(this.dir)]) for (const id of await privateKeyIds(dir)) ids.add(id);
+    this.removeMessages(); // destroyed, not set aside, before the enrollment is retired
     const aside = unenrollDirectory(this.dir, now, [...ids]);
     this.#machineKey = null;
     this.#ledger = null;
@@ -941,6 +944,31 @@ export class EndpointState {
       deleted.push(name);
     }
     return deleted;
+  }
+
+  /**
+   * The message journal's directory for the enrollment `of` (`messages/<digest of of>/`), which the journal makes at its
+   * first write: a journal is read only under the enrollment it was made under. Makes nothing.
+   */
+  messageJournalDir(of: StoreOf): string {
+    const named = createHash('sha256').update(JSON.stringify([of.org, of.hub, of.recoveryPub, of.ref])).digest('hex').slice(0, 32);
+    return join(this.dir, MESSAGES, named);
+  }
+
+  /**
+   * Destroys the message journal, every enrollment's (`messages/`), where it is a private directory of its own; makes
+   * nothing where there is none, and leaves a link, or a directory another uid owns or more open than 0700, as it is,
+   * said in the log. A journal that cannot be read is removed as any other. The message kind calls it when it is off;
+   * an unenrollment and a claim under another authority call it before the enrollment is retired.
+   */
+  removeMessages(): void {
+    this.#refuseWrites();
+    try {
+      if (removeMessagesDirectory(this.dir, this.#uid)) this.#log('endpoint: the message journal was removed');
+    } catch (error) {
+      if (!(error instanceof PrivatePathError)) throw error;
+      this.#log(`endpoint: ${MESSAGES}/ is not a private directory of its own (${error.reason}); left as it is`);
+    }
   }
 
   /**

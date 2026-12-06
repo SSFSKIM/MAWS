@@ -1,0 +1,382 @@
+// The message kind's journal (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS3, MS4 and MS6; M2's
+// "What it proves"): the endpoint's own record of sminos's `host` messages, kept by stream in the state directory, read
+// back the same after a restart, holding each number's first message and its notice as decided when it was taken; and
+// the state layer's removal of it.
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { journalFileName, MessageJournal, type HostMessage } from '../../src/endpoint/message/journal';
+import { syncFile } from '../../src/endpoint/state/files';
+import { EndpointState } from '../../src/endpoint/state/store';
+import { MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS, type JournaledMessage } from '../../src/shared/message-store/records';
+import { enrolledState, ENROLLED, scratch } from './store-rig';
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+});
+
+const T0 = Date.parse('2026-12-06T10:00:00.000Z');
+const DAY = 86_400_000;
+const PROJECT = '7a1d2c3b-2222-4222-8222-222222222222';
+const OTHER_PROJECT = '9c3e4d5f-3333-4333-8333-333333333333';
+const SESSION = '5e0c1f2a-1111-4111-8111-111111111111';
+const SECOND = '6f1d2e3b-4444-4444-8444-444444444444';
+const writer = (session: string) => `mini/${session}`;
+const ASK = 'Tests pass. ***Can I push to main?*** The diff is small.';
+const NEWS = { news: true, private: false };
+
+function host(seq: number, over: Partial<Record<string, unknown>> = {}, session: unknown = SESSION, project = PROJECT): HostMessage {
+  const event: Record<string, unknown> = { kind: 'message', writer: writer(typeof session === 'string' ? session : SESSION), seq, text: `Message ${seq}.`, from: 'release-train', ts: new Date(T0 - 60_000).toISOString(), src: `toolu_${seq}`, ...over };
+  return { project, session, event };
+}
+
+async function world() {
+  const dir = join(scratch(cleanups, 'maws-message-journal-'), 'endpoint');
+  await enrolledState(dir, ENROLLED);
+  const logs: string[] = [];
+  const state = EndpointState.open(dir, { log: (line) => void logs.push(line) });
+  const journalDir = state.messageJournalDir(state.storeOf()!);
+  const faults = { syncs: 0 };
+  const open = () =>
+    new MessageJournal({
+      dir: journalDir,
+      log: (line) => void logs.push(line),
+      sync: (path) => {
+        if (faults.syncs > 0) {
+          faults.syncs--;
+          throw new Error('the disk is full');
+        }
+        syncFile(path);
+      },
+    });
+  return { dir, state, journalDir, logs, faults, open, journal: open() };
+}
+
+const seqs = (journal: MessageJournal) => journal.streams().map((s) => [s.project, s.writer, s.messages.map((m) => m.seq)]);
+
+describe('taking a message', () => {
+  it('journals it by stream, in rising number, its body as MS4 reads it', async () => {
+    const w = await world();
+    expect(w.journal.readable()).toBe(true);
+    expect(fs.existsSync(w.journalDir)).toBe(false);
+    expect(w.journal.take(host(5), NEWS, T0)).toBe(true);
+    expect(w.journal.take(host(3), NEWS, T0)).toBe(true);
+    expect(w.journal.take(host(1, {}, SECOND), NEWS, T0)).toBe(true);
+    expect(w.journal.take(host(2, {}, SESSION, OTHER_PROJECT), NEWS, T0)).toBe(true);
+    expect(seqs(w.journal)).toEqual([
+      [PROJECT, writer(SESSION), [3, 5]],
+      [PROJECT, writer(SECOND), [1]],
+      [OTHER_PROJECT, writer(SESSION), [2]],
+    ]);
+    const stream = w.journal.streams().find((s) => s.project === PROJECT && s.writer === writer(SESSION))!;
+    expect(stream.session).toBe(SESSION);
+    expect(stream.messages[0]).toEqual<JournaledMessage>({
+      project: PROJECT,
+      writer: writer(SESSION),
+      seq: 3,
+      session: SESSION,
+      from: 'release-train',
+      text: 'Message 3.',
+      at: new Date(T0 - 60_000).toISOString(),
+      src: 'toolu_3',
+      journaled: new Date(T0).toISOString(),
+      notice: null,
+    });
+    expect((fs.statSync(w.journalDir).mode & 0o777).toString(8)).toBe('700');
+    expect((fs.statSync(join(w.journalDir, journalFileName(PROJECT))).mode & 0o777).toString(8)).toBe('600');
+  });
+
+  it("takes a time ahead of the machine's clock, or none that reads, as the moment it is journaled", async () => {
+    const w = await world();
+    w.journal.take(host(1, { ts: new Date(T0 + 60_000).toISOString() }), NEWS, T0);
+    w.journal.take(host(2, { ts: 'yesterday-ish' }), NEWS, T0);
+    w.journal.take(host(3, { ts: undefined, from: 7, src: { id: 1 } }), NEWS, T0);
+    const [one, two, three] = w.journal.streams()[0]!.messages;
+    expect([one!.at, two!.at, three!.at]).toEqual([new Date(T0).toISOString(), new Date(T0).toISOString(), new Date(T0).toISOString()]);
+    expect([three!.from, three!.src]).toEqual(['', null]);
+  });
+
+  it('cuts a `from` before its 64th unit where that is half a surrogate pair', async () => {
+    const w = await world();
+    w.journal.take(host(1, { from: `${'a'.repeat(63)}😀b`, text: ASK }), NEWS, T0);
+    const [message] = w.journal.streams()[0]!.messages;
+    expect(message!.from).toBe('a'.repeat(63));
+    expect(message!.notice).toEqual({ line: 'Can I push to main?', alias: 'a'.repeat(63) });
+  });
+
+  it.each<[string, HostMessage]>([
+    ['a session that is not its writer’s', host(1, { writer: writer(SECOND) })],
+    ['a seq of 0', host(0)],
+    ['a seq that is no integer', host(1.5)],
+    ['a session of 129 characters', host(1, {}, 's'.repeat(129))],
+    ['an empty text', host(1, { text: '' })],
+    ['a text that is no string', host(1, { text: ['a'] })],
+    ['an id past the bound', host(10, {}, 's'.repeat(128), 'p'.repeat(64))],
+    ['a project that is no store name', host(1, {}, SESSION, 'a project')],
+    ['an event of another kind', host(1, { kind: 'question' })],
+    ['a text with a lone surrogate', host(1, { text: 'half \ud83d a pair' })],
+    ['a from with a lone surrogate', host(1, { from: 'alias\udc00' })],
+    ['a src with a lone surrogate', host(1, { src: '\ud800toolu' })],
+  ])('passes by %s, says so once, and takes a valid message beside it', async (_name, bad) => {
+    const w = await world();
+    const mark = w.journal.mark();
+    expect(w.journal.take(bad, NEWS, T0)).toBe(false);
+    expect(w.journal.take(bad, NEWS, T0)).toBe(false);
+    expect(w.journal.mark()).toBe(mark);
+    expect(w.logs.filter((line) => line.includes('passes by'))).toHaveLength(1);
+    expect(w.journal.take(host(2), NEWS, T0)).toBe(true);
+    expect(seqs(w.journal)).toEqual([[PROJECT, writer(SESSION), [2]]]);
+  });
+
+  it('does not keep a message whose thirty days have passed when it arrives', async () => {
+    const w = await world();
+    expect(w.journal.take(host(1, { ts: new Date(T0 - MESSAGE_KEPT_MS).toISOString() }), NEWS, T0)).toBe(false);
+    expect(w.journal.take(host(2, { ts: new Date(T0 - MESSAGE_KEPT_MS + 1).toISOString() }), NEWS, T0)).toBe(true);
+    expect(seqs(w.journal)).toEqual([[PROJECT, writer(SESSION), [2]]]);
+  });
+});
+
+describe('a message never changes', () => {
+  it('the same event again changes nothing, and another event at a held number is passed by and said once', async () => {
+    const w = await world();
+    const changes: number[] = [];
+    w.journal.onChange(() => changes.push(1));
+    expect(w.journal.take(host(4, { text: ASK }), NEWS, T0)).toBe(true);
+    const mark = w.journal.mark();
+    expect(w.journal.take(host(4, { text: ASK }), NEWS, T0 + 1000)).toBe(false);
+    expect(w.logs.some((line) => line.includes('another message'))).toBe(false);
+    expect(w.journal.take(host(4, { text: 'Rewritten.' }), NEWS, T0)).toBe(false);
+    expect(w.journal.take(host(4, { text: 'Rewritten again.' }), NEWS, T0)).toBe(false);
+    expect(w.logs.filter((line) => line.includes('another message'))).toHaveLength(1);
+    expect(w.journal.mark()).toBe(mark);
+    expect(changes).toHaveLength(1);
+    expect(w.journal.streams()[0]!.messages[0]!.text).toBe(ASK);
+  });
+});
+
+describe('the notice, decided once', () => {
+  it('is kept where the message is news, public and bold-italic, with its alias, and read back the same', async () => {
+    const w = await world();
+    w.journal.take(host(1, { text: ASK }), NEWS, T0);
+    w.journal.take(host(2, { text: ASK, from: '' }), NEWS, T0);
+    w.journal.take(host(3, { text: 'No ask here, **bold** only.' }), NEWS, T0);
+    const notices = () => w.journal.streams()[0]!.messages.map((m) => m.notice);
+    expect(notices()).toEqual([{ line: 'Can I push to main?', alias: 'release-train' }, { line: 'Can I push to main?' }, null]);
+    expect(w.open().streams()[0]!.messages.map((m) => m.notice)).toEqual(notices());
+  });
+
+  it('is none for a message taken as not news, or under a private session, and stays none after a restart', async () => {
+    const w = await world();
+    w.journal.take(host(1, { text: ASK }), { news: false, private: false }, T0);
+    w.journal.take(host(2, { text: ASK }), { news: true, private: true }, T0);
+    expect(w.journal.streams()[0]!.messages.map((m) => m.notice)).toEqual([null, null]);
+    w.journal.take(host(2, { text: ASK }), NEWS, T0);
+    expect(w.open().streams()[0]!.messages.map((m) => m.notice)).toEqual([null, null]);
+  });
+});
+
+describe('the mark', () => {
+  it('is the same for the same content, and read back the same after the process ended', async () => {
+    const w = await world();
+    const empty = w.journal.mark();
+    expect(empty).toMatch(/^[0-9a-f]{64}$/);
+    w.journal.take(host(2), NEWS, T0);
+    w.journal.take(host(1), NEWS, T0);
+    const mark = w.journal.mark();
+    expect(mark).not.toBe(empty);
+    expect(w.open().mark()).toBe(mark);
+    const other = await world();
+    other.journal.take(host(1, { text: 'Other words, same number.' }), NEWS, T0 + DAY);
+    other.journal.take(host(2), NEWS, T0);
+    expect(other.journal.mark()).toBe(mark);
+  });
+
+  it('does not count a message appended and not yet synced', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    const mark = w.journal.mark();
+    const changes: number[] = [];
+    w.journal.onChange(() => changes.push(1));
+    w.faults.syncs = 1;
+    expect(w.journal.take(host(2), NEWS, T0)).toBe(false);
+    expect(w.journal.mark()).toBe(mark);
+    expect(changes).toEqual([]);
+    expect(w.logs.some((line) => line.includes('could not be written'))).toBe(true);
+    // sminos's resend brings it again, and it is taken once
+    expect(w.journal.take(host(2), NEWS, T0)).toBe(true);
+    expect(w.open().streams()[0]!.messages.map((m) => m.seq)).toEqual([1, 2]);
+  });
+});
+
+describe('the bounds', () => {
+  it('drops what is past its thirty days, moving the mark and telling only where it dropped something', async () => {
+    const w = await world();
+    w.journal.take(host(1, { ts: new Date(T0 - 10 * DAY).toISOString() }), NEWS, T0);
+    w.journal.take(host(2, { ts: new Date(T0 - DAY).toISOString() }), NEWS, T0);
+    const changes: number[] = [];
+    w.journal.onChange(() => changes.push(1));
+    const mark = w.journal.mark();
+    w.journal.prune(T0 + 19 * DAY);
+    expect(w.journal.mark()).toBe(mark);
+    expect(changes).toEqual([]);
+    w.journal.prune(T0 + 20 * DAY);
+    expect(w.journal.mark()).not.toBe(mark);
+    expect(changes).toEqual([1]);
+    expect(seqs(w.journal)).toEqual([[PROJECT, writer(SESSION), [2]]]);
+    expect(seqs(w.open())).toEqual([[PROJECT, writer(SESSION), [2]]]);
+    w.journal.prune(T0 + 29 * DAY);
+    expect(w.journal.streams()).toEqual([]);
+    expect(fs.existsSync(join(w.journalDir, journalFileName(PROJECT)))).toBe(false);
+    expect(w.open().streams()).toEqual([]);
+  });
+
+  it(`keeps at most ${MESSAGE_KEPT_MAX} a project, the oldest dropped, and moves the mark only where it drops one`, async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0); // makes the directory
+    const line = (seq: number): JournaledMessage => ({
+      project: PROJECT,
+      writer: writer(SESSION),
+      seq,
+      session: SESSION,
+      from: '',
+      text: `Message ${seq}.`,
+      at: new Date(T0 - DAY + seq * 1000).toISOString(),
+      src: null,
+      journaled: new Date(T0).toISOString(),
+      notice: null,
+    });
+    const seeded = Array.from({ length: MESSAGE_KEPT_MAX }, (_, i) => `${JSON.stringify({ v: 1, ...line(i + 1) })}\n`).join('');
+    fs.writeFileSync(join(w.journalDir, journalFileName(PROJECT)), seeded, { mode: 0o600 });
+    const journal = w.open();
+    journal.take(host(1, {}, SESSION, OTHER_PROJECT), NEWS, T0); // another project's bound is its own
+    const mark = journal.mark();
+    // older than every message held: not kept
+    expect(journal.take(host(9000, { ts: new Date(T0 - 2 * DAY).toISOString() }), NEWS, T0)).toBe(false);
+    expect(journal.mark()).toBe(mark);
+    // newer: kept, and the oldest goes
+    expect(journal.take(host(9001), NEWS, T0)).toBe(true);
+    expect(journal.mark()).not.toBe(mark);
+    const held = journal.streams().find((s) => s.writer === writer(SESSION))!.messages.map((m) => m.seq);
+    expect(held).toHaveLength(MESSAGE_KEPT_MAX);
+    expect(held[0]).toBe(2);
+    expect(held.at(-1)).toBe(9001);
+    expect(w.open().mark()).toBe(journal.mark());
+  });
+});
+
+describe('a journal that cannot be read', () => {
+  it('takes nothing and gives no mark where a line does not hold its shape, and leaves the file as it was', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    const path = join(w.journalDir, journalFileName(PROJECT));
+    fs.appendFileSync(path, `${JSON.stringify({ v: 1, project: PROJECT, seq: 2 })}\n`);
+    const before = fs.readFileSync(path, 'utf8');
+    const journal = w.open();
+    expect(journal.readable()).toBe(false);
+    expect(journal.mark()).toBeNull();
+    expect(journal.take(host(3), NEWS, T0)).toBe(false);
+    expect(journal.streams()).toEqual([]);
+    journal.prune(T0 + 40 * DAY);
+    expect(journal.readable()).toBe(false);
+    expect(fs.readFileSync(path, 'utf8')).toBe(before);
+    expect(w.logs.filter((line) => line.includes('cannot be read'))).toHaveLength(1);
+  });
+
+  it('is unreadable where a file there is not private, or is no journal file', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    const path = join(w.journalDir, journalFileName(PROJECT));
+    fs.chmodSync(path, 0o644);
+    expect(w.open().readable()).toBe(false);
+    fs.chmodSync(path, 0o600);
+    expect(w.open().readable()).toBe(true);
+    fs.writeFileSync(join(w.journalDir, 'notes.txt'), 'x', { mode: 0o600 });
+    expect(w.open().readable()).toBe(false);
+  });
+
+  it('reads a torn last write as nothing, and is readable', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    fs.appendFileSync(join(w.journalDir, journalFileName(PROJECT)), '{"v":1,"proj');
+    const journal = w.open();
+    expect(journal.readable()).toBe(true);
+    expect(seqs(journal)).toEqual([[PROJECT, writer(SESSION), [1]]]);
+    expect(journal.take(host(2), NEWS, T0)).toBe(true);
+    expect(seqs(w.open())).toEqual([[PROJECT, writer(SESSION), [1, 2]]]);
+  });
+
+  it('is read again once the owner removed it, and is then a new, empty one', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    fs.appendFileSync(join(w.journalDir, journalFileName(PROJECT)), 'not json\n');
+    const journal = w.open();
+    expect(journal.readable()).toBe(false);
+    fs.rmSync(w.journalDir, { recursive: true });
+    expect(journal.readable()).toBe(true);
+    expect(journal.take(host(2), NEWS, T0)).toBe(true);
+    expect(seqs(journal)).toEqual([[PROJECT, writer(SESSION), [2]]]);
+  });
+});
+
+describe("the state layer's removal", () => {
+  it('takes the files of a journal it made, and every enrollment’s', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    const stray = join(w.dir, 'messages', 'f'.repeat(32));
+    fs.mkdirSync(stray, { mode: 0o700 });
+    w.state.removeMessages();
+    expect(fs.existsSync(join(w.dir, 'messages'))).toBe(false);
+    expect(w.logs.some((line) => line.includes('the message journal was removed'))).toBe(true);
+  });
+
+  it('makes no directory where there is none', async () => {
+    const w = await world();
+    w.state.removeMessages();
+    expect(fs.existsSync(join(w.dir, 'messages'))).toBe(false);
+    expect(fs.existsSync(w.journalDir)).toBe(false);
+  });
+
+  it('leaves a link alone, and what it points at', async () => {
+    const w = await world();
+    const elsewhere = join(w.dir, '..', 'elsewhere');
+    fs.mkdirSync(elsewhere, { mode: 0o700 });
+    fs.writeFileSync(join(elsewhere, 'kept.txt'), 'kept', { mode: 0o600 });
+    fs.symlinkSync(elsewhere, join(w.dir, 'messages'));
+    w.state.removeMessages();
+    expect(fs.lstatSync(join(w.dir, 'messages')).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(join(elsewhere, 'kept.txt'), 'utf8')).toBe('kept');
+    expect(w.logs.some((line) => line.includes('left as it is'))).toBe(true);
+    // and a journal under it neither reads nor writes through it
+    expect(w.open().readable()).toBe(false);
+    expect(w.journal.take(host(1), NEWS, T0)).toBe(false);
+    expect(fs.readdirSync(elsewhere)).toEqual(['kept.txt']);
+  });
+
+  it('removes a journal that cannot be read as it removes any other', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    fs.appendFileSync(join(w.journalDir, journalFileName(PROJECT)), 'not json\n');
+    w.state.removeMessages();
+    expect(fs.existsSync(join(w.dir, 'messages'))).toBe(false);
+  });
+
+  it('destroys the journal at an unenrollment, setting nothing of it aside, and at a claim under another authority', async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    const { aside } = await w.state.unenroll(T0);
+    expect(fs.existsSync(join(w.dir, 'messages'))).toBe(false);
+    expect(fs.existsSync(join(aside, 'messages'))).toBe(false);
+    const again = await world();
+    again.journal.take(host(1), NEWS, T0);
+    again.state.claimRecords({ org: 'org-next', hub: ENROLLED.hub, recoveryPub: 'recovery-two' }, T0);
+    expect(fs.existsSync(join(again.dir, 'messages'))).toBe(false);
+  });
+
+  it('names the enrollment in the journal’s directory', async () => {
+    const w = await world();
+    const of = w.state.storeOf()!;
+    expect(w.state.messageJournalDir({ ...of, ref: 'mref-store-0000002' })).not.toBe(w.journalDir);
+    expect(w.state.messageJournalDir({ ...of })).toBe(w.journalDir);
+  });
+});
