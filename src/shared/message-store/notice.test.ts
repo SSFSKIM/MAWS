@@ -2,7 +2,7 @@
 // a notice only where its Markdown, read as the transcript draws it, holds bold italics, and its line is the sentence
 // that holds the first of them.
 import { describe, expect, it } from 'vitest';
-import { cutUnits, messageNotice } from './notice';
+import { cutUnits, messageNotice, NOTICE_NEST_MAX } from './notice';
 
 const line = (text: string) => messageNotice(text)?.line ?? null;
 
@@ -94,12 +94,51 @@ describe('its line', () => {
 
 describe('a deeply nested text', () => {
   // Valid Markdown nested deeper than a recursive walk's stack (MAWS's M2 review): read whole, with no throw.
-  it('is read through 10,000 block quotes', () => {
-    expect(line(`${'>'.repeat(10_000)} Deep. ***Still read?*** Yes.`)).toBe('Still read?');
+  it(`is read through ${NOTICE_NEST_MAX} block quotes`, () => {
+    expect(line(`${'>'.repeat(NOTICE_NEST_MAX)} Deep. ***Still read?*** Yes.`)).toBe('Still read?');
   });
 
-  it('is read through emphasis nested a thousand deep inside 10,000 block quotes', () => {
-    expect(line(`${'>'.repeat(10_000)} ${'*'.repeat(2_000)}x${'*'.repeat(2_000)} and ***this***.`)).toBe(`x and this.`);
+  it('is read through emphasis nested fifty deep inside block quotes', () => {
+    expect(line(`${'>'.repeat(NOTICE_NEST_MAX)} ${'*'.repeat(NOTICE_NEST_MAX)}x${'*'.repeat(NOTICE_NEST_MAX)} and ***this***.`)).toBe('x and this.');
+  });
+
+  it(`is read through ${NOTICE_NEST_MAX} list markers on one line`, () => {
+    expect(line(`${'- '.repeat(NOTICE_NEST_MAX)}Deep. ***Still read?***`)).toBe('Still read?');
+  });
+
+  it('notifies beside a divider of three hundred stars or underscores', () => {
+    expect(line(`Above.\n\n${'*'.repeat(300)}\n\nTests pass. ***Can I push?***`)).toBe('Can I push?');
+    expect(line(`${'_'.repeat(300)}\n***Can I push?***`)).toBe('Can I push?');
+    expect(line(`> ${'* '.repeat(300)}\n\n***Can I push?***`)).toBe('Can I push?');
+  });
+});
+
+describe('a text nested past the cap', () => {
+  // The parser's time grows faster than its input with nesting (10,000 nested list items took 16 s): such a text is
+  // not parsed, and gives no notice.
+  const timed = (text: string) => {
+    const started = performance.now();
+    const answer = messageNotice(text);
+    return { answer, ms: performance.now() - started };
+  };
+
+  it.each([
+    ['10,000 block quotes', `${'>'.repeat(10_000)} ***x***`],
+    ['a run of 10,000 stars each side', `${'*'.repeat(10_000)}x${'*'.repeat(10_000)}`],
+    ['10,000 list markers', `${'- '.repeat(10_000)}***x***`],
+    ['10,000 numbered list markers', `${'1. '.repeat(10_000)}***x***`],
+    ['10,000 underscores each side', `${'_'.repeat(10_000)}x${'_'.repeat(10_000)} ***y***`],
+  ])('%s answers none, quickly', (_name, text) => {
+    const { answer, ms } = timed(text);
+    expect(answer).toBeNull();
+    expect(ms).toBeLessThan(200);
+  });
+
+  it(`is past it at ${NOTICE_NEST_MAX + 1}, by markers on a line or by a run`, () => {
+    expect(messageNotice(`${'>'.repeat(NOTICE_NEST_MAX + 1)} ***x***`)).toBeNull();
+    expect(messageNotice(`${'- '.repeat(NOTICE_NEST_MAX + 1)}***x***`)).toBeNull();
+    expect(messageNotice(`${'  '.repeat(NOTICE_NEST_MAX + 1)}- ***x***`)).toBeNull();
+    expect(messageNotice(`***x*** then ${'*'.repeat(NOTICE_NEST_MAX + 1)}y`)).toBeNull();
   });
 });
 

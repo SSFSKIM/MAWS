@@ -9,12 +9,19 @@
 // code span's or block's text is `inlineCode` or `code`, and a line of stars is a `thematicBreak`. No GFM or math syntax
 // is read (the package has neither), so a table is a paragraph and display math is Markdown (the document's Limits).
 //
+// The parser's time grows faster than its input with nesting (10,000 nested list items on one line took 16 s, 10,000
+// stars each side of a word 4 s), and the journal reads a notice in the daemon's own turn. So a text nested past
+// `NOTICE_NEST_MAX`, by a line's leading containers or by a run of `*` or `_`, is not parsed and gives no notice: a cheap
+// look that errs toward none, since an ask that deep is not one a person wrote.
+//
 // Pure: no Node builtin and no DOM, so Fleet Web can mark the same words. Whether a message is news, and its alias, are
 // the journal's caller's, not this module's.
 import { fromMarkdown } from 'mdast-util-from-markdown';
 
 /** What a notice's line is cut to (`isStoreNotice`): UTF-16 units. */
 export const NOTICE_LINE_MAX = 240;
+/** The deepest a text may nest, by a line's leading containers or a run of `*` or `_`, and still be read for a notice. */
+export const NOTICE_NEST_MAX = 100;
 
 const NO_HTML = [{ disable: { null: ['htmlFlow', 'htmlText'] } }];
 
@@ -26,6 +33,50 @@ type MdNode = { type: string; value?: unknown; alt?: unknown; children?: MdNode[
 type MdText = MdNode & { value: string };
 
 const WHITE = /\s/;
+/** A thematic break from where it is tried (sticky): three or more of one of `*`, `_`, `-`, with blanks between, to the line's end. */
+const BREAK = /(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})\r?$/y;
+/** A list item's marker from where it is tried (sticky), followed by a blank or the line's end. */
+const MARKER = /(?:[-+*]|[0-9]{1,9}[.)])(?=[ \t\r]|$)/y;
+const LONG_RUN = new RegExp(`\\*{${NOTICE_NEST_MAX + 1},}|_{${NOTICE_NEST_MAX + 1},}`);
+
+/**
+ * Whether a text nests past `NOTICE_NEST_MAX`, roughly as CommonMark would nest it: on some line, its leading indent (a
+ * level for each two columns, a tab four) and its leading block quote and list markers together; or a run of `*` or `_`
+ * longer than the cap on a line that is not a thematic break, so that a long divider never silences an ask beside it.
+ */
+function tooNested(text: string): boolean {
+  for (const line of text.split('\n')) {
+    let i = 0;
+    let indent = 0;
+    for (; i < line.length && (line[i] === ' ' || line[i] === '\t'); i++) indent += line[i] === '\t' ? 4 : 1;
+    let depth = Math.floor(indent / 2);
+    let divider = false;
+    // where the line's tail of only break characters and blanks begins: a break is tried only from there, so a line of
+    // markers is read once and not again at each of them
+    let tail = line.length;
+    while (tail > 0 && '*_- \t\r'.includes(line[tail - 1]!)) tail--;
+    for (;;) {
+      if (depth > NOTICE_NEST_MAX) return true;
+      while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;
+      if (line[i] === '>') {
+        depth++;
+        i++;
+        continue;
+      }
+      BREAK.lastIndex = i;
+      if (i >= tail && BREAK.test(line)) {
+        divider = true;
+        break;
+      }
+      MARKER.lastIndex = i;
+      if (!MARKER.test(line)) break;
+      depth++;
+      i = MARKER.lastIndex;
+    }
+    if (!divider && LONG_RUN.test(line)) return true;
+  }
+  return false;
+}
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
 
 /** `text` cut to `max` UTF-16 units, never through a surrogate pair (as the board's `cutTitle`). */
@@ -92,8 +143,9 @@ function flatten(block: MdNode, node: MdText): { text: string; at: number } {
   return { text: text.trim(), at: at - lead };
 }
 
-/** MS6: the line of the sentence that holds the text's first bold italics; null where it holds none. */
+/** MS6: the line of the sentence that holds the text's first bold italics; null where it holds none, or nests past `NOTICE_NEST_MAX`. */
 export function messageNotice(text: string): { line: string } | null {
+  if (tooNested(text)) return null;
   const found = firstBoldItalic(fromMarkdown(text, { extensions: NO_HTML }) as unknown as MdNode);
   if (found === null) return null;
   const block = flatten(found.block, found.node);
