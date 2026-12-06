@@ -3,9 +3,20 @@
 // (P21), whether MAWS on this machine wakes a MAWS-run session (P12), whether the door takes a reopen (the Task Board's
 // B6, §28, W19), and how to open a web link. The page's host is
 // apps/sheet-page/src/board/host.ts; the app's (B3) and the phone's (B4) bring their own.
+//
+// The Task Board's B7 (§35, Y18): a surface that reads a task's files over its own authenticated path gives `file`, the
+// attached-file component's host (@shared/attached-files/host); one that gives none draws each file by its name (K34).
+// And (§36, Y24, Y27): a surface that serves a frame's document at an address of its own gives `frame` and `open`, the
+// sealed frame component's host (@shared/sealed-frame/host); one that gives none draws each block as its source (K37).
+// And (§37, Y23, Y32, Y35): a surface that stages a file over its own path gives `stage`, and says in `takesFiles` whether
+// the connection a line would go out on takes files. A card offers attaching only where both hold; a staging is asked of
+// none that does not take files, and a line with files, new or sent before, goes out only while it does: one held so
+// stays as it was under its key.
+import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
+import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 
-export interface TaskBoardHost {
+export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost>, Partial<AttachedStageHost> {
   newKey(): string; // a UUID in lower case; from crypto.getRandomValues where the surface has no randomUUID (T21)
   act(line: BoardActLine): Promise<BoardActResult>; // one press, one line
   current(task: string): boolean; // P21: the surface has read this task on the connection it would send on; a card whose task is not current offers no act
@@ -15,5 +26,20 @@ export interface TaskBoardHost {
   // is true, and is not held to `current`: a closed card shows no choice the asker's state could move, and the door's
   // revision check guards it
   readonly takesReopen: boolean;
-  openLink(url: string): void; // an http or https link; no other link reaches a host
+  // B7's Y23: a board read carrying the set's version 7 or more and the service's word that it takes files was started and
+  // applied in the present generation of the connection a line would go out on; read when a card is drawn, at a choice
+  // of a file and at a press, as `takesReopen` is
+  readonly takesFiles: boolean;
+  openLink(url: string): void; // an http or https link; no other link reaches a host but through `openPath`
+  // B7c (MAWS issue 1055): a surface that opens a file on its machine as a transcript's path link does (the app) gives
+  // `openPath`, handed a card's path link's path and line as the transcript's chip reads them (an image's source, its
+  // path alone), and the engine session that wrote the words the link stands in, as the task records it (the body's
+  // asker, a comment's author), for a relative path to resolve against its working folder; one that gives none draws a
+  // path link refused, its title saying it opens in the app. A link naming one of the task's files needs neither: it
+  // opens through `file`. `options.main`: a Command-click's, the main area rather than beside the chat, as the chip's.
+  openPath?(path: string, line: number | undefined, session: string, options?: { main?: boolean }): void;
+  // B7c: whether the engine session that wrote a card's words is one this machine holds, which a relative path resolves
+  // against; where it is not, a relative path link is drawn refused, its title saying so, and an absolute one still opens
+  // (`openPath`). Absent: every path link opens as `openPath` says.
+  writerHere?(session: string): boolean;
 }

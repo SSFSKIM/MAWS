@@ -2,8 +2,11 @@
 // a new line goes out only for a task read on the present connection, a line sent before goes again as it was, the
 // wake word is the board's last read's, and a key is a lower-case UUID made without a secure context's API (T21).
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { commentLine, doneLine, reopenLine } from '@shared/task-board/lines';
+import type { StageAnswer } from '@shared/attached-files/stage';
+import { commentLine, doneLine, lineText, reopenLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
+import type { BoardApi } from '../api';
+import { BOARD_WORDS } from '../../../../src/renderer/src/task-board';
 import { pageBoardHost } from './host';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
@@ -12,11 +15,11 @@ const APPLIED: BoardActResult = { ok: true, verdicts: [{ v: 1, key: KEY, act: 'd
 
 const BUSY: BoardActResult = { ok: false, why: 'busy', message: 'The board is busy.' };
 
-function harness(current: (task: string) => boolean = () => true, wakesMaws = () => false, answer: () => BoardActResult = () => APPLIED, takesReopen = () => true) {
+function harness(current: (task: string) => boolean = () => true, wakesMaws = () => false, answer: () => BoardActResult = () => APPLIED, takesReopen = () => true, takesFiles = () => true) {
   const sent: BoardActLine[][] = [];
   let pairing = 0;
-  const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())) };
-  return { host: pageBoardHost({ api, current, pairing: () => pairing, wakesMaws, takesReopen }), api, sent, repair: () => void (pairing += 1) };
+  const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())), file: vi.fn(), frame: vi.fn(), stage: vi.fn() };
+  return { host: pageBoardHost({ api, current, pairing: () => pairing, link: () => 0, wakesMaws, takesReopen, takesFiles }), api, sent, repair: () => void (pairing += 1) };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -148,8 +151,167 @@ describe('the page’s board host', () => {
 
   it('opens a link in a new tab with no opener and no referrer', () => {
     const open = vi.fn();
-    const host = pageBoardHost({ api: { act: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false, open });
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, open });
     host.openLink('https://console.example.com/login');
     expect(open).toHaveBeenCalledWith('https://console.example.com/login', '_blank', 'noopener,noreferrer');
+  });
+});
+
+// The Task Board's B7 (§35, Y18): a file's bytes drawn from an object URL the card releases
+describe('the page’s board host’s files', () => {
+  const ID = 'cd'.repeat(32);
+  const files = (answer: Awaited<ReturnType<BoardApi['file']>>) => {
+    const file = vi.fn(async () => answer);
+    return { host: pageBoardHost({ api: { act: vi.fn(), file, frame: vi.fn(), stage: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false }), file };
+  };
+
+  it('asks the api for the file under the card’s signal and answers an object URL of its bytes, which release revokes', async () => {
+    const bytes = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
+    const { host, file } = files({ ok: true, kind: 'image/png', bytes });
+    const create = vi.spyOn(URL, 'createObjectURL');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
+    const signal = new AbortController().signal;
+    const load = await host.file(ID, 'image/png', signal);
+    expect(file).toHaveBeenCalledWith(ID, signal);
+    if (!load.ok) throw new Error('not loaded');
+    expect(load.url).toMatch(/^blob:/);
+    expect(create).toHaveBeenCalledWith(bytes); // the bytes as they came, already of the kind
+    load.release();
+    expect(revoke).toHaveBeenCalledWith(load.url);
+  });
+
+  it('answers gone for bytes the service read as another kind than the record’s, or past the kind’s bound, and passes on what the api answered', async () => {
+    expect(await files({ ok: true, kind: 'video/mp4', bytes: new Blob([new Uint8Array(4)]) }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await files({ ok: true, kind: 'image/png', bytes: new Blob([new Uint8Array(16 * 1024 * 1024 + 1)]) }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await files({ ok: false, why: 'gone' }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await files({ ok: false, why: 'failed' }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+  });
+});
+
+// The Task Board's B7 (§36, Y25, Y27): a frame at a ticket minted for its document, and a frame's link opened as a body's
+describe('the page’s board host’s frames', () => {
+  const URL_OF_FRAME = `http://sealed-frame.localhost:4123/${'A'.repeat(43)}`;
+
+  it('mints a ticket for each document it is handed, one call a frame, and answers its address; a refusal is no address', async () => {
+    const frame = vi.fn<BoardApi['frame']>(async () => ({ ok: true, url: URL_OF_FRAME }));
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame, stage: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false });
+    const first = await host.frame('<p>one</p>');
+    const second = await host.frame('<p>one</p>');
+    expect(frame.mock.calls).toEqual([['<p>one</p>'], ['<p>one</p>']]); // none reused
+    expect(first).toMatchObject({ ok: true, url: URL_OF_FRAME });
+    if (first.ok) first.release(); // forgets it: nothing is asked of the page server
+    expect(second.ok).toBe(true);
+    expect(frame).toHaveBeenCalledTimes(2);
+    frame.mockResolvedValueOnce({ ok: false, why: 'failed' });
+    expect(await host.frame('<p>two</p>')).toEqual({ ok: false });
+  });
+
+  it('opens a frame’s link as a body’s: a new tab with no opener and no referrer', () => {
+    const open = vi.fn();
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, open });
+    host.open('https://example.com/a');
+    expect(open).toHaveBeenCalledWith('https://example.com/a', '_blank', 'noopener,noreferrer');
+  });
+});
+
+// The Task Board's B7 (§37, Y23, Y35; J1 b): a file staged one at a time, a busy waited out; nothing of a file asked
+// while the connection does not take files; a line with files, new or sent before, held while it does not
+describe('the page’s board host’s files', () => {
+  const FILE = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])]);
+  const STAGED = { ok: true as const, file: { id: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', kind: 'image/png' as const, bytes: 8 } };
+  const WITH_FILE = commentLine({ key: KEY, task: 't1', text: '', wake: null, files: [{ id: STAGED.file.id, name: 'shot.png' }] });
+
+  function staging(takesFiles: () => boolean, answers: StageAnswer[], at = { pairing: 0, link: 0 as number | null }, wait: (ms: number) => Promise<void> = () => Promise.resolve()) {
+    const stage = vi.fn<(file: Blob) => Promise<StageAnswer>>(() => Promise.resolve(answers.shift() ?? STAGED));
+    const waits: number[] = [];
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage }, current: () => true, pairing: () => at.pairing, link: () => at.link, wakesMaws: () => false, takesReopen: () => true, takesFiles, wait: (ms) => (waits.push(ms), wait(ms)) });
+    return { host, stage, waits };
+  }
+
+  it('stages a file through the page’s route while the connection takes files, and says it does', async () => {
+    let takes = true;
+    const { host, stage } = staging(() => takes, []);
+    expect(host.takesFiles).toBe(true);
+    expect(await host.stage(FILE)).toEqual(STAGED);
+    expect(stage).toHaveBeenCalledWith(FILE);
+    takes = false;
+    expect(host.takesFiles).toBe(false);
+    expect(await host.stage(FILE)).toMatchObject({ ok: false, why: 'failed' });
+    expect(stage, 'nothing asked of a connection that does not take files').toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a staging answered busy again after a wait, one staging at a time (J1 b)', async () => {
+    const { host, stage, waits } = staging(() => true, [{ ok: false, why: 'busy', message: 'busy' }]);
+    const first = host.stage(FILE);
+    const second = host.stage(FILE);
+    expect(await first).toEqual(STAGED);
+    expect(await second).toEqual(STAGED);
+    expect(stage).toHaveBeenCalledTimes(3);
+    expect(waits).toHaveLength(1);
+  });
+
+  it('sends no line with files while the connection does not take them, new or sent before, and sends it as it was once it does (Y35)', async () => {
+    let takes = false;
+    const { host, sent, api } = harness(() => true, () => false, () => ({ ok: false, why: 'failed', message: 'no answer' }), () => true, () => takes);
+    expect(await host.act(WITH_FILE)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.filesWait });
+    expect(api.act).not.toHaveBeenCalled();
+    takes = true;
+    await host.act(WITH_FILE); // sent, its answer lost
+    takes = false;
+    expect(await host.act({ ...WITH_FILE, text: 'changed' })).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.filesWait });
+    expect(sent).toHaveLength(1);
+    takes = true;
+    await host.act({ ...WITH_FILE, text: 'changed' });
+    expect(sent.map((lines) => lineText(lines[0]!))).toEqual([lineText(WITH_FILE), lineText(WITH_FILE)]);
+  });
+
+  it('sends a line with no files whether or not the connection takes files', async () => {
+    const { host, sent } = harness(() => true, () => false, () => APPLIED, () => true, () => false);
+    await host.act(doneLine({ key: KEY, task: 't1', revision: 2, text: 'logged in', wake: null }));
+    expect(sent).toHaveLength(1);
+  });
+
+  it('stages a file only under the pairing and the connection it was handed under: one waiting its turn or a busy wait when either moves is not sent', async () => {
+    for (const move of [(at: { pairing: number; link: number | null }) => void (at.pairing += 1), (at: { pairing: number; link: number | null }) => void (at.link = 1)]) {
+      const at = { pairing: 0, link: 0 as number | null };
+      let resume!: () => void;
+      const { host, stage } = staging(() => true, [{ ok: false, why: 'busy', message: 'busy' }], at, () => new Promise<void>((done) => (resume = done)));
+      const first = host.stage(FILE);
+      const second = host.stage(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])]));
+      await vi.waitFor(() => expect(stage).toHaveBeenCalledTimes(1));
+      move(at); // a reset, or a new connection, while the first waits out its busy answer and the second its turn
+      resume();
+      expect(await first).toMatchObject({ ok: false, why: 'failed' });
+      expect(await second).toMatchObject({ ok: false, why: 'failed' });
+      expect(stage, 'nothing sent under what came next').toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('lets a line go at the door’s file-missing for its key, which is a verdict', async () => {
+    let answer: BoardActResult = { ok: true, verdicts: [], fileMissing: [KEY] };
+    let current = true;
+    const { host, sent } = harness(() => current, undefined, () => answer);
+    await host.act(WITH_FILE);
+    current = false;
+    answer = APPLIED;
+    expect(await host.act(WITH_FILE)).toMatchObject({ ok: false, why: 'failed' }); // a new line again, on a task not current
+    expect(sent).toHaveLength(1);
+  });
+
+  it('stages a file under the pairing and the connection it was admitted under, however late it is handed', async () => {
+    for (const move of [(at: { pairing: number; link: number | null }) => void (at.pairing += 1), (at: { pairing: number; link: number | null }) => void (at.link = 1)]) {
+      const at = { pairing: 0, link: 0 as number | null };
+      const { host, stage } = staging(() => true, [], at);
+      const admitted = host.admit();
+      move(at);
+      expect(await host.stage(FILE, admitted)).toMatchObject({ ok: false, why: 'failed' });
+      expect(stage).not.toHaveBeenCalled();
+    }
+  });
+
+  it('stages nothing while the connection takes no files, whatever admission it is handed', async () => {
+    const { host, stage } = staging(() => false, []);
+    expect(await host.stage(FILE, () => true)).toMatchObject({ ok: false, why: 'failed' });
+    expect(stage).not.toHaveBeenCalled();
   });
 });

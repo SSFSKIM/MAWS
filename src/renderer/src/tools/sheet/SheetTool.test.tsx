@@ -2,7 +2,7 @@
 // side-column tool, shown only by a person's act (`openSheet`) at the question named, its tab titled with the count of
 // open questions, its Send through the app's host to `sheet.put`. O-17, kept: a record appearing, a question added and
 // a `sheet.changed` leave the side column as it was. Every id, name and sentence is invented.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -31,6 +31,7 @@ import { showWaiting } from '../../request-card/show-waiting';
 import { registerTranscriptActions } from '../../transcript/view/registry';
 import { appSheetHost } from './host';
 import { openSheet, SHEET_TOOL_ID, sheetTool, type SheetToolParams } from './SheetTool';
+import { useSessionSheet } from './use-session-sheet';
 
 // The sheet's Markdown, as text (the real renderer is a lazy chunk).
 vi.mock('../../transcript/view/markdown/Markdown', () => ({ Markdown: ({ markdown }: { markdown: string }) => <div data-markdown="">{markdown}</div> }));
@@ -460,6 +461,36 @@ describe('the app’s host', () => {
     await fake.fail('sheet.body');
     expect(await lost).toEqual({ kind: 'gone' });
   });
+
+  // MAWS issue 1073: a path link naming no reference opens as the transcript's path link does, for the session the sheet is of
+  it('opens a path link through the transcript’s open, for the sheet’s session, its line and placement as handed, a subagent’s named', () => {
+    const openFile = vi.fn();
+    const offActions = registerTranscriptActions({ openFile });
+    try {
+      const host = appSheetHost(SHOWN, fake.client);
+      host.openPath!('docs/notes.md', 42, { main: false });
+      host.openPath!('/abs/x.md', undefined, { main: true, agent: 'a1b2c3', conversation: SESSION });
+      expect(openFile.mock.calls).toEqual([
+        ['docs/notes.md', 42, SHOWN, { main: false }],
+        ['/abs/x.md', undefined, SHOWN, { main: true, agent: 'a1b2c3', conversation: SESSION }],
+      ]);
+    } finally {
+      offActions();
+    }
+  });
+
+  it('says whether the window holds the sheet’s session, from its records, so a relative path link is refused while it does not', async () => {
+    await listed(summary());
+    const { result } = renderHook(() => useSessionSheet(SHOWN));
+    await act(() => fake.reply('sheet.read', { model: MODEL, door: { known: false } }));
+    const held = () => (result.current.shown === 'sheet' ? result.current.host.sessionHeld : 'not drawn');
+    expect(held()).toBe(true); // the panel's stores hold the shown session's record
+    const records = useSessions.getState().records;
+    act(() => useSessions.setState({ records: new Map([...records].filter(([id]) => id !== SHOWN)) }));
+    expect(held()).toBe(false);
+    act(() => useSessions.setState({ records }));
+    expect(held()).toBe(true);
+  });
 });
 
 
@@ -669,6 +700,23 @@ describe('the host of a session on another machine', () => {
     const lost = host.body(SESSION, { ref: 'a'.repeat(64) });
     await fake.fail('sheet.body', 'sheet.body: machine Studio is not reachable', 'host_unavailable');
     expect(await lost).toEqual({ kind: 'gone' });
+  });
+
+  // MAWS issue 1073 (the sheet's holder's ruling): a path link opens as the transcript opens that session's links, at its machine
+  it('opens a path link through the transcript’s open, for the session of the other machine', () => {
+    const openFile = vi.fn();
+    const offActions = registerTranscriptActions({ openFile });
+    try {
+      const host = appSheetHost(REMOTE, fake.client);
+      host.openPath!('docs/notes.md', 7, { main: false });
+      host.openPath!('/abs/x.md', undefined, { main: false, agent: 'a1b2c3', conversation: REMOTE }); // its key is an address, no conversation
+      expect(openFile.mock.calls).toEqual([
+        ['docs/notes.md', 7, REMOTE, { main: false }],
+        ['/abs/x.md', undefined, REMOTE, { main: false, agent: 'a1b2c3' }],
+      ]);
+    } finally {
+      offActions();
+    }
   });
 
   it('offers no paste and no file control: a reference’s file lives on the other Mac', () => {

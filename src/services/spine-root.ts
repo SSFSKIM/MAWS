@@ -63,10 +63,10 @@ import type { SessionStore } from './index/sessions'; // board 940
 import { laneAAttention } from './lane-a/attention';
 import { sminosHome } from './lane-a/discovery';
 import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/driver';
-import { createSheetService, registerSheet, type SheetService } from './sheet/service'; // the question sheet's C3 M2
+import { createSheetService, registerSheet, type SheetService, type SheetStoreCalls } from './sheet/service'; // the question sheet's C3 M2
 import { registerSheetRemote, type SheetBindings } from './sheet/remote'; // the question sheet's C6.1
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
-import { createTaskBoardService, type TaskBoardFiles, type TaskBoardService } from './task-board/service'; // the Task Board's B2 M1
+import { createTaskBoardService, type TaskBoardFiles, type TaskBoardService, type TaskBoardStore } from './task-board/service'; // the Task Board's B2 M1
 import { TASK_BOARD_COPIES } from './task-board/files'; // the Task Board's B7 M2
 import { boardOn } from './task-board/on'; // the Task Board's B3 M1
 import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
@@ -77,6 +77,7 @@ import { createChannelsService, type ChannelsService } from './channels/service'
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
 import { startBoardWaker, wakeOn, type BoardWaker } from './task-board/waker'; // the Task Board's B3 M4
 import { feedBoardItems } from './task-board/attention'; // the Task Board's B3 M3
+import { createTaskTexts, type TaskTexts } from './task-board/texts'; // the Task Board's B7c
 import { startSheetTeller } from './sheet/owed'; // the question sheet's C5 M4
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
@@ -242,12 +243,16 @@ export interface SpineRoot {
   projects?: () => ProjectsSource;
   // The question sheet's C3 M2 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §C): the sheet's service,
   // which C4's page server calls in process (the wire's `sheet.put` stamps `by: 'maws'`, and the page's lines are not the
-  // app's); absent in a run refused the spine.
-  sheet?: SheetService;
+  // app's); absent in a run refused the spine. With the hosted store's calls (H4), which the question kind's seam makes.
+  sheet?: SheetService & SheetStoreCalls;
   // The Task Board's B2 M1 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §8): the board's service, the
   // `sminos task` readers and door, which B2's page server calls in process and B3 puts the wire over; absent in a run
-  // refused the spine. B7: with its files, which the page's file routes read and stage through.
-  taskBoard?: TaskBoardService & TaskBoardFiles;
+  // refused the spine. B7: with its files, which the page's file routes read and stage through. The hosted store's H3
+  // (M2): with the whole read and the one-line door its board kind reaches through mawsd's seam (src/mawsd/task-store-seam.ts).
+  taskBoard?: TaskBoardService & TaskBoardFiles & TaskBoardStore;
+  // The hosted store's H3 (M2): the sminos home `taskBoard` runs every command under, fixed for this root; null where it
+  // cannot be found. mawsd's seam holds the board kind's stamp to it (src/mawsd/task-store-seam.ts).
+  taskBoardHome?: () => Promise<string | null>;
   // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P3, N5): the index's
   // bindings of engine sessions, read synchronously, which `sheet.session` answers and mawsd's seam hands the endpoint for
   // every hand-over of a sheet; absent in a run refused the spine.
@@ -390,7 +395,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // index's session by its engine id, and appends through `sminos sheet put`, found only once there is a record to answer.
   // The question sheet's C5 (§R, F4, F5): the facts a launch reads of the sheet, from the same home promise the service
   // is given (a rejection, the test runner's refusal of the real home among them, names none) and from its reads.
-  let sheet: SheetService | undefined;
+  let sheet: (SheetService & SheetStoreCalls) | undefined;
   let sheetLaunches: SessionServiceDeps['sheet'];
   let sheetBindings: SheetBindings | undefined; // the question sheet's C6.1
   if (attention) {
@@ -437,8 +442,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // The Task Board's B2 M1 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §8, P4): the board's service,
   // from the sheet's inputs, in every run that holds the spine. It reads nothing of the index, so lane A's condition is not
   // its own, and making it starts nothing: the command is found and run only when a board is asked for.
-  let taskBoard: (TaskBoardService & TaskBoardFiles) | undefined;
+  let taskBoard: (TaskBoardService & TaskBoardFiles & TaskBoardStore) | undefined;
+  let taskBoardHome: (() => Promise<string | null>) | undefined; // H3 M2: the home the service was given
   let boardWatch: BoardWatch | undefined; // B3 M4: the waker's triggers
+  let taskTexts: TaskTexts | null = null; // B7c: the board's named text, which files' admission by name asks (below)
   let boardIsOn: Promise<boolean> = Promise.resolve(false); // B2's switch, asked once (Q2)
   let boardWaker: BoardWaker | null = null; // B3 M4 (§20): started below, where the session service is, when the switches say so
   if (spineRuns) {
@@ -457,7 +464,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     boardIsOn = boardOn(deps.env, () => engineEnv);
     const watch = watchBoard({ service, home, on: boardIsOn, wakes: () => boardWaker?.running() ?? false, emit: (state) => void bus.emit('taskBoard.changed', state) });
     boardWatch = watch;
-    registerTaskBoard(service, watch, bus.register);
+    // The Task Board's B7c (MAWS issue 1055): the texts a session wrote on the board, from the watch's snapshot and the
+    // closed tasks a window read, so it runs nothing; the session's record as the index holds it, none while it is not read
+    const texts = createTaskTexts({ watch, session: (appId) => (index.unavailable === null ? (index.sessions.get(appId) ?? null) : null) });
+    taskTexts = texts;
+    registerTaskBoard(service, watch, bus.register, texts);
     // M3 (§19; Q9, Q10): each open blocking task whose target the index holds, and not archived, is a silent item of that
     // session's list, projected at each read of the watch and each change of the index; nothing while the board is off,
     // which the watch never reads
@@ -470,10 +481,15 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       : () => {};
     parts.push(['task board', () => {
       offBoardItems();
+      texts.stop();
       watch.stop();
       service.stop();
     }]);
     taskBoard = service;
+    taskBoardHome = () => home.then(
+      (found) => found,
+      () => null,
+    );
   }
 
   // The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §5): the machine's listing, the one
@@ -868,6 +884,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   }
   const checkouts = startCheckouts({
     view: spineView.view, bus, clientPort: deps.clientPort, engineEnv, env: deps.env, uploadRoots,
+    ...(taskTexts !== null && { namedTexts: [taskTexts] }), // the Task Board's B7c: where the transcript names a path by no counted form
     // UX wave U6c (docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md, decision 13): files' admission by name
     // reads the session's transcript: the path the index keeps when it is the record's engine session's file (not the
     // one before a /clear), else where the engine writes it; none while the index is not read (launch mode scenario, a
@@ -960,6 +977,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     projects: () => index.projectsSource(), // the project registry: asked by mawsd alone
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
     ...(taskBoard === undefined ? {} : { taskBoard }), // the Task Board's B2 M1
+    ...(taskBoardHome === undefined ? {} : { taskBoardHome }), // the hosted store's H3 M2
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
     ...(peers === undefined ? {} : { peers }), // the Peers spec's M1
     ...(channels === undefined ? {} : { channels }), // Fleet View's FV2 M1

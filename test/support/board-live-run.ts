@@ -7,8 +7,8 @@
 // which processes are the run's is board-live-lifecycle.ts's. Nothing here names a machine, an account or a home.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
-import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, MARKETPLACE, memberProblem, namingProcesses, parseEnv0, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
+import { delimiter, dirname, join } from 'node:path';
+import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
 import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
 
 /** What failed in a run's setup, its step 0's: the run stops there and says so, which proves nothing of the board. */
@@ -125,6 +125,63 @@ export async function readerSetOk(s: SminosScratch): Promise<{ set: number }> {
   const why = r.status === 0 ? readerSetProblem(r.stdout) : `sminos task list --json exited ${r.status}: ${r.stderr.slice(-500)}`;
   if (why !== null) throw new SetupFault(`the B6 steps need the installed sminos at the set’s version 6 or later: ${why}`);
   return { set: (JSON.parse(r.stdout) as { set: number }).set };
+}
+
+// ---- the Task Board's B7 steps (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8) ----------------
+const PROVENANCE = join(__dirname, '../fixtures/task-board/PROVENANCE.md');
+/** A plugin's version as its own manifest names it, where it is installed. */
+const pluginVersion = (plugin: string): unknown => (JSON.parse(readFileSync(join(plugin, '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: unknown }).version;
+
+/**
+ * M8's refusal: the installed command's reader at the pinned set's version or a later set's that keeps its acts
+ * (LATER_SETS), and the set its plugin ships of that version under that set's digest (releasedSetProblem), else a
+ * SetupFault and the run goes no further; with the set it found and the versions of the two plugins it runs, which the
+ * evidence records.
+ */
+export async function releasedSetOk(s: SminosScratch & { task: string }): Promise<{ set: number; digest: string; pin: { set: number; digest: string }; versions: { sminos: unknown; task: unknown } }> {
+  const pin = pinnedSet(readFileSync(PROVENANCE, 'utf8'));
+  const held = [pin, ...LATER_SETS];
+  const plugin = dirname(dirname(s.sminos));
+  const manifest = join(plugin, 'types', 'tasks', 'MANIFEST.json');
+  const r = await boardSminos(s, ['task', 'list', '--json']);
+  const why = r.status !== 0 ? `sminos task list --json exited ${r.status}: ${r.stderr.slice(-500)}` : releasedSetProblem(r.stdout, existsSync(manifest) ? readFileSync(manifest, 'utf8') : '', held);
+  if (why !== null) throw new SetupFault(`B7’s steps run on the installed board at the pinned set (version ${pin.set}, digest ${pin.digest}) or a later set that keeps its acts (${LATER_SETS.map((l) => `version ${l.set}, digest ${l.digest}`).join('; ')}) alone: ${why}`);
+  const set = (JSON.parse(r.stdout) as { set: number }).set;
+  return { ...held.find((h) => h.set === set)!, pin, versions: { sminos: pluginVersion(plugin), task: pluginVersion(dirname(dirname(s.task))) } };
+}
+
+/**
+ * OLDER_SMINOS taken from the run's doperpowers clone at its release commit by `git archive` (its manifest, its command,
+ * its skill's scripts and its set's manifest; a clone of blobs on demand fetches them then) into `into`, and checked
+ * (olderSminosProblem): the command to run by path, which needs nothing of the marketplace (M8's step 10).
+ */
+export function olderSminos(o: { clone: string; into: string; home: string }): string {
+  mkdirSync(o.into, { recursive: true });
+  const tar = join(o.into, 'sminos.tar');
+  run(`taking sminos ${OLDER_SMINOS.version} from its release commit`, 'git', ['-C', o.clone, 'archive', '--format=tar', '-o', tar, OLDER_SMINOS.commit, 'sminos/.claude-plugin/plugin.json', 'sminos/bin/sminos', 'sminos/skills', 'sminos/types/tasks/MANIFEST.json'], { env: gitEnv(o.home), timeout: 300_000 });
+  run('unpacking it', 'tar', ['-x', '-f', tar, '-C', o.into], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } });
+  rmSync(tar, { force: true });
+  const root = join(o.into, 'sminos');
+  const why = olderSminosProblem(readFileSync(join(root, '.claude-plugin', 'plugin.json'), 'utf8'), readFileSync(join(root, 'types', 'tasks', 'MANIFEST.json'), 'utf8'));
+  if (why !== null) throw new SetupFault(why);
+  return join(root, 'bin', 'sminos');
+}
+
+/**
+ * The tasks' hourly duty run once as sminos's daemon runs it (sminos_daemon's sweep_tasks:
+ * `sminos.sibling_module("sminos_tasks").hourly()`), from the installed plugin's scripts over the scratch homes; the
+ * problems it reports, a line each.
+ */
+export function hourlyDuty(s: SminosScratch): string[] {
+  const scripts = join(dirname(dirname(s.sminos)), 'skills', 'sminos', 'scripts');
+  const program = ['import sys', 'sys.path.insert(0, sys.argv[1])', 'import sminos', 'for why in sminos.sibling_module("sminos_tasks").hourly():', '    print(why)', ''].join('\n');
+  return run('the tasks’ hourly duty', 'python3', ['-c', program, scripts], { cwd: s.work, env: sminosEnv(s), timeout: 120_000 }).split('\n').filter(Boolean);
+}
+
+/** The names under the store's `tasks/files/`, sorted: none where it is not there yet. */
+export function filesHeld(s: { sminosHome: string }): string[] {
+  const dir = join(s.sminosHome, 'tasks', 'files');
+  return existsSync(dir) ? readdirSync(dir).sort() : [];
 }
 
 /** What making a session a member left: each start hook run, and sminos's own list of the member while its stand-in ran and after. */
