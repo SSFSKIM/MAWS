@@ -21,6 +21,7 @@ afterEach(() => {
 
 const applied = (line: BoardActLine): BoardVerdict => {
   if (line.act === 'reopen') throw new Error('a reopen’s verdict is answered in `reopened`, not among the verdicts (B6)');
+  if (line.act === 'defer' || line.act === 'undefer') throw new Error('a deferral’s verdict is answered in `deferred`, not among the verdicts (B8)');
   return line.act === 'seen'
     ? { v: 1, key: line.key, act: 'seen', verdict: 'applied', task: line.task, revision: 2, state: 'open' }
     : { v: 1, key: line.key, act: line.act, verdict: 'applied', task: line.task, revision: 2, state: line.act === 'comment' ? 'open' : line.act === 'done' ? 'done' : 'declined', outcome: `${line.task}.1`, told: 'now' };
@@ -785,7 +786,7 @@ it('the tabs are tabs: arrow keys move between them, and the list is the panel e
 
 it('the pin’s own list draws as the command orders it', () => {
   render(<Surface host={recordingHost()} board={{ ok: true, board: PIN_LIST }} />);
-  expect([...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't3']);
+  expect([...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't4', 't3']); // t4 the pin's deferred task (needed), under Open until B8's M3
 });
 
 // The Task Board's B6, M4 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §27, K19 to K25; W15 to

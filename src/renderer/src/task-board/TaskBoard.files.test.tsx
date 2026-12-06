@@ -24,7 +24,7 @@ const T1 = pinTask({ updated: false });
 const T2 = pinTask({ updated: false }, 't2');
 
 const applied = (line: BoardActLine): BoardActResult =>
-  line.act === 'seen' || line.act === 'reopen' ? { ok: true, verdicts: [] } : { ok: true, verdicts: [{ v: 1, key: line.key, act: line.act, verdict: 'applied', task: line.task, revision: 2, state: line.act === 'comment' ? 'open' : line.act === 'done' ? 'done' : 'declined', outcome: `${line.task}.1`, told: 'now' }] };
+  line.act === 'seen' || line.act === 'reopen' || line.act === 'defer' || line.act === 'undefer' ? { ok: true, verdicts: [] } : { ok: true, verdicts: [{ v: 1, key: line.key, act: line.act, verdict: 'applied', task: line.task, revision: 2, state: line.act === 'comment' ? 'open' : line.act === 'done' ? 'done' : 'declined', outcome: `${line.task}.1`, told: 'now' }] };
 
 // A host that stages where told: each staging waits for the test's answer; `takes` is its connection's word. The last
 // one made is the test's (`pick` reads its stagings)

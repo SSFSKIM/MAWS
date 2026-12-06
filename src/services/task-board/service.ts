@@ -114,8 +114,14 @@ const namesFiles = (line: BoardActLine): boolean => (line.act === 'done' || line
 
 // B8's L14: a task of a reader older than the set's version 8, with no `deferred` of its own nor on any outcome
 function unjudged(task: BoardTask): BoardTask {
-  const { deferred: _task, ...rest } = task;
-  return { ...rest, outcomes: rest.outcomes.map(({ deferred: _outcome, ...outcome }) => outcome) };
+  const outcomes = task.outcomes.map((outcome) => {
+    const kept = { ...outcome };
+    delete kept.deferred;
+    return kept;
+  });
+  const kept = { ...task, outcomes };
+  delete kept.deferred;
+  return kept;
 }
 
 // Each a sentence a card can show, holding no path.

@@ -434,9 +434,9 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
 
   it('carries `wakesMaws` on a board read where the spine gives the waker’s answer, and none where it gives none', async () => {
     const at = (wakes: TaskBoardServiceDeps['wakes']) => service(shellStandIn(`echo '${EMPTY_BOARD}'`), { wakes }).board.board();
-    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, wakesMaws: true });
-    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, wakesMaws: false });
-    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true });
+    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, wakesMaws: true });
+    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, wakesMaws: false });
+    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true });
   });
 });
 

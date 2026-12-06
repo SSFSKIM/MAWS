@@ -25,7 +25,9 @@ describe('the board in the desk', () => {
   it('draws the pin’s list as the board, and reports a row chosen', () => {
     const chosen: (string | null)[] = [];
     render(<TaskBoard board={{ ok: true, board: PIN_LIST }} closed={null} card={() => null} chosen={null} onChoose={(task) => chosen.push(task)} host={host} memory={EMPTY_BOARD_MEMORY} onMemory={() => {}} view={DEFAULT_BOARD_VIEW} onView={() => {}} />);
-    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row'))).toEqual(PIN_LIST.tasks.map((task) => task.id));
+    // the board's order, by class: the pin's t4 (needed, deferred since the set's version 8) before t3 (optional); M2
+    // of B8 draws a deferred task under Open as any open task
+    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't4', 't3']);
     expect(document.querySelector('[data-task-row="t1"]')!.textContent).toContain(PIN_LIST.tasks[0]!.title);
     fireEvent.click(document.querySelector('[data-task-row="t2"] button')!);
     expect(chosen).toEqual(['t2']);
