@@ -22,13 +22,12 @@
 // cap of a few cents. With `forward.count` a request is bounded by the upstream's own count of its prompt (count_tokens,
 // which bills nothing) with a margin, and by its bytes where the count cannot be had: an engine's prompt is a hundred
 // thousand bytes or more and a third of that in tokens, so its bytes alone pass the long-context line and bound it five
-// times over. With `forward.served` a price is held to the model it is for: a preflight (`preflight`, one token's answer
-// under the forward's model, before the first paid request) refuses to start a run the gateway serves another model for,
-// and an answer whose model is not that books its whole bound and no request goes on after it. The bound is the served
-// model's price: reserving at the dearest model the gateway might serve would leave room for one request in flight under
-// a cap of a few cents, and the engine's side requests would be refused. So the cap holds up to one request: the most a
-// run can spend is its cap and the one answer that showed the mismatch, its usage at the other model's price beyond its
-// reservation.
+// times over (a field the count does not take adds its bytes). With `forward.served` a price is held to the model it is
+// for: a preflight (`preflight`, one token's answer under the forward's model, done once, by the first forward if no one
+// asked first) refuses to start a run the gateway serves another model for, and an answer whose model is not that books
+// its whole bound and no request goes on after it. `forward.inFlightCapUsd` caps what the requests in flight together
+// are reserved at. `finish` (and `settle`, for a run that goes on) waits for what is in flight and books what is still
+// out at its bound. e2e/support/sheet-live.ts's GUARD_BOUND says what the live runs' guard bounds with all of this.
 import { createServer, request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -64,7 +63,7 @@ export interface ModelRequest {
   body: Record<string, unknown>;
   raw: string;
   main: boolean; // the engine's main loop (it sends the tool list), not a side request such as a title
-  answered: 'fixed' | 'script' | 'forwarded' | 'refused';
+  answered: 'fixed' | 'script' | 'forwarded' | 'refused' | 'closed'; // closed: it came after the run's finish
   forwarded?: { model: string; servedBy: string | null; status: number; usage: StubUsage | null; boundUsd: number; boundBy: 'count' | 'bytes'; costUsd: number };
   error?: string;
 }
@@ -75,8 +74,9 @@ export type StubAnswer = StubTurn | Promise<StubTurn | { forward: true }> | { fo
 export interface ModelStubOptions {
   sideText?: string;
   script?: (request: ModelRequest) => StubAnswer;
-  // count: bound a request by the upstream's count of its prompt; served: the models the price is for
-  forward?: { url: string; model: string; price: StubPrice; capUsd: number; count?: boolean; served?: RegExp };
+  // count: bound a request by the upstream's count of its prompt; served: the models the price is for, confirmed by a
+  // preflight before the first forward; inFlightCapUsd: the most the requests in flight together may be reserved at
+  forward?: { url: string; model: string; price: StubPrice; capUsd: number; count?: boolean; served?: RegExp; inFlightCapUsd?: number };
 }
 
 export interface ModelStub {
@@ -86,8 +86,14 @@ export interface ModelStub {
   spentUsd(): number; // what the forwarded requests cost so far, by their own usage numbers (or their bound, unaccounted)
   reservedUsd(): number; // the bounds of the forwarded requests still in flight
   // before the first paid request: one token's answer under the forward's model, its cost booked; resolves the model the
-  // gateway served, and rejects (and forwards nothing after) where that is not one `forward.served` admits
+  // gateway served, and rejects (and forwards nothing after) where that is not one `forward.served` admits, or its answer
+  // carries no usage. Done once: with `forward.served` the first forward does it by itself, with that request's headers
   preflight(headers: Record<string, string>): Promise<string>;
+  // the run's end, before its verdict and its spend are written: no request is taken after it (each is answered 503,
+  // `closed`), the ones in flight are waited for up to `timeoutMs`, and any still out is booked at its bound and halts
+  finish(timeoutMs: number): Promise<void>;
+  // the same wait and booking without closing, for a scene's end in a run that goes on
+  settle(timeoutMs: number): Promise<void>;
   // why no request goes on any more (a preflight or an answer served by another model, an answer that could not be
   // accounted), or null: a run that reads it non-null has failed, whatever it showed
   halted(): string | null;
@@ -173,6 +179,16 @@ export function countedBoundOf(tokens: number, maxTokens: number, price: StubPri
 
 // What count_tokens takes of a Messages request
 const COUNTED = ['messages', 'system', 'tools', 'tool_choice', 'thinking'] as const;
+// The fields of a request that carry no prompt; any other the count does not take (an `output_config`'s schema, say) is
+// bounded by its JSON's bytes, a token each
+const NOT_PROMPT = new Set<string>(['model', 'max_tokens', 'stream', 'metadata', 'temperature', 'top_p', 'top_k', 'stop_sequences', 'service_tier']);
+
+/** The bytes of a request's fields that neither the count takes nor are free of prompt. */
+export function uncountedBytes(body: Record<string, unknown>): number {
+  let bytes = 0;
+  for (const [key, value] of Object.entries(body)) if (!NOT_PROMPT.has(key) && !(COUNTED as readonly string[]).includes(key) && value !== undefined) bytes += Buffer.byteLength(JSON.stringify(value));
+  return bytes;
+}
 
 /** The upstream's count of a request's prompt under `model`, or null where it gives none (an error, a timeout, a shape). */
 function countOf(url: string, headers: Record<string, string>, body: Record<string, unknown>, model: string): Promise<number | null> {
@@ -226,6 +242,9 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
   let spent = 0;
   const inFlight = new Map<number, number>(); // each forwarded request's bound, by its place, until its answer is booked
   let halted: string | null = null; // why no request goes on any more
+  let closing = false; // the run's finish has begun: nothing more is taken
+  let preflighted: Promise<string> | null = null; // the one preflight, once begun
+  const bookers = new Map<number, (cost: number, unaccounted: string | null) => void>(); // each in-flight request's booking
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -296,6 +315,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
   function forward(record: ModelRequest, headers: IncomingHttpHeaders, res: import('node:http').ServerResponse): void {
     const f = opts.forward;
     const refuse = (message: string) => refused(record, res, message);
+    if (closing) return closed(record, res);
     if (!f) return refuse('the model stub has no real model to forward to');
     if (halted !== null) return refuse(`no request goes on to the real model: ${halted}`);
     const maxTokens = record.body.max_tokens;
@@ -303,27 +323,47 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     const body = JSON.stringify({ ...record.body, model: f.model });
     const out: Record<string, string> = {};
     for (const [key, value] of Object.entries(headers)) if (typeof value === 'string' && !['host', 'content-length', 'connection', 'accept-encoding'].includes(key)) out[key] = value;
-    if (!f.count) return send(f, record, res, body, out, boundOf(body, maxTokens, f.price), 'bytes');
-    void countOf(f.url, out, record.body, f.model).then((tokens) => {
+    void (async () => {
+      // the price holds for one model: the gateway is shown to serve it before anything is paid for
+      if (f.served) {
+        try {
+          await preflight(out);
+        } catch {
+          return refuse(`no request goes on to the real model: ${halted ?? 'its preflight failed'}`);
+        }
+      }
+      if (!f.count) return send(f, record, res, body, out, boundOf(body, maxTokens, f.price), 'bytes');
+      const tokens = await countOf(f.url, out, record.body, f.model);
       if (res.destroyed || res.socket?.destroyed === true) return void (record.error = 'the engine gave up on it while it was counted, so it was not sent on');
-      send(f, record, res, body, out, tokens === null ? boundOf(body, maxTokens, f.price) : countedBoundOf(tokens, maxTokens, f.price), tokens === null ? 'bytes' : 'count');
-    });
+      // what the count does not take but the request carries is bounded by its bytes, a token each
+      send(f, record, res, body, out, tokens === null ? boundOf(body, maxTokens, f.price) : countedBoundOf(tokens + uncountedBytes(record.body), maxTokens, f.price), tokens === null ? 'bytes' : 'count');
+    })();
+  }
+
+  // A request that came after the run's finish: nothing is sent on, and it is not a refusal of the guard's
+  function closed(record: ModelRequest, res: import('node:http').ServerResponse): void {
+    record.answered = 'closed';
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'the run has finished' } }));
   }
 
   // The request sent on once its bound is known: reserved first where what was spent, the reservations in flight and the
   // bound stay within the cap, and refused otherwise (checked and reserved in one turn, so two never pass on one margin)
   function send(f: NonNullable<ModelStubOptions['forward']>, record: ModelRequest, res: import('node:http').ServerResponse, body: string, out: Record<string, string>, bound: number, boundBy: 'count' | 'bytes'): void {
     const refuse = (message: string) => refused(record, res, message);
+    if (closing) return closed(record, res);
     if (halted !== null) return refuse(`no request goes on to the real model: ${halted}`);
     const reserved = reservedUsd();
     // a refused request keeps its bound and how it was bounded (a dry run under a tiny cap reads both)
     record.forwarded = { model: f.model, servedBy: null, status: 0, usage: null, boundUsd: bound, boundBy, costUsd: 0 };
     if (spent + reserved + bound > f.capUsd) return refuse(`the live run's cap of US$${f.capUsd} would be passed (spent ${spent.toFixed(4)}, in flight ${reserved.toFixed(4)}, this request at most ${bound.toFixed(4)}, by its ${boundBy === 'count' ? 'counted tokens' : 'bytes'})`);
+    if (f.inFlightCapUsd !== undefined && reserved + bound > f.inFlightCapUsd) return refuse(`the requests in flight together would pass their cap of US$${f.inFlightCapUsd} (in flight ${reserved.toFixed(4)}, this request at most ${bound.toFixed(4)})`);
     inFlight.set(record.n, bound);
     record.answered = 'forwarded';
     // booked once: its cost, and why nothing goes on after it when its usage could not be accounted
     const book = (cost: number, unaccounted: string | null) => {
       if (!inFlight.delete(record.n)) return;
+      bookers.delete(record.n);
       spent += cost;
       record.forwarded!.costUsd = cost;
       if (unaccounted !== null) {
@@ -331,6 +371,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
         record.error = [record.error, halted].filter(Boolean).join('; ');
       }
     };
+    bookers.set(record.n, book);
     const target = new URL('/v1/messages', f.url);
     const upstream = httpRequest(target, { method: 'POST', headers: { ...out, 'content-length': String(Buffer.byteLength(body)) } }, (answer) => {
       const status = answer.statusCode ?? 0;
@@ -383,13 +424,22 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     upstream.end(body);
   }
 
-  async function preflight(headers: Record<string, string>): Promise<string> {
+  // Once: the first call's preflight is every later call's answer
+  function preflight(headers: Record<string, string>): Promise<string> {
+    return (preflighted ??= preflightOnce(headers));
+  }
+
+  async function preflightOnce(headers: Record<string, string>): Promise<string> {
     const f = opts.forward;
     if (!f) throw new Error('the model stub has no real model to preflight');
     if (halted !== null) throw new Error(`no request goes on to the real model: ${halted}`);
     const body = JSON.stringify({ model: f.model, max_tokens: 1, messages: [{ role: 'user', content: '.' }] });
     const bound = boundOf(body, 1, f.price);
     if (spent + reservedUsd() + bound > f.capUsd) throw new Error(`the live run's cap of US$${f.capUsd} leaves no room for its preflight`);
+    const fail = (why: string): never => {
+      halted = `the preflight under ${f.model} ${why}`;
+      throw new Error(halted);
+    };
     const { status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
       const req = httpRequest(new URL('/v1/messages', f.url), { method: 'POST', headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...headers, 'content-length': String(Buffer.byteLength(body)) }, timeout: 60_000 }, (answer) => {
         const chunks: Buffer[] = [];
@@ -401,8 +451,9 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       req.on('error', reject);
       req.end(body);
     }).catch((error: unknown) => {
-      halted = `the preflight failed: ${String(error)}`;
-      throw new Error(halted);
+      // a connection never made was never billed; anything later may have been
+      if ((error as NodeJS.ErrnoException).code !== 'ECONNREFUSED') spent += bound;
+      return fail(`failed: ${String(error)}`);
     });
     let parsed: { model?: unknown; usage?: StubUsage } = {};
     try {
@@ -411,17 +462,27 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       // judged below
     }
     const usage = usageOf(parsed.usage);
-    spent += usage === null ? bound : costOf(usage, f.price);
+    if (status >= 400) return fail(`was answered ${status}: ${text.slice(0, 500)}`); // an error answer is not billed
+    if (usage === null) {
+      spent += bound;
+      return fail(`was answered ${status} with no usage that can be accounted; its bound is booked`);
+    }
+    spent += costOf(usage, f.price);
     const servedBy = typeof parsed.model === 'string' ? parsed.model : null;
-    if (status !== 200 || servedBy === null) {
-      halted = `the preflight under ${f.model} was answered ${status}: ${text.slice(0, 500)}`;
-      throw new Error(halted);
-    }
-    if (f.served && !f.served.test(servedBy)) {
-      halted = `the preflight under ${f.model} was served by ${servedBy}, which the price is not for`;
-      throw new Error(halted);
-    }
+    if (servedBy === null) return fail(`was answered ${status} naming no model`);
+    if (f.served && !f.served.test(servedBy)) return fail(`was served by ${servedBy}, which the price is not for`);
     return servedBy;
+  }
+
+  async function finish(timeoutMs: number): Promise<void> {
+    closing = true;
+    await settle(timeoutMs);
+  }
+
+  async function settle(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (inFlight.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (const [n, book] of [...bookers]) book(inFlight.get(n) ?? 0, `it was still in flight when the run settled its spend (after ${timeoutMs} ms)`);
   }
 
   function reservedUsd(): number {
@@ -439,9 +500,13 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     spentUsd: () => spent,
     reservedUsd,
     preflight,
+    finish,
+    settle,
     halted: () => halted,
+    // a close without a finish books what is still in flight at once
     close: () =>
       new Promise((resolve) => {
+        if (!closing) void finish(0);
         server.closeAllConnections();
         server.close(() => resolve());
       }),

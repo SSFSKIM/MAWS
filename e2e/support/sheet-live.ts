@@ -74,33 +74,41 @@ export const HAIKU: { model: string; price: StubPrice; served: RegExp } = {
  * The guard every request of a live run that reaches the real model passes through (e2e/support/model-stub.ts's
  * forward): before each, what was spent, what is in flight and the most this request can cost (its prompt by the
  * gateway's own count) are added, and it goes on only within `capUsd`; an answer the price is not for stops it. Sent
- * on under HAIKU's model, whatever the engine asked for. `script` decides which requests go on (all, by default). A
- * scene calls its `preflight` before its first paid request (GUARD_BOUND says why).
+ * on under HAIKU's model, whatever the engine asked for. `script` decides which requests go on (all, by default). The
+ * guard preflights before its first forward by itself; a scene may call `preflight` first to record what was served
+ * (GUARD_BOUND says why). A scene ends with the guard's `finish` (or `settle`), then guardClean.
  */
 export function liveGuard(gateway: string, capUsd: number, script: ModelStubOptions['script'] = () => ({ forward: true })): Promise<ModelStub> {
-  return startModelStub('ok', { script, forward: { url: gateway, model: HAIKU.model, price: HAIKU.price, capUsd, count: true, served: HAIKU.served } });
+  return startModelStub('ok', { script, forward: { url: gateway, model: HAIKU.model, price: HAIKU.price, capUsd, count: true, served: HAIKU.served, inFlightCapUsd: IN_FLIGHT_CAP_USD } });
 }
+
+/** The most the requests a live run has in flight may be reserved at together (the guard's in-flight cap). */
+export const IN_FLIGHT_CAP_USD = 0.02;
 
 /**
  * What the guard's cap bounds, for each run's record. Requests are reserved at HAIKU's price, the model the preflight
  * showed the gateway serves: reserving at the dearest model it might serve (Haiku 4.5's, ten times as dear) would leave
- * room for one request in flight under a share of a few cents, and the engine's side requests would be refused. The
- * first answer served by another model halts the run, so the most it can spend is its cap plus that one answer's cost at
- * the other model's price beyond its reservation.
+ * room for one request in flight under a share of a few cents, and the engine's side requests would be refused. What
+ * that leaves open is a reroute after the preflight: the requests then in flight, reserved at most IN_FLIGHT_CAP_USD
+ * together, could cost ten times their reservation before the first answer from the other model halts the run.
  */
 export const GUARD_BOUND =
-  'The preflight confirms the served model; each request is reserved at that model’s price from the gateway’s count and its max_tokens (4,096 for the main loop, the engine’s CLAUDE_CODE_MAX_OUTPUT_TOKENS); the first mismatch or unaccounted answer halts the run and fails the scene. A request already in flight when the routing changes may cost up to about US$0.05 at Haiku 4.5’s price (its count-bounded input at US$1/M plus 4,096 output tokens at US$5/M); with two in flight, the worst case is the scenes’ caps plus about US$0.10.';
+  'Before the first paid request a preflight confirms the gateway serves claude-haiku-5-5. Each request is reserved at that model’s price, from the gateway’s count of its prompt (plus the bytes of what the count does not take) and its max_tokens (4,096 for the main loop); the requests in flight together are reserved at most US$0.02, and the spent, the reserved and the next request stay within the cap. The first answer from another model, an answer that cannot be accounted, or a request still in flight at the end halts the run and fails the scene. So a scene spends at most its cap, unless the gateway reroutes to Haiku 4.5 (ten times the price) after the preflight: then the requests in flight can cost up to 9 × US$0.02 more, about US$0.18, so at most US$0.22 for a scene capped at US$0.04.';
 
 /** The engine's own bound on a main-loop answer (CLAUDE_CODE_MAX_OUTPUT_TOKENS) in every live run behind the guard. */
 export const LIVE_MAX_OUTPUT_TOKENS = 4_096;
+
+/** How long a run's end waits for the guard's requests in flight to settle before booking them at their bound. */
+export const SETTLE_MS = 60_000;
 
 /** The headers a preflight reaches the gateway with: the token the engine sends (a marker the gateway accepts). */
 export const gatewayHeaders = (token: string | undefined): Record<string, string> => (token ? { authorization: `Bearer ${token}` } : {});
 
 /**
- * The guard's verdict, checked while a scene waits and again before it is declared passed: a request it refused (of
- * `requests`, the scene's), or a halt (an answer served by a model the price is not for, or one that could not be
- * accounted), fails the scene, naming it, a question already written or not.
+ * The guard's verdict, checked while a scene waits and again before it is declared passed, after the guard's `finish`
+ * or `settle` has booked what was in flight: a request it refused (of `requests`, the scene's), or a halt (an answer
+ * served by a model the price is not for, one that could not be accounted, or one still in flight at the end), fails the
+ * scene, naming it, a question already written or not.
  */
 export function guardClean(guard: ModelStub, requests: readonly ModelRequest[] = guard.requests): void {
   const halted = guard.halted();

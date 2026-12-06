@@ -10,16 +10,17 @@
 //   SHEET_LIVE_DOPERPOWERS=<a doperpowers checkout at C2's merge> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_CLAUDE=<the terminal's claude, else the one on PATH>] [SHEET_LIVE_MODEL=haiku] [SHEET_LIVE_KEEP=1] \
 //   SHEET_LIVE_CAP_USD=<the run's budget, at most 0.5> ANTHROPIC_BASE_URL=<the gateway's http address> ANTHROPIC_AUTH_TOKEN=… \
-//     pnpm exec playwright test --config e2e/sheet-live.config.ts [-g '\[c9-html\]']
+//   [SHEET_LIVE_C9=1] pnpm exec playwright test --config e2e/sheet-live.config.ts
 //
 // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16): the terminal reaches the
 // model through the run's guard (e2e/support/sheet-live.ts's liveGuard), its ANTHROPIC_BASE_URL the guard's, which sends
 // a request on to the gateway only while what was spent, what is in flight and the most the request can cost stay within
 // SHEET_LIVE_CAP_USD (given, never assumed), under the smallest model, once a preflight showed the gateway serves the
 // model the price is for (sheet-live.ts's GUARD_BOUND says what the cap then bounds). The `[c9-html]` scene is a test of
-// its own: a session of its own asks one question whose two options' previews are HTML, read in the app and then on a page paired to the same
-// scratch machine (a private mawsd of the run's; the page needs `pnpm --filter sheet-page build` and Playwright's
-// Chromium). `-g '\[c9-html\]'` runs it alone, and pays for nothing else.
+// its own: a session of its own asks one question whose two options' previews are HTML, read in the app and then on a
+// page paired to the same scratch machine (a private mawsd of the run's; the page needs `pnpm --filter sheet-page build`
+// and Playwright's Chromium). A run is one scene, under one SHEET_LIVE_OUT and one cap: SHEET_LIVE_C9=1 runs the
+// `[c9-html]` scene alone, and pays for nothing else; without it the run is C3's check alone.
 //
 // The terminal is set up as C2's live check sets its sessions up (e2e/support/sheet-live.ts): scratch homes under /tmp,
 // the checkout's plugin by --plugin-dir, function hooks and SMINOS_QUESTION_SHEET on, C2's stand-in surface running; the
@@ -43,7 +44,7 @@ import { asTheRigDraws, cardOf, closeNotices, needsYouRow, openLookSession, open
 import type { ModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
 import {
-  README, commitOf, envelopes, gatewayHeaders, guardClean, guarded, GUARD_BOUND, hasRecord, idle, inboxLines, keepRecord, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
+  README, commitOf, envelopes, gatewayHeaders, guardClean, guarded, GUARD_BOUND, SETTLE_MS, hasRecord, idle, inboxLines, keepRecord, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
   scratchRoot, processIdentity, SHEET_TOOL, sheetCalls, show, spawnSurface, stopSurface, surfaceRegistered, Terminals, transcriptRows, until, writeScratch, type LiveConfig, type Scratch, type TranscriptRow,
 } from './support/sheet-live';
 
@@ -69,7 +70,11 @@ const named = (entry: Entry) => entry.header ?? questionSentence(entry.question)
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
+// One scene a run: each writes SHEET_LIVE_OUT afresh and spends the run's cap (SHEET_LIVE_C9=1 chooses C9's)
+const C9_RUN = process.env.SHEET_LIVE_C9 === '1';
+
 test('the question sheet live: a terminal session asks on its sheet and is answered in MAWS (G2.a to G2.g)', async () => {
+  test.skip(C9_RUN, 'SHEET_LIVE_C9=1 runs the [c9-html] scene alone');
   test.setTimeout(35 * 60_000);
   // Teardown: each resource's release registered as it is acquired, run in reverse whatever happened; a release that
   // fails fails the run, after the others have run.
@@ -88,7 +93,10 @@ test('the question sheet live: a terminal session asks on its sheet and is answe
     mkdirSync(cfg.out, { recursive: true });
     const config = cfg;
     const guard = (spending = await liveGuard(config.gateway.ANTHROPIC_BASE_URL!, config.capUsd));
-    own('the guard', () => guard.close());
+    own('the guard', async () => {
+      await guard.finish(SETTLE_MS); // what is in flight booked before the verdict and the spend are written
+      await guard.close();
+    });
     log('preflight', { servedBy: await guard.preflight(gatewayHeaders(config.gateway.ANTHROPIC_AUTH_TOKEN)) });
     const root = scratchRoot();
     own('the scratch root', () => removeScratch(root, config.keep));
@@ -453,6 +461,7 @@ function guardRecord(guard: ModelStub): Record<string, unknown> {
 // paired to the same scratch machine does the same, by the same steps (previewsRead). Its evidence is SHEET_LIVE_OUT's
 // steps.jsonl (each step, the guard's spend), a picture of each surface, the record and the scrubbed transcript.
 test('[c9-html] the question sheet live: a terminal session asks with two HTML previews; each runs in a frame in the app and on the page (C9: L2, Acceptance 21)', async ({ browser }) => {
+  test.skip(!C9_RUN, 'SHEET_LIVE_C9=1 chooses this scene, alone');
   test.setTimeout(20 * 60_000);
   const releases: { what: string; run: () => unknown }[] = [];
   const own = (what: string, run: () => unknown) => releases.push({ what, run });
@@ -471,7 +480,10 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
     console.log(`[sheet-live c9-html] plugin ${given.doperpowers}, cap US$${given.capUsd}`);
     log('c9-html/given', given);
     const started = (guard = await liveGuard(config.gateway.ANTHROPIC_BASE_URL!, config.capUsd));
-    own('the guard', () => started.close());
+    own('the guard', async () => {
+      await started.finish(SETTLE_MS); // what is in flight booked before the verdict and the spend are written
+      await started.close();
+    });
     // the gateway serves the model the price is for, or nothing paid starts
     log('c9-html/preflight', { servedBy: await started.preflight(gatewayHeaders(config.gateway.ANTHROPIC_AUTH_TOKEN)) });
     const root = scratchRoot();

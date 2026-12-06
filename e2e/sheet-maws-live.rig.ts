@@ -59,7 +59,7 @@ import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/s
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
-  commitOf, deliveriesIn, gatewayHeaders, guardClean, GUARD_BOUND, releasing, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
+  commitOf, deliveriesIn, gatewayHeaders, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
   settingsOfSpawn, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
   type MawsScratch, type RecordState, type Scratch,
 } from './support/sheet-live';
@@ -308,12 +308,14 @@ const test = base.extend<{ w: World }, { worldW: World }>({
         }
         for (const hold of w.holds.values()) hold.release();
         await w.maws.cleanup().catch((error: unknown) => console.error('[sheet-maws-live] the app’s cleanup', error));
+        await stub.finish(SETTLE_MS); // what is in flight booked before the spend is written
         await stub.close();
         log('teardown', { ok: unkept === null, spentUsd: stub.spentUsd(), reservedUsd: stub.reservedUsd(), forwarded: stub.requests.filter((r) => r.answered === 'forwarded').length, refused: stub.requests.filter((r) => r.answered === 'refused').length, ...(unkept !== null && { evidence: String(unkept) }) });
         world = null;
         if (!cfg.keep) execFileSync('/bin/rm', ['-rf', s.root]);
       }
       if (unkept !== null) throw new Error(`the run’s evidence could not be kept: ${String(unkept)}`);
+      if (stub.halted() !== null) throw new Error(`the guard halted the run: ${stub.halted()}`);
     },
     { scope: 'worker', timeout: 5 * 60_000 },
   ],
@@ -1591,6 +1593,9 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
       await page.screenshot({ path: join(w.cfg.out, 'c9-html-page.png'), animations: 'disabled', caret: 'hide' });
       note('page', { ...read, ...spend(w) });
     });
+    // what the scene's session still has in flight is booked before its verdict (a paid side request among it)
+    await w.stub.settle(SETTLE_MS);
+    note('settled', spend(w));
     refusals();
   });
 });
