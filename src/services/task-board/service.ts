@@ -30,8 +30,8 @@
 // `undefer` go to the door as their bytes like any line, and their verdicts are read under their own schema and answered
 // in `deferred`. A reader older than the set's version 8 hands on a stored `deferred` it did not judge (a day that has
 // come, a task an older door closed and the human reopened), so every task of a read whose `set` is absent or under 8
-// loses its `deferred`, and so does each of its outcomes, here, where the reader's answer is parsed and before anything
-// reads it; every read answered says the service does so (`defers: true`).
+// loses its `deferred`, and so does each of its outcomes, here, before the reader's answer is parsed (a damaged record
+// it handed on then costs nothing); every read answered says the service does so (`defers: true`).
 //
 // The Task Board's B8 (M5; the same document's §46, L35 and L36): a `dismiss` goes to the door as its bytes like any
 // line, and its verdict is read under its own schema and answered in `dismissed`. Who closed a task (a closing's `by` and
@@ -48,7 +48,7 @@ import { readFile, realpath, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ATTACHED_PAGE_BYTES, VIDEO_MAX } from '@shared/attached-files/kinds';
 import { BOARD_ACT_MAX, readLine, readTellLine } from '@shared/task-board/lines';
-import { BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStagedSchema, BoardVerdictSchema, BoardWaitingSchema, isFileId, isTaskId, setTakesDefer, type BoardActLine, type BoardActResult, type BoardDeferVerdict, type BoardDismissVerdict, type BoardFileRead, type BoardRead, type BoardReopenVerdict, type BoardStageRefusal, type BoardStaged, type BoardTask, type BoardUnreadable, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
+import { BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStagedSchema, BoardVerdictSchema, BoardWaitingSchema, isFileId, isTaskId, setTakesDefer, type BoardActLine, type BoardActResult, type BoardDeferVerdict, type BoardDismissVerdict, type BoardFileRead, type BoardRead, type BoardReopenVerdict, type BoardStageRefusal, type BoardStaged, type BoardUnreadable, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
 import { locateCommand, locateSminos, type LocateDeps, type Located, type ProofCache, type SminosCli } from '../sheet/locate';
 import { SHEET_TIMING } from '../sheet/timing';
 import { boardEnvironment, runBoard, type BoardInput, type BoardRun, type BoardSink } from './cli';
@@ -141,18 +141,6 @@ type Cannot = { ok: false; why: BoardUnreadable; detail: string };
 // one that names files may be answered `file-missing` (B7)
 type ActLine = { key: string; reopen: boolean; defer?: 'defer' | 'undefer'; dismiss?: true; files?: boolean };
 const namesFiles = (line: BoardActLine): boolean => (line.act === 'done' || line.act === 'decline' || line.act === 'comment') && line.files !== undefined;
-
-// B8's L14: a task of a reader older than the set's version 8, with no `deferred` of its own nor on any outcome
-function unjudged(task: BoardTask): BoardTask {
-  const outcomes = task.outcomes.map((outcome) => {
-    const kept = { ...outcome };
-    delete kept.deferred;
-    return kept;
-  });
-  const kept = { ...task, outcomes };
-  delete kept.deferred;
-  return kept;
-}
 
 // Each a sentence a card can show, holding no path.
 const DETAIL = {
@@ -254,6 +242,31 @@ const wholeOf = (printed: unknown): ({ ok: true } & TaskWhole) | null => {
 // Every line of the door's standard output that is a JSON object, in order; any other line is passed over
 const printedObjects = (stdout: string): Record<string, unknown>[] => stdout.split('\n').map(parsedJson).filter(isPlainObject);
 
+// B8's L14: what a reader older than the set's version 8 printed, its tasks (`tasks`, or the one `task`) with no
+// `deferred` of their own nor on any outcome. It goes before the answer is read: such a reader hands on whatever the
+// store holds, so a damaged record would otherwise make the whole read unreadable. Anything not shaped as a reader's
+// answer is left as it is, for the schema to refuse.
+function unjudged(printed: unknown, holds: 'tasks' | 'task'): unknown {
+  if (!isPlainObject(printed)) return printed;
+  const set = printed.set;
+  if (set !== undefined && (typeof set !== 'number' || setTakesDefer(set))) return printed;
+  const task = (t: unknown): unknown => {
+    if (!isPlainObject(t)) return t;
+    const kept: Record<string, unknown> = { ...t };
+    delete kept.deferred;
+    if (Array.isArray(t.outcomes))
+      kept.outcomes = t.outcomes.map((outcome: unknown) => {
+        if (!isPlainObject(outcome)) return outcome;
+        const without = { ...outcome };
+        delete without.deferred;
+        return without;
+      });
+    return kept;
+  };
+  const held = printed[holds];
+  return { ...printed, [holds]: holds === 'tasks' ? (Array.isArray(held) ? held.map(task) : held) : task(held) };
+}
+
 /** The board's service, with what the hosted store's board kind reads and presses through (H3); the spine holds it whole. */
 export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles & TaskBoardStore {
   const timing: ServiceTiming = { ...BOARD_TIMING, doorAgainMs: WAKE.doorAgainMs, ...FILE_TIMING, ...deps.timing };
@@ -327,10 +340,9 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   // deferrals, a reader older than the set's version 8 losing every `deferred` it handed on (L14); and B8's L36, that it
   // sends dismissals
   const snapshot = (printed: unknown): BoardRead | null => {
-    const parsed = BoardSnapshotSchema.safeParse(printed);
+    const parsed = BoardSnapshotSchema.safeParse(unjudged(printed, 'tasks'));
     if (!parsed.success) return null;
-    const board = setTakesDefer(parsed.data.set) ? parsed.data : { ...parsed.data, tasks: parsed.data.tasks.map(unjudged) };
-    return { ok: true, board, files: true, defers: true, dismisses: true };
+    return { ok: true, board: parsed.data, files: true, defers: true, dismisses: true };
   };
   const board = coalesced(() => read<BoardRead>(['task', 'list', '--json'], snapshot));
   const closed = coalesced(() => read<BoardRead>(['task', 'list', '--closed', '--json'], snapshot));
@@ -495,10 +507,10 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       return read<TaskRead>(
         ['task', 'show', id, '--json'],
         (printed) => {
-          const parsed = BoardShownSchema.safeParse(printed);
+          const parsed = BoardShownSchema.safeParse(unjudged(printed, 'task'));
           if (!parsed.success) return null;
           const { seq, task, set } = parsed.data;
-          return { ok: true, seq, task: setTakesDefer(set) ? task : unjudged(task), ...(set !== undefined && { set }), files: true, defers: true, dismisses: true };
+          return { ok: true, seq, task, ...(set !== undefined && { set }), files: true, defers: true, dismisses: true };
         },
         { 3: { ok: true, task: null } },
       );
