@@ -164,6 +164,23 @@ describe('acts', () => {
     expect(l.link.open()).toHaveLength(1); // no backoff waited
   });
 
+  // board 951 (perf-under-load M14's confirming review): the keystroke's speculative acquisition goes only to a machine
+  // whose handshake lists `rl2.speculative-acquire`; an older endpoint would refuse the field as malformed, so it is
+  // refused here, unsent, and Send's own acquisition goes as before
+  it('sends a speculative `session.acquire` only to a machine that lists `rl2.speculative-acquire`; to any other nothing goes', async () => {
+    const l = lab();
+    const sub = await live(l);
+    sub.sink.ended('unavailable');
+    l.link.onAct = settleWith({ state: 'done', result: { status: 'ready', appSessionId: APP, launched: true, joined: false } });
+    const speculative = { appSessionId: APP, reason: 'send', options: { requireEmptyMessage: true, speculative: true } };
+    expect(await l.cmd('session.acquire', speculative)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(l.link.acts).toEqual([]);
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'send' })).toMatchObject({ ok: true, value: { status: 'ready' } });
+    l.link.relink(['rl2.executor.machine', 'rl2.speculative-acquire']);
+    expect(await l.cmd('session.acquire', speculative)).toMatchObject({ ok: true, value: { status: 'ready' } });
+    expect(l.link.acts.at(-1)!.request).toMatchObject({ action: 'session.acquire', args: speculative, requires: 'rl2.speculative-acquire' });
+  });
+
   it('resumes a session with no status before its act: `session.acquire`, then the act sealed with the resumed launch’s first status', async () => {
     const l = lab();
     await vi.advanceTimersByTimeAsync(0);

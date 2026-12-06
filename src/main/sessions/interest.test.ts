@@ -5,8 +5,8 @@ import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
-import { appInterest, INTEREST_COALESCE_MS, interestSet, shownKnownBy, startInterest, type InterestDeps } from './interest';
-import { INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M12
+import { appInterest, attendedKnownBy, INTEREST_COALESCE_MS, interestSet, shownKnownBy, startInterest, type InterestDeps } from './interest';
+import { INTEREST_ATTENDED_MINOR, INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M12, M14
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}` as AppSessionId;
 const tab = (kind: 'session' | 'agent' | 'diff', appSessionId: AppSessionId) => ({ id: `${kind}:${appSessionId}`, kind, appSessionId, pinned: false, ...(kind === 'agent' && { agentId: 'a1' }), ...(kind === 'diff' && { ref: 'HEAD' }) });
@@ -190,6 +190,64 @@ describe('startInterest', () => {
     });
   });
 
+  // perf-under-load M14 (Design §3, Interfaces §G): what the pages attend, beside what they show, to a mawsd that knows it
+  describe('with what is attended (perf-under-load M14)', () => {
+    let screen: { shown: AppSessionId[]; attended: AppSessionId[] };
+    let known: { shown: boolean; attended: boolean };
+    let inputs: unknown[];
+    const withScreen = (): InterestDeps => ({ ...deps(), shown: () => screen.shown, shownKnown: () => known.shown, attended: () => screen.attended, attendedKnown: () => known.attended, dispatch: (input) => (inputs.push(input), answer() as never) });
+    beforeEach(() => {
+      screen = { shown: [id(1)], attended: [id(1)] };
+      known = { shown: true, attended: true };
+      inputs = [];
+    });
+
+    it('sends the shown and attended sets beside the set, which holds every shown session, and sends a change of attention alone', async () => {
+      current = [id(1), id(2)];
+      screen = { shown: [id(3), id(1)], attended: [id(1)] }; // a side thread drawn in a window without focus is shown
+      startInterest(withScreen());
+      expect(inputs).toEqual([{ sessions: [id(1), id(2), id(3)], shown: [id(1), id(3)], attended: [id(1)] }]);
+      screen = { shown: [id(3), id(1)], attended: [] }; // the window lost focus
+      change();
+      await vi.advanceTimersByTimeAsync(INTEREST_COALESCE_MS);
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2), id(3)], shown: [id(1), id(3)], attended: [] });
+    });
+
+    // the review's second item: a gain of attention or of what is shown goes at once, a session coming on screen must
+    // never wait for the coalescer while its release is due; a loss, and a change of tabs alone, are coalesced
+    it('sends a gain of attention or of what is shown at once, and coalesces a loss and a change of tabs alone', async () => {
+      startInterest(withScreen());
+      expect(inputs).toHaveLength(1);
+      screen = { shown: [id(1), id(2)], attended: [id(1)] }; // shown gained
+      change();
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2)], shown: [id(1), id(2)], attended: [id(1)] });
+      screen = { shown: [id(1), id(2)], attended: [id(1), id(2)] }; // attended gained
+      change();
+      expect(inputs).toHaveLength(3);
+      screen = { shown: [id(1), id(2)], attended: [id(2)] }; // attended lost
+      change();
+      current = [id(1), id(4)]; // a tab opened
+      change();
+      expect(inputs).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(INTEREST_COALESCE_MS);
+      expect(inputs).toHaveLength(4);
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2), id(4)], shown: [id(1), id(2)], attended: [id(2)] });
+    });
+
+    // a mawsd of `shown`'s minor and not `attended`'s is sent `shown` alone, so the engine host holds the whole set
+    it('sends `shown` alone to a mawsd that knows it and not `attended`, and the set alone to one that knows neither', async () => {
+      known = { shown: true, attended: false };
+      screen = { shown: [id(3)], attended: [id(3)] };
+      const stop = startInterest(withScreen());
+      expect(inputs).toEqual([{ sessions: [id(1), id(3)], shown: [id(3)] }]);
+      stop();
+      known = { shown: false, attended: false };
+      inputs = [];
+      startInterest(withScreen());
+      expect(inputs).toEqual([{ sessions: [id(1), id(3)] }]);
+    });
+  });
+
   it('stops: no send after its stop', async () => {
     const stop = startInterest(deps());
     current = [id(2)];
@@ -210,5 +268,15 @@ describe('shownKnownBy', () => {
     expect(shownKnownBy({ minor: INTEREST_SHOWN_MINOR + 3 })).toBe(true);
     expect(shownKnownBy({ minor: INTEREST_SHOWN_MINOR - 1 })).toBe(false); // a new app, an old mawsd (whatever engine it relays)
     expect(shownKnownBy(null)).toBe(false);
+  });
+});
+
+// perf-under-load M14: `attended`'s gate is the same rule at its own minor
+describe('attendedKnownBy', () => {
+  it('is the mawsd’s own minor: of `attended`’s minor or later; nothing before its welcome', () => {
+    expect(attendedKnownBy({ minor: INTEREST_ATTENDED_MINOR })).toBe(true);
+    expect(attendedKnownBy({ minor: INTEREST_ATTENDED_MINOR + 3 })).toBe(true);
+    expect(attendedKnownBy({ minor: INTEREST_ATTENDED_MINOR - 1 })).toBe(false); // a mawsd of `shown`'s minor alone
+    expect(attendedKnownBy(null)).toBe(false);
   });
 });

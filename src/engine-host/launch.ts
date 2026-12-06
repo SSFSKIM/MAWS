@@ -152,6 +152,19 @@ export const QUESTION_SHEET_FORM = 2; // the delivery's form: the tool delivers,
 export const PRESTART_ENV = 'MAWS_PRESTART';
 const SHEET_HOME_SETTING = 'SMINOS_HOME'; // the settings' env key the spine names the home under
 
+/** MAWS #974: the sminos home a launch's argument list names in its `--settings` env, or null where it names none. */
+export function launchSminosHome(args: readonly string[]): string | null {
+  const at = args.lastIndexOf('--settings');
+  if (at === -1 || at + 1 >= args.length) return null;
+  try {
+    const env = (JSON.parse(args[at + 1]!) as { env?: Record<string, unknown> }).env;
+    const home = env?.[SHEET_HOME_SETTING];
+    return typeof home === 'string' && home !== '' ? home : null;
+  } catch {
+    return null;
+  }
+}
+
 // Whether `spec` is a sheet launch (above): its set's question tool is the engine's and its settings name the home.
 function isSheetLaunch(spec: LaunchSpec): boolean {
   if ((spec.mawsTools ?? FULL_MAWS_TOOL_SET).question !== 'engine') return false;
@@ -304,12 +317,20 @@ export function mintLaunchId(): string {
 export function buildLaunch(
   spec: LaunchSpec,
   captured: Record<string, string>,
-  opts: { relayUrl: string; bin: string; engineVersion: string; spawnerPid: number; declaresSystemPromptSnapshot?: boolean; sdkMcpServers?: readonly string[]; declaresAwaitInitialize?: boolean; holder?: { gateSocket: string }; tellMod?: string | null },
+  opts: { relayUrl: string; bin: string; engineVersion: string; spawnerPid: number; declaresSystemPromptSnapshot?: boolean; sdkMcpServers?: readonly string[]; declaresAwaitInitialize?: boolean; holder?: { gateSocket: string }; tellMod?: string | null; sminosHome?: string | null /* MAWS #974 */ },
 ): LaunchPlan {
   if (spec.resume !== null && !spec.resume.fork && spec.sessionId !== null) {
     throw new LaunchSpecConflict('sessionId', '--session-id never co-occurs with a non-fork --resume; a resumed launch takes the resumed id');
   }
   const flagSettings = mergeFlagSettings(spec);
+  // MAWS #974: the sminos home MAWS uses (services/sheet/release.ts `releaseHome`), named in the settings' env so the
+  // engine's sminos registers the session where MAWS's `release`, its `--end` and its held listing look, and so the
+  // engine's argument list (the spawn row, a session host's roster) records it for an adopter (launchSminosHome). A
+  // caller's own (a sheet launch's) stands; the capture's value never passes the allowlist.
+  if (opts.sminosHome) {
+    const env = (flagSettings.env ?? {}) as Record<string, unknown>;
+    if (env[SHEET_HOME_SETTING] === undefined) flagSettings.env = { ...env, [SHEET_HOME_SETTING]: opts.sminosHome };
+  }
   // A new session and a fork are pinned (the fork's id is known from spawn, C10's ask); a plain resume keeps its id.
   const pinned = spec.resume === null || spec.resume.fork;
   const sessionId = (pinned ? (spec.sessionId ?? randomUUID()) : spec.resume!.sessionId) as SessionId;
