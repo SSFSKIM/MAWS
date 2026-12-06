@@ -27,7 +27,7 @@ const HOST_RUN = ['src/shared/task-board/copied', 'src/shared/sheet/store', 'src
 function guarded(specifier: string, file: string): boolean {
   if (PROTOCOL.test(specifier)) return true;
   const path = specifier.startsWith('@shared/') ? join('src/shared', specifier.slice('@shared/'.length)) : specifier.startsWith('.') ? relative(ROOT, resolve(ROOT, dirname(file), specifier)) : null;
-  return path !== null && HOST_RUN.includes(path.replace(/\.tsx?$/, ''));
+  return path !== null && HOST_RUN.includes(path.replace(/\.[jt]sx?$/, ''));
 }
 
 /** Each import, export or `import()` in `source` of the protocol package or of a module a host runs that is not
@@ -82,8 +82,9 @@ describe('what a component runs imports org-protocol as types alone', () => {
       "import { taskRecord } from '@shared/task-store/records';",
       "import type { TaskBody } from '../../../shared/task-store/records';",
       "import { sheetTakes } from '@shared/sheet/store-host';",
+      "import { pressBy as by } from '@shared/sheet/store.js';",
     ].join('\n');
-    expect(protocolValueImports(source).map((at) => at.split(':')[1])).toEqual(['2', '3', '4']);
+    expect(protocolValueImports(source).map((at) => at.split(':')[1])).toEqual(['2', '3', '4', '7']);
   });
 
   it('holds for every source a component runs', () => {

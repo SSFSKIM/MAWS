@@ -24,7 +24,8 @@ export interface FixturePresses<Line> {
   /** A press the index shows open (`waiting`, `handed`), made by this page or another: kept, or moved to that state.
    *  `lines`: what the host holds of it (MAWS #1087), null where none. An answered summary is read by `fate`. */
   summary(summary: StorePressSummary, lines?: readonly Line[] | null): void;
-  /** A press's fate as read by its key: its standing becomes it. The press is one this fixture holds. */
+  /** A press's fate as read by its key: its standing becomes it. The press is one this fixture holds; one whose
+   *  arrival was not known is read by `view`, which carries the hub's time for it. */
   fate(fate: PressFate): void;
   /** A press read by its key that this fixture may not hold yet, an answered one among them (a page that did not make
    *  it): kept with the view's record and time, and `lines` where the host holds them. */
@@ -105,7 +106,7 @@ export function fixturePresses<Line>(options: FixturePressesOptions<Line> = {}):
     fate(fate) {
       const press = find(fate.key);
       retries.delete(fate.key);
-      put({ ...press, recorded: press.recorded ?? now(), standing: fate.state === 'answered' ? fate : { state: fate.state } });
+      put({ ...press, standing: fate.state === 'answered' ? fate : { state: fate.state } });
     },
     view({ fate, record, recorded }, lines = null) {
       if (record === null) throw new Error('a press of a task or a sheet names its record');
