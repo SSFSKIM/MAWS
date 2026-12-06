@@ -3,13 +3,16 @@
 // sheet's own standing step. Nothing here calls a door: a kind's `stage`, `known` and `door` are counted only to show
 // that the check never reaches them. Fleet View's FV2 (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md,
 // F9 and M3): a press aimed at a thread, judged by the channel's own standing over the machine's threads as the
-// reader fills them (a stand-in here) and the endpoint's records.
+// reader fills them (a stand-in here) and the endpoint's records. The hosted store's H5
+// (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS11 and M4): a reply aimed at one who may converse
+// with a session, judged by the converse standing on the endpoint's own record of the session the press names.
 import { NO_CERTIFICATES, STORE_PRESS_MAX_AGE_MS, type Certificates, type HandedPress, type OrgState, type Press, type Right, type SignedOrgState } from 'org-protocol';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { SIGNER_NOW, SIGNER_OTHER, SIGNER_OWNER, StoreSigner } from '../../apps/org-protocol/test-support/store-signer.ts';
 import { Authorizer, type AuthorizeContext } from '../../src/endpoint/authorize';
 import { ChannelUnavailable, type ThreadSource } from '../../src/endpoint/channel-standing';
+import type { ConverseStandingContext } from '../../src/endpoint/converse-standing';
 import { judgePress, type PressCheckContext, type PressHeld, type PressJudged } from '../../src/endpoint/press-check';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import type { KindAdmit, PressTarget, StoreKind } from '../../src/endpoint/store/kind';
@@ -151,6 +154,11 @@ type World = {
   threads: Threads;
   /** Sessions the endpoint holds as lane B (MAWS runs them). */
   laneB: Set<string>;
+  /** H5: the `message` kind, whose reply names the session of its one line. */
+  converse: CheckKind;
+  /** H5: whether sminos's link is whole (`Members.linked()`), and a read of the machine's owners as the endpoint makes it. */
+  linked: boolean;
+  owners: { members: string[]; generation: number; reads: number; fails: boolean };
 };
 
 let signer: StoreSigner;
@@ -169,6 +177,7 @@ function world(): World {
     if (line.act === 'pin' || line.act === 'unpin') return { of: 'machine' };
     return { of: 'channel', thread: line.thread ?? '', session: line.session ?? '', ...(line.act === 'create' ? { machine: true as const } : {}) };
   });
+  const converse = new CheckKind('message', (press) => ({ of: 'converse', session: (press.lines[0] as { session?: string }).session ?? '' }));
   let ranksRead = 0;
   const made: Omit<World, 'ctx'> = {
     signer,
@@ -184,6 +193,7 @@ function world(): World {
       [machine.name, machine],
       [sheet.name, sheet],
       [channel.name, channel],
+      [converse.name, converse],
     ]),
     sessions: new Map<string, SessionRecord>([
       [KEPT, { lane: 'A', session: KEPT, owners: [SIGNER_OWNER] }],
@@ -201,6 +211,9 @@ function world(): World {
     channel,
     threads: new Threads(),
     laneB: new Set(),
+    converse,
+    linked: true,
+    owners: { members: [SIGNER_OWNER], generation: 1, reads: 0, fails: false },
   };
   const records = {
     record: (target: SessionTarget) => (target.lane === 'A' ? (made.sessions.get(target.session) ?? null) : null),
@@ -233,11 +246,31 @@ function world(): World {
     ranks,
     sheet: { ranks, dispatch, bindings: { ready: () => made.bindingsReady, of: () => null, record: (s) => made.sheets.get(s) ?? null }, records },
     channel: { ranks, threads: made.threads, lane: (s) => (made.laneB.has(s) ? 'B' : made.sessions.has(s) ? 'A' : null) },
+    converse: converseOf(made),
     kind: (name) => made.kinds.get(name) ?? null,
     now: () => made.now,
     log: (line) => made.logs.push(line),
   };
   return Object.assign(made, { ctx }); // the same object the closures read, so a test's change is the machine's
+}
+
+/** H5: the converse standing's context over the machine: its records either lane, sminos's link, and its owners' read. */
+function converseOf(made: Omit<World, 'ctx'>): ConverseStandingContext {
+  return {
+    machineOwners: () => {
+      made.owners.reads += 1;
+      const generation = made.owners.generation;
+      const members = made.owners.members;
+      return { owners: made.owners.fails ? Promise.reject(new Error('no head')) : Promise.resolve(members), stands: () => made.owners.generation === generation };
+    },
+    records: {
+      recordOf: (s) => {
+        const held = made.sessions.get(s);
+        return held === undefined ? null : made.laneB.has(s) ? { ...held, lane: 'B' } : held;
+      },
+      linked: () => made.linked,
+    },
+  };
 }
 
 const handed = (press: unknown): HandedPress => ({ press: press as HandedPress['press'], recorded: SIGNER_NOW });
@@ -265,6 +298,10 @@ const act = (what: string, fields: Partial<Press> = {}, line: Record<string, unk
 });
 const onThread = (what = 'add', fields: Partial<Press> = {}, line: Record<string, unknown> = {}) => signer.native(act(what, fields, line));
 const onThreadByOther = (what = 'add', line: Record<string, unknown> = {}) => byOther(act(what, {}, line));
+/** H5: a reply to `to` (KEPT unless given): one line, no record, no bound. */
+const reply = (to = KEPT, fields: Partial<Press> = {}) => ({ kind: 'message', record: null, bound: null, lines: [{ key: 'd0e50000-0000-4000-8000-000000000001', v: 1, act: 'reply', session: to, text: 'go on' }], ...fields });
+const onSession = (to = KEPT, fields: Partial<Press> = {}) => signer.native(reply(to, fields));
+const onSessionByOther = (to = KEPT) => byOther(reply(to));
 
 const without = (device: string): SignedOrgState => {
   const state = structuredClone(signer.state);
@@ -458,9 +495,9 @@ describe('nothing before the org’s state is read afresh on the present link (a
     expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'moved' });
   });
 
-  for (const target of ['machine', 'sheet', 'channel'] as const) {
+  for (const target of ['machine', 'sheet', 'channel', 'converse'] as const) {
     describe(`between a judgment and its step, on a ${target}`, () => {
-      const press = () => (target === 'machine' ? onMachine() : target === 'sheet' ? onSheet() : onThread());
+      const press = () => (target === 'machine' ? onMachine() : target === 'sheet' ? onSheet() : target === 'channel' ? onThread() : onSession());
 
       it('a state adopted that removes the device: moved, and the press proved again is refused', async () => {
         const p = await press();
@@ -535,7 +572,7 @@ describe('nothing before the org’s state is read afresh on the present link (a
   }
 
   it('the head growing too old after a judgment, the press within its bounds: moved, and judged again it waits', async () => {
-    for (const make of [onMachine, onSheet, onThread]) {
+    for (const make of [onMachine, onSheet, onThread, () => onSession()]) {
       w = world();
       const press = await make();
       const judged = await judge(press);
@@ -714,6 +751,119 @@ describe('a thread is judged by the channel’s standing, on the machine’s own
   });
 });
 
+describe('a reply is judged by the converse standing, on the endpoint’s own record of the session it names (H5, MS11)', () => {
+  /** KEPT's record, as the endpoint holds it, with `fields` laid over it. */
+  const kept = (fields: Partial<SessionRecord>) => w.sessions.set(KEPT, { lane: 'A', session: KEPT, owners: [SIGNER_OWNER], ...fields });
+
+  it('holds for the session’s owner, named or by `@machine`, and for a session MAWS runs as for any other', async () => {
+    expect(await stepOf(await judge(await onSession()))).toEqual({ is: 'holds' });
+    kept({ owners: ['@machine'] });
+    expect(await stepOf(await judge(await onSession()))).toEqual({ is: 'holds' });
+    w.laneB.add(KEPT);
+    expect(await stepOf(await judge(await onSession()))).toEqual({ is: 'holds' });
+    neverPastTheCheck();
+  });
+
+  it('holds for a share at `converse` or above, and not for one at `view` or `list`', async () => {
+    for (const grade of ['converse', 'approve'] as const) {
+      w = world();
+      kept({ shares: [{ member: SIGNER_OTHER, grade }] });
+      expect(await stepOf(await judge(await onSessionByOther())), grade).toEqual({ is: 'holds' });
+    }
+    for (const grade of ['view', 'list'] as const) {
+      w = world();
+      kept({ shares: [{ member: SIGNER_OTHER, grade }] });
+      expect(await judge(await onSessionByOther()), grade).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
+    }
+  });
+
+  it('holds for any member on an `org-converse` session, and stops for one with no share once it turns private', async () => {
+    kept({ access: 'org-converse' });
+    expect(await stepOf(await judge(await onSessionByOther()))).toEqual({ is: 'holds' });
+    kept({ access: 'org-view' });
+    expect(await judge(await onSessionByOther())).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
+    kept({ access: 'private' });
+    expect(await judge(await onSessionByOther())).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
+    // its owner, and a member with a share, still may converse with it
+    expect(await stepOf(await judge(await onSession()))).toEqual({ is: 'holds' });
+    kept({ access: 'private', shares: [{ member: SIGNER_OTHER, grade: 'converse' }] });
+    expect(await stepOf(await judge(await onSessionByOther()))).toEqual({ is: 'holds' });
+  });
+
+  it('refuses not-theirs (session) a session the endpoint holds no record of, a thread’s earlier session among them, and a member who may not converse', async () => {
+    expect(await judge(await onSession(UNHELD))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
+    expect(await judge(await onSessionByOther())).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
+    neverPastTheCheck();
+  });
+
+  it('judges the session the press names and no other: the owner owns ALSO too, and a reply to CLAIMED is refused', async () => {
+    expect(await judge(await onSession(CLAIMED))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
+    expect(await stepOf(await judge(await onSession(ALSO)))).toEqual({ is: 'holds' });
+  });
+
+  it('refuses a target naming no session as malformed', async () => {
+    expect(await judge(await onSession(''))).toEqual({ ok: false, refusal: 'malformed', detail: 'no-session' });
+  });
+
+  it('waits session-unavailable with no standing given, the machine’s owners unread, or sminos’s link not whole', async () => {
+    const cases: Array<[string, () => void]> = [
+      ['no standing given', () => (w.ctx = { ...w.ctx, converse: undefined })],
+      ['the owners cannot be read', () => (w.owners.fails = true)],
+      ['sminos’s link not whole: the records are what it left behind', () => (w.linked = false)],
+    ];
+    for (const [name, set] of cases) {
+      w = world();
+      set();
+      expect(await judge(await onSession()), name).toEqual({ ok: false, wait: 'session-unavailable' });
+      neverPastTheCheck();
+    }
+  });
+
+  it('reads the session’s record as it is in the step, not as it was judged', async () => {
+    const judged = await judge(await onSession());
+    kept({ access: 'private', owners: [SIGNER_OTHER] });
+    expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'not-theirs', detail: 'session' });
+    w = world();
+    const again = await judge(await onSession());
+    w.sessions.delete(KEPT); // sminos withdrew it
+    expect(await stepOf(again)).toEqual({ is: 'refused', refusal: 'not-theirs', detail: 'session' });
+  });
+
+  it('prepares the standing again, once, where the owners’ read no longer stands, and judges the session as it is then', async () => {
+    const judged = await judge(await onSession());
+    w.owners.generation += 1;
+    expect(await stepOf(judged)).toEqual({ is: 'holds' });
+    expect(w.owners.reads).toBe(2);
+    const again = await judge(await onSession());
+    w.owners.generation += 1;
+    w.owners.members = [SIGNER_OTHER]; // the machine changed hands: `@machine` is the other member's now
+    kept({ owners: ['@machine'] });
+    expect(await stepOf(again)).toEqual({ is: 'refused', refusal: 'not-theirs', detail: 'session' });
+  });
+
+  it('waits where the owners’ read moves again once prepared again, or cannot be read then', async () => {
+    const judged = await judge(await onSession());
+    w.owners.generation += 1;
+    const read = w.ctx.converse!.machineOwners;
+    w.ctx.converse!.machineOwners = () => {
+      const made = read();
+      return { owners: made.owners, stands: () => false }; // the owners move at every look
+    };
+    expect(await stepOf(judged)).toEqual({ is: 'wait', why: 'session-unavailable' });
+    w = world();
+    const again = await judge(await onSession());
+    w.owners.generation += 1;
+    w.owners.fails = true;
+    expect(await stepOf(again)).toEqual({ is: 'wait', why: 'session-unavailable' });
+  });
+
+  it('never answers from the records a link left behind: a link ended waits', async () => {
+    const judged = await judge(await onSession());
+    w.linked = false;
+    expect(await stepOf(judged)).toEqual({ is: 'wait', why: 'session-unavailable' });
+  });
+});
+
 describe('MAWS #1074: `holds`, the step asked again where a kind launches', () => {
   /** The judgment, and the pair its step named (a sheet's), as the road hands a door both. */
   async function judgedWith(press: Press): Promise<{ judged: Extract<PressJudged, { ok: true }>; kept: Extract<PressHeld, { is: 'holds' }>['kept'] }> {
@@ -724,8 +874,8 @@ describe('MAWS #1074: `holds`, the step asked again where a kind launches', () =
     return { judged, kept: held.kept };
   }
 
-  it('holds while nothing moved, for the machine, a sheet and a thread; not once the link’s `sites` are replaced or the press passed 30 days', async () => {
-    for (const make of [onMachine, onSheet, onThread]) {
+  it('holds while nothing moved, for the machine, a sheet, a thread and a session; not once the link’s `sites` are replaced or the press passed 30 days', async () => {
+    for (const make of [onMachine, onSheet, onThread, () => onSession()]) {
       for (const move of [() => (w.link = { epoch: 1, fresh: true, sites: [...signer.sites] }), () => (w.now = Date.parse(SIGNER_NOW) + STORE_PRESS_MAX_AGE_MS + 1)]) {
         w = world();
         const { judged, kept } = await judgedWith(await make());
@@ -742,6 +892,18 @@ describe('MAWS #1074: `holds`, the step asked again where a kind launches', () =
     expect(judged.holds({ keeper: KEPT, keeperGen: 1 })).toBe(false);
     w.sheets.set(STORAGE, { storage: STORAGE, keeper: KEPT, keeperGen: 3 });
     expect(judged.holds(kept)).toBe(false);
+  });
+
+  it('for a session, answers false once the record’s owners or the owners’ read moved, reading nothing again', async () => {
+    for (const move of [() => w.sessions.set(KEPT, { lane: 'A', session: KEPT, owners: [SIGNER_OTHER] }), () => (w.owners.generation += 1), () => (w.linked = false)]) {
+      w = world();
+      const { judged } = await judgedWith(await onSession());
+      const reads = w.owners.reads;
+      move();
+      expect(judged.holds()).toBe(false);
+      await Promise.resolve();
+      expect(w.owners.reads).toBe(reads);
+    }
   });
 
   it('prepares nothing again: where the ranks moved it answers false, with no read of them', async () => {

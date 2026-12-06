@@ -28,6 +28,9 @@
 // a changed ledger), the standing is prepared again through `judgedOnce` and every check above is made again on its
 // continuation: re-reading the ranks is not re-proving the press. A thread's step does the same through
 // the same `judgedOnce` (judged-once.ts), for the ranks and for the machine's sessions or sminos's link moved since the listing it read.
+// Standing on a session for a reply (the hosted store's H5, MS11) is the converse standing (converse-standing.ts): the
+// member's rank on the session the press names is `converse` or above, by the endpoint's own record of it and the
+// machine's owners by the head; prepared again once, through the same `judgedOnce`, where the owners' read moved.
 // `holds` is that step asked where a kind launches its door's command (MAWS #1074): with no await and nothing prepared
 // again, so a standing that moved answers false, as everything else that moved does, and a sheet's on the pair the door
 // was given.
@@ -43,6 +46,7 @@
 import { checkPress, STORE_CLOCK_MS, STORE_PRESS_MAX_AGE_MS, type Certificates, type HandedPress, type Press, type PressRefusal, type SignedOrgState } from 'org-protocol';
 import type { SessionRanks } from './authorize';
 import { ChannelUnavailable, prepareChannelStanding, type ChannelStanding, type ChannelStandingContext } from './channel-standing';
+import { ConverseUnavailable, prepareConverseStanding, type ConverseStanding, type ConverseStandingContext } from './converse-standing';
 import { judgedOnce } from './judged-once';
 import { keptPair, prepareSheetStanding, sameKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { KindAdmit, StoreKind } from './store/kind';
@@ -61,6 +65,8 @@ export type PressCheckContext = {
   sheet: SheetStandingContext;
   /** The channel's standing check (FV2): the machine's threads, the endpoint's records, ranks; none: a thread's press waits. */
   channel?: ChannelStandingContext | undefined;
+  /** The converse standing's check (H5): the machine's owners and the endpoint's records; none: a reply's press waits. */
+  converse?: ConverseStandingContext | undefined;
   kind(name: string): StoreKind | null;
   now(): number;
   log(line: string): void;
@@ -75,9 +81,9 @@ export type PressHeld = { is: 'holds'; kept?: SheetKept; standing?: SheetStandin
 export type PressJudged = { ok: true; press: Press; kind: StoreKind; step(): PressHeld | Promise<() => PressHeld>; holds(kept?: SheetKept): boolean } | { ok: false; refusal: PressRefusal; detail?: string } | { ok: false; wait: string };
 
 // This module's own words. A refusal's `detail`: `not-given` (a kind the machine was not given), `no-session` (a sheet
-// target naming none, or a channel target naming no thread or no session), `machine`, `sheet` and `channel` (the
-// standing that was not held). A wait's reason: `no-link`, `not-fresh`, `no-state`, `state-too-old`, `too-new`, `moved`,
-// `admit-failed`, `sheet-unavailable`, `channel-unavailable`, `kind-wait`. A kind's own wait on
+// or a converse target naming none, or a channel target naming no thread or no session), `machine`, `sheet`, `channel`
+// and `session` (the standing that was not held). A wait's reason: `no-link`, `not-fresh`, `no-state`, `state-too-old`,
+// `too-new`, `moved`, `admit-failed`, `sheet-unavailable`, `channel-unavailable`, `session-unavailable`, `kind-wait`. A kind's own wait on
 // `admit` is always `kind-wait`: the road logs a wait's reason and acts on `moved`, and a plain word can still carry a
 // record's content or pose as the check's own. A kind's `detail` on an `admit` refusal is passed on only where it is a
 // plain word, and dropped otherwise.
@@ -91,6 +97,7 @@ const refused = (refusal: PressRefusal, detail?: string): PressHeld => (detail =
 const MOVED: PressHeld = { is: 'moved' };
 const SHEET_WAIT: PressHeld = { is: 'wait', why: 'sheet-unavailable' };
 const CHANNEL_WAIT: PressHeld = { is: 'wait', why: 'channel-unavailable' };
+const SESSION_WAIT: PressHeld = { is: 'wait', why: 'session-unavailable' };
 
 /** Records whose sheet could not be read, already logged, by the context that judged them: logged once a record. */
 const unreadLogged = new WeakMap<PressCheckContext, Set<string>>();
@@ -156,6 +163,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
   const { target } = admission;
   if (target.of === 'sheet' && target.session === '') return settled('malformed', 'no-session');
   if (target.of === 'channel' && (target.thread === '' || target.session === '')) return settled('malformed', 'no-session');
+  if (target.of === 'converse' && target.session === '') return settled('malformed', 'no-session');
   if (ctx.readOnly()) return settled('read-only');
 
   /** Everything but the standing, as the step reads it now: null where all of it is as the judgment found it. */
@@ -202,6 +210,30 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
       return { is: 'holds' };
     };
     step = () => judgedOnce(latest, prepare, judge, () => CHANNEL_WAIT, ChannelUnavailable)();
+    now = () => judge(latest);
+  } else if (target.of === 'converse') {
+    const { session } = target; // the session the press names, and no other (MS11)
+    const converse = ctx.converse;
+    if (converse === undefined) return wait('session-unavailable');
+    let latest: ConverseStanding;
+    try {
+      latest = await prepareConverseStanding(press.member, converse);
+    } catch (error) {
+      if (!(error instanceof ConverseUnavailable)) throw error;
+      return wait('session-unavailable');
+    }
+    // a standing prepared again is the one the next step starts from
+    const prepare = async (): Promise<ConverseStanding> => (latest = await prepareConverseStanding(press.member, converse));
+    const judge = (standing: ConverseStanding): PressHeld | null => {
+      const held = unmoved();
+      if (held !== null) return held;
+      const verdict = standing(session);
+      if (verdict.is === 'moved') return null; // prepared again, once, and every check made again on the continuation
+      if (verdict.is === 'lost') return refused('not-theirs', 'session'); // whatever it says of reach: that is `press?`'s (M5)
+      if (verdict.is === 'unavailable') return SESSION_WAIT;
+      return { is: 'holds' };
+    };
+    step = () => judgedOnce(latest, prepare, judge, () => SESSION_WAIT, ConverseUnavailable)();
     now = () => judge(latest);
   } else {
     const { session } = target;

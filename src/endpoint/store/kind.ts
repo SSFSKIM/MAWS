@@ -33,7 +33,8 @@ export type KindRead =
 export type PressTarget =
   | { of: 'machine' } // an owner of the machine
   | { of: 'sheet'; session: string } // an owner of the record's keeper as the machine holds it, by sheet-standing.ts
-  | { of: 'channel'; thread: string; session: string; machine?: true }; // an owner of the session the machine holds for the thread, which must be `session` (with `machine`, of the machine too), by channel-standing.ts
+  | { of: 'channel'; thread: string; session: string; machine?: true } // an owner of the session the machine holds for the thread, which must be `session` (with `machine`, of the machine too), by channel-standing.ts
+  | { of: 'converse'; session: string }; // one who may converse with the session, by converse-standing.ts (H5's MS11)
 export type KindAdmit =
   | { ok: true; target: PressTarget; stands(): boolean } // stands: synchronous; false once anything admit read has moved
   | { ok: false; refusal: 'malformed' | 'switched-off' | 'old-door'; detail?: string }
