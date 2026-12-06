@@ -773,6 +773,27 @@ export class StoreCopy {
     return { v: 1, machine, heard: heard === undefined ? null : iso(heard), silent: this.kv.get('silent') !== undefined, kinds, presses: [] };
   }
 
+  /**
+   * What waits on `caller` in this copy (H5, MS14), over the held lists of `kinds` that are on: a list of a kind that is
+   * the owners' alone counts only for an owner of the machine, and then whole, whatever owners its entries name (a task
+   * is its machine's owners' at the hub whatever the machine wrote); of any other kind, the entries whose owners name the
+   * caller count. Null where a list that counts for the caller says no `waits`: unknown is not zero. A copy that holds no
+   * such list adds nothing.
+   */
+  waiting(caller: Pick<StoreCaller, 'member' | 'owns'>, kinds: readonly string[]): number | null {
+    let sum = 0;
+    for (const list of this.sql.exec<{ kind: string; status: string }>('SELECT kind, status FROM lists').toArray()) {
+      if (!kinds.includes(list.kind)) continue;
+      // The list's status is kept as the JSON its guard took, as the index reads it.
+      const status = JSON.parse(list.status) as StoreStatus;
+      const whole = ownersOnly(list.kind);
+      if (!status.on || (whole && !caller.owns)) continue;
+      if (status.waits === undefined) return null;
+      for (const w of status.waits) if (whole || w.owners.includes(caller.member)) sum += w.count;
+    }
+    return sum;
+  }
+
   /** The text of a shown copy, as a member reads it. */
   private readOf(kind: string, id: string): { read: StoreRead; bytes: number } | undefined {
     const row = this.sql.exec<{ envelope: string; body: string; digest: string }>('SELECT envelope, body, digest FROM records WHERE kind = ? AND id = ? AND slot = ? AND erased = 0', kind, id, HELD).toArray()[0];

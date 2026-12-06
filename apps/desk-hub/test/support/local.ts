@@ -84,6 +84,8 @@ import {
   STORE_CLOCK_PATH,
   STORE_FAULT_PATH,
   STORE_HOLD_PATH,
+  STORE_LACKS_PATH,
+  RELAY_WORKER_BEFORE_PATH,
   type StoreHold,
   STORE_JUDGE_PATH,
   STORE_OWED_PATH,
@@ -732,9 +734,18 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async storeRelease(ref: string, hold: StoreHold) {
       if ((await seam('STORE', ref, STORE_HOLD_PATH, { release: hold })) !== 'released') throw new Error(`no ${hold} of the store of ${ref} was held`);
     },
-    /** Fails a machine's Store's next `bytesHeld` (`held`) or next bucket deletion (`bucket`). */
-    async storeFault(ref: string, fault: 'held' | 'bucket') {
+    /** Fails a machine's Store's next `bytesHeld` (`held`), next bucket deletion (`bucket`) or next `waiting`. */
+    async storeFault(ref: string, fault: 'held' | 'bucket' | 'waiting') {
       await seam('STORE', ref, STORE_FAULT_PATH, { fault });
+    },
+    /** Makes a machine's Store refuse `reads` or `waiting` as a Store of before H5 (null: as deployed). */
+    async storeLacks(ref: string, method: 'reads' | 'waiting' | null) {
+      await seam('STORE', ref, STORE_LACKS_PATH, { method });
+    },
+    /** Makes a machine's ref object take each endpoint upgrade as a Worker of before H5 forwards one (false: as
+     * deployed). */
+    async relayWorkerBefore(ref: string, before: boolean) {
+      await seam('MACHINE', `ref:${ref}`, RELAY_WORKER_BEFORE_PATH, { before });
     },
     /** Tells a machine's Store to purge, as the Registry does a day after its machine left; answers what it holds. */
     async storePurge(ref: string): Promise<StoreView> {
