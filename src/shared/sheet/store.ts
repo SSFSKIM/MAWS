@@ -19,8 +19,8 @@ import { SheetViewItemSchema, SheetViewPageSchema, viewItems, withdrawnOf, type 
 export const QUESTION_KIND = 'question'; // STORE_KINDS.question
 /** The revision of what a record holds. In the stamp, so a change of the body's shape reaches a machine that synced before it. */
 export const QUESTION_PROJECTION = 1;
-/** The sheet's set a door must know to take a press. */
-export const QUESTION_DOOR_SET = 4;
+/** The sheet's set a door must know to take a press: the components' own (`./store-host.ts`, H7's `sheetTakes`). */
+export { QUESTION_DOOR_SET } from './store-host';
 
 /** A notice's line: at most this many UTF-16 units (the envelope's guard, `isStoreNotice`). */
 const LINE_MAX = 240;

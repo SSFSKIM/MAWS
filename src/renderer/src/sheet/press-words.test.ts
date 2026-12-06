@@ -1,0 +1,125 @@
+// What a sheet's cards draw of a store's presses (the hosted store's H7, KS3, KS6, KS11, KS12; S4, S7, S9): from where
+// each press stands and its lines where the host holds them, the verdicts the copy does not show yet, and a copy's age.
+import { describe, expect, it } from 'vitest';
+import { PRESS_ENDS, PRESS_REFUSALS } from 'org-protocol';
+import type { SheetLine, SheetModel } from '@shared/sheet/model';
+import type { PartCopy, PressStanding, StorePress } from '@shared/store-host/host';
+import { SHEET_WORDS } from './copy';
+import { behindLine, cardPresses, hiddenSettling, queuedWords, type CardPress } from './press-words';
+import { pinModel } from './test-support/pin';
+
+const W = SHEET_WORDS.store;
+const at = '2026-12-06T10:00:00.000Z';
+const MODEL = pinModel('answer-applied', 'before')!; // q1 queued under page-0201a001, q2 open
+const answer = (key: string, id: string, picks: string[], text = ''): SheetLine => ({ v: 1, key, kind: 'answer', id, revision: 1, picks, text, by: 'desk' });
+const dismiss = (key: string, id: string): SheetLine => ({ v: 1, key, kind: 'dismiss', id, by: 'desk' });
+const retract = (key: string, target: string): SheetLine => ({ v: 1, key, kind: 'retract', target, by: 'desk' });
+const press = (standing: PressStanding, lines: SheetLine[] | null, key = 'press-1'): StorePress<SheetLine> => ({ key, record: MODEL.session, recorded: at, lines, standing });
+const receipt = (body: Record<string, unknown>, verdicts: Record<string, Record<string, unknown>> = {}): PressStanding => ({ key: 'press-1', state: 'answered', at, receipt: body, verdicts });
+const NONE = new Map<string, 'applied' | 'other'>();
+const drawn = (presses: StorePress<SheetLine>[], settling = NONE, model: Pick<SheetModel, 'open'> = MODEL) => cardPresses(model, { presses, settling, mac: 'studio', live: null });
+const Q2 = answer('desk-0001', 'q2', ['Yes'], 'and soon');
+
+describe('cardPresses', () => {
+  it('draws an open press’s answer on its question with F4’s words and Take back, waiting and handed alike', () => {
+    const expected: CardPress = { key: 'desk-0001', answer: { picks: ['Yes'], text: 'and soon' }, words: 'Sent · waiting for studio', takeBack: true, edit: false, again: null };
+    expect(drawn([press({ state: 'waiting' }, [Q2])]).get('q2')).toEqual(expected);
+    expect(drawn([press({ state: 'handed' }, [Q2])]).get('q2')).toEqual(expected);
+  });
+
+  it('draws a dismissal as one, and every answer and dismissal of one Send on its own card', () => {
+    const cards = drawn([press({ state: 'waiting' }, [dismiss('desk-0002', 'q1'), Q2])]);
+    expect(cards.get('q1')).toMatchObject({ key: 'desk-0002', answer: 'dismiss', words: W.waitingFor('studio') });
+    expect(cards.get('q2')).toMatchObject({ key: 'desk-0001', answer: { picks: ['Yes'] } });
+  });
+
+  it('draws a press of unknown arrival with Fleet Web’s sentence and Send again of that press, and no other act', () => {
+    expect(drawn([press({ state: 'unknown' }, [Q2], 'press-9')]).get('q2')).toEqual({ key: 'desk-0001', answer: { picks: ['Yes'], text: 'and soon' }, words: W.notKnown('studio'), takeBack: false, edit: false, again: 'press-9' });
+  });
+
+  it('draws nothing of a press whose lines the host does not hold, of a retract, or of a question not open', () => {
+    expect(drawn([press({ state: 'waiting' }, null)]).size).toBe(0);
+    expect(drawn([press({ state: 'waiting' }, [retract('desk-0003', 'page-0201a001')])]).size).toBe(0);
+    expect(drawn([press({ state: 'waiting' }, [answer('desk-0004', 'q9', ['x'])])]).size).toBe(0);
+  });
+
+  it('reads an appended line with no verdict yet as queued, in the words of the receipt’s evidence (H4’s table)', () => {
+    const queued = (body: Record<string, unknown>) => drawn([press(receipt({ sheet: 'appended', lines: 1, ...body }), [Q2])]).get('q2');
+    expect(queued({ running: false, startSet: 4 })).toMatchObject({ words: SHEET_WORDS.queuedStopped, takeBack: true, edit: false });
+    expect(queued({ running: true, startSet: 3 })?.words).toBe(W.startWait('studio'));
+    expect(queued({ running: true, startSet: null })?.words).toBe(W.startWait('studio'));
+    expect(queued({ running: true, startSet: 4 })?.words).toBe(SHEET_WORDS.queued);
+    expect(queued({})?.words).toBe(SHEET_WORDS.queued);
+    expect(cardPresses(MODEL, { presses: [press(receipt({ sheet: 'appended', lines: 1 }), [Q2])], settling: NONE, mac: 'studio', live: false }).get('q2')?.words).toBe(SHEET_WORDS.queuedStopped);
+  });
+
+  it('offers Edit on an appended line the copy shows queued too, as the sheet does today', () => {
+    const shown = answer('page-0201a001', 'q1', ['OAuth']);
+    expect(drawn([press(receipt({ sheet: 'appended', lines: 1 }), [shown])]).get('q1')).toMatchObject({ key: 'page-0201a001', takeBack: true, edit: true });
+  });
+
+  it('draws nothing of a line with a verdict, nor of a press that ended with nothing appended: those are the model’s and the memory’s', () => {
+    expect(drawn([press(receipt({ sheet: 'appended', lines: 1 }, { 'desk-0001': { verdict: 'stale', kind: 'answer', at, id: 'q2', current: 2 } }), [Q2])]).size).toBe(0);
+    expect(drawn([press(receipt({ sheet: 'none' }), [Q2])]).size).toBe(0);
+    expect(drawn([press(receipt({ sheet: 'fell-back', fallback: { why: 'asked' } }), [Q2])]).size).toBe(0);
+    expect(drawn([press(receipt({ unreadable: 1 }), [Q2])]).size).toBe(0);
+    for (const refusal of PRESS_REFUSALS) expect(drawn([press({ key: 'press-1', state: 'answered', at, refusal }, [Q2])]).size).toBe(0);
+    for (const end of PRESS_ENDS) expect(drawn([press({ key: 'press-1', state: 'answered', at, end }, [Q2])]).size).toBe(0);
+  });
+
+  it('lets a later press on a question stand over an earlier one', () => {
+    const later = answer('desk-0005', 'q2', ['No']);
+    expect(drawn([press({ state: 'unknown' }, [Q2], 'press-1'), press({ state: 'waiting' }, [later], 'press-2')]).get('q2')).toMatchObject({ key: 'desk-0005', words: W.waitingFor('studio') });
+  });
+
+  it('draws a question whose line was applied, and the copy still shows queued, with no Take back and no Edit (KS11)', () => {
+    expect(drawn([], new Map([['q1', 'applied']])).get('q1')).toEqual({ key: 'page-0201a001', answer: { picks: ['OAuth'], text: 'OAuth first; passkeys later.' }, words: W.appliedUpdating('studio'), takeBack: false, edit: false, again: null });
+    expect(drawn([], new Map([['q2', 'applied']])).size).toBe(0); // the body shows nothing queued there to say it of
+  });
+
+  it('keeps an appended line that settles in its settling words, and an open press over it in its own', () => {
+    const shown = answer('page-0201a001', 'q1', ['OAuth']);
+    expect(drawn([press(receipt({ sheet: 'appended', lines: 1 }), [shown])], new Map([['q1', 'applied']])).get('q1')?.words).toBe(W.appliedUpdating('studio'));
+  });
+});
+
+describe('hiddenSettling', () => {
+  it('names a hidden row whose dismissal has a verdict the copy does not show yet, applied or not (KS11)', () => {
+    const model = pinModel('stopped-queue', 'before')!; // q2 hidden
+    expect(hiddenSettling(model, new Map([['q2', 'other']]), 'studio')).toEqual(new Map([['q2', W.updatingFrom('studio')]]));
+    expect(hiddenSettling(model, new Map([['q2', 'applied']]), 'studio').get('q2')).toBe(W.updatingFrom('studio'));
+    expect(hiddenSettling(model, NONE, 'studio').size).toBe(0);
+  });
+});
+
+describe('queuedWords', () => {
+  it('says a stopped session’s queue as the sheet does today, whatever the summary says', () => {
+    expect(queuedWords({ sheet: 'appended', lines: 1, running: false, startSet: 4 }, 'studio', true)).toBe(SHEET_WORDS.queuedStopped);
+  });
+});
+
+describe('behindLine (KS3, S9)', () => {
+  const now = Date.parse('2026-12-06T12:00:00.000Z');
+  const copy = (extra: Partial<PartCopy>): PartCopy => ({ listed: null, heard: null, gone: false, on: true, readOnly: false, set: 4, private: 0, ...extra });
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+
+  it('says nothing of a copy whose machine called a minute ago, whatever the copy’s own time', () => {
+    expect(behindLine(copy({ heard: ago(60_000), listed: ago(3_600_000) }), 'studio', now)).toBeNull();
+  });
+
+  it('says the copy’s time where its machine last called an hour ago, the full time as its title', () => {
+    const line = behindLine(copy({ heard: ago(3_600_000), listed: ago(2 * 3_600_000) }), 'studio', now);
+    expect(line?.text).toBe('studio · copy from 2h ago');
+    expect(line?.title).toBeTruthy();
+  });
+
+  it('is behind past the bound and not at it', () => {
+    expect(behindLine(copy({ heard: ago(10 * 60_000), listed: ago(30_000) }), 'studio', now)).toBeNull();
+    expect(behindLine(copy({ heard: ago(10 * 60_000 + 1), listed: ago(30_000) }), 'studio', now)?.text).toBe(W.copyJustNow('studio'));
+  });
+
+  it('says there is no copy yet where the hub holds no list, and nothing for a part the hub dropped', () => {
+    expect(behindLine(copy({ heard: null }), 'studio', now)).toEqual({ text: W.noCopy('studio') });
+    expect(behindLine(copy({ heard: null, gone: true }), 'studio', now)).toBeNull();
+  });
+});

@@ -7,6 +7,7 @@ export { OutcomeCard, type OutcomeCardProps } from './OutcomeCard';
 export { SessionSheet, type SessionSheetProps } from './SessionSheet';
 export { countsOf, listed, SheetOverview, type SheetOverviewProps } from './SheetOverview';
 export { ReferenceView, type ReferenceViewProps } from './ReferenceView';
+export { SheetStubView, type SheetStubViewProps } from './SheetStubView'; // the hosted store's H7: a sheet too large to send, in the sheet's place
 export { SheetMarkdown, sheetLinkAction, type SheetLinkAction, type SheetMarkdownProps } from './SheetMarkdown';
 export type { SheetHost, SheetPart, StoreSheetHost } from './host';
 export type { SheetShown } from '@shared/sheet/store-host';

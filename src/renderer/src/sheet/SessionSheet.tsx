@@ -12,39 +12,77 @@
 // The question sheet's C6.1 (N16, Y2): a remote surface passes `tooLarge`, the questions and outcomes its view sent as
 // stubs: each card draws as one, and Send leaves such a question out and does not count it; its draft stays in the
 // memory, where `reconcile` keeps it while the question is listed, and is offered again when it is drawable again.
-import { useEffect, useRef } from 'react';
+//
+// The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS3, KS6, KS10 to
+// KS12; Z7, S14): a sheet drawn from a machine's copy is given a store's host (`'press' in host`), its machine, the
+// presses the host holds, what the part's copy says of itself, what the sheet drew (`shown`) and the questions whose
+// verdict the copy does not show yet (`settling`). Each card draws its question's press from `presses` (press-words.ts),
+// a copy that is behind says so in one line at the sheet's head, and a part that takes no press (`sheetTakes`) offers no
+// Send, Dismiss, Take back or paste, its reason in Send's place. A note at the head whose question is gone shows the
+// answer that was sent. A door's host draws and sends exactly as before; a store's presses nothing yet (M4).
+import { useEffect, useRef, useState } from 'react';
 import type { SheetLine, SheetModel, SheetQuestion } from '@shared/sheet/model';
+import { sheetTakes, type SheetShown } from '@shared/sheet/store-host';
 import type { SheetTooLarge } from '@shared/sheet/view';
 import { sendOf, type QuestionDraft } from '@shared/sheet/words';
+import type { PartCopy, StoreMachine, StorePress } from '@shared/store-host/host';
 import { CardButton } from '../request-card/controls';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
-import type { SheetHost } from './host';
+import type { SheetHost, StoreSheetHost } from './host';
 import { CloseIcon } from './icons';
 import { attach, closeNote, editDraft, reconcile, settle, startSend, type SheetMemory } from './memory';
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
 import { OutcomeCard, WithdrawnCard, movedAway } from './OutcomeCard';
+import { behindLine, cardPresses, hiddenSettling } from './press-words';
 import { QuestionCard } from './QuestionCard';
 
 export interface SessionSheetProps {
   model: SheetModel;
   memory: SheetMemory;
   onMemory(update: (current: SheetMemory) => SheetMemory): void; // applied to this session's memory as it is at commit; may be called after unmount
-  host: SheetHost;
+  host: SheetHost | StoreSheetHost;
   focus?: { id: string; request: number } | null; // bring this question's card into view and put the keyboard on it; `request` grows with each ask
   density?: 'full' | 'compact';
   unavailable?: string | null; // why this surface cannot send now; drawn in place of Send
   live?: boolean | null; // whether a process holds the session (the consumer's summary's `live`; the model does not carry it); absent or null: not known
   tooLarge?: SheetTooLarge; // a remote view's stubs; absent: none (every local surface)
+  // H7 (Z7), for a store's host; a door's host gives none of them
+  machine?: StoreMachine; // whose sheet this is: its name in every sentence that names a Mac
+  presses?: readonly StorePress<SheetLine>[]; // the presses the host holds of this record, whoever made them (S4)
+  copy?: PartCopy; // what the part's copy says of itself (KS3, S14)
+  shown?: SheetShown; // what the sheet drew of the body the model was made from, handed back with a Send (S16)
+  settling?: ReadonlyMap<string, 'applied' | 'other'>; // by question id: a verdict the copy does not show yet (KS11)
 }
 
 const COUNTING = () => 'counting';
 const clock = () => Date.now(); // read when a Send is pressed, never while drawing // `sendOf` asked only for its count makes no key worth keeping
 const NONE_TOO_LARGE: SheetTooLarge = { questions: new Set(), outcomes: new Set() };
 const QUIET = 'shrink-0 rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:text-fg-faint';
+const NO_PRESSES: readonly StorePress<SheetLine>[] = [];
+const NONE_SETTLING: ReadonlyMap<string, 'applied' | 'other'> = new Map();
+const S = SHEET_WORDS.store;
 
-export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE }: SessionSheetProps) {
+// The time a copy's age is read against, a minute at a time, and only where a copy is drawn: a door's sheet keeps no clock
+function useMinute(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, machine, presses = NO_PRESSES, copy, settling = NONE_SETTLING }: SessionSheetProps) {
   const root = useRef<HTMLElement>(null);
+  const door = 'press' in host ? null : host; // only a door's host is sent through here; a store's is pressed from M4
+  const mac = machine?.name ?? S.thisMac;
+  const takes = copy === undefined ? ({ takes: true } as const) : sheetTakes(copy);
+  const now = useMinute(copy !== undefined);
+  const behind = copy === undefined ? null : behindLine(copy, mac, now);
+  const pressed = door === null ? cardPresses(model, { presses, settling, mac, live }) : null;
+  const hiddenWords = door === null ? hiddenSettling(model, settling, mac) : null;
   useEffect(() => {
     if (reconcile(memory, model) !== memory) onMemory((current) => reconcile(current, model));
   }, [memory, model, onMemory]);
@@ -80,12 +118,13 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   // no answer. Its call is prepared here and made once the memory holds it, so a press that lost the slot calls
   // nothing.
   const run = (lines: readonly SheetLine[], over: string | null = null) => {
+    if (door === null || !takes.takes) return; // a store's host is pressed by M4
     const attempt = newAttempt();
     const land = onMemory; // this session's memory, wherever the answer finds this mount
     const drafts = memory.drafts; // the drafts these lines were built from: what each act records as sent
     const targets = targetsOf(model);
     const now = clock();
-    prepare(attempt, model.session, () => host.send(model.session, [...lines]), (result) => land((current) => settle(current, attempt, result)));
+    prepare(attempt, model.session, () => door.send(model.session, [...lines]), (result) => land((current) => settle(current, attempt, result)));
     land((current) => (over !== null && current.sending?.state === 'sending' && isKnown(over) ? current : startSend(current, lines, now, attempt, { drafts, over, targets })));
   };
   const free = held === null;
@@ -112,12 +151,15 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   const markOf = (question: SheetQuestion) =>
     memory.acts.some((act) => act.id === question.id && act.state === 'stale') ? ('stale' as const) : memory.marked.has(question.id) ? ('updated' as const) : ('none' as const);
   const notes = memory.acts.filter((act) => act.note !== null);
+  // KS12: on a store's sheet, a note whose question is gone from the sheet shows the answer that was sent
+  const goneAnswer = (act: (typeof notes)[number]) => (door === null && act.kind === 'answer' && act.draft !== null && !model.open.some((question) => question.id === act.id) ? act.draft : null);
   const compact = density === 'compact';
   const withdrawn = movedAway(model.closed); // C8: the questions a fallback withdrew, which the sheet keeps saying
   const nothing = model.open.length === 0 && model.pending.length === 0 && model.hidden.length === 0 && withdrawn.length === 0;
 
   const foot = (() => {
     if (unavailable !== null) return <p className="m-0 flex-1 text-ui-sm text-fg-muted">{unavailable}</p>;
+    if (!takes.takes) return <p className="m-0 flex-1 text-ui-sm text-fg-muted" data-sheet-takes-none={takes.why}>{S.takesNone[takes.why](mac)}</p>;
     if (held !== null && (held.state === 'failed' || lost)) {
       return (
         <>
@@ -143,11 +185,19 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
 
   const content = (
     <>
+      {behind !== null && (
+        <p data-sheet-behind="" title={behind.title} className={`m-0 text-ui-sm text-fg-muted ${compact ? 'pb-1.5' : 'px-3 pt-3'}`}>
+          {behind.text}
+        </p>
+      )}
       {notes.length > 0 && (
         <div className={`flex flex-col gap-1.5 ${compact ? 'pb-1.5' : 'px-3 pt-3'}`}>
           {notes.map((act) => (
             <div key={act.key} role="status" data-sheet-note={act.key} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1 pr-1 pl-2.5 text-fg">
-              <span className="min-w-0 flex-1">{act.note}</span>
+              <span className="min-w-0 flex-1">
+                {act.note}
+                <SentAnswer draft={goneAnswer(act)} />
+              </span>
               <NamedGlyph label={SHEET_WORDS.closeNote} onClick={() => onMemory((current) => closeNote(current, act.key))} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
                 <CloseIcon />
               </NamedGlyph>
@@ -176,6 +226,8 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
               onDismiss={() => dismiss(question)}
               onRetract={retract}
               onAttach={attachTo(question)}
+              press={pressed?.get(question.id)}
+              takes={takes.takes}
             />
           ))}
           {model.pending.map((outcome) => (
@@ -192,10 +244,12 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
                 →
               </span>
               <span className="shrink-0">{SHEET_WORDS.dismissed}</span>
-              <span className="min-w-0 flex-1 text-fg-faint">{SHEET_WORDS.queuedWord}</span>
-              <button type="button" disabled={!free || awaiting.has(hidden.id)} onClick={() => retract(hidden.key)} className={QUIET}>
-                {SHEET_WORDS.takeBack}
-              </button>
+              <span className="min-w-0 flex-1 text-fg-faint">{hiddenWords?.get(hidden.id) ?? SHEET_WORDS.queuedWord}</span>
+              {takes.takes && !hiddenWords?.has(hidden.id) && (
+                <button type="button" disabled={!free || awaiting.has(hidden.id)} onClick={() => retract(hidden.key)} className={QUIET}>
+                  {SHEET_WORDS.takeBack}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -220,6 +274,18 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
         </div>
       )}
     </section>
+  );
+}
+
+// KS12: the answer a note's act sent, where its question is gone from the sheet
+function SentAnswer({ draft }: { draft: QuestionDraft | null }) {
+  if (draft === null) return null;
+  const head = draft.picks.length > 0 ? draft.picks.join(', ') : draft.text;
+  return (
+    <span data-sheet-sent-answer="" className="block text-ui-sm text-fg-muted [overflow-wrap:anywhere]">
+      → {head}
+      {draft.picks.length > 0 && draft.text.trim() !== '' && <span className="block whitespace-pre-wrap">{draft.text}</span>}
+    </span>
   );
 }
 

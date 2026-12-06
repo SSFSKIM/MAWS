@@ -11,6 +11,10 @@
 // and is the preview's size container, with no padding or border of its own, so its breakpoint is the card's width.
 // The question sheet's C6.1 (N16, Y2): a question a remote view sent as too large to show is its header and the sentence
 // that says so, with no option, text field, attachment, Dismiss or queued state; its draft, if any, is the memory's.
+// The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS6, KS11 and
+// S14): on a store's host the sheet hands a card what it draws of a press in the place of its queued answer (`press`),
+// and whether the part takes a press at all (`takes`): where it takes none, the card offers no Dismiss, Take back or
+// paste. The card reads only what both hosts give, so a store's host is handed to it as it is.
 import { Checkbox, RadioGroup } from 'radix-ui';
 import { useEffect, useRef, useState, type ClipboardEvent, type FocusEvent, type ReactNode } from 'react';
 import type { SheetImageType, SheetOption, SheetQuestion, SheetReference } from '@shared/sheet/model';
@@ -21,6 +25,7 @@ import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
 import type { SheetHost } from './host';
 import { Chevron, CloseIcon } from './icons';
+import type { CardPress } from './press-words';
 import { ReferenceView } from './ReferenceView';
 import { SheetMarkdown } from './SheetMarkdown';
 
@@ -30,17 +35,20 @@ export interface QuestionCardProps {
   draft: QuestionDraft | undefined;
   mark: 'none' | 'updated' | 'stale';
   busy: boolean; // an act of this surface on this question is in flight
-  host: SheetHost;
+  host: Pick<SheetHost, 'body' | 'saveImage' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown'>; // what both a door's and a store's host give
   density?: 'full' | 'compact'; // compact: folded to its row line until chosen
   queuedHere?: boolean; // the queued answer on the question is one this surface sent: a compact card mounted over it starts open
   live?: boolean | null; // whether a process holds the session (its summary's `live`); absent or null: not known. A queued answer reads stopped only when false
   tooLarge?: boolean; // a remote view's stub: its header and the sentence, nothing to act on
+  press?: CardPress; // H7: what a store's press draws in the place of the queued answer (KS6, KS11); absent: none
+  takes?: boolean; // H7 (S14): false where the part takes no press: no Dismiss, Take back or paste. Absent: takes
   // The person's act, as an update of the draft as it stands when applied (undefined: none; null: none after it): a
   // field's edit changes that field of it, so an image or another edit applied first stays.
   onDraft(update: (current: QuestionDraft | undefined) => QuestionDraft | null): void;
   onDismiss(): void;
   onRetract(key: string): void; // take back the queued answer that stands on the question
   onAttach(path: string): void; // a pasted image, saved: the handler as it was at the paste is the one called, and joins the draft as it is when it lands, confirming nothing
+  onAgain?(press: string): void; // H7 (KS6): the same press again, by its key
 }
 
 const IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] satisfies SheetImageType[];
@@ -75,7 +83,7 @@ function previewOf(question: SheetQuestion, picks: readonly string[], pointed: s
   return labelled(pointed) ?? labelled(picks[0]) ?? question.options.find((option) => option.recommended === true && option.preview !== undefined) ?? null;
 }
 
-function Upload({ session, path, n, host, onRemove, disabled }: { session: string; path: string; n: number; host: SheetHost; onRemove(): void; disabled: boolean }) {
+function Upload({ session, path, n, host, onRemove, disabled }: { session: string; path: string; n: number; host: Pick<SheetHost, 'body'>; onRemove(): void; disabled: boolean }) {
   const [body, setBody] = useState<RemoteSheetBody | null>(null);
   useEffect(() => {
     let live = true;
@@ -97,6 +105,18 @@ function Upload({ session, path, n, host, onRemove, disabled }: { session: strin
         </NamedGlyph>
       )}
     </span>
+  );
+}
+
+// A dismissal a press carries, read back as the hidden row reads one (H7, KS11).
+function DismissedAnswer() {
+  return (
+    <div className="flex min-w-0 items-baseline gap-1.5 rounded-sm bg-bg px-2.5 py-2 text-fg-muted">
+      <span aria-hidden="true" className="transcript-question-arrow shrink-0">
+        →
+      </span>
+      <span>{SHEET_WORDS.dismissed}</span>
+    </div>
   );
 }
 
@@ -157,7 +177,7 @@ function useRootRing(onRootFocus?: () => void) {
   };
 }
 
-export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', queuedHere = false, live = null, tooLarge = false, onDraft, onDismiss, onRetract, onAttach }: QuestionCardProps) {
+export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', queuedHere = false, live = null, tooLarge = false, press, takes = true, onDraft, onDismiss, onRetract, onAttach, onAgain }: QuestionCardProps) {
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set()); // references open, by their place in the list (two may share a hash)
@@ -171,6 +191,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   const queued = question.queued;
   const conflict = draft !== undefined && draftConflict(draft, question);
   const editing = queued !== undefined && draft?.replaces === queued.key;
+  const pressed = press !== undefined && !(press.edit && editing) ? press : null; // H7: a press stands in the queued answer's place
   const tooLong = draft !== undefined && isTooLong(draft);
   const carried = draft !== undefined && !isConfirmed(draft, question);
   const picks = draft !== undefined && !carried ? draft.picks : [];
@@ -209,7 +230,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
 
   const paste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...(event.clipboardData?.files ?? [])].filter((file) => IMAGE_TYPES.includes(file.type));
-    if (files.length === 0 || !host.saveImage) return;
+    if (files.length === 0 || !host.saveImage || !takes) return;
     event.preventDefault();
     const room = MAX_IMAGES - (draft?.images.length ?? 0);
     setPasteNote(files.length > room ? SHEET_WORDS.imagesFull : null);
@@ -291,14 +312,38 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
           ))}
         </div>
       )}
-      {queued !== undefined && !editing && !conflict ? (
+      {pressed !== null ? (
+        <>
+          {pressed.answer === 'dismiss' ? <DismissedAnswer /> : <QueuedAnswer picks={pressed.answer.picks} text={pressed.answer.text} />}
+          <div className="flex flex-wrap items-center justify-end gap-2" data-sheet-press="">
+            <p className="m-0 basis-full text-ui-sm text-fg-muted">{pressed.words}</p>
+            {pressed.again !== null && (
+              <CardButton tone="primary" disabled={busy} onClick={() => pressed.again !== null && onAgain?.(pressed.again)}>
+                {SHEET_WORDS.sendAgain}
+              </CardButton>
+            )}
+            {pressed.takeBack && takes && (
+              <CardButton disabled={busy} onClick={() => onRetract(pressed.key)}>
+                {SHEET_WORDS.takeBack}
+              </CardButton>
+            )}
+            {pressed.edit && queued !== undefined && (
+              <CardButton disabled={busy} onClick={() => act(() => ({ revision: queued.revision, picks: [...queued.picks], text: queued.text, images: [...queued.images], replaces: queued.key }))}>
+                {SHEET_WORDS.edit}
+              </CardButton>
+            )}
+          </div>
+        </>
+      ) : queued !== undefined && !editing && !conflict ? (
         <>
           <QueuedAnswer picks={queued.picks} text={queued.text} />
           <div className="flex flex-wrap items-center justify-end gap-2">
             <p className="m-0 basis-full text-ui-sm text-fg-muted">{live === false ? SHEET_WORDS.queuedStopped : SHEET_WORDS.queued}</p>
-            <CardButton disabled={busy} onClick={() => onRetract(queued.key)}>
-              {SHEET_WORDS.takeBack}
-            </CardButton>
+            {takes && (
+              <CardButton disabled={busy} onClick={() => onRetract(queued.key)}>
+                {SHEET_WORDS.takeBack}
+              </CardButton>
+            )}
             <CardButton disabled={busy} onClick={() => act(() => ({ revision: queued.revision, picks: [...queued.picks], text: queued.text, images: [...queued.images], replaces: queued.key }))}>
               {SHEET_WORDS.edit}
             </CardButton>
@@ -372,9 +417,11 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
           )}
           {tooLong && <p className="m-0 text-ui-sm text-warning">{SHEET_WORDS.tooLong}</p>}
           {pasteNote !== null && <p className="m-0 text-ui-sm text-fg-muted">{pasteNote}</p>}
-          <button type="button" disabled={busy} onClick={onDismiss} className={QUIET}>
-            {SHEET_WORDS.dismiss}
-          </button>
+          {takes && (
+            <button type="button" disabled={busy} onClick={onDismiss} className={QUIET}>
+              {SHEET_WORDS.dismiss}
+            </button>
+          )}
         </>
       )}
     </>

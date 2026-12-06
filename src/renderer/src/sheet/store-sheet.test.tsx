@@ -1,0 +1,194 @@
+// A sheet given a store's host (the hosted store's H7, M2, "The look" KS3, KS6, KS10 to KS12; S14: docs/doperpowers/
+// plans/2026-12-06-hosted-store-h7-components.md): each state drawn from props alone, through M1's fixture host, and no
+// press sent. The sending, the folding and the acts' wiring are M4's.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { SheetLine, SheetModel } from '@shared/sheet/model';
+import type { PartCopy, PressStanding, StoreMachine, StorePress } from '@shared/store-host/host';
+import { SHEET_WORDS } from './copy';
+import { EMPTY_MEMORY, type SentAct, type SheetMemory } from './memory';
+import { SessionSheet, type SessionSheetProps } from './SessionSheet';
+import { SheetStubView } from './SheetStubView';
+import { fixtureHost } from './test-support/fixture-host';
+import { pinModel } from './test-support/pin';
+import { storeSheetHost } from './test-support/store-host';
+
+afterEach(cleanup);
+const W = SHEET_WORDS.store;
+const STUDIO: StoreMachine = { ref: 'studio-0000000000a1', name: 'studio' };
+const at = '2026-12-06T10:00:00.000Z';
+const MODEL = pinModel('answer-applied', 'before')!; // q1 queued under page-0201a001, q2 open
+const HIDING = pinModel('stopped-queue', 'before')!; // q1 queued, q2 hidden under page-1601d002, q3 open
+const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+const copy = (extra: Partial<PartCopy> = {}): PartCopy => ({ listed: minutesAgo(1), heard: minutesAgo(1), gone: false, on: true, readOnly: false, set: 4, private: 0, ...extra });
+const Q2: SheetLine = { v: 1, key: 'desk-0001', kind: 'answer', id: 'q2', revision: 1, picks: ['Yes'], text: '', by: 'desk' };
+const press = (standing: PressStanding, lines: SheetLine[] | null = [Q2], key = 'press-1'): StorePress<SheetLine> => ({ key, record: MODEL.session, recorded: at, lines, standing });
+
+function sheet(model: SheetModel, props: Partial<SessionSheetProps> = {}, memory: SheetMemory = EMPTY_MEMORY) {
+  const host = storeSheetHost();
+  const view = render(<SessionSheet model={model} memory={memory} onMemory={() => {}} host={host} machine={STUDIO} copy={copy()} {...props} />);
+  return { ...view, host };
+}
+const cardOf = (id: string) => document.querySelector<HTMLElement>(`[data-sheet-question="${id}"]`)!;
+const button = (root: HTMLElement, name: string | RegExp) => within(root).queryByRole('button', { name });
+
+describe('a sheet’s waiting answer (KS11)', () => {
+  it('reads F4’s words with the Mac’s name and Take back in the place of "Queued…", and no Edit, waiting and handed alike', () => {
+    for (const state of ['waiting', 'handed'] as const) {
+      sheet(MODEL, { presses: [press({ state })] });
+      const card = cardOf('q2');
+      expect(within(card).getByText('Sent · waiting for studio')).toBeTruthy();
+      expect(within(card).getByText('Yes')).toBeTruthy(); // the answer read back from the press's line
+      expect(button(card, 'Take back')).toBeTruthy();
+      expect(button(card, 'Edit')).toBeNull();
+      expect(within(card).queryByRole('textbox')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('leaves a second question to be answered while the first waits', () => {
+    sheet(MODEL, { presses: [press({ state: 'waiting' }, [{ ...Q2, id: 'q1', key: 'desk-0009' }])] });
+    expect(within(cardOf('q1')).getByText(W.waitingFor('studio'))).toBeTruthy();
+    expect(within(cardOf('q2')).getByRole('textbox')).toBeTruthy();
+  });
+
+  it('draws a line applied that the copy still shows queued as updating, with neither Take back nor Edit', () => {
+    sheet(MODEL, { settling: new Map([['q1', 'applied']]) });
+    const card = cardOf('q1');
+    expect(within(card).getByText('Applied on studio · updating')).toBeTruthy();
+    expect(button(card, 'Take back')).toBeNull();
+    expect(button(card, 'Edit')).toBeNull();
+  });
+
+  it('draws a hidden row whose dismissal has a verdict as updating, with no Take back', () => {
+    sheet(HIDING, { settling: new Map([['q2', 'other']]) });
+    const row = document.querySelector<HTMLElement>('[data-sheet-hidden="q2"]')!;
+    expect(row.textContent).toContain('Updating from studio');
+    expect(button(row, 'Take back')).toBeNull();
+  });
+
+  it('says a line appended to a session whose step cannot apply it waits for its next start (KS12, H4’s table)', () => {
+    sheet(MODEL, { presses: [press({ key: 'press-1', state: 'answered', at, receipt: { sheet: 'appended', lines: 1, running: true, startSet: 3 }, verdicts: {} })] });
+    expect(within(cardOf('q2')).getByText('Queued · waits for this session’s next start on studio.')).toBeTruthy();
+    expect(button(cardOf('q2'), 'Take back')).toBeTruthy();
+  });
+});
+
+describe('an arrival not known (KS6)', () => {
+  it('reads Fleet Web’s sentence and offers Send again, and no Take back', () => {
+    sheet(MODEL, { presses: [press({ state: 'unknown' })] });
+    const card = cardOf('q2');
+    expect(within(card).getByText(W.notKnown('studio'))).toBeTruthy();
+    expect(button(card, 'Send again')).toBeTruthy();
+    expect(button(card, 'Take back')).toBeNull();
+  });
+});
+
+describe('what a part takes (S14, KS10)', () => {
+  const offers = () => ({
+    send: screen.queryByRole('button', { name: /^Send/ }) !== null,
+    dismiss: button(cardOf('q2'), 'Dismiss') !== null,
+    takeBack: button(cardOf('q1'), 'Take back') !== null,
+  });
+
+  it('offers Send, Dismiss and Take back with a door of set 4 or one not known', () => {
+    for (const set of [4, null]) {
+      sheet(MODEL, { copy: copy({ set }) });
+      expect(offers()).toEqual({ send: true, dismiss: true, takeBack: true });
+      cleanup();
+    }
+  });
+
+  it('offers none of them with a door of set 3, a part off, read-only or gone, and says why in Send’s place', () => {
+    const cases: [Partial<PartCopy>, string][] = [
+      [{ set: 3 }, W.takesNone['old-door']('studio')],
+      [{ on: false }, W.takesNone.off('studio')],
+      [{ readOnly: true }, W.takesNone['read-only']('studio')],
+      [{ gone: true }, W.takesNone.gone('studio')],
+    ];
+    for (const [extra, words] of cases) {
+      sheet(MODEL, { copy: copy(extra) });
+      expect(offers()).toEqual({ send: false, dismiss: false, takeBack: false });
+      expect(document.querySelector('[data-sheet-foot]')!.textContent).toBe(words);
+      cleanup();
+    }
+  });
+
+  it('offers no paste where the part takes none, where the same host saves one on a part that takes', async () => {
+    let saved = 0;
+    const host = { ...storeSheetHost(), saveImage: () => ((saved += 1), Promise.resolve({ ok: true as const, path: 'uploads/x.png' })) };
+    const paste = (part: PartCopy) => {
+      render(<SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} machine={STUDIO} copy={part} />);
+      const image = new File([new Uint8Array([1])], 'a.png', { type: 'image/png' });
+      fireEvent.paste(within(cardOf('q2')).getByRole('textbox'), { clipboardData: { files: [image], types: ['Files'] } });
+    };
+    paste(copy({ readOnly: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(saved).toBe(0);
+    cleanup();
+    paste(copy());
+    await waitFor(() => expect(saved).toBe(1));
+  });
+});
+
+describe('a copy behind (KS3, S9)', () => {
+  it('says how old the copy is, once, at the sheet’s head, where its machine last called an hour ago', () => {
+    sheet(MODEL, { copy: copy({ heard: minutesAgo(60), listed: minutesAgo(120) }) });
+    const lines = document.querySelectorAll('[data-sheet-behind]');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.textContent).toBe('studio · copy from 2h ago');
+  });
+
+  it('says nothing where its machine called a minute ago, whatever the copy’s own time', () => {
+    sheet(MODEL, { copy: copy({ heard: minutesAgo(1), listed: minutesAgo(60) }) });
+    expect(document.querySelector('[data-sheet-behind]')).toBeNull();
+  });
+});
+
+describe('notes at the head (KS12)', () => {
+  const note = (extra: Partial<SentAct>): SentAct => ({ key: 'desk-0007', kind: 'answer', id: 'q9', draft: { revision: 1, picks: ['Keep it'], text: 'for now', images: [] }, sentAt: 0, state: 'failed', note: W.notApplied.none('studio'), ...extra });
+
+  it('shows the answer that was sent where its question is gone from the sheet', () => {
+    sheet(MODEL, {}, { ...EMPTY_MEMORY, acts: [note({})] });
+    const shown = document.querySelector<HTMLElement>('[data-sheet-note="desk-0007"]')!;
+    expect(shown.textContent).toContain('Not sent: this sheet is no longer on studio.');
+    expect(shown.querySelector('[data-sheet-sent-answer]')!.textContent).toContain('Keep it');
+    expect(shown.textContent).toContain('for now');
+  });
+
+  it('shows none where the question is still on the sheet, nor on a door’s host', () => {
+    sheet(MODEL, {}, { ...EMPTY_MEMORY, acts: [note({ id: 'q2' })] });
+    expect(document.querySelector('[data-sheet-sent-answer]')).toBeNull();
+    cleanup();
+    render(<SessionSheet model={MODEL} memory={{ ...EMPTY_MEMORY, acts: [note({})] }} onMemory={() => {}} host={fixtureHost()} />);
+    expect(document.querySelector('[data-sheet-note="desk-0007"]')).toBeTruthy();
+    expect(document.querySelector('[data-sheet-sent-answer]')).toBeNull();
+  });
+
+  it('draws a verdict that names no question as a note of the sheet’s', () => {
+    sheet(MODEL, {}, { ...EMPTY_MEMORY, acts: [note({ kind: 'retract', id: null, draft: null, note: W.notApplied.tooLateElsewhere })] });
+    expect(document.querySelector('[data-sheet-note="desk-0007"]')!.textContent).toBe('A Take back sent from another page came too late.');
+  });
+});
+
+describe('no press is sent yet (M4)', () => {
+  it('hands the store’s host nothing when Send, Dismiss or Take back is pressed', () => {
+    const memory: SheetMemory = { ...EMPTY_MEMORY, drafts: new Map([['q2', { revision: 1, picks: ['Yes'], text: '', images: [] }]]) };
+    const { host } = sheet(MODEL, {}, memory);
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
+    fireEvent.click(within(cardOf('q2')).getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(within(cardOf('q1')).getByRole('button', { name: 'Take back' }));
+    expect(host.pressed).toEqual([]);
+    expect(host.fixture.presses).toEqual([]);
+  });
+});
+
+describe('a sheet too large to send (KS13)', () => {
+  it('says so in the sheet’s place, by its title, naming its Mac', () => {
+    render(<SheetStubView title="Winter timetable import" machine={STUDIO} />);
+    const stub = document.querySelector<HTMLElement>('[data-sheet-stub]')!;
+    expect(stub.textContent).toContain('Winter timetable import');
+    expect(stub.textContent).toContain('Too large to show here. Open it on studio.');
+    expect(within(stub).queryByRole('button')).toBeNull();
+  });
+});

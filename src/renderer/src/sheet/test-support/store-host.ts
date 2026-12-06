@@ -16,8 +16,9 @@ export interface FixtureStoreSheetHost extends StoreSheetHost, Pick<RecordingHos
 
 /** A store's host opens no file and no path, and holds no session (Z7's table for the sheet). `by` is what the machine
  *  stamps (`pressBy`): `desk` for the hosted page, the default, `maws` for the app. Pasting is not offered here until
- *  the sheet's milestone that presses an image gives `saveImage` the store's upload name (`pressUploadName`). */
-export type FixtureStoreSheetOptions = Pick<FixtureHostOptions, 'body'> & { by?: 'maws' | 'desk' } & FixturePressesOptions<SheetLine>;
+ *  the sheet's milestone that presses an image gives `saveImage` the store's upload name (`pressUploadName`).
+ *  `markdown`: whether its Markdown draws a diagram (S19; the hosted page's says `{ diagrams: false }`); absent: none. */
+export type FixtureStoreSheetOptions = Pick<FixtureHostOptions, 'body'> & { by?: 'maws' | 'desk'; markdown?: StoreSheetHost['markdown'] } & FixturePressesOptions<SheetLine>;
 
 export function storeSheetHost(options: FixtureStoreSheetOptions = {}): FixtureStoreSheetHost {
   const door = fixtureHost({ by: options.by ?? 'desk', body: options.body });
@@ -33,6 +34,7 @@ export function storeSheetHost(options: FixtureStoreSheetOptions = {}): FixtureS
     openLink: door.openLink,
     body: door.body,
     sessionHeld: false,
+    ...(options.markdown !== undefined && { markdown: options.markdown }),
     press: (session, lines, shown) => {
       pressed.push({ session, lines, shown });
       return fixture.press(session, lines);

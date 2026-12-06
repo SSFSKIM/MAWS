@@ -91,4 +91,48 @@ export const SHEET_WORDS = {
     },
     empty: 'No session has open questions',
   },
+  // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS3, KS6 and
+  // KS9 to KS13): a sheet drawn from a machine's copy, its answers pressed at the hub. Words the composite, an owner's
+  // answer or H4's table ("What a page is told") fixed are marked by their source; the rest are that document's own, for
+  // the owner to see at its pictures (M2). A sentence that names a Mac takes its name; with no machine it is `thisMac`
+  store: {
+    thisMac: 'this Mac', // own (S15): the Mac's name where a store's sheet is given no machine
+    copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
+    copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
+    noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's sheets
+    waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS11: the owner's F4
+    appliedUpdating: (mac: string) => `Applied on ${mac} · updating`, // own (KS11): an applied line the copy does not show yet
+    updatingFrom: (mac: string) => `Updating from ${mac}`, // own (KS11): a hidden row whose dismissal has a verdict the copy does not show yet
+    notKnown: (mac: string) => `It is not known whether this reached the hub. If it did, ${mac} applies it as usual.`, // KS6, Fleet Web's sentence
+    // KS12, H4's table: a line appended to a running session whose last start's step cannot apply a press's line
+    startWait: (mac: string) => `Queued · waits for this session’s next start on ${mac}.`,
+    // KS12: why a Send was not applied, as a note at the sheet's head
+    notApplied: {
+      closed: (mac: string) => `Not applied: already answered at ${mac}`, // the owner's F4, H4's table
+      'old-door': (mac: string) => `Not sent: sminos on ${mac} needs an update to take answers from here.`, // H4's table
+      none: (mac: string) => `Not sent: this sheet is no longer on ${mac}.`, // H4's table: the receipt `none`
+      'fell-back': 'Not sent: the conversation moved to another session.', // own, after the sheet's `moved.withdrawn`: the receipt `fell-back`
+      'read-only': (mac: string) => `Not applied: ${mac} is set read-only.`, // own, as the board's
+      'switched-off': (mac: string) => `Not applied: questions are switched off on ${mac}.`, // own
+      'no-record': (mac: string) => `Not applied: ${mac} no longer shares this sheet.`, // own: `switched-off` with the detail `no-record`
+      'not-theirs': (mac: string) => `Not applied: you are no longer an owner of this session on ${mac}.`, // own
+      'not-proven': (mac: string) => `Not applied: ${mac} does not list this device. Pair it again at a Mac.`, // own, as the board's
+      'file-missing': (mac: string) => `Not applied: ${mac} did not get the pictures this answer brings. Paste them again.`, // own
+      'too-old': (mac: string) => `Not applied: ${mac} was not reached within 30 days.`, // own: a machine's `too-old`, and the hub's `expired`
+      'machine-gone': (mac: string) => `Not applied: ${mac} has not been heard from for 30 days.`, // own: the hub's end
+      unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
+      unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer.`, // own: a receipt this build cannot read
+      tooLateElsewhere: 'A Take back sent from another page came too late.', // KS12: a retract's `too-late` that names no question here
+    },
+    // KS10's kin on a sheet (S14): in Send's place, where the part takes no press
+    takesNone: {
+      'read-only': (mac: string) => `Nothing can be sent to ${mac} from here: it is set read-only.`, // own, as the board's
+      off: (mac: string) => `Questions are switched off on ${mac}.`, // own
+      gone: (mac: string) => `Nothing is kept of ${mac}: it has not been heard from for 30 days.`, // own, as the board's
+      'old-door': (mac: string) => `Answers cannot be sent from here: sminos on ${mac} needs an update.`, // own, after H4's `old-door`
+    },
+    privateMore: (count: number, mac: string) => `${count} more on ${mac}, from private sessions`, // KS9, KS13: the composite's section 6
+    tooLargeRow: 'Too large to show here.', // KS13: a stub's row in the overview
+    stub: (mac: string) => `Too large to show here. Open it on ${mac}.`, // own (KS13): a stub in the sheet's place, as the board's
+  },
 } as const;
