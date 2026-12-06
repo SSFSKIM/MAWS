@@ -39,7 +39,7 @@ async function termDriver(name,r,{order=['qc9probe','qc9guard'],settings={},ques
  let seq=0;const note=o=>appendFileSync(file,scrub(redact(JSON.stringify({seq:++seq,at:new Date().toISOString(),...o})))+'\n');
  const tmux=(...a)=>execFileSync('tmux',['-L',sock,...a],{encoding:'utf8'});
  const argv=['env','-i',...Object.entries(vars).map(([k,v])=>`${k}=${v}`),BIN,...pluginDirs(r,order),'--model','haiku','--permission-mode','default','--session-id',sid,'--debug-file',debug];
- note({event:'provenance',...PROVENANCE,surface:'terminal (tmux)',cell:name.replace(/^qsheet-c9-t-/,''),question,order,settings:settingsFor(r,settings),route,envKeys:Object.keys(vars).sort(),
+ note({event:'provenance',...PROVENANCE,surface:'terminal (tmux)',cell:name.replace(/^qsheet-c9-t-/,''),question,order,settings:settingsFor(r,settings),routeCheck:route,envKeys:Object.keys(vars).sort(),
   argv:argv.slice(2).map(a=>a===BIN?'<QC9_ENGINE>':a.startsWith('ANTHROPIC_BASE_URL=')?'ANTHROPIC_BASE_URL=http://127.0.0.1:<port>':a),root:r.root});
  try{tmux('kill-server');}catch{}
  execFileSync('tmux',['-L',sock,'new-session','-d','-s',sock,'-x','170','-y','50','-c',r.work,...argv]);

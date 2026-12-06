@@ -347,7 +347,7 @@ export async function wireDriver(name,r,{order=['qc9probe','qc9guard'],settings=
  const sid=randomUUID();const debug=join(r.root,'engine-debug.log');
  const p=new Probe(name,{cwd:r.work,env,bin:BIN,model:'haiku',dir:DIR,settingSources:'user,project,local',strictMcp:false,mode:'default',
   flags:['--include-hook-events','--session-id',sid,...pluginDirs(r,order),'--debug-file',debug,'--max-budget-usd','0.01',...(bypass?['--allow-dangerously-skip-permissions']:[])]});
- p.note({event:'provenance',...PROVENANCE,cell:name.replace(/^qsheet-c9-/,''),question,engine:'QC9_ENGINE (its realpath is not recorded)',order,settings:settingsFor(r,settings),bypassLaunchFlag:bypass,route,envKeys:Object.keys(env).sort(),root:r.root});
+ p.note({event:'provenance',...PROVENANCE,cell:name.replace(/^qsheet-c9-/,''),question,engine:'QC9_ENGINE (its realpath is not recorded)',order,settings:settingsFor(r,settings),bypassLaunchFlag:bypass,routeCheck:route,envKeys:Object.keys(env).sort(),root:r.root});
  const asks=[];
  p.on('can_use_tool',q=>{const h=d.onAsk?.(q);const response=h??{behavior:'allow',updatedInput:q.input};asks.push({tool:q.tool_name,input:q.input,suggestions:q.permission_suggestions??null,response});p.note({event:'qc9_can_use_tool',tool:q.tool_name,tool_use_id:q.tool_use_id??null,input:q.input,suggestions:q.permission_suggestions??null,response});return response;});
  p.on('request_user_dialog',q=>{p.note({event:'dialog_seen',kind:q.dialog_kind});return {behavior:'completed',result:'continue'};});

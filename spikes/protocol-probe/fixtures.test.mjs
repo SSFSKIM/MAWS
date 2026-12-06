@@ -1907,6 +1907,38 @@ test('question sheet C7 prestart-unused: held after initialize, ended with no us
  assert.ok(!sheetQ7(rows).some(l=>l.startsWith('sheet: the session is used')));
 });
 
+// Question sheet C9, M0: Track V's probe (doperpowers docs/doperpowers/plans/2026-12-06-question-sheet-c9-sminos.md,
+// §S9; findings-qsheet-c9.txt; scenarios/pass3/qsheet-c9.mjs): a Read check and a Read call of an MP4, a QuickTime and a
+// WebM file from a probe mod, beside a stand-in guard, a settings PreToolUse hook and a deny rule; the stand-in model.
+// Each case reads its facts from the recording's own rows: the act's records, the mods' logs and the stand-in's requests.
+const loadQ9=n=>readFileSync(new URL('qsheet-c9-'+n+'.jsonl',dirQ5),'utf8').trim().split('\n').map(JSON.parse);
+const filesQ9=readdirSync(dirQ5).filter(f=>f.startsWith('qsheet-c9-')&&f.endsWith('.jsonl'));
+const CELLS_Q9=['preflight','auth','prov-a','prov-b','wd','wd-allow','compact'];
+const actsQ9=rows=>metaQ5(rows,'qc9_act');
+test('question sheet C9: every MAWS-run cell is recorded',()=>{
+ for(const n of CELLS_Q9)assert.ok(filesQ9.includes(`qsheet-c9-${n}.jsonl`),n);
+});
+for(const file of filesQ9)test(`qsheet/${file}: ordered, its replies correlated, contained under /tmp, nothing left running, no path or socket of the machine`,()=>{
+ const text=readFileSync(new URL(file,dirQ5),'utf8');const rows=text.trim().split('\n').map(JSON.parse);
+ assert.ok(!/\/Users\/[a-z]/.test(text),'no home path');assert.ok(!text.includes('sk-ant-'));assert.ok(!/cc-socks|\.sock\b/.test(text),'no socket path');
+ let seq=0;const pending=new Set(),answered=new Set();
+ for(const row of rows){assert.equal(row.seq,++seq);const f=row.frame;
+  if(f.type==='control_request')pending.add(row.direction+':'+f.request_id);
+  if(f.type==='control_response'){const id=f.response.request_id;
+   if(row.direction==='in'&&answered.has(id))continue;
+   assert.ok(pending.delete((row.direction==='in'?'out':'in')+':'+id),`seq ${row.seq}: a response to nothing pending`);
+   if(row.direction==='out')answered.add(id);}
+  assert.notEqual(f.event,'scenario_error');}
+ const prov=metaQ5(rows,'provenance')[0];assert.equal(prov.child,'C9');assert.equal(prov.milestone,'M0');assert.match(prov.engineVersion,/^2\.1\.\d+$/);
+ assert.equal(prov.route,'stub');assert.equal(prov.routeCheck.ok,true);assert.deepEqual(prov.routeCheck.routeKeys,['ANTHROPIC_AUTH_TOKEN','ANTHROPIC_BASE_URL']);
+ assert.ok(rows[0].frame.cwd.startsWith('/private/tmp/'));
+ assert.equal(metaQ5(rows,'exit')[0].code,0);assert.equal(pending.size,0);
+ for(const s of metaQ5(rows,'qc9_sweep'))assert.deepEqual(s.left,[]);
+ // both mods loaded, as the session's own build reports it, and every act has its record
+ const mods=metaQ5(rows,'qc9_mods')[0].loaded;assert.ok(mods.probe&&mods.guard&&mods.registered);assert.equal(mods.probe.version.version,prov.engineVersion);
+ for(const a of actsQ9(rows))assert.ok(a.record,`act ${a.n} has its record`);
+});
+
 // The owner's observation set 4, item 2 (findings-uxwave-obs4-bypass.txt; scenarios/pass3/uxwave-obs4-bypass.mjs): MAWS's
 // launch line with `--allow-dangerously-skip-permissions`, against the scripted Messages API stand-in.
 const loadObs4=n=>readFileSync(new URL('./fixtures/uxwave/uxwave-obs4-bypass-'+n+'.jsonl',import.meta.url),'utf8').trim().split('\n').map(JSON.parse);
