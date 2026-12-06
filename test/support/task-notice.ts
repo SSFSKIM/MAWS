@@ -9,9 +9,10 @@
 //
 // The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §39, §41): the fourth form too,
 // `[tasks v4]`, a deferral's, by the pin's own pattern, read to its day or null for no date; the day is held to one the
-// calendar has after the match, as the grammar asks.
+// calendar has after the match, as the grammar asks, by the model's own rule (`isCalendarDay`: year one onward).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isCalendarDay } from '../../src/shared/task-board/model';
 
 const TEXTS = join(__dirname, '../fixtures/task-board/set/grammar/texts.md');
 
@@ -66,11 +67,6 @@ const SUBAGENT = /^your subagent ([A-Za-z0-9_.@-]{1,128}) assigned/;
 
 const codePoints = (text: string): number => [...text].length;
 const wellFormed = (text: string): boolean => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
-// A YYYY-MM-DD the calendar has: what the fourth form's pattern cannot say of its day
-const calendarDay = (day: string): boolean => {
-  const at = new Date(`${day}T00:00:00.000Z`);
-  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === day;
-};
 
 /** One line read as a notice of the second form or the fourth, or null where the whole line is neither. */
 export function readNotice(line: string): Notice | null {
@@ -79,7 +75,7 @@ export function readNotice(line: string): Notice | null {
   const found = second ?? fourth;
   if (found === null) return null;
   const until = fourth === null ? undefined : (fourth[2] ?? null);
-  if (until !== undefined && until !== null && !calendarDay(until)) return null;
+  if (until !== undefined && until !== null && !isCalendarDay(until)) return null;
   const kind = fourth !== null ? 'deferred' : KINDS.find(([head]) => line.startsWith(head))![1];
   const rest = line.slice(line.indexOf(', a task ') + ', a task '.length);
   const agent = SUBAGENT.exec(rest)?.[1] ?? null;
