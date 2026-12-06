@@ -39,9 +39,10 @@ A session that wants the owner's eye sends a message. Today the text stays on it
 - [x] (2026-12-06 19:10Z) M3 — the message kind syncs. Reviewed clean after one fix round (the off kind asks the welcome too; a read changes nothing and sees the thirty days).
 - [x] (2026-12-06 23:20Z) M4 — a reply is a press, with MS17 (a reply's words kept). Reviewed clean after five fix rounds (no receipt for a session not carried or with sminos's link not whole; an unreadable install waits; a reply journaled before its receipt; a reply stream numbered by recorded time above a durable high-water, and not dropped by the project's bound).
 - [x] (2026-12-07 01:30Z) M5 — held words: the endpoint answers `press?`. Reviewed clean after one fix round (an ask looks at the store's link through a look that changes nothing).
-- [ ] M6 — the board's and the sheet's kinds say what waits. (2026-12-07) Its shared parts and the question kind's half reviewed clean after one fix round and merged (`3d4d97c47`); the task kind's half waits on Task Board B8.
-- [ ] M7 — the acceptance on the hub's local runtime.
-- [ ] The branch review (doperpowers:review-code, high), and the second pull request (M2 to M7), behind `MAWS_MESSAGE_STORE`, off.
+- [x] (2026-12-07) M6 — the board's and the sheet's kinds say what waits. The shared parts and the question kind's half reviewed clean after one fix round (`3d4d97c47`); the task kind's half, after Task Board B8 landed, after one (an owner set H0 does not take gives no `waits`).
+- [x] (2026-12-07) M7 — the acceptance on the hub's local runtime. Reviewed clean after two fix rounds (assertions that can fail, the day-old upload in the scene, the count pinned with both kinds).
+- [x] (2026-12-07) The branch review (doperpowers:review-code, high): three rounds (a receipt leaves only while carried, asked at each send; the journal prunes offline; a press recorded ahead waits; a tagged receipt with no kind to ask stays queued).
+- [ ] The second pull request (M2 to M7), behind `MAWS_MESSAGE_STORE`, off.
 
 ## Acceptance
 
@@ -382,6 +383,13 @@ Where the composite's clauses are seen: a message from a terminal session and fr
 **What it does not touch.** `src/`, but for a defect the acceptance finds.
 
 **What it proves.** The scene's part of the acceptance, clause by clause, and with it the whole `unit` gate, in whose log every other clause is seen again in its own suite.
+
+**As built** (`60b33de82`, the review's `b574b31ca`, `f4f246352`). Six cases on built daemons, each case's machines retired at its end, so every push's `waiting` is compared exactly.
+
+- Clause 6's day-old first upload is seen in the scene, not left to M3's double: `MessageMachine.journaledAt` rewrites a stopped daemon's journal line to a day and an hour ago, and the record then arrives with no notice. The control is an ask with the same event time that was not aged.
+- The count seen whole is the last case. Its machine runs the board's kind (`MAWS_STORE_TASKS`) on the board's pinned `revise` store, and the question kind on a seeded sheet, beside the message kind. The task list says 1 and the question list 2, and a pinned 3 is what both the member's `GET /api/store/waiting` and a bold-italic message's push carry.
+- `fleet-machine.ts` gained the controls as options its other users do not pass. `message-machine.ts` adds a `board` option that routes `task` commands to the board's scripted sminos.
+- No defect in `src/` was found by the scene.
 
 ## Concrete Steps
 
@@ -739,4 +747,18 @@ Sentences of the composite at the parent pin that this child's work or the owner
 
 ## Outcomes & Retrospective
 
-Pending: written when the child closes.
+**Outcome (2026-12-07).** H5 is built in two pull requests. M1, the hub's count, a notice's alias and `store-waits`, landed as #1100. M2 to M7, the machine's half, land behind `MAWS_MESSAGE_STORE`, off. Every acceptance clause is seen, by the suite its clause names or by the scene. Each milestone was reviewed to clean (M4 took five rounds, the rest one or two), and then the whole branch was reviewed at the high rung over three rounds.
+
+What the switch still waits on. MAWS #1098 must close first: `Members.linked()` stays true through an RL10 connection's replacement and through Landing 4's early hold. Then the hub's deploys (the owner's t58). The reply path has met only a scripted `sminos words act` and a scripted `press?`. doperpowers #793's three parts are what would keep a message on the hub after its session leaves, carry an unshared project's messages, and say what became of a reply.
+
+What moved from the spec during the build:
+- **The owner's MS17.** A reply's words are kept thirty days, readable only by the replier. That was a new stream shape, numbered by recorded time above a durable high-water.
+- **A receipt about a session leaves only while that session is carried.** The road gained a kind-agnostic `leaves` hook for it, and a tagged receipt with no kind to ask stays queued.
+- **`press?` looks at the link without side effects**, through `peekLink`.
+- **The journal prunes offline too.**
+- **The task kind counts deferral only from a reader that judges it.**
+- **The unreadable-sheet case stays whole-or-nothing.** That was the owner's ruling, now a Limit.
+
+Each is in its section above.
+
+Retrospective. The milestone split held. The costly round was M4: the reply path crosses the press judge, sminos's door, the session's privacy and the new reply stream, and each review round found a different edge where those meet. Most of the edges came from what "carried" means at each moment a receipt could leave. That was settled only at the branch review, by asking the kind before every send rather than once at the door. In a later child, a rule that holds a receipt is better written as a check made at each send from the start. The stretch of master's unit red (`replay-fixtures`, fixed by #1110) cost a known-failure note on several gate runs and nothing else.
