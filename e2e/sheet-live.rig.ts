@@ -9,14 +9,15 @@
 //   pnpm install && scripts/e2e-build.sh plain
 //   SHEET_LIVE_DOPERPOWERS=<a doperpowers checkout at C2's merge> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_CLAUDE=<the terminal's claude, else the one on PATH>] [SHEET_LIVE_MODEL=haiku] [SHEET_LIVE_KEEP=1] \
-//   [SHEET_LIVE_CAP_USD=<at most 0.5>] ANTHROPIC_BASE_URL=<the gateway's http address> ANTHROPIC_AUTH_TOKEN=… \
+//   SHEET_LIVE_CAP_USD=<the run's budget, at most 0.5> ANTHROPIC_BASE_URL=<the gateway's http address> ANTHROPIC_AUTH_TOKEN=… \
 //     pnpm exec playwright test --config e2e/sheet-live.config.ts [-g '\[c9-html\]']
 //
 // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16): the terminal reaches the
 // model through the run's guard (e2e/support/sheet-live.ts's liveGuard), its ANTHROPIC_BASE_URL the guard's, which sends
 // a request on to the gateway only while what was spent, what is in flight and the most the request can cost stay within
-// SHEET_LIVE_CAP_USD (else 0.5), under the smallest model. The `[c9-html]` scene is a test of its own: a session of its
-// own asks one question whose two options' previews are HTML, read in the app and then on a page paired to the same
+// SHEET_LIVE_CAP_USD (given, never assumed), under the smallest model, once a preflight showed the gateway serves the
+// model the price is for (sheet-live.ts's GUARD_BOUND says what the cap then bounds). The `[c9-html]` scene is a test of
+// its own: a session of its own asks one question whose two options' previews are HTML, read in the app and then on a page paired to the same
 // scratch machine (a private mawsd of the run's; the page needs `pnpm --filter sheet-page build` and Playwright's
 // Chromium). `-g '\[c9-html\]'` runs it alone, and pays for nothing else.
 //
@@ -42,7 +43,7 @@ import { asTheRigDraws, cardOf, closeNotices, needsYouRow, openLookSession, open
 import type { ModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
 import {
-  README, commitOf, envelopes, guarded, hasRecord, idle, inboxLines, keepRecord, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
+  README, commitOf, envelopes, gatewayHeaders, guarded, GUARD_BOUND, hasRecord, idle, inboxLines, keepRecord, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, noneRefused, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
   scratchRoot, processIdentity, SHEET_TOOL, sheetCalls, show, spawnSurface, stopSurface, surfaceRegistered, Terminals, transcriptRows, until, writeScratch, type LiveConfig, type Scratch, type TranscriptRow,
 } from './support/sheet-live';
 
@@ -88,6 +89,7 @@ test('the question sheet live: a terminal session asks on its sheet and is answe
     const config = cfg;
     const guard = (spending = await liveGuard(config.gateway.ANTHROPIC_BASE_URL!, config.capUsd));
     own('the guard', () => guard.close());
+    log('preflight', { servedBy: await guard.preflight(gatewayHeaders(config.gateway.ANTHROPIC_AUTH_TOKEN)) });
     const root = scratchRoot();
     own('the scratch root', () => removeScratch(root, config.keep));
     const scratch = (s = writeScratch(guarded(config, guard), root));
@@ -431,9 +433,13 @@ test('the question sheet live: a terminal session asks on its sheet and is answe
   if (failure !== null) throw failure;
 });
 
-/** What the guard sent on and refused, for the run's record: the spend, and each request's bound and cost. */
+/**
+ * What the guard sent on and refused, for the run's record: the spend, each request's bound and cost, and what the cap
+ * bounds (GUARD_BOUND).
+ */
 function guardRecord(guard: ModelStub): Record<string, unknown> {
   return {
+    bound: GUARD_BOUND,
     spentUsd: Number(guard.spentUsd().toFixed(5)),
     requests: guard.requests.map((r) => ({ n: r.n, main: r.main, answered: r.answered, ...(r.forwarded && { servedBy: r.forwarded.servedBy, status: r.forwarded.status, boundUsd: Number(r.forwarded.boundUsd.toFixed(5)), boundBy: r.forwarded.boundBy, costUsd: Number(r.forwarded.costUsd.toFixed(5)), usage: r.forwarded.usage }), ...(r.error !== undefined && { error: r.error.slice(0, 400) }) })),
   };
@@ -465,6 +471,8 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
     log('c9-html/given', given);
     const started = (guard = await liveGuard(config.gateway.ANTHROPIC_BASE_URL!, config.capUsd));
     own('the guard', () => started.close());
+    // the gateway serves the model the price is for, or nothing paid starts
+    log('c9-html/preflight', { servedBy: await started.preflight(gatewayHeaders(config.gateway.ANTHROPIC_AUTH_TOKEN)) });
     const root = scratchRoot();
     own('the scratch root', () => removeScratch(root, config.keep));
     const scratch = (s = writeScratch(guarded(config, started), root));
@@ -494,13 +502,14 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
       await asTheRigDraws(launched);
       ({ sid } = await terminals.open('c9'));
       await terminals.say('c9', LIVE_HTML.prompt(SHEET_TOOL));
-      // a request the guard refused stops the scene at once, naming it: nothing past it can be read
+      // a request the guard refused stops the scene at once, naming it: nothing past it can be read; and through the turn's
+      // end, a question already written or not (the teardown checks once more)
       const call = await until('the call', 240_000, () => {
-        const refused = started.requests.find((r) => r.answered === 'refused');
-        if (refused) throw new Error(`the guard refused request ${refused.n}: ${refused.error}`);
+        noneRefused(started.requests);
         return sheetCalls(transcriptRows(scratch, sid)).find((c) => c.result !== null) ?? null;
       }, () => terminals.pane('c9'));
       await idle(scratch, sid);
+      noneRefused(started.requests);
       const question = recordState(scratch, sid).questions.find((q) => q.callId === call.id) as Parameters<typeof liveHtmlShape>[0] | undefined;
       expect(question, `the call added a question (its result: ${call.result})`).toBeDefined();
       id = question!.id;
@@ -528,8 +537,7 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
     });
 
     await step('page', async () => {
-      const daemon = await pageDaemon(scratch);
-      own('the page’s mawsd', () => daemon.stop());
+      const daemon = await pageDaemon(scratch, own);
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       own('the page’s browser context', () => context.close());
       const page = await context.newPage();
@@ -560,6 +568,13 @@ test('[c9-html] the question sheet live: a terminal session asks with two HTML p
       }
     }
     log('c9-html/teardown', { ok: failed.length === 0 && recording === null, failed, recording: recording === null ? null : String(recording), ...(guard && guardRecord(guard)) });
+    if (failure === null && guard) {
+      try {
+        noneRefused(guard.requests);
+      } catch (error) {
+        failure = error;
+      }
+    }
     if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
     if (failure === null && recording !== null) failure = recording;
   }

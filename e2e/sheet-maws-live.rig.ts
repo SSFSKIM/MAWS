@@ -10,14 +10,15 @@
 //   SHEET_LIVE_DOPERPOWERS_OLD=<doperpowers before M1 (scene 16's plugin)> \
 //   SHEET_LIVE_ENGINE=<the pinned engine's binary> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_FEATURES=<a feature-gate cache for the scratch config>] [SHEET_LIVE_GATEWAY=<the real model's Messages API,
-//   else the relay's loopback address>] [SHEET_LIVE_CAP_USD=<at most 0.5>] [SHEET_LIVE_KEEP=1] \
+//   else the relay's loopback address>] SHEET_LIVE_CAP_USD=<the run's budget, at most 0.5> [SHEET_LIVE_KEEP=1] \
 //     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts [-g '\[c9-html\]']
 //
 // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16) adds the `[c9-html]` scene, a
 // session of its own on the real model that rests on no scene before it: `-g '\[c9-html\]'` runs it alone (the world
 // still needs SHEET_LIVE_DOPERPOWERS_OLD, which that scene never loads; the same checkout serves). It reads its question
 // in the app and then on a page paired to the same scratch machine, which needs `pnpm --filter sheet-page build` and
-// Playwright's Chromium.
+// Playwright's Chromium. Before its first paid request a preflight shows the gateway serves the model the guard's price is
+// for (e2e/support/sheet-live.ts's GUARD_BOUND says what the cap then bounds), and a request the guard refuses fails it.
 //
 // Every scene but 12 and 13 is answered by the scripted model (e2e/support/model-stub.ts's script, below), so it spends
 // nothing and every request the model was sent is on record; 12 and 13 go on to the gateway's real model under the
@@ -42,6 +43,7 @@ import { basename, join } from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
 import { daemonPaths } from '@shared/daemon/files';
 import type { AppSessionId } from '@shared/graph/ids';
+import { GATEWAY_AUTH_TOKEN } from '../src/engine-host/launch';
 import { RECHECK_MS, RING_STILL_MS, SHEET_RING, SHEET_RING_DROP, SHEET_SENTENCE } from '../src/shared/maws/sheet-ring';
 import { FULL_MAWS_TOOL_SET } from '../src/shared/maws/tool-set';
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy';
@@ -57,7 +59,7 @@ import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/s
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
-  commitOf, deliveriesIn, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
+  commitOf, deliveriesIn, gatewayHeaders, GUARD_BOUND, noneRefused, releasing, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
   settingsOfSpawn, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
   type MawsScratch, type RecordState, type Scratch,
 } from './support/sheet-live';
@@ -1550,16 +1552,20 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
     // before its first request: the plugin it loads and what it was given
     const given = { doperpowers: commitOf(w.cfg.doperpowers), sminos: pluginVersion(w.s.plugins.main), capUsd: w.cfg.capUsd, engine: versionOf(w.cfg.engine) };
     console.log(`[sheet-maws-live c9-html] plugin ${given.doperpowers}, cap US$${given.capUsd}`);
-    note('given', { ...given, ...spend(w) });
+    note('given', { ...given, bound: GUARD_BOUND, ...spend(w) });
+    // the gateway serves the model the price is for, or nothing paid starts
+    note('preflight', { servedBy: await w.stub.preflight(gatewayHeaders(GATEWAY_AUTH_TOKEN)), ...spend(w) });
+    // every request from here is the scene's: one the guard refused fails it, naming it, through the turn's end and after
+    const ours = w.stub.requests.length;
+    const refusals = () => noneRefused(w.stub.requests.slice(ours));
     w.real.add(w.s.projects[17]!);
     const h = await startSession(w, 'C9', 18, LIVE_HTML.prompt(SHEET_TOOL));
-    // a request the guard refused stops the scene at once, naming it: nothing past it can be read
     await until('C9 asked', TURN_MS, () => {
-      const refused = requestsOf(w, h).find((r) => r.answered === 'refused');
-      if (refused) throw new Error(`the guard refused request ${refused.n}: ${refused.error}`);
+      refusals();
       return state(w, h).questions.length >= 1 || null;
     });
     await idle(w, h);
+    refusals();
     const question = state(w, h).questions[0]! as Parameters<typeof liveHtmlShape>[0];
     const shape = liveHtmlShape(question);
     note('asked', { ...spend(w), question: question.id, shape: shape.shape });
@@ -1572,9 +1578,10 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
     await w.page.screenshot({ path: join(w.cfg.out, 'c9-html-app.png'), animations: 'disabled', caret: 'hide' });
     note('app', { ...app, ...spend(w) });
 
-    const daemon = await pageDaemon({ ...w.s, sminos: join(w.cfg.doperpowers, 'sminos/bin/sminos') });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-    try {
+    await releasing(async (own) => {
+      const daemon = await pageDaemon({ ...w.s, sminos: join(w.cfg.doperpowers, 'sminos/bin/sminos') }, own);
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      own('the page’s browser context', () => context.close());
       const page = await context.newPage();
       await daemon.open(page, h.sid);
       const read = await previewsRead(page, page.locator('body'), question.id, 'page');
@@ -1582,9 +1589,7 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
       await expect(page.locator(`[data-sheet-question="${question.id}"] [data-sheet-preview] iframe`).contentFrame().locator('#word')).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
       await page.screenshot({ path: join(w.cfg.out, 'c9-html-page.png'), animations: 'disabled', caret: 'hide' });
       note('page', { ...read, ...spend(w) });
-    } finally {
-      await context.close();
-      await daemon.stop();
-    }
+    });
+    refusals();
   });
 });

@@ -37,7 +37,7 @@ import { join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { runnerImport } from 'vite';
-import { dashboardQuestion, settingsQuestion } from '../../../test/support/sheet-html';
+import { dashboardQuestion, MOCKUPS, settingsQuestion } from '../../../test/support/sheet-html';
 import { fixtureSession, seedRecord, SHEET_FIXTURES } from '../../../test/support/sheet-records';
 import type { World } from '../test/local/endpoint';
 
@@ -516,11 +516,19 @@ test.describe('the sheet on the phone, for the owner’s look', () => {
     await show(sheetOf(page));
   });
 
-  shot('html-preview-text', 'A question whose previews are HTML mockups: each preview is its text under “Not run here.” (C9)', async () => {
+  // C9's picture 8: the settings question's two mockups, each the shown option's preview drawn as its whole source under
+  // the sentence, and nothing of either run
+  const htmlText = (label: 'Sidebar' | 'Tabs', mockup: string) => async () => {
     await openCards(page, world, S.html);
-    const notRun = card(page, 'q1').locator('[data-sheet-preview="Sidebar"] [data-sheet-not-run]');
-    await expect(notRun).toContainText('Not run here.', { timeout: 30_000 });
+    if (label !== 'Sidebar') await card(page, 'q1').getByRole('radio', { name: new RegExp(`^${label}`) }).click();
+    const preview = card(page, 'q1').locator('[data-sheet-preview]');
+    await expect(preview).toHaveAttribute('data-sheet-preview', label, { timeout: 30_000 });
+    const notRun = preview.locator('[data-sheet-not-run]');
+    await expect(notRun).toContainText('Not run here.');
+    expect(await notRun.locator('code').evaluate((code) => code.textContent), `${label}'s source whole`).toBe(mockup);
     await expect(page.locator('iframe')).toHaveCount(0);
     await show(card(page, 'q1').getByRole('radiogroup'));
-  });
+  };
+  shot('html-preview-text-sidebar', 'A question whose previews are HTML mockups: Sidebar’s preview is its text under “Not run here.” (C9)', htmlText('Sidebar', MOCKUPS.sidebar));
+  shot('html-preview-text-tabs', 'The same question with Tabs picked: its preview is its text under “Not run here.” (C9)', htmlText('Tabs', MOCKUPS.tabs));
 });

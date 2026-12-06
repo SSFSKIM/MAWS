@@ -11,10 +11,10 @@ import { request } from 'node:http';
 import { hostname, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { procStartOf, readLock } from '../../src/engine-host/supervisor-files';
 import { remainingNames, scrubTranscript, type ScrubNames } from '../../test/support/transcript-scrub';
 import { REPO_ROOT } from './launch';
-import { startModelStub, type ModelStub, type ModelStubOptions, type StubPrice } from './model-stub';
+import { startModelStub, type ModelRequest, type ModelStub, type ModelStubOptions, type StubPrice } from './model-stub';
+import { endProfileProcesses } from './processes';
 
 export const SHEET_TOOL = 'mcp__sminos__AskUserQuestion';
 
@@ -25,7 +25,7 @@ export interface LiveConfig {
   claude: string; // SHEET_LIVE_CLAUDE, else `claude` on PATH: the terminal's engine
   model: string; // SHEET_LIVE_MODEL, else haiku (C2's live check's)
   gateway: Record<string, string>; // the model gateway's variables of the run's environment, for the terminal alone
-  capUsd: number; // SHEET_LIVE_CAP_USD: what the real model may cost the run in all, held by the guard (liveGuard), else 0.5
+  capUsd: number; // SHEET_LIVE_CAP_USD: what the real model may cost the run in all, held by the guard (liveGuard); required
   keep: boolean; // SHEET_LIVE_KEEP=1: the scratch root is left in place (the env file removed)
 }
 
@@ -50,9 +50,10 @@ export function liveConfig(env: NodeJS.ProcessEnv = process.env): LiveConfig {
   return { doperpowers, out: freshOutside(need('SHEET_LIVE_OUT'), REPO_ROOT), claude, model: env.SHEET_LIVE_MODEL ?? 'haiku', gateway, capUsd: capOf(env), keep: env.SHEET_LIVE_KEEP === '1' };
 }
 
-/** SHEET_LIVE_CAP_USD: above 0 and at most 0.5, else 0.5. */
+/** SHEET_LIVE_CAP_USD: the run's budget, given (a paid run's budget is never assumed), above 0 and at most 0.5. */
 export function capOf(env: NodeJS.ProcessEnv): number {
-  const cap = Number(env.SHEET_LIVE_CAP_USD ?? '0.5');
+  if (env.SHEET_LIVE_CAP_USD === undefined) throw new Error('SHEET_LIVE_CAP_USD is required: the run’s budget in US$, given for each run');
+  const cap = Number(env.SHEET_LIVE_CAP_USD);
   if (!(cap > 0 && cap <= 0.5)) throw new Error(`SHEET_LIVE_CAP_USD is above 0 and at most 0.5, not ${env.SHEET_LIVE_CAP_USD}`);
   return cap;
 }
@@ -73,10 +74,58 @@ export const HAIKU: { model: string; price: StubPrice; served: RegExp } = {
  * The guard every request of a live run that reaches the real model passes through (e2e/support/model-stub.ts's
  * forward): before each, what was spent, what is in flight and the most this request can cost (its prompt by the
  * gateway's own count) are added, and it goes on only within `capUsd`; an answer the price is not for stops it. Sent
- * on under HAIKU's model, whatever the engine asked for. `script` decides which requests go on (all, by default).
+ * on under HAIKU's model, whatever the engine asked for. `script` decides which requests go on (all, by default). A
+ * scene calls its `preflight` before its first paid request (GUARD_BOUND says why).
  */
 export function liveGuard(gateway: string, capUsd: number, script: ModelStubOptions['script'] = () => ({ forward: true })): Promise<ModelStub> {
   return startModelStub('ok', { script, forward: { url: gateway, model: HAIKU.model, price: HAIKU.price, capUsd, count: true, served: HAIKU.served } });
+}
+
+/**
+ * What the guard's cap bounds, for each run's record. Requests are reserved at HAIKU's price, the model the preflight
+ * showed the gateway serves: reserving at the dearest model it might serve (Haiku 4.5's, ten times as dear) would leave
+ * room for one request in flight under a share of a few cents, and the engine's side requests would be refused. The
+ * first answer served by another model halts the run, so the most it can spend is its cap plus that one answer's cost at
+ * the other model's price beyond its reservation.
+ */
+export const GUARD_BOUND = 'reserved at claude-haiku-5-5’s price after a preflight; at most the cap plus one mismatched answer’s cost beyond its reservation';
+
+/** The headers a preflight reaches the gateway with: the token the engine sends (a marker the gateway accepts). */
+export const gatewayHeaders = (token: string | undefined): Record<string, string> => (token ? { authorization: `Bearer ${token}` } : {});
+
+/** A request the guard refused fails the scene, naming it, whenever it is found (a question already written or not). */
+export function noneRefused(requests: readonly ModelRequest[]): void {
+  const refused = requests.find((r) => r.answered === 'refused');
+  if (refused) throw new Error(`the guard refused request ${refused.n}: ${refused.error}`);
+}
+
+/**
+ * A body whose releases run however it ends: each handed to `own` as what it holds starts, all run in reverse whatever
+ * any of them throws; the body's error first, else the releases' together.
+ */
+export async function releasing<T>(body: (own: (what: string, run: () => unknown) => void) => Promise<T>): Promise<T> {
+  const releases: { what: string; run: () => unknown }[] = [];
+  let failure: { error: unknown } | null = null;
+  let result: T | undefined;
+  try {
+    result = await body((what, run) => releases.push({ what, run }));
+  } catch (error) {
+    failure = { error };
+  }
+  const failed: string[] = [];
+  for (const { what, run } of releases.reverse()) {
+    try {
+      await run();
+    } catch (error) {
+      failed.push(`${what}: ${String(error)}`);
+    }
+  }
+  if (failure !== null) {
+    if (failed.length > 0) console.error(`[sheet-live] releases that failed after the body did: ${failed.join('; ')}`);
+    throw failure.error;
+  }
+  if (failed.length > 0) throw new Error(`releases failed: ${failed.join('; ')}`);
+  return result as T;
 }
 
 /**
@@ -510,7 +559,7 @@ export interface MawsLiveConfig {
   engine: string; // SHEET_LIVE_ENGINE: the pinned engine's binary
   features: string | null; // SHEET_LIVE_FEATURES: a feature-gate cache for the scratch config, or none
   gateway: string; // SHEET_LIVE_GATEWAY: the real model's Messages API (scenes 12 and 13), else the relay's loopback address
-  capUsd: number; // SHEET_LIVE_CAP_USD: what the real model may cost the run in all, else 0.5
+  capUsd: number; // SHEET_LIVE_CAP_USD: what the real model may cost the run in all; required
   keep: boolean; // SHEET_LIVE_KEEP=1: the scratch root is left in place
 }
 
@@ -710,8 +759,10 @@ export const lastUserText = (body: Record<string, unknown>): string => {
 // One question both rigs' `[c9-html]` scenes ask, a terminal session's and a MAWS-run one's: two options whose previews
 // are small HTML documents, each with a script that writes a word, a third whose preview is Markdown holding a block of
 // HTML, and a context holding one. The prompt gives every text whole and says what each preview is, never how the tool
-// marks one, so the marker is the model's own reading of the tool. Each prompt is one line (a terminal sends a line
-// break). The question is read in the app and then on a page paired to the same scratch machine, by the same steps.
+// marks one, so the marker is the model's own reading of the tool. The two blocks each stand on a line of their own, a
+// blank line either side, as a standalone block of HTML in Markdown does (not inline after prose); the prompt is one line
+// (a terminal sends a line break), so it writes each line break as `\n` and says so. The question is read in the app and
+// then on a page paired to the same scratch machine, by the same steps.
 
 /** What the scene's question holds: its options' labels, the words their scripts write, and the blocks drawn as text. */
 export const LIVE_HTML = (() => {
@@ -724,18 +775,30 @@ export const LIVE_HTML = (() => {
   };
   const contextBlock = '<div id="live-context">a block in the context</div>';
   const markdownBlock = '<div id="live-md">a block in the Markdown preview</div>';
-  const context = `Two layouts for the timetable page. ${contextBlock} Pick one.`;
-  const markdown = `The page as it is today, one sailing a line. ${markdownBlock}`;
+  const context = `Two layouts for the timetable page.\n\n${contextBlock}\n\nPick one.`;
+  const markdown = `The page as it is today, one sailing a line.\n\n${markdownBlock}\n\nNothing else changes.`;
+  const typed = (text: string) => text.replace(/\n/g, '\\n'); // the prompt's one line: each line break as the two characters \n
   const prompt = (tool: string) =>
-    `Use the tool ${tool} exactly once, to ask me one single-select question: header "Layout", question "Which layout should the timetable page take?", context exactly this Markdown: ${context} And three options in this order, each with the preview given here, copied exactly. Option "Columns": its preview is this HTML document, to be shown as a rendered HTML page (it runs from <!doctype html> to </html>): ${previews.Columns} Option "Cards": its preview is this HTML document, also to be shown as a rendered HTML page: ${previews.Cards} Option "Plain": its preview is this Markdown, to be shown as Markdown: ${markdown} Then reply with only the first line of the tool's result.`;
+    `Use the tool ${tool} exactly once, to ask me one single-select question: header "Layout", question "Which layout should the timetable page take?", context exactly this Markdown, in which each \\n stands for a line break (write a real line break there, not the two characters): ${typed(context)} And three options in this order, each with the preview given here, copied exactly. Option "Columns": its preview is this HTML document, to be shown as a rendered HTML page (it runs from <!doctype html> to </html>): ${previews.Columns} Option "Cards": its preview is this HTML document, also to be shown as a rendered HTML page: ${previews.Cards} Option "Plain": its preview is this Markdown, to be shown as Markdown, each \\n again a line break: ${typed(markdown)} Then reply with only the first line of the tool's result.`;
   return { words, previews, contextBlock, markdownBlock, prompt, labels: ['Columns', 'Cards', 'Plain'] as const };
 })();
+
+/** Whether `text` holds `block` on a line of its own (a real line break before and after it, or the text's ends). */
+export const onItsOwnLine = (text: string | undefined, block: string): boolean =>
+  (text ?? '').split('\n').some((line) => line.trim() === block);
 
 type LiveQuestion = { id: string; context?: string; options?: { label: string; preview?: string; previewFormat?: string }[] };
 /** The record's question as the scene asked it: the three options in order, the two HTML ones marked, each whole. */
 export function liveHtmlShape(question: LiveQuestion): { ok: boolean; shape: unknown } {
   const options = question.options ?? [];
-  const shape = { labels: options.map((o) => o.label), formats: options.map((o) => o.previewFormat ?? null), previews: options.map((o) => o.preview?.length ?? 0), context: question.context?.includes(LIVE_HTML.contextBlock) ?? false };
+  const shape = {
+    labels: options.map((o) => o.label),
+    formats: options.map((o) => o.previewFormat ?? null),
+    previews: options.map((o) => o.preview?.length ?? 0),
+    // each block on a line of its own, as asked: a standalone block, not one inline after prose
+    context: onItsOwnLine(question.context, LIVE_HTML.contextBlock),
+    markdown: onItsOwnLine(options[2]?.preview, LIVE_HTML.markdownBlock),
+  };
   // an HTML preview whole, from its doctype to its end, with its script's line as given
   const whole = (option: (typeof options)[number] | undefined, label: 'Columns' | 'Cards') => {
     const text = (option?.preview ?? '').trim();
@@ -744,7 +807,7 @@ export function liveHtmlShape(question: LiveQuestion): { ok: boolean; shape: unk
   const ok =
     JSON.stringify(shape.labels) === JSON.stringify(LIVE_HTML.labels) &&
     whole(options[0], 'Columns') && whole(options[1], 'Cards') &&
-    options[2]?.previewFormat !== 'html' && (options[2]?.preview ?? '').includes(LIVE_HTML.markdownBlock) &&
+    options[2]?.previewFormat !== 'html' && shape.markdown &&
     shape.context;
   return { ok, shape: { ...shape, copiedExactly: options[0]?.preview === LIVE_HTML.previews.Columns && options[1]?.preview === LIVE_HTML.previews.Cards } };
 }
@@ -799,15 +862,16 @@ export async function previewsRead(page: Page, root: Locator, id: string, surfac
  * The page the scenes read their question on: a private `mawsd` of the run's own, its sheet page on a port the system
  * picks, over the scratch's configuration and sminos homes, with a profile of its own under the scratch root, so it is
  * paired to the same scratch machine the app reads. No engine runs under it (MAWS_ENGINE_REPLAY), and its door is the
- * checkout's `sminos`. `stop` ends it and the engine host it started.
+ * checkout's `sminos`. Its end is handed to `own` the moment it is spawned, before anything of it can fail: the daemon
+ * asked to stop, then every process naming its profile (the engine host it detached among them) ended and waited for by
+ * processes.ts's `endProfileProcesses`, which throws naming any that outlive it.
  */
 export interface PageDaemon {
   url: string; // http://sheet.localhost:<port>
   open(page: Page, session: string): Promise<void>; // the session's sheet, the browser paired first
-  stop(): Promise<void>;
 }
 
-export async function pageDaemon(s: { root: string; home: string; config: string; sminosHome: string; sminos: string }): Promise<PageDaemon> {
+export async function pageDaemon(s: { root: string; home: string; config: string; sminosHome: string; sminos: string }, own: (what: string, run: () => unknown) => void): Promise<PageDaemon> {
   const mawsd = join(REPO_ROOT, 'out/main/mawsd.js');
   if (!existsSync(mawsd) || !existsSync(join(REPO_ROOT, 'out/sheet-page/index.html'))) throw new Error('the page needs out/main/mawsd.js and out/sheet-page/ built (scripts/e2e-build.sh plain; pnpm --filter sheet-page build)');
   const profile = join(s.root, 'page-profile');
@@ -832,14 +896,7 @@ export async function pageDaemon(s: { root: string; home: string; config: string
   const child = spawn(process.execPath, ['--disable-sigusr1', mawsd, 'run', '--private', '--dir', join(profile, 'mawsd')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
   child.stderr!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
-  const hostDir = join(profile, 'supervisor');
-  const hostOf = (): number | null => {
-    const lock = readLock(hostDir);
-    if (lock === null || lock.procStart === '' || procStartOf(lock.pid) !== lock.procStart) return null;
-    const args = spawnSync('/bin/ps', ['-ww', '-o', 'args=', '-p', String(lock.pid)], { encoding: 'utf8' }).stdout.trim();
-    return args.endsWith(` --detached ${hostDir}`) ? lock.pid : null;
-  };
-  const stop = async () => {
+  own('the page’s mawsd', async () => {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = new Promise<void>((done) => child.once('exit', () => done()));
       child.kill('SIGTERM');
@@ -847,31 +904,15 @@ export async function pageDaemon(s: { root: string; home: string; config: string
       await exited;
       clearTimeout(late);
     }
-    const signal = (name: NodeJS.Signals) => {
-      const host = hostOf();
-      if (host === null) return false;
-      try {
-        process.kill(host, name);
-      } catch {
-        return false; // gone meanwhile
-      }
-      return true;
-    };
-    if (signal('SIGTERM')) await until('the page daemon’s engine host ended', 10_000, () => hostOf() === null).catch(() => signal('SIGKILL'));
-  };
-  let url = '';
-  try {
-    url = await until('the page to listen', 60_000, async () => {
-      if (child.exitCode !== null) throw new Error(`the page's mawsd exited ${child.exitCode}: ${output.slice(-2_000)}`);
-      const { code, out } = await cli('status', '--json');
-      if (code !== 0) return null;
-      const page = (JSON.parse(out) as { sheetPage?: { state?: string; url?: string | null } }).sheetPage;
-      return page?.state === 'listening' && page.url ? page.url : null;
-    });
-  } catch (error) {
-    await stop();
-    throw error;
-  }
+    await endProfileProcesses(profile);
+  });
+  const url = await until('the page to listen', 60_000, async () => {
+    if (child.exitCode !== null) throw new Error(`the page's mawsd exited ${child.exitCode}: ${output.slice(-2_000)}`);
+    const { code, out } = await cli('status', '--json');
+    if (code !== 0) return null;
+    const page = (JSON.parse(out) as { sheetPage?: { state?: string; url?: string | null } }).sheetPage;
+    return page?.state === 'listening' && page.url ? page.url : null;
+  });
   return {
     url,
     async open(page, session) {
@@ -882,6 +923,5 @@ export async function pageDaemon(s: { root: string; home: string; config: string
       await page.getByRole('button', { name: 'Pair', exact: true }).click();
       await page.getByRole('banner').waitFor();
     },
-    stop,
   };
 }
