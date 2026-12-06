@@ -236,7 +236,8 @@ describe('a video on the body route (C9, Track V)', () => {
     for (const hash of ['36c907715b80d7cdad0e196256966a3353b771387aefb1116d8769dacc81b675', PIN_MP4, 'f'.repeat(64), 'not-a-hash']) expect((await video(hash)).status, hash).toBe(404);
     expect((await ask(port, 'GET', `/api/sheets/${V}/body?ref=${MOV}`, [HOST(port), bearer(browser.credential)])).status).toBe(404);
     // a file whose bytes are not the stored type: refused before any header of a video
-    writeFileSync(join(home, 'sheet', V, 'videos', MOV), Buffer.concat([Buffer.from('RIFF'), readFileSync(join(home, 'sheet', V, 'videos', MOV)).subarray(4)]));
+    const mov = readFileSync(join(home, 'sheet', V, 'videos', MOV));
+    writeFileSync(join(home, 'sheet', V, 'videos', MOV), Buffer.concat([mov.subarray(0, 4), Buffer.from('free'), mov.subarray(8)])); // its box no longer `ftyp`: no video's bytes
     const other = await video(MOV);
     expect(other.status).toBe(404);
     expect(other.headers['content-type']).toEqual(['text/plain; charset=utf-8']);

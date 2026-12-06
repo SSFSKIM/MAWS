@@ -143,7 +143,7 @@ describe('sheet.file for a window of this machine', () => {
     const file = ask(handlers, LOCAL(client));
     expect(await file(LONG_HASH, 0)).toMatchObject({ ok: true, bytes: LONG.length });
     const replaced = Buffer.from(LONG);
-    replaced.write('RIFF', 0, 'latin1'); // no longer an MP4's first bytes, the same length
+    replaced.write('free', 4, 'latin1'); // its first box no longer `ftyp`: no MP4's first bytes, the same length
     writeFileSync(join(record(home), 'videos', LONG_HASH), replaced);
     expect(await file(LONG_HASH, ATTACHED_PAGE_BYTES)).toEqual({ ok: false, why: 'gone' });
   });
