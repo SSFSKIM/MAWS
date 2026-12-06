@@ -31,6 +31,10 @@
 // whose private counts carry one, writes it down, and once its kind has a baseline hands it to the Registry in the same
 // `storeChanged` call, which pushes it. The call follows the step's writes (the output gate) and is never made again,
 // so a notice is pushed at most once, across a restart and a lost answer alike.
+//
+// The count (H5, docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS14): what waits on a member in this
+// copy, summed from what the `task` and `question` lists' statuses say (`waiting`), which the Registry asks when it
+// plans a push and for a member's read of their own count. A relay asks `reads` before its welcome says `store-waits`.
 import { DurableObject } from 'cloudflare:workers';
 import {
   answerRef,
@@ -61,9 +65,13 @@ import { relayObjectName } from './relay';
 import { lacksMethod } from './retry';
 import { StoreCopy, storeBytesKey, type Answer, type CopyView, type StoreCaller } from './store-copy';
 import { StoreInbox, type InboxView } from './store-inbox';
+import { WAITING_KINDS } from './store-push';
 import { PURGE_WAIT_MS } from './store-times';
 
 export { storeBytesKey, storeObjectName, type Answer, type StoreCaller } from './store-copy';
+
+/** What a Store reads beyond H0's shapes: a status's `waits` and a notice's `alias` (H5). */
+export const STORE_READS: readonly string[] = ['waits'];
 
 /** How soon the alarm tries the bucket again after a failure, and the next page of a purge. */
 const RETRY_MS = 60_000;
@@ -172,6 +180,15 @@ export class Store extends DurableObject<Env> {
   }
 
   // ---- The machine's side --------------------------------------------------------------------------------------
+
+  /**
+   * What this object's code reads beyond H0's shapes (`STORE_READS`): a relay lists `store-waits` in its welcome only
+   * where this answers `waits` and the Worker that routed the connection said it reads them too. A Store of before lacks
+   * the method, which is no.
+   */
+  async reads(): Promise<string[]> {
+    return [...STORE_READS];
+  }
 
   /** What the relay's `store-ask` says: `lists` when no list is held at all (`store-ask` asks for them), `presses` when one
    * waits or is handed. */
@@ -292,6 +309,15 @@ export class Store extends DurableObject<Env> {
     if (!this.enterRead()) return Store.GONE;
     const found = this.copy.file(caller, at);
     return found.ok ? { ok: true, value: { key: this.key(at.sha256), ...found.value } } : found;
+  }
+
+  /**
+   * What waits on each of `callers` in this machine's copy, in their order (`StoreCopy.waiting`, over `WAITING_KINDS`);
+   * null for one whose count cannot be told. A copy being purged holds nothing for anyone.
+   */
+  async waiting(callers: ReadonlyArray<Pick<StoreCaller, 'member' | 'owns'>>): Promise<Array<number | null>> {
+    if (!this.enterRead()) return callers.map(() => 0);
+    return callers.map((caller) => this.copy.waiting(caller, WAITING_KINDS));
   }
 
   /** Raises the member's read mark of a stream (`StoreCopy.mark`). */
