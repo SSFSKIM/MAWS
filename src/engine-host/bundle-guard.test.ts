@@ -217,6 +217,16 @@ describe.skipIf(graph === null)('the built mawsd’s run path (P5 O5)', () => {
     // M3 (T18): the registration's heartbeat needs nothing loaded
     expect([...run].some(([, text]) => /\bfunction writeRegistration\(/.test(text)), 'the registration is on the run path').toBe(true);
   });
+
+  // The hosted store's H5 M3 (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, "The bundle first"): the
+  // Markdown reader a message's notice is read with (`mdast-util-from-markdown`, ESM-only, a development dependency the
+  // bundler takes in) is in the endpoint's deferred graph, never on the run path, and required from nowhere (the case
+  // below holds every external). The marker is one of the reader's own errors.
+  it('take the message notice’s Markdown reader into the endpoint’s chunks, off the run path', () => {
+    const marker = /Cannot close document, a token/;
+    expect([...runPathOf(MAWSD)].filter(([, text]) => marker.test(text)).map(([file]) => file)).toEqual([]);
+    expect([...graph!].some(([, text]) => marker.test(text)), 'the reader beside it').toBe(true);
+  });
 });
 
 // P5 O5 M3 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, M3; Interfaces §E): main's entry loads one of two roots.

@@ -64,6 +64,7 @@ import { sheetSrc, type NewHostEntry } from '@shared/ipc/schema/channel';
 import type { LogProject } from '../hub-link';
 import type { SessionLaneMessage } from '../notify';
 import type { EndpointState } from '../state/store';
+import type { HostMessage } from '../message/journal';
 import { InboundIndex } from './inbound-index';
 import { LegacyKey } from './legacy';
 import { localPolicy, digestOf, withdrawnBy, type AudienceContext } from './audiences';
@@ -158,6 +159,12 @@ export type Rl10Context = {
    * entry is handed to (`#host`); absent in a suite that hands nothing on.
    */
   channel?: { record(entry: NewHostEntry): void };
+  /**
+   * The hosted store's H5 (M3): where given, every sub-less `host` message whose event's kind is `message` is handed to it,
+   * with MS6's two tests: whether it is news (above the durable mark the older road keeps for its writer) and whether the
+   * endpoint holds its session's record as `private` at that moment.
+   */
+  messages?: { take(message: HostMessage, is: { news: boolean; private: boolean }): void };
   now(): number;
   log(line: string): void;
   /** The uplink's cap, reserve and ask wait (the suites'; uplink.ts's defaults unless given). */
@@ -907,6 +914,7 @@ export class Rl10 {
     this.#journal(message);
     const event = (message.body as { event?: { writer?: unknown; seq?: unknown } } | null)?.event;
     const state = this.#ctx.state();
+    this.#message(message, state);
     if (state === null || typeof event?.writer !== 'string' || !Number.isSafeInteger(event.seq)) return this.#ctx.notifier.hostMessage(message);
     const { writer } = event;
     const seq = event.seq as number;
@@ -920,6 +928,26 @@ export class Rl10 {
         this.#ctx.log(`endpoint: the host mark could not be kept: ${(error as Error).message}`);
       }
     });
+  }
+
+  /**
+   * The hosted store's H5 (M3): a sub-less host message of kind `message`, handed to the message kind's journal before the
+   * durable mark is read for the older road's `wrote`, and whether or not that `wrote` can go. News is that road's own
+   * test for a message it has not told; with no state, or no writer and number, it is not news.
+   */
+  #message(message: SessionLaneMessage, state: EndpointState | null): void {
+    const take = this.#ctx.messages;
+    const event = (message.body as { event?: unknown } | null)?.event;
+    if (take === undefined || typeof event !== 'object' || event === null || (event as { kind?: unknown }).kind !== 'message') return;
+    const { writer, seq } = event as { writer?: unknown; seq?: unknown };
+    const news = state !== null && typeof writer === 'string' && Number.isSafeInteger(seq) && (state.hosts[message.project]?.[writer] ?? 0) < (seq as number);
+    const session = message.session;
+    const held = typeof session === 'string' ? this.members.recordOf(session) : null;
+    try {
+      take.take({ project: message.project, session, event: event as Record<string, unknown> }, { news, private: held?.access === 'private' });
+    } catch (error) {
+      this.#ctx.log(`endpoint: a host message was not handed to the message journal (${(error as Error).name})`);
+    }
   }
 
   /**
