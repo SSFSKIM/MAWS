@@ -162,6 +162,12 @@ export interface RemoteLaneBTiming extends RemoteSessionTiming, RemoteCheckoutTi
   sendPendingMs: number;
   /** Sends waiting behind the one in flight. */
   sendQueueMax: number;
+  /**
+   * The Peers spec (§9): the part of a send's bound kept for its resume (the acquisition and the launch's first `ready`)
+   * once the thread's standing is read; a read not answered by then is taken as unread, so it refuses rather than hold
+   * the queue past a bound it could no longer keep.
+   */
+  resumeReserveMs: number;
   /** P5 O7 M4: a spawn answers by then from the moment it went out (after the sheet): the machine's own bound on it and a margin. */
   spawnPendingMs: number;
   /** M4c fix wave 2: how long a spawn's outcome no caller waited for is kept for the tab that asked (remote-spawn.ts). */
@@ -183,6 +189,9 @@ export const REMOTE_LANE_B_TIMING: RemoteLaneBTiming = {
   idleProbeMaxMs: 30 * 60_000,
   sendPendingMs: REMOTE_ACT_PENDING_MS, // shared with the renderer, whose waits are bounded above it
   sendQueueMax: 8,
+  // a remote resume's acquisition and launch are seconds; the read before it (a listing of sminos, ~32 s on M0's loaded
+  // Mac) gets the rest of the minute
+  resumeReserveMs: 25_000,
   batchMax: 500,
   // the machine's own bound on a spawn (`session.spawn`'s command budget, 200 s: the configure gate, a git call, the
   // launch watchdog and a margin; src/services/command-budgets.ts) and ten seconds for the round trip
@@ -860,11 +869,18 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     return context ?? failure('host_unavailable', `Not sent: ${link.name} didn’t resume the session in time`);
   }
 
+  /** Peers (§9): the standing read, or unknown when it fails or has not answered by `by`. */
+  function standingBy(read: Promise<'live' | 'stopped' | 'ended' | 'unknown'>, by: number): Promise<'live' | 'stopped' | 'ended' | 'unknown'> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'unknown'>((resolve) => (timer = setTimeout(() => resolve('unknown'), Math.max(0, by - now()))));
+    return Promise.race([read.catch(() => 'unknown' as const), late]).finally(() => clearTimeout(timer));
+  }
+
   /** Peers (§8, §9): why the act's own resume of a thread may not start, or null to start it. */
-  async function resumeRefusal(link: RemoteLink, app: string, resume: Resume | undefined): Promise<CommandResult<CommandName> | null> {
+  async function resumeRefusal(link: RemoteLink, app: string, resume: Resume | undefined, deadline: number): Promise<CommandResult<CommandName> | null> {
     if (resume === undefined) return null;
     if (resume === 'never') return failure('internal', RESUME_REFUSED.notRunning, { refusal: 'not-running' });
-    const standing = deps.standing === undefined ? 'unknown' : await deps.standing(link.machine, app).catch(() => 'unknown' as const);
+    const standing = deps.standing === undefined ? 'unknown' : await standingBy(deps.standing(link.machine, app), deadline - timing.resumeReserveMs);
     if (standing === 'ended' || standing === 'unknown') return failure('internal', RESUME_REFUSED[standing], { standing });
     return null;
   }
@@ -884,7 +900,7 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     }
     // Peers: this act's own resume, refused before it starts; the read of a standing may span a launch another act began
     if (context === null && !lane.session.launching() && lane.acquiring === null) {
-      const refusal = await resumeRefusal(link, app, resume);
+      const refusal = await resumeRefusal(link, app, resume, deadline);
       if (refusal !== null) return refusal;
       context = lane.session.context();
     }
