@@ -847,31 +847,41 @@ describe('H5’s M6: the status says what waits, on a link whose hub reads it (a
     expect(waitsNow(m)).toEqual([{ owners: [OWNER], count: 1 }]);
   });
 
-  it('says no `waits` at all with a sheet it cannot read that it would count; one whose keeper it holds no record of leaves the count whole', async () => {
+  it('says no `waits` at all with any sheet it cannot read, whoever it would be counted for, and says the count again once it is gone', async () => {
     const named = '5eed0000-0000-4000-8000-0000000000c1';
+    const nameless = '5eed0000-0000-4000-8000-0000000000c2';
     const unheld = '5eed0000-0000-4000-8000-0000000000c3';
     const { m } = await reading((m) => {
       seedRecord(m.home, 'references');
-      seedRecord(m.home, 'references', 'before', unheld, (state) => ({ ...state, questions: 'not a list' }) as unknown as StoredState);
       m.records.put(keeper(S));
     });
-    expect(waitsNow(m)).toEqual([{ owners: [OWNER], count: 2 }]);
-    // a sheet it cannot read, kept by a session it holds: its questions cannot be counted, so nothing is said
-    seedRecord(m.home, 'references', 'before', named, (state) => ({ ...state, questions: 'not a list' }) as unknown as StoredState);
-    m.records.put(keeper(named));
-    await until(() => entries(m.hub).some((e) => e.id === named), 'the unreadable sheet sent');
-    expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
-    // the same under a private session: not sent, and still not counted
-    m.records.put(keeper(named, { access: 'private' }));
-    await until(() => !entries(m.hub).some((e) => e.id === named), 'the unreadable sheet withdrawn');
-    expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
-    // and one that names no keeper at all
-    m.records.put(keeper(named));
-    seedRecord(m.home, 'references', 'before', '5eed0000-0000-4000-8000-0000000000c2', (state) => ({ ...state, v: 2 }));
-    fs.rmSync(join(m.home, 'sheet', named), { recursive: true });
-    m.source.changed();
-    await until(() => !entries(m.hub).some((e) => e.id === named), 'the named sheet gone');
-    expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
+    const counted = [{ owners: [OWNER], count: 2 }];
+    expect(waitsNow(m)).toEqual(counted);
+    const notAList = (state: StoredState) => ({ ...state, questions: 'not a list' }) as unknown as StoredState;
+    /** From a list that says the count: `make` adds an unreadable sheet, and a new list says no `waits`, S still sent; then it goes, and the count is said again. */
+    const phase = async (what: string, make: () => void, storage: string, sent: boolean) => {
+      expect(waitsNow(m)).toEqual(counted);
+      const before = lists(m.hub);
+      make();
+      m.source.changed();
+      await until(() => lists(m.hub) > before && m.hub.list(KIND)!.status.waits === undefined, `no waits with ${what}`);
+      expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
+      expect(entries(m.hub).map((e) => e.id)).toEqual(sent ? [S, storage] : [S]);
+      fs.rmSync(join(m.home, 'sheet', storage), { recursive: true });
+      m.source.changed();
+      await until(() => JSON.stringify(waitsNow(m)) === JSON.stringify(counted), `the count again once ${what} is gone`);
+    };
+    await phase('a sheet whose keeper it holds no record of', () => seedRecord(m.home, 'references', 'before', unheld, notAList), unheld, false);
+    await phase('a sheet kept by a session it holds', () => {
+      seedRecord(m.home, 'references', 'before', named, notAList);
+      m.records.put(keeper(named));
+    }, named, true);
+    await phase('a sheet kept by a private session', () => {
+      seedRecord(m.home, 'references', 'before', named, notAList);
+      m.records.put(keeper(named, { access: 'private' }));
+    }, named, false);
+    expect(m.hub.list(KIND)!.status.private).toEqual([]); // an unreadable private sheet is no private count either
+    await phase('a sheet that names no keeper', () => seedRecord(m.home, 'references', 'before', nameless, (state) => ({ ...state, v: 2 })), nameless, false);
   });
 
   it('on a link whose hub does not read it, says none, in the bytes of before; the stamp differs, and a change of the hub brings a new list', async () => {

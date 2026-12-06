@@ -25,8 +25,8 @@
 // stamp and the read's binding, the watch told when it changes), the status says, for each owner set, how many questions
 // wait on it (`waitingIds`: open, with no queued line) across the sheets sent and the sheets counted private. Each record
 // is counted once, by its storage session, under its keeper's owners, however many sessions name it (its former
-// keepers), and whether its session runs or not. Whole or nothing: a sheet the read could not read, which a readable one
-// in its place would be counted for, or more owner sets than `STORE_WAITS_MAX`, and the status says no `waits` at all.
+// keepers), and whether its session runs or not. Whole or nothing: any sheet the read could not read, whoever it would be
+// counted for, or more owner sets than `STORE_WAITS_MAX`, and the status says no `waits` at all.
 //
 // **A press** (M4) is press.ts's: `admit`, `stage`, `known`, `door` and `verdict`. The read asks the door's version
 // (QS12) for the status's `set`, which runs no command while the installed sminos is the one last asked.
@@ -208,26 +208,20 @@ export class QuestionKind {
     const { records: held } = this.#deps;
     const sent: StoreRecord[] = [];
     const privates = new Map<string, { owners: string[]; count: number; ids: Set<string> }>();
-    // MS14: each record's waiting questions, once, under its keeper's owners; `whole` false once a sheet that would be
-    // counted could not be read
+    // MS14: each record's waiting questions, once, under its keeper's owners; none told at all where any sheet could not
+    // be read, before anything filters it: whom it would be counted for is not known, and a tally the hub holds is a number
     const waiting: Array<{ owners: string[]; count: number }> = [];
-    let whole = true;
+    const whole = sheets.every((sheet) => sheet.is === 'model');
     let secret: Uint8Array | null | undefined;
     for (const sheet of sheets) {
       const keeper = sheet.is === 'model' ? keeperOf(sheet.model) : sheet.keeper;
-      if (keeper === null) {
-        whole = false; // whose it would be counted for cannot be told
-        continue; // an unreadable record that names no keeper: nothing of it is handed to any remote caller
-      }
+      if (keeper === null) continue; // an unreadable record that names no keeper: nothing of it is handed to any remote caller
       const record = held.recordOf(keeper);
       if (record === null) continue; // nothing says whose it is or whether it is private: the store's rule is that it is
       const owners = resolveOwners(record.owners, machine);
       if (owners.length < 1 || owners.length > STORE_OWNERS_MAX) continue;
       if (record.access === 'private') {
-        if (sheet.is !== 'model') {
-          whole = false;
-          continue;
-        }
+        if (sheet.is !== 'model') continue;
         const key = owners.join(',');
         const counted = privates.get(key) ?? { owners, count: 0, ids: new Set<string>() };
         privates.set(key, counted);
@@ -252,7 +246,6 @@ export class QuestionKind {
       const project = held.get(keeper)?.project;
       const whose = { of: 'session' as const, session: keeper, project: isStoreName(project, 64) ? project : null, owners };
       if (sheet.is === 'unreadable') {
-        whole = false;
         const body: QuestionBody = { v: 1, session: sheet.storage, keeper, keeperGen: sheet.keeperGen, unreadable: true };
         sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: [] }, body });
         continue;
