@@ -145,6 +145,7 @@ import { shutdownSteps } from './lifecycle/shutdown';
 import { startReaper } from './lifecycle/reaper'; // the quit reaper
 import { flushSessions } from './lifecycle/flush-sessions'; // the quit reaper's flush
 import { session as electronSession } from 'electron'; // the quit reaper's flush: `session` below is the org's
+import { REQUEST_TIMEOUT_MS } from '@shared/host/host-supervisor';
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
 import { ENGINE_PROVISIONAL_WINDOW_CAPABILITY, MACHINE_DELIVERY_CAPABILITY, MACHINE_RENDER_CAPABILITY } from '@shared/host/socket-protocol'; // P5 O5 M4; P5 O7 M5c: delivery; tail-first
 // E11 end
@@ -805,6 +806,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     onListingChanged: (listener) => bus.onEmitted('peers.listingChanged', () => listener()),
     onStreaming: (listener) => hosts.onStreaming('machine', listener),
     streaming: () => hosts.streaming('machine'),
+    streamWaitMs: COMMAND_BUDGETS_MS['peers.listing'] ?? REQUEST_TIMEOUT_MS, // as the supervisor bounds the read
     view,
     rows: { rows: () => remoteRows.rows(), onRows: (listener) => (rowsListeners.add(listener), () => void rowsListeners.delete(listener)) },
     session,

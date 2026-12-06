@@ -59,6 +59,8 @@ export interface PeersDeps {
   onStreaming(listener: () => void): () => void;
   /** Whether `mawsd` streams now (the `machine` host's `streaming`). */
   streaming(): boolean;
+  /** How long an ask waits for `mawsd` to stream before it is answered as a failure: the listing read's own budget. */
+  streamWaitMs: number;
   view: Pick<SpineView, 'records' | 'on'>;
   rows: { rows(): OrgRows; onRows(listener: () => void): () => void };
   session: Pick<OrgSession, 'current' | 'onChanged'>;
@@ -135,11 +137,11 @@ export function startPeers(deps: PeersDeps): Peers {
 
   // ---- the revision's sources ----
 
-  // asks that came while `mawsd` did not stream, each answered once it streams again (after its raise) or main stops
+  // asks that came while `mawsd` did not stream, each answered once it streams again (after its raise), its wait runs
+  // out, or main stops
   const unstreamed = new Set<() => void>();
   const streamed = () => {
     for (const answer of [...unstreamed]) answer();
-    unstreamed.clear();
   };
   offs.push(deps.onListingChanged(() => raise(false)));
   offs.push(
@@ -218,8 +220,19 @@ export function startPeers(deps: PeersDeps): Peers {
   const failure = (at: number, detail: string): PeersRead => ({ ok: false, revision: at, why: 'failed', detail });
   // An ask while `mawsd` does not stream sends nothing: the link would keep the read for the next, where it would go out
   // ahead of a hold's release. It is answered when `mawsd` streams again, below the raise that streaming makes, so the
-  // window drops it and asks again; the window draws no failure meanwhile, as it drew none for a read the link kept.
-  const unstreamedAnswer = (at: number): Promise<PeersRead> => new Promise((resolve) => void unstreamed.add(() => resolve(failure(at, 'MAWS could not reach the listing.'))));
+  // window drops it and asks again, and draws no failure meanwhile, as it drew none for a read the link kept. A `mawsd`
+  // that does not stream within the listing read's own budget, the bound that read had, is a failure the window draws
+  // with Try again (the streaming, when it comes, raises and the window asks again).
+  const unstreamedAnswer = (at: number): Promise<PeersRead> =>
+    new Promise((resolve) => {
+      const answer = () => {
+        clearTimeout(timer);
+        unstreamed.delete(answer);
+        resolve(failure(at, 'MAWS could not reach the listing.'));
+      };
+      const timer = setTimeout(answer, deps.streamWaitMs);
+      unstreamed.add(answer);
+    });
 
   async function list(machine: MachineRef, bare: string): Promise<PeersRead> {
     const at = revision; // the inputs read below are the ones of this revision or a later one: a later raise drops this answer
