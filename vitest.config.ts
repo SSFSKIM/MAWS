@@ -64,6 +64,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/question-sync.test.ts', // the hosted store's H4 M3: the question kind's reads and private counts on real timers against the hub's double
   'test/endpoint/question-press.test.ts', // the hosted store's H4 M4: the question kind's presses, the scripted door run, on real timers against the hub's double
   'test/endpoint/fleet-store.local.test.ts', // Fleet View's FV2 M4: its acceptance with built mawsd daemons, a scripted sminos and the store's scripted member, through desk-hub's Worker in Miniflare
+  'test/endpoint/question-store.local.test.ts', // the hosted store's H4 M5: its acceptance with built mawsd daemons, a seeded sminos home, the scripted door and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/hub-link.local.test.ts', // P5 O10 M3: RL1 against desk-hub's Worker in Miniflare (cuts, redeploys, leases)
   'test/endpoint/sheet-push.local.test.ts', // the question sheet's C6.3 M3: the sheet's count and push through desk-hub's Worker in Miniflare, its confirmation by the real hb-ack
   'test/endpoint/sheet-reach.local.test.ts', // the question sheet's C6.4 M2: the cards registration judged at the moments an endpoint enrolled on desk-hub's Worker in Miniflare meets, its beat a real one

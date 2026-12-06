@@ -9,6 +9,11 @@
 //
 // "The bytes uploaded" are every request body the daemon sent under `/machine/store/`, captured at the proxy; the RL1
 // socket and every other call cross it untouched. Nothing here reaches beyond 127.0.0.1.
+//
+// The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, M5) reuses the machine through
+// `MachineOptions`: its environment (the question's switch among it), lines its launcher runs first (the sheet's verbs
+// sent to the stand-in door, question-machine.ts), its project, which sminos may open on the log plane so that its
+// sessions are listed and the older road pushes, and a proxy that can refuse every connection.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
@@ -64,12 +69,25 @@ net.Server.prototype.listen = function (...args) {
 
 /** An HTTP proxy to `upstream` that keeps every request body sent under `/machine/store/`; upgrades are piped as they come. */
 export class CaptureProxy {
+  /** While true, every connection is ended as it comes, and none open is kept: the hub cannot be reached. */
+  #refusing = false;
+
   private constructor(
     private readonly server: Server,
     readonly url: string,
     readonly bodies: Array<{ path: string; body: string }>,
     private readonly sockets: Set<Socket>,
-  ) {}
+  ) {
+    server.on('connection', (s: Socket) => {
+      if (this.#refusing) s.destroy();
+    });
+  }
+
+  /** The hub unreachable (`true`: every open connection ended, each new one ended as it comes) or reachable again. */
+  refuse(on: boolean): void {
+    this.#refusing = on;
+    if (on) for (const s of this.sockets) s.destroy();
+  }
 
   static async start(upstream: string): Promise<CaptureProxy> {
     const target = new URL(upstream);
@@ -133,11 +151,19 @@ export class CaptureProxy {
 /** One session as sminos's RL10 restates it (a `member` frame), with what the suite varies. */
 export type HeldMember = { session: string; alias: string; lane?: 'A' | 'B'; state?: string; owners: string[]; access?: string; channels?: string[] };
 
-const memberFrame = (m: HeldMember) => ({
+/**
+ * What a scene lays over FV2's machine (the hosted store's H4). `env` over the daemon's environment, a value of
+ * `undefined` taking one away; `launch`, shell lines the plugin's `bin/sminos` runs before it runs the fleet's stand-in;
+ * `project`, the one its sessions and checkout are in (`PROJECT` unless given); `relay`, sminos opens that project on
+ * the log plane at each link, so the endpoint lists its sessions at the hub (the hub takes a project's id alone there).
+ */
+export type MachineOptions = { env?: Record<string, string | undefined>; launch?: string; project?: string; relay?: boolean };
+
+const memberFrame = (m: HeldMember, project: string) => ({
   t: 'member',
   session: m.session,
   alias: m.alias,
-  project: PROJECT,
+  project,
   lane: m.lane ?? 'A',
   state: m.state ?? 'idle',
   title: m.alias,
@@ -171,22 +197,24 @@ export class FleetMachine {
     readonly files: string,
     readonly proxy: CaptureProxy,
     private readonly preload: string,
+    readonly project: string,
+    private readonly relay: boolean,
   ) {}
 
   /** A machine under `scratch`, its proxy in front of `hub`, its door at set 3; not started, not enrolled. */
-  static async create(scratch: string, preload: string, hub: LocalHub, name: string): Promise<FleetMachine> {
+  static async create(scratch: string, preload: string, hub: LocalHub, name: string, options: MachineOptions = {}): Promise<FleetMachine> {
     const profile = join(scratch, name);
     const files = join(profile, 'fleet');
     const plugin = join(profile, 'plugin');
     for (const dir of ['home', 'sminos', join('fleet', 'channels'), join('plugin', 'bin'), join('plugin', '.claude-plugin')]) mkdirSync(join(profile, dir), { recursive: true });
     // The launcher names its files itself: the command runs with the login shell's environment, not the daemon's.
     const command = join(plugin, 'bin', 'sminos');
-    writeFileSync(command, `#!/bin/sh\nFAKE_SMINOS_FLEET=${shellQuoted(files)} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS)} "$@"\n`);
+    writeFileSync(command, `#!/bin/sh\n${options.launch ?? ''}FAKE_SMINOS_FLEET=${shellQuoted(files)} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS)} "$@"\n`);
     chmodSync(command, 0o755);
     writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: SMINOS_VERSION }));
     writeFileSync(join(files, 'door.json'), JSON.stringify({ set: 3 }));
     writeFileSync(join(files, 'listing.json'), '[]');
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       HOME: join(profile, 'home'),
       SMINOS_HOME: join(profile, 'sminos'),
@@ -194,7 +222,11 @@ export class FleetMachine {
       MAWS_SMINOS_CLI: command,
       MAWS_FLEET_STORE: '1',
     };
-    return new FleetMachine(name, profile, env, files, await CaptureProxy.start(hub.url), preload);
+    for (const [key, value] of Object.entries(options.env ?? {})) {
+      if (value === undefined) delete env[key];
+      else env[key] = value;
+    }
+    return new FleetMachine(name, profile, env, files, await CaptureProxy.start(hub.url), preload, options.project ?? PROJECT, options.relay === true);
   }
 
   // --- the daemon ------------------------------------------------------------------------------------------------
@@ -311,8 +343,9 @@ export class FleetMachine {
       if (!welcomed) opened.close();
       return welcomed ? opened : null;
     }, () => `sminos welcomed on ${this.name}'s RL10 socket:\n${this.log()}`);
-    s.send({ t: 'session', message: { project: PROJECT, machine: this.name, session: null, kind: 'machine', sub: null, n: null, body: { online: true, policy: { read_only: false, ceiling: 'settings' }, checkouts: [{ path: '/work/fleet', branch: 'main' }], desk: {} } } });
-    for (const m of this.members.values()) s.send(memberFrame(m));
+    s.send({ t: 'session', message: { project: this.project, machine: this.name, session: null, kind: 'machine', sub: null, n: null, body: { online: true, policy: { read_only: false, ceiling: 'settings' }, checkouts: [{ path: '/work/fleet', branch: 'main' }], desk: {} } } });
+    if (this.relay) s.send({ t: 'hello', project: this.project, name: 'maws', have: {} });
+    for (const m of this.members.values()) s.send(memberFrame(m, this.project));
     s.send({ t: 'restated' });
     this.#sminos = s;
   }
@@ -326,7 +359,7 @@ export class FleetMachine {
   /** A member held (and, while linked, sent as sminos sends a change). */
   put(m: HeldMember): void {
     this.members.set(m.session, m);
-    if (this.linked) this.#sminos!.send(memberFrame(m));
+    if (this.linked) this.#sminos!.send(memberFrame(m, this.project));
   }
 
   /** A member no longer held (and, while linked, said gone). */
