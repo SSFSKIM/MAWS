@@ -33,6 +33,8 @@ let sessions: SheetSummary[];
 let listGate: Promise<void> | null;
 let unavailable: SheetsUnavailable | null;
 let tabs: Tab[];
+let fileOf: SheetService['file']; // the stand-in's pages of a video, which each video case sets
+let fileAsks: number[]; // the offset of each page asked, in order
 
 const service = (): SheetService => ({
   resolve: () => null, // the question sheet's C8: the service resolves an address itself; the page asks it nothing
@@ -49,6 +51,7 @@ const service = (): SheetService => ({
   readStatus: async () => ({ status: 'none' }), // a launch's read; the page makes none
   put: async () => (steps.push('put'), { ok: true, results: [] }),
   body: async () => ({ kind: 'gone' }),
+  file: (session, video, offset, length) => (fileAsks.push(offset), fileOf(session, video, offset, length)), // C9, Track V: the video route's
   upload: async () => (steps.push('upload'), { ok: false, why: 'stand-in' }),
   onChange: () => () => {},
   door: () => DOOR,
@@ -101,6 +104,8 @@ beforeEach(() => {
   listGate = null;
   unavailable = null;
   tabs = [];
+  fileOf = async () => ({ ok: false, why: 'gone' });
+  fileAsks = [];
   page = createSheetPage(options());
   page.start();
 });
@@ -362,6 +367,108 @@ describe('a request for data (§N; T15)', () => {
     expect(answer.status).toBe(401);
     expect(steps).toEqual([]);
     expect(holds).toEqual([]);
+  });
+});
+
+// The question sheet's C9, Track V (E5, §I3): a video on the body route, `?video=<hash>`, written a page at a time from the
+// service's `file`, each page's drain waited for before the next is asked; the service's own refusals and the real
+// record's are src/mawsd/process-sheet-page-sheets.test.ts's.
+describe('a video on the body route (C9, Track V)', () => {
+  const HASH = 'e'.repeat(64);
+  const MP4_HEAD = Buffer.from('000000186674797069736f6d0000020069736f6d69736f326d703431', 'hex'); // an MP4's first bytes (ftyp isom)
+  const PAGE = 1024 * 1024;
+  // A video of `pages` pages that is an MP4 by its first bytes, each page made when it is asked; `fails` the page that
+  // answers failed instead
+  const served = (pages: number, fails?: number): SheetService['file'] => async (_session, _video, offset, length) => {
+    if (offset / PAGE === fails) return { ok: false, why: 'failed' };
+    const content = Buffer.alloc(length, 0x33);
+    if (offset === 0) MP4_HEAD.copy(content);
+    return { ok: true, kind: 'video/mp4', bytes: pages * PAGE, content: content.toString('base64') };
+  };
+  const ask = (port: number, credential: string) => request(port, 'GET', `/api/sheets/${A}/body?video=${HASH}`, [HOST(port), ['Authorization', `Bearer ${credential}`]]);
+  const head = (port: number, credential: string) => [`GET /api/sheets/${A}/body?video=${HASH} HTTP/1.1`, `Host: sheet.localhost:${port}`, `Authorization: Bearer ${credential}`, 'Connection: close'].join('\r\n') + '\r\n\r\n';
+
+  it('answers the type and the length once the first page is read as that type, then every page in order', async () => {
+    const port = await listening();
+    const browser = await paired(port);
+    fileOf = served(3);
+    const answer = await ask(port, browser.credential);
+    expect(answer.status).toBe(200);
+    expect(answer.headers['content-type']).toEqual(['video/mp4']);
+    expect(answer.headers['content-length']).toEqual([String(3 * PAGE)]);
+    expect(answer.headers['cache-control']).toEqual(['no-store']);
+    expect(answer.body.length).toBe(3 * PAGE);
+    expect(answer.body.subarray(0, MP4_HEAD.length).equals(MP4_HEAD)).toBe(true);
+    expect(fileAsks).toEqual([0, PAGE, 2 * PAGE]);
+    await until(() => unreleased() === 0, 'the hold released');
+  });
+
+  it('is 404, with no header of a video, where the service has none or its first page is not the type it says', async () => {
+    const port = await listening();
+    const browser = await paired(port);
+    const gone = await ask(port, browser.credential);
+    expect([gone.status, gone.headers['content-type']]).toEqual([404, ['text/plain; charset=utf-8']]);
+    fileOf = async () => ({ ok: true, kind: 'video/mp4', bytes: 64, content: Buffer.alloc(64, 0x33).toString('base64') }); // no MP4's bytes
+    const other = await ask(port, browser.credential);
+    expect(other.status).toBe(404);
+    expect(other.headers['content-type']).toEqual(['text/plain; charset=utf-8']);
+    expect(other.headers['content-length']).not.toEqual(['64']);
+    expect(fileAsks).toEqual([0, 0]);
+  });
+
+  it('ends the answer short of its length and destroyed where a page after the first fails or disagrees', async () => {
+    const port = await listening();
+    const browser = await paired(port);
+    fileOf = served(3, 1);
+    const failed = await ask(port, browser.credential);
+    expect([failed.status, failed.headers['content-length']]).toEqual([200, [String(3 * PAGE)]]);
+    expect(failed.body.length).toBe(PAGE); // the first page alone, then the connection's end
+    fileAsks = [];
+    const longer = served(3);
+    fileOf = async (session, video, offset, length) => (offset === 0 ? longer(session, video, offset, length) : { ok: true, kind: 'video/mp4', bytes: 4 * PAGE, content: Buffer.alloc(length).toString('base64') });
+    const changed = await ask(port, browser.credential);
+    expect(changed.status).toBe(200);
+    expect(changed.body.length).toBe(PAGE);
+    expect(fileAsks).toEqual([0, PAGE]);
+    await until(() => unreleased() === 0, 'the holds released');
+  });
+
+  it('asks for no page before the last has drained, and for none more once its client has gone', async () => {
+    const port = await listening();
+    const browser = await paired(port);
+    fileOf = served(64); // VIDEO_MAX
+    // a client that takes nothing: the pages asked stop well short of the video
+    const stalled = createConnection({ host: '127.0.0.1', port });
+    stalled.on('error', () => {});
+    await new Promise<void>((done) => stalled.once('connect', () => done()));
+    stalled.pause();
+    stalled.write(head(port, browser.credential));
+    await until(() => fileAsks.length > 0, 'the first page asked');
+    await pause(500);
+    const whileStalled = fileAsks.length;
+    expect(whileStalled).toBeLessThan(32);
+    // it takes them now: every page is asked once, in order, and the whole arrives
+    let received = 0;
+    const ended = new Promise<void>((done) => stalled.once('close', () => done()));
+    stalled.on('data', (chunk: Buffer) => void (received += chunk.length));
+    stalled.resume();
+    await ended;
+    expect(fileAsks).toEqual(Array.from({ length: 64 }, (_, n) => n * PAGE));
+    expect(received).toBeGreaterThan(64 * PAGE);
+    // a client that leaves after the head: no page more is asked
+    fileAsks = [];
+    const leaving = createConnection({ host: '127.0.0.1', port });
+    leaving.on('error', () => {});
+    await new Promise<void>((done) => leaving.once('connect', () => done()));
+    leaving.pause();
+    leaving.write(head(port, browser.credential));
+    await until(() => fileAsks.length > 0, 'the first page asked');
+    leaving.destroy();
+    await until(() => unreleased() === 0, 'the hold released');
+    const asked = fileAsks.length;
+    await pause(300);
+    expect(fileAsks.length).toBe(asked);
+    expect(asked).toBeLessThan(32);
   });
 });
 

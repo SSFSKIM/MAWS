@@ -29,11 +29,18 @@
 // every answer the endpoint hands a remote caller (`sheet.view`, `sheet.lookup`, `sheet.body`, `sheet.cards`,
 // `sheet.cardsBody`) says the keeper and generation of the record as it was read for that answer, and `sheet.session`
 // names the keeper of the record the session has a role on where that is another session, whose binding it answers.
+//
+// The question sheet's C9, Track V (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E1, E3, E4, §I2): a question
+// carries its `videos` as they were sent (`@shared/sheet/model`); a video's bytes are `sheet.file`'s, in pages, never a
+// body, and for a window of this machine alone: graded by effect with a `no-rule` row, offered by no row of the endpoint,
+// and answered `gone` to a remote caller before anything is read.
 import * as z from 'zod';
+import { ATTACHED_PAGE_BYTES } from '../../attached-files/kinds';
 import { AppSessionIdSchema } from '../../graph/ids';
 import {
   SheetBodyRequestSchema,
   SheetBodySchema,
+  SheetFileReadSchema,
   SheetImageTypeSchema,
   SheetJudgedSchema,
   SheetKeptShape,
@@ -73,6 +80,12 @@ export const commands = {
   },
   'sheet.body': { input: z.strictObject({ ...session, of: SheetBodyRequestSchema }), output: SheetBodyAnswerSchema, owner: 'machine' },
   'sheet.upload': { input: z.strictObject({ ...session, mediaType: SheetImageTypeSchema, data: z.string() }), output: SheetUploadOutputSchema, owner: 'machine' },
+  // C9, Track V (E3, §I2): a page of a video's bytes, a window's of this machine alone (a remote caller is answered `gone`)
+  'sheet.file': {
+    input: z.strictObject({ ...session, video: SheetBodyRequestSchema.options[0].shape.ref, offset: z.number().int().min(0), length: z.number().int().min(1).max(ATTACHED_PAGE_BYTES) }),
+    output: SheetFileReadSchema,
+    owner: 'machine',
+  },
   // C6.1 (§P2): a page of the view (a page past the cut's end answers no items, with the cut and its count of pages)
   'sheet.view': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: SheetViewPageSchema.extend(SheetKeptShape), owner: 'machine' },
   'sheet.lookup': { input: z.strictObject({ ...session, keys: SheetLookupKeysSchema.optional(), ids: SheetLookupIdsSchema.optional() }), output: SheetLookupSchema.extend(SheetKeptShape), owner: 'machine' },

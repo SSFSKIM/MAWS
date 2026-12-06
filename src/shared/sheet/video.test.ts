@@ -1,8 +1,10 @@
-// The question sheet's C9, Track V, in MAWS (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M5's rehearsal; the
-// sminos side's §S7 and §S8, rows 9 to 11 and 15): the set at version 6, read, sent and answered by the reader, the
-// digest, the remote view, the cards and the door's client as they stand before Track V. Each case new in version 6
-// publishes `earlier.<side>.json`, the model a reader of version 5 computes, which copies a stored question whole: its
-// `videos` is in it as stored, with no `changed`. Nothing here is a reader of a video.
+// The question sheet's C9, Track V, in MAWS (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M5; the sminos
+// side's §S7 and §S8, rows 9 to 11 and 15): the set at version 6, read, sent and answered by this build's reader, the
+// digest, the remote view, the cards and the door's client. Each case new in version 6 publishes `earlier.<side>.json`,
+// the model a reader of version 5 computes, which copies a stored question whole: its `videos` as stored, with no
+// `changed`. M5's rehearsal held the reader of before Track V to those files on the same cases; they stay here as a record
+// of what that build computes, read from the files: each is this reader's `show.*` less a video's `changed`, which the
+// wire and `filesOf` take as it is sent (the two stages, E1).
 import { cpSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,7 +12,7 @@ import { validateCommandInput } from '@shared/ipc/validate';
 import { startSheet, stopSheets, wired } from '../../../test/support/sheet-clients';
 import { seedRecord } from '../../../test/support/sheet-records';
 import { questionDigest, type SheetBound } from './bind';
-import { SheetStateSchema, type SheetLine, type SheetModel, type SheetQuestion } from './model';
+import { SheetStateSchema, filesOf, type SheetLine, type SheetModel, type SheetQuestion } from './model';
 import { modelOf } from './read';
 
 const SET = join(__dirname, '../../../test/fixtures/sheet/set');
@@ -35,6 +37,7 @@ const WEBM = 'db947b7c63bc73ad67128a52fddd20561f45d23097da5c865e148010219ef2db';
 const TEXT = '0d4d6c95334d7c788ba001a08253f64e92cef08eaceeece0635e371ea9855066';
 const PNG = '36c907715b80d7cdad0e196256966a3353b771387aefb1116d8769dacc81b675';
 const VIDEOS = [MP4, MOV, WEBM];
+const ORDER = [TEXT, MP4, MOV, PNG, WEBM]; // the entry's order (§S7)
 
 afterEach(stopSheets);
 
@@ -64,13 +67,14 @@ describe('the set at version 6', () => {
     expect(earlierOf('mixed-video', 'before')!.open.map((q) => [q.id, videosOf(q).length])).toEqual([['q1', 0], ['q2', 0], ['q3', 3]]);
   });
 
-  // §S8, row 9: the record is read, `videos` in the model as stored
+  // This build's reader on each record: `show.*`, each video with `changed` (the walkers, read.test.ts and reader.test.ts,
+  // hold every case to it); `filesOf` lays the files out in the entry's order
   for (const name of NEW) {
     for (const side of SIDES) {
-      it(`${name}, ${side}: the reader of before Track V parses the record and answers the earlier model, its videos kept as stored`, () => {
-        const want = earlierOf(name, side);
+      it(`${name}, ${side}: the reader answers show.${side}.json, each video kept with its changed, and filesOf gives the entry's order`, () => {
+        const want = showOf(name, side);
         if (want === null) {
-          expect(showOf(name, side)).toBeNull();
+          expect(earlierOf(name, side)).toBeNull();
           return;
         }
         const record = recordOf(name, side);
@@ -79,12 +83,25 @@ describe('the set at version 6', () => {
         const tail = new Uint8Array(readFileSync(join(record, 'inbox.jsonl'))).subarray(state.data!.inbox.offset);
         const model = modelOf(state.data!, tail, () => true);
         expect(model).toStrictEqual(want);
-        const open = new Set(model.open.map((question) => question.id));
-        const stored = (readJson(join(record, 'state.json')) as { questions: { id: string }[] }).questions.filter((question) => open.has(question.id));
-        expect(model.open.map(videosOf)).toEqual(stored.map(videosOf)); // each video as stored: no `changed`
+        for (const question of model.open) {
+          expect(videosOf(question).every((video) => video.changed === true)).toBe(true);
+          const files = filesOf(question);
+          expect(files.map((file) => file.sha256)).toEqual(ORDER.filter((hash) => files.some((file) => file.sha256 === hash))); // every file of a question of these cases is one of the five
+        }
       });
     }
   }
+
+  it('lays the files of video’s question out as the entry named them: a text, an MP4, a QuickTime file, an image and a WebM file', () => {
+    const [question] = showOf('video', 'after')!.open;
+    expect(filesOf(question!).map((file) => [file.kind, file.sha256])).toEqual([
+      ['text', TEXT],
+      ['video', MP4],
+      ['video', MOV],
+      ['image', PNG],
+      ['video', WEBM],
+    ]);
+  });
 });
 
 // §S7: the digest names four members of an option and seven of a reference, and `videos` is none of them
@@ -109,8 +126,8 @@ describe('the digest of a question with videos', () => {
 describe('each new case, read by the window, a native device and the phone', () => {
   for (const name of NEW) {
     for (const side of SIDES) {
-      it(`${name}, ${side}: each read is the earlier model's, its open questions whole`, async () => {
-        const want = earlierOf(name, side);
+      it(`${name}, ${side}: each read is this reader's model, its open questions whole, each video with its changed`, async () => {
+        const want = showOf(name, side);
         const { windowRead, nativeRead, phoneRead } = startSheet((home) => cpSync(join(FIXTURES, name, side), home, { recursive: true }));
         const session = sessionOf(name);
         expect(await windowRead(session)).toStrictEqual(want);
@@ -135,13 +152,14 @@ describe('the mixed-video record, answered by each of the three ways', () => {
   const answerOf = (question: SheetQuestion, key: string): SheetLine => ({ v: 1, key, kind: 'answer', id: question.id, revision: question.revision, picks: [PICKS[question.id]!], by: 'maws' });
   // What the door appended: the line as sent with its `by` stamped, and the door's own `at`
   const appended = (line: SheetLine, by: SheetLine['by']) => ({ ...line, by, at: expect.any(String) });
-  const cleanOpen = () => earlierOf('mixed-video', 'before')!.open.map((question) => without(question, 'queued'));
-  const withVideos = (open: readonly SheetQuestion[]) => expect(open.map(videosOf)).toEqual(storedVideos('mixed-video', 'before'));
+  const cleanOpen = () => showOf('mixed-video', 'before')!.open.map((question) => without(question, 'queued'));
+  // each video as stored, with the `changed` this reader adds (the fixtures' files are on no machine: changed)
+  const withVideos = (open: readonly SheetQuestion[]) => expect(open.map((question) => videosOf(question))).toEqual(storedVideos('mixed-video', 'before').map((videos) => videos.map((video) => ({ ...video, changed: true }))));
 
   it('this machine’s window: reads the model, and its three answers reach the door whole', async () => {
     const { handlers, client, windowRead, inbox, puts } = startSheet(clean);
     const model = (await windowRead(SESSION))!;
-    expect(model).toStrictEqual({ ...earlierOf('mixed-video', 'before')!, open: cleanOpen(), sent: [] });
+    expect(model).toStrictEqual({ ...showOf('mixed-video', 'before')!, open: cleanOpen(), sent: [] });
     withVideos(model.open);
     const sent: SheetLine[] = [];
     for (const [n, question] of model.open.entries()) {
@@ -190,9 +208,11 @@ describe('the mixed-video record, answered by each of the three ways', () => {
   });
 });
 
-// §S8, row 11: no entrance of the build before serves a video's bytes. Each resolves a hash against `references` and opens
-// a file under `refs/`, and a video is in neither; the text and the image of the same question are served, as controls.
-describe('a video’s hash, asked of each entrance of the build before', () => {
+// §S8, row 11, and E4: no entrance serves a video's bytes as a body. Each resolves a hash against `references` and opens a
+// file under `refs/`, and a video is in neither; this build's `sheet.body` refuses a video's hash before it looks
+// (`bodyFrom`). The text and the image of the same question are served, as controls. The sealed entrances' own case,
+// through the endpoint with every open counted, is test/endpoint/sheet-video.test.ts's.
+describe('a video’s hash, asked of each entrance', () => {
   const SESSION = sessionOf('mixed-video');
 
   it('is gone to this machine’s window and to a native device, and not allowed to the phone; the same question’s text and image are served', async () => {

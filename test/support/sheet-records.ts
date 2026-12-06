@@ -12,21 +12,14 @@ const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'
 export const fixtureSession = (name: string): string => (readJson(join(SHEET_FIXTURES, name, 'case.json')) as { session: string }).session;
 
 /**
- * The cases new in the set's version 6 (the question sheet's C9, Track V: a question's `videos`), whose `show.*` this
- * build's reader, one of version 5, does not compute: it is held to their `earlier.*`, what a reader of version 5
- * computes from the same record (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M5's rehearsal).
- */
-export const VERSION_6_CASES: readonly string[] = ['mixed-video', 'video', 'video-closed', 'video-revised'];
-
-/**
  * The model this build's reader computes from one side of a fixture: the case's `show.<side>.json`, what a reader of the
- * set's version 4 prints (the hosted store's H4 made MAWS's reader one), and for version 5's cases what one of version 5
- * prints, which is the same; for a case of version 6, its `earlier.<side>.json`. A case new in version 4 also publishes
- * `earlier.<side>.json`, what a reader of version 3 computes from the same record, which no reader of this build is.
- * Null where the side has no record.
+ * set's version 6 prints (the hosted store's H4 made MAWS's reader one of version 4, the question sheet's C9 one of
+ * version 6: a video's `changed`). A case new in version 4, 5 or 6 also publishes `earlier.<side>.json`, what a reader of
+ * the version before computes from the same record, which no reader of this build is (src/shared/sheet/video.test.ts
+ * holds version 6's to what this one computes less a video's `changed`). Null where the side has no record.
  */
 export function readerModel(name: string, side: 'before' | 'after'): unknown {
-  return readJson(join(SHEET_FIXTURES, name, `${VERSION_6_CASES.includes(name) ? 'earlier' : 'show'}.${side}.json`));
+  return readJson(join(SHEET_FIXTURES, name, `show.${side}.json`));
 }
 
 /**

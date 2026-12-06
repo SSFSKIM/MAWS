@@ -16,8 +16,6 @@ afterEach(cleanup);
 
 const CASES = import.meta.glob<string>('../../../../test/fixtures/sheet/set/fixtures/*/case.json', { query: '?raw', import: 'default', eager: true });
 const SHOWS = import.meta.glob<string>('../../../../test/fixtures/sheet/set/fixtures/*/show.*.json', { query: '?raw', import: 'default', eager: true });
-const EARLIERS = import.meta.glob<string>('../../../../test/fixtures/sheet/set/fixtures/*/earlier.*.json', { query: '?raw', import: 'default', eager: true });
-const VERSION_6_CASES = ['mixed-video', 'video', 'video-closed', 'video-revised']; // a reader of version 5 computes their earlier.*
 const nameOf = (path: string): string => /\/fixtures\/([^/]+)\/[^/]+$/.exec(path)![1]!;
 
 describe('the pin’s loader at version 4', () => {
@@ -25,11 +23,10 @@ describe('the pin’s loader at version 4', () => {
     expect(PIN_CASES.map((entry) => entry.name)).toEqual(Object.keys(CASES).map(nameOf).sort());
   });
 
-  it('models every case by its show.*, a dismissal’s stale among them, and a case of version 6 by its earlier.*', () => {
+  it('models every case by its show.*, a dismissal’s stale among them', () => {
     for (const [path, raw] of Object.entries(SHOWS)) {
       const side = /show\.(before|after)\.json$/.exec(path)![1] as 'before' | 'after';
-      const earlier = path.replace(/show\.(before|after)\.json$/, `earlier.${side}.json`);
-      expect(pinModel(nameOf(path), side), path).toEqual(JSON.parse(VERSION_6_CASES.includes(nameOf(path)) ? EARLIERS[earlier]! : raw));
+      expect(pinModel(nameOf(path), side), path).toEqual(JSON.parse(raw));
     }
     expect(pinModel('press-stale', 'after')!.sent.map((entry) => [entry.key, entry.kind, entry.state])).toEqual([
       ['desk-3201a001', 'answer', 'stale'],

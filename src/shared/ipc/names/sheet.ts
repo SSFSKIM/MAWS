@@ -1,6 +1,6 @@
 // X2 `sheet.*` names without their schemas, which the preload bridges (`../names.ts`). Exactly the keys of
 // `../schema/sheet.ts`. The question sheet's C3, M2.
-export const commands = ['sheet.list', 'sheet.read', 'sheet.put', 'sheet.body', 'sheet.upload', 'sheet.view', 'sheet.lookup' /* C6.1 */] as const;
+export const commands = ['sheet.list', 'sheet.read', 'sheet.put', 'sheet.body', 'sheet.upload', 'sheet.view', 'sheet.lookup' /* C6.1 */, 'sheet.file' /* C9, Track V */] as const;
 
 export const events = ['sheet.changed'] as const;
 

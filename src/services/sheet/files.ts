@@ -1,20 +1,25 @@
 // A record's bodies and uploads (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §C, "Confinement",
 // "Bodies", "Uploads"): the only files of a record MAWS reads beyond `state.json` and the inbox, and the only one it
-// writes. Every path is the record's own: the record's directory and the one entered (`refs/`, `uploads/`, `texts/`)
+// writes. Every path is the record's own: the record's directory and the one entered (`refs/`, `uploads/`, `texts/`, `videos/`)
 // are checked with `lstat` to be real directories, and a body opened without following a link and checked to be a
 // regular file, as the door refuses a linked `uploads/` and a file that is not regular. A name is the caller's only
 // after the schemas held it to a pattern with no separator. An image goes to a window only as one of the four raster
 // types, its bytes that type's signature: bytes an agent chose are never handed to a window as markup (§8.2's fourth
 // rule).
 //
+// The question sheet's C9, Track V (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E3, E14): a video's bytes,
+// under `videos/` of the record (the set's version 6), are read a page at a time (`readVideo`), never whole and never as a
+// body: its type is read from its first bytes by the kinds' table B7 made neutral, and its bounds are that table's.
+//
 // The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, M4, "The named upload"): a
 // picture pasted into an answer on the hosted page is saved under a name its press already signed,
 // `uploads/store-<sha256>.<ext>` (`stageUpload`), so the one name is the one file however often it is staged.
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { SheetBody, SheetImageType } from '@shared/sheet/model';
+import { ATTACHED_HEAD_BYTES, VIDEO_MAX, kindOfBytes } from '@shared/attached-files/kinds';
+import type { SheetBody, SheetFileRead, SheetImageType, SheetVideo } from '@shared/sheet/model';
 import { keptOnDisk } from './reader';
 
 export const GONE: SheetBody = { kind: 'gone' };
@@ -64,18 +69,26 @@ export const isInboxConfined = async (record: string): Promise<boolean> => {
 };
 
 /**
+ * A file of the record, `<record>/<dir>/<name>`, opened as itself: the record and the directory real directories, the
+ * file opened without following a link; null for anything else. Whether it is a regular file is the caller's to check.
+ */
+async function openIn(record: string, dir: 'refs' | 'uploads' | 'texts' | 'videos', name: string): Promise<FileHandle | null> {
+  if ((await kindOf(record)) !== 'directory' || (await kindOf(join(record, dir))) !== 'directory') return null;
+  try {
+    return await open(join(record, dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A body of the record, `<record>/<dir>/<name>`: as text, or as the image type `as` names when its bytes are that
  * type's; `gone` for anything missing, linked, special, too large or of another type.
  */
 export async function readBody(record: string, dir: 'refs' | 'uploads' | 'texts', name: string, as: 'text' | string): Promise<SheetBody> {
   if (as !== 'text' && !(as in EXTENSION)) return GONE;
-  if ((await kindOf(record)) !== 'directory' || (await kindOf(join(record, dir))) !== 'directory') return GONE;
-  let handle;
-  try {
-    handle = await open(join(record, dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return GONE;
-  }
+  const handle = await openIn(record, dir, name);
+  if (handle === null) return GONE;
   try {
     const st = await handle.stat();
     if (!st.isFile() || st.size > BODY_MAX_BYTES) return GONE;
@@ -84,6 +97,35 @@ export async function readBody(record: string, dir: 'refs' | 'uploads' | 'texts'
     return imageTypeOf(bytes) === as ? { kind: 'image', mediaType: as as SheetImageType, data: bytes.toString('base64') } : GONE;
   } catch {
     return GONE;
+  } finally {
+    await handle.close();
+  }
+}
+
+export const FILE_GONE: SheetFileRead = { ok: false, why: 'gone' };
+const FILE_FAILED: SheetFileRead = { ok: false, why: 'failed' };
+
+/**
+ * A page of a video of the record (the question sheet's C9, Track V, E3), `<record>/videos/<sha256>` as the model names
+ * it: at most `length` bytes from `offset`, with the video's type and whole length. `gone` where the file is missing,
+ * linked or not regular, where its length is not the model's `bytes` or is past VIDEO_MAX, where its first bytes are not
+ * the model's `mediaType` by `kindOfBytes`, or where `offset` is at or past its end; `failed` where a read fails. One
+ * page is held in memory, and the length and the type are checked at every page: the record's writers replace a video by
+ * a rename and remove it only once no open question names it, so a read of several pages sees one file or `gone`.
+ */
+export async function readVideo(record: string, video: Pick<SheetVideo, 'sha256' | 'mediaType' | 'bytes'>, offset: number, length: number): Promise<SheetFileRead> {
+  const handle = await openIn(record, 'videos', video.sha256);
+  if (handle === null) return FILE_GONE;
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || st.size !== video.bytes || st.size > VIDEO_MAX || offset >= st.size) return FILE_GONE;
+    const head = Buffer.alloc(Math.min(ATTACHED_HEAD_BYTES, st.size));
+    if ((await handle.read(head, 0, head.length, 0)).bytesRead !== head.length || kindOfBytes(head) !== video.mediaType) return FILE_GONE;
+    const page = Buffer.alloc(Math.min(length, st.size - offset));
+    if ((await handle.read(page, 0, page.length, offset)).bytesRead !== page.length) return FILE_GONE; // shorter than it was
+    return { ok: true, kind: video.mediaType, bytes: st.size, content: page.toString('base64') };
+  } catch {
+    return FILE_FAILED;
   } finally {
     await handle.close();
   }
