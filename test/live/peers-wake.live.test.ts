@@ -24,6 +24,10 @@
 // load sminos's plugin from where the sminos found is installed, with its mods, as on the person's machines; nothing
 // else of the person's settings reaches them, so they sign in directly (or by a route the run's own environment carries),
 // whichever route the person's settings name.
+//
+// The route changes with this harness (the Peers branch's closing review, 2026-12-06): a machine whose engines reach the
+// model through a gateway named in the person's settings (the Mac mini's) is bypassed, and the seats spend on the
+// person's own claude.ai sign-in directly. Every live run needs the owner's yes; the ask names this routing change.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
