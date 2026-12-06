@@ -14,6 +14,7 @@ import { OTHER_MACHINE, TEST_MACHINE, at } from '../../../../../test/support/mac
 import { item, remoteRow } from '../../../../../test/support/builders'; // P5 O9 M9; UX wave U1b: item
 import { Chain, SESSION } from '../../lane-a/test-support/chain-rows'; // P5 O9 M9
 import { resetRemoteTranscripts } from '../../lane-a/remote-source'; // P5 O9 M9
+import { resetServedFor } from '../../lane-a/view/RemoteTranscriptSlot'; // Peers, scalpel-1#1
 import { laneAState } from '../../lane-a/test-support/lane-a-state'; // P5 O9
 import { resetLaneAWatches, watchLaneA } from '../../lane-a/watches'; // P5 O9
 import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a'; // P5 O9
@@ -799,6 +800,65 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
     expect(document.querySelector('[data-kind="assistant_text"] .transcript-answer-actions')?.textContent).toContain('Copy');
     expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull();
     expect(useRunningLaunch).not.toHaveBeenCalled();
+  });
+
+  // Peers, the closing review's scalpel-1#1: a Peers answer proves the reader may list the peer, not read it, so a peer's
+  // mount draws no rows the page kept of it until a snapshot was served for the reader and the session's policy now
+  describe('a peer’s mount, its rows kept from an earlier reader', () => {
+    const snapshotOf = (text: string) => {
+      const c = new Chain('c4a1f200', 'sminos');
+      c.prompt('List the files.');
+      c.answer(text);
+      return { project: 'p', machine: OTHER_MACHINE, session: SESSION, kind: 'snapshot', sub: 'up-1', n: 0, body: { rows: [...c.rows].reverse(), more: false, subagents: [], presence: { record: { status: 'idle' }, bridge: true }, streaming: [] } };
+    };
+    const answer = () => document.querySelector('[data-kind="assistant_text"]')?.textContent ?? null;
+    async function drawnOnceAs(member: string) {
+      useSessions.setState({ member });
+      listed();
+      const listeners = new Map<string, (payload: unknown, machine: string) => void>();
+      const invoke = vi.fn((name: string) => Promise.resolve(name === 'laneA.watch' ? { ok: true, value: { watch: 'w1' } } : { ok: false, error: { code: 'internal', message: 'unexpected' } }));
+      const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (listeners.set(name, listener), () => {}));
+      window.maws = { localMachine: TEST_MACHINE, invoke, on } as unknown as PreloadBridge;
+      const first = render(<TranscriptSlot appSessionId={REMOTE} mount="peer-read-only" />);
+      await settle();
+      act(() => listeners.get('laneA.plane')!({ appSessionId: SESSION, watch: 'w1', messages: [snapshotOf('Two files.')] }, OTHER_MACHINE));
+      await settle();
+      await settle();
+      expect(answer()).toContain('Two files.');
+      first.unmount();
+      await settle();
+      return listeners;
+    }
+    afterEach(() => {
+      useSessions.setState({ member: null });
+      resetServedFor();
+    });
+
+    it('draws none of them for another member until a snapshot is served for that member', async () => {
+      const listeners = await drawnOnceAs('m1');
+      act(() => useSessions.setState({ member: 'm2' }));
+      listed();
+      render(<TranscriptSlot appSessionId={REMOTE} mount="peer-read-only" />);
+      await settle();
+      expect(answer()).toBeNull();
+      act(() => listeners.get('laneA.plane')!({ appSessionId: SESSION, watch: 'w1', messages: [snapshotOf('Three files.')] }, OTHER_MACHINE));
+      await settle();
+      await settle();
+      expect(answer()).toContain('Three files.');
+    });
+
+    it('draws none of them once the session’s policy moved, and draws them at once for the same reader and policy', async () => {
+      await drawnOnceAs('m1');
+      render(<TranscriptSlot appSessionId={REMOTE} mount="peer-read-only" />);
+      await settle();
+      expect(answer()).toContain('Two files.'); // the same reader, the same policy: what was served stays drawn
+      cleanup();
+      await settle();
+      act(() => useSessions.setState((s) => ({ listed: new Map([[REMOTE, { ...s.listed.get(REMOTE)!, policyRev: 7 }]]) })));
+      render(<TranscriptSlot appSessionId={REMOTE} mount="peer-read-only" />);
+      await settle();
+      expect(answer()).toBeNull();
+    });
   });
 
   // Fix wave 2: an underfilled pane cannot scroll to ask again, so an older page the link could not carry says why at

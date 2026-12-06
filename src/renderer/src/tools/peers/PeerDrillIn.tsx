@@ -1,10 +1,10 @@
 // One peer's conversation in the Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7, §8, §10; R3, R4;
 // M3): Back, the peer's name, its machine and state, Open in tab, its conversation, and an input.
 //
-// - The peer is the one the window's answers hold now: the drill-in keeps the answer it was opened from (a level's
-//   included, asked again while in view). While no answer is held, after a raise that says the reader's view could have
-//   shrunk, nothing of the peer is drawn; once the answers come back without it, the drill-in closes, its transcript
-//   unmounted, and the draft typed to it goes with the tab's other drafts only when the tab closes.
+// - The peer is the one the window's answers hold now, along the path it was opened by: the drill-in keeps every answer
+//   on it (each level's, asked again while in view), and stands while each holds the next. While one is not held, after
+//   a raise that says the reader's view could have shrunk, nothing of the peer is drawn; once one comes back without
+//   the next, the drill-in closes, its transcript unmounted, and the tool lets the peer's input go with it (§3).
 // - The conversation is the session's own transcript view (`TranscriptSlot`, the peer's target), mounted only while the
 //   tool is in view, and then published as shown (`showPeerThread`), so a message read there is not left unread. Its
 //   mount says what it may do (§7): a running peer whose port takes words is live (a waiting request answered in its
@@ -12,7 +12,8 @@
 //   pane's session's.
 // - While a tab of the peer is open in this window, one line says so, with Go to tab, and nothing else is drawn: one
 //   place draws a session with an input. A peer the reader may list and not read says so, with whom to ask.
-// - The input is the boundary's (`sendToPeer`), by the peer's route now: none for an ended peer; the port's words for one
+// - The input is the boundary's (`sendToPeer`), by the peer's route now: none for an ended peer
+//   (what earlier sends to it left unresolved stays drawn); the port's words for one
 //   the reader may not converse with; Stopped on ‹machine› for a stopped thread of another machine; otherwise the field
 //   (for a stopped thread of this Mac, one that wakes it, M4), a Stop while its turn runs, a line for what a send came
 //   to, and the pending sends of a terminal session, whose Send again goes back through the boundary.
@@ -62,6 +63,21 @@ export function peerIn(answers: ReadonlyMap<AppSessionId, PeersRead>, from: AppS
   return peers.find((peer) => peer.target === target) ?? null;
 }
 
+// The peer `target` at the end of `path`, the answers that led to it from the shown session's (the closing review's
+// scalpel-1#3): null once any of them is held without the next, undefined while none is but one is not held or could not
+// be read, else the peer as the last holds it. A nested peer stands only while every level above it still lists the
+// level that holds it.
+export function peerAlong(answers: ReadonlyMap<AppSessionId, PeersRead>, path: readonly AppSessionId[], target: AppSessionId): Peer | null | undefined {
+  let found: Peer | null | undefined;
+  let unread = false;
+  for (const [i, from] of path.entries()) {
+    found = peerIn(answers, from, path[i + 1] ?? target);
+    if (found === null) return null;
+    if (found === undefined) unread = true;
+  }
+  return unread ? undefined : found;
+}
+
 const BUTTON = 'h-7 shrink-0 rounded-sm border border-border px-2 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint';
 const QUIET = 'h-7 shrink-0 rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
@@ -74,18 +90,21 @@ export function openPeerTab(target: AppSessionId): void {
 interface Props {
   appSessionId: AppSessionId; // the shown session
   target: AppSessionId;
-  from: AppSessionId;
+  path: readonly AppSessionId[]; // the answers that led to it, from the shown session's
   handle: PeersHandle;
   inView: boolean;
 }
 
-export function PeerDrillIn({ appSessionId, target, from, handle, inView }: Props) {
-  const peer = usePeers((s) => peerIn(s.answers, from, target));
-  // the answer the peer came from stays while the drill-in is open: a level's is kept, and asked again while in view
-  useEffect(() => (from === appSessionId ? undefined : keepLevel(from)), [from, appSessionId]);
-  useEffect(() => (from !== appSessionId && inView ? showLevel(from) : undefined), [from, appSessionId, inView]);
+const releasing = (releases: (() => void)[]) => () => releases.forEach((release) => release());
+
+export function PeerDrillIn({ appSessionId, target, path, handle, inView }: Props) {
+  const peer = usePeers((s) => peerAlong(s.answers, path, target));
+  // the answers the peer came by stay while the drill-in is open: each level's is kept, and asked again while in view
+  const levels = path.filter((key) => key !== appSessionId).join('\n');
+  useEffect(() => (levels === '' ? undefined : releasing(levels.split('\n').map((key) => keepLevel(key as AppSessionId)))), [levels]);
+  useEffect(() => (levels !== '' && inView ? releasing(levels.split('\n').map((key) => showLevel(key as AppSessionId))) : undefined), [levels, inView]);
   useEffect(() => {
-    if (peer === null) handle.back(); // the window's answers no longer hold it (§3)
+    if (peer === null) handle.back(); // the window's answers no longer hold it (§3); the tool let its input go with it
   }, [peer, handle]);
   if (peer === undefined || peer === null) {
     return (
@@ -199,6 +218,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
   const { target } = peer;
   const { draft: text, line, recorded } = useSyncExternalStore(handle.subscribe, () => handle.inputOf(target));
   const busy = useSyncExternalStore(handle.subscribe, () => handle.snapshot().sending.has(target));
+  const pendingSends = useLaneA((s) => s.pendingSends.get(target)?.some((send) => send.hidden !== true) ?? false); // drawn by `PendingSends`
   // a message refused late while the input was elsewhere is offered back as it opens; one refused while it is open, then
   useEffect(() => {
     handle.refill(target, useLaneA.getState().pendingSends.get(target));
@@ -229,13 +249,16 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
     const refilled = input.refilledFrom;
     const again = retryOf ?? (fromField && refilled !== null ? useLaneA.getState().pendingSends.get(target)?.find((pending) => sameKey(pending.key, refilled)) : undefined);
     if (fromField) write('');
+    const withdrawals = handle.withdrawalsOf(target);
     const sent = await handle.sendOnce(target, () => sendToPeer(peer, words, again));
-    if (sent === undefined) return;
+    if (sent === undefined || handle.withdrawalsOf(target) !== withdrawals) return; // the peer went meanwhile, its input with it (§3)
     if (retryOf !== undefined && sent.state !== 'refused') handle.sentAgain(target, retryOf.key);
     settle(sent, words);
   };
 
-  if (route.kind === 'ended') return null;
+  // an ended peer has no input; what is still unresolved of earlier sends stays (the closing review's scalpel-4#5)
+  const ended = route.kind === 'ended';
+  if (ended && line === null && recorded.length === 0 && !pendingSends) return null;
   const place = route.kind === 'closed' ? route.words : route.kind === 'stopped' ? stoppedOn(route.machine) : null;
   return (
     <div data-part="peer-input" className="flex shrink-0 flex-col gap-2 border-t border-border px-3 py-3">
@@ -262,7 +285,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
           </button>
         </div>
       )}
-      {place !== null ? (
+      {ended ? null : place !== null ? (
         <p role="status" data-part="input-place" className="m-0 text-ui-sm text-fg-muted">
           {place}
         </p>
