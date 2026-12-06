@@ -22,6 +22,8 @@
 // The question sheet's C9 (its MAWS plan's E6, §I4): an option's HTML preview is framed at a sealed token of main's file
 // frames, minted for its document with `layout.sealedFrame` and released once with `layout.releaseFrame`, one a mount and
 // none reused, as the Task Board's frames are (R/task-board-app/host.ts); a frame's pressed web link opens as a link does.
+// Another machine's session's preview (its M3) is framed the same way, by this Mac's main: the frame is the app's own, and
+// nothing of it is asked of the other machine.
 import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
@@ -116,5 +118,6 @@ function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client
     },
     openPath: openPathFor(appSessionId, false),
     sessionHeld: held,
+    frame: (document) => sealedFrame(client, document),
   };
 }

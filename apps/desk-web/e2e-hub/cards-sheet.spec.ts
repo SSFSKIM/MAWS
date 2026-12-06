@@ -16,7 +16,8 @@
 // this person's cards. A second member signed in to the same browser meets nothing of the first's, and pairs as
 // themself after Forget; and a Forget in one tab stops the same sheet open in another, whose late receipt writes
 // nothing. Against an endpoint that does not list `rl2.sheet-cards`, the page asks nothing of the sheet and the cards
-// are answered as cards.spec.ts answers them.
+// are answered as cards.spec.ts answers them. The question sheet's C9 (its MAWS plan's M3, §8.4, E9; L11): a question whose
+// options' previews are HTML mockups draws each as its text under the sheet's sentence, makes no frame, and is answered.
 //
 // The harness is MAWS's own TypeScript, loaded through Vite's module runner as cards.spec.ts loads it.
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -25,6 +26,7 @@ import { join, resolve } from 'node:path';
 import { expect, test, type Browser, type BrowserContext, type CDPSession, type Page, type WebSocketRoute } from '@playwright/test';
 import { runnerImport } from 'vite';
 import { fixtureSession, SHEET_FIXTURES } from '../../../test/support/sheet-records';
+import { CONTEXT_BLOCK, dashboardQuestion, MARKDOWN_BLOCK, MOCKUP_TITLES, settingsQuestion } from '../../../test/support/sheet-html';
 import type { World, WorldOptions } from '../test/local/endpoint';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -44,6 +46,7 @@ const LOST = '5eed0000-0000-4000-8000-0000000000d7';
 const NEVER = '5eed0000-0000-4000-8000-0000000000d8';
 const OF_B = '5eed0000-0000-4000-8000-0000000000d9';
 const STALE = '5eed0000-0000-4000-8000-0000000000da';
+const HTML = '5eed0000-0000-4000-8000-0000000000db';
 
 let harness: typeof import('../test/local/endpoint');
 
@@ -222,6 +225,9 @@ test.describe('the sheet on the cards screen', () => {
     terminal(world, STALE, 'Rewritten after a busy door');
     questionRecord(home, OF_B, [question(1, { question: 'Which way should B’s part go?' })]);
     terminal(world, OF_B, 'B’s terminal', 'idle', [world.B]);
+    // C9: two questions whose options' previews are the mockups, marked HTML, as the record stores them
+    questionRecord(home, HTML, [settingsQuestion(1), dashboardQuestion(2)] as unknown as Question[]);
+    terminal(world, HTML, 'HTML previews');
     phone = await phoneOf(browser, world);
     page = phone.page;
   });
@@ -403,6 +409,44 @@ test.describe('the sheet on the cards screen', () => {
     // the draft is back on its card, as written against the question before
     await expect(card(page, 'q1').getByText('You wrote this before the question changed.')).toBeVisible();
     await expect(again).toHaveCount(0);
+  });
+
+  test('a question with HTML previews: each preview is its text under the sheet’s sentence, no frame is made, the context’s and a Markdown preview’s blocks are text, and a Send of it reaches the door (C9)', async () => {
+    await openCards(page, world, HTML);
+    await expect(card(page, 'q1')).toBeVisible({ timeout: 20_000 });
+    const preview = (id: string) => card(page, id).locator('[data-sheet-preview]');
+    const notRun = (id: string) => preview(id).locator('[data-sheet-not-run]');
+    const [sidebar, tabs, dashboard] = MOCKUP_TITLES as [string, string, string];
+    // the recommended options' previews, each its text under the sentence
+    await expect(preview('q1')).toHaveAttribute('data-sheet-preview', 'Sidebar');
+    await expect(notRun('q1')).toContainText('Not run here.');
+    await expect(notRun('q1').locator('code')).toContainText(`<title>${sidebar}</title>`);
+    await expect(preview('q2')).toHaveAttribute('data-sheet-preview', 'Chart first');
+    await expect(notRun('q2').locator('code')).toContainText(`<title>${dashboard}</title>`);
+    // the other mockup, and the Markdown preview, each as its text; the context's block as its text
+    await card(page, 'q1').getByRole('radio', { name: /^Keep/ }).click();
+    await expect(preview('q1')).toContainText(MARKDOWN_BLOCK);
+    await expect(notRun('q1')).toHaveCount(0);
+    await expect(card(page, 'q1')).toContainText(CONTEXT_BLOCK.slice(0, CONTEXT_BLOCK.indexOf('<script>')));
+    await card(page, 'q1').getByRole('radio', { name: /^Tabs/ }).click();
+    await expect(preview('q1')).toHaveAttribute('data-sheet-preview', 'Tabs');
+    await expect(notRun('q1').locator('code')).toContainText(`<title>${tabs}</title>`);
+    // no frame anywhere, nothing of a mockup's or a block's made an element, and no script of the context ran
+    expect(page.frames()).toHaveLength(1);
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(await page.locator('#rows, #tiles, #markdown-block, #context-block').count()).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { __contextRan?: number }).__contextRan)).toBeUndefined();
+
+    const before = await gestures(phone);
+    await card(page, 'q2').getByRole('radio', { name: /^Table first/ }).click();
+    await foot(page).getByRole('button', { name: 'Send 2 answers' }).click();
+    await until(() => inboxOf(world.sheet.home, HTML).length === 2, 'the two answers');
+    expect(inboxOf(world.sheet.home, HTML).map((line) => [line.kind, line.id, line.picks, line.by])).toEqual([
+      ['answer', 'q1', ['Tabs'], 'desk'],
+      ['answer', 'q2', ['Table first'], 'desk'],
+    ]);
+    await expect(card(page, 'q1').getByText('Queued. The session has not picked it up yet.')).toBeVisible({ timeout: 20_000 });
+    expect(await gestures(phone)).toBe(before + 1);
   });
 
   test('the session’s address opens its cards; an id the member’s listings do not name says it is not on their cards', async () => {
