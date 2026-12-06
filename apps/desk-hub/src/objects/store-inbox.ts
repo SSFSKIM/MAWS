@@ -86,6 +86,8 @@ type PressRow = {
   answer: string | null;
   goes: number | null;
 };
+/** A row with its press as it was taken, while it is open; null once it is answered. */
+type PressRead = PressRow & { press: string | null };
 const COLUMNS = 'key, member, device, kind, record, fingerprint, signed, recorded, state, lines, answered, answer, goes';
 const OPEN = "state != 'answered'";
 /** That the upload `u` names (an uploads row) is one no open press of its member brings. */
@@ -130,8 +132,8 @@ export class StoreInbox {
     return taken;
   }
 
-  private row(key: string): PressRow | undefined {
-    return this.sql.exec<PressRow>(`SELECT ${COLUMNS} FROM presses WHERE key = ?`, key).toArray()[0];
+  private row(key: string): PressRead | undefined {
+    return this.sql.exec<PressRead>(`SELECT ${COLUMNS}, press FROM presses WHERE key = ?`, key).toArray()[0];
   }
 
   /** Whether a press waits or is handed (`store-ask`'s `presses`). */
@@ -440,8 +442,11 @@ export class StoreInbox {
     return { ...head, receipt: answer.receipt, verdicts: Object.fromEntries(verdicts.map((v) => [v.line, JSON.parse(v.verdict) as Record<string, unknown>])) };
   }
 
-  private viewOf(row: PressRow): StorePressView {
-    return { fate: this.fateOf(row), kind: row.kind, record: row.record, recorded: iso(row.recorded) };
+  /** A press's view, which only its member is given: with its lines while it is open, which its member's every
+   * surface draws it from; once it is answered they are erased, and the view has none. */
+  private viewOf(row: PressRead): StorePressView {
+    const view: StorePressView = { fate: this.fateOf(row), kind: row.kind, record: row.record, recorded: iso(row.recorded) };
+    return row.press === null ? view : { ...view, lines: (JSON.parse(row.press) as Press).lines };
   }
 
   /** A summary of each of the member's own presses, in the order they were recorded: what the index carries. `parts` is
@@ -470,7 +475,7 @@ export class StoreInbox {
   view(): InboxView {
     return {
       presses: this.sql
-        .exec<PressRow & { press: string | null }>(`SELECT ${COLUMNS}, press FROM presses ORDER BY recorded, key`)
+        .exec<PressRead>(`SELECT ${COLUMNS}, press FROM presses ORDER BY recorded, key`)
         .toArray()
         .map((r) => ({ key: r.key, member: r.member, state: r.state, press: r.press, lines: JSON.parse(r.lines) as string[], answer: r.answer, goes: r.goes })),
       uploads: this.sql.exec<InboxView['uploads'][number]>('SELECT member, sha256, held FROM uploads ORDER BY member, sha256').toArray(),

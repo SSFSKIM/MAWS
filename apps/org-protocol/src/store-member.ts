@@ -13,7 +13,7 @@ import { sha256Hex } from './sha256.ts';
 import { isBase64urlOf } from './base64url.ts';
 import { isStoreBody, isStoreEnvelope, isStoreId, isStoreKey, isStoreKind, isStoreName, isStoreNoticeId, recordDigest, STORE_RECORDS_MAX, type StoreBody, type StoreEnvelope } from './store.ts';
 import { isPressFate, PRESS_REFUSALS, type PressFate, type PressRefusal } from './store-answer.ts';
-import { isPress, PRESS_STATES, type Press, type PressState } from './store-press.ts';
+import { isPress, isPressLines, PRESS_STATES, type Press, type PressLine, type PressState } from './store-press.ts';
 import { exactly, isHex64, isListOf, isStoreCount, isStoreText, type Hex64 } from './store-shape.ts';
 
 export type StoreMachines = { v: 1; machines: Array<{ ref: string; name: string; store: boolean }> };
@@ -31,7 +31,9 @@ export function shownStreamDigest(shown: ReadonlyArray<{ seq: number; digest: He
 }
 type IndexKind = { kind: string; listed: string; status: { on: boolean; readOnly: boolean; set: number | null }; private: number };
 export type StoreIndexKind = (IndexKind & { form: 'whole'; records: Array<{ id: string; digest: Hex64 }> }) | (IndexKind & { form: 'streams'; streams: StoreIndexStream[] });
-export type StorePressView = { fate: PressFate; kind: string; record: string | null; recorded: string };
+/** `lines`: the press's lines, given to the member who pressed it while it waits or is handed, and never once it is
+ * answered, when the hub has erased them. A view without them is the shape of before they were given. */
+export type StorePressView = { fate: PressFate; kind: string; record: string | null; recorded: string; lines?: PressLine[] };
 /** `parts`: the answer's parts held; it rises when the fate is worth reading again. */
 export type StorePressSummary = { key: string; kind: string; record: string | null; recorded: string; state: PressState; parts: number };
 export type StoreIndex = { v: 1; machine: string; heard: string | null; silent: boolean; kinds: StoreIndexKind[]; presses: StorePressSummary[] };
@@ -172,7 +174,8 @@ export function isStorePressSummary(value: unknown): value is StorePressSummary 
 }
 
 export function isStorePressView(value: unknown): value is StorePressView {
-  return exactly(value, ['fate', 'kind', 'record', 'recorded']) && isPressFate(value.fate) && isStoreKind(value.kind) && isRecordOrNull(value.record) && isIsoMillis(value.recorded);
+  if (!exactly(value, ['fate', 'kind', 'record', 'recorded'], ['lines']) || !isPressFate(value.fate) || !isStoreKind(value.kind) || !isRecordOrNull(value.record) || !isIsoMillis(value.recorded)) return false;
+  return value.lines === undefined || (value.fate.state !== 'answered' && isPressLines(value.lines));
 }
 
 export function isStoreIndex(value: unknown): value is StoreIndex {

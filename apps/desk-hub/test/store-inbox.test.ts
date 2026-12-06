@@ -91,6 +91,46 @@ describe('a press', () => {
     expect((await m.presses()).body).toEqual({ v: 1, presses: [], more: false });
   });
 
+  it('read by its presser carries its lines while it waits or is handed, and none once answered; another member reads nothing of it', async () => {
+    const m = await machine();
+    const press = await owner.press('browser', m.ref);
+    const { lines } = press;
+    const sent = await owner.send('browser', press);
+    expect(sent).toMatchObject({ status: 201, body: { ...waiting(press.key), lines } });
+    const view = (state: string) => ({ fate: { key: press.key, state }, kind: 'task', record: 't-1', recorded: sent.body.recorded, lines });
+    const unread = { status: 404, body: { error: 'not-found' } };
+    for (const way of ['browser', 'app'] as const) {
+      expect(await owner.fate(way, m.ref, press.key), way).toMatchObject({ status: 200, body: view('waiting') });
+      expect((await owner.fate(way, m.ref, press.key)).body, way).toEqual(view('waiting'));
+      expect(await other.fate(way, m.ref, press.key), way).toMatchObject(unread);
+    }
+    expect((await handed(m)).presses.map((p) => p.press.key)).toEqual([press.key]);
+    for (const way of ['browser', 'app'] as const) {
+      expect((await owner.fate(way, m.ref, press.key)).body, way).toEqual(view('handed'));
+      expect(await other.fate(way, m.ref, press.key), way).toMatchObject(unread);
+    }
+    await m.answers([receiptOf(press.key)]);
+    expect((await owner.fate('browser', m.ref, press.key)).body).toEqual({
+      fate: { key: press.key, state: 'answered', at: expect.any(String), receipt: { verdict: 'applied' }, verdicts: {} },
+      kind: 'task',
+      record: 't-1',
+      recorded: sent.body.recorded,
+    });
+    // A press cancelled while it waits, and one refused by the machine once handed, carry none either.
+    const cancelled = await owner.press('mac', m.ref);
+    expect((await owner.send('app', cancelled)).body.lines).toEqual(cancelled.lines);
+    const ended = await owner.cancel('app', m.ref, cancelled.key);
+    expect(ended).toMatchObject({ status: 200, body: { fate: { end: 'cancelled' } } });
+    expect(ended.body).not.toHaveProperty('lines');
+    expect((await owner.fate('app', m.ref, cancelled.key)).body).not.toHaveProperty('lines');
+    const refused = await owner.press('mac', m.ref);
+    await owner.send('app', refused);
+    await m.presses();
+    await m.answers([refusalOf(refused.key)]);
+    expect((await owner.fate('app', m.ref, refused.key)).body).toMatchObject({ fate: { state: 'answered', refusal: 'not-theirs' } });
+    expect((await owner.fate('app', m.ref, refused.key)).body).not.toHaveProperty('lines');
+  });
+
   it('is cancelled while it waits and never handed; a handed or answered one is not, and a cancel and a delivery sent together have one winner', async () => {
     const m = await machine();
     const kept = await owner.press('mac', m.ref);
@@ -202,6 +242,7 @@ describe('a press', () => {
     await m.sync('task', []);
     await hub.storeClock(m.ref, 15 * DAY_MS + 1000);
     expect((await owner.fate('app', m.ref, press.key)).body.fate).toEqual({ key: press.key, state: 'answered', at: iso(Date.parse(press.signed) + 30 * DAY_MS), end: 'expired' });
+    expect((await owner.fate('app', m.ref, press.key)).body).not.toHaveProperty('lines');
     expect((await m.presses()).body.presses).toEqual([]);
     expect((await m.answers([receiptOf(press.key)])).body.gone).toEqual([{ key: press.key, part: 'receipt' }]);
   });
@@ -461,6 +502,7 @@ describe('a machine that goes', () => {
     const heard = (await hub.storeView(m.ref)).heard!;
     await hub.storeClock(m.ref, SILENCE_MS + 1000);
     expect((await owner.fate('app', m.ref, press.key)).body.fate).toEqual({ key: press.key, state: 'answered', at: iso(heard + SILENCE_MS), end: 'machine-gone' });
+    expect((await owner.fate('app', m.ref, press.key)).body).not.toHaveProperty('lines');
     expect((await index(owner, m)).body).toMatchObject({ silent: true, presses: [{ key: press.key, state: 'answered' }] });
     expect((await m.presses()).body.presses).toEqual([]);
   });
