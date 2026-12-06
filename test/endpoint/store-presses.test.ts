@@ -960,7 +960,7 @@ describe('MAWS #1074: a kind’s launch look asks the engine’s judgment last (
       const d = w.start();
       w.kind.beforeLaunch = () => move(w, d); // during the door's own awaits, after the step that handed it over
       d.connect();
-      await until(() => refusal(w.fate(press.key))?.refusal === refused.refusal, 'the press refused once judged again');
+      await until(() => JSON.stringify(refusal(w.fate(press.key))) === JSON.stringify(refused), 'the press refused once judged again');
       expect(refusal(w.fate(press.key))).toEqual(refused);
       expect(w.kind.count('door')).toBe(1);
       expect(w.kind.applied).toEqual({});
