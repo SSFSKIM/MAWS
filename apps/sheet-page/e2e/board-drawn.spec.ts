@@ -3210,9 +3210,11 @@ test.describe('what became of a notice (B10, M2)', () => {
     const pictures = pictureStore(Date.now());
     seedText(board, pictures.store);
     playReceipts(pictures.receipts);
-    await page.setViewportSize({ width: 480, height: 900 });
     const shot = (name: string) => page.screenshot({ path: join(test.info().project.outputDir, 'b10-pictures', `page-narrow-${name}.png`), animations: 'disabled', caret: 'hide' });
-    await open(page, board, '/tasks/t2');
+    // paired over the list, then narrowed: at a phone's width a card stands in the list's place
+    await open(page, board, '/tasks');
+    await page.setViewportSize({ width: 480, height: 900 });
+    await page.goto(`${board.url}/tasks/t2`);
     await expect(lines(page, 't2').nth(0)).toHaveText(exactly(`Delivered to ${PICTURE_ASKER} at ${timeRe(pictures.receipts['t2.1']!.at!)}`), { timeout: 20_000 });
     await expect(lines(page, 't2').nth(2)).toHaveText(plain(`Shown to ${PICTURE_ASKER} at its start`));
     await card(page, 't2').locator('[data-task-event="person"]').first().scrollIntoViewIfNeeded();
