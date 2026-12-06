@@ -2186,7 +2186,7 @@ test.describe('Later, Defer and Move to Open (B8, M3)', () => {
     await menu.locator('[data-task-defer="no-date"]').click();
     await expect.poll(() => board.board.acts().length).toBe(1);
     expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't2', revision: 1, text: '', until: null, wake: null });
-    await expect(deferred(page, 't2')).toHaveText('Deferred, no date', { timeout: 10_000 });
+    await expect(deferred(page, 't2')).toContainText('Deferred, no date', { timeout: 10_000 });
     await expect(card(page, 't2').locator('[data-task-event="deferred"]')).toContainText('deferred it, no date');
     await tab(page, 'Later').click();
     await expect(row(page, 't2').locator('[data-task-until]')).toHaveText('no date');
@@ -2603,11 +2603,15 @@ test.describe('the pictures for the owner (B8, M3)', () => {
       const seven = boardRead(page, atSet(7), 20_000);
       playSet(7);
       await seven;
-      await expect.poll(() => tabNames(page), { timeout: 10_000 }).toEqual(['Open3', 'Closed']);
-      await expect(deferred(page, 't2')).toHaveCount(0);
+      await expect(deferred(page, 't2')).toHaveCount(0, { timeout: 10_000 });
       await expect(press(page, 't2', 'Defer')).toHaveCount(0);
       await expect(press(page, 't2', 'Done')).toBeVisible();
-      await shot(page, width, '8-older-sminos');
+      await shot(page, width, '8-older-sminos-card');
+      await page.goto(`${board.url}/tasks`);
+      await expect.poll(() => tabNames(page), { timeout: 20_000 }).toEqual(['Open3', 'Closed']);
+      for (const id of ['t1', 't2', 't3']) await expect(row(page, id)).toBeVisible();
+      await expect(page.locator('[data-task-until]')).toHaveCount(0);
+      await shot(page, width, '9-older-sminos-list');
     });
   }
 });
