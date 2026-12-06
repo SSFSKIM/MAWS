@@ -23,6 +23,7 @@ import {
   type StoreRecordsRead,
   type StoreRecordsReadAnswer,
   type StoreStreamRead,
+  type StoreWaiting,
 } from '../src/store-member.ts';
 import type { StoreChallenge, StoreSession, StoreSessionClaim } from '../src/store-session.ts';
 
@@ -62,6 +63,8 @@ const stub: StoreStub = { stub: 'too-large', title: 'A task with four hundred co
 export const STORE_PINNED = { digest: 'c813d0cbe62a6b1248a2e211f9bae76567f00fd56b0bd7884d21d113dbc10a23', bytes: 235, machineWhose: '3881c94d9d7d90ae294803b6eeba50a722805f464d753225a84911e3236d29cd' } as const;
 
 const status: StoreStatus = { on: true, readOnly: false, set: 7, private: [{ owners: [STORE_OWNER], count: 2, notices: ['private-0001'] }] };
+/** H5: the same status saying what waits, as a machine says it to a hub whose welcome lists `store-waits`. */
+const statusWaits: StoreStatus = { ...status, waits: [{ owners: [STORE_OWNER], count: 3 }] };
 const entry = (r: StoreRecord) => ({ id: r.envelope.id, digest: recordDigest(r.envelope, r.body), whose: whoseDigest(r.envelope.whose) });
 
 const wholeList: Extract<StoreList, { form: 'whole' }> = { v: 1, link: 12, list: 1, kind: 'task', status, form: 'whole', entries: [entry(task), entry(closed)] };
@@ -99,6 +102,7 @@ export const STORE_FIXTURES = {
   message,
   stub,
   status,
+  statusWaits,
   wholeList,
   streamList,
   wholeAnswer,
@@ -233,6 +237,21 @@ const feedStore: StoreFeedFrame = { t: 'store', machine: STORE_MACHINE, kinds: [
 const feedPress: StoreFeedFrame = { t: 'press', machine: STORE_MACHINE, key: KEY };
 const pushNotice: StorePush = { v: 1, store: 'notice', machine: STORE_MACHINE, name: 'mini', kind: 'question', record: SESSION, notice: 'q3', line: 'Which branch ships?', session: SESSION };
 const pushPrivate: StorePush = { v: 1, store: 'private', machine: STORE_MACHINE, name: 'mini', kind: 'question', count: 2 };
+/** H5: a message's push, naming the thread that wrote it and what waits on the member it goes to. */
+const pushMessage: StorePush = {
+  v: 1,
+  store: 'notice',
+  machine: STORE_MACHINE,
+  name: 'mini',
+  kind: 'message',
+  record: message.envelope.id,
+  notice: 'bold-italic',
+  line: 'Can I push to main?',
+  session: SESSION,
+  alias: 'release-train',
+  waiting: 5,
+};
+const waiting: StoreWaiting = { v: 1, waiting: 5 };
 const memberRefused: StoreMemberRefused = { error: 'press-refused', message: 'the press is not proven', refusal: 'not-proven', detail: 'expired' };
 const challenge: StoreChallenge = { v: 1, challenge: CHALLENGE, expires: '2026-12-03T09:02:00.000Z' };
 const sessionClaim: StoreSessionClaim = { v: 1, org: STORE_ORG, member: STORE_OWNER, challenge: CHALLENGE, origin: 'https://site.test' };
@@ -257,6 +276,8 @@ export const STORE_MEMBER_FIXTURES = {
   feedPress,
   pushNotice,
   pushPrivate,
+  pushMessage,
+  waiting,
   memberRefused,
   challenge,
   sessionClaim,

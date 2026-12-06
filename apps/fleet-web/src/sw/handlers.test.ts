@@ -7,11 +7,13 @@ import { KINDS_MESSAGE, onMessage, onNotificationClick, onPush, OPEN_MESSAGE, ty
 const REF = 'b0Rj6m2xQ4uVv1n8T3kZfA';
 const taskNotice = { v: 1, store: 'notice', machine: REF, name: 'studio', kind: 'task', record: 't-1', notice: 'notice-0001', line: 'Review the migration', session: null };
 
-function scope(windows: WindowLike[] = [], authorized: () => Promise<boolean> = async () => true, drawing?: WorkerScope['drawing']) {
+function scope(windows: WindowLike[] = [], authorized: () => Promise<boolean> = async () => true, drawing?: WorkerScope['drawing'], navigator?: WorkerScope['navigator']) {
   const shown: Array<{ title: string; options: NotificationOptions & { data?: unknown } }> = [];
   const steps: string[] = [];
   const opened: string[] = [];
+  const badges: number[] = [];
   const worker: WorkerScope = {
+    navigator: navigator ?? { setAppBadge: async (count) => void (steps.push(`badge ${count}`), badges.push(count)) },
     registration: {
       showNotification: async (title, options) => void (steps.push(`show ${title}`), shown.push({ title, options: options ?? {} })),
     },
@@ -31,7 +33,7 @@ function scope(windows: WindowLike[] = [], authorized: () => Promise<boolean> = 
       openWindow: async (url) => void opened.push(url),
     },
   };
-  return { worker, shown, steps, opened };
+  return { worker, shown, steps, opened, badges };
 }
 
 const windowAt = (visibility: DocumentVisibilityState = 'hidden', focused = false, refuses = false) => {
@@ -82,6 +84,45 @@ describe('onPush', () => {
     const { worker, shown } = scope([], async () => true, () => Promise.reject(new Error('no Web Locks')));
     await onPush(worker, { json: () => taskNotice });
     expect(shown).toEqual([{ title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } }]);
+  });
+});
+
+describe('the app’s badge (H5, M1)', () => {
+  const PLAIN = { title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } };
+
+  it('is set to what waits on a push drawn with its content, under the draw lock, and cleared at 0', async () => {
+    const { worker, badges, steps } = scope();
+    await onPush(worker, { json: () => ({ ...taskNotice, waiting: 5 }) });
+    expect(badges).toEqual([5]);
+    expect(steps).toEqual(['lock', 'read the grant', 'show Review the migration', 'badge 5', 'unlock']);
+    await onPush(worker, { json: () => ({ v: 1, store: 'private', machine: REF, name: 'studio', kind: 'question', count: 2, waiting: 0 }) });
+    expect(badges).toEqual([5, 0]);
+  });
+
+  it('is left as it is by a push that says no count, by the plain prompt, and where the platform has none', async () => {
+    const before = scope();
+    await onPush(before.worker, { json: () => taskNotice });
+    expect(before.badges).toEqual([]);
+    for (const authorized of [async () => false, () => Promise.reject(new Error('IndexedDB refused'))]) {
+      const { worker, shown, badges } = scope([], authorized);
+      await onPush(worker, { json: () => ({ ...taskNotice, waiting: 5 }) });
+      expect([shown, badges]).toEqual([[PLAIN], []]);
+    }
+    const unread = scope();
+    await onPush(unread.worker, { json: () => ({ ...taskNotice, waiting: 5, more: true }) });
+    expect([unread.shown, unread.badges]).toEqual([[PLAIN], []]);
+    const locked = scope([], async () => true, () => Promise.reject(new Error('no Web Locks')));
+    await onPush(locked.worker, { json: () => ({ ...taskNotice, waiting: 5 }) });
+    expect([locked.shown, locked.badges]).toEqual([[PLAIN], []]);
+    const none = scope([], async () => true, undefined, {});
+    await onPush(none.worker, { json: () => ({ ...taskNotice, waiting: 5 }) });
+    expect(none.shown).toEqual([expect.objectContaining({ title: 'Review the migration' })]);
+  });
+
+  it('does not stop the notification where setting it is refused', async () => {
+    const { worker, shown } = scope([], async () => true, undefined, { setAppBadge: () => Promise.reject(new Error('not installed')) });
+    await onPush(worker, { json: () => ({ ...taskNotice, waiting: 5 }) });
+    expect(shown).toEqual([expect.objectContaining({ title: 'Review the migration', options: expect.objectContaining({ body: 'studio' }) })]);
   });
 });
 
