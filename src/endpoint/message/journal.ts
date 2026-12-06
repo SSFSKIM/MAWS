@@ -45,6 +45,7 @@ export type HostMessage = { project: string; session: unknown; event: Record<str
 /** The file operations the journal's writes go through (state/files.ts's; a suite's faults). */
 export type JournalFiles = {
   sync(path: string): void;
+  syncDirectory(path: string): void;
   writeAtomic(dir: string, name: string, text: string): void;
   removeFile(dir: string, name: string): void;
 };
@@ -116,6 +117,12 @@ export class MessageJournal {
   readonly #listeners = new Set<() => void>();
   /** What the files hold; null while they cannot be read, or must be read again to agree with memory. */
   #held: Held | null = null;
+  /**
+   * Directories whose fsync is owed: one an entry was made in (the journal's directories, a project's file) and whose
+   * fsync has not yet answered. A take finishes them before it appends, so no message is counted while a crash could
+   * still lose its file's entry.
+   */
+  readonly #dirsOwed = new Set<string>();
   /** The latest moment a prune was asked for: a message that lapsed by then is owed a drop, and no mark is given until it is done. */
   #prunedTo = -Infinity;
   #streams: readonly JournaledStream[] | null = null;
@@ -126,7 +133,7 @@ export class MessageJournal {
   constructor(options: MessageJournalOptions) {
     this.#dir = options.dir;
     this.#log = options.log;
-    this.#files = { sync: syncFile, writeAtomic, removeFile, ...options.files };
+    this.#files = { sync: syncFile, syncDirectory, writeAtomic, removeFile, ...options.files };
     this.#load();
   }
 
@@ -313,7 +320,9 @@ export class MessageJournal {
     let before: number;
     try {
       this.#makeDirectory();
+      if (fs.lstatSync(path, { throwIfNoEntry: false }) === undefined) this.#dirsOwed.add(this.#dir);
       appendLines(this.#dir, name, [], { sync: false }); // settles a torn tail first, so what is cut back to is whole lines
+      this.#syncOwed();
       before = fs.lstatSync(path, { throwIfNoEntry: false })?.size ?? 0;
     } catch (error) {
       this.#sayOnce('write', `endpoint: the message journal could not be written (${codeOf(error)}); a message is not taken, said once`);
@@ -354,7 +363,8 @@ export class MessageJournal {
       const held: Held = { projects: new Map(), at: new Map() };
       if (this.#present()) {
         sweepTemporaries(this.#dir);
-        syncDirectory(this.#dir); // a rename or a removal whose directory fsync failed is counted only once it is on disk
+        // a made entry, a rename or a removal whose directory fsync failed is counted only once it is on disk
+        for (const path of [dirname(dirname(this.#dir)), dirname(this.#dir), this.#dir]) this.#files.syncDirectory(path);
         for (const entry of fs.readdirSync(this.#dir)) {
           if (!FILE.test(entry)) throw new Unreadable('an entry that is no journal file');
           const path = join(this.#dir, entry);
@@ -403,14 +413,26 @@ export class MessageJournal {
     return true;
   }
 
-  /** Makes the journal's directory and its parent, 0700, where absent; throws where either is there and not private. */
+  /**
+   * Makes the journal's directory and its parent, 0700, where absent, each one's parent then owed an fsync (`#syncOwed`);
+   * throws where either is there and not private.
+   */
   #makeDirectory(): void {
     for (const path of [dirname(this.#dir), this.#dir]) {
       if (fs.lstatSync(path, { throwIfNoEntry: false }) === undefined) {
+        this.#dirsOwed.add(dirname(path));
         fs.mkdirSync(path, { mode: 0o700 });
-        syncDirectory(dirname(path));
       }
       assertPrivateDirectory(path);
+    }
+  }
+
+  /** Fsyncs each directory owed one, outermost first; one that fails stays owed, and throws. */
+  #syncOwed(): void {
+    for (const path of [dirname(dirname(this.#dir)), dirname(this.#dir), this.#dir]) {
+      if (!this.#dirsOwed.has(path)) continue;
+      this.#files.syncDirectory(path);
+      this.#dirsOwed.delete(path);
     }
   }
 

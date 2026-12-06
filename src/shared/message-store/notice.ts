@@ -34,9 +34,9 @@ type MdText = MdNode & { value: string };
 
 const WHITE = /\s/;
 /** A thematic break from where it is tried (sticky): three or more of one of `*`, `_`, `-`, with blanks between, to the line's end. */
-const BREAK = /(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})\r?$/y;
+const BREAK = /(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/y;
 /** A list item's marker from where it is tried (sticky), followed by a blank or the line's end. */
-const MARKER = /(?:[-+*]|[0-9]{1,9}[.)])(?=[ \t\r]|$)/y;
+const MARKER = /(?:[-+*]|[0-9]{1,9}[.)])(?=[ \t]|$)/y;
 const LONG_RUN = new RegExp(`\\*{${NOTICE_NEST_MAX + 1},}|_{${NOTICE_NEST_MAX + 1},}`);
 
 /**
@@ -45,7 +45,7 @@ const LONG_RUN = new RegExp(`\\*{${NOTICE_NEST_MAX + 1},}|_{${NOTICE_NEST_MAX + 
  * longer than the cap on a line that is not a thematic break, so that a long divider never silences an ask beside it.
  */
 function tooNested(text: string): boolean {
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r\n|\r|\n/)) { // CommonMark's three line endings
     let i = 0;
     let indent = 0;
     for (; i < line.length && (line[i] === ' ' || line[i] === '\t'); i++) indent += line[i] === '\t' ? 4 : 1;
@@ -54,7 +54,7 @@ function tooNested(text: string): boolean {
     // where the line's tail of only break characters and blanks begins: a break is tried only from there, so a line of
     // markers is read once and not again at each of them
     let tail = line.length;
-    while (tail > 0 && '*_- \t\r'.includes(line[tail - 1]!)) tail--;
+    while (tail > 0 && '*_- \t'.includes(line[tail - 1]!)) tail--;
     for (;;) {
       if (depth > NOTICE_NEST_MAX) return true;
       while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;

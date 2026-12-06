@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { journalFileName, MessageJournal, type HostMessage } from '../../src/endpoint/message/journal';
-import { removeFile, syncFile, writeAtomic } from '../../src/endpoint/state/files';
+import { removeFile, syncDirectory, syncFile, writeAtomic } from '../../src/endpoint/state/files';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS, type JournaledMessage } from '../../src/shared/message-store/records';
 import { enrolledState, ENROLLED, scratch } from './store-rig';
@@ -60,11 +60,22 @@ async function world() {
     run();
     if (when === 'after') throw Object.assign(new Error('the disk failed'), { code: 'EIO' });
   };
+  // `dirFaults.syncs`: directory fsyncs to fail, counted down; `dirSynced`: each directory fsynced, in order
+  const dirFaults = { syncs: 0 };
+  const dirSynced: string[] = [];
   const open = () =>
     new MessageJournal({
       dir: journalDir,
       log: (line) => void logs.push(line),
       files: {
+        syncDirectory: (path) => {
+          if (dirFaults.syncs > 0) {
+            dirFaults.syncs--;
+            throw Object.assign(new Error('the disk failed'), { code: 'EIO' });
+          }
+          dirSynced.push(path);
+          syncDirectory(path);
+        },
         sync: (path) => {
           if (faults.syncs > 0) {
             faults.syncs--;
@@ -76,7 +87,7 @@ async function world() {
         removeFile: (into, name) => failing('remove', () => removeFile(into, name)),
       },
     });
-  return { dir, state, journalDir, logs, faults, open, journal: open() };
+  return { dir, state, journalDir, logs, faults, dirFaults, dirSynced, open, journal: open() };
 }
 
 const seqs = (journal: MessageJournal) => journal.streams().map((s) => [s.project, s.writer, s.messages.map((m) => m.seq)]);
@@ -266,6 +277,33 @@ describe('the mark', () => {
     const reopened = w.open().streams()[0]!.messages;
     expect(reopened).toEqual(live);
     expect(live.map((m) => m.notice)).toEqual([null, null, null]);
+    expect(w.open().mark()).toBe(w.journal.mark());
+  });
+
+  it('finishes, at the next take, the directory fsyncs a first creation left owed', async () => {
+    const w = await world();
+    const messages = join(w.dir, 'messages');
+    w.dirFaults.syncs = 1;
+    expect(w.journal.take(host(1), NEWS, T0)).toBe(false);
+    expect(fs.existsSync(w.journalDir)).toBe(true); // made, its entry not yet known to be on disk
+    expect(w.journal.mark()).toBe(w.open().mark());
+    w.dirSynced.length = 0;
+    expect(w.journal.take(host(1), NEWS, T0)).toBe(true);
+    expect(w.dirSynced).toEqual(expect.arrayContaining([w.dir, messages, w.journalDir]));
+    expect(seqs(w.journal)).toEqual([[PROJECT, writer(SESSION), [1]]]);
+  });
+
+  it("finishes, at the next take, the directory fsync a new project's file left owed", async () => {
+    const w = await world();
+    w.journal.take(host(1), NEWS, T0);
+    const mark = w.journal.mark();
+    w.dirFaults.syncs = 1; // the new file is made; the fsync of its directory fails
+    expect(w.journal.take(host(1, {}, SESSION, OTHER_PROJECT), NEWS, T0)).toBe(false);
+    expect(fs.existsSync(join(w.journalDir, journalFileName(OTHER_PROJECT)))).toBe(true);
+    expect(w.journal.mark()).toBe(mark);
+    w.dirSynced.length = 0;
+    expect(w.journal.take(host(1, {}, SESSION, OTHER_PROJECT), NEWS, T0)).toBe(true);
+    expect(w.dirSynced).toContain(w.journalDir);
     expect(w.open().mark()).toBe(w.journal.mark());
   });
 

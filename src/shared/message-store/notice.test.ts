@@ -140,6 +140,14 @@ describe('a text nested past the cap', () => {
     expect(messageNotice(`${'  '.repeat(NOTICE_NEST_MAX + 1)}- ***x***`)).toBeNull();
     expect(messageNotice(`***x*** then ${'*'.repeat(NOTICE_NEST_MAX + 1)}y`)).toBeNull();
   });
+
+  it('measures every line, whichever of the three line endings ends it', () => {
+    for (const end of ['\r', '\r\n', '\n']) {
+      expect(messageNotice(`Above.${end}${end}${'- '.repeat(NOTICE_NEST_MAX + 1)}***x***`)).toBeNull();
+      expect(messageNotice(`Above.${end}${'>'.repeat(NOTICE_NEST_MAX + 1)} ***x***`)).toBeNull();
+      expect(messageNotice(`${'*'.repeat(300)}${end}***Still read?***`)).toEqual({ line: 'Still read?' });
+    }
+  });
 });
 
 describe('cutUnits', () => {
