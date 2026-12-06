@@ -4,7 +4,8 @@
 import { renameSync, statSync, writeFileSync } from 'node:fs';
 import { Module } from 'node:module';
 import { join } from 'node:path';
-import { getHeapCodeStatistics, getHeapSpaceStatistics, getHeapStatistics, writeHeapSnapshot } from 'node:v8';
+import { getHeapCodeStatistics, getHeapSpaceStatistics, getHeapStatistics, setFlagsFromString, writeHeapSnapshot } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 
 export function writeAcc14(dir: string): void {
   const cache = (Module as unknown as { _cache?: Record<string, unknown> })._cache ?? {};
@@ -26,4 +27,21 @@ export function writeAcc14(dir: string): void {
   const snapshot = join(dir, 'acc14.heapsnapshot');
   writeHeapSnapshot(`${snapshot}.partial`);
   renameSync(`${snapshot}.partial`, snapshot);
+  // Then what flushing the idle bytecode would give back: the heap after two full collections, then after two more with
+  // --stress-flush-code on (switched off again after; the age-based flags do not take once V8 runs), to
+  // <dir>/acc14-flush.json
+  const read = () => ({ heap: getHeapStatistics(), code: getHeapCodeStatistics(), spaces: getHeapSpaceStatistics() });
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc') as () => void;
+  setFlagsFromString('--no-expose-gc');
+  gc();
+  gc();
+  const settled = read();
+  setFlagsFromString('--stress-flush-code');
+  gc();
+  gc();
+  setFlagsFromString('--no-stress-flush-code');
+  const flushed = read();
+  writeFileSync(join(dir, 'acc14-flush.json.partial'), JSON.stringify({ settled, flushed }));
+  renameSync(join(dir, 'acc14-flush.json.partial'), join(dir, 'acc14-flush.json'));
 }
