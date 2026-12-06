@@ -16,8 +16,10 @@
 // listeners, and tells the windows only a state that differs from the last told, its `seq` included: every write to the
 // store is one event, whether or not a count moved, and a read that finds nothing written is none. The switch's answer
 // is told too, as on with nothing read, before the first read: a window that asked before it (a daemon just started)
-// must not read the board as off for as long as that read takes. Off (the board's switch, B2's `boardOn`, answered
-// false), it answers `{ on: false }`, arms no timer and runs nothing.
+// must not read the board as off for as long as that read takes. And `taskBoard.state` is answered only once the switch
+// has: a window that asked before it is not told an off nobody knows yet, which would draw the board off for a moment and
+// drop the tab its person had picked (a daemon restarted, or a spine loaded again). Off (the board's switch, B2's
+// `boardOn`, answered false), it answers `{ on: false }`, arms no timer and runs nothing.
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import { boardCounts } from '@shared/task-board/counts';
 import type { BoardRead, BoardSnapshot } from '@shared/task-board/model';
@@ -143,7 +145,8 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
     }
   }
 
-  void Promise.all([deps.on.catch(() => false), deps.home.then((path) => path, () => null)]).then(([isOn, path]) => {
+  // the switch's answer, and the home beside it: both always settle (a refused home is null, a failed switch off)
+  const answered = Promise.all([deps.on.catch(() => false), deps.home.then((path) => path, () => null)]).then(([isOn, path]) => {
     if (!isOn || stopped) return;
     on = true;
     home = path;
@@ -155,7 +158,7 @@ export function watchBoard(deps: BoardWatchDeps): BoardWatch {
 
   return {
     state: () => state,
-    answer: () => Promise.resolve(state), // RED stub
+    answer: () => answered.then(() => state),
     snapshot: () => snapshot,
     onRead(listener) {
       readListeners.add(listener);
