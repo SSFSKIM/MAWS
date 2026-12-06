@@ -233,7 +233,7 @@ describe('the engine host’s park clock', () => {
     const c = clocks();
     c.configure(MIN);
     vi.advanceTimersByTime(10 * MIN);
-    c.engineNeeded(); // no host served: a parked one is woken for it
+    c.engineNeeded(true); // the spine's need, with no host served: a parked one is woken for it
     c.hosts({ engine: false, pty: true });
     vi.advanceTimersByTime(MIN + 30_000); // the wake is slow
     c.engineHost(4001);
@@ -246,6 +246,24 @@ describe('the engine host’s park clock', () => {
     c.hosts({ engine: false, pty: true }); // woken for a request, with no need since
     c.engineHost(4002);
     expect(actions.armEnginePark, 'the need was the first host’s: the next is asked on the clock as it runs').toHaveBeenCalledTimes(2);
+  });
+
+  // The review of the change above: a client's request is a need too (engine-requests.ts), but one the old host answers
+  // through a handover waits on no next host
+  it('a completion the old host answers during a handover gives its successor no fresh idle time', () => {
+    const c = clocks();
+    c.configure(MIN);
+    c.engineHost(4001);
+    vi.advanceTimersByTime(MIN - 1_000);
+    c.engineHost(null); // the handover: the old host leaves ready and drains
+    c.engineRequests(1); // a completion arrives, and the old host answers it
+    c.engineNeeded();
+    vi.advanceTimersByTime(500);
+    c.engineNeeded();
+    c.engineRequests(0);
+    vi.advanceTimersByTime(MIN + 30_000); // the rest of the drain and the successor's start outlast the idle time
+    c.engineHost(4002);
+    expect(actions.armEnginePark, 'the successor is asked on the clock as it ran').toHaveBeenCalledExactlyOnceWith('idle');
   });
 
   it('a need during a discovery wake leaves its park to the clock; a wake with none parks at its pass', () => {
