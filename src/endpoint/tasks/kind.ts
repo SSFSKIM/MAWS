@@ -55,8 +55,9 @@
 // moved since its owners were read, or the machine turned read-only waits `board-moved` (admitted again and judged again,
 // then answered by the new read); a task not among its ids, or a closed one past its lapse
 // (the reader no longer lists it, and the door would still act on it), is refused `switched-off` (`no-record`), a private
-// session's and one never held alike; else the line goes to the door with that same look, the lapse among it, as
-// `hand`'s `stands`, asked once the command is found and before it is spawned. The lapse is not in `admit`'s `stands()`:
+// session's and one never held alike; else the line goes to the door with that same look, the lapse among it and the
+// engine's judgment last (`DoorContext.holds()`, MAWS #1074: the link's `sites`, the press's age), as `hand`'s `stands`,
+// asked once the command is found and before it is spawned. The lapse is not in `admit`'s `stands()`:
 // it does not come back, so a step that said `moved` for it would be judged again to the same answer until the press
 // expired, where the door's step ends it. What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
 // (`files`) until M7, and there is no `stage`, `known` or `verdict`. Nothing here logs content: the kind's name, a
@@ -555,8 +556,8 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       // write of the store, and the door would still act on it
       const lapsed = (): boolean => (read.lapses.get(line.task) ?? Infinity) <= deps.now();
       if (!read.ids.has(line.task) || lapsed()) return { is: 'refusal', refusal: 'switched-off', detail: 'no-record' };
-      // the same look, asked once the command is found and before it is spawned
-      const ran = await source.hand(doorText(press.lines[0]!, ctx.recorded, set), () => judged() && !lapsed());
+      // the same look, asked once the command is found and before it is spawned, the engine's judgment last (MAWS #1074)
+      const ran = await source.hand(doorText(press.lines[0]!, ctx.recorded, set), () => judged() && !lapsed() && ctx.holds());
       if (ran.ran && ran.code === 3) pressOnce(`${press.key}:3`, `endpoint: the store's ${TASK_KIND} door refused to run for press ${press.key} (exit 3); it waits`);
       const answer = doorAnswer(ran, line.key);
       if (answer.is === 'wait' && answer.why === 'door-unread') pressOnce(`${press.key}:0`, `endpoint: the store's ${TASK_KIND} door printed no verdict of press ${press.key}'s line (exit 0); it waits`);

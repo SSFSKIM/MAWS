@@ -157,11 +157,12 @@ export class FakeSource implements FleetSource {
    * the channels service does, it runs nothing where `token` is not the installed door's (`door`'s token): `refusedRuns`
    * counts those.
    */
-  async act(text: string, token: string): Promise<FleetActRun> {
+  async act(text: string, token: string, stands: () => boolean): Promise<FleetActRun> {
     if (!('token' in this.door) || this.door.token !== token) {
       this.refusedRuns += 1;
       return { started: false };
     }
+    if (!stands()) return { started: false }; // the caller's launch look, as the channels service asks it
     this.written.push(text);
     if (this.run !== null) return this.run;
     const line = JSON.parse(text) as Record<string, string>;

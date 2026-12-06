@@ -221,6 +221,8 @@ const index: StoreIndex = {
 };
 const pressSummary: StorePressSummary = index.presses[0];
 const pressView: StorePressView = { fate: { key: KEY, state: 'waiting' }, kind: 'task', record: 't-0001', recorded: '2026-12-03T09:00:01.000Z' };
+/** The same press as its presser reads it while it waits or is handed: with its lines. */
+const pressViewLines: StorePressView = { ...pressView, lines: [{ key: 'line-0001', v: 1, act: 'done', task: 't-0001', revision: 3, text: '', wake: null }] };
 const recordsRead: StoreRecordsRead = { v: 1, kind: 'task', ids: ['t-0001', 't-0002'] };
 const recordsReadAnswer: StoreRecordsReadAnswer = { v: 1, records: [read(task)], rest: ['t-0002'] };
 const streamRead: StoreStreamRead = { v: 1, records: [read(message)], more: false };
@@ -243,6 +245,7 @@ export const STORE_MEMBER_FIXTURES = {
   index,
   pressSummary,
   pressView,
+  pressViewLines,
   read: read(task),
   recordsRead,
   recordsReadAnswer,

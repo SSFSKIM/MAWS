@@ -93,6 +93,10 @@ import type { DatasetRefreshRequests } from './connectors/dataset-requests'; // 
 // P2-A end
 import { rendererMcpStatus } from './mcp-status'; // P3-H
 import { PrestartHost } from './prestart-host'; // ticket 851, M2
+import { releaseGate, type ReleaseTarget } from './release-gate'; // MAWS #974
+import { locateReleaseCli } from '../services/sheet/release'; // MAWS #974
+import { startReleaseEnder } from '../services/sessions/release-end'; // MAWS #974: an archive's end of a late mark
+import { claudeConfigDir } from '@shared/engine/config-dir'; // MAWS #974
 import type { Stage } from './prestart'; // ticket 851, M2
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
@@ -275,7 +279,19 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     hostOn(name, handler);
   };
   const log = deps.log ?? ((message: string) => console.warn(`[engine-host] ${message}`));
-  const table = deps.table ?? new ProcessTable({ gate: deps.gate }); // O16 M5: the gate
+  // MAWS #974: a release asks sminos first (release-gate.ts), the command found afresh at each ask wherever the row's
+  // engine could have loaded sminos, under the login shell's environment and the home that engine registered in; and an archive that met a mark in flight ends
+  // it once the mark lands (process-table.ts `retired`), on the spine's ladder (sessions/release-end.ts), kept in memory
+  const locateFor = async ({ roots, cwd, home }: { roots: readonly string[] | null; cwd: string | null; home: string | null }) => {
+    const shell = await (deps.captureEnv ?? (() => captureShellEnvironment()))();
+    return locateReleaseCli({ env: process.env, shell, configHome: claudeConfigDir(shell, shell.HOME || homedir()), roots, cwd, home });
+  };
+  const releaseAsk = releaseGate({ locate: (target) => locateFor({ roots: target.sminosRoots, cwd: target.cwd, home: target.home }) });
+  const lateEnds = startReleaseEnder({ locate: (target) => locateFor({ roots: target.roots ?? null, cwd: target.cwd, home: target.home ?? null }), log: (line) => log(line) });
+  const releaseEnd = (target: ReleaseTarget) => {
+    if (target.engineSessionId !== null) lateEnds.end({ session: target.engineSessionId, cwd: target.cwd, roots: target.sminosRoots, home: target.home });
+  };
+  const table = deps.table ?? new ProcessTable({ gate: deps.gate, releaseAsk, releaseEnd }); // O16 M5: the gate; MAWS #974: sminos's
   const store = deps.store ?? new FileSessionStateStore(deps.userData);
   // the question sheet's C5, M4 (§V): the table of what each session's sheet shows owed, and the Stops' holds, one for
   // the engine host beside the process table; each launch's and adoption's ringer reads it
@@ -670,6 +686,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   });
   handle('session.stop', async ({ appSessionId, reason, ifIdle }) => {
     if (reason === 'archive') assertSafeAppSessionId(appSessionId); // archive deletes a directory named after it (M5 review)
+    if (reason === 'archive') table.retired(appSessionId as AppSessionId); // MAWS #974: a mark in flight is ended once it lands
     await prestarts.endFor(appSessionId as AppSessionId, `session.stop (${reason ?? 'stop'})`); // ticket 851, M2: then as for no row
     const session = sessionOf(appSessionId);
     // W7: the yield's stop, decided against the process as it is now, with no await between the check and the stop

@@ -141,7 +141,7 @@ describe('a row whose note has no control to take the keyboard takes Tab itself'
     await tabTo(stopBefore(stopAll), stopAll);
     expect(noteOpen(stopAll)).toBe(true);
     // a row with a control of its own stays out of the Tab order, the control its owner
-    expect(row('Exit when idle').tabIndex).toBe(-1);
+    expect(row('Stop idle sessions after').tabIndex).toBe(-1);
   });
 
   it('turning the memory budget off from its switch opens the off note at once, the switch keeping the keyboard (G140)', async () => {

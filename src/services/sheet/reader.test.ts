@@ -76,8 +76,8 @@ describe('listRecords', () => {
 });
 
 describe('readRecord', () => {
-  // C10 (§W11): a case of version 4 that publishes `earlier.<side>.json` is read as a reader of version 3 reads it
-  it('reads every side of every fixture of the pin as the set’s model of this reader, in place', async () => {
+  // H4: as a reader of the set's version 4 reads it, the press file with the rest
+  it('reads every side of every fixture of the pin as its show.*.json, in place', async () => {
     for (const name of CASES) {
       for (const side of ['before', 'after'] as const) {
         const want = readerModel(name, side);
@@ -209,6 +209,8 @@ describe('readRecord', () => {
       readState: async (path) => (touched.push(path), recordIo.readState(path)),
       readTail: async (path, offset) => (touched.push(path), recordIo.readTail(path, offset)),
       stat: async (path) => (touched.push(path), recordIo.stat(path)),
+      identity: async (path) => (touched.push(path), recordIo.identity(path)),
+      size: async (path) => (touched.push(path), recordIo.size(path)),
     };
     const home = homeOf('references', 'before');
     for (const name of ['..', '.', '', `${sessionOf('references')}/../${sessionOf('references')}`, 'a/b', sessionOf('references').toUpperCase(), `${sessionOf('references')}\n`]) {

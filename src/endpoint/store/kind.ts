@@ -20,7 +20,7 @@
 //     press was shown, and a thread by the session its signed line says the owner was shown, which the check holds to
 //     the machine's own listing and records;
 //   - `known` answers what running the door again would, for a key the door applied; `door` runs the door and nothing
-//     before it.
+//     before it, and a door that awaits before its command starts asks `DoorContext.holds()` last, in the step it starts.
 import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
 import type { SheetKept, SheetStanding } from '../sheet-standing';
 
@@ -44,6 +44,12 @@ export type DoorContext = {
   files: ReadonlyMap<Hex64, string>; // each file the press names, fetched and checked, by its path
   kept?: SheetKept; // a sheet target's: the pair the verdict named, which the door is given
   standing?: SheetStanding; // a sheet target's: the step prepared for the member, for the receipt's cut
+  /**
+   * The engine's judgment of the press asked again, with no await: false once anything it rested on moved (the link and
+   * its `sites`, the head, the press's age, read-only, the kind's `stands()`, the standing, a sheet's pair). A door that
+   * awaits before it acts asks it last in its launch look, in the step it launches (MAWS #1074).
+   */
+  holds(): boolean;
 };
 export type DoorAnswer =
   | { is: 'receipt'; receipt: Record<string, unknown>; verdicts?: string[] } // verdicts: line keys whose verdict follows

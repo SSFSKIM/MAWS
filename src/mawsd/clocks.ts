@@ -18,7 +18,12 @@
 //   evaluates again, the clock's ask still due from `parkSince`.
 //   P5 (a parked host's need): `engineNeeded()`, a command waits on the engine host (the spine's session service waits
 //   for its first streaming), starts the clock again from that moment, so the host woken for it is not asked to park the
-//   moment it is ready, and a discovery wake's park asked after the need is left to the clock.
+//   moment it is ready, and a discovery wake's park asked after the need is left to the clock. The spine's need, which
+//   waits on the next host (`engineNeeded(true)`: the daemon wakes one for it), starts it again at that host's ready too
+//   when it finds none served: a wake that outlasts the idle time (a slow start under load) would otherwise have the
+//   clock's ask overdue at that ready, and the host leave before the command reached it. A client's request is a need
+//   with no such reset (its time in flight holds the park already), so a completion the old host answers through a
+//   handover gives its successor no fresh idle time.
 //   P5 O5 (landing 1, the park race): a client's request to the engine host (engine-requests.ts) is a need too, and while
 //   any is in flight no park is asked (`engineRequests`), so the host is never asked to exit under a request it holds;
 //   one that arrives after the ask was sent (`parkAsked`) waits for that host's exit, or takes the park back
@@ -37,7 +42,7 @@
 //   of what the quiet entry asks at the moment of collecting, and a hold or a request beginning or ending is activity.
 // (The pty host's park is a check, not a clock: the daemon asks `pty.list` at the app's departure and at each `pty.exit`.)
 
-export const DEFAULT_IDLE_EXIT_MS = 10 * 60_000;
+export const DEFAULT_IDLE_EXIT_MS = 15 * 60_000; // perf-under-load M14: the setting's default, 15 minutes
 
 export interface ClockActions {
   armEnginePark(why: 'idle' | 'discovery'): boolean; // `exit {when: 'idle'}` to the served engine host: the clock's, or parkNow's; false when not sent
@@ -56,6 +61,7 @@ export class DaemonClocks {
   private discoveryPark = false; // parkNow's ask, until it is sent or no longer wanted
   private discoveryWake = false; // a discovery wake is out: no ask until its parkNow
   private neededInWake = false; // engineNeeded() came while a discovery wake was out: its parkNow leaves the park to the clock
+  private neededUnserved = false; // the spine's need came while no engine host was served: the clock starts again at the next one's ready
   private requestsInFlight = 0; // P5 O5: clients' requests to the engine host not answered yet: no park asked under them
   private parkSince: number;
   private parked = { engine: true, pty: true };
@@ -101,6 +107,7 @@ export class DaemonClocks {
 
   engineHost(pid: number | null): void {
     if (pid !== null && pid !== this.armedPid) this.armedPid = null; // another process: nothing asked of it yet
+    if (pid !== null && this.neededUnserved) [this.neededUnserved, this.parkSince] = [false, Date.now()]; // the host woken for a need
     this.enginePid = pid;
     this.evaluate();
   }
@@ -131,9 +138,10 @@ export class DaemonClocks {
     this.neededInWake = false;
   }
 
-  // P5: a command waits on the engine host (the header's terms)
-  engineNeeded(): void {
+  // P5: a command waits on the engine host (the header's terms); `wakesNext`, the spine's need, which waits on the next host
+  engineNeeded(wakesNext = false): void {
     this.parkSince = Date.now();
+    if (wakesNext && this.enginePid === null) this.neededUnserved = true;
     this.discoveryPark = false;
     if (this.discoveryWake) this.neededInWake = true;
     this.evaluate();

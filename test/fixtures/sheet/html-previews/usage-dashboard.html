@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Usage dashboard, direction C: chart first</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg, #1f2328); }
+  .page { padding: 4px; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .top h1 { font-size: 18px; margin: 0; }
+  .range { display: inline-flex; border: 1px solid var(--border, #d0d7de); border-radius: 6px; overflow: hidden; }
+  .range button { font: inherit; color: inherit; background: var(--bg, #fff); border: 0; border-left: 1px solid var(--border, #d0d7de); padding: 5px 12px; cursor: pointer; }
+  .range button:first-child { border-left: 0; }
+  .range button[aria-pressed="true"] { background: var(--accent, #0969da); color: #fff; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .tile { border: 1px solid var(--border, #d0d7de); border-radius: 10px; padding: 12px 14px; background: var(--bg-raised, #f6f8fa); }
+  .tile .label { font-size: 12px; color: var(--fg-muted, #656d76); }
+  .tile .value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .delta { font-size: 12px; font-variant-numeric: tabular-nums; }
+  .delta.up { color: #1a7f37; }
+  .delta.down { color: #cf222e; }
+  .panel { border: 1px solid var(--border, #d0d7de); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; background: var(--bg, #fff); }
+  .panel h2 { font-size: 14px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: baseline; }
+  .panel h2 small { font-weight: 400; color: var(--fg-muted, #656d76); }
+  svg { display: block; width: 100%; height: 180px; overflow: visible; }
+  svg .grid { stroke: var(--border, #d0d7de); stroke-width: 1; shape-rendering: crispEdges; }
+  svg .axis { fill: var(--fg-muted, #656d76); font-size: 10px; }
+  svg .bar { fill: var(--accent, #0969da); opacity: .85; cursor: pointer; }
+  svg .bar:hover, svg .bar.on { opacity: 1; }
+  svg .line { fill: none; stroke: var(--fg, #1f2328); stroke-width: 1.5; stroke-dasharray: 3 3; }
+  .tip { min-height: 20px; margin-top: 6px; font-size: 13px; color: var(--fg-muted, #656d76); font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-top: 1px solid var(--border, #d0d7de); }
+  thead th { border-top: 0; font-size: 12px; font-weight: 500; color: var(--fg-muted, #656d76); cursor: pointer; user-select: none; white-space: nowrap; }
+  thead th[aria-sort]::after { content: " ▾"; }
+  thead th[aria-sort="ascending"]::after { content: " ▴"; }
+  td.num, th.num { text-align: right; }
+  .meter { display: inline-block; width: 64px; height: 6px; margin-right: 8px; border-radius: 3px; background: rgba(127, 127, 127, .2); vertical-align: middle; overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--accent, #0969da); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: rgba(127, 127, 127, .16); }
+  .pill.over { background: rgba(207, 34, 46, .14); color: #cf222e; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <h1>Usage</h1>
+    <div class="range" id="range" role="group" aria-label="Range">
+      <button data-days="7">7 days</button>
+      <button data-days="14" aria-pressed="true">14 days</button>
+      <button data-days="30">30 days</button>
+    </div>
+  </div>
+  <div class="tiles" id="tiles"></div>
+  <div class="panel">
+    <h2>Requests per day <small id="total"></small></h2>
+    <svg id="chart" role="img" aria-label="Requests per day"></svg>
+    <div class="tip" id="tip">Hover a bar for the day's figures.</div>
+  </div>
+  <div class="panel">
+    <h2>By project <small>click a column to sort</small></h2>
+    <table>
+      <thead><tr>
+        <th data-key="name">Project</th>
+        <th data-key="requests" class="num">Requests</th>
+        <th data-key="errors" class="num">Errors</th>
+        <th data-key="quota">Quota</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+<script>
+  // Thirty days of invented figures, seeded so that every draw is the same.
+  let seed = 42;
+  const random = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  const days = Array.from({ length: 30 }, (_, i) => {
+    const date = new Date(Date.UTC(2026, 10, 6 + i));
+    const weekend = date.getUTCDay() === 0 || date.getUTCDay() === 6;
+    const requests = Math.round((weekend ? 5200 : 11800) * (0.8 + random() * 0.45) * (1 + i / 90));
+    return { date, requests, errors: Math.round(requests * (0.004 + random() * 0.012)), p95: Math.round(180 + random() * 140) };
+  });
+  const projects = [
+    { name: 'storefront', share: 0.41, quota: 0.62 },
+    { name: 'checkout-api', share: 0.24, quota: 0.91 },
+    { name: 'search', share: 0.17, quota: 1.08 },
+    { name: 'admin', share: 0.11, quota: 0.33 },
+    { name: 'docs', share: 0.07, quota: 0.12 }
+  ];
+  const state = { days: 14, sort: 'requests', ascending: false, picked: -1 };
+  const fmt = new Intl.NumberFormat('en-US');
+  const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const sum = (list, key) => list.reduce((n, d) => n + d[key], 0);
+  const svg = (tag, attrs) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    return node;
+  };
+
+  function tiles(shown, before) {
+    const rate = (list) => (sum(list, 'errors') / sum(list, 'requests')) * 100;
+    const p95 = (list) => Math.round(sum(list, 'p95') / list.length);
+    const items = [
+      { label: 'Requests', value: fmt.format(sum(shown, 'requests')), now: sum(shown, 'requests'), then: sum(before, 'requests'), good: 'up' },
+      { label: 'Error rate', value: rate(shown).toFixed(2) + '%', now: rate(shown), then: rate(before), good: 'down' },
+      { label: 'p95 latency', value: p95(shown) + ' ms', now: p95(shown), then: p95(before), good: 'down' }
+    ];
+    const root = document.getElementById('tiles');
+    root.replaceChildren();
+    for (const item of items) {
+      const tile = document.createElement('div');
+      tile.className = 'tile';
+      const change = before.length ? ((item.now - item.then) / item.then) * 100 : 0;
+      const direction = change >= 0 ? 'up' : 'down';
+      tile.innerHTML = '<div class="label"></div><div class="value"></div><div class="delta"></div>';
+      tile.children[0].textContent = item.label;
+      tile.children[1].textContent = item.value;
+      tile.children[2].textContent = before.length ? (change >= 0 ? '+' : '') + change.toFixed(1) + '% on the period before' : 'No earlier period';
+      if (before.length) tile.children[2].classList.add(direction === item.good ? 'up' : 'down');
+      root.append(tile);
+    }
+  }
+
+  function chart(shown) {
+    const root = document.getElementById('chart');
+    root.replaceChildren();
+    const width = root.clientWidth || 600, height = 180, left = 34, bottom = 18;
+    root.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    const max = Math.ceil(Math.max(...shown.map((d) => d.requests)) / 5000) * 5000;
+    const y = (n) => (height - bottom) * (1 - n / max);
+    for (let tick = 0; tick <= max; tick += max / 4) {
+      root.append(svg('line', { class: 'grid', x1: left, x2: width, y1: y(tick), y2: y(tick) }));
+      const label = svg('text', { class: 'axis', x: left - 6, y: y(tick) + 3, 'text-anchor': 'end' });
+      label.textContent = tick / 1000 + 'k';
+      root.append(label);
+    }
+    const step = (width - left) / shown.length;
+    const mean = sum(shown, 'requests') / shown.length;
+    shown.forEach((d, i) => {
+      const bar = svg('rect', { class: 'bar' + (i === state.picked ? ' on' : ''), x: left + i * step + 2, y: y(d.requests), width: Math.max(step - 4, 1), height: height - bottom - y(d.requests), rx: 2 });
+      const say = () => {
+        document.getElementById('tip').textContent = `${day.format(d.date)}: ${fmt.format(d.requests)} requests, ${fmt.format(d.errors)} errors, p95 ${d.p95} ms`;
+      };
+      bar.addEventListener('mouseenter', say);
+      bar.addEventListener('click', () => { state.picked = i; say(); chart(shown); });
+      root.append(bar);
+      if (shown.length <= 14 || i % 5 === 0) {
+        const label = svg('text', { class: 'axis', x: left + i * step + step / 2, y: height - 4, 'text-anchor': 'middle' });
+        label.textContent = day.format(d.date);
+        root.append(label);
+      }
+    });
+    root.append(svg('line', { class: 'line', x1: left, x2: width, y1: y(mean), y2: y(mean) }));
+    document.getElementById('total').textContent = `mean ${fmt.format(Math.round(mean))} a day`;
+  }
+
+  function table(shown) {
+    const total = sum(shown, 'requests'), errors = sum(shown, 'errors');
+    const rows = projects.map((p) => ({ name: p.name, requests: Math.round(total * p.share), errors: Math.round(errors * p.share * (0.6 + p.quota / 2)), quota: p.quota }));
+    rows.sort((a, b) => (a[state.sort] > b[state.sort] ? 1 : -1) * (state.ascending ? 1 : -1));
+    const body = document.getElementById('rows');
+    body.replaceChildren();
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      const cells = [r.name, fmt.format(r.requests), fmt.format(r.errors)].map((text, i) => {
+        const td = document.createElement('td');
+        if (i) td.className = 'num';
+        td.textContent = text;
+        return td;
+      });
+      const quota = document.createElement('td');
+      const meter = document.createElement('span');
+      meter.className = 'meter';
+      const fill = document.createElement('i');
+      fill.style.width = Math.min(r.quota, 1) * 100 + '%';
+      meter.append(fill);
+      const pill = document.createElement('span');
+      pill.className = 'pill' + (r.quota > 1 ? ' over' : '');
+      pill.textContent = Math.round(r.quota * 100) + '%';
+      quota.append(meter, pill);
+      tr.append(...cells, quota);
+      body.append(tr);
+    }
+    for (const th of document.querySelectorAll('thead th')) {
+      if (th.dataset.key === state.sort) th.setAttribute('aria-sort', state.ascending ? 'ascending' : 'descending');
+      else th.removeAttribute('aria-sort');
+    }
+  }
+
+  function draw() {
+    const shown = days.slice(-state.days);
+    const before = days.slice(-2 * state.days, -state.days);
+    tiles(shown, before);
+    chart(shown);
+    table(shown);
+    for (const b of document.querySelectorAll('#range button')) b.setAttribute('aria-pressed', String(Number(b.dataset.days) === state.days));
+  }
+
+  for (const b of document.querySelectorAll('#range button')) {
+    b.onclick = () => { state.days = Number(b.dataset.days); state.picked = -1; draw(); };
+  }
+  for (const th of document.querySelectorAll('thead th')) {
+    th.onclick = () => {
+      state.ascending = th.dataset.key === state.sort ? !state.ascending : false;
+      state.sort = th.dataset.key;
+      table(days.slice(-state.days));
+    };
+  }
+  addEventListener('resize', () => chart(days.slice(-state.days)));
+  draw();
+</script>
+</body>
+</html>

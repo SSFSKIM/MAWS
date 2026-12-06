@@ -28,7 +28,7 @@ function clocks(kind: 'unit' | 'private' = 'unit'): DaemonClocks {
 describe('the engine host’s park clock', () => {
   it('arms exit-when-idle once idleExitMs has passed with no app and no interest, for the served engine host', () => {
     const c = clocks();
-    expect(c.idleMs()).toBe(DEFAULT_IDLE_EXIT_MS); // 10 minutes until an app configures it
+    expect(c.idleMs()).toBe(DEFAULT_IDLE_EXIT_MS); // 15 minutes until an app configures it
     c.engineHost(4001);
     vi.advanceTimersByTime(DEFAULT_IDLE_EXIT_MS - 1);
     expect(actions.armEnginePark).not.toHaveBeenCalled();
@@ -225,6 +225,45 @@ describe('the engine host’s park clock', () => {
     expect(actions.armEnginePark).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(actions.armEnginePark).toHaveBeenCalledExactlyOnceWith('idle');
+  });
+
+  // process-spine's A12 on a loaded runner: the host woken for the sheet's need came up past the idle time, was asked to
+  // park at its ready, and left before the session it was woken for was acquired
+  it('a need whose wake outlasts the idle time: the host it wakes has the idle time from its ready, and only that host', () => {
+    const c = clocks();
+    c.configure(MIN);
+    vi.advanceTimersByTime(10 * MIN);
+    c.engineNeeded(true); // the spine's need, with no host served: a parked one is woken for it
+    c.hosts({ engine: false, pty: true });
+    vi.advanceTimersByTime(MIN + 30_000); // the wake is slow
+    c.engineHost(4001);
+    vi.advanceTimersByTime(MIN - 1);
+    expect(actions.armEnginePark, 'nothing asked of the woken host at its ready').not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(actions.armEnginePark).toHaveBeenCalledExactlyOnceWith('idle');
+    c.hosts({ engine: true, pty: true }); // it parked
+    vi.advanceTimersByTime(MIN);
+    c.hosts({ engine: false, pty: true }); // woken for a request, with no need since
+    c.engineHost(4002);
+    expect(actions.armEnginePark, 'the need was the first host’s: the next is asked on the clock as it runs').toHaveBeenCalledTimes(2);
+  });
+
+  // The review of the change above: a client's request is a need too (engine-requests.ts), but one the old host answers
+  // through a handover waits on no next host
+  it('a completion the old host answers during a handover gives its successor no fresh idle time', () => {
+    const c = clocks();
+    c.configure(MIN);
+    c.engineHost(4001);
+    vi.advanceTimersByTime(MIN - 1_000);
+    c.engineHost(null); // the handover: the old host leaves ready and drains
+    c.engineRequests(1); // a completion arrives, and the old host answers it
+    c.engineNeeded();
+    vi.advanceTimersByTime(500);
+    c.engineNeeded();
+    c.engineRequests(0);
+    vi.advanceTimersByTime(MIN + 30_000); // the rest of the drain and the successor's start outlast the idle time
+    c.engineHost(4002);
+    expect(actions.armEnginePark, 'the successor is asked on the clock as it ran').toHaveBeenCalledExactlyOnceWith('idle');
   });
 
   it('a need during a discovery wake leaves its park to the clock; a wake with none parks at its pass', () => {

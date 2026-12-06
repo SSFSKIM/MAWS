@@ -713,3 +713,48 @@ describe('a thread is judged by the channel’s standing, on the machine’s own
     expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'read-only' });
   });
 });
+
+describe('MAWS #1074: `holds`, the step asked again where a kind launches', () => {
+  /** The judgment, and the pair its step named (a sheet's), as the road hands a door both. */
+  async function judgedWith(press: Press): Promise<{ judged: Extract<PressJudged, { ok: true }>; kept: Extract<PressHeld, { is: 'holds' }>['kept'] }> {
+    const judged = await judge(press);
+    if (!judged.ok) throw new Error(`the judgment did not hold: ${JSON.stringify(judged)}`);
+    const held = await stepOf(judged);
+    if (held.is !== 'holds') throw new Error(`the step did not hold: ${JSON.stringify(held)}`);
+    return { judged, kept: held.kept };
+  }
+
+  it('holds while nothing moved, for the machine, a sheet and a thread; not once the link’s `sites` are replaced or the press passed 30 days', async () => {
+    for (const make of [onMachine, onSheet, onThread]) {
+      for (const move of [() => (w.link = { epoch: 1, fresh: true, sites: [...signer.sites] }), () => (w.now = Date.parse(SIGNER_NOW) + STORE_PRESS_MAX_AGE_MS + 1)]) {
+        w = world();
+        const { judged, kept } = await judgedWith(await make());
+        expect(judged.holds(kept)).toBe(true);
+        move();
+        expect(judged.holds(kept)).toBe(false);
+      }
+    }
+  });
+
+  it('for a sheet, holds only on the pair the door was given', async () => {
+    const { judged, kept } = await judgedWith(await onSheet());
+    expect(kept).toEqual({ keeper: KEPT, keeperGen: 2 });
+    expect(judged.holds({ keeper: KEPT, keeperGen: 1 })).toBe(false);
+    w.sheets.set(STORAGE, { storage: STORAGE, keeper: KEPT, keeperGen: 3 });
+    expect(judged.holds(kept)).toBe(false);
+  });
+
+  it('prepares nothing again: where the ranks moved it answers false, with no read of them', async () => {
+    for (const make of [onMachine, onSheet, onThread]) {
+      w = world();
+      let reads = 0;
+      w.onRanks = (count) => void (reads = count);
+      const { judged, kept } = await judgedWith(await make());
+      const before = reads;
+      w.ledger = {};
+      expect(judged.holds(kept)).toBe(false);
+      await Promise.resolve();
+      expect(reads).toBe(before);
+    }
+  });
+});
