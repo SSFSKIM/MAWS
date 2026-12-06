@@ -4,7 +4,7 @@
 // holds" from the kind's directory, looked at without a read.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { recordDigest, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, STORE_WAITS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
+import { recordDigest, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, STORE_WAITS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { answers, listOf, prepare, waitsOf } from '../../src/endpoint/store/list';
@@ -1300,6 +1300,10 @@ describe('H5’s M6: a status’s `waits`', () => {
     expect(waitsOf(sets(STORE_WAITS_MAX + 1))).toBeUndefined();
     // sets with nothing waiting are not counted against the bound
     expect(waitsOf([...sets(STORE_WAITS_MAX), { owners: [member(999)], count: 0 }])).toHaveLength(STORE_WAITS_MAX);
+    // a set with something waiting that is no owner set H0 takes: none at all; with nothing waiting it is no entry
+    const tooMany = Array.from({ length: STORE_OWNERS_MAX + 1 }, (_, i) => member(i + 1));
+    expect(waitsOf([{ owners: [OWNER], count: 1 }, { owners: tooMany, count: 1 }])).toBeUndefined();
+    expect(waitsOf([{ owners: tooMany, count: 0 }])).toEqual([]);
   });
 
   it('rides a list whose status says on, and is left out of one that says off and of one whose kind said none', () => {

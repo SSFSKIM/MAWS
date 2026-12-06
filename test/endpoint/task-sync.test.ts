@@ -6,6 +6,7 @@
 // the real hub's, at M5.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
+import { STORE_OWNERS_MAX } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { privateNoticeId, taskNoticeId, TASK_KIND, type TaskBody } from '@shared/task-store/records';
 import { taskKind } from '../../src/endpoint/tasks/kind';
@@ -29,6 +30,8 @@ async function machine() {
   const lines: string[] = [];
   /** H5 (MS14): whether the hub on the present link reads `waits`; a test that moves it calls `kind.hubMoved()`. */
   const hubReads = { waits: false };
+  /** The machine's owners as the head gives them. */
+  const owners = { value: [OWNER] };
   /** `now`: the engine's clock and the kind's; `pollMs`: the engine's slow pass (an hour, unless a test sets it). */
   const start = (on = true, options: { now?: () => number; pollMs?: number } = {}) => {
     let d: ReturnType<typeof daemon> | null = null;
@@ -37,7 +40,7 @@ async function machine() {
       on,
       timing: { linkWaitMs: 100 },
       records,
-      machineOwners: () => ({ owners: Promise.resolve([OWNER]), stands: () => true }),
+      machineOwners: () => ({ owners: Promise.resolve(owners.value), stands: () => true }),
       readOnly: () => false,
       scratch: () => d!.state.current.subdirectory('store-task-files'),
       noticeKey: () => {
@@ -58,7 +61,7 @@ async function machine() {
     cleanups.push(stop);
     return { d, kind, stop };
   };
-  return { stateDir, hub, records, source, lines, hubReads, start };
+  return { stateDir, hub, records, source, lines, hubReads, owners, start };
 }
 type Machine = Awaited<ReturnType<typeof machine>>;
 
@@ -427,8 +430,13 @@ describe('H5’s M6: the status says what waits, through the engine', () => {
     d.connect();
     await until(() => m.hub.list(TASK_KIND) !== null, 'the list');
     await d.idle();
-    const statusText = () => JSON.stringify((m.hub.calls('list').at(-1)!.body as { status: unknown }).status);
-    const before = statusText();
+    /** The last list sent, whole, as its JSON, less its link and its number, which move. */
+    const listText = () => {
+      const { link, list, ...rest } = m.hub.calls('list').at(-1)!.body as Record<string, unknown>;
+      expect([typeof link, typeof list]).toEqual(['number', 'number']);
+      return JSON.stringify(rest);
+    };
+    const before = listText();
     expect(before).not.toContain('waits');
     m.hubReads.waits = true;
     kind.hubMoved();
@@ -437,6 +445,21 @@ describe('H5’s M6: the status says what waits, through the engine', () => {
     m.hubReads.waits = false;
     kind.hubMoved();
     await until(() => m.hub.list(TASK_KIND)?.status.waits === undefined, 'the list of before');
-    expect(statusText()).toBe(before);
+    expect(listText()).toBe(before);
+  });
+
+  it('makes a valid list, its record and no `waits`, for a machine of more owners than an owner set may name', async () => {
+    const m = await machine();
+    sessions(m);
+    const owners = Array.from({ length: STORE_OWNERS_MAX + 1 }, (_, i) => i.toString(16).padStart(32, '0'));
+    m.owners.value = owners;
+    m.hubReads.waits = true;
+    m.source.tasks = [printed(1, { asker: sid(1) })];
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await until(() => heldIds(m.hub).length === 1, 'the record held');
+    expect(heldIds(m.hub)).toEqual(['t1']);
+    expect(m.hub.list(TASK_KIND)!.status).toEqual({ on: true, readOnly: false, set: 7, private: [] });
   });
 });

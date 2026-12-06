@@ -7,6 +7,7 @@
 // refuses a list that says off and names a record.
 import {
   isStoreList,
+  isStoreOwners,
   isStoreRecord,
   isStoreStub,
   recordDigest,
@@ -53,13 +54,15 @@ const entryOf = (record: StoreRecord): StoreEntry => ({ id: record.envelope.id, 
 
 /**
  * A status's `waits` from a kind's tallies (H5's MS14): one entry an owner set, the tallies of one set summed, a set with
- * nothing waiting left out, in the order of the sets' names; none (undefined) past `STORE_WAITS_MAX` sets, where the
- * kind cannot count whole and says nothing rather than part.
+ * nothing waiting left out, in the order of the sets' names; none (undefined) past `STORE_WAITS_MAX` sets, or where a
+ * set with something waiting is no owner set H0 takes (`isStoreOwners`: more than `STORE_OWNERS_MAX` among it), where the
+ * kind cannot count whole and says nothing rather than part, and the list it rides stays one H0 takes.
  */
 export function waitsOf(tallies: Iterable<StoreWaits>): StoreWaits[] | undefined {
   const sets = new Map<string, StoreWaits>();
   for (const { owners, count } of tallies) {
     if (count === 0) continue;
+    if (!isStoreOwners(owners)) return undefined;
     const name = owners.join(',');
     const set = sets.get(name);
     sets.set(name, { owners, count: (set?.count ?? 0) + count });
