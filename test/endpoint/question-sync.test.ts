@@ -68,6 +68,8 @@ async function machine(options: MachineOptions = {}) {
         return { owners: (gate ?? Promise.resolve()).then(() => at), stands: () => owners.stands && owners.value === at };
       },
       secret: secretIn(() => d?.state.current ?? null, (line) => void lines.push(line)),
+      bindings: { ready: () => false, record: () => null },
+      deviceClass: () => null,
       log: (line) => void lines.push(line),
       ...(projection === undefined ? {} : { projection }),
     });
@@ -129,7 +131,7 @@ describe('acceptance 3: a question on a quiet machine reaches the hub', () => {
       expect(createHash('sha256').update(bytes).digest('hex')).toBe(reference.sha256);
       expect(bytes.equals(fs.readFileSync(join(m.home, 'sheet', S, 'refs', reference.sha256)))).toBe(true);
     }
-    expect(m.hub.list(KIND)!.status).toEqual({ on: true, readOnly: false, set: null, private: [] });
+    expect(m.hub.list(KIND)!.status).toEqual({ on: true, readOnly: false, set: 4, private: [] }); // M4: the door's set, read of the scripted door
     await d.idle();
     // one read for the question, which is one load of the spine as an event (the seam's suite holds a read to one load)
     expect(m.source.reads).toBe(1);

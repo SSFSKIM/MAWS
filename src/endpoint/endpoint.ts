@@ -423,6 +423,12 @@ export class Endpoint implements EndpointModule {
             },
             machineOwners: () => this.#ownersRead(),
             secret: secretIn(() => this.#state, log),
+            // M4: `stage` reads the binding the standing check reads, and a press's lines are stamped by the device's class
+            bindings: options.sheetBindings ?? NO_SHEET_BINDINGS,
+            deviceClass: (member, device) => {
+              const org = this.#org;
+              return org?.ready ? (org.head().state.members.find((m) => m.id === member)?.devices.find((d) => d.id === device)?.class ?? null) : null;
+            },
             log,
           });
     const kinds = [...(options.store?.kinds ?? []), ...(fleet === undefined ? [] : fleetKinds(this.#fleet)), ...(this.#question === null ? [] : [this.#question.kind])];

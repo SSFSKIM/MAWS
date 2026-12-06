@@ -21,9 +21,12 @@
 // the head moved, or the membership part computed now is not the one that call took. The change that moved it has
 // already told the watch, so the update is late, never lost.
 //
+// **A press** (M4) is press.ts's: `admit`, `stage`, `known`, `door` and `verdict`. The read asks the door's version
+// (QS12) for the status's `set`, which runs no command while the installed sminos is the one last asked.
+//
 // Nothing here logs content: a storage session, a count, a kind's name.
 import { createHash, createHmac } from 'node:crypto';
-import { isStoreId, isStoreName, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_PRIVATE_NOTICES_MAX, type StorePrivate, type StoreRecord } from 'org-protocol';
+import { isStoreId, isStoreName, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_PRIVATE_NOTICES_MAX, type DeviceClass, type StorePrivate, type StoreRecord } from 'org-protocol';
 import { questionDigest } from '@shared/sheet/bind';
 import { liveIds, waitingIds } from '@shared/sheet/cards';
 import { keeperOf } from '@shared/sheet/model';
@@ -33,6 +36,8 @@ import { resolveOwners } from '../fleet/select';
 import type { Member, SeenWhat } from '../rl10/members';
 import type { SessionRecord } from '../sources';
 import type { KindRead, StoreKind } from '../store/kind';
+import type { SheetBindingSource } from '../targets';
+import { QuestionPresses, statusSet } from './press';
 import type { QuestionSecret } from './secret';
 
 /** What the kind reads of the endpoint's records (`rl10.members`), all of it synchronous. */
@@ -53,6 +58,10 @@ export type QuestionKindDeps = {
   machineOwners(): { owners: Promise<readonly string[]>; stands(): boolean };
   /** QS8's secret under the enrollment held now (secret.ts): made at first need by a read, held only for the stamp. */
   secret: QuestionSecret;
+  /** M4: the sheet's bindings the endpoint holds, which `stage` reads in its step (`SheetBindingSource.record`). */
+  bindings: Pick<SheetBindingSource, 'ready' | 'record'>;
+  /** M4: the class the head lists for a member's device now, which a press's lines are stamped by; null: none. */
+  deviceClass(member: string, device: string): DeviceClass | null;
   log(line: string): void;
   /** What the stamp carries as the revision of what a record holds; `QUESTION_PROJECTION` unless a suite says another. */
   projection?: number;
@@ -78,6 +87,7 @@ export class QuestionKind {
   readonly kind: StoreKind;
   readonly #deps: QuestionKindDeps;
   readonly #projection: number;
+  readonly #presses: QuestionPresses;
   /** The latest stamp call's binding: a read takes it before its first await. */
   #bound: Binding | null = null;
   #calls = 0;
@@ -87,6 +97,7 @@ export class QuestionKind {
   constructor(deps: QuestionKindDeps) {
     this.#deps = deps;
     this.#projection = deps.projection ?? QUESTION_PROJECTION;
+    const presses = (this.#presses = new QuestionPresses(deps));
     this.kind = {
       name: QUESTION_KIND,
       form: 'whole',
@@ -95,9 +106,12 @@ export class QuestionKind {
       read: () => this.read(),
       stub: (record) => stubOf(record),
       open: async (sha256) => (deps.on ? deps.source.ref(sha256) : null),
-      // M4 makes a Send a press; until then the kind takes none (both land together, behind a switch that is off)
-      admit: async () => (deps.on ? { ok: false, refusal: 'malformed' } : { ok: false, refusal: 'switched-off' }),
-      door: async () => ({ is: 'refusal', refusal: 'malformed' }),
+      // the road alone calls a kind's stage, known and door (test/endpoint/store-one-door.test.ts): handed on, not called
+      admit: presses.admit.bind(presses),
+      stage: presses.stage.bind(presses),
+      known: presses.known.bind(presses),
+      door: presses.door.bind(presses),
+      verdict: presses.verdict.bind(presses),
     };
   }
 
@@ -158,17 +172,19 @@ export class QuestionKind {
       for (const question of sheet.model.open) each[question.id] = await questionDigest(question);
       digests.set(sheet.storage, each);
     }
+    // QS12: the door's version for the status, asked at each read (no command while the sminos asked is installed)
+    const set = statusSet(await this.#presses.doorSet());
     // the root as that stamp call listed and stamped it: a record gone, made, or whose files moved (its keeper among them)
     // since makes this read one its source has moved on from
     const listed = await this.#deps.source.stamps();
     if (listed === null || bound.listed === null || JSON.stringify(listed) !== bound.listed) return null;
     // the synchronous step
     if (!this.#deps.records.linked() || !ownersRead.stands() || bound.membership === null || bound.membership !== this.#membership(owners)) return null;
-    return this.#records(sheets, digests, [...owners].sort(), bound.secret);
+    return this.#records(sheets, digests, [...owners].sort(), bound.secret, set);
   }
 
   /** The records of one read and the private counts, from the endpoint's records as they are in this step (QS4, QS5, QS8). */
-  #records(sheets: readonly QuestionSheetRead[], digests: ReadonlyMap<string, Record<string, string>>, machine: readonly string[], bound: string | null): KindRead | null {
+  #records(sheets: readonly QuestionSheetRead[], digests: ReadonlyMap<string, Record<string, string>>, machine: readonly string[], bound: string | null, set: number | null): KindRead | null {
     const { records: held } = this.#deps;
     const sent: StoreRecord[] = [];
     const privates = new Map<string, { owners: string[]; count: number; ids: Set<string> }>();
@@ -219,7 +235,7 @@ export class QuestionKind {
       .map((set) => ({ owners: set.owners, count: set.count, notices: [...set.ids].sort().slice(0, STORE_PRIVATE_NOTICES_MAX) }))
       .sort((a, b) => b.count - a.count || (a.owners.join(',') < b.owners.join(',') ? -1 : 1))
       .slice(0, STORE_PRIVATE_MAX);
-    return { form: 'whole', status: { on: true, set: null, private: counted }, records: ordered };
+    return { form: 'whole', status: { on: true, set, private: counted }, records: ordered };
   }
 
   /** QS9's membership part: every session held, its lane, access, resolved owners and project, with the machine's owners. */
