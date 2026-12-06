@@ -504,7 +504,7 @@ export class Endpoint implements EndpointModule {
               onSeen: (listener) => this.rl10.members.onSeen(listener),
             },
             machineOwners: () => this.#ownersRead(),
-            machineName: () => (this.#state?.enrolled ? this.#state.enrollment.name : null),
+            machineName: () => (this.#state?.enrolled ? (this.#state.enrollment?.name ?? null) : null),
             journalDir: () => {
               const state = this.#state;
               const of = state?.refusing === null ? state.storeOf() : null;
