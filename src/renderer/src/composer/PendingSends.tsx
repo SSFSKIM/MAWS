@@ -50,8 +50,8 @@ async function sendAgain(appSessionId: AppSessionId, send: PendingSend, client: 
 
 // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8): `sendAgain`, its mount's own Send again (the Peers
 // drill-in's goes back through its boundary, so through the peer's route as it is then); absent, the composer's, which
-// calls the session's port.
-export function PendingSends({ appSessionId, client = ipc, sendAgain: again }: { appSessionId: AppSessionId; client?: MawsBridge; sendAgain?: (send: PendingSend) => Promise<void> }) {
+// calls the session's port; null, none (an ended peer's lines, which nothing sends again).
+export function PendingSends({ appSessionId, client = ipc, sendAgain: again }: { appSessionId: AppSessionId; client?: MawsBridge; sendAgain?: ((send: PendingSend) => Promise<void>) | null }) {
   const held = useLaneA((s) => s.pendingSends.get(appSessionId) ?? NONE);
   const sends = held.filter((send) => send.hidden !== true); // a dismissed Queued one is kept, not drawn
   if (sends.length === 0) return null;
@@ -74,7 +74,7 @@ export function PendingSends({ appSessionId, client = ipc, sendAgain: again }: {
                       ? PENDING_SEND.refused(send.reason)
                       : PENDING_SEND.unconfirmed}
             </span>
-            {(send.state === 'refused' || send.state === 'unconfirmed') && (
+            {again !== null && (send.state === 'refused' || send.state === 'unconfirmed') && (
               <button type="button" className={BUTTON} onClick={() => void (again ? again(send) : sendAgain(appSessionId, send, client))}>
                 {PENDING_SEND.again}
               </button>

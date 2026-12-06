@@ -26,6 +26,7 @@
 // bubble, no Reply or Message, no blocked call's control, no Fork from here and no Edit above a compaction: those are
 // the tab's. A live peer's mount ('peer-live') keeps one act, a waiting request answered in its card; a read-only one
 // ('peer-read-only') draws a waiting request as a line, without its answer controls. Absent, the slot draws as before.
+// A peer's mount of another machine's session draws only while it was served for the reader and policy now (`PeerWaiting`).
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { useWorkingFolder } from '../../sessions/working-folder';
 import { lazy, Suspense, useEffect, useMemo } from 'react';
@@ -56,6 +57,9 @@ import { useRegisteredActions, useRegisteredRequestRenderer, type RegisteredRequ
 import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
 import { storeKeyOf, Transcript, type TranscriptProps } from './Transcript';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+import { useServedNow } from '../../sessions/share/served-for'; // Peers, scalpel-1#1
+import { QuietSpinner } from '../../ui/spinner'; // Peers, scalpel-1#1
+import { HYDRATION } from '../model/copy'; // Peers, scalpel-1#1
 const queueStore = readable(useQueueStore); // perf-under-load M7: read while shown (`useWhileShown`)
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
@@ -127,8 +131,26 @@ export interface TranscriptSlotProps {
   mount?: PeerMount; // Peers M3: a peer's conversation in the Peers tool; absent, the slot draws as before
 }
 
+/**
+ * Peers (the closing review's scalpel-1#1): a peer's mount of another machine's session, in the place of its transcript
+ * while that session was not served for the reader and its policy as they are now (`sessions/share/served-for.ts`).
+ */
+export function PeerWaiting({ className }: { className: string | undefined }) {
+  return (
+    <div role="status" aria-busy="true" data-hydration="loading" className={`flex items-center justify-center ${className ?? ''}`}>
+      <QuietSpinner label={HYDRATION.loading} />
+    </div>
+  );
+}
+
 export function TranscriptSlot(props: TranscriptSlotProps) {
   const remote = useRemoteLaneA(props.appSessionId); // P5 O9 M9
+  // Peers: another machine's session MAWS runs there draws from main's read of its record, which a tab of it keeps;
+  // a peer's mount of it waits for one made for the reader and policy now (a lane A one waits in its own slot, which
+  // holds its watch)
+  const served = useServedNow(props.appSessionId);
+  const elsewhere = isAddress(props.appSessionId) && machineOf(props.appSessionId) !== ipc.localMachine;
+  if (!remote && props.mount !== undefined && elsewhere && !served) return <PeerWaiting className={props.className} />;
   if (!remote) return <LocalTranscriptSlot {...props} />;
   if (props.agentId !== undefined) return <RemoteAgentSlot {...props} agentId={props.agentId} />;
   return (
