@@ -602,10 +602,10 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
       expect(app.welcomed()).toBe(true);
       app.ready();
       const open = await app.request('taskBoard.board', {}, 60_000);
-      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true });
+      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true, defers: true, dismisses: true });
       expect((open.value as { board: { tasks: Array<{ id: string }> } }).board.tasks.map((task) => task.id)).toEqual(['t1', 't3']);
       const closed = await app.request('taskBoard.closed', {}, 60_000);
-      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true });
+      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true, defers: true, dismisses: true });
       expect((closed.value as { board: { tasks: Array<{ id: string; state: string }> } }).board.tasks.map((task) => [task.id, task.state])).toEqual([['t2', 'declined']]);
     } finally {
       app.destroy();
