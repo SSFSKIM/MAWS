@@ -42,6 +42,10 @@ export interface QuestionCardProps {
   queuedHere?: boolean; // the queued answer on the question is one this surface sent: a compact card mounted over it starts open
   live?: boolean | null; // whether a process holds the session (its summary's `live`); absent or null: not known. A queued answer reads stopped only when false
   tooLarge?: boolean; // a remote view's stub: its header and the sentence, nothing to act on
+  // C9's E11: false while the surface stays mounted out of view (a page over the side column, the column collapsed); an
+  // HTML preview's frame is then unmounted, its address released, and minted anew in view. The frame part measures
+  // nearness inside the surface's scroller alone, so it cannot see this. Absent: in view
+  inView?: boolean;
   // The person's act, as an update of the draft as it stands when applied (undefined: none; null: none after it): a
   // field's edit changes that field of it, so an image or another edit applied first stays.
   onDraft(update: (current: QuestionDraft | undefined) => QuestionDraft | null): void;
@@ -182,7 +186,7 @@ function useRootRing(onRootFocus?: () => void) {
   };
 }
 
-export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', queuedHere = false, live = null, tooLarge = false, onDraft, onDismiss, onRetract, onAttach }: QuestionCardProps) {
+export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', queuedHere = false, live = null, tooLarge = false, inView = true, onDraft, onDismiss, onRetract, onAttach }: QuestionCardProps) {
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const [held, setHeld] = useState<string | null>(null); // C9's E10: the option whose preview holds the focus
@@ -426,7 +430,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
                 >
                   <span className="text-fg-muted">{preview.label}</span>
                   {isHtmlPreview(preview) ? (
-                    <HtmlPreview key={preview.label} html={preview.preview ?? ''} n={question.options.indexOf(preview) + 1} host={frameHost} />
+                    inView && <HtmlPreview key={preview.label} html={preview.preview ?? ''} n={question.options.indexOf(preview) + 1} host={frameHost} />
                   ) : (
                     <SheetMarkdown markdown={preview.preview ?? ''} references={question.references} host={host} onReference={openReference} {...asker} />
                   )}

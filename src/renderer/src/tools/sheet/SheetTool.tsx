@@ -173,7 +173,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
     return (
       <>
         {others}
-        <SessionSheet model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} />
+        <SessionSheet model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} inView={visible} />
       </>
     );
   }
