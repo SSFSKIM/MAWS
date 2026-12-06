@@ -812,6 +812,7 @@ To every window: `peers.changed`, `{ revision: number; reader: boolean }` (§3);
 | a row's state | Working · Stopped · the waiting word its request has, as an Agents row's (nothing for idle) |
 | a row's disclosure, closed | (+N) |
 | the empty tool | No peer sessions |
+| the list before its first answer (M5's fix) | Reading peers… |
 | a spawner not shown | Started by a session not shared with you |
 | the listing could not be read | Peers could not be read · Try again (the reason under it) |
 | sminos is older than S1 | Peers needs a newer sminos |
@@ -907,6 +908,7 @@ Not the owner's; each is for the session named.
     - 16's first sentence: `src/renderer/src/tools/peers/drill-in.test.tsx`, "shows a late refusal of an unconfirmed send with its words; its Send again goes by the route as it is then, and starts no engine".
     - 16, a wake past its bound: `src/services/peers/send.test.ts`, "gives a command that records and then runs past its bound as unknown, and never runs it again". `src/renderer/src/tools/peers/drill-in.test.tsx`, "shows sminos's refusal in its words and puts the text back, and a wake whose fate is unknown sends nothing again until Send again".
     - 17's second half: `src/services/peers/send.real.test.ts` (on the Mac lane, against a real sminos), "records nothing for a seatless thread gone from here while another machine holds a session of its id, and says so in sminos's words".
+53. **2026-12-06, the first Peers shown after a launch drew nothing (found in M5's sitting; fixed by the landing session, master `8cc53e0a4`).** The app never called `connectPeers`, so the store connected on first use, inside `showPeers` → `watch()` → `clientOf()` → `connectPeers()`, and `connectPeers` began with `reset()`. That reset dropped the session the first show had just registered, so main's `peers.list` answer was dropped as one for no shown session (`place()`), and nothing asked again. The first Peers shown after each launch stayed empty and busy; later shows worked. It shipped from M2 (`e56017c7e`) in master `e2c77e993` and `49a27144c`, and the owner met it in the sitting with closing and reopening as the workaround. Every store test called `connectPeers(fake)` first, so none went through the store's first use as the app does. *Fixed:* the store's first use attaches the window's client without a reset. *Changed with it:* the list says "Reading peers…" before its first answer, where M2 drew nothing, so a list that has not been answered is no longer shown the same as an empty one. *Not Peers:* in the same sitting a remote session MAWS keeps no record of (a bare `--bg` session on the mini) showed an empty card column. That is the summary's own limit, which draws its cards only from a record (UX wave U8b M4), and its remedy is the owner's to choose.
 
 ## Outcomes & Retrospective
 

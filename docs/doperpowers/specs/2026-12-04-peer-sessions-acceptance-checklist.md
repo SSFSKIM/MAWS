@@ -5,7 +5,8 @@ turns each item into steps a person does in MAWS on the MacBook, with what they 
 carries M3 and M4. Do part A in one sitting. Parts B and C need the mini and a VM. Part D is run by an agent. Part E is
 proven by tests and is listed for completeness.
 
-**To open Peers:** in a session's side panel, open the **More surfaces** menu (or the "+" menu) and choose **Peers**.
+**To open Peers:** in the session's title bar, open the **…** button (More surfaces) and choose **Peers**; once a tool
+tab is open in the side panel, its **+** menu offers Peers too.
 The steps put the commands a session runs in quotes, typed to that session as a message, for example: *Run:
 `sminos spawn helper - <<< "say hello, then wait for me"`*.
 
