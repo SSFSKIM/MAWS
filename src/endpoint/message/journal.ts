@@ -26,7 +26,9 @@
 //
 // MS17: it also keeps each reply the words door applied, once by the press's key, on a stream of its own (the session's
 // writer for an audience of one, the replier: `streamWriter(base, [member])`), numbered by the press's recorded time in
-// milliseconds, or next above the highest it keeps of that stream where that is higher, in the project's file beside the messages, under the same thirty days, bound a project and removal.
+// milliseconds, or next above the highest it keeps of that stream where that is higher, in the project's file beside
+// the messages, under the same thirty days and removal. The project's bound counts and drops messages alone: a reply is
+// dropped only by its thirty days, earliest-recorded first, so no number it was given is freed while a lower one stays.
 // A reply's line holds `member` and `key` where a message's holds `from`, `src` and `notice`, each closed, so neither is
 // ever read as the other. A reply never changes once journaled.
 //
@@ -282,14 +284,16 @@ export class MessageJournal {
   }
 
   /**
-   * Writes `journaled` into its project's file, dropping the oldest past the project's bound, and holds it: true once
-   * written. False where it lapsed already, would itself be the oldest dropped, or was not written.
+   * Writes `journaled` into its project's file, dropping the oldest messages past the project's bound (which counts
+   * messages alone, MS17), and holds it: true once written. False where it lapsed already, would itself be the oldest
+   * message dropped, or was not written.
    */
   #keep(journaled: Entry, now: number): boolean {
     if (lapsesAt(journaled) <= now) return false;
     const held = this.#held!;
     const kept = [...(held.projects.get(journaled.project) ?? []), journaled];
-    const dropped = kept.length > MESSAGE_KEPT_MAX ? [...kept].sort(older).slice(0, kept.length - MESSAGE_KEPT_MAX) : [];
+    const messages = kept.filter((e) => !isReply(e));
+    const dropped = messages.length > MESSAGE_KEPT_MAX ? messages.sort(older).slice(0, messages.length - MESSAGE_KEPT_MAX) : [];
     if (dropped.includes(journaled)) return false;
     const after = dropped.length === 0 ? kept : kept.filter((m) => !dropped.includes(m));
     const name = journalFileName(journaled.project);
@@ -315,7 +319,7 @@ export class MessageJournal {
   /**
    * MS17: keeps a reply the words door applied, once by its press's key, on the session's stream for its replier,
    * numbered by its recorded time in milliseconds or next above the highest number that stream holds, whichever is higher. True where it is kept now or was already; false where it could not be
-   * (not readable, out of MS4's shape, past its thirty days or the project's bound, or not written): the caller waits.
+   * (not readable, out of MS4's shape, past its thirty days, or not written): the caller waits.
    */
   takeReply(reply: ReplyTaken, now: number): boolean {
     if (!this.readable()) return false;

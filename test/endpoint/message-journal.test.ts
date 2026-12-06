@@ -570,27 +570,43 @@ describe('a reply kept (MS17)', () => {
     expect(w.open().readable()).toBe(false);
   });
 
-  it('never numbers a reply at a number a reply dropped by the project’s bound, or lapsed, was given', async () => {
+  it('drops no reply by the project’s bound, which counts messages alone, so no number a reply holds is given again', async () => {
     const w = await world();
     const stream = streamWriter(writer(SESSION), [MEMBER]);
-    w.journal.takeReply(reply('reply-key-1'), T0);
-    // the project fills with messages of another session, newer than the reply, until the bound drops it
-    const line = (seq: number) => JSON.stringify({ v: 1, project: PROJECT, writer: writer(SECOND), seq, session: SECOND, from: '', text: `Message ${seq}.`, at: new Date(T0 + 1).toISOString(), src: null, journaled: new Date(T0 + 1).toISOString(), notice: null });
+    const at = (ms: number) => new Date(ms).toISOString();
+    // a reply recorded at T0 journaled first, and one recorded earlier, at T0 - 2, journaled on a retry: above it
+    expect(w.journal.takeReply(reply('reply-key-1', { at: at(T0) }), T0)).toBe(true);
+    expect(w.journal.takeReply(reply('reply-key-2', { at: at(T0 - 2) }), T0 + 1)).toBe(true);
+    expect(replies(w.journal)).toEqual([[PROJECT, stream, [['reply-key-1', T0], ['reply-key-2', T0 + 1]]]]);
+    // the project fills to its bound with another session's messages, newer than both replies
+    const line = (seq: number) => JSON.stringify({ v: 1, project: PROJECT, writer: writer(SECOND), seq, session: SECOND, from: '', text: `Message ${seq}.`, at: at(T0 + 10), src: null, journaled: at(T0 + 10), notice: null });
     fs.appendFileSync(join(w.journalDir, journalFileName(PROJECT)), Array.from({ length: MESSAGE_KEPT_MAX - 1 }, (_, i) => `${line(i + 1)}\n`).join(''));
     const journal = w.open();
-    expect(journal.take(host(MESSAGE_KEPT_MAX, { ts: new Date(T0 + 1).toISOString() }, SECOND), NEWS, T0 + 2)).toBe(true);
-    expect(journal.replyStreams()).toEqual([]); // the reply was the oldest, and went
-    // the next reply on that stream is numbered above the one dropped, which the hub may still hold
-    expect(journal.takeReply(reply('reply-key-2', { at: new Date(T0 + 2).toISOString() }), T0 + 3)).toBe(true);
-    expect(replies(journal)).toEqual([[PROJECT, stream, [['reply-key-2', T0 + 2]]]]);
-    expect(journal.takeReply(reply('reply-key-3', { at: new Date(T0 + 4).toISOString() }), T0 + 4)).toBe(true);
-    expect(replies(journal)).toEqual([[PROJECT, stream, [['reply-key-2', T0 + 2], ['reply-key-3', T0 + 4]]]]);
-    // lapsed whole, the stream does not start again at a low number
-    journal.prune(T0 + 4 + MESSAGE_KEPT_MS);
-    expect(journal.replyStreams()).toEqual([]);
-    const later = T0 + 5 + MESSAGE_KEPT_MS;
-    expect(journal.takeReply(reply('reply-key-4', { at: new Date(later).toISOString() }), later)).toBe(true);
-    expect(replies(journal)).toEqual([[PROJECT, stream, [['reply-key-4', later]]]]);
+    expect(journal.take(host(MESSAGE_KEPT_MAX, { ts: at(T0 + 10) }, SECOND), NEWS, T0 + 11)).toBe(true);
+    // past it, the oldest message goes, and neither reply
+    expect(journal.take(host(MESSAGE_KEPT_MAX + 1, { ts: at(T0 + 11) }, SECOND), NEWS, T0 + 12)).toBe(true);
+    expect(seqs(journal)[0]![2]).toHaveLength(MESSAGE_KEPT_MAX);
+    expect(replies(journal)).toEqual([[PROJECT, stream, [['reply-key-1', T0], ['reply-key-2', T0 + 1]]]]);
+    // a full project still takes a reply, recorded between the two, and numbers it above both
+    expect(journal.takeReply(reply('reply-key-3', { at: at(T0 - 1) }), T0 + 13)).toBe(true);
+    expect(replies(journal)).toEqual([[PROJECT, stream, [['reply-key-1', T0], ['reply-key-2', T0 + 1], ['reply-key-3', T0 + 2]]]]);
+    expect(seqs(journal)[0]![2]).toHaveLength(MESSAGE_KEPT_MAX);
+    expect(replies(w.open())).toEqual(replies(journal));
+  });
+
+  it('drops replies by their thirty days alone, earliest-recorded first, and a later press numbers above every number the stream held', async () => {
+    const w = await world();
+    const stream = streamWriter(writer(SESSION), [MEMBER]);
+    const at = (ms: number) => new Date(ms).toISOString();
+    w.journal.takeReply(reply('reply-key-1', { at: at(T0) }), T0);
+    w.journal.takeReply(reply('reply-key-2', { at: at(T0 - 2) }), T0 + 1); // numbered T0 + 1, recorded earliest
+    w.journal.prune(T0 - 2 + MESSAGE_KEPT_MS);
+    expect(replies(w.journal)).toEqual([[PROJECT, stream, [['reply-key-1', T0]]]]);
+    w.journal.prune(T0 + MESSAGE_KEPT_MS);
+    expect(w.journal.replyStreams()).toEqual([]);
+    const later = T0 + 1 + MESSAGE_KEPT_MS;
+    expect(w.journal.takeReply(reply('reply-key-3', { at: at(later) }), later)).toBe(true);
+    expect(replies(w.journal)).toEqual([[PROJECT, stream, [['reply-key-3', later]]]]);
   });
 
   it('drops a reply thirty days after its press, and keeps none pressed that long ago', async () => {

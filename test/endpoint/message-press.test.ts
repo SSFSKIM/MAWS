@@ -213,12 +213,12 @@ async function world(options: { registry?: string } = {}) {
   };
 
   let recorded = Date.parse(SIGNER_NOW);
-  /** A reply to `to` (TERMINAL unless given) by the owner's Mac or the other member's, recorded at the hub (in the millisecond of the press before it, where `sameMs`); `over` lays fields over the press. */
-  const press = async (to = TERMINAL, by: 'owner' | 'other' = 'owner', over: Record<string, unknown> = {}, sameMs = false) => {
+  /** A reply to `to` (TERMINAL unless given) by the owner's Mac or the other member's, recorded at the hub (at `recordedAt` where given, else a millisecond after the press before it); `over` lays fields over the press. */
+  const press = async (to = TERMINAL, by: 'owner' | 'other' = 'owner', over: Record<string, unknown> = {}, recordedAt?: number) => {
     const line = { v: 1, key: randomUUID(), act: 'reply', session: to, text: 'Yes, push it once the tests pass.' };
     const fields = { key: nextKey('reply-key'), kind: 'message', record: null, bound: null, bytes: [], lines: [line], ...over } as Parameters<typeof s.native>[0];
     const signed = by === 'owner' ? await s.native(fields) : await s.native({ ...fields, member: SIGNER_OTHER, device: 'dev-other-mac' }, s.keys.otherChannel);
-    const at = new Date(sameMs ? recorded : (recorded += 1)).toISOString();
+    const at = new Date(recordedAt ?? (recorded += 1)).toISOString();
     hub.record({ press: signed, recorded: at });
     return { key: signed.key, line, signed, at };
   };
@@ -612,37 +612,43 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
     expect(replies(w)).toHaveLength(1);
   });
 
-  it('numbers a reply above one the project’s bound dropped unseen: the hub takes it as new, and the dropped one as gone', async () => {
+  it('drops no reply by the project’s bound: a reply recorded between two kept ones, the project full, takes a number the hub does not hold', async () => {
     const w = await world();
+    const t = Date.parse(SIGNER_NOW) + 100;
+    const keyOf = (r: StoreRecord) => (r.body.reply as { key: string }).key;
+    const seqOf = (key: string) => replies(w).find((r) => keyOf(r) === key)?.envelope.stream?.seq;
+    // a reply recorded at t journaled first, then one recorded at t - 2 handed later, journaled above it
     const first = w.start();
-    const a = await w.press();
+    const x = await w.press(TERMINAL, 'owner', {}, t);
     first.d.connect();
-    await until(() => answered(w.fate(a.key)) && replies(w).length === 1, 'reply A on the hub');
+    await until(() => answered(w.fate(x.key)) && replies(w).length === 1, 'reply X on the hub');
+    const y = await w.press(TERMINAL, 'owner', {}, t - 2);
+    first.d.connect();
+    await until(() => answered(w.fate(y.key)) && replies(w).length === 2, 'reply Y on the hub');
+    expect([seqOf(x.key), seqOf(y.key)]).toEqual([t, t + 1]);
     await first.stop();
-    // with no daemon, so with no list between: the project fills with a held-nowhere session's messages, newer than A,
-    // until the bound drops A
+    // with no daemon, the project fills past its bound with a held-nowhere session's messages, newer than both
     const state = first.d.state.current;
     const dir = state.messageJournalDir(state.storeOf()!);
     const unheld = `${MACHINE}/${UNHELD}`;
-    const message = (seq: number) => JSON.stringify({ v: 1, project: PROJECT, writer: unheld, seq, session: UNHELD, from: '', text: `Report ${seq}.`, at: a.at, src: null, journaled: new Date(w.now()).toISOString(), notice: null });
-    appendFileSync(join(dir, journalFileName(PROJECT)), Array.from({ length: MESSAGE_KEPT_MAX - 1 }, (_, i) => `${message(i + 1)}\n`).join(''));
+    const ts = new Date(t + 10).toISOString();
+    const message = (seq: number) => JSON.stringify({ v: 1, project: PROJECT, writer: unheld, seq, session: UNHELD, from: '', text: `Report ${seq}.`, at: ts, src: null, journaled: ts, notice: null });
+    appendFileSync(join(dir, journalFileName(PROJECT)), Array.from({ length: MESSAGE_KEPT_MAX }, (_, i) => `${message(i + 1)}\n`).join(''));
     const journal = new MessageJournal({ dir, log: () => {} });
-    expect(journal.take({ project: PROJECT, session: UNHELD, event: { kind: 'message', writer: unheld, seq: MESSAGE_KEPT_MAX, text: 'Last.', from: '', ts: a.at, src: null } }, { news: false, private: false }, w.now())).toBe(true);
-    expect(journal.replyStreams()).toEqual([]);
-    const b = await w.press();
+    expect(journal.take({ project: PROJECT, session: UNHELD, event: { kind: 'message', writer: unheld, seq: MESSAGE_KEPT_MAX + 1, text: 'Last.', from: '', ts, src: null } }, { news: false, private: false }, w.now())).toBe(true);
+    expect(journal.replyStreams()[0]!.replies.map((r) => r.key)).toEqual([x.key, y.key]);
+    // a reply recorded at t - 1, the project full: taken, above both, and neither is dropped
+    const z = await w.press(TERMINAL, 'owner', {}, t - 1);
     w.start();
-    await until(() => answered(w.fate(b.key)) && replies(w).some((r) => (r.body.reply as { key: string }).key === b.key), 'reply B on the hub');
-    await until(() => replies(w).length === 1, 'reply A gone from the hub');
-    const [kept] = replies(w);
-    expect(kept!.body.reply).toEqual({ key: b.key, at: b.at, text: b.line.text });
-    expect(kept!.envelope.stream).toEqual({ project: PROJECT, writer: replyWriter(TERMINAL), seq: Date.parse(b.at) });
-    expect(Date.parse(b.at)).toBeGreaterThan(Date.parse(a.at));
+    await until(() => answered(w.fate(z.key)) && replies(w).length === 3, 'reply Z on the hub');
+    expect([seqOf(x.key), seqOf(y.key), seqOf(z.key)]).toEqual([t, t + 1, t + 2]);
+    expect(replies(w).find((r) => keyOf(r) === z.key)!.body.reply).toEqual({ key: z.key, at: z.at, text: z.line.text });
   });
 
   it('numbers two replies recorded in the same millisecond apart', async () => {
     const w = await world();
     const a = await w.press();
-    const b = await w.press(TERMINAL, 'owner', {}, true);
+    const b = await w.press(TERMINAL, 'owner', {}, Date.parse(a.at));
     expect(b.at).toBe(a.at);
     w.start();
     await until(() => answered(w.fate(a.key)) && answered(w.fate(b.key)) && replies(w).length === 2, 'both replies on the hub');
