@@ -60,9 +60,13 @@ export async function acc14Diag(userData: string, pid: number): Promise<void> {
     const bundles = jsUnder(join(ROOT, 'out', 'main'));
     const declared = bundles.flatMap((bundle) => [...declaredNames(bundle)]);
     console.log(`[acc14] owners ${JSON.stringify(await heapOwners(snapshot, { top: 80, names: vettedNames([...declared, ...zodNames()]) }))}`);
+    const flushFile = join(dir, 'acc14-flush.json');
+    const flushUntil = Date.now() + 60_000;
+    while (!existsSync(flushFile) && Date.now() < flushUntil) await sleep(500);
+    console.log(`[acc14] flush ${existsSync(flushFile) ? readFileSync(flushFile, 'utf8') : '"none within 60 s"'}`);
   } catch (error) {
     console.log(`[acc14] failed ${JSON.stringify(error instanceof Error ? error.message : String(error))}`);
   } finally {
-    for (const file of [snapshot, `${snapshot}.partial`, statsFile, join(dir, 'acc14-request')]) rmSync(file, { force: true });
+    for (const file of [snapshot, `${snapshot}.partial`, statsFile, join(dir, 'acc14-request'), join(dir, 'acc14-flush.json')]) rmSync(file, { force: true });
   }
 }
