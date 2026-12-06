@@ -40,12 +40,12 @@
 import * as z from 'zod';
 import { ATTACHED_KINDS } from '@shared/attached-files/kinds';
 import { codePoints, hasLoneSurrogate } from '@shared/sheet/text';
+import { DATE, isCalendarDay } from './day';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TASK_ID = /^t[1-9][0-9]*$/;
 const OUTCOME_KEY = /^t[1-9][0-9]*\.[1-9][0-9]*$/;
 const TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
-const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const TAG = /^[a-z0-9-]{1,32}$/;
 const AGENT_ID = /^[A-Za-z0-9_.@-]{1,128}$/;
 const AGENT_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -103,12 +103,7 @@ export const setTakesDefer = (set: number | undefined): boolean => set !== undef
 // The set's version 8: a day as the pin writes it, YYYY-MM-DD. Whether it has come is never the model's to say (§41).
 const Day = z.string().regex(DATE);
 
-/** Whether a YYYY-MM-DD is a day the calendar has: what a `defer` line's `until` is held to before the door sees it. */
-export const isCalendarDay = (value: string): boolean => {
-  if (!DATE.test(value) || Number(value.slice(0, 4)) < 1) return false;
-  const day = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value;
-};
+export { isCalendarDay }; // ./day.ts's, which imports nothing, so the live rigs' notice reader can load it
 
 /** The set's version from which the door takes a `dismiss` and a reader gives who closed a task (B8's M5). */
 export const SET_DISMISS = 9;

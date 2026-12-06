@@ -14,7 +14,7 @@
 // session's reopen, each by the pin's own pattern; neither quotes any words, so each is read with none.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isCalendarDay } from '../../src/shared/task-board/model';
+import { isCalendarDay } from '../../src/shared/task-board/day';
 
 const TEXTS = join(__dirname, '../fixtures/task-board/set/grammar/texts.md');
 
