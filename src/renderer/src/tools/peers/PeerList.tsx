@@ -9,7 +9,8 @@
 // against the panel's session at every depth. The spawner's row has no
 // disclosure: what it spawned is the shown session and its siblings, which its own Peers lists.
 //
-// Nothing is drawn before the first answer; a listing that could not be read says which failure it is, with Try again
+// Before the first answer it says it is reading (a cold read of sminos's listing takes seconds, and a blank body reads as
+// broken); a listing that could not be read says which failure it is, with Try again
 // (none for a sminos older than S1, which an update mends, and the list returns by itself); it never shows an empty
 // list for a list it could not read. Empty, the tool says so in words.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -54,7 +55,13 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
     if (scroller.current) scroller.current.scrollTop = restoreTo;
   }, [restoreTo]);
 
-  if (answer === undefined) return <div data-view="list" aria-busy="true" className="h-full" />;
+  if (answer === undefined) {
+    return (
+      <p data-view="list" aria-busy="true" className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">
+        {PEERS_COPY.reading}
+      </p>
+    );
+  }
   if (!answer.ok) return <Failure read={answer} retry={() => retryPeers(appSessionId, appSessionId)} />;
   const tree: Tree = { appSessionId, machine: machineOf(appSessionId), inView, open, ...(onOpen && { onOpen }) };
   const started = answer.spawned.filter((peer) => peer.state !== 'ended');

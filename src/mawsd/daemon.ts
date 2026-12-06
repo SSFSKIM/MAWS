@@ -553,7 +553,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     // again from the need, and a host that is not streaming is sent a ping, which the supervisor holds while the host
     // starts or closes and for which it launches a parked one.
     needEngine: () => {
-      clocks.engineNeeded();
+      clocks.engineNeeded(true); // it waits on the next host: one that comes up past the idle time has it from its ready
       if (hosts.streaming('engine-host')) return;
       log(`[spine] a command waits on the engine host, which is ${hosts.parked('engine-host') ? 'parked' : hosts.snapshot('engine-host').state}: waking it`);
       void hosts.dispatch('engine-host', 'engine.ping', undefined).then((result) => {
