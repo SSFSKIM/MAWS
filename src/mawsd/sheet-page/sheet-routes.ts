@@ -51,6 +51,7 @@ export function createSheetRoutes(deps: SheetRoutesDeps): (route: SheetRoute, re
   // disagrees with the first ends the response short of its length, which the page's script reads as a failure.
   async function video(session: string, hash: string, res: ServerResponse): Promise<void> {
     const service = await deps.sheets.service();
+    if (res.destroyed) return; // its client left while the service was had: no page is read for it
     const first = await service.file(session, hash, 0, ATTACHED_PAGE_BYTES);
     if (!first.ok) return first.why === 'gone' ? refuse(res, refusal(404)) : json(res, 503, { why: 'failed' });
     let page = Buffer.from(first.content, 'base64');

@@ -152,19 +152,26 @@ export type SheetQuestion = z.infer<typeof SheetQuestionSchema>;
  * Track V sends none).
  */
 export function filesOf(question: Pick<SheetQuestion, 'references' | 'videos'>): SheetFile[] {
-  const known = (question.videos ?? [])
+  // Every entry with a place holds it, known or not, so dropping an unknown one moves nothing it stood among (the review
+  // of M5); one with no place stands nowhere
+  const placed = (question.videos ?? [])
     .flatMap((entry) => {
+      const place = Int1.safeParse(entry.place);
+      if (!place.success) return [];
       const read = SheetVideoSchema.safeParse({ changed: null, ...entry });
-      return read.success ? [read.data] : [];
+      return [{ place: place.data, video: read.success ? read.data : null }];
     })
     .sort((a, b) => a.place - b.place);
-  const files: SheetFile[] = [];
-  for (let r = 0, v = 0; r < question.references.length || v < known.length; ) {
-    if (v < known.length && (known[v]!.place <= files.length + 1 || r === question.references.length)) files.push(known[v++]!);
-    else files.push(question.references[r++]!);
+  const laid: (SheetFile | null)[] = [];
+  for (let r = 0, v = 0; r < question.references.length || v < placed.length; ) {
+    if (v < placed.length && (placed[v]!.place <= laid.length + 1 || r === question.references.length)) laid.push(placed[v++]!.video);
+    else laid.push(question.references[r++]!);
   }
-  return files;
+  return laid.filter((file): file is SheetFile => file !== null);
 }
+
+/** Whether `hash` is one an open question's video carries, a video this build knows or not (E4): never a body's. */
+export const isVideoHash = (model: Pick<SheetModel, 'open'>, hash: string): boolean => model.open.some((question) => (question.videos ?? []).some((entry) => entry.sha256 === hash));
 
 // A pending outcome: the record holds it whole; the model cuts its question's strings and adds `places` (I4 step 7).
 const outcome = <Q extends z.ZodType, A extends z.core.$ZodLooseShape>(snapshot: Q, answer: A) => {

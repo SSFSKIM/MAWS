@@ -11,7 +11,7 @@ import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import type { HandlerContext } from '@shared/ipc/client';
 import type { SheetFileRead } from '@shared/sheet/model';
 import { startSheet, stopSheets, wired } from '../../../test/support/sheet-clients';
-import { SHEET_FIXTURES, seedRecord, type StoredState } from '../../../test/support/sheet-records';
+import { SHEET_FIXTURES, closedDismissed, rewriteState, seedRecord, type StoredState } from '../../../test/support/sheet-records';
 import { readVideo } from './files';
 import { readRecord } from './reader';
 
@@ -146,6 +146,17 @@ describe('sheet.file for a window of this machine', () => {
     expect(await file(MOV)).toEqual({ ok: false, why: 'gone' });
   });
 
+  it('admits each page by the record as the disk holds it: a question dismissed since the last read is gone at once, its file still there', async () => {
+    const { home, handlers, client } = startSheet(seedLong);
+    const file = ask(handlers, LOCAL(client));
+    expect(await file(LONG_HASH, 0)).toMatchObject({ ok: true, bytes: LONG.length }); // the read the service holds
+    // the person dismisses q3; nothing removes its videos/ (the sminos side's row 13), and no poll has run yet
+    rewriteState(home, SESSION, closedDismissed('q3', 'page-c9d15e05', '2026-12-06T11:00:00.000Z'));
+    expect(await file(LONG_HASH, ATTACHED_PAGE_BYTES)).toEqual({ ok: false, why: 'gone' });
+    expect(await file(MOV)).toEqual({ ok: false, why: 'gone' });
+    expect(readFileSync(join(record(home), 'videos', LONG_HASH)).length).toBe(LONG.length);
+  });
+
   it('checks the length and the type at every page: a file replaced between two pages answers gone for the next', async () => {
     const { home, handlers, client } = startSheet(seedLong);
     const file = ask(handlers, LOCAL(client));
@@ -220,6 +231,8 @@ describe('sheet.body and a video’s hash (E4)', () => {
       expect(await body(TEXT)).toMatchObject({ kind: 'text' });
       for (const ref of [MP4, MOV, WEBM]) expect(await body(ref), ref).toMatchObject({ kind: 'gone' });
     }
+    // the phone's: not allowed, which the endpoint answers class, where the service's own refusal would be a body gone
+    for (const ref of [MP4, MOV, WEBM]) expect(wired('sheet.cardsBody', await handlers.get('sheet.cardsBody')!({ session: SESSION, ref }, claim('web-cards'))), ref).toMatchObject({ allowed: false });
     // the WebM no longer among q3's videos: its hash is the image reference's alone, and is served
     const NEXT = '5eed0000-0000-4000-8000-0000000000c8';
     seedRecord(home, 'mixed-video', 'before', NEXT, (state) => {

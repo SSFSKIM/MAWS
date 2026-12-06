@@ -103,7 +103,7 @@ export async function readBody(record: string, dir: 'refs' | 'uploads' | 'texts'
 }
 
 export const FILE_GONE: SheetFileRead = { ok: false, why: 'gone' };
-const FILE_FAILED: SheetFileRead = { ok: false, why: 'failed' };
+export const FILE_FAILED: SheetFileRead = { ok: false, why: 'failed' };
 
 /**
  * A page of a video of the record (the question sheet's C9, Track V, E3), `<record>/videos/<sha256>` as the model names

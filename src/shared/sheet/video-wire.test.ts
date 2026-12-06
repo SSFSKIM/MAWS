@@ -62,6 +62,17 @@ describe('filesOf', () => {
     ];
     expect(hashes(filesOf(question([TEXT], entries)))).toEqual([TEXT.sha256, '5'.repeat(64)]);
   });
+
+  it('lays every entry out by its place before it leaves one out, so the files that remain keep their order', () => {
+    // an unknown video at 1, a known one at 2, the text reference at 3: the text reference stays after the known video
+    const unknown = video({ place: 1, mediaType: 'video/x-matroska', sha256: 'c'.repeat(64) });
+    const known = video({ place: 2, sha256: '2'.repeat(64) });
+    expect(hashes(filesOf(question([TEXT], [unknown, known])))).toEqual(['2'.repeat(64), TEXT.sha256]);
+    expect(hashes(filesOf(question([TEXT, IMAGE], [known, unknown])))).toEqual(['2'.repeat(64), TEXT.sha256, IMAGE.sha256]);
+    // an entry with no place stands nowhere: the rest are laid out as if it were not there
+    const placeless = Object.fromEntries(Object.entries(video({ sha256: 'd'.repeat(64) })).filter(([key]) => key !== 'place'));
+    expect(hashes(filesOf(question([TEXT, IMAGE], [placeless, video({ place: 2, sha256: '2'.repeat(64) })])))).toEqual([TEXT.sha256, '2'.repeat(64), IMAGE.sha256]);
+  });
 });
 
 // A build before Track V copies a stored question whole: its videos as the record holds them, no `changed`; a later build

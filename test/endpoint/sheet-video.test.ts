@@ -8,7 +8,7 @@
 // of `videos/`. And `sheet.file`, which reads a video's bytes, is offered to none of them, the owner's devices included:
 // the service's `file` is never asked.
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seedRecord, type StoredState } from '../support/sheet-records';
@@ -42,6 +42,7 @@ const S = '5eed0000-0000-4000-8000-000000000c90';
 const PIN_MP4 = 'e897f04dafca4f8208b128734f8ee6d895286132e5f8a6fbc0ff66292722fd45';
 const MOV = 'cb0c9e56eea53a7b0333ba326c127d7f48c06865eb520c393cde883c8b6e756f';
 const TEXT = '0d4d6c95334d7c788ba001a08253f64e92cef08eaceeece0635e371ea9855066'; // q3's text reference
+const PNG = '36c907715b80d7cdad0e196256966a3353b771387aefb1116d8769dacc81b675'; // q3's image reference
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 describe('a video’s hash at the sealed entrances (L10)', () => {
@@ -71,6 +72,25 @@ describe('a video’s hash at the sealed entrances (L10)', () => {
       for (const ref of [sha(video), MOV]) expect(await device.body(S, { ref }), `${who} ${ref}`).toEqual(refused);
       expect(opened.filter((path) => path.includes(`/${S}/videos`)), who).toEqual([]);
     }
+  });
+
+  it('is class to the owner’s phone where a reference carries a video’s hash too, and a reference whose file is missing is still gone', async () => {
+    const w = await sheetWorld();
+    const { B, bw } = w.org;
+    const record = join(w.home, 'sheet', S);
+    // q3's image reference given the QuickTime video's hash, its bytes a PNG's under refs/: the references alone admit it
+    const shadow = (state: StoredState): StoredState => ({
+      ...state,
+      questions: state.questions.map((q) => (q.id === 'q3' ? { ...q, references: (q.references as Record<string, unknown>[]).map((r) => (r.sha256 === PNG ? { ...r, sha256: MOV } : r)) } : q)),
+    });
+    seedRecord(w.home, 'mixed-video', 'before', S, shadow);
+    writeFileSync(join(record, 'refs', MOV), readFileSync(join(record, 'refs', PNG)));
+    w.records.set({ lane: 'A', session: S, owners: [B], shares: [] });
+    const phone = await w.open(bw, B);
+    expect(await phone.body(S, { ref: MOV })).toEqual({ ok: false, code: 'class' });
+    // the control: a reference of the question whose file is gone is a body that is gone, as before
+    rmSync(join(record, 'refs', TEXT));
+    expect(await phone.body(S, { ref: TEXT })).toMatchObject({ ok: true, output: { kind: 'gone' } });
   });
 });
 

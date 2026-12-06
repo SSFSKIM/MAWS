@@ -21,12 +21,12 @@ import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
 import type { EventPayload } from '@shared/ipc/schema';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
-import { SheetBodyRequestSchema, SheetLineSchema, filesOf, isSheetSession, keeperOf, type SheetBody, type SheetBodyRequest, type SheetFileRead, type SheetImageType, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary, type SheetVideo } from '@shared/sheet/model';
+import { SheetBodyRequestSchema, SheetLineSchema, filesOf, isSheetSession, isVideoHash, keeperOf, type SheetBody, type SheetBodyRequest, type SheetFileRead, type SheetImageType, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary, type SheetVideo } from '@shared/sheet/model';
 import { lineError, summaryOf, wireModel } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
 import { DOOR_NOT_STARTED, putLines } from './door';
-import { FILE_GONE, GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, readVideo, writeUpload } from './files';
+import { FILE_FAILED, FILE_GONE, GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, readVideo, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
 import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, recordStampSync, sheetRoot, type RecordIo, type RecordKept, type Unreadable } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
@@ -120,7 +120,8 @@ export interface SheetService {
   put(session: string, lines: SheetLine[], judged?: SheetJudged): Promise<SheetPutResult>;
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>;
   // The question sheet's C9, Track V (E3, §I2): a page of a video's bytes, only for a hash a video of an open question of
-  // the session's model carries, from `videos/` of the record that model was read from; `gone` otherwise
+  // the session's model carries, that model's stamp the disk's, from `videos/` of the record it was read from; `failed`
+  // while the record is mid-write, `gone` otherwise
   file(session: string, video: string, offset: number, length: number): Promise<SheetFileRead>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
   onChange(listener: SheetListener): () => void; // what §H's items are made from
@@ -517,7 +518,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
     if ('ref' in of) {
       // C9, Track V (E4): a video is never a body. Its hash is refused here, before `references` is looked at, so the
       // refusal does not rest on the lookup's finding no reference by it; the bytes are only `file`'s
-      if (model.open.some((question) => (question.videos ?? []).some((entry) => entry.sha256 === of.ref))) return GONE;
+      if (isVideoHash(model, of.ref)) return GONE;
       const reference = model.open.flatMap((question) => question.references).find((candidate) => candidate.sha256 === of.ref);
       if (reference === undefined) return GONE;
       return readBody(record, 'refs', reference.sha256, reference.kind === 'text' ? 'text' : (reference.mediaType ?? ''));
@@ -643,7 +644,12 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
       await ready;
       if (home === null) return FILE_GONE;
       const session = storageOf(asked);
-      const found = (await modelOf(session))?.open.flatMap(filesOf).find((file): file is SheetVideo => file.kind === 'video' && file.sha256 === video);
+      // each page admitted by a model whose files' stamp is the disk's, as `readStored` gives it: a question closed since
+      // the cache's read names no video, though its file stays on the disk until the watcher sees it (the review of M5)
+      const read = await readStored(session);
+      if (!read.fresh) return FILE_FAILED; // the record mid-write: no model proves the video's question open now
+      const model = read.is === 'model' ? read.model : null;
+      const found = model?.open.flatMap(filesOf).find((file): file is SheetVideo => file.kind === 'video' && file.sha256 === video);
       return found === undefined ? FILE_GONE : readVideo(join(sheetRoot(home), session), found, offset, length);
     },
 

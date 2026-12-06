@@ -35,6 +35,7 @@ let unavailable: SheetsUnavailable | null;
 let tabs: Tab[];
 let fileOf: SheetService['file']; // the stand-in's pages of a video, which each video case sets
 let fileAsks: number[]; // the offset of each page asked, in order
+let serviceGate: Promise<void> | null; // the spine's service had only once it settles
 
 const service = (): SheetService => ({
   resolve: () => null, // the question sheet's C8: the service resolves an address itself; the page asks it nothing
@@ -65,6 +66,7 @@ const service = (): SheetService => ({
 const sheets: SheetAccess = {
   service: async () => {
     steps.push('service');
+    if (serviceGate) await serviceGate;
     if (unavailable) throw unavailable;
     return service();
   },
@@ -106,6 +108,7 @@ beforeEach(() => {
   tabs = [];
   fileOf = async () => ({ ok: false, why: 'gone' });
   fileAsks = [];
+  serviceGate = null;
   page = createSheetPage(options());
   page.start();
 });
@@ -469,6 +472,26 @@ describe('a video on the body route (C9, Track V)', () => {
     await pause(300);
     expect(fileAsks.length).toBe(asked);
     expect(asked).toBeLessThan(32);
+  });
+
+  it('reads no page where its client left while the service was had', async () => {
+    const port = await listening();
+    const browser = await paired(port);
+    fileOf = served(3);
+    let release!: () => void;
+    serviceGate = new Promise<void>((done) => (release = done));
+    const had = steps.length;
+    const leaving = createConnection({ host: '127.0.0.1', port });
+    leaving.on('error', () => {});
+    await new Promise<void>((done) => leaving.once('connect', () => done()));
+    leaving.write(head(port, browser.credential));
+    await until(() => steps.slice(had).includes('service'), 'the service asked');
+    leaving.destroy(); // it leaves while the service is had
+    await pause(100);
+    release();
+    await until(() => unreleased() === 0, 'the hold released');
+    await pause(100);
+    expect(fileAsks).toEqual([]);
   });
 });
 
