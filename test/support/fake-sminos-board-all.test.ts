@@ -50,7 +50,7 @@ describe('the board’s stand-in, its `list --all --json`', { timeout: 30_000 },
 
   it('prints `set` as the version it plays, and an empty board where there is no store', () => {
     const home = tempDir();
-    expect(list(home, ['--all'])).toEqual({ v: 1, set: 9, seq: 0, tasks: [] });
+    expect(list(home, ['--all'])).toEqual({ v: 1, set: 11, seq: 0, tasks: [] });
     const set = join(tempDir(), 'set');
     writeFileSync(set, '5');
     seedStore(home, 'done-current', 'after');

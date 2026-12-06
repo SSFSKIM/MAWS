@@ -12,7 +12,10 @@
 // `deferred`, a waiting row's, and the door's `defer` and `undefer`, whose verdicts the model reads apart
 // (BoardDeferVerdictSchema), a `defer`'s `until` held to a day the calendar has. B8's M5 (§46) moved it to the set's
 // version 9: a closing's `by` and `dismissed`, an outcome's and a waiting row's `by`, a task's `closings`, and the door's
-// `dismiss`, whose verdicts the model reads apart (BoardDismissVerdictSchema).
+// `dismiss`, whose verdicts the model reads apart (BoardDismissVerdictSchema). The Task Board's B10 (M2,
+// docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T11) moved it to the set's version 11, past B10's
+// version 10 (an outcome's `delivery` on every reader, a sent notice's `event`, which MAWS reads none of) and B9's 11
+// (a task's and a comment's `links`, which this pin's model drops as any field it does not know).
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -106,14 +109,15 @@ describe('the pin’s examples under the model', () => {
       ['t3', 'web-console', 'web-console'],
       ['t4', 'web-console', 'web-console'],
       ['t5', 'web-console', 'web-console'],
+      ['t6', 'web-console', 'web-console'],
     ]);
   });
 
-  it('is the set at version 9, whose readers say so: `set` on list, show and waiting, read as taking a reopen, files, a deferral and a dismissal', () => {
-    expect((readJson('MANIFEST.json') as { version: number }).version).toBe(SET_DISMISS);
+  it('is the set at version 11, whose readers say so: `set` on list, show and waiting, read as taking a reopen, files, a deferral and a dismissal', () => {
+    expect((readJson('MANIFEST.json') as { version: number }).version).toBe(11);
     expect([SET_REOPENS < SET_FILES, SET_FILES < SET_DEFERS, SET_DEFERS < SET_DISMISS]).toEqual([true, true, true]);
     const sets = [BoardSnapshotSchema.parse(readJson('examples/list.json')).set, BoardShownSchema.parse(readJson('examples/show.json')).set, BoardWaitingSchema.parse(readJson('examples/waiting.json')).set];
-    expect(sets).toEqual([9, 9, 9]);
+    expect(sets).toEqual([11, 11, 11]);
     expect(sets.every(setTakesReopen)).toBe(true);
     expect(sets.every(setTakesFiles)).toBe(true);
     expect(sets.every(setTakesDefer)).toBe(true);
@@ -178,12 +182,13 @@ describe('the pin’s examples under the model', () => {
       ['t3', '2026-11-27T16:10:00.000Z', 1],
       ['t4', '2026-11-27T16:20:00.000Z', 0],
       ['t5', '2026-11-27T16:25:00.000Z', 0],
+      ['t6', '2026-11-27T16:35:00.000Z', 0],
     ]);
     const reopens = (readJson('examples/list.json') as { tasks: { reopens: unknown[] }[] }).tasks[2]!.reopens;
     expect(list.tasks[2]!.reopens).toEqual(reopens); // the reopen and the closing it undid, a withdrawal's reason with it
     expect(list.tasks[2]!.reopens?.[0]?.was).toMatchObject({ how: 'withdrawn', text: 'not needed after all' });
     const shown = BoardShownSchema.parse(readJson('examples/show.json'));
-    expect([shown.set, shown.task.outcomes.map((outcome) => outcome.form)]).toEqual([9, [3, 3]]);
+    expect([shown.set, shown.task.outcomes.map((outcome) => outcome.form)]).toEqual([11, [3, 3]]);
     const waiting = BoardWaitingSchema.parse(readJson('examples/waiting.json'));
     expect(waiting.waiting.every((row) => row.form !== undefined)).toBe(true);
   });
@@ -265,7 +270,7 @@ describe('the pin’s files under the model', () => {
 
   it('reads `sminos task stage`’s answer', () => {
     expect(BoardStagedSchema.parse(readJson('examples/stage.json'))).toEqual(readJson('examples/stage.json'));
-    expect(BoardStagedSchema.parse(JSON.parse(cases.find((step) => step.name === 'stage')!.stdout))).toMatchObject({ v: 1, set: 9, file: { kind: 'image/png' } });
+    expect(BoardStagedSchema.parse(JSON.parse(cases.find((step) => step.name === 'stage')!.stdout))).toMatchObject({ v: 1, set: 11, file: { kind: 'image/png' } });
   });
 
   it('holds door steps for each act with files, the same line twice, a `file-missing` and a `tell` of a third-form outcome', () => {
@@ -402,7 +407,7 @@ describe('the pin’s deferrals under the model', () => {
     const step = cases.find((candidate) => candidate.name === 'list-deferrals')!;
     const read = BoardSnapshotSchema.parse(JSON.parse(step.stdout));
     expect([read.set, read.tasks.map((task) => [task.id, task.deferred?.until ?? null, isDeferred(task)])]).toEqual([
-      9,
+      11,
       [
         ['t1', null, false],
         ['t2', '2099-12-10', true],
@@ -479,7 +484,7 @@ describe('the pin’s closings under the model', () => {
   it('reads the reader steps over the three closings: each entry of `closings` as the pin’s reader gives it, a dismissal with no `by`', () => {
     const list = BoardSnapshotSchema.parse(JSON.parse(cases.find((candidate) => candidate.name === 'list-closings')!.stdout));
     expect([list.set, list.tasks.map((task) => [task.id, task.closed?.dismissed ?? false, task.closed?.by?.session ?? null, task.closings?.map((entry) => ('by' in entry ? entry.by.session : 'dismissed'))])]).toEqual([
-      9,
+      11,
       [
         ['t1', false, A2, []],
         ['t2', true, null, [A1, 'dismissed']],
@@ -489,5 +494,34 @@ describe('the pin’s closings under the model', () => {
     const shown = BoardShownSchema.parse(JSON.parse(cases.find((candidate) => candidate.name === 'show-closings')!.stdout));
     expect(shown.task.closings).toEqual(list.tasks.find((task) => task.id === 't2')!.closings);
     for (const entry of shown.task.closings ?? []) expect(BoardClosingEntrySchema.parse(entry)).toEqual(entry);
+  });
+});
+
+// B10's §54: the set's version 10 as MAWS reads it, in the pin at 11
+describe('the pin’s deliveries under the model', () => {
+  const states = ['delivered', 'woken', 'owed', 'not-delivered', 'unknown'];
+
+  it('keeps every outcome’s `delivery` from the readers’ examples: one of each state on t6, null on every other, and on show’s', () => {
+    const list = readJson('examples/list.json') as { tasks: { id: string; outcomes: { key: string; delivery: unknown }[] }[] };
+    const read = BoardSnapshotSchema.parse(list);
+    expect(read.tasks.map((task) => task.outcomes.map((outcome) => outcome.delivery))).toEqual(list.tasks.map((task) => task.outcomes.map((outcome) => outcome.delivery)));
+    const t6 = read.tasks.find((task) => task.id === 't6')!;
+    expect(t6.outcomes.map((outcome) => outcome.delivery?.state)).toEqual(states);
+    expect(read.tasks.filter((task) => task.id !== 't6').every((task) => task.outcomes.every((outcome) => outcome.delivery === null))).toBe(true);
+    expect(BoardShownSchema.parse(readJson('examples/show.json')).task.outcomes.map((outcome) => outcome.delivery)).toEqual([null, null]);
+    // a waiting row carries none (B10's T8), and the model reads none there
+    const waiting = readJson('examples/waiting.json') as { waiting: Record<string, unknown>[] };
+    expect(waiting.waiting.some((row) => 'delivery' in row)).toBe(false);
+  });
+
+  it('reads the reader step over one outcome of each row of the readers’ rule, each delivery as the pin’s reader gives it', () => {
+    const step = cases.find((candidate) => candidate.name === 'show-delivery')!;
+    const printed = JSON.parse(step.stdout) as { task: { outcomes: { key: string; delivery: unknown }[] } };
+    const shown = BoardShownSchema.parse(printed);
+    expect(shown.set).toBe(11);
+    expect(shown.task.outcomes.map((outcome) => outcome.delivery)).toEqual(printed.task.outcomes.map((outcome) => outcome.delivery));
+    // a receipt `sent`, `woken`, `recorded`; a sending pushed at once; owed with no event; settled with no receipt; owed;
+    // a session this machine cannot judge; a `tell`'s
+    expect(shown.task.outcomes.map((outcome) => outcome.delivery?.state ?? null)).toEqual(['delivered', 'woken', 'not-delivered', 'delivered', null, 'unknown', 'owed', null, null]);
   });
 });

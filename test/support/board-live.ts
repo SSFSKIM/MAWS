@@ -879,17 +879,13 @@ export function pinnedSet(provenance: string): { set: number; digest: string } {
 /**
  * The sets after the pinned one that keep every act of it, each taken only under its own digest: B7's steps run on one
  * as on the pin. B8's M2 moved the pin to set 8 (doperpowers pull request #747, sminos 1.79.0), which B7's steps ran on
- * as a later set before, and B8's M5 to set 9 (#780, sminos 1.90.0). Set 10 is the Task Board's B10, its M1
- * (doperpowers #786, sminos 1.92.0): it adds what became of a notice (an outcome's `delivery` on every reader, a sent
- * notice's `event`, `show`'s line for it) and changes no act, verdict or line of set 9's. Set 11 is the Task Board's B9, its M1 (doperpowers #792, sminos
- * 1.94.0): it copies a file a task's words link to the board (`<id>.linked`) and changes no act, verdict or line of set
- * 9's either. A set is added here by its
- * digest, never by a range of versions, since a later set may drop or change an act.
+ * as a later set before, and B8's M5 to set 9 (#780, sminos 1.90.0). Sets 10 (the Task Board's B10, its M1: doperpowers
+ * #786, sminos 1.92.0, what became of a notice) and 11 (B9's M1: #792, sminos 1.94.0, a file a task's words link to
+ * copied to the board) were named here under set 9's pin, each changing no act, verdict or line of set 9's; B10's M2
+ * moved the pin to set 11, and none is named after it. A set is added here by its digest, never by a range of versions,
+ * since a later set may drop or change an act.
  */
-export const LATER_SETS: readonly { set: number; digest: string }[] = [
-  { set: 10, digest: '30c6d68e30ff5f537fc817c4d5e5ffdda9613557eebe5da0910a00bed24493fc' },
-  { set: 11, digest: 'a39d8ca5b04093714a0038407e6a338de11200299b820c0d28cdf4231ad6cd03' },
-];
+export const LATER_SETS: readonly { set: number; digest: string }[] = [];
 
 /**
  * Why the installed board is not one the run holds it to, or null (M8's refusal): its reader (`sminos task list
