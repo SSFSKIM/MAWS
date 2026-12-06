@@ -8,6 +8,8 @@ import { recordDigest, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, type StoreList, typ
 import { afterEach, describe, expect, it } from 'vitest';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { answers, listOf, prepare } from '../../src/endpoint/store/list';
+import type { PressCheckContext } from '../../src/endpoint/press-check';
+import { decidePress } from '../../src/endpoint/rl10/press';
 import { StoreHub } from './store-hub';
 import { OTHER, OWNER, TestKind, type KindFile } from './store-kind';
 import { daemon, enrolledState, ENROLLED, scratch, sleep, until } from './store-rig';
@@ -849,6 +851,49 @@ describe('the review’s findings, fourth round (M3)', () => {
     expect(hub.records(kind.name)).toEqual([]);
     state.setEnrollment({ ...listed, state: 'org-listed' });
     await until(() => mirrors(hub, kind), 'the list sent again, though nothing of the kind moved');
+  });
+});
+
+// H5 M5's review: an answer to `press?` makes no store call (MS13), so it looks at the link through `peekLink`. The
+// engine's own `link()` resumes a paused link it finds listed again, which asks the passes and the press sweep.
+describe('a look at the link that changes nothing (H5, MS13)', () => {
+  const ask = { t: 'press?', id: '0'.repeat(24), project: 'p1', session: '22222222-2222-4222-8222-222222222222', reply: { key: '22222222-2222-4222-8222-000000000001', text: 'Yes.', at: '2026-12-06T09:00:00.000Z', proof: 'eA' } };
+  /** The press check's context as `press?` is judged on it, but for its link: no record is held, so nothing is answered. */
+  const held = (link: PressCheckContext['link']) =>
+    ({
+      ref: () => ENROLLED.ref,
+      org: () => null,
+      link,
+      readOnly: () => false,
+      converse: { machineOwners: () => ({ owners: Promise.resolve([]), stands: () => true }), records: { recordOf: () => null, linked: () => false } },
+      log: () => {},
+    }) as unknown as PressCheckContext;
+
+  it('an ask on a link paused and listed again starts no store request and leaves it paused; the engine’s own look resumes it', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    const d = start({ timing: { pollMs: 60_000 } }); // no slow pass looks at the link meanwhile
+    d.connect();
+    await until(() => mirrors(hub, kind), 'the first sync');
+    await d.idle();
+    const state = d.state.current;
+    const listed = state.enrollment!;
+    state.setEnrollment({ ...listed, state: 'hub-confirmed' });
+    kind.changed(); // a pass meets the enrollment not listed: the link pauses
+    await until(() => d.lines.some((l) => l.includes('its enrollment is not listed now')), 'the pause');
+    await d.idle();
+    hub.wipe(); // the hub lost its copy: a resumed link's owed pass sends the list again
+    state.setEnrollment({ ...listed, state: 'org-listed' }); // eligible again, and nothing has looked
+    const seen = hub.seen.length;
+    expect(d.engine.peekLink()).toMatchObject({ fresh: true });
+    expect(await decidePress(ask, held(() => d.engine.peekLink()))).toBeNull();
+    await sleep(300);
+    expect(hub.seen.length).toBe(seen);
+    expect(hub.records(kind.name)).toEqual([]);
+    // the control: the same ask on the engine's own look resumes the link, whose owed pass and sweep call the store
+    expect(await decidePress(ask, held(() => d.engine.link()))).toBeNull();
+    await until(() => mirrors(hub, kind), 'the list sent again once the link resumed');
+    expect(hub.seen.length).toBeGreaterThan(seen);
   });
 });
 

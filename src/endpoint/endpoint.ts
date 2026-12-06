@@ -557,6 +557,9 @@ export class Endpoint implements EndpointModule {
       log,
       judgedMs: options.store?.timing?.judgedMs ?? STORE_TIMING.judgedMs,
     };
+    // H5 (MS13): `press?` is judged on the same context but for its look at the link, which changes nothing: an ask makes
+    // no store call, and the engine's `link()` resumes a paused link it finds listed again, which asks passes and a sweep
+    const heldCheck: PressCheckContext = { ...check, link: () => this.store?.peekLink() ?? null };
     this.store =
       kinds.length === 0
         ? null
@@ -694,7 +697,7 @@ export class Endpoint implements EndpointModule {
       // H5 (M3): each `host` message, to the message kind's journal, where mawsd gave the kind
       ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, is: { news: boolean; private: boolean }) => this.#message?.take(m, is) } }),
       // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where the message kind is built and on
-      ...(message?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, check) } : {}),
+      ...(message?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, heldCheck) } : {}),
       now: this.deps.now,
       log,
       ...(options.uplink === undefined ? {} : { uplink: options.uplink }),

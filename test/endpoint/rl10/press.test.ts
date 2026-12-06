@@ -439,23 +439,31 @@ describe('acceptance 13: between the judgment and the frame’s writing', () => 
     expect(step!()).toBeNull(); // `peer` now, which is another word than the one judged
   });
 
-  it('never sends an answer to a connection that replaced the asking one', async () => {
+  it('never sends an answer to a connection that replaced the asking one: the stale step is never called', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
-    const w = await served({ decide: async (frame, check) => (await gate, decidePress(frame, check)) });
+    const steps = { judged: 0, called: 0 };
+    const w = await served({
+      decide: async (frame, check) => {
+        await gate;
+        const step = await decidePress(frame, check);
+        if (step === null) return null;
+        steps.judged += 1;
+        return () => ((steps.called += 1), step());
+      },
+    });
     await w.member();
     await w.restated();
     w.sminos.send(ask(await reply(w)));
     await expect.poll(() => w.decided.length).toBe(1);
-    // a replacement says its hello while the ask is judged: it is the server's current connection from then
-    const next = await (async () => {
-      const opened = w.open();
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      release();
-      return opened;
-    })();
+    // a replacement says its hello while the ask is judged: the server's current connection from then, so the asking
+    // one is no longer live, though the replacement's welcome waits for the ask's turn to end
+    const opened = w.open();
+    await expect.poll(() => w.rl10.connected).toBe(false);
+    release();
+    const next = await opened;
     expect(next.welcome.capabilities).toContain('press');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(steps).toEqual({ judged: 1, called: 0 });
     expect(w.sminos.received.filter((f) => f.t === 'press')).toEqual([]);
     expect(next.sminos.received.filter((f) => f.t === 'press')).toEqual([]);
   });
