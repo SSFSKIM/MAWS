@@ -74,6 +74,14 @@ describe('the packaged resolution script', () => {
     expect(resolutionProblems(result, resources, { '@scope/sdk': '1.32.1' })).toEqual([]);
   });
 
+  // Acceptance 14: the host chunk bundles the SDK, whose ajv writes require calls into the code it generates
+  it('takes no require written inside a string or a template for one the chunk makes', () => {
+    pkg(app, 'zod', { version: '4.6.5' });
+    mkdirSync(join(app, 'out', 'main'), { recursive: true });
+    writeFileSync(join(app, 'out', 'main', 'host.js'), `const z=require("zod");x.code='require("ajv/dist/runtime/equal").default';y=_\`require("ajv-formats/dist/formats").\${n}\`;throw new Error("${ENGINE_HOST_MARKER}");\n`);
+    expect(run().required).toEqual([{ specifier: 'zod', file: join(app, 'node_modules', 'zod', 'index.js') }]);
+  });
+
   it('reports a dependency installed nowhere, and one found only above Resources', () => {
     pkg(app, 'sdk', { dependencies: { absent: '^1', above: '^1' } });
     pkg(root, 'above', {}); // a node_modules above the app, as a repository's around a build made inside it

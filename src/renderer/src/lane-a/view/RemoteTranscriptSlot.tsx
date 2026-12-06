@@ -2,6 +2,9 @@
 // plane through the page's watch (`../remote-source.ts`), older rows paged in at the top as the reader reaches it, and
 // streams and rests by its controls port as a local one does. `transcript/view/TranscriptSlot.tsx` loads this module
 // only when such a session is shown, so the plane transcript stays out of the transcript chunk every local tab loads.
+// Peers (the closing review's scalpel-1#1): a peer's mount draws the transcript only while the session was served for
+// the reader and its policy as they are now (`sessions/share/served-for.ts`); otherwise it waits, drawing none, holding
+// the transcript so its watch takes a snapshot for them, or meets the refusal that closes it.
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useStore } from 'zustand';
 import { useSessionControls } from '../../session/controls/controls-for';
@@ -13,7 +16,7 @@ import { useAgentLookup } from '../../transcript/view/agent-lookup';
 import { useRegisteredActions } from '../../transcript/view/registry';
 import type { TranscriptActions } from '../../transcript/view/context'; // UX wave U3b
 import { Transcript, type TranscriptListHandle } from '../../transcript/view/Transcript';
-import { actsOf, LIVE_LINE_ALONE, peerActions, useMountRequestRenderer, useViewLane, type TranscriptSlotProps } from '../../transcript/view/TranscriptSlot'; // Peers M3: actsOf, peerActions, useMountRequestRenderer
+import { actsOf, LIVE_LINE_ALONE, peerActions, PeerWaiting, useMountRequestRenderer, useViewLane, type TranscriptSlotProps } from '../../transcript/view/TranscriptSlot'; // Peers M3: actsOf, peerActions, useMountRequestRenderer; scalpel-1#1: PeerWaiting
 import { useRemoteTranscript } from '../remote-source';
 import { useLaneAStreaming } from '../stream/use-overlay';
 import { drawnRows } from './drawn-rows';
@@ -23,6 +26,7 @@ import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { usePromptAuthor } from '../../sessions/share/reader'; // board 525
 import { useCompactingSince } from '../../stores/compacting'; // UX wave U3b (M4)
 import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
+import { useServedNow } from '../../sessions/share/served-for'; // Peers, scalpel-1#1
 
 const NO_ROWS: readonly Row[] = [];
 
@@ -41,6 +45,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
   const transcript = useRemoteTranscript(appSessionId)!;
   const state = useStore(transcript.state);
   const storeKey = transcript.key;
+  const served = useServedNow(appSessionId); // Peers, scalpel-1#1
   useAgentLookup(storeKey, appSessionId);
   const controls = useSessionControls(appSessionId);
   const atRest = turnAtRest(controls?.turn());
@@ -75,28 +80,32 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
           </button>
         </div>
       )}
-      <Transcript
-        source={state.source}
-        variant="session"
-        actions={actions}
-        rewind={rewind}
-        renderRequest={renderRequest}
-        className={className}
-        handle={list}
-        tail={streaming.tail}
-        startAt={startAt}
-        presentation={presentation}
-        ownerLane={ownerLane}
-        atRest={atRest}
-        placed={streaming.kept}
-        promptAuthor={promptAuthor}
-        compacting={compacting}
-        summaries={LIVE_LINE_ALONE} // UX wave U2b (M7): no summary is read from another machine in this landing
-        sheetSession={sheetSession}
-        navigationKeys // UX wave U3b, landing 2 (M7): a session pane's keys
-        findPages={transcript} // UX wave U3b, landing 2 (M10): find walks the plane's pager for earlier messages
-        acts={actsOf(mount)} // Peers M3
-      />
+      {mount !== undefined && !served ? (
+        <PeerWaiting className={className} />
+      ) : (
+        <Transcript
+          source={state.source}
+          variant="session"
+          actions={actions}
+          rewind={rewind}
+          renderRequest={renderRequest}
+          className={className}
+          handle={list}
+          tail={streaming.tail}
+          startAt={startAt}
+          presentation={presentation}
+          ownerLane={ownerLane}
+          atRest={atRest}
+          placed={streaming.kept}
+          promptAuthor={promptAuthor}
+          compacting={compacting}
+          summaries={LIVE_LINE_ALONE} // UX wave U2b (M7): no summary is read from another machine in this landing
+          sheetSession={sheetSession}
+          navigationKeys // UX wave U3b, landing 2 (M7): a session pane's keys
+          findPages={transcript} // UX wave U3b, landing 2 (M10): find walks the plane's pager for earlier messages
+          acts={actsOf(mount)} // Peers M3
+        />
+      )}
     </>
   );
 }

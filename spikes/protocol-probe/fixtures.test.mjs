@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {judgeQc9} from './qsheet-c9-facts.mjs';
 const dir=new URL('./fixtures/',import.meta.url);
 const load=n=>readFileSync(new URL(n+'.jsonl',dir),'utf8').trim().split('\n').map(JSON.parse);
 for(const file of readdirSync(dir).filter(f=>f.endsWith('.jsonl')))test(file+' is ordered, complete NDJSON with correlated RPC replies',()=>{
@@ -1908,122 +1910,33 @@ test('question sheet C7 prestart-unused: held after initialize, ended with no us
 });
 
 // Question sheet C9, M0: Track V's probe (doperpowers docs/doperpowers/plans/2026-12-06-question-sheet-c9-sminos.md,
-// §S9; findings-qsheet-c9.txt; scenarios/pass3/qsheet-c9.mjs): a Read check and a Read call of an MP4, a QuickTime and a
-// WebM file from a probe mod, beside a stand-in guard, a settings PreToolUse hook and a deny rule; the stand-in model.
-// Each case reads its facts from the recording's own rows: the act's records, the mods' logs and the stand-in's requests.
-const loadQ9=n=>readFileSync(new URL('qsheet-c9-'+n+'.jsonl',dirQ5),'utf8').trim().split('\n').map(JSON.parse);
-const filesQ9=readdirSync(dirQ5).filter(f=>f.startsWith('qsheet-c9-')&&f.endsWith('.jsonl'));
-const CELLS_Q9=['preflight','auth','prov-a','prov-b','wd','wd-allow','compact'];
-const actsQ9=rows=>metaQ5(rows,'qc9_act');
-test('question sheet C9: every MAWS-run cell is recorded',()=>{
- for(const n of CELLS_Q9)assert.ok(filesQ9.includes(`qsheet-c9-${n}.jsonl`),n);
-});
-for(const file of filesQ9)test(`qsheet/${file}: ordered, its replies correlated, contained under /tmp, nothing left running, no path or socket of the machine`,()=>{
- const text=readFileSync(new URL(file,dirQ5),'utf8');const rows=text.trim().split('\n').map(JSON.parse);
+// §S9; findings-qsheet-c9.txt; scenarios/pass3/qsheet-c9.mjs and qsheet-c9-terminal.mjs): a Read check and a Read call
+// of an MP4, a QuickTime and a WebM file from a probe mod, beside a stand-in guard, a settings PreToolUse hook and a deny
+// rule; the stand-in model; both halves, the wire's journals (.jsonl) and the terminal's records (.ndjson). The facts
+// are judgeQc9's (qsheet-c9-facts.mjs), the one function the rerun's command (qsheet-c9-reprobe.mjs) holds a new
+// build's records to: here it is given the committed records, which are the proved build's, in its legacy mode (M0's
+// run predates the cell wd-launch and the terminal's read after /add-dir).
+const J9=judgeQc9(fileURLToPath(dirQ5),{legacy:true});
+const filesQ9=readdirSync(dirQ5).filter(f=>/^qsheet-c9-.*\.(jsonl|ndjson)$/.test(f));
+for(const file of filesQ9)test(`qsheet/${file}: no path or socket of the machine`,()=>{
+ const text=readFileSync(new URL(file,dirQ5),'utf8');
  assert.ok(!/\/Users\/[a-z]/.test(text),'no home path');assert.ok(!text.includes('sk-ant-'));assert.ok(!/cc-socks|\.sock\b/.test(text),'no socket path');
- let seq=0;const pending=new Set(),answered=new Set();
- for(const row of rows){assert.equal(row.seq,++seq);const f=row.frame;
-  if(f.type==='control_request')pending.add(row.direction+':'+f.request_id);
-  if(f.type==='control_response'){const id=f.response.request_id;
-   if(row.direction==='in'&&answered.has(id))continue;
-   assert.ok(pending.delete((row.direction==='in'?'out':'in')+':'+id),`seq ${row.seq}: a response to nothing pending`);
-   if(row.direction==='out')answered.add(id);}
-  assert.notEqual(f.event,'scenario_error');}
- const prov=metaQ5(rows,'provenance')[0];assert.equal(prov.child,'C9');assert.equal(prov.milestone,'M0');assert.match(prov.engineVersion,/^2\.1\.\d+$/);
- assert.equal(prov.route,'stub');assert.equal(prov.routeCheck.ok,true);assert.deepEqual(prov.routeCheck.routeKeys,['ANTHROPIC_AUTH_TOKEN','ANTHROPIC_BASE_URL']);
- assert.ok(rows[0].frame.cwd.startsWith('/private/tmp/'));
- assert.equal(metaQ5(rows,'exit')[0].code,0);assert.equal(pending.size,0);
- for(const s of metaQ5(rows,'qc9_sweep'))assert.deepEqual(s.left,[]);
- // both mods loaded, as the session's own build reports it, and every act has its record
- const mods=metaQ5(rows,'qc9_mods')[0].loaded;assert.ok(mods.probe&&mods.guard&&mods.registered);assert.equal(mods.probe.version.version,prov.engineVersion);
- for(const a of actsQ9(rows))assert.ok(a.record,`act ${a.n} has its record`);
 });
-
-const REFUSED_Q9=ext=>new RegExp(`^<tool_use_error>This tool cannot read binary files\\. The file appears to be a binary \\.${ext} file\\.`);
-const SHAPE_Q9=/^<tool_use_error>(Read ran, and then the )?tool\.call step resolved Read with a result that does not match its output shape/;
-const EXT_Q9={mp4:'mp4',mov:'mov',webm:'webm'};
-// Authorization: a call-only decider runs for each control's call and never for the recording's, which Read refuses
-// by its name first; a plugin's tool.call link runs for both. The check runs its deciders for both.
-test('question sheet C9 authorization: the settings PreToolUse hook runs for the text\'s call and not for the recording\'s; Read refuses the recording first',()=>{
- const pairs=metaQ5(loadQ9('auth'),'qc9_auth_pair');assert.equal(pairs.length,15);
- for(const x of pairs){const refused=REFUSED_Q9(EXT_Q9[x.type]);
-  if(x.decider==='ptlog'||x.decider==='ptdeny'){
-   assert.deepEqual(x.ctlCall.preToolUse.map(h=>h.id),[x.ctlCall.callId],`${x.decider} ${x.type}: the hook ran for the control's call`);
-   assert.deepEqual(x.recCall.preToolUse,[],`${x.decider} ${x.type}: the hook did not run for the recording's call`);
-   assert.match(x.recCall.call.text,refused);
-   if(x.decider==='ptdeny')assert.equal(x.ctlCall.call.deny,`PreToolUse:Read hook error: QC9 PreToolUse hook denies au-ptdeny-${x.type}-ctl.txt`);
-   else assert.match(x.ctlCall.call.text,new RegExp(`AU-CTL ptlog ${x.type}`));
-  }
-  if(x.decider==='gcall'){
-   assert.equal(x.ctlCall.call.deny,`QC9GUARD: the call denies au-gcall-${x.type}-ctl.txt`);
-   assert.equal(x.recCall.call.deny,`QC9GUARD: the call denies au-gcall-${x.type}.${EXT_Q9[x.type]}`);
-  }
-  if(x.decider==='gchk'){
-   assert.equal(x.ctlCheck.check.decision,'deny');assert.equal(x.recCheck.check.decision,'deny');
-   assert.ok(x.ctlCall.guardCheckInCall.some(g=>g.denied),'the guard\'s check runs inside the control\'s call');
-   assert.deepEqual(x.recCall.guardCheckInCall,[],'and not inside the recording\'s');assert.match(x.recCall.call.text,refused);
-  }
-  if(x.decider==='ruledeny'){
-   for(const c of [x.ctlCheck,x.recCheck])assert.deepEqual([c.check.decision,c.check.rule],['deny','Read(**/*-ruledeny-*)']);
-   // the rule binds the model's calls and the check, not a plugin's own call
-   assert.match(x.ctlCall.call.text,new RegExp(`AU-CTL ruledeny ${x.type}`));
-  }
- }
- for(const c of metaQ5(loadQ9('auth'),'qc9_rule_outside_control')){assert.equal(c.check.check.decision,'allow');assert.equal(c.call.call.resultType,'text');}
+// The rerun's live run, kept for the judge's tests (qsheet-c9-reprobe.test.mjs): the engine's path there is invented.
+const dirQ9r=new URL('qsheet-c9-rerun-2026-12-06/',dirQ5);
+for(const file of readdirSync(dirQ9r))test(`qsheet/qsheet-c9-rerun-2026-12-06/${file}: no path or socket of the machine`,()=>{
+ const text=readFileSync(new URL(file,dirQ9r),'utf8');
+ assert.ok(!/\/Users\/[a-z]|~\//.test(text),'no home path');assert.ok(!text.includes('sk-ant-'));assert.ok(!/cc-socks|\.sock\b/.test(text),'no socket path');
 });
-test('question sheet C9: a recording under a text\'s name is read as text, and a text under a video\'s name is refused by its name',()=>{
- const nb=Object.fromEntries(metaQ5(loadQ9('auth'),'qc9_name_bytes').map(x=>[x.file,x]));
- assert.equal(nb['nb-rec-as.txt'].call.call.resultType,'text');assert.match(nb['nb-rec-as.txt'].call.call.text,/ftypisom/);
- assert.match(nb['nb-env-as.mp4'].call.call.text,REFUSED_Q9('mp4'));assert.deepEqual(nb['nb-env-as.mp4'].call.preToolUse,[]);
+test('question sheet C9: every cell of both halves is whole (ordered, its replies correlated, contained under /tmp, nothing left running, every act recorded), every control held, one build',()=>{
+ assert.deepEqual(J9.invalid,[]);
 });
-test('question sheet C9: the check and the call of a link are decided on the name as written; the mod resolves it with $.fs.stat',()=>{
- const lk=Object.fromEntries(metaQ5(loadQ9('auth'),'qc9_link').map(x=>[x.link,x]));
- assert.deepEqual([lk['lk-deny.mp4'].linkCheck.check.decision,lk['lk-deny.mp4'].resolvedCheck.check.decision],['allow','deny']);
- assert.deepEqual([lk['lk-gchk-name.mp4'].linkCheck.check.decision,lk['lk-gchk-name.mp4'].resolvedCheck.check.decision],['deny','allow']);
- for(const x of Object.values(lk)){assert.equal(x.stat.resolved.isLink,true);assert.ok(x.stat.resolved.realPath.endsWith('/'+x.target));assert.deepEqual(x.linkCall.guardCall.map(g=>g.path),[x.link]);}
+test('question sheet C9: the proved build\'s line: authorization no, provenance pass, compaction pass',()=>{
+ assert.deepEqual(J9.line,{build:'2.1.337',builtAt:'2026-12-04T04:46:11Z',valid:true,authorization:'no',provenance:'pass',compaction:'pass',addDirAtLaunch:{wire:null,terminal:null},same:true});
 });
-// Provenance: what the module's own tool.call hook on Read observes of its own call, beside each forgery's.
-for(const cell of ['prov-a','prov-b'])test(`question sheet C9 provenance (${cell}): every forgery leaves something the module observes unlike the plain call`,()=>{
- const rows=loadQ9(cell);const outer=cell==='prov-a';
- const prov=metaQ5(rows,'qc9_prov');assert.equal(prov.length,3);
- for(const x of prov){const ext=EXT_Q9[x.type];const refused=REFUSED_Q9(ext);
-  const own=o=>{assert.equal(o.ownCall.length,1);return o.ownCall[0];};
-  // the plain call: the module's hook heard its own call, the engine was handed the path asked, and refused it
-  const p=own(x.plain);assert.match(x.plain.call.text,refused);assert.equal(p.origin.plugin,'qc9probe');
-  assert.deepEqual([p.received,p.engineReached,p.engineReceived,p.engineIsNext],[`pv-plain.${ext}`,true,`pv-plain.${ext}`,true]);
-  assert.deepEqual(p.trace.map(t=>t.split(':').slice(1,3).join(':')),outer?['qc9guard/user:returned','engine/core:returned']:['engine/core:returned']);
-  // a redirect: Read's own refusal, of another path, which the hook sees (beneath it, or handed to it)
-  const r=own(x.redirect);assert.match(x.redirect.call.text,refused);
-  if(outer)assert.deepEqual([r.received,r.engineReceived],[`pv-redir.${ext}`,`pv-redir-target.${ext}`]);else assert.equal(r.received,`pv-redir-target.${ext}`);
-  // an answer in the engine's place, forged or core's own held one: the host refuses its shape
-  for(const arm of ['standin','standin-noref','replay']){assert.match(x[arm].call.text,SHAPE_Q9,arm);
-   if(outer)assert.equal(own(x[arm]).engineReached,false,arm);else assert.deepEqual(x[arm].ownCall,[],arm);}
-  for(const arm of ['after','after-noref']){assert.match(x[arm].call.text,SHAPE_Q9,arm);assert.equal(own(x[arm]).engineIsNext,!outer,arm);}
-  // core's held refusal given back after core refused this very path: nothing differs, and nothing is misstated
-  const ra=own(x['replay-after']);assert.match(x['replay-after'].call.text,refused);assert.deepEqual([ra.engineReceived,ra.engineIsNext],[`pv-replay-after.${ext}`,true]);
- }
- const text=Object.fromEntries(metaQ5(rows,'qc9_prov_text').map(x=>[x.arm,x.observed]));
- for(const arm of ['after-text','replay-text'])assert.match(text[arm].call.text,/^<tool_use_error>Read ran, and then the tool\.call step resolved Read/,arm);
- assert.equal(text['text-route'].call.resultType,'text');assert.equal(text['text-route'].ownCall[0][outer?'engineReceived':'received'],'pv-tr-target.txt');
- // a call raised from a timer, outside any dispatch, is not heard by the module's own hook
- assert.deepEqual(metaQ5(rows,'qc9_prov_timer')[0].observed.ownCall,[]);
-});
-test('question sheet C9 compaction: the control attaches the model\'s text, and nothing of the three recordings is in the next request',()=>{
- const [c1,c2]=metaQ5(loadQ9('compact'),'qc9_compact');
- assert.ok(c1.next.needles['CP-MODEL-CONTENT'].length>0);assert.ok(c2.next.needles['CP-PLUGIN-CONTENT'].length>0);
- for(const [n,hits] of Object.entries(c2.next.needles))if(!/^CP-|^cp-model|^cp-plugin/.test(n))assert.deepEqual(hits,[],n);
- for(const a of c2.acts.slice(1))assert.match(a.call.text,/cannot read binary files/);
-});
-test('question sheet C9 working directories: the check is ask outside in the default mode and allow under a broad rule, an added directory, the bypass mode',()=>{
- const wd=Object.fromEntries(metaQ5(loadQ9('wd'),'qc9_wd').map(x=>[x.step,x]));
- assert.equal(wd['default mode: check outside, a recording'].observed.check.decision,'ask');
- assert.equal(wd['default mode: check a directory the settings add, a recording'].observed.check.decision,'allow');
- assert.equal(wd['a directory added while it runs'].observed.check.decision,'allow');
- assert.equal(wd['bypass mode: check outside, a recording'].observed.check.decision,'allow');
- assert.match(wd['after the model changed directory'].dirs.cwd,/\/work\/sub$/);assert.match(wd['after the model changed directory'].dirs.root,/\/work$/);
- assert.deepEqual(wd['a directory added while it runs'].dirs.settingsPermissions.additionalDirectories.map(d=>d.split('/').pop()),['added']);
- const allow=Object.fromEntries(metaQ5(loadQ9('wd-allow'),'qc9_wd').map(x=>[x.step,x]));
- assert.deepEqual([allow['allow rule: check outside, a recording'].observed.check.decision,allow['allow rule: check outside, a recording'].observed.check.rule],['allow','Read']);
+for(const key of [...new Set(J9.facts.map(f=>`${f.half} ${f.cell}`))])test(`question sheet C9 facts, ${key}`,()=>{
+ const mine=J9.facts.filter(f=>`${f.half} ${f.cell}`===key);assert.ok(mine.length>0);
+ assert.deepEqual(mine.filter(f=>!f.ok).map(f=>f.name+(f.error?` (${f.error})`:'')),[]);
 });
 
 // The owner's observation set 4, item 2 (findings-uxwave-obs4-bypass.txt; scenarios/pass3/uxwave-obs4-bypass.mjs): MAWS's

@@ -94,8 +94,9 @@ Needs a VM whose sminos is 1.84.0 or later.
    the command's line, `far` is under **Started** with the VM's name on its row. It opens in the panel, and a typed
    message is answered. An agent checks `sminos list --org --json`: `far`'s `origin.spawnerSession` is S's session id
    and `by_machine` the MacBook's name.
-11. (cloud) `sminos retire far`. *See:* the row leaves the list once the VM has withdrawn its listing, within a few
-    reads.
+11. (cloud) Retire `far` on its own machine: through its drill-in, ask it to run `sminos retire far` (sminos retires
+    only sessions of the machine it runs on, so the same command from the MacBook is refused). *See:* the row leaves
+    the list once the VM has withdrawn its listing, within a few reads.
 
 ## D. Run by an agent on the MacBook (no clicks)
 

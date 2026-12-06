@@ -102,11 +102,45 @@ describe('the tab’s guard', () => {
     expect(sent('peers.standing')).toEqual([]);
   });
 
-  it('names every launching command the renderer lists as guarded or exempt, with its reason', () => {
+  // A send or a steer resumes a session only on another machine, in main, at the act's turn behind the sends before it:
+  // what the window sees when it sends (a process running) may be gone by then. So the rule goes with the act, for main
+  // to judge at the resume itself, whatever the window last saw, and the window asks nothing first.
+  it('sends a marked session’s sends and steers with the standing rule for main’s resume, asking nothing, whatever runs now', async () => {
+    markThread(HELPER, 'live');
+    useSessions.getState().applyStatus({ appSessionId: HELPER, status: status(HELPER, { process: 'ready' }) }, TEST_MACHINE);
+    const { client, sent } = bridge(() => 'ended');
+    await client.invoke('session.steer', { appSessionId: HELPER, content: 'next', priority: 'next' });
+    useSessions.setState({ engine: new Map() });
+    await client.invoke('session.send', { appSessionId: HELPER, content: 'again' });
+    expect(sent('session.steer')).toEqual([{ appSessionId: bareOf(HELPER), content: 'next', priority: 'next', resume: 'standing' }]);
+    expect(sent('session.send')).toEqual([{ appSessionId: bareOf(HELPER), content: 'again', resume: 'standing' }]);
+    expect(sent('peers.standing')).toEqual([]);
+  });
+
+  it('leaves the panel’s rule (never) as it is, and an unmarked session’s send bare', async () => {
+    markThread(HELPER, 'live');
+    const { client, sent } = bridge(() => 'live');
+    await client.invoke('session.send', { appSessionId: HELPER, content: 'hi', resume: 'never' });
+    await client.invoke('session.send', { appSessionId: OTHER, content: 'hi' });
+    expect(sent('session.send')).toEqual([
+      { appSessionId: bareOf(HELPER), content: 'hi', resume: 'never' },
+      { appSessionId: bareOf(OTHER), content: 'hi' },
+    ]);
+  });
+
+  it('draws Ended once main refuses a resume because the thread ended', async () => {
+    markThread(HELPER, 'stopped');
+    const failing = createClient(() => ({ localMachine: TEST_MACHINE, invoke: async () => ({ ok: false, error: { code: 'internal', message: STANDING_COPY.ended, issues: { standing: 'ended' } } }), on: () => () => {} }) as unknown as PreloadBridge);
+    expect(await failing.invoke('session.send', { appSessionId: HELPER, content: 'hi' })).toMatchObject({ ok: false, error: { message: STANDING_COPY.ended } });
+    expect(useThreadStanding.getState().known.get(HELPER)).toBe('ended');
+  });
+
+  it('names every launching command the renderer lists as guarded, judged at main’s resume, or exempt, with its reason', () => {
     for (const name of LAUNCHES) {
       const rule = LAUNCH_RULES[name];
-      expect(rule === 'guarded' || (typeof rule === 'object' && rule.exempt.length > 0), name).toBe(true);
+      expect(rule === 'guarded' || rule === 'at-resume' || (typeof rule === 'object' && rule.exempt.length > 0), name).toBe(true);
     }
     expect(LAUNCH_RULES['session.fork']).toEqual({ exempt: expect.any(String) });
+    expect(LAUNCH_RULES['session.steer']).toBe('at-resume');
   });
 });

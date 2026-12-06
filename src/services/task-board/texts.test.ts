@@ -3,11 +3,13 @@
 // relative link's base, as the board's own record says who wrote them, matched in the daemon against S's engine sessions
 // (its record's engine session and the ones it went on from). Read from the watch's held snapshot and the closed reads
 // and detail reads a window made, so neither a check nor a board change runs sminos. Through files' named paths, the owner's case: a path
-// under a dot folder of home, linked in an agent's task body, is admitted for the asker's session.
+// under a dot folder of home, linked in an agent's task body, is admitted for the asker's session. The Task Board's B8
+// (M5, §46, L37): and the note of each done S made, a told one's from its outcome and its own from the task's `closings`,
+// which a reopen leaves, and never a dismissal's, which is the person's.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import type { BoardRead, BoardSnapshot, BoardTask } from '@shared/task-board/model';
+import { BoardClosingEntrySchema, type BoardRead, type BoardSnapshot, type BoardTask } from '@shared/task-board/model';
 import { record } from '../../../test/support/builders';
 import { createNamedPaths } from '../files/named';
 import { createTaskTexts, type TaskTexts } from './texts';
@@ -172,6 +174,50 @@ describe('the task board’s named text', () => {
     read(snapshotOf(4, [task('t1', { body: `[shot](${SHOT})` })]));
     texts.takeClosed({ ok: true, board: snapshotOf(4, [task('t9', { state: 'done', body: `[old](${SHOT})` })]) });
     texts.takeTask({ ok: true, seq: 4, task: task('t8', { state: 'done', body: `[old](${SHOT})` }) });
+    expect(await textsOf(texts, S)).toEqual([]);
+  });
+  // B8's L37: a session's done says what was done, and that note is the session's own text
+  const AT = '2026-11-27T16:20:00.000Z';
+  const by = (session: string) => ({ thread: null, session, alias: null, project: null });
+  const sessionDone = (session: string, text: string, seq = 5) => ({ how: 'done' as const, seq, at: AT, text, by: by(session) });
+  const toldDone = (session: string, text: string): BoardTask['outcomes'][number] => ({ key: 't1.1', seq: 5, kind: 'done', at: AT, revision: 1, text, wake: false, shown: null, send: null, endedLine: null, form: 5, by: by(session) });
+
+  it('holds the note of each done S made, a told one’s from its outcome and its own from `closings`, and none of a done another session made', async () => {
+    const told = task('t1', { askers: [{ thread: null, session: OTHER, alias: null, agent: null }], state: 'done', acts: 1, closed: sessionDone(ASKER, 'Ran it: [log](/x/log.md)'), outcomes: [toldDone(ASKER, 'Ran it: [log](/x/log.md)')] });
+    const own = task('t2', { state: 'done', closed: sessionDone(ASKER, 'Own: [o](/x/o.md)'), closings: [sessionDone(ASKER, 'Own: [o](/x/o.md)')] });
+    const theirs = task('t3', { state: 'done', acts: 1, closed: sessionDone(OTHER, 'Theirs: [t](/x/t.md)'), outcomes: [toldDone(OTHER, 'Theirs: [t](/x/t.md)')] });
+    const { texts } = fixture(snapshotOf(8, []));
+    made.push(texts);
+    texts.takeClosed({ ok: true, board: snapshotOf(8, [told, own, theirs]) });
+    expect(await textsOf(texts, S)).toEqual([
+      ['Ran it: [log](/x/log.md)', '/work/asker'],
+      ['Own: [o](/x/o.md)', '/work/asker'],
+    ]);
+    expect(await textsOf(texts, T)).toEqual([['Theirs: [t](/x/t.md)', '/work/other']]);
+    const named = createNamedPaths({ transcript: async () => null, providers: [texts] });
+    expect([await named.names(S, '/x/log.md'), await named.names(S, '/x/o.md'), await named.names(S, '/x/t.md')]).toEqual(['counted', 'counted', false]);
+  });
+
+  it('still holds S’s own done’s note after a reopen undid it and the watch read the task open: `closings` keeps it', async () => {
+    const own = task('t2', { revision: 1, state: 'done', closed: sessionDone(ASKER, `Own: [shot](${SHOT})`), closings: [sessionDone(ASKER, `Own: [shot](${SHOT})`)] });
+    const { texts, read } = fixture(snapshotOf(5, []));
+    made.push(texts);
+    texts.takeClosed({ ok: true, board: snapshotOf(5, [own]) });
+    const named = createNamedPaths({ transcript: async () => null, providers: [texts] });
+    expect(await named.names(S, SHOT)).toBe('counted');
+    read(snapshotOf(7, [task('t2', { revision: 2, closed: null, closings: own.closings!, comments: [comment(6, OTHER, 'Not yet.')] })])); // reopened by another session
+    expect(await named.names(S, SHOT)).toBe('counted');
+    expect(await textsOf(texts, S)).toEqual([[`Own: [shot](${SHOT})`, '/work/asker']]);
+  });
+
+  it('holds no dismissal’s note for any session: an entry with both marks is read as the person’s dismissal, its `by` dropped', async () => {
+    const closer = '5eed0000-0000-4000-8000-0000000000a2';
+    const dismissal = BoardClosingEntrySchema.parse({ how: 'done', seq: 6, at: AT, text: `Dismissed: [shot](${SHOT})`, dismissed: true, by: by(closer) });
+    expect(dismissal).toEqual({ how: 'done', seq: 6, at: AT, text: `Dismissed: [shot](${SHOT})`, dismissed: true });
+    const { texts, records } = fixture(snapshotOf(6, [task('t4', { closings: [dismissal] })]));
+    made.push(texts);
+    records.set(S, record(S, { engineSessionId: closer as SessionId, directory: '/work/asker' }));
+    texts.takeClosed({ ok: true, board: snapshotOf(6, [task('t5', { state: 'done', closed: { how: 'done', seq: 6, at: AT, text: `Dismissed: [shot](${SHOT})`, dismissed: true }, closings: [dismissal] })]) });
     expect(await textsOf(texts, S)).toEqual([]);
   });
 });

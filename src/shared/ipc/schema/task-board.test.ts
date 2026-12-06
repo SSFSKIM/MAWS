@@ -77,8 +77,8 @@ describe('the taskBoard namespace at the set’s version 6', () => {
   it('answers a reader of version 6, and one of version 5, and the door’s answer to a reopen beside the verdicts', () => {
     const list = example('list.json') as { set: number; seq: number; tasks: unknown[] };
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list }).ok).toBe(true);
-    const { set: seven, ...five } = list;
-    expect(seven).toBe(7); // the pin's example is of version 7 since B7
+    const { set: nine, ...five } = list;
+    expect(nine).toBe(9); // the pin's example is of version 9 since B8's M5
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: { ...five, set: 6 } }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: five }).ok).toBe(true);
     const shown = example('show.json') as { set: number; seq: number; task: unknown };
@@ -181,8 +181,7 @@ describe('the taskBoard namespace at the set’s version 7', () => {
   });
 
   it('answers a reader of version 7 with `files: true`, its files on a task, a comment and an outcome, and `fileMissing` beside the verdicts', () => {
-    const list = example('list.json') as { set: number };
-    expect(list.set).toBe(7);
+    const list = { ...(example('list.json') as { set: number }), set: 7 };
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, wakesMaws: false, files: true }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, files: false }).ok, '`files` is said only as true').toBe(false);
     const shown = example('show.json') as { set: number; seq: number; task: unknown };
@@ -227,6 +226,119 @@ describe('the taskBoard namespace at the set’s version 7', () => {
         'commands.taskBoard.file',
         'commands.taskBoard.stage',
         `${answer('task')}.files`,
+        ...task(`${answer('task')}.task`),
+      ].sort(),
+      breaking: [],
+    });
+  });
+});
+
+// The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41, L14 to L16): a task's and an
+// outcome's `deferred` on what the readers give, `defers: true` from the service, and the verdicts of a defer and an
+// undefer in `deferred` beside the others, every one an optional property.
+describe('the taskBoard namespace at the set’s version 8', () => {
+  it('answers a reader of version 8 with `defers: true`, a task’s and an outcome’s `deferred`, and `deferred` beside the verdicts', () => {
+    const list = example('list.json') as { set: number; tasks: { deferred: unknown }[] };
+    expect([list.set, list.tasks.some((task) => task.deferred !== null)]).toEqual([9, true]);
+    expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, wakesMaws: false, files: true, defers: true }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, defers: false }).ok, '`defers` is said only as true').toBe(false);
+    const shown = example('show.json') as { set: number; seq: number; task: unknown };
+    expect(validateCommandOutput('taskBoard.task', { ok: true, seq: shown.seq, set: shown.set, task: shown.task, files: true, defers: true }).ok).toBe(true);
+    for (const step of ['defer-to-a-day', 'defer-until-past', 'defer-stale', 'undefer', 'undefer-never-deferred', 'undefer-closed']) expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: [], deferred: stepOut(step) }).ok, step).toBe(true);
+    expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: stepOut('done-current'), reopened: stepOut('reopen-a-done'), deferred: stepOut('defer-no-date') }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: stepOut('defer-to-a-day') }).ok, 'a defer’s verdict is not among the verdicts').toBe(false);
+  });
+
+  // As B6's and B7's cases above: only B8's own fields, `previous` built from `current` by removing them
+  it('adds a task’s and an outcome’s `deferred`, `defers: true` and act’s `deferred`, none of them required', () => {
+    const current = JSON.parse(readFileSync(join(__dirname, '../wire-manifest.json'), 'utf8')) as WireManifest;
+    const previous = structuredClone(current);
+    previous.minor = current.minor - 1;
+    type Props = { properties: Record<string, Props & { items: Props }> };
+    const answered = (name: string) => ((previous.entries[`commands.taskBoard.${name}`] as { output: { anyOf: Props[] } }).output.anyOf[0]!);
+    const dropTask = (task: Props) => {
+      delete task.properties.deferred;
+      delete task.properties.outcomes!.items.properties.deferred;
+    };
+    for (const name of ['board', 'closed']) {
+      delete answered(name).properties.defers;
+      dropTask(answered(name).properties.board!.properties.tasks!.items);
+    }
+    delete answered('task').properties.defers;
+    dropTask(answered('task').properties.task!);
+    delete answered('act').properties.deferred;
+    const task = (at: string) => [`${at}.properties.deferred`, `${at}.properties.outcomes.items.properties.deferred`];
+    const answer = (name: string) => `commands.taskBoard.${name}.output.anyOf.0.properties`;
+    const change = classifyWireChange(previous, current);
+    expect({ additive: [...change.additive].sort(), breaking: change.breaking }).toEqual({
+      additive: [
+        `${answer('act')}.deferred`,
+        `${answer('board')}.defers`,
+        ...task(`${answer('board')}.board.properties.tasks.items`),
+        `${answer('closed')}.defers`,
+        ...task(`${answer('closed')}.board.properties.tasks.items`),
+        `${answer('task')}.defers`,
+        ...task(`${answer('task')}.task`),
+      ].sort(),
+      breaking: [],
+    });
+  });
+});
+
+// The Task Board's B8 (M5; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §46, L35 and L36): who closed a task on
+// what the readers give (a closing's `by` and `dismissed`, an outcome's `by`, a task's `closings`), `dismisses: true` from
+// the service, and a dismiss's verdicts in `dismissed` beside the others, every one an optional property.
+describe('the taskBoard namespace at the set’s version 9', () => {
+  it('answers a reader of version 9 with `dismisses: true`, who closed each task, and `dismissed` beside the verdicts', () => {
+    const list = example('list.json') as { set: number; tasks: { closings: unknown[] }[] };
+    expect([list.set, list.tasks.every((task) => Array.isArray(task.closings))]).toEqual([9, true]);
+    expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, wakesMaws: false, files: true, defers: true, dismisses: true }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, dismisses: false }).ok, '`dismisses` is said only as true').toBe(false);
+    const closings = JSON.parse((JSON.parse(readFileSync(join(FIXTURES, 'list-closings', 'case.json'), 'utf8')) as { stdout: string }).stdout) as unknown;
+    expect(validateCommandOutput('taskBoard.closed', { ok: true, board: closings, files: true, defers: true, dismisses: true }).ok).toBe(true);
+    const shown = example('show.json') as { set: number; seq: number; task: unknown };
+    expect(validateCommandOutput('taskBoard.task', { ok: true, seq: shown.seq, set: shown.set, task: shown.task, files: true, defers: true, dismisses: true }).ok).toBe(true);
+    for (const step of ['dismiss', 'dismiss-stale', 'dismiss-closed', 'dismiss-unknown', 'dismiss-key-reused']) expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: [], dismissed: stepOut(step) }).ok, step).toBe(true);
+    expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: stepOut('done-current'), deferred: stepOut('defer-no-date'), dismissed: stepOut('dismiss') }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: stepOut('dismiss') }).ok, 'a dismiss’s verdict is not among the verdicts').toBe(false);
+  });
+
+  // As B6's, B7's and B8's M2 cases above: only M5's own fields, `previous` built from `current` by removing them
+  it('adds a closing’s `by` and `dismissed`, an outcome’s `by`, a task’s `closings`, `dismisses: true` and act’s `dismissed`, none of them required', () => {
+    const current = JSON.parse(readFileSync(join(__dirname, '../wire-manifest.json'), 'utf8')) as WireManifest;
+    const previous = structuredClone(current);
+    previous.minor = current.minor - 1;
+    type Props = { properties: Record<string, Props & { items: Props; anyOf: Props[] }> };
+    const answered = (name: string) => ((previous.entries[`commands.taskBoard.${name}`] as { output: { anyOf: Props[] } }).output.anyOf[0]!);
+    const dropClosing = (closing: Props) => {
+      delete closing.properties.by;
+      delete closing.properties.dismissed;
+    };
+    const dropTask = (task: Props) => {
+      delete task.properties.closings;
+      delete task.properties.outcomes!.items.properties.by;
+      dropClosing(task.properties.closed!.anyOf[0]!);
+      dropClosing(task.properties.reopens!.items.properties.was!);
+    };
+    for (const name of ['board', 'closed']) {
+      delete answered(name).properties.dismisses;
+      dropTask(answered(name).properties.board!.properties.tasks!.items);
+    }
+    delete answered('task').properties.dismisses;
+    dropTask(answered('task').properties.task!);
+    delete answered('act').properties.dismissed;
+    const closing = (at: string) => [`${at}.properties.by`, `${at}.properties.dismissed`];
+    const task = (at: string) => [`${at}.properties.closings`, `${at}.properties.outcomes.items.properties.by`, ...closing(`${at}.properties.closed.anyOf.0`), ...closing(`${at}.properties.reopens.items.properties.was`)];
+    const answer = (name: string) => `commands.taskBoard.${name}.output.anyOf.0.properties`;
+    const change = classifyWireChange(previous, current);
+    expect({ additive: [...change.additive].sort(), breaking: change.breaking }).toEqual({
+      additive: [
+        `${answer('act')}.dismissed`,
+        `${answer('board')}.dismisses`,
+        ...task(`${answer('board')}.board.properties.tasks.items`),
+        `${answer('closed')}.dismisses`,
+        ...task(`${answer('closed')}.board.properties.tasks.items`),
+        `${answer('task')}.dismisses`,
         ...task(`${answer('task')}.task`),
       ].sort(),
       breaking: [],

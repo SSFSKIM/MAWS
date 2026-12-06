@@ -120,7 +120,7 @@ describe('the wake', () => {
     const sentence = consentMessage('command', 'make build');
     const sending = sendToPeer(shown(), sentence, undefined, fake.client);
     await settled();
-    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, text: neutraliseGrant(sentence) }]);
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, session: `eng-${HELPER}`, text: neutraliseGrant(sentence) }]);
     expectNoGrantSent((fake.invoked('peers.wake')[0] as { text: string }).text);
     await fake.reply('peers.wake', RECORDED);
     expect(await sending).toEqual({ state: 'pending', key: { message: 'ebd5fd84' } });
@@ -155,6 +155,21 @@ describe('the wake', () => {
     expect(fake.invoked('peers.wake')).toEqual([]);
   });
 
+  // The closing review's sweep#1: the wake names the conversation this window draws the peer with, its record's engine
+  // session as the window holds it, so main sends to none a `/clear` bound the record to before main heard the ask.
+  it('names the engine session this window holds for the peer, and asks nothing for a record that holds none', async () => {
+    useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' }, engineSessionId: 'eng-before-clear' as never })]]), engine: new Map() });
+    const fake = client();
+    const sending = sendToPeer(shown(), 'are you there?', undefined, fake.client);
+    await settled();
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, session: 'eng-before-clear', text: 'are you there?' }]);
+    await fake.reply('peers.wake', RECORDED);
+    await sending;
+    useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' }, engineSessionId: null })]]) });
+    expect(await sendToPeer(shown(), 'are you there?', undefined, fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.notSent });
+    expect(fake.invoked('peers.wake')).toHaveLength(1);
+  });
+
   it('answers unknown, never refused, when main does not answer: the message may already be recorded', async () => {
     stopped();
     const fake = client();
@@ -182,7 +197,7 @@ describe('no take-over from the panel', () => {
     useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' } })]]) });
     useSessions.getState().applyStatus({ appSessionId: HELPER, status: status(HELPER, { process: 'exited' }) }, TEST_MACHINE);
     await settled();
-    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, text: 'carry on' }]); // M4: by the wake, its route now
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, session: `eng-${HELPER}`, text: 'carry on' }]); // M4: by the wake, its route now
     await fake.reply('peers.wake', RECORDED);
     expect(await pending).toEqual({ state: 'pending', key: { message: 'ebd5fd84' } });
     expect(launched(fake)).toEqual([]);
@@ -200,7 +215,7 @@ describe('no take-over from the panel', () => {
     await settled();
     await fake.reply('peers.wake', RECORDED);
     expect(await again).toEqual({ state: 'pending', key: { message: 'ebd5fd84' } });
-    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, text: 'carry on' }]);
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, session: `eng-${HELPER}`, text: 'carry on' }]);
     expect(launched(fake)).toEqual([]);
     expect(fake.invoked('laneA.send')).toEqual([]);
   });

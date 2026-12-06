@@ -44,7 +44,7 @@
 //          admitted call, none for a refused one.
 //   transport host death: a stand-in host starts the same plan and is SIGKILLed; the lifeline alone ends the group.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'; // P3-F (scalpel-4#2): ChildProcess
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'; // P3-HD M4b: rmSync
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'; // P3-HD M4b: rmSync; acceptance 14: readFileSync
 import { join, resolve } from 'node:path'; // P3-F W-PKG: resolve
 import { test, expect, type TestInfo } from '@playwright/test';
 import type { McpStatusResponse } from '@shared/wire/control';
@@ -856,15 +856,17 @@ test('transition: one grant reads through E, then D with no engine, then E again
 });
 
 // P3-F W-PKG: the read route D just served came from the packaged app's own host. Its server is the child of the
-// supervisor main connected to, which runs the engine-host chunk from inside this bundle's app.asar, and the packaged
-// binary in that same Node mode resolves the chunk's SDK at the repository's pin, and the SDK's whole production closure,
-// inside the bundle's Resources, not from the repository the app was built in. Kept as evidence before the assertions.
+// supervisor main connected to, which runs the engine-host chunk from inside this bundle's app.asar. Since acceptance
+// 14's margin fix the chunk carries the SDK and its closure itself (electron.vite.config.ts bundles them, from the
+// installed tree at the repository's pin), so the packaged binary in that same Node mode has no package of the chunk's
+// to resolve, from the bundle or from the repository the app was built in. Kept as evidence before the assertions.
 async function expectPackagedHost(info: TestInfo, scene: ConnectorScene, directParent: number): Promise<void> {
   const executable = realpathSync(resolve(REPO_ROOT, process.env.MAWS_E2E_EXECUTABLE!));
   const resources = resourcesOf(executable);
   const asar = join(resources, 'app.asar');
   const command = ps(directParent, 'command');
-  const pins = { '@modelcontextprotocol/sdk': productionPin(REPO_ROOT, '@modelcontextprotocol/sdk') };
+  productionPin(REPO_ROOT, '@modelcontextprotocol/sdk'); // still an exact pin, which the bundled SDK is built from
+  const pins = {};
   const resolution = packagedResolution(executable, scene.userData);
   const problems = resolutionProblems(resolution, resources, pins);
   const local = (path: string | null) => (path === null ? null : path.replace(`${resources}/`, '<Resources>/'));
@@ -876,7 +878,9 @@ async function expectPackagedHost(info: TestInfo, scene: ConnectorScene, directP
   });
   expect(scene.supervisors.has(directParent), 'route D’s server is the child of the supervisor main connected to').toBe(true);
   expect(command, 'that supervisor runs the engine-host chunk from inside this bundle’s app.asar').toContain(`${asar}/`);
-  expect(problems, 'the packaged binary resolves the host’s SDK and its production closure inside the bundle').toEqual([]);
+  expect(problems, 'whatever the host chunk requires resolves inside the bundle').toEqual([]);
+  expect(resolution.required, 'the host chunk requires no package: the SDK is bundled into it').toEqual([]);
+  expect(readFileSync(resolution.chunk!, 'utf8'), 'the host chunk carries the SDK’s client').toContain('class StreamableHTTPClientTransport');
 }
 
 const ONCE_TITLE = 'Signups, once';

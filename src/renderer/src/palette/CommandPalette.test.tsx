@@ -388,6 +388,73 @@ describe('conversation search across machines', () => {
     expect(options('Sessions')).toEqual([expect.stringContaining('Quota reset recovery')]);
     expect(within(dialog()).getByRole('alert').textContent).toBe('Lab: refused');
   });
+
+  // The All scope lists another machine's listed session by the sidebar's rule (`listedMatcher`: its title), under that
+  // machine's name, as a hit is listed; ⏎ opens it through its lane's opener.
+  const listedOn = (machine: MachineRef, id: string, title: string) => [addressOf(machine, id as AppSessionId), { ...remoteRow(machine, id, { title }), appId: addressOf(machine, id as AppSessionId) }] as const;
+
+  it('lists another machine’s listed session typed in the All scope, and ⏎ opens it through its lane’s opener', async () => {
+    const opened: AppSessionId[] = [];
+    offs.push(registerRemoteOpener('B', (listed) => opened.push(listed.appId)));
+    const user = await openAndType('studio b');
+    expect(options('Studio')).toEqual([expect.stringContaining('Studio build')]);
+    expect(group('Sessions')).toBeNull(); // another machine's hits are drawn: each group by its machine's name
+    expect(group('Studio')!.closest('[data-search-machine]')?.getAttribute('data-search-machine')).toBe(OTHER_MACHINE);
+    await user.keyboard('{Enter}');
+    expect(opened).toEqual([onB('b1')]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps one “Sessions” group while no listed session matches, and names each machine once one does', async () => {
+    const user = await openAndType('quota');
+    expect(options('Sessions')).toEqual([expect.stringContaining('Quota reset recovery')]);
+    await user.clear(within(dialog()).getByRole('combobox'));
+    await user.keyboard('s'); // matches this Mac's sessions and the Studio's
+    expect(group('Sessions')).toBeNull();
+    expect(options('This Mac').length).toBeGreaterThan(0);
+    expect(options('Studio')).toEqual([expect.stringContaining('Studio build')]);
+  });
+
+  it('draws a session once: its record takes the place of its listing, an archived record leaves both out', async () => {
+    const held = (archived: boolean) => useSessions.setState({ records: new Map(useSessions.getState().records).set(onB('b1'), record(onB('b1'), { title: { text: 'Studio build', source: 'user' }, archived })) });
+    held(false);
+    await openAndType('studio b');
+    expect(within(dialog()).getAllByRole('option', { name: /Studio build/ })).toHaveLength(1);
+    cleanup();
+    usePalette.setState({ open: false });
+    held(true);
+    await openAndType('studio b');
+    expect(within(dialog()).queryAllByRole('option', { name: /Studio build/ })).toHaveLength(0);
+  });
+
+  it('ranks a machine’s listed sessions by the title’s score and shows the first fifty with the note', async () => {
+    useSessions.setState({
+      listed: new Map([
+        listedOn(OTHER_MACHINE, 'n1', 'unzephyred'),
+        listedOn(OTHER_MACHINE, 'n2', 'zephyr'),
+        ...Array.from({ length: 60 }, (_, i) => listedOn(THIRD, `t${i}`, `zephyr lab ${i}`)),
+      ]),
+    });
+    await openAndType('zephyr');
+    expect(options('Studio')).toEqual([expect.stringMatching(/zephyr(?!ed)/), expect.stringContaining('unzephyred')]); // a boundary match first, as this Mac's rank
+    expect(options('Lab')).toHaveLength(50);
+    expect(within(dialog()).getByText('First 50 shown')).toBeTruthy();
+  });
+
+  // Decision 19 across machines: a match by folder alone has no score and follows, whichever machine holds the better one.
+  it('puts the best match first across machines: another machine’s title before this Mac’s folder-only match, and ⏎ opens it', async () => {
+    const opened: AppSessionId[] = [];
+    offs.push(registerRemoteOpener('B', (listed) => opened.push(listed.appId)));
+    useSessions.setState({
+      records: new Map(useSessions.getState().records).set(at('d1') as AppSessionId, record(at('d1'), { title: { text: 'Ship it', source: 'user' }, directory: '/work/zephyr-tools' })),
+      listed: new Map([listedOn(OTHER_MACHINE, 'z1', 'Zephyr checklist')]),
+    });
+    const user = await openAndType('zephyr');
+    expect(options('Studio')).toEqual([expect.stringContaining('Zephyr checklist')]);
+    expect(options('This Mac')).toEqual([expect.stringContaining('Ship it')]);
+    await user.keyboard('{Enter}');
+    expect(opened).toEqual([onB('z1')]);
+  });
 });
 
 describe('palette entries', () => {
