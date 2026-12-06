@@ -8,6 +8,10 @@
 import { SheetModelSchema, type SheetBody, type SheetBodyRequest, type SheetModel } from '@shared/sheet/model';
 
 const SHOWS = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/show.*.json', { query: '?raw', import: 'default', eager: true });
+const EARLIERS = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/earlier.*.json', { query: '?raw', import: 'default', eager: true });
+// The cases new in the set's version 6 (the question sheet's C9, Track V): this build's reader is one of version 5, so it
+// computes their `earlier.*`, not their `show.*` (test/support/sheet-records.ts, `VERSION_6_CASES`)
+const VERSION_6_CASES: readonly string[] = ['mixed-video', 'video', 'video-closed', 'video-revised'];
 const TEXTS = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/*/sheet/*/refs/*', { query: '?raw', import: 'default' });
 const URLS = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/*/sheet/*/{refs,uploads}/*', { query: '?url', import: 'default' });
 
@@ -18,13 +22,17 @@ export interface PinCase {
   after: SheetModel | null;
 }
 
-const SIDE = /\/fixtures\/([^/]+)\/show\.(before|after)\.json$/;
+const SIDE = /\/fixtures\/([^/]+)\/(show|earlier)\.(before|after)\.json$/;
 
-/** Every fixture directory of the pin, by name, each side's model as this build's reader computes it: the set's own `show`. */
+/**
+ * Every fixture directory of the pin, by name, each side's model as this build's reader computes it: the set's own `show`,
+ * and a case of version 6's `earlier`.
+ */
 export const PIN_CASES: readonly PinCase[] = (() => {
   const cases = new Map<string, PinCase>();
-  for (const [path, raw] of Object.entries(SHOWS)) {
-    const [, name, side] = SIDE.exec(path)!;
+  for (const [path, raw] of [...Object.entries(SHOWS), ...Object.entries(EARLIERS)]) {
+    const [, name, file, side] = SIDE.exec(path)!;
+    if ((file === 'earlier') !== VERSION_6_CASES.includes(name)) continue;
     const parsed: unknown = JSON.parse(raw);
     const entry = cases.get(name) ?? { name, before: null, after: null };
     entry[side as PinSide] = parsed === null ? null : SheetModelSchema.parse(parsed);
