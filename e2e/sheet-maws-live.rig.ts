@@ -1127,7 +1127,7 @@ test('scene 10: a terminal session answered while closed, resumed in MAWS with i
     const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'en_US.UTF-8', TERM: 'xterm-256color', HOME: w.s.home, CLAUDE_CONFIG_DIR: w.s.config, SMINOS_HOME: w.s.sminosHome, CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '1', SMINOS_QUESTION_SHEET: '1', DISABLE_AUTOUPDATER: '1', ANTHROPIC_BASE_URL: w.stub.url, ANTHROPIC_AUTH_TOKEN: 'stand-in' };
     const envFile = join(w.s.root, 'env');
     writeFileSync(envFile, Object.entries(env).map(([k, v]) => `export ${k}='${v.replaceAll("'", `'\\''`)}'\n`).join(''), { mode: 0o600 });
-    const cfg: LiveConfig = { doperpowers: w.cfg.doperpowers, out: w.cfg.out, claude: w.cfg.engine, model: 'haiku', gateway: {}, keep: false };
+    const cfg: LiveConfig = { doperpowers: w.cfg.doperpowers, out: w.cfg.out, claude: w.cfg.engine, model: 'haiku', gateway: {}, capUsd: w.cfg.capUsd, keep: false };
     const terminals = new Terminals(cfg, { ...scratchOf(w), work: dir, envFile, plugin: w.s.plugins.main });
     const t: Session = { scene: 'T', dir, appId: '' as AppSessionId, sid: '', sids: [] };
     // C2's stand-in surface, as C3's driver runs it: a terminal takes the sheet only while a surface is alive (MAWS's own

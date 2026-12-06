@@ -5,7 +5,6 @@
 // second address with no press of its own. Every question is in the record's stored shape; every word is invented.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Locator } from '@playwright/test';
 import { reportingBlock, type ReportingBlock } from './task-board-html';
 
 const PREVIEWS = join(__dirname, '../fixtures/sheet/html-previews');
@@ -80,56 +79,6 @@ export const timingQuestion = (n: number): Stored =>
       { label: 'Dashboard', preview: MOCKUPS.dashboard, previewFormat: 'html' },
     ],
   });
-export const TIMED = [['Sidebar', 'sidebar'], ['Tabs', 'tabs'], ['Dashboard', 'dashboard']] as const;
-
-/**
- * The time from picking `label` on `card` to its frame's first height: measured in the surface's own document, from the
- * pick's press (its pointerdown, captured before React acts on the pick) to the first height message of the frame that is then the
- * card's, whose address is not the one shown before the pick. In milliseconds, as the document's clock reads them.
- */
-export async function firstHeightAfterPick(card: Locator, label: string): Promise<number> {
-  await card.evaluate((element) => {
-    const scope = window as unknown as { __c9Pick?: { at: number | null; height: number | null } };
-    const before = element.querySelector('[data-sheet-preview] iframe')?.getAttribute('src') ?? null;
-    const mark = { at: null as number | null, height: null as number | null };
-    scope.__c9Pick = mark;
-    const pressed = (event: Event) => {
-      if (event.target instanceof Node && element.contains(event.target)) {
-        mark.at = performance.now();
-        document.removeEventListener('pointerdown', pressed, true);
-      }
-    };
-    const heard = (event: MessageEvent) => {
-      const frame = element.querySelector('[data-sheet-preview] iframe') as HTMLIFrameElement | null;
-      const data = event.data as { sealedFrame?: unknown; height?: unknown } | null;
-      if (mark.at === null || frame === null || event.source !== frame.contentWindow || frame.getAttribute('src') === before) return;
-      if (data === null || typeof data !== 'object' || typeof data.sealedFrame !== 'number' || typeof data.height !== 'number') return;
-      mark.height = performance.now();
-      removeEventListener('message', heard);
-    };
-    document.addEventListener('pointerdown', pressed, true);
-    addEventListener('message', heard);
-  });
-  await card.getByRole('radio', { name: new RegExp(`^${label}`) }).click();
-  const deadline = Date.now() + 25_000;
-  for (;;) {
-    const mark = await card.evaluate(() => (window as unknown as { __c9Pick?: { at: number | null; height: number | null } }).__c9Pick ?? null);
-    if (mark !== null && mark.at !== null && mark.height !== null) return Math.round(mark.height - mark.at);
-    if (Date.now() > deadline) throw new Error(`no first height from ${label}’s frame within 25 s of its pick (${JSON.stringify(mark)})`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}
-
-/** Each mockup's times over `rounds` picks of the timing question's three options in turn, and their medians. */
-export async function frameTimes(card: Locator, rounds = 5): Promise<{ times: Record<string, number[]>; median: Record<string, number> }> {
-  const times: Record<string, number[]> = { sidebar: [], tabs: [], dashboard: [] };
-  // the recommended option's frame is shown first: the round starts with the second, so each pick changes the preview
-  const order = [TIMED[1], TIMED[2], TIMED[0]];
-  for (let round = 0; round < rounds; round++) for (const [label, key] of order) times[key]!.push(await firstHeightAfterPick(card, label));
-  const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
-  return { times, median: Object.fromEntries(Object.entries(times).map(([key, values]) => [key, median(values)])) };
-}
-
 /** A question whose previews are Markdown alone, which keeps the two columns from 560 px. */
 export const markdownQuestion = (n: number): Stored =>
   stored(n, {

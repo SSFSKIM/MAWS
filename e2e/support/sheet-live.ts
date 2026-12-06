@@ -84,7 +84,7 @@ export function liveGuard(gateway: string, capUsd: number, script: ModelStubOpti
  * serve, so the terminal is not told to ask for one.
  */
 export function guarded(cfg: LiveConfig, guard: ModelStub): LiveConfig {
-  const gateway = { ...cfg.gateway, ANTHROPIC_BASE_URL: guard.url };
+  const gateway: Record<string, string> = { ...cfg.gateway, ANTHROPIC_BASE_URL: guard.url };
   delete gateway.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY;
   return { ...cfg, gateway };
 }

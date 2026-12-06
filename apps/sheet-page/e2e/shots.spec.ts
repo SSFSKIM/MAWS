@@ -12,7 +12,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { dashboardQuestion, frameTimes, MOCKUP_RAN, MOCKUPS, settingsQuestion, timingQuestion } from '../../../test/support/sheet-html';
+import { frameTimes } from '../../../e2e/support/frame-times';
+import { dashboardQuestion, MOCKUP_RAN, MOCKUPS, settingsQuestion, timingQuestion } from '../../../test/support/sheet-html';
 import { copyRecord, question, questionRecord, type Question } from './records';
 import { startMawsd } from './rig';
 
