@@ -37,7 +37,7 @@ A session that wants the owner's eye sends a message. Today the text stays on it
 - [ ] The owner's deploys after M1 lands: the hub, staging and then production (MS1). No Fleet Web site is deployed anywhere yet and the page's badge clear has landed (#1096), so nothing orders the hub's deploy against the site's (2026-12-06).
 - [x] (2026-12-06 17:30Z) M2 — what a message's notice is, its record, and the journal. Reviewed clean after two fix rounds (memory and files agree after a failed write or drop; no recursive walk; the nesting cap, found at review; logs by code; owed directory fsyncs).
 - [x] (2026-12-06 19:10Z) M3 — the message kind syncs. Reviewed clean after one fix round (the off kind asks the welcome too; a read changes nothing and sees the thirty days).
-- [ ] M4 — a reply is a press.
+- [x] (2026-12-06 23:20Z) M4 — a reply is a press, with MS17 (a reply's words kept). Reviewed clean after five fix rounds (no receipt for a session not carried or with sminos's link not whole; an unreadable install waits; a reply journaled before its receipt; a reply stream numbered by recorded time above a durable high-water, and not dropped by the project's bound).
 - [ ] M5 — held words: the endpoint answers `press?`.
 - [ ] M6 — the board's and the sheet's kinds say what waits.
 - [ ] M7 — the acceptance on the hub's local runtime.
