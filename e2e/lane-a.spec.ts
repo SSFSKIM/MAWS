@@ -3040,21 +3040,33 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       }
       await card.getByRole('radio', { name: /^Plain/ }).click();
       await expect(frame).toHaveCount(0);
+      const rate = round <= 4 ? 4 : round <= 8 ? 10 : 20;
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate });
       await card.getByRole('radio', { name: /^Columns/ }).click();
       const t0 = Date.now();
-      const how = round % 2 === 1 ? 'toHaveText' : 'tight';
-      if (how === 'toHaveText') await expect(word).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
-      else while ((await word.textContent({ timeout: 50 }).catch(() => null)) !== LIVE_HTML.words.Columns);
+      const how = `tight-x${rate}`;
+      while ((await word.textContent({ timeout: 50 }).catch(() => null)) !== LIVE_HTML.words.Columns);
       const seen = Date.now() - t0;
       const first = await frameReading(frame);
       const shot = await page.screenshot({ animations: 'disabled', caret: 'hide' });
       const afterShot = { t: Date.now() - t0, ...(await frameReading(frame)) };
+      const line: unknown[] = [];
+      let lastKey = '';
+      while (Date.now() - t0 < 2500) {
+        const r = await frameReading(frame);
+        const key = JSON.stringify(r);
+        if (key !== lastKey) line.push({ t: Date.now() - t0, ...r });
+        lastKey = key;
+      }
       const ink = await lowestLineInk(frame);
       const inkT = Date.now() - t0;
       const drawn = await frameDrawn(frame, 'Columns again');
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      await cdp.detach();
       const odd = !(first.inner === first.place && first.place === first.content) || ink.ink < 20;
       if (odd || round <= 2) await test.info().attach(`live-repick-${round}-${how}-${odd ? 'ODD' : 'ok'}`, { body: shot, contentType: 'image/png' });
-      rounds.push({ round, how, seen, first, afterShot, ink: ink.ink, inkT, drawn });
+      rounds.push({ round, how, seen, first, afterShot, line, ink: ink.ink, inkT, drawn });
     }
     console.log(`THROWAWAY live rounds ${JSON.stringify(rounds)}`);
     expect(false, 'THROWAWAY: fail to upload the evidence').toBe(true);
