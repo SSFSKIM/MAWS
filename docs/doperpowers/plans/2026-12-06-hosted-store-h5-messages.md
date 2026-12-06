@@ -39,7 +39,7 @@ A session that wants the owner's eye sends a message. Today the text stays on it
 - [x] (2026-12-06 19:10Z) M3 — the message kind syncs. Reviewed clean after one fix round (the off kind asks the welcome too; a read changes nothing and sees the thirty days).
 - [x] (2026-12-06 23:20Z) M4 — a reply is a press, with MS17 (a reply's words kept). Reviewed clean after five fix rounds (no receipt for a session not carried or with sminos's link not whole; an unreadable install waits; a reply journaled before its receipt; a reply stream numbered by recorded time above a durable high-water, and not dropped by the project's bound).
 - [x] (2026-12-07 01:30Z) M5 — held words: the endpoint answers `press?`. Reviewed clean after one fix round (an ask looks at the store's link through a look that changes nothing).
-- [ ] M6 — the board's and the sheet's kinds say what waits.
+- [ ] M6 — the board's and the sheet's kinds say what waits. (2026-12-07) Its shared parts and the question kind's half reviewed clean after one fix round and merged (`3d4d97c47`); the task kind's half waits on Task Board B8.
 - [ ] M7 — the acceptance on the hub's local runtime.
 - [ ] The branch review (doperpowers:review-code, high), and the second pull request (M2 to M7), behind `MAWS_MESSAGE_STORE`, off.
 
@@ -346,6 +346,13 @@ Where the composite's clauses are seen: a message from a terminal session and fr
 **What it does not touch.** Any record's envelope or body: `TASK_PROJECTION` and `QUESTION_PROJECTION` do not move. The press path of either kind. The sheet's endpoint suites.
 
 **What it proves.** Acceptance 14. Beyond it: a task deferred to a day that has come is counted at the read that sees it; a task revised from blocking is no longer counted; two sheets of one owner set, one private, add into one entry; a record whose conversation moved twice is counted once, under its keeper's owners; a question hidden by a queued dismissal is not counted; a stopped session's open question is; a kind that is off says no `waits`; a list of before, with no `waits`, is unchanged byte for byte on a link without the capability.
+
+**As built, the shared parts and the question kind** (`944800f8f`, `efad4adea`, the review's `ee0d5e528`, built on a branch of their own and merged at `3d4d97c47`).
+
+- `waitsOf` (pure, `store/list.ts`) makes a status's `waits` for both kinds, none past `STORE_WAITS_MAX` owner sets; `KindStatus.waits` is optional, so a kind that says none is unchanged on the wire.
+- The question kind counts the sheets it carries, sent and private: the same set its private count is made of. Any sheet in the read it cannot read leaves `waits` out, judged before any keeper or owner is looked at.
+- H4's scene retires each case's machines after it, so a push's `waiting` is a number of that case's own machine; H3's scene needs the same.
+- `src/shared/sheet/store.ts` is not edited: `waitingIds` already gives the count.
 
 ### M7 — The acceptance on the hub's local runtime
 
