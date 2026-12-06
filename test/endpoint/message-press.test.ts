@@ -22,7 +22,7 @@ import { messagePresses } from '../../src/endpoint/message/press';
 import type { PressCheckContext } from '../../src/endpoint/press-check';
 import type { SeenWhat } from '../../src/endpoint/rl10/members';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
-import type { DoorContext, KindAdmit } from '../../src/endpoint/store/kind';
+import type { DoorContext, KindAdmit, StoreKind } from '../../src/endpoint/store/kind';
 import { wordsDoor } from '../../src/mawsd/message-seam';
 import type { SpineRoot } from '../../src/services/spine-root';
 import { createWordsService } from '../../src/services/words/service';
@@ -30,6 +30,7 @@ import { MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS } from '../../src/shared/message-stor
 import { pressOfProof, type WordsDoor } from '../../src/shared/message-store/reply';
 import { answered, nextKey, SIGNER_OTHER, SIGNER_OWNER, storeSigner } from './store-press-rig';
 import { StoreHub } from './store-hub';
+import { TestKind } from './store-kind';
 import { daemon, ENROLLED, enrolledState, scratch, sleep, until } from './store-rig';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -112,7 +113,7 @@ async function world(options: { registry?: string } = {}) {
   writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
   chmodSync(command, 0o755);
   writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: '1.93.0' }));
-  const files = { log: join(root, 'runs.jsonl'), knobs: join(root, 'door.json'), barrier: join(root, 'print'), die: join(root, 'die'), kept: join(root, 'sminos', 'words', 'kept.json') };
+  const files = { root, log: join(root, 'runs.jsonl'), knobs: join(root, 'door.json'), barrier: join(root, 'print'), die: join(root, 'die'), kept: join(root, 'sminos', 'words', 'kept.json') };
   writeFileSync(files.barrier, ''); // a run prints at once, unless a test takes the barrier away
   // `registry`: sminos found as an installed MAWS finds it, by the plugin registry, which holds this text
   const registry = (text: string) => {
@@ -170,7 +171,8 @@ async function world(options: { registry?: string } = {}) {
   const welcome: { value: readonly string[] } = { value: [] };
 
   /** One daemon: the kind (on, unless `on` says off), the engine and its press check; sminos linked, the hub welcomed. */
-  const start = (options: { on?: boolean; pollMs?: number } = {}) => {
+  /** `instead`: the daemon is built with this kind alone, and no message kind (a restart where its mark was lost). */
+  const start = (options: { on?: boolean; pollMs?: number; instead?: StoreKind } = {}) => {
     let d: ReturnType<typeof daemon> | null = null;
     const kind = new MessageKind({
       on: options.on ?? true,
@@ -196,11 +198,11 @@ async function world(options: { registry?: string } = {}) {
       ranks,
       sheet: { ranks, dispatch, bindings: { ready: () => false, of: () => null, record: () => null }, records: held },
       converse: { machineOwners, records },
-      kind: (name) => (name === kind.kind.name ? kind.kind : null),
+      kind: (name) => (options.instead !== undefined ? (name === options.instead.name ? options.instead : null) : name === kind.kind.name ? kind.kind : null),
       now,
       log: (line) => void logs.push(line),
     });
-    d = daemon(stateDir, hub, [kind.kind], { check, now, readOnly, ...(options.pollMs === undefined ? {} : { timing: { pollMs: options.pollMs } }) });
+    d = daemon(stateDir, hub, [options.instead ?? kind.kind], { check, now, readOnly, ...(options.pollMs === undefined ? {} : { timing: { pollMs: options.pollMs } }) });
     kind.start();
     const stop = async () => {
       kind.stop();
@@ -750,6 +752,22 @@ describe('a receipt leaves only while its session is carried', () => {
     await until(() => answered(w.fate(key)), 'the receipt sent once the session is public');
     expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
     expect(w.acts()).toHaveLength(1);
+  });
+
+  it('sends nothing at a restart where the message kind is not built and another kind is on', async () => {
+    const w = await world();
+    w.hub.fault('answers', 'drop'); // the answer never reaches the hub
+    const { key, line } = await w.press();
+    const first = w.start();
+    await until(() => w.kept()[line.key] !== undefined && sentAnswers(w) >= 1, 'the receipt sent once, and lost');
+    await first.stop();
+    const tried = sentAnswers(w);
+    const other = new TestKind(join(w.files.root, 'other'));
+    const { d } = w.start({ instead: other });
+    await until(() => d.lines.some((l) => l.includes(`answer to press ${key} is held: its absent kind`)), 'the hold said');
+    await sleep(500); // several of the retry's rounds
+    expect(sentAnswers(w)).toBe(tried);
+    expect(w.fate(key)).toEqual({ key, state: 'handed' });
   });
 });
 
