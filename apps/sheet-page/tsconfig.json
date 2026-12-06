@@ -11,6 +11,9 @@
     "types": ["vite/client"],
     "strict": true,
     "isolatedModules": true,
+    // The protocol package (apps/org-protocol), whose own imports end in `.ts`, reached by type alone through the
+    // components' store host (the hosted store's H7, Z7); the typecheck's option, nothing that is built changes.
+    "allowImportingTsExtensions": true,
     "noEmit": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
