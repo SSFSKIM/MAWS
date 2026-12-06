@@ -26,7 +26,7 @@
 // The bridge's wake is no delivery: when a turn ends with a steer or a delivered row unread, the bridge sends a prompt
 // of its own pointing the session at it, as the user or, after an Esc, through the inbox, its first line the bridge's
 // name (`isBridgeWake`). It carries no frame.
-import { parsePeerMessage, sminosFrameSender } from './peer-envelope';
+import { parsePeerMessage, sminosFrameAlias, sminosFrameSender } from './peer-envelope';
 
 type Json = Record<string, unknown>;
 const object = (value: unknown): Json | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : null);
@@ -123,11 +123,29 @@ export function sminosMessageId(line: string): string | null {
 // `[sminos receipt <id> attempt <n>]`, ` wake` after a wake's), passed over as sminos's own reader passes it.
 const RECEIPT_MARKER = /^\[sminos receipt [0-9a-f]{24}\.[0-9a-f]{16} attempt [1-9][0-9]{0,8}(?: wake)?\]\n/;
 
-/** The id of the message a text opens with: its first line a whole message frame, with the words after it. */
-const openingId = (text: string): string[] => {
+// A frame after another in one push: sminos's legacy push carries every event its writer still owes the session, up to
+// the send's own, in one text (`SendDelivery.runs`), each frame after a blank line.
+const LATER_FRAME = /\n\n(\[sminos message from [^\n]*\])(?=\n)/g;
+const OWNER = 'human';
+
+/**
+ * The ids of the messages a text carries: the one its first line names, a whole message frame with the words after it;
+ * and, where that first line is a frame of the owner's, each later message frame of the owner's after a blank line. A
+ * push's text is one writer's (`SendDelivery.runs`), so the words before such a frame are the owner's own; a frame
+ * after another sender's words is a quote and carries nothing (sminos's own `frame_landed` reads none of them).
+ */
+const framedIds = (text: string): string[] => {
   const unmarked = text.replace(RECEIPT_MARKER, '');
-  const id = unmarked.includes('\n') ? sminosMessageId(firstLine(unmarked)) : null;
-  return id === null ? [] : [id];
+  if (!unmarked.includes('\n')) return [];
+  const opening = firstLine(unmarked);
+  const id = sminosMessageId(opening);
+  const ids = id === null ? [] : [id];
+  if (sminosFrameAlias(opening) !== OWNER) return ids;
+  for (const [, line] of unmarked.matchAll(LATER_FRAME)) {
+    const later = sminosMessageId(line!);
+    if (later !== null && sminosFrameAlias(line!) === OWNER) ids.push(later);
+  }
+  return ids;
 };
 const textsOf = (content: unknown): string[] =>
   typeof content === 'string' ? [content] : Array.isArray(content) ? content.flatMap((part) => (typeof part === 'string' ? [part] : isText(part) ? [part.text] : [])) : [];
@@ -151,9 +169,9 @@ function pushedBySminos(row: Json): boolean {
 /**
  * The ids of the sminos messages a transcript row carries into the session, each a message the session was given to
  * read (the Peers spec's §9, the receipt: a sender that keeps the id `send` printed knows its message arrived by it).
- * Only a row sminos's push can have made (`pushedBySminos`), its text opening with the frame: every row the delivery
- * reader knows (`deliveredPrompts`) of that provenance, and the two M0's fourth question found it does not: a woken
- * thread's prompt (origin `human`, the supervisor's), and, in a turn that runs, the `plugin_note` attachment the
+ * Only a row sminos's push can have made (`pushedBySminos`), its text opening with the frame (and the owner's frames
+ * after it in one push, `framedIds`): every row the delivery reader knows (`deliveredPrompts`) of that provenance, and
+ * the two M0's fourth question found it does not: a woken thread's prompt (origin `human`, the supervisor's), and, in a turn that runs, the `plugin_note` attachment the
  * bridge's plugin hands the model at its next tool round. The bridge's mirror line beside that note (`isMirrorLine`) is
  * the terminal's notice of it, not the message, and is not read.
  */
@@ -161,15 +179,12 @@ export function deliveredMessageIds(row: Json): string[] {
   if (!pushedBySminos(row)) return [];
   const prompts = deliveredPrompts(row);
   if (prompts !== null) {
-    if (prompts.kind === 'enveloped') {
-      const id = sminosMessageId(prompts.frame);
-      return id === null ? [] : [id];
-    }
-    return textsOf(prompts.kind === 'queued' ? prompts.prompt : prompts.content).flatMap(openingId);
+    if (prompts.kind === 'enveloped') return framedIds(`${prompts.frame}\n${prompts.words}`);
+    return textsOf(prompts.kind === 'queued' ? prompts.prompt : prompts.content).flatMap(framedIds);
   }
-  if (row.type === 'user') return textsOf(object(row.message)?.content).flatMap(openingId);
+  if (row.type === 'user') return textsOf(object(row.message)?.content).flatMap(framedIds);
   const attachment = object(row.attachment);
-  return row.type === 'attachment' && attachment?.type === 'plugin_note' ? textsOf(attachment.content).flatMap(openingId) : [];
+  return row.type === 'attachment' && attachment?.type === 'plugin_note' ? textsOf(attachment.content).flatMap(framedIds) : [];
 }
 
 /** The frame a delivered row opens with — who sent it, and whether that is the owner — or null for any other row. */

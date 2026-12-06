@@ -65,6 +65,29 @@ describe('the receipt of a sminos message', () => {
     expect(deliveredMessageIds(row)).toEqual(['c376b053']);
   });
 
+  // sminos's legacy push carries one writer's owed events in one text (`SendDelivery.runs`, the frames joined by a blank
+  // line), the send that pushes it last: a later frame is read where it and the frame the text opens with are both the
+  // owner's, so that every word before it is the owner's own (one run, one writer).
+  it('finds every message of a batch the owner’s writer was owed, each frame after a blank line', () => {
+    const batch = `${frame('0a0a0a0a')}\nthe earlier one\n\n${frame('ebd5fd84')}\nare you there?\n\n${NOTE}`;
+    const live = { type: 'user', uuid: 'b1', origin: { kind: 'plugin', name: 'sminos', asUser: true }, message: { role: 'user', content: batch } };
+    expect(deliveredMessageIds(live)).toEqual(['0a0a0a0a', 'ebd5fd84']);
+    const labelled = `[sminos chat work thismac/human:12 from human, owned by someone → @you]\nsaid first\n\n${frame('1a2b3c4d')}\n\n\n${frame('ebd5fd84', 'human, owned by someone')}\nare you there?`;
+    const note = { type: 'attachment', uuid: 'b2', attachment: { type: 'plugin_note', plugin: 'sminos', sentAs: 'system', content: [labelled] } };
+    expect(deliveredMessageIds(note)).toEqual(['1a2b3c4d', 'ebd5fd84']);
+    const body = `${frame('0a0a0a0a')}\nthe earlier one\n\n${frame('ebd5fd84')}\nare you there?`;
+    const enveloped = { type: 'user', uuid: 'b3', origin: { kind: 'peer', from: 'unknown', name: 'human' }, message: { role: 'user', content: `Another Claude session sent a message:\n<cross-session-message from-name="human">\n${body}\n</cross-session-message>` } };
+    expect(deliveredMessageIds(enveloped)).toEqual(['0a0a0a0a', 'ebd5fd84']);
+  });
+
+  it('reads no later frame in a text another sender’s frame opens, one that names another sender, or one not after a blank line', () => {
+    const row = (text: string) => ({ type: 'user', uuid: 'b4', origin: { kind: 'plugin', name: 'sminos', asUser: true }, message: { role: 'user', content: text } });
+    expect(deliveredMessageIds(row(`${frame('11112222', 'bob')}\nlook:\n\n${frame('ebd5fd84')}\nare you there?`))).toEqual(['11112222']);
+    expect(deliveredMessageIds(row(`${frame('0a0a0a0a')}\nfirst\n\n${frame('ebd5fd84', 'bob')}\nwords`))).toEqual(['0a0a0a0a']);
+    expect(deliveredMessageIds(row(`${frame('0a0a0a0a')}\nfirst\n${frame('ebd5fd84')}\nwords`))).toEqual(['0a0a0a0a']);
+    expect(deliveredMessageIds(row(`${frame('0a0a0a0a')}\nfirst\n\n${frame('ebd5fd84')}`))).toEqual(['0a0a0a0a']); // nothing after it: no frame
+  });
+
   it('finds none in a row that carries no message: another plugin’s note, a frame with nothing after it, a frame further down', () => {
     const other = { type: 'attachment', uuid: 'n7', attachment: { type: 'plugin_note', plugin: 'elsewhere', content: [`${frame('68910c7d')}\nwords`] } };
     const bare = { type: 'user', uuid: 'u8', origin: { kind: 'human' }, message: { role: 'user', content: frame('ebd5fd84') } };
