@@ -41,6 +41,7 @@ import { FINISHED_TURN_LINE } from './support/turn-line'; // the word cut (T1)
 import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutcome, stepToAfter, withdrawn } from '../test/support/sheet-records'; // the question sheet's C3 M4; C8: stepToAfter
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
+import { frameDrawn, frameReading, lowestLineInk } from './support/frame-drawn'; // the question sheet's C9: a frame drawn at its height
 import { frameTimes } from './support/frame-times'; // the question sheet's C9 M4: the figure
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
 import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
@@ -2937,6 +2938,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(inside.font.replaceAll(' ', '')).not.toBe(colors.font.replaceAll(' ', ''));
     expect(inside.color, `${mockup}: in the app’s --fg`).toBe(colors.fg);
     expect(MOCKUP_TITLES).toContain(inside.title);
+    await frameDrawn(frame, mockup);
   };
 
   test('the question sheet’s HTML previews: each of the three mockups runs in a frame under the options, in the app’s colors with its own style over the part’s, as tall as its content and its script run; picking another makes its frame anew; a Markdown preview and the context draw their blocks as text; a card scrolled away and back holds a frame newly minted (C9: L2, L6, L7, Q1)', async () => {
@@ -2974,9 +2976,17 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(q1).toContainText('<div id="context-block">');
     expect(await page.locator('#markdown-block, #context-block').count()).toBe(0);
     await expect(previewIn(sheet).locator('iframe')).toHaveCount(0);
-    // L6: back on a mockup, scrolled well away the frame is unmounted, and back it is made again under a new token
+    // back on a mockup by a press, as the live scenes take their picture: read the moment its script has run, then drawn
+    // whole, its window at its place's height and its lowest line painted (the live scene's picture, a strip of 16 px)
     await q1.getByRole('radio', { name: /^Sidebar/ }).click();
     await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+    const atOnce = { reading: await frameReading(frame), ink: (await lowestLineInk(frame)).ink };
+    await test.info().attach('c9-repick-at-once', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
+    const drawn = await frameDrawn(frame, 'Sidebar picked again');
+    await test.info().attach('c9-repick-drawn', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
+    test.info().annotations.push({ type: 'C9: a re-picked frame, at once and drawn', description: JSON.stringify({ atOnce, drawn }) });
+    // L6: scrolled well away the frame is unmounted, and back it is made again under a new token
     const before = await frame.getAttribute('src');
     await sheet.locator('[data-sheet-question="q10"]').scrollIntoViewIfNeeded();
     await expect(frame).toHaveCount(0, { timeout: 10_000 });

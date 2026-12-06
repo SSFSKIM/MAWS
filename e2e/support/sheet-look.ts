@@ -14,6 +14,7 @@ import { SHEET_ROW } from '../../src/renderer/src/transcript/model/copy';
 import { dashboardQuestion, MOCKUP_RAN, settingsQuestion, timingQuestion } from '../../test/support/sheet-html';
 import { FAKE_SMINOS, closedAnswered, closedDismissed, fixtureSession, oneCall, revised, rewriteState, seedRecord, withdrawn } from '../../test/support/sheet-records';
 import { addressed } from './address';
+import { frameDrawn } from './frame-drawn';
 import { assistantRecord, userRecord } from './lane-a';
 import type { MawsLaunch } from './launch';
 import { showSessionCards } from './shell';
@@ -372,7 +373,7 @@ export async function pickOption(page: Page, id: string, label: keyof typeof MOC
 
 /**
  * The card shows `label`'s mockup running: in a frame at one of main's tokens, its own script run, as tall as its
- * content, and (unless `beside`) under the options at the card's full width.
+ * content and drawn whole at that height (`frameDrawn`), and (unless `beside`) under the options at the card's full width.
  */
 export async function mockupShown(page: Page, id: string, label: keyof typeof MOCKUP_OF, { beside = false } = {}): Promise<void> {
   const frame = previewIn(page, id).locator('iframe');
@@ -384,6 +385,7 @@ export async function mockupShown(page: Page, id: string, label: keyof typeof MO
   const content = () => frame.contentFrame().locator('html').evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height));
   await expect.poll(async () => (await height()) === (await content()), { timeout: 10_000, message: `${label}’s frame as tall as its content` }).toBe(true);
   expect(await height(), `${label}’s frame taller than its first 16 px`).toBeGreaterThan(100);
+  await frameDrawn(frame, label);
   const options = (await cardOf(page, id).getByRole('radiogroup').boundingBox())!;
   const preview = (await previewIn(page, id).boundingBox())!;
   if (beside) expect(preview.x, 'the preview beside the options').toBeGreaterThanOrEqual(options.x + options.width - 1);

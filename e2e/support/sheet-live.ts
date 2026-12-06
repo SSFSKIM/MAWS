@@ -12,6 +12,7 @@ import { hostname, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { remainingNames, scrubTranscript, type ScrubNames } from '../../test/support/transcript-scrub';
+import { frameDrawn, frameReading } from './frame-drawn';
 import { REPO_ROOT } from './launch';
 import { startModelStub, type ModelRequest, type ModelStub, type ModelStubOptions, type StubPrice } from './model-stub';
 import { endProfileProcesses } from './processes';
@@ -880,7 +881,7 @@ export async function previewsRead(page: Page, root: Locator, id: string, surfac
     const drawn = { height: await height(), color: await frame.contentFrame().locator('body').evaluate((body) => getComputedStyle(body).color) };
     expect(drawn.height, `${label}’s frame grown past its first 16 px`).toBeGreaterThan(16);
     expect(drawn.color, `${label}’s text in the surface’s --fg`).toBe(fg);
-    read[label] = { ...drawn, word: LIVE_HTML.words[label], src: surface === 'app' ? 'maws-artifact token' : 'sealed-frame ticket' };
+    read[label] = { ...drawn, word: LIVE_HTML.words[label], src: surface === 'app' ? 'maws-artifact token' : 'sealed-frame ticket', whole: await frameDrawn(frame, label) };
   }
   await card.getByRole('radio', { name: /^Plain/ }).click();
   await expect(preview).toHaveAttribute('data-sheet-preview', 'Plain');
@@ -890,6 +891,21 @@ export async function previewsRead(page: Page, root: Locator, id: string, surfac
   expect(await page.locator('#live-md, #live-context').count(), 'no element of either block').toBe(0);
   read.text = { markdown: true, context: true };
   return read;
+}
+
+/**
+ * The scenes' picture of a surface: Columns picked again, as the owner would come back to it, and drawn whole before the
+ * picture (`frameDrawn`: its window at its place's height, its lowest line painted); what was read the moment its
+ * script had written its word, and once drawn, is returned for the run's record.
+ */
+export async function columnsPictured(page: Page, card: Locator, path: string): Promise<Record<string, unknown>> {
+  await card.getByRole('radio', { name: /^Columns/ }).click();
+  const frame = card.locator('[data-sheet-preview] iframe');
+  await expect(frame.contentFrame().locator('#word')).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
+  const atOnce = await frameReading(frame);
+  const drawn = await frameDrawn(frame, 'Columns picked again');
+  await page.screenshot({ path, animations: 'disabled', caret: 'hide' });
+  return { atOnce, drawn };
 }
 
 /**

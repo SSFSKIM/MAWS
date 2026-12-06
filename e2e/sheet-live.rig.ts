@@ -44,7 +44,7 @@ import { asTheRigDraws, cardOf, closeNotices, needsYouRow, openLookSession, open
 import type { ModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
 import {
-  README, commitOf, envelopes, guardClean, guarded, GUARD_BOUND, SETTLE_MS, hasRecord, idle, inboxLines, keepRecord, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
+  README, commitOf, envelopes, guardClean, guarded, GUARD_BOUND, SETTLE_MS, hasRecord, idle, inboxLines, keepRecord, columnsPictured, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
   scratchRoot, processIdentity, SHEET_TOOL, sheetCalls, show, spawnSurface, stopSurface, surfaceRegistered, Terminals, transcriptRows, until, writeScratch, type LiveConfig, type Scratch, type TranscriptRow,
 } from './support/sheet-live';
 
@@ -551,11 +551,9 @@ if (C9_RUN) test('[c9-html] the question sheet live: a terminal session asks wit
       await row.getByRole('button', { name: SHEET_ROW.openName(id), exact: true }).click();
       await expect(cardOf(page, id), `the side sheet at ${id}`).toBeFocused({ timeout: 10_000 });
       const read = await previewsRead(page, sheetTool(page), id, 'app');
-      await cardOf(page, id).getByRole('radio', { name: /^Columns/ }).click();
-      await expect(cardOf(page, id).locator('[data-sheet-preview] iframe').contentFrame().locator('#word')).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
-      await page.screenshot({ path: join(config.out, 'c9-html-app.png'), animations: 'disabled', caret: 'hide' });
+      const picture = await columnsPictured(page, cardOf(page, id), join(config.out, 'c9-html-app.png'));
       expect(maws!.consoleErrors(), 'no console errors in the app').toEqual([]);
-      return read;
+      return { ...read, picture };
     });
 
     await step('page', async () => {
@@ -565,10 +563,8 @@ if (C9_RUN) test('[c9-html] the question sheet live: a terminal session asks wit
       const page = await context.newPage();
       await daemon.open(page, sid);
       const read = await previewsRead(page, page.locator('body'), id, 'page');
-      await page.locator(`[data-sheet-question="${id}"]`).getByRole('radio', { name: /^Columns/ }).click();
-      await expect(page.locator(`[data-sheet-question="${id}"] [data-sheet-preview] iframe`).contentFrame().locator('#word')).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
-      await page.screenshot({ path: join(config.out, 'c9-html-page.png'), animations: 'disabled', caret: 'hide' });
-      return read;
+      const picture = await columnsPictured(page, page.locator(`article[data-sheet-question="${id}"]`), join(config.out, 'c9-html-page.png'));
+      return { ...read, picture };
     });
   } catch (error) {
     failure = error;

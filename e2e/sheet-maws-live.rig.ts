@@ -58,7 +58,7 @@ import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/s
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
-  commitOf, deliveriesIn, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
+  columnsPictured, commitOf, deliveriesIn, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
   settingsOfSpawn, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
   type MawsScratch, type RecordState, type Scratch,
 } from './support/sheet-live';
@@ -1573,10 +1573,8 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
 
     await openCard(w, h, question.id);
     const app = await previewsRead(w.page, sheetTool(w.page), question.id, 'app');
-    await cardOf(w.page, question.id).getByRole('radio', { name: /^Columns/ }).click();
-    await expect(cardOf(w.page, question.id).locator('[data-sheet-preview] iframe').contentFrame().locator('#word')).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
-    await w.page.screenshot({ path: join(w.cfg.out, 'c9-html-app.png'), animations: 'disabled', caret: 'hide' });
-    note('app', { ...app, ...spend(w) });
+    const appPicture = await columnsPictured(w.page, cardOf(w.page, question.id), join(w.cfg.out, 'c9-html-app.png'));
+    note('app', { ...app, picture: appPicture, ...spend(w) });
 
     await releasing(async (own) => {
       const daemon = await pageDaemon({ ...w.s, sminos: join(w.cfg.doperpowers, 'sminos/bin/sminos') }, own);
@@ -1585,10 +1583,8 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
       const page = await context.newPage();
       await daemon.open(page, h.sid);
       const read = await previewsRead(page, page.locator('body'), question.id, 'page');
-      await page.locator(`[data-sheet-question="${question.id}"]`).getByRole('radio', { name: /^Columns/ }).click();
-      await expect(page.locator(`[data-sheet-question="${question.id}"] [data-sheet-preview] iframe`).contentFrame().locator('#word')).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
-      await page.screenshot({ path: join(w.cfg.out, 'c9-html-page.png'), animations: 'disabled', caret: 'hide' });
-      note('page', { ...read, ...spend(w) });
+      const picture = await columnsPictured(page, page.locator(`article[data-sheet-question="${question.id}"]`), join(w.cfg.out, 'c9-html-page.png'));
+      note('page', { ...read, picture, ...spend(w) });
     });
     // what the scene's session still has in flight is booked before its verdict (a paid side request among it)
     await w.stub.settle(SETTLE_MS);
