@@ -137,7 +137,7 @@ describe('on a surface that opens no path (the page)', () => {
     expect(dialog.querySelector('[data-copy-markdown] h1')!.textContent).toBe('The report');
     expect(dialog.querySelector('[data-streamdown="strong"]')!.textContent).toBe('held');
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await act(async () => {});
+    await settled();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(link);
   });
