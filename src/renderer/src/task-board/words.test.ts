@@ -111,6 +111,13 @@ describe('the history and what closed the task (K7, K11, K14)', () => {
     expect(historyOf(task, 6).find((entry) => entry.kind === 'agent')).toMatchObject({ isNew: false, who: 'importer' });
   });
 
+  it('gives an agent’s comment its linked copies only where the card draws them (B9’s N17)', () => {
+    const LOG = { path: 'run.log', id: 'a'.repeat(64), kind: 'text/plain' as const, bytes: 12, at: '2026-12-06T14:02:00.000Z' };
+    const task = pinTask({ comments: [{ ...comments[1]!, links: [LOG] }], outcomes: [], state: 'open', closed: null });
+    expect(historyOf(task, 0, 11, false, true).find((entry) => entry.kind === 'agent')).toMatchObject({ links: [LOG] });
+    expect(historyOf(task, 0, 11).find((entry) => entry.kind === 'agent')).toMatchObject({ links: [] });
+  });
+
   it('leaves the act that closed the task to the closing, and reads a withdrawal with its reason', () => {
     const done = pinTask({ state: 'done', outcomes: [outcome()], closed: { how: 'done', seq: 4, at: '2026-11-27T16:15:00.000Z', text: 'logged in' } });
     expect(historyOf(done, 0)).toEqual([]);

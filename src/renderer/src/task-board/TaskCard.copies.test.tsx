@@ -73,7 +73,7 @@ function draw(task: BoardTask, host: TaskBoardHost, grants: { files?: boolean; l
 
 const BODY = 'Read [the report](docs/report.md#L3) and [the log](logs/run.log), the [paper](paper.pdf), [the notes](/scratch/notes.txt) and [gone](notes/gone.md).';
 const withBody = (body: string, links: BoardLink[], changes: Partial<BoardTask> = {}) => pinTask({ body, files: [], links, comments: [], outcomes: [], ...changes });
-const body = (view: ReturnType<typeof render>) => view.container.querySelector('[data-task-markdown]')!;
+const body = (view: ReturnType<typeof render>) => view.container.querySelector<HTMLElement>('[data-task-markdown]')!;
 const reader = () => screen.getByRole('dialog');
 
 // The Markdown chunk loaded once, so every later mount draws in its first commit
@@ -279,8 +279,9 @@ describe('in the app (a host that opens paths)', () => {
     fireEvent.click(body(view).querySelector('[data-chip="path"][data-path="docs/report.md"]')!);
     expect(opened).toEqual([['docs/report.md', 3, ASKER]]);
     expect(asked).toEqual([]);
-    const control = within(body(view)).getByRole('button', { name: `Open the copy made ${MADE}` });
+    const control = body(view).querySelector<HTMLElement>(`[data-linked-copy="${REPORT.id}"]`)!;
     expect(control.getAttribute('data-linked-copy-control')).toBe('');
+    expect(control.getAttribute('aria-label')).toBe(`Open the copy made ${MADE}`);
     fireEvent.click(control);
     await act(async () => {});
     expect(asked).toEqual([REPORT.id]);
