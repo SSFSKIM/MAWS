@@ -779,11 +779,17 @@ export class FsService {
     const sessionId = this.sessionOf(appSessionId);
     await this.baseWorkflows(sessionId);
     const runs = await this.workflowList(sessionId);
-    // #1132: a run that appeared since the last pass is now shown, so the next pass tells it gone should it be by then,
-    // though neither that pass's stamps nor the baseline name it
-    const baseline = this.workflowRuns.get(sessionId);
-    for (const { runId } of runs) if (baseline !== undefined && !baseline.has(runId)) baseline.set(runId, READ_UNSTAMPED);
+    this.noteShown(sessionId, runs);
     return { runs };
+  }
+
+  // #1132: a run that appeared since the last pass and is now shown (to a client's read, or delivered by a follow) is held
+  // in the baseline, so the next pass tells it gone should it be by then, though neither that pass's stamps nor the
+  // baseline named it
+  private noteShown(sessionId: SessionId, runs: readonly WorkflowRun[]): void {
+    const baseline = this.workflowRuns.get(sessionId);
+    if (baseline === undefined) return;
+    for (const { runId } of runs) if (!baseline.has(runId)) baseline.set(runId, READ_UNSTAMPED);
   }
 
   // #1132: the reconcile's baseline of a session's runs, taken before their first read, so a write during that read is
@@ -1214,6 +1220,7 @@ export class FsService {
           if (dir === null) return; // gone from every folder: its snapshot delivers nothing, as a read of it would
           runs = [await this.workflowReader.read(dir, runId)];
         }
+        this.noteShown(entry.sessionId, runs);
         const present = new Set(runs.map((run) => run.runId));
         if (runId === null) for (const id of entry.workflows.keys()) if (!present.has(id)) entry.workflows.delete(id);
         const events: SessionEvent[] = [];

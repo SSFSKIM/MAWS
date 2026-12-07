@@ -202,6 +202,28 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       expect(told()).toEqual([]);
     });
 
+    it('a run a follow delivered between two passes, on a named event, and removed unheard before the second is told gone', async () => {
+      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
+      await fixture.addSidecar(S1, 'workflows/wf-kept.json', snapshot('wf-kept', 'completed', ['k']));
+      const fs = await start(watch);
+      await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
+      await fs.eventsSnapshot(A1, null); // followed; no client reads its runs
+      await expect.poll(() => progress(A1), { timeout: 2_000 }).toEqual(['["k"]']);
+      await settled();
+      await pass();
+      clear();
+      const brief = await fixture.addSidecar(S1, 'workflows/wf-brief.json', snapshot('wf-brief', 'running', ['b']));
+      listeners.get(fixture.paths.projects)!('rename', relative(fixture.paths.projects, brief)); // heard: the follow delivers it
+      await expect.poll(() => progress(A1), { timeout: 2_000 }).toEqual(['["b"]']);
+      await rm(brief); // unheard
+      clear();
+      await pass();
+      expect(told()).toEqual([`${A1} wf-brief`]);
+      clear();
+      await pass();
+      expect(told()).toEqual([]);
+    });
+
     it('a follow whose read of a moved run failed reads it again on the next pass, though nothing moved since', async () => {
       await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
       await fixture.addSidecar(S1, 'workflows/wf-live.json', snapshot('wf-live', 'running', ['p1']));
