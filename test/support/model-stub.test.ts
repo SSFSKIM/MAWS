@@ -5,7 +5,7 @@
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CLAUDE_CODE_IDENTITY, holdOne, startModelStub, textTurn, type ModelStub, type StubAnswer, type StubPrice, type StubTurn } from '../../e2e/support/model-stub';
+import { CLAUDE_CODE_IDENTITY, holdOne, offersTool, startModelStub, textTurn, type ModelStub, type StubAnswer, type StubPrice, type StubTurn } from '../../e2e/support/model-stub';
 
 const PRICE: StubPrice = { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 }; // per million tokens
 const USAGE = { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
@@ -659,6 +659,20 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
     expect(answer.status).toBe(400);
     expect(answer.text).toContain('claude-haiku-4-5-20251001');
     expect(up.asked).toHaveLength(1);
+  });
+});
+
+// The question sheet's C9: before a paid prompt, whether the engine's request offers the sheet's tool, read from the
+// request alone (no model): as a tool of its own, or by name in the engine's list of deferred tools; a name the person's
+// prompt only mentions is not an offer
+describe('whether a request offers a tool', () => {
+  const deferred = (names: string[]) => ({ role: 'user', content: [{ type: 'text', text: `<system-reminder>\nThe following deferred tools are now available via ToolSearch. Their schemas are NOT loaded.\n${names.join('\n')}\n</system-reminder>` }] });
+  it('finds a tool offered whole or by name among the deferred, and not one the prompt only names', () => {
+    expect(offersTool({ tools: [{ name: 'mcp__sminos__AskUserQuestion' }], messages: [] }, 'mcp__sminos__AskUserQuestion')).toBe(true);
+    expect(offersTool({ tools: [{ name: 'Bash' }], messages: [deferred(['CronCreate', 'mcp__sminos__AskUserQuestion', 'mcp__maws__show_pane'])] }, 'mcp__sminos__AskUserQuestion')).toBe(true);
+    const prompt = { role: 'user', content: 'Use the tool mcp__sminos__AskUserQuestion exactly once' };
+    expect(offersTool({ tools: [{ name: 'AskUserQuestion' }], messages: [deferred(['CronCreate', 'mcp__maws__show_pane']), prompt] }, 'mcp__sminos__AskUserQuestion')).toBe(false);
+    expect(offersTool({ messages: [] }, 'mcp__sminos__AskUserQuestion')).toBe(false);
   });
 });
 
