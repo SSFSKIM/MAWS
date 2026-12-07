@@ -28,7 +28,7 @@ export type Scripted = {
   /** One whole sync of the machine's sheets, under the question door's set. */
   sheets(sheets: StoredSheet[]): Promise<void>;
   /** The presses the hub hands the machine: each one handed from then on. */
-  handed(): Promise<Array<{ press: { key: string; record: string; lines: Array<{ key: string }> } }>>;
+  handed(): Promise<Array<{ press: { key: string; record: string; lines: Array<{ key: string; act?: string }> } }>>;
   answer(answers: PressAnswer[]): Promise<void>;
   /** Moves the machine's store clock on by `ms`: its next call is heard then. */
   clockOn(ms: number): Promise<void>;
@@ -64,11 +64,11 @@ export async function scriptedOrg(hub: LocalHub, keys: AdminKeys): Promise<{ mac
         async handed() {
           const answered = await m.presses();
           if (answered.status !== 200) throw new Error(`presses: ${answered.status} ${JSON.stringify(answered.body)}`);
-          return answered.body.presses as Array<{ press: { key: string; record: string; lines: Array<{ key: string }> } }>;
+          return answered.body.presses as Array<{ press: { key: string; record: string; lines: Array<{ key: string; act?: string }> } }>;
         },
         async answer(answers) {
           const answered = await m.answers(answers);
-          if (answered.status !== 200) throw new Error(`answers: ${answered.status} ${JSON.stringify(answered.body)}`);
+          if (answered.status !== 200 || (answered.body.confirmed as unknown[]).length !== answers.length) throw new Error(`answers: ${answered.status} ${JSON.stringify(answered.body)}`);
         },
         async clockOn(ms) {
           await hub.storeClock(m.ref, ms);

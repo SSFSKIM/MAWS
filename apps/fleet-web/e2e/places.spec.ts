@@ -90,7 +90,8 @@ test('Tasks and Questions draw every Mac’s copy, press for a sleeping one, ope
       await page.getByRole('button', { name: 'Done', exact: true }).click();
       await expect(page.getByText('Sent · waiting for studio').first()).toBeVisible({ timeout: 15_000 });
       await expect(page.getByRole('button', { name: 'Take back' })).toBeVisible();
-      const handed = (await studio.handed()).find((h) => h.press.record === 't1')!;
+      // the card's viewing sent a `seen` of t1 too (H7's S11): the Done is the press whose line is one
+      const handed = (await studio.handed()).find((h) => h.press.record === 't1' && h.press.lines[0]?.act === 'done')!;
       await expect(page.getByText('Sent · studio has it').first()).toBeVisible({ timeout: 15_000 });
       await expect(page.getByRole('button', { name: 'Take back' })).toHaveCount(0);
       const line = handed.press.lines[0]!.key;
