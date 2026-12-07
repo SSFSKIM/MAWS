@@ -1,6 +1,8 @@
-// The hosted store's H7, M2 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The pictures"; M2's
-// Decisions): pictures of every drawn state of "The look" for ux-wave's and the owner's eye, taken of the real board and
-// sheet over fixtures on a harness page of its own (./store-drawn/), with M1's fixture hosts, which send nothing.
+// The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The pictures"; M2's and
+// M5's Decisions): pictures of every drawn state of "The look", taken of the real board and sheet over fixtures on a
+// harness page of its own (./store-drawn/), with M1's fixture hosts. M2 took them for ux-wave's and the owner's eye; since
+// M5 the hosts answer, so a press is pressed on the card as a person presses it, through its host, and the hub's next
+// move (handed, the door's answer, a copy that changed) is a scene's step the spec runs (`window.h7`, ./store-drawn/live.ts).
 //
 // The spec builds the harness itself with Vite's `build` under the page's configuration (its aliases, Tailwind, the
 // React plugin), the harness's HTML the one input, into a scratch directory of its own (the configuration's `outDir` is
@@ -142,6 +144,7 @@ const shot = (page: Page, width: Width, look: Look, n: number, subject: string) 
 
 const STUDIO = 'studio-0000000000a1';
 const LOFT = 'loft-00000000000000b2';
+const WORK = 'work-macbook-0000000c3';
 const row = (page: Page, id: string, machine: string) => page.locator(`[data-task-row="${id}"][data-task-machine="${machine}"]`);
 const card = (page: Page) => page.locator('[data-task-card]');
 const cardButton = (page: Page, name: string) => card(page).getByRole('button', { name, exact: true });
@@ -149,6 +152,21 @@ const openTab = (page: Page) => page.getByRole('tab', { name: /^Open/ });
 const note = (page: Page) => card(page).getByLabel('Your note on t1');
 const question = (page: Page, id: string) => page.locator(`[data-sheet-question="${id}"]`);
 const into = async (locator: Locator) => locator.scrollIntoViewIfNeeded();
+/** Runs a scene's step: what the hub or the copy does next. */
+const step = (page: Page, name: string) => page.evaluate((named) => window.h7.step(named), name);
+/** Back to the list with no card chosen, as a surface's Back does on a narrow board. */
+const toList = (page: Page) => page.evaluate(() => window.h7.list());
+/** Presses one of the card's acts as a person does: `text` typed into the field first, where given. */
+async function pressAct(page: Page, name: string, text?: string): Promise<void> {
+  if (text !== undefined) await card(page).locator('textarea').fill(text);
+  await cardButton(page, name).click();
+}
+/** Defers the chosen card to tomorrow with `text`, through the Defer menu. */
+async function deferTomorrow(page: Page, text: string): Promise<void> {
+  await card(page).locator('textarea').fill(text);
+  await cardButton(page, 'Defer').click();
+  await page.locator('[data-task-defer="tomorrow"]').click();
+}
 
 const DONE_NOTE = 'Signed in and the dashboard loads.';
 const CHANGED_BODY = 'then confirm the second factor on your phone';
@@ -267,30 +285,37 @@ for (const width of ['wide', 'narrow'] as const) {
       await into(line);
     };
 
-    test('3: a waiting Done’s row and card, with Take back, and its counts, the card in both themes', async ({ page }) => {
-      if (wide) {
-        for (const look of ['light', 'dark'] as const) {
-          await open(page, width, 'waiting', { look });
+    test('3: a Done pressed with a note waits: its row and card, with Take back, and its counts, the card in both themes', async ({ page }) => {
+      for (const look of ['light', 'dark'] as const) {
+        await open(page, width, 'waiting', { look });
+        await pressAct(page, 'Done', DONE_NOTE);
+        await waitingCard(page, false);
+        if (wide) {
           await waitingRow(page, WAITING);
-          await waitingCard(page, false);
           await shot(page, width, look, 3, 'waiting-done');
+          continue;
         }
-        return;
+        await shot(page, width, look, 3, 'waiting-done-card');
+        if (look === 'dark') continue;
+        await toList(page);
+        await waitingRow(page, WAITING);
+        await shot(page, width, 'light', 3, 'waiting-done-row');
       }
-      await open(page, width, 'waiting', { list: true });
-      await waitingRow(page, WAITING);
-      await shot(page, width, 'light', 3, 'waiting-done-row');
-      await row(page, 't1', STUDIO).locator('a, button').first().click();
-      await waitingCard(page, false);
-      await shot(page, width, 'light', 3, 'waiting-done-card');
-      await open(page, width, 'waiting', { look: 'dark' });
-      await waitingCard(page, false);
-      await shot(page, width, 'dark', 3, 'waiting-done-card');
     });
 
     test('3: a waiting Done on a task with a due date, on a Mac with a long name, and an applied one on Later with two dates: the words and the dates stand whole in the row', async ({ page }) => {
       await open(page, width, 'waiting-due', { list: true });
-      const waiting = row(page, 't2', 'work-macbook-0000000c3');
+      // a Done with a note on t2, and on Later a Done on t4, which its Mac applies before the copy shows it
+      await row(page, 't2', WORK).locator('a, button').first().click();
+      await pressAct(page, 'Done', 'Rotated.');
+      await toList(page);
+      await page.getByRole('tab', { name: /^Later/ }).click();
+      await row(page, 't4', WORK).locator('a, button').first().click();
+      await pressAct(page, 'Done');
+      await step(page, 'applied');
+      await toList(page);
+      await openTab(page).click();
+      const waiting = row(page, 't2', WORK);
       await expect(waiting).toHaveAttribute('data-task-waiting', /.*/);
       await expect(waiting.locator('[data-task-mac]')).toHaveText('work-macbook-pro · ');
       await expect(waiting.locator('[data-task-due]')).toHaveText(/^due Jan 5/);
@@ -302,7 +327,7 @@ for (const width of ['wide', 'narrow'] as const) {
       // on Later, an applied Done on a deferred task with a due date and a day: the words' lead and tail and both dates
       // stand whole inside the row, the dates on a line of their own where the line cannot hold them all
       await page.getByRole('tab', { name: /^Later/ }).click();
-      const applied = row(page, 't4', 'work-macbook-0000000c3');
+      const applied = row(page, 't4', WORK);
       await expect(applied).toHaveAttribute('data-task-waiting', /.*/);
       await expect(applied.locator('[data-task-age]')).toHaveText(/^Applied( on work-macbook-pro)?$/);
       await expect(applied.locator('[data-task-awaiting-tail]')).toHaveText(' · updating');
@@ -323,20 +348,21 @@ for (const width of ['wide', 'narrow'] as const) {
       await shot(page, width, 'light', 3, 'applied-later-two-dates');
     });
 
-    test('4: the same Done, handed: its row and counts, its Mac’s words and no Take back', async ({ page }) => {
+    test('4: the same Done, handed to its Mac: its row and counts, its Mac’s words and no Take back', async ({ page }) => {
+      await open(page, width, 'waiting');
+      await pressAct(page, 'Done', DONE_NOTE);
+      await waitingCard(page, false);
+      await step(page, 'handed');
+      await waitingCard(page, true);
       if (wide) {
-        await open(page, width, 'handed');
         await waitingRow(page, HANDED);
-        await waitingCard(page, true);
         await shot(page, width, 'light', 4, 'handed-done');
         return;
       }
-      await open(page, width, 'handed', { list: true });
+      await shot(page, width, 'light', 4, 'handed-done-card');
+      await toList(page);
       await waitingRow(page, HANDED);
       await shot(page, width, 'light', 4, 'handed-done-row');
-      await row(page, 't1', STUDIO).locator('a, button').first().click();
-      await waitingCard(page, true);
-      await shot(page, width, 'light', 4, 'handed-done-card');
     });
 
     /** 5 to 7: a row whose press still needs the owner says so in its age's place, in the accent. */
@@ -346,12 +372,8 @@ for (const width of ['wide', 'narrow'] as const) {
     };
 
     test('5: an arrival not known: the sentence and Send again, and no other act or field', async ({ page }) => {
-      if (!wide) {
-        await open(page, width, 'unknown', { list: true });
-        await flagged(page, 'Not confirmed');
-        await shot(page, width, 'light', 5, 'arrival-not-known-row');
-      }
       await open(page, width, 'unknown');
+      await pressAct(page, 'Done', DONE_NOTE); // the connection drops as the store layer sends it
       if (wide) await flagged(page, 'Not confirmed');
       const line = card(page).locator('[data-task-press-is="unknown"]');
       await expect(line).toContainText('The connection dropped, so it is not known whether this was sent. Sending again is safe.');
@@ -364,6 +386,10 @@ for (const width of ['wide', 'narrow'] as const) {
       if (wide) await expect(openTab(page)).toHaveText('Open5'); // still the owner's to do
       await into(line);
       await shot(page, width, 'light', 5, wide ? 'arrival-not-known' : 'arrival-not-known-card');
+      if (wide) return;
+      await toList(page);
+      await flagged(page, 'Not confirmed');
+      await shot(page, width, 'light', 5, 'arrival-not-known-row');
     });
 
     /** 6, 7: a press not applied as a note above the task, with its reason, what was sent where the field does not hold
@@ -388,24 +414,30 @@ for (const width of ['wide', 'narrow'] as const) {
     };
 
     test('6: a Done not applied as stale, its note given back to the empty field (in both themes) or offered over other words; one refused read-only', async ({ page }) => {
-      if (!wide) {
-        await open(page, width, 'stale-given-back', { list: true });
-        await flagged(page, 'Not applied');
-        await shot(page, width, 'light', 6, 'stale-row');
-      }
       for (const look of ['light', 'dark'] as const) {
-        await open(page, width, 'stale-given-back', { look });
+        await open(page, width, 'answered', { look });
+        await pressAct(page, 'Done', DONE_NOTE);
+        await step(page, 'stale'); // the task changed on studio before the Done arrived
         await notApplied(page, STALE_DONE, null, DONE_NOTE);
         await expect(card(page)).toContainText(CHANGED_BODY); // the task as it now reads, under the note
         await shot(page, width, look, 6, 'stale-note-given-back');
+        if (wide || look === 'dark') continue;
+        await toList(page);
+        await flagged(page, 'Not applied');
+        await shot(page, width, 'light', 6, 'stale-row');
       }
-      await open(page, width, 'stale-other-words');
+      await open(page, width, 'answered');
+      await pressAct(page, 'Done', DONE_NOTE);
+      await card(page).locator('textarea').fill('The console asks for a second factor now.'); // newer words while it waits
+      await step(page, 'stale');
       await notApplied(page, STALE_DONE, `Done ${DONE_NOTE}`, 'The console asks for a second factor now.');
       await expect(card(page)).toContainText(CHANGED_BODY);
       await shot(page, width, 'light', 6, 'stale-other-words-in-field');
 
       // refused read-only, and set read-only since: state 9's card under the note, no field, so what was sent is shown
-      await open(page, width, 'refused-read-only');
+      await open(page, width, 'answered');
+      await pressAct(page, 'Done', DONE_NOTE);
+      await step(page, 'refused-read-only');
       const shown = card(page).locator('[data-task-press-note]');
       await expect(shown).toContainText('Not applied: studio is set read-only.');
       await expect(shown.locator('[data-task-press-sent]')).toHaveText(`Done ${DONE_NOTE}`);
@@ -418,9 +450,11 @@ for (const width of ['wide', 'narrow'] as const) {
     });
 
     test('7: a deferral refused until-past, and Later from a copy', async ({ page }) => {
-      await open(page, width, 'until-past');
+      await open(page, width, 'answered');
+      await deferTomorrow(page, 'After the printer reopens.');
+      await step(page, 'until-past'); // the Mac woke after that day
       // the day the Defer named, as the app writes a date; the field holds the note, so the sent line is not drawn
-      await notApplied(page, /^Not applied: Dec 1(, 2026)? has already come\. Pick a later day\.$/, null, 'After the printer reopens.');
+      await notApplied(page, /^Not applied: \S.* has already come\. Pick a later day\.$/, null, 'After the printer reopens.');
       await shot(page, width, 'light', 7, 'defer-refused-until-past');
 
       await open(page, width, 'later', { list: !wide });
@@ -480,8 +514,15 @@ for (const width of ['wide', 'narrow'] as const) {
   });
 
   test.describe(`${width}: the sheet and the overview`, () => {
-    /** 10: the answer to q2 read back from its press, F4's words (or its Mac's, handed) in the place of "Queued…", Take
-     *  back and no Edit. */
+    /** 10, 11: the owner answers `id` with `pick` (and `text`) on the sheet and sends it, as a person does. */
+    const answer = async (page: Page, id: string, pick: string, text?: string) => {
+      const asked = question(page, id);
+      await asked.getByRole('radio', { name: pick, exact: true }).click();
+      if (text !== undefined) await asked.locator('textarea').fill(text);
+      await page.getByRole('button', { name: /^Send/ }).click();
+    };
+    /** 10: the answer to q2 drawn from its press, F4's words (or its Mac's, handed) in the place of "Queued…", Take back
+     *  and no Edit. */
     const sheetWaiting = async (page: Page, words: string) => {
       const q2 = question(page, 'q2');
       await expect(q2).toContainText(words);
@@ -493,25 +534,32 @@ for (const width of ['wide', 'narrow'] as const) {
 
     test('10: a sheet’s waiting answer (in both themes) and one handed', async ({ page }) => {
       for (const look of ['light', 'dark'] as const) {
-        await open(page, width, 'sheet-waiting', { look });
+        await open(page, width, 'sheet-answer', { look });
+        await answer(page, 'q2', 'No', 'Not before the backup finishes.');
         await sheetWaiting(page, WAITING);
         await shot(page, width, look, 10, 'sheet-answer-waiting');
+        if (look === 'dark') continue;
+        await step(page, 'handed');
+        await sheetWaiting(page, HANDED);
+        await shot(page, width, 'light', 10, 'sheet-answer-handed');
       }
-      await open(page, width, 'sheet-handed');
-      await sheetWaiting(page, HANDED);
-      await shot(page, width, 'light', 10, 'sheet-answer-handed');
     });
 
     test('11: a sheet’s answer not applied, and one that waits for its session’s next start', async ({ page }) => {
-      await open(page, width, 'sheet-not-applied');
-      const shown = page.locator('[data-sheet-note="desk-3301a001"]');
+      await open(page, width, 'sheet-closed');
+      await answer(page, 'q1', 'OAuth');
+      await expect(question(page, 'q1')).toContainText(WAITING);
+      await step(page, 'closed'); // another page's answer to q1 was applied first, and q1 left the sheet
+      const shown = page.locator('[data-sheet-note]');
       await expect(shown).toContainText('Not applied: already answered at studio');
       await expect(shown.locator('[data-sheet-sent-answer]')).toHaveText('Auth method → OAuth'); // the question named
       await expect(question(page, 'q1')).toHaveCount(0);
       await expect(question(page, 'q2')).toBeVisible();
       await shot(page, width, 'light', 11, 'sheet-answer-not-applied');
 
-      await open(page, width, 'sheet-next-start');
+      await open(page, width, 'sheet-answer');
+      await answer(page, 'q2', 'No', 'Not before the backup finishes.');
+      await step(page, 'next-start'); // queued for a session whose running step cannot apply a press's line
       const q2 = question(page, 'q2');
       await expect(q2).toContainText('Queued · waits for this session’s next start on studio.');
       await expect(q2.getByRole('button', { name: 'Take back' })).toBeVisible();
