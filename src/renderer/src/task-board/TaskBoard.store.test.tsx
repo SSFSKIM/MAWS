@@ -933,3 +933,46 @@ describe('a linked copy from a copy (B9’s N17 and J11, through boardOfCopy)', 
     expect(card().querySelectorAll('[data-linked-copy]').length).toBe(copies);
   });
 });
+
+// BoardPartsProps.onMemory applies each update before it returns, as OneBoardProps' does: what an act sends is decided
+// on what the update found. A mount that keeps its memory in a `useState` setter, whose updater React may run at the
+// next render, is refused at the act, never left with a card locked on a line that was not sent
+describe('the memory a mount keeps (BoardPartsProps.onMemory)', () => {
+  const updated = { ...T7_STUDIO, updated: true, agentSeq: 8 };
+
+  it('refuses a useState setter at the first act whose update it defers, saying so', () => {
+    wide();
+    const host = storeBoardHost();
+    const parts = [part(STUDIO, () => [updated, T3], host), part(LOFT, () => [T3], storeBoardHost())];
+    function Setter() {
+      const [memory, setMemory] = useState<BoardMemory>(EMPTY_BOARD_MEMORY);
+      const [chosen, setChosen] = useState<TaskRef | null>(null);
+      return <TaskBoard parts={parts} chosen={chosen} onChoose={setChosen} machine={null} onMachine={() => {}} view={DEFAULT_BOARD_VIEW} onView={() => {}} memory={memory} onMemory={setMemory} />;
+    }
+    render(<Setter />);
+    const reported: unknown[] = [];
+    const onError = (event: ErrorEvent) => {
+      reported.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener('error', onError);
+    try {
+      pressRow('t7', STUDIO); // the viewing's update is queued first, so the `seen`'s is deferred
+    } catch (error) {
+      reported.push(error);
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+    expect(String(reported[0])).toMatch(/onMemory must apply each update before it returns/);
+    expect(host.pressed).toEqual([]);
+  });
+
+  it('sends the same act through a store that applies at once', async () => {
+    wide();
+    const host = storeBoardHost();
+    mount(() => [part(STUDIO, () => [updated, T3], host), part(LOFT, () => [T3], storeBoardHost())]);
+    pressRow('t7', STUDIO);
+    await settle();
+    expect(host.pressed.map((line) => line.act)).toEqual(['seen']);
+  });
+});
