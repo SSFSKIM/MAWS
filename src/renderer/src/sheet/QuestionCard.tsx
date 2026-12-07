@@ -58,7 +58,7 @@ export interface QuestionCardProps {
   // field's edit changes that field of it, so an image or another edit applied first stays.
   onDraft(update: (current: QuestionDraft | undefined) => QuestionDraft | null): void;
   onDismiss(): void;
-  onRetract(key: string): void; // take back the queued answer that stands on the question
+  onRetract(key: string): void; // take back the queued answer that stands on the question, or on a store's host the press's line that does
   onAttach(path: string): void; // a pasted image, saved: the handler as it was at the paste is the one called, and joins the draft as it is when it lands, confirming nothing
   onAgain?(press: string): void; // H7 (KS6): the same press again, by its key
 }
@@ -218,6 +218,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   // answer and Take back in view. Every other card is folded to its line until chosen.
   const [folded, setFolded] = useState(() => !queuedHere);
   const [pasteNote, setPasteNote] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null); // H7: the press key whose Take back takes back a whole Send, being confirmed
   const ring = useRootRing(density === 'compact' ? () => setFolded(false) : undefined);
 
   const queued = question.queued;
@@ -403,10 +404,25 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
                 {SHEET_WORDS.sendAgain}
               </CardButton>
             )}
-            {pressed.takeBack && takes && (
-              <CardButton disabled={busy} onClick={() => onRetract(pressed.key)}>
-                {SHEET_WORDS.takeBack}
-              </CardButton>
+            {pressed.takeBack && takes && pressed.takeBackAll !== undefined && confirming === pressed.key ? (
+              <>
+                <p className="m-0 basis-full text-ui-sm text-fg" data-sheet-take-back-all="">
+                  {SHEET_WORDS.store.takeBackAll(pressed.takeBackAll)}
+                </p>
+                <CardButton disabled={busy} onClick={() => setConfirming(null)}>
+                  {SHEET_WORDS.store.keepSent}
+                </CardButton>
+                <CardButton tone="primary" disabled={busy} onClick={() => onRetract(pressed.key)}>
+                  {SHEET_WORDS.store.takeBackAllConfirm}
+                </CardButton>
+              </>
+            ) : (
+              pressed.takeBack &&
+              takes && (
+                <CardButton disabled={busy} onClick={() => (pressed.takeBackAll === undefined ? onRetract(pressed.key) : setConfirming(pressed.key))}>
+                  {SHEET_WORDS.takeBack}
+                </CardButton>
+              )
             )}
           </div>
         </>

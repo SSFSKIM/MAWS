@@ -19,9 +19,17 @@
 // verdict the copy does not show yet (`settling`). Each card draws its question's press from `presses` (press-words.ts),
 // a copy that is behind says so in one line at the sheet's head, and a part that takes no press (`sheetTakes`) offers no
 // Send, Dismiss, Take back or paste, its reason in Send's place. A note at the head whose question is gone shows the
-// answer that was sent. A door's host draws and sends exactly as before; a store's presses nothing yet (M4).
+// answer that was sent. A door's host draws and sends exactly as before.
+//
+// M4: on a store's host a Send is one press of `sendOf`'s lines (a Dismiss, a Take back and an Edit's pair likewise),
+// signed by the bounds of what was drawn (`shown`, read at the press and never from a later render); the slot is held
+// while the host's `press` is out and no longer, released as a door's put that queued every line or was refused
+// (`putOfPressed`), so another question can be answered while the press waits. Its acts stay as `startSend` made them;
+// what the presses and the copy say later is folded by the lines' keys (`reconcileStore`). Take back of an answer in a
+// waiting press cancels the press; of one handed, appended or queued in the copy, it is the retract line the sheet sends
+// today, targeting the answer's own line. Send again sends a press of unknown arrival again.
 import { useEffect, useRef, useState } from 'react';
-import type { SheetLine, SheetModel, SheetQuestion } from '@shared/sheet/model';
+import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
 import { sheetTakes, type SheetShown } from '@shared/sheet/store-host';
 import type { SheetTooLarge } from '@shared/sheet/view';
 import { sendOf, type QuestionDraft } from '@shared/sheet/words';
@@ -31,11 +39,11 @@ import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
 import type { SheetHost, StoreSheetHost } from './host';
 import { CloseIcon } from './icons';
-import { attach, closeNote, editDraft, reconcile, settle, startSend, type SheetMemory } from './memory';
+import { attach, closeNote, closeStoreNote, editDraft, putOfPressed, reconcile, reconcileStore, settle, startSend, type SentAct, type SheetMemory } from './memory';
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
 import { OutcomeCard, WithdrawnCard, movedAway } from './OutcomeCard';
 import { CopyAge } from './CopyAge';
-import { behindLine, cardPresses, hiddenSettling, standsOver } from './press-words';
+import { behindLine, cardPresses, hiddenSettling, retractsOut, standsOver } from './press-words';
 import { QuestionCard } from './QuestionCard';
 
 export interface SessionSheetProps {
@@ -76,18 +84,22 @@ function useMinute(active: boolean): number {
   return now;
 }
 
-export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, machine, presses = NO_PRESSES, copy, settling = NONE_SETTLING, inView = true }: SessionSheetProps) {
+export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, machine, presses = NO_PRESSES, copy, shown, settling = NONE_SETTLING, inView = true }: SessionSheetProps) {
   const root = useRef<HTMLElement>(null);
-  const door = 'press' in host ? null : host; // only a door's host is sent through here; a store's is pressed from M4
+  const store = 'press' in host ? host : null;
+  const door = 'press' in host ? null : host;
   const mac = machine?.name ?? S.thisMac;
   const takes = copy === undefined ? ({ takes: true } as const) : sheetTakes(copy);
   const now = useMinute(copy !== undefined);
   const behind = copy === undefined ? null : behindLine(copy, mac, now);
   const pressed = door === null ? cardPresses(model, { presses, settling, mac, live }) : null;
   const hiddenWords = door === null ? hiddenSettling(model, settling, mac) : null;
+  const retracting = door === null ? retractsOut(model.session, presses) : null;
+  const stored = store !== null;
   useEffect(() => {
-    if (reconcile(memory, model) !== memory) onMemory((current) => reconcile(current, model));
-  }, [memory, model, onMemory]);
+    const fold = (current: SheetMemory) => (stored ? reconcileStore(current, model, presses, mac) : reconcile(current, model));
+    if (fold(memory) !== memory) onMemory(fold);
+  }, [memory, model, onMemory, stored, presses, mac]);
 
   // A request to show a card is used once, when its question is in the model.
   const focusId = focus?.id ?? null;
@@ -111,7 +123,10 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   useEffect(() => {
     if (heldAttempt !== null) launchHeld(heldAttempt);
   }, [heldAttempt]);
-  const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending').map((act) => act.id));
+  // A question an act of this surface is out on, which its card waits for: on a store's host only while the Send holds
+  // the slot, since its press then stands over the card, which offers its own acts
+  const holding = new Set(held?.lines.map((line) => line.key) ?? []);
+  const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending' && (door !== null || holding.has(act.key))).map((act) => act.id));
   const sendable = new Map([...memory.drafts].filter(([id]) => !awaiting.has(id)));
   // A question a press stands over (H7) is left out of Send as a too-large one is: its draft is kept, uncounted, unsent
   const skip = pressed === null ? tooLarge.questions : new Set([...tooLarge.questions, ...model.open.filter((question) => standsOver(pressed.get(question.id))).map((question) => question.id)]);
@@ -121,14 +136,18 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   // where none is held, one sent again only over the hold it was drawn for (`over`) while that hold failed or will get
   // no answer. Its call is prepared here and made once the memory holds it, so a press that lost the slot calls
   // nothing.
+  // On a store's host, what was drawn when the press is made: the bounds it signs (S16). A sheet handed no `shown` signs
+  // none, and its host refuses every answer and dismissal it is handed.
+  const drawn = shown ?? { keeper: model.keeper ?? model.session, keeperGen: model.keeperGen ?? 0, questions: {} };
+  const put = (lines: SheetLine[]): Promise<SheetPutResult> => ('press' in host ? host.press(model.session, lines, drawn).then((pressed) => putOfPressed(lines, pressed)) : host.send(model.session, lines));
   const run = (lines: readonly SheetLine[], over: string | null = null) => {
-    if (door === null || !takes.takes) return; // a store's host is pressed by M4
+    if (!takes.takes) return;
     const attempt = newAttempt();
     const land = onMemory; // this session's memory, wherever the answer finds this mount
     const drafts = memory.drafts; // the drafts these lines were built from: what each act records as sent
-    const targets = targetsOf(model);
+    const targets = targetsOf(model, door === null ? presses : NO_PRESSES);
     const now = clock();
-    prepare(attempt, model.session, () => door.send(model.session, [...lines]), (result) => land((current) => settle(current, attempt, result)));
+    prepare(attempt, model.session, () => put([...lines]), (result) => land((current) => settle(current, attempt, result)));
     land((current) => (over !== null && current.sending?.state === 'sending' && isKnown(over) ? current : startSend(current, lines, now, attempt, { drafts, over, targets })));
   };
   const free = held === null;
@@ -136,6 +155,14 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   const sendAgain = () => held !== null && (held.state === 'failed' || lost) && run(held.lines, held.attempt);
   const dismiss = (question: SheetQuestion) => free && run([{ v: 1, key: host.newKey(), kind: 'dismiss', id: question.id, by: host.by }]);
   const retract = (target: string) => free && run([{ v: 1, key: host.newKey(), kind: 'retract', target, by: host.by }]);
+  // Take back on a card: on a store's host, an answer in a press that still waits is taken back by cancelling the press
+  // (every line of its Send, which the card said first); any other, by a retract of its own line
+  const takeBack = (target: string) => {
+    const waiting = store === null ? undefined : presses.find((press) => press.record === model.session && press.standing.state === 'waiting' && press.lines?.some((line) => line.key === target));
+    if (waiting === undefined) retract(target);
+    else if (takes.takes) store!.cancel(waiting.key);
+  };
+  const again = (press: string) => takes.takes && store?.again(press);
   // The person's act on a card, applied to the draft as it stands when applied, so an image or a sibling's edit applied
   // first stays; none while a Send holds the memory.
   const draft = (question: SheetQuestion, update: (current: QuestionDraft | undefined) => QuestionDraft | null) =>
@@ -156,7 +183,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
     memory.acts.some((act) => act.id === question.id && act.state === 'stale') ? ('stale' as const) : memory.marked.has(question.id) ? ('updated' as const) : ('none' as const);
   const notes = memory.acts.filter((act) => act.note !== null);
   // KS12: on a store's sheet, a note whose question is gone from the sheet shows the answer that was sent
-  const goneAnswer = (act: (typeof notes)[number]) => (door === null && act.kind === 'answer' && act.draft !== null && !model.open.some((question) => question.id === act.id) ? act.draft : null);
+  const goneAct = (act: SentAct) => (door === null && act.kind !== 'retract' && act.id !== null && !model.open.some((question) => question.id === act.id) ? act : null);
   const compact = density === 'compact';
   const withdrawn = movedAway(model.closed); // C8: the questions a fallback withdrew, which the sheet keeps saying
   const nothing = model.open.length === 0 && model.pending.length === 0 && model.hidden.length === 0 && withdrawn.length === 0;
@@ -196,9 +223,9 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
             <div key={act.key} role="status" data-sheet-note={act.key} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1 pr-1 pl-2.5 text-fg">
               <span className="min-w-0 flex-1">
                 {act.note}
-                <SentAnswer draft={goneAnswer(act)} header={act.header ?? null} />
+                <SentAnswer act={goneAct(act)} />
               </span>
-              <NamedGlyph label={SHEET_WORDS.closeNote} onClick={() => onMemory((current) => closeNote(current, act.key))} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
+              <NamedGlyph label={SHEET_WORDS.closeNote} onClick={() => onMemory((current) => (door === null ? closeStoreNote : closeNote)(current, act.key))} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
                 <CloseIcon />
               </NamedGlyph>
             </div>
@@ -225,8 +252,9 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
               queuedHere={question.queued !== undefined && memory.acts.some((act) => act.key === question.queued?.key)}
               onDraft={(update) => draft(question, update)}
               onDismiss={() => dismiss(question)}
-              onRetract={retract}
+              onRetract={takeBack}
               onAttach={attachTo(question)}
+              onAgain={again}
               press={pressed?.get(question.id)}
               takes={takes.takes}
             />
@@ -246,7 +274,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
               </span>
               <span className="shrink-0">{SHEET_WORDS.dismissed}</span>
               <span className="min-w-0 flex-1 text-fg-faint">{hiddenWords?.get(hidden.id) ?? SHEET_WORDS.queuedWord}</span>
-              {takes.takes && !hiddenWords?.has(hidden.id) && (
+              {takes.takes && !hiddenWords?.has(hidden.id) && !retracting?.has(hidden.key) && (
                 <button type="button" disabled={!free || awaiting.has(hidden.id)} onClick={() => retract(hidden.key)} className={QUIET}>
                   {SHEET_WORDS.takeBack}
                 </button>
@@ -278,24 +306,28 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   );
 }
 
-// KS12: the answer a note's act sent, where its question is gone from the sheet
-// KS12: the answer a note's gone question was sent, under the question's header where the act kept it (ux-wave), so the
-// note says which question it was: "Auth method → OAuth"
-function SentAnswer({ draft, header }: { draft: QuestionDraft | null; header: string | null }) {
-  if (draft === null) return null;
-  const head = draft.picks.length > 0 ? draft.picks.join(', ') : draft.text;
+// KS12: what a note's act sent, where its question is gone from the sheet, under the question's header where the act
+// kept it (ux-wave), else its id, so the note says which question it was: "Auth method → OAuth", "q5 → Dismissed". An
+// answer another page sent, whose draft this one never held, names its question alone.
+function SentAnswer({ act }: { act: SentAct | null }) {
+  if (act === null) return null;
+  const { draft } = act;
+  const what = act.kind === 'dismiss' ? SHEET_WORDS.dismissed : draft === null ? null : draft.picks.length > 0 ? draft.picks.join(', ') : draft.text;
   return (
     <span data-sheet-sent-answer="" className="block text-ui-sm text-fg-muted [overflow-wrap:anywhere]">
-      {header !== null && header !== '' && <span className="text-fg">{header} </span>}→ {head}
-      {draft.picks.length > 0 && draft.text.trim() !== '' && <span className="block whitespace-pre-wrap">{draft.text}</span>}
+      <span className="text-fg">{act.header !== undefined && act.header !== '' ? act.header : act.id}</span>
+      {what !== null && ` → ${what}`}
+      {draft !== null && draft.picks.length > 0 && draft.text.trim() !== '' && <span className="block whitespace-pre-wrap">{draft.text}</span>}
     </span>
   );
 }
 
-// The question each key a retract may name stands on: a queued answer's, a queued dismissal's.
+// The question each key a retract may name stands on: a queued answer's, a queued dismissal's, and on a store's host an
+// answer or a dismissal its presses carry, handed or appended before the copy lists it.
 // A Map: a key named `__proto__` is a valid inbox key, kept as its own.
-function targetsOf(model: SheetModel): Map<string, string> {
+function targetsOf(model: SheetModel, presses: readonly StorePress<SheetLine>[]): Map<string, string> {
   const targets = new Map<string, string>();
+  for (const press of presses) for (const line of press.lines ?? []) if (press.record === model.session && line.kind !== 'retract' && line.id !== undefined) targets.set(line.key, line.id);
   for (const question of model.open) if (question.queued) targets.set(question.queued.key, question.id);
   for (const hidden of model.hidden) targets.set(hidden.key, hidden.id);
   return targets;

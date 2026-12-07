@@ -106,6 +106,11 @@ export const SHEET_WORDS = {
     appliedUpdating: (mac: string) => `Applied on ${mac} · updating`, // own (KS11): an applied line the copy does not show yet
     updatingFrom: (mac: string) => `Updating from ${mac}`, // own (KS11): a hidden row whose dismissal has a verdict the copy does not show yet
     notKnown: 'The connection dropped, so it is not known whether this was sent. Sending again is safe.', // KS6, ux-wave's, as the board's
+    // own (M4; the composite's writer's 9): a Take back of a waiting Send of several answers cancels the Send whole, which
+    // the card says before it does
+    takeBackAll: (n: number) => `This was sent with ${plural(n - 1, 'other answer', 'other answers')}, which ${n === 2 ? 'goes' : 'go'} back with it.`,
+    takeBackAllConfirm: 'Take back all', // own
+    keepSent: 'Keep', // own: leaves the Send as it waits
     // KS12, H4's table: a line appended to a running session whose last start's step cannot apply a press's line
     startWait: (mac: string) => `Queued · waits for this session’s next start on ${mac}.`,
     // KS12: why a Send was not applied, as a note at the sheet's head

@@ -39,8 +39,34 @@ describe('cardPresses', () => {
 
   it('draws nothing of a press whose lines the host does not hold, of a retract, or of a question not open', () => {
     expect(drawn([press({ state: 'waiting' }, null)]).size).toBe(0);
-    expect(drawn([press({ state: 'waiting' }, [retract('desk-0003', 'page-0201a001')])]).size).toBe(0);
+    expect(drawn([press({ state: 'waiting' }, [retract('desk-0003', 'page-0000')])]).size).toBe(0); // a retract of a line no card draws
     expect(drawn([press({ state: 'waiting' }, [answer('desk-0004', 'q9', ['x'])])]).size).toBe(0);
+  });
+
+  it('says first that a Take back of a waiting Send of several answers takes all of them back (M4)', () => {
+    const two = [press({ state: 'waiting' }, [Q2, dismiss('desk-0002', 'q1')])];
+    expect(drawn(two).get('q2')?.takeBackAll).toBe(2);
+    expect(drawn(two).get('q1')?.takeBackAll).toBe(2);
+    expect(drawn([press({ state: 'waiting' }, [Q2])]).get('q2')?.takeBackAll).toBeUndefined();
+    expect(drawn([press({ state: 'handed' }, [Q2, dismiss('desk-0002', 'q1')])]).get('q2')?.takeBackAll).toBeUndefined(); // a handed one is retracted line by line
+  });
+
+  it('takes Take back and Edit off the card whose answer a retract still out targets, the copy’s queued one or a press’s (M4)', () => {
+    const queued = drawn([press({ state: 'waiting' }, [retract('desk-0003', 'page-0201a001')])]).get('q1');
+    expect(queued).toEqual({ key: 'page-0201a001', answer: { picks: MODEL.open[0]!.queued!.picks, text: MODEL.open[0]!.queued!.text }, words: SHEET_WORDS.queued, takeBack: false, edit: false, again: null });
+    const handed = press({ state: 'handed' }, [Q2], 'press-1');
+    const out = drawn([handed, press({ state: 'handed' }, [retract('desk-0003', 'desk-0001')], 'press-2')]).get('q2');
+    expect(out).toMatchObject({ key: 'desk-0001', words: W.handedTo('studio'), takeBack: false, edit: false, again: null });
+    // the retract's own arrival not known: KS6's words, with Send again of the retract's press
+    expect(drawn([handed, press({ state: 'unknown' }, [retract('desk-0003', 'desk-0001')], 'press-2')]).get('q2')).toMatchObject({ words: W.notKnown, takeBack: false, again: 'press-2' });
+    // once the retract has its verdict, it is out no more
+    const decided = press({ key: 'press-2', state: 'answered', at, receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'desk-0003': { verdict: 'too-late', kind: 'retract', at, target: 'desk-0001' } } }, [retract('desk-0003', 'desk-0001')], 'press-2');
+    expect(drawn([handed, decided]).get('q2')).toMatchObject({ takeBack: true });
+  });
+
+  it('leaves an Edit’s answer standing over the queued one its retract targets (M4)', () => {
+    const edit = press({ state: 'waiting' }, [retract('desk-0003', 'page-0201a001'), answer('desk-0004', 'q1', ['Passkeys'])]);
+    expect(drawn([edit]).get('q1')).toMatchObject({ key: 'desk-0004', answer: { picks: ['Passkeys'], text: '' }, words: W.waitingFor('studio'), takeBack: true });
   });
 
   it('reads an appended line with no verdict yet as queued, in the words of the receipt’s evidence (H4’s table)', () => {

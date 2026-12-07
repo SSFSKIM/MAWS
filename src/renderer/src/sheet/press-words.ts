@@ -9,13 +9,18 @@
 //   gives for the receipt's evidence (KS12), with Take back, and Edit where the copy shows the line queued too.
 //
 // A line with a verdict, and a press that ended with nothing appended, draw nothing here: the verdict is the model's and
-// the memory's (M4), and between a verdict and the copy that shows it the card reads `settling` (KS11), which offers
+// the memory's (memory.ts, `reconcileStore`), and between a verdict and the copy that shows it the card reads `settling` (KS11), which offers
 // neither Take back nor Edit. A later press on a question stands over an earlier one. A part's presses are the whole
 // kind's, so only those of this sheet's record are read.
 //
 // A press the copy already shows queued (`edit`) is drawn as the copy's queued answer is, conflict and Edit and all, in
 // its receipt's words. Any other stands over the card's answer: its draft is kept and not drawn, and Send leaves it out
 // (`standsOver`, the one rule the card and the Send plan read).
+//
+// M4: a Take back of a waiting press cancels the whole Send, so where that Send carried more than one answer the card
+// says so first (`takeBackAll`). A retract line still out (`retractsOut`) stands on the card whose answer it targets,
+// the one a press carries or the copy's queued one: that card offers neither Take back nor Edit until the retract's
+// verdict, and where the retract's own arrival is not known, KS6's words with its Send again.
 import { dateFormats, formatDateTime } from '@shared/app/date-format';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
 import { QUESTION_DOOR_SET } from '@shared/sheet/store-host';
@@ -33,6 +38,7 @@ export type CardPress = {
   takeBack: boolean;
   edit: boolean;
   again: string | null;
+  takeBackAll?: number; // a Take back cancels a waiting Send of this many answers, more than one: the card says so first
 };
 
 export interface SheetPresses {
@@ -60,17 +66,22 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
   const cards = new Map<string, CardPress>();
   const open = new Map(model.open.map((question) => [question.id, question]));
   for (const [id, verdict] of settling) {
-    if (open.get(id)?.queued === undefined) continue; // nothing of the line is drawn to say it of
-    const queued = open.get(id)!.queued!;
-    cards.set(id, { key: queued.key, answer: { picks: queued.picks, text: queued.text }, words: verdict === 'applied' ? W.appliedUpdating(mac) : W.updatingFrom(mac), takeBack: false, edit: false, again: null });
+    const queued = open.get(id)?.queued;
+    // the copy's queued line, else (a copy older than the line's queueing) the applied line a press holds
+    const line = queued === undefined ? appliedLine(model.session, presses, id) : undefined;
+    if (queued === undefined && line === undefined) continue; // nothing of the line is drawn to say it of
+    const drawn = queued === undefined ? { key: line!.key, answer: answerOf(line!) } : { key: queued.key, answer: { picks: queued.picks, text: queued.text } };
+    cards.set(id, { ...drawn, words: verdict === 'applied' ? W.appliedUpdating(mac) : W.updatingFrom(mac), takeBack: false, edit: false, again: null });
   }
   for (const press of presses) {
     if (press.record !== model.session) continue; // another sheet's, whose question ids are its own
     const { standing } = press;
+    const together = (press.lines ?? []).filter((line) => line.kind !== 'retract').length;
     for (const line of press.lines ?? []) {
       if (line.kind === 'retract' || line.id === undefined || !open.has(line.id)) continue;
       const answer = answerOf(line);
-      if (standing.state === 'waiting' || standing.state === 'handed') cards.set(line.id, { key: line.key, answer, words: standing.state === 'waiting' ? W.waitingFor(mac) : W.handedTo(mac), takeBack: true, edit: false, again: null });
+      if (standing.state === 'waiting') cards.set(line.id, { key: line.key, answer, words: W.waitingFor(mac), takeBack: true, edit: false, again: null, ...(together > 1 ? { takeBackAll: together } : {}) });
+      else if (standing.state === 'handed') cards.set(line.id, { key: line.key, answer, words: W.handedTo(mac), takeBack: true, edit: false, again: null });
       else if (standing.state === 'unknown') cards.set(line.id, { key: line.key, answer, words: W.notKnown, takeBack: false, edit: false, again: press.key });
       else if ('receipt' in standing && standing.receipt.sheet === 'appended' && !Object.hasOwn(standing.verdicts, line.key) && !settling.has(line.id)) {
         const shown = open.get(line.id)!.queued?.key === line.key;
@@ -78,7 +89,42 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
       }
     }
   }
+  for (const [target, again] of retractsOut(model.session, presses)) {
+    const id = [...cards].find(([, card]) => card.key === target)?.[0] ?? model.open.find((question) => question.queued?.key === target)?.id;
+    if (id === undefined) continue;
+    const card = cards.get(id);
+    if (card !== undefined && card.key !== target) continue; // the question's answer is a later one (an Edit's)
+    const queued = open.get(id)!.queued;
+    const base: CardPress = card ?? { key: target, answer: { picks: queued?.picks ?? [], text: queued?.text ?? '' }, words: live === false ? SHEET_WORDS.queuedStopped : SHEET_WORDS.queued, takeBack: false, edit: false, again: null };
+    cards.set(id, { key: base.key, answer: base.answer, words: again === null ? base.words : W.notKnown, takeBack: false, edit: false, again });
+  }
   return cards;
+}
+
+/** An answer or a dismissal of question `id` the presses hold whose verdict is `applied`. */
+function appliedLine(session: string, presses: readonly StorePress<SheetLine>[], id: string): SheetLine | undefined {
+  for (const { record, standing, lines } of presses) {
+    if (record !== session || standing.state !== 'answered' || !('verdicts' in standing)) continue;
+    const line = lines?.find((entry) => entry.kind !== 'retract' && entry.id === id && Object.hasOwn(standing.verdicts, entry.key) && standing.verdicts[entry.key]?.verdict === 'applied');
+    if (line !== undefined) return line;
+  }
+  return undefined;
+}
+
+/** The targets of this sheet's retract lines still out (their press waiting, handed or of unknown arrival, or appended
+ *  with no verdict for the line yet), each with its press's key where that arrival is not known, else null. */
+export function retractsOut(session: string, presses: readonly StorePress<SheetLine>[]): ReadonlyMap<string, string | null> {
+  const out = new Map<string, string | null>();
+  for (const press of presses) {
+    if (press.record !== session) continue;
+    const { standing } = press;
+    for (const line of press.lines ?? []) {
+      if (line.kind !== 'retract' || line.target === undefined) continue;
+      if (standing.state === 'unknown') out.set(line.target, press.key);
+      else if (standing.state !== 'answered' || ('receipt' in standing && standing.receipt.sheet === 'appended' && !Object.hasOwn(standing.verdicts, line.key))) out.set(line.target, null);
+    }
+  }
+  return out;
 }
 
 /** KS11: the words of a hidden row whose dismissal has a verdict the copy does not show yet, by question id. */

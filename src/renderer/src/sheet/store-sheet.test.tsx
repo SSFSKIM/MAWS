@@ -1,6 +1,6 @@
 // A sheet given a store's host (the hosted store's H7, M2, "The look" KS3, KS6, KS10 to KS12; S14: docs/doperpowers/
-// plans/2026-12-06-hosted-store-h7-components.md): each state drawn from props alone, through M1's fixture host, and no
-// press sent. The sending, the folding and the acts' wiring are M4's.
+// plans/2026-12-06-hosted-store-h7-components.md): each state drawn from props alone, through M1's fixture host. The
+// sending, the folding and the acts' wiring are M4's, in store-host.test.tsx.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
@@ -235,18 +235,6 @@ describe('notes at the head (KS12)', () => {
   it('draws a verdict that names no question as a note of the sheet’s', () => {
     sheet(MODEL, {}, { ...EMPTY_MEMORY, acts: [note({ kind: 'retract', id: null, draft: null, note: W.notApplied.tooLateElsewhere })] });
     expect(document.querySelector('[data-sheet-note="desk-0007"]')!.textContent).toBe('A Take back sent from another page came too late.');
-  });
-});
-
-describe('no press is sent yet (M4)', () => {
-  it('hands the store’s host nothing when Send, Dismiss or Take back is pressed', () => {
-    const memory: SheetMemory = { ...EMPTY_MEMORY, drafts: new Map([['q2', { revision: 1, picks: ['Yes'], text: '', images: [] }]]) };
-    const { host } = sheet(MODEL, {}, memory);
-    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
-    fireEvent.click(within(cardOf('q2')).getByRole('button', { name: 'Dismiss' }));
-    fireEvent.click(within(cardOf('q1')).getByRole('button', { name: 'Take back' }));
-    expect(host.pressed).toEqual([]);
-    expect(host.fixture.presses).toEqual([]);
   });
 });
 
