@@ -44,8 +44,11 @@ describe('the record an address opens', () => {
   // `both` is a storage session of its own, and keeps another record too
   const records = [sheet(own, keeper, [former]), sheet(both, both), sheet(uuid(5), both)];
   const { sheets } = copiedSheets(copyOf(records), M);
+  const all = new Set([own, both, uuid(5)]);
+  /** The machine whose index lists these question records. */
+  const listing = (ids: string[], changes: Partial<MachineCopy> = {}) => machine(0, { kinds: [{ ...machine(0).kinds[0]!, records: ids.map((id) => ({ id, digest: 'a'.repeat(64) })) } as StoreIndexKind], ...changes });
   const opened = (id: string) => {
-    const at = sheetAt(sheets, machine(3), 3, id);
+    const at = sheetAt(sheets, listing([...all]), all, id);
     return at.is === 'sheet' ? at.sheet.session : at.is;
   };
 
@@ -60,19 +63,20 @@ describe('the record an address opens', () => {
   });
 
   it('waits while the copy has not read what the index lists, and names nothing once it has', () => {
-    expect(sheetAt(sheets, machine(4), 3, uuid(77)).is).toBe('reading');
-    expect(sheetAt(sheets, machine(0, { indexed: false, kinds: [] }), 3, uuid(77)).is).toBe('reading');
-    expect(sheetAt(sheets, machine(3), 3, uuid(77)).is).toBe('none');
+    expect(sheetAt(sheets, listing([...all, uuid(9)]), all, uuid(77)).is).toBe('reading');
+    expect(sheetAt(sheets, listing([], { indexed: false, kinds: [] }), all, uuid(77)).is).toBe('reading');
+    expect(sheetAt(sheets, listing([...all]), all, uuid(77)).is).toBe('none');
   });
 
   it('waits for the record stored under the id while the index lists it and the copy does not hold it yet, rather than open the one the id keeps', () => {
     const kept = copiedSheets(copyOf([sheet(uuid(5), both)]), M).sheets;
-    const listing = (ids: string[]) => machine(0, { kinds: [{ ...machine(0).kinds[0]!, records: ids.map((id) => ({ id, digest: 'a'.repeat(64) })) } as StoreIndexKind] });
-    expect(sheetAt(kept, listing([uuid(5), both]), 1, both).is).toBe('reading');
-    const at = sheetAt(sheets, listing([uuid(5), both]), 2, both);
+    expect(sheetAt(kept, listing([uuid(5), both]), new Set([uuid(5)]), both).is).toBe('reading');
+    // as many records held as listed, one of them no longer listed: still the id's own is awaited
+    expect(sheetAt(kept, listing([uuid(5), both]), new Set([uuid(5), uuid(6)]), both).is).toBe('reading');
+    const at = sheetAt(sheets, listing([uuid(5), both]), new Set([uuid(5), both]), both);
     expect(at.is === 'sheet' && at.sheet.session).toBe(both);
     // an index that lists no record of its own: the record it keeps opens at once
-    const keeps = sheetAt(kept, listing([uuid(5), uuid(8)]), 1, both);
+    const keeps = sheetAt(kept, listing([uuid(5), uuid(8)]), new Set([uuid(5)]), both);
     expect(keeps.is === 'sheet' && keeps.sheet.session).toBe(uuid(5));
   });
 });

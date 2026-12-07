@@ -6,7 +6,6 @@
 import type { ComponentType } from 'react';
 import { addressOf, type Route } from '../addresses';
 import { QuestionsPlace } from '../places/questions/QuestionsPlace';
-import type { PlacesState } from '../places/state';
 import { TasksPlace } from '../places/tasks/TasksPlace';
 
 /** Inside a record of a place (a task's card, a session's sheet): the address its way back goes to, and the Mac the
@@ -25,7 +24,7 @@ export type Place = {
   address: string;
   pushKinds: readonly string[];
   claims(route: Route): boolean;
-  record(route: Route, kept: Pick<PlacesState, 'taskFilter'>): RecordContext | null;
+  record(route: Route, kept: { taskFilter: string | null }): RecordContext | null;
   View: ComponentType<{ route: Route }>;
 };
 
@@ -36,7 +35,7 @@ export const PLACES: Place[] = [
     address: '/tasks',
     pushKinds: ['task'],
     claims: (route) => route.at === 'tasks' || route.at === 'task',
-    record: (route, kept) => (route.at === 'task' ? { back: addressOf({ at: 'tasks', machine: kept.taskFilter() }), machine: route.machine } : null),
+    record: (route, kept) => (route.at === 'task' ? { back: addressOf({ at: 'tasks', machine: kept.taskFilter }), machine: route.machine } : null),
     View: TasksPlace,
   },
   {

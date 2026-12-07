@@ -156,8 +156,6 @@ test('Tasks and Questions draw every Mac’s copy, press for a sleeping one, ope
       await page.setViewportSize({ width: 1280, height: 800 });
     });
 
-    expect(violations()).toEqual([]);
-
     await test.step('a Mac silent past the bound says the time of its copy, on both places; one still calling does not', async () => {
       // loft calls again eleven minutes on; studio has not called since it answered
       await loft.clockOn(SILENT_MS);
@@ -171,6 +169,8 @@ test('Tasks and Questions draw every Mac’s copy, press for a sleeping one, ope
       await expect(page.getByText(/^studio · copy from \d+\s?m(in)? ago$/).first()).toBeVisible({ timeout: 20_000 });
       await expect(page.getByText(/^loft · copy from/)).toHaveCount(0);
     });
+
+    expect(violations()).toEqual([]);
   } finally {
     await context.close();
     for (const m of machines) m.close();

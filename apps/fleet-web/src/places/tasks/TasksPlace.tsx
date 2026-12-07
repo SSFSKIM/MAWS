@@ -29,10 +29,10 @@ export function TasksPlace({ route }: { route: Route }) {
   const rostered = useSyncExternalStore(copy.subscribe, copy.rostered);
   if (!rostered) return null;
   const parts = boardParts(copy, machines, places.boardHost);
-  if (parts.length === 0) return <NoMacs />;
   // A Mac the roster does not name, or one that does not serve the store, has no board to draw a task or a list from
   const named = route.at === 'task' ? route.machine : listed;
   if (named !== null && !parts.some((part) => part.machine.ref === named)) return <Note text={SHELL.noneNamed} testId="no-mac" back={ALL} backText={SHELL.allTasks} />;
+  if (parts.length === 0) return <NoMacs />;
   const filter = route.at === 'tasks' ? listed : kept;
   const chosen: TaskRef | null = route.at === 'task' ? { machine: route.machine, task: route.task } : null;
   return (

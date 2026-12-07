@@ -108,7 +108,7 @@ function draw(options: { at?: string; machines?: MachineCopy[]; push?: PushState
   const push = fakePush(options.push ?? { kind: 'on', kinds: ['task', 'question'] }, options.outcome);
   const places = new PlacesState({ copy: copy.copy, acts: {} as never, client: {} as never, frameOrigin: 'https://frames.test' });
   render(<Shell router={router} copy={copy.copy} places={places} push={push.push} email="owner@example.com" signingOut={options.signingOut ?? false} onSignOut={options.onSignOut ?? (() => {})} />);
-  return { worker, copy, push };
+  return { worker, copy, push, places };
 }
 
 const wideness = (width: number) => (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 800 });
@@ -190,6 +190,13 @@ describe('wide and narrow', () => {
     act(() => router.go({ at: 'task', machine: ASLEEP.ref, task: 't1' }));
     const where = screen.getByRole('navigation', { name: 'Where you are' });
     expect(within(where).getByRole('link', { name: 'Tasks' }).getAttribute('href')).toBe(`/tasks?machine=${ASLEEP.ref}`);
+  });
+
+  it('follows a filter changed beside an open task', () => {
+    const { places } = draw({ at: `/machines/${ASLEEP.ref}/tasks/t1` });
+    act(() => places.setTaskFilter(AWAKE.ref));
+    const where = screen.getByRole('navigation', { name: 'Where you are' });
+    expect(within(where).getByRole('link', { name: 'Tasks' }).getAttribute('href')).toBe(`/tasks?machine=${AWAKE.ref}`);
   });
 
   it('follows the browser’s back', () => {
