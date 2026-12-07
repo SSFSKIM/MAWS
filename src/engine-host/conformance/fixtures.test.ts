@@ -27,6 +27,10 @@ const EXPECTED_REQUEST_FAILURES: Record<string, { subtype: string; code: string 
   // E0a: a bad-typed fork_conversation is refused with "fork_conversation: title must be a string" (E3 corrected the
   // side_question schema to the `{response, synthetic}` 2.1.290 answers, so its three answers parse)
   'pass3/p1-fork-start': [{ subtype: 'fork_conversation', code: 'unknown' }],
+  // P5 E337: the host's checked tell to an agent id no task holds is refused by the mod (TELL_REFUSED) on 2.1.337, and on
+  // 2.1.327, whose engine would not load the mod, by the engine ("MCP server not connected: maws-tell")
+  'pass3/p5-e337-floor': [{ subtype: 'mcp_call', code: 'unknown' }],
+  'pass3/p5-e337-floor-2-1-327': [{ subtype: 'mcp_call', code: 'unknown' }],
 };
 
 // The control client's warnings a fixture is expected to raise (the same schema failures as above, worded by the client;
@@ -107,7 +111,10 @@ describe('normaliser replays every probe fixture into the X1 graph', () => {
     // launch line (a rename three ways and the named session's resume, a commit, a push and `gh pr create`, a fallback
     // model, an iOS project's dev intent)
     const e312 = ['p5-e312-devintent', 'p5-e312-fallback', 'p5-e312-title', 'p5-e312-title-resume', 'p5-e312-vcs'];
-    expect(listJournals('pass3')).toEqual(['engine-turn-release', 'fork-worktree-fork', 'fork-worktree-resume-in-b', 'fork-worktree-start', 'nested-agents', 'plan-outcomes', 'relay-to-child', 'rewind-files', 'steer-next', 'steer-now', 'steer-now-unheld', 'stop-task', 'workspace-diff-branch', 'workspace-diff-dirty', ...c10, ...wave3, ...wave4, ...c12 /* C12 */, ...wave5, ...w1, ...w3, ...w4, ...w7, ...wave7, ...r0, ...r2, ...r3, 'mods-surface-sitting', 'mods-surface-sitting-2-1-287', 'mods-surface-sitting-headers', ...e0a, ...e8, ...e1, ...e3, ...e7, ...e2, ...e4c, ...p2, ...p2c3, ...e312 /* P5 E312 */].sort());
+    // P5 E337 (findings-p5-e337-engine.txt): on the stand-in API, a full disk's lost writes, a mod's placed rows, and the
+    // built-in mod on 2.1.337 and on 2.1.327, the last release before `tool.offer`
+    const e337 = ['p5-e337-floor', 'p5-e337-floor-2-1-327', 'p5-e337-placed', 'p5-e337-writes-lost'];
+    expect(listJournals('pass3')).toEqual(['engine-turn-release', 'fork-worktree-fork', 'fork-worktree-resume-in-b', 'fork-worktree-start', 'nested-agents', 'plan-outcomes', 'relay-to-child', 'rewind-files', 'steer-next', 'steer-now', 'steer-now-unheld', 'stop-task', 'workspace-diff-branch', 'workspace-diff-dirty', ...c10, ...wave3, ...wave4, ...c12 /* C12 */, ...wave5, ...w1, ...w3, ...w4, ...w7, ...wave7, ...r0, ...r2, ...r3, 'mods-surface-sitting', 'mods-surface-sitting-2-1-287', 'mods-surface-sitting-headers', ...e0a, ...e8, ...e1, ...e3, ...e7, ...e2, ...e4c, ...p2, ...p2c3, ...e312 /* P5 E312 */, ...e337 /* P5 E337 */].sort());
   });
 
   for (const pass of FIXTURE_PASSES) {
@@ -645,6 +652,7 @@ describe('normaliser: per-fixture graph facts (C2 findings restated)', () => {
       'ui_panes', 'ui_scroll', 'ui_focus', // R2: pass3/mods-surface-*, the attached surface's pushes
       'control_request_progress', // E0a: pass3/p1-side-question-session, the side question's `started` progress (E3: journaled, no event)
       'session_title_changed', 'vcs_state_changed', 'code_change_published', 'model_fallback', 'dev_intent', // P5 E312: pass3/p5-e312-* on 2.1.312
+      'session_writes_lost', 'ui_placed', // P5 E337: pass3/p5-e337-* on 2.1.337
     ].sort());
   });
 
@@ -1192,5 +1200,33 @@ describe('normaliser: the normal-use frames of 2.1.312 (P5 E312)', () => {
   it('a fallback model is the engine’s warning notice', async () => {
     const notices = ofKind((await run('pass3', 'p5-e312-fallback')).events, 'notice.posted');
     expect(notices).toMatchObject([{ level: 'warning', text: 'Switched to Haiku 5.5 because claude-e312-no-such-model is not available', key: null }]);
+  });
+});
+
+// P5 E337 (spikes/protocol-probe/findings-p5-e337-engine.txt): what 2.1.337 sent on MAWS's launch line that no recording
+// held before, on the stand-in API (nothing spent), each mapped knowingly.
+describe('normaliser: the normal-use frames of 2.1.337 (P5 E337)', () => {
+  const inFrames = (name: string, subtype: string) =>
+    loadJournal('pass3', name).filter((r) => r.direction === 'in' && (r.frame as { type?: string; subtype?: string }).type === 'system' && (r.frame as { subtype?: string }).subtype === subtype).map((r) => r.frame as Record<string, unknown>);
+
+  it('a full disk: the lost transcript lines arrive after the last result as the run ends, and are the run\'s last notice', async () => {
+    expect(inFrames('p5-e337-writes-lost', 'session_writes_lost')).toMatchObject([{ error_code: 'ENOSPC', lost: ['transcript'] }]);
+    const { events } = await run('pass3', 'p5-e337-writes-lost');
+    const notices = ofKind(events, 'notice.posted').filter((e) => e.key === 'session_writes_lost');
+    expect(notices).toMatchObject([{ level: 'warning', text: 'Claude Code could not save part of the session\'s transcript because the disk was full. Resuming the session may miss part of the conversation. Free up space before the next run.' }]);
+    expect(events.findIndex((e) => e === notices[0])).toBeGreaterThan(events.findLastIndex((e) => e.kind === 'turn.ended'));
+  });
+
+  it('a mod\'s placed rows arrive at session start, again as the surface attaches, and after each turn, and make no event', async () => {
+    expect(inFrames('p5-e337-placed', 'ui_placed').map((f) => (f.rows as { id: string }[]).map((row) => row.id))).toEqual([
+      ['e337-start'], ['e337-start'], ['e337-start', 'e337-turn-1'], ['e337-start', 'e337-turn-1', 'e337-turn-2'],
+    ]);
+    expect(ofKind((await run('pass3', 'p5-e337-placed')).events, 'frame.unknown')).toEqual([]);
+  });
+
+  it('the built-in mod loads on 2.1.337 and answers the host\'s call; on 2.1.327 its server never connects', async () => {
+    const answer = (name: string) => loadJournal('pass3', name).filter((r) => r.direction === 'meta' && (r.frame as { event?: string }).event === 'e337_floor_tell').map((r) => (r.frame as { answer: { error?: string } }).answer.error)[0];
+    expect(answer('p5-e337-floor')).toMatch(/^The tool did not run: TELL_REFUSED /);
+    expect(answer('p5-e337-floor-2-1-327')).toBe('MCP server not connected: maws-tell');
   });
 });

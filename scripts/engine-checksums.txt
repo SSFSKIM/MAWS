@@ -2,12 +2,20 @@
 # One line per version and platform: <version> <platform> <sha256 of the binary>. The checksum is the one Anthropic's
 # signed release manifest publishes, https://downloads.claude.ai/claude-code-releases/<version>/manifest.json
 # (`platforms.<platform>.checksum`), and the one the binary the installer placed on this MacBook hashes to.
-# 2.1.312 (TESTED_ENGINE_VERSION) is the probe lane's (P5 O7 M8, spikes/protocol-probe/p5-o7-m8-pdf-mention.test.mjs),
-# its lines read from that manifest alone, 2026-11-04. 2.1.322 is the UX wave's engine, for the sign-in spike's case of
-# e2e/discover-connectors.spec.ts (MAWS_SIGNIN_SPIKE_ENGINE_BIN; the U11a document's Proof, P1); its line read from that
-# manifest and matched against the installed binary, 2026-11-12.
+# 2.1.312 (TESTED_ENGINE_VERSION until P5-E337) is the probe lane's (P5 O7 M8,
+# spikes/protocol-probe/p5-o7-m8-pdf-mention.test.mjs), its lines read from that manifest alone, 2026-11-04. 2.1.322 is
+# the UX wave's engine, for the sign-in spike's case of e2e/discover-connectors.spec.ts (MAWS_SIGNIN_SPIKE_ENGINE_BIN; the
+# U11a document's Proof, P1); its line read from that manifest and matched against the installed binary, 2026-11-12.
+# 2.1.337 (TESTED_ENGINE_VERSION from P5-E337, spikes/protocol-probe/findings-p5-e337-engine.txt) for the probe lane and
+# the rigs that provision the tested engine; its lines read from that manifest, 2026-12-06, after the manifest's signature
+# (`manifest.json.raw-sig.json`, RSASSA-PKCS1-v1_5-SHA512 over "claude-code-manifest-v1\0" and the manifest's bytes)
+# verified against the release key 2.1.337 itself embeds (SPKI sha256 89a24e2e…2e9896, the sidecar's publicKeySha256);
+# the darwin-arm64 line is also the hash of the binary the bundle reading was carved from.
 2.1.309 darwin-arm64 5eadc0009cdcdbc0d06e58110d7b2baf88ced6088b1c33a60a21217fe410619c
 2.1.312 darwin-arm64 6b5ec691195e551b02c41df9f7d723f4ea61eaa03c2df90acefe3736f1aeb620
 2.1.312 linux-x64 4f4178ce41d83e23341ebfbaecdbcf8ea6bf7baea0690025abe49eeec3a5d01d
 2.1.312 linux-arm64 dc4af28917455e009d26704b82a438353a06149e825b6cdf782908b2d28661f5
 2.1.322 darwin-arm64 a9d237949db816a0b7afd88a9a8e1df36b3a597a30f5a41d1c0539eb180a3450
+2.1.337 darwin-arm64 75b51a9f6ec341865954479a8ea2096e4831222816712b51bb32ace1ee45657f
+2.1.337 linux-x64 e102f5752019657477a0f39f9c8eed2bab7bf99e6adbbe4be10f939a8990e282
+2.1.337 linux-arm64 1159d8c5981163c3c988f8f543f0314ae2decee19d9c97926bad203ce93fb5ca

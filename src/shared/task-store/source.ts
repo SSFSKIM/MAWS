@@ -3,7 +3,10 @@
 // without it. mawsd's seam (src/mawsd/task-store-seam.ts) makes one; no call throws. The type lives here, not in
 // src/services/, because the endpoint module imports nothing of the services library; the service's `TaskBoardStore`
 // answers in these shapes too.
-import type { BoardFileRead } from '@shared/task-board/model';
+//
+// The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): `linked`, a page
+// of a linked copy's bytes, of any of the nine kinds, as the service's `linked()` reads one.
+import type { BoardFileRead, BoardLinkedRead } from '@shared/task-board/model';
 
 /** One whole read of the board (`sminos task list --all --json`): each task the object the reader printed, unread. `set`: the reader's, null where it printed none. */
 export type TaskWhole = { seq: number; set: number | null; tasks: Record<string, unknown>[] };
@@ -41,6 +44,8 @@ export type TaskSource = {
    */
   hand(text: string, stands: () => boolean): Promise<TaskHanded>;
   file(id: string, offset: number, length: number): Promise<BoardFileRead>;
+  /** B9 (J11): a page of the linked copy `id`, its kind read from its bytes; the service's `linked()`, behind `file`'s guard. */
+  linked(id: string, offset: number, length: number): Promise<BoardLinkedRead>;
 };
 
 export const TASK_STORE_TIMING = {

@@ -53,7 +53,7 @@
 // task's and an outcome's stored `deferred` handed on exactly as the store holds them, none on a waiting row, and a call
 // of the door that holds a `defer` or an `undefer` exits 2 with nothing applied.
 //
-// The set's version 9 (the same document's §46), what it plays unless told otherwise: every reader's answer says `set` 9,
+// The set's version 9 (the same document's §46): every reader's answer says `set` 9 or more,
 // every outcome and waiting row carries `by`, the stored closer where it reads (the pin's `closer_reads`: every member
 // there, a session id, a thread id or null, an alias and a project each a string or null) and null otherwise, every task
 // its `closings`, each stored entry as the pin's `closing_entry` reads it and the others left out (`[]` where none), and
@@ -61,6 +61,22 @@
 // is replayed as any door step. Played at 8 (or below), it is an older sminos as it really reads: each of those members
 // handed on exactly as the store holds it, none on a waiting row, and a call of the door that holds a `dismiss` exits 2
 // with nothing applied.
+//
+// The set's version 10 (the Task Board's B10, docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54): every
+// outcome a reader prints (never a waiting row) carries `delivery`, what became of its notice as the pin's readers judge it
+// from sminos's receipt: the delivery FAKE_SMINOS_BOARD_RECEIPTS's file gives for the outcome's key, read at each call, so a
+// test moves a notice from owed to delivered without writing the store; else, for a sent notice whose own answer was a
+// push, the pin's two rows for it (`sent` or `sent?` delivered, `woken` or `woken?` woken, at the sending's time); else
+// null. Played at 9 (or below), it prints no `delivery`, as a sminos of before B10 does. The door is the same at 9, 10
+// and 11.
+//
+// The set's version 11 (the Task Board's B9, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51), what it
+// plays unless told otherwise: every reader's answer says `set` 11, every task and agent's comment carries `links`, each
+// stored record that reads as the pin's `is_link_record` reads one (`[]` where none), a human's comment `[]`; and `task
+// file <id>` prints a linked copy, `<SMINOS_HOME>/tasks/files/<id>.linked`, where no file of the seven holds the id and
+// the copy is a regular file within its kind's bound (its kind read from its bytes, as the pin's `linked_kind` reads it).
+// Played at 10 (or below), it is a sminos of before B9 as it really reads: a stored `links` handed on as the store holds
+// it, none added, and `file` exit 3 for a linked copy.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
 // step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
@@ -87,8 +103,10 @@
 // - FAKE_SMINOS_BOARD_EXIT: a file; while it exists, the next `act` takes the exit code it holds, removes it, and
 //   exits with that code having applied nothing.
 // - FAKE_SMINOS_TARGETS: the targets above.
-// - FAKE_SMINOS_BOARD_SET: a file holding the set's version to play, 9, 8, 7, 6 or 5, read at each call, so that a test
-//   moves a running daemon's door between them; no file is 9.
+// - FAKE_SMINOS_BOARD_SET: a file holding the set's version to play, 11, 10, 9, 8, 7, 6 or 5, read at each call, so that
+//   a test moves a running daemon's door between them; no file is 11.
+// - FAKE_SMINOS_BOARD_RECEIPTS (B10): a file of `{ "<outcome key>": <a delivery> }`, read at each call: the `delivery` a
+//   reader at 10 or more prints for each outcome it names; no file names none.
 // - FAKE_SMINOS_BOARD_TODAY: a file holding the date, YYYY-MM-DD, the readers judge a deferral's day by, read at each
 //   call; no file is the process's own local date.
 // - FAKE_SMINOS_BOARD_SHIFT (the hosted store's H3, M5): a file holding a number of milliseconds, read at each call,
@@ -104,12 +122,13 @@ import { Buffer } from 'node:buffer';
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
+import { TextDecoder } from 'node:util';
 
 const env = process.env;
 const argv = process.argv.slice(2);
 const stdin = argv[0] === 'task' && argv[1] === 'act' ? readFileSync(0, 'utf8') : '';
-// The set's version this call plays: 9, or 8, 7, 6 or 5 (an older sminos), as FAKE_SMINOS_BOARD_SET's file says
-const playing = process.env.FAKE_SMINOS_BOARD_SET && existsSync(process.env.FAKE_SMINOS_BOARD_SET) ? Number(readFileSync(process.env.FAKE_SMINOS_BOARD_SET, 'utf8').trim()) : 9;
+// The set's version this call plays: 11, or 10 down to 5 (an older sminos), as FAKE_SMINOS_BOARD_SET's file says
+const playing = process.env.FAKE_SMINOS_BOARD_SET && existsSync(process.env.FAKE_SMINOS_BOARD_SET) ? Number(readFileSync(process.env.FAKE_SMINOS_BOARD_SET, 'utf8').trim()) : 11;
 if (env.FAKE_SMINOS_BOARD_HEARD) appendFileSync(env.FAKE_SMINOS_BOARD_HEARD, `${JSON.stringify({ argv, stdin })}\n`);
 
 if (argv[0] !== 'task') {
@@ -162,11 +181,13 @@ const replaceStore = (text) => {
 const number = (id) => BigInt(id.slice(1));
 const byNumber = (a, b) => (number(a.id) < number(b.id) ? -1 : number(a.id) > number(b.id) ? 1 : 0);
 const targets = () => (env.FAKE_SMINOS_TARGETS && existsSync(env.FAKE_SMINOS_TARGETS) ? readJson(env.FAKE_SMINOS_TARGETS) : {});
-if (![5, 6, 7, 8, 9].includes(playing)) die(1, `stand-in board: FAKE_SMINOS_BOARD_SET names version ${playing}, not 5, 6, 7, 8 or 9`);
+if (![5, 6, 7, 8, 9, 10, 11].includes(playing)) die(1, `stand-in board: FAKE_SMINOS_BOARD_SET names version ${playing}, not 5 to 11`);
 const SIX = playing >= 6; // a reader's `set`, a task's times and reopens, an outcome's form, and the door's reopen
 const SEVEN = playing >= 7; // a line's files, the readers' files, `stage` and `file`
 const EIGHT = playing >= 8; // the readers' judged `deferred`, and the door's `defer` and `undefer`
 const NINE = playing >= 9; // the readers' `by` and `closings`, a closing's `by` and `dismissed` as they read, and the door's `dismiss`
+const TEN = playing >= 10; // an outcome's `delivery` on the readers (B10)
+const ELEVEN = playing >= 11; // the readers' `links`, and `file` for a linked copy
 
 // The set's version 8: the date the readers judge a deferral's day by, YYYY-MM-DD
 function today() {
@@ -215,6 +236,25 @@ function closingEntry(x) {
   return closerReads(x.by) ? { ...out, by: x.by } : null;
 }
 const closingsOf = (task) => (Array.isArray(task.closings) ? task.closings.map(closingEntry).filter((entry) => entry !== null) : []);
+// The set's version 11: a linked copy's record as the pin's `is_link_record` reads one, and a holder's `links` as the
+// readers give them (`links_of`)
+const LINKED_KINDS = [...Object.keys(EXTENSION), 'text/plain', 'application/octet-stream'];
+// a control character, C0 or C1, which a link's path never holds
+const controlIn = (text) => [...text].some((c) => c.charCodeAt(0) <= 0x1f || (c.charCodeAt(0) >= 0x7f && c.charCodeAt(0) <= 0x9f));
+const linkReads = (r) =>
+  isRecord(r) && typeof r.path === 'string' && [...r.path].length >= 1 && [...r.path].length <= 1024 && !controlIn(r.path) && !loneSurrogate.test(r.path) && typeof r.id === 'string' && /^[0-9a-f]{64}$/.test(r.id) && LINKED_KINDS.includes(r.kind) && Number.isInteger(r.bytes) && r.bytes >= 0 && stampReads(r.at);
+const linksOf = (holder) => (Array.isArray(holder?.links) ? holder.links.filter(linkReads) : []);
+// The set's version 10: an outcome's `delivery`, the receipts' file's for its key where it names one, else the pin's two
+// rows for a sent notice whose own answer was a push, else null
+const receipts = () => (env.FAKE_SMINOS_BOARD_RECEIPTS && existsSync(env.FAKE_SMINOS_BOARD_RECEIPTS) ? readJson(env.FAKE_SMINOS_BOARD_RECEIPTS) : {});
+function deliveryOf(outcome, given) {
+  if (typeof outcome.key === 'string' && Object.hasOwn(given, outcome.key)) return given[outcome.key];
+  const send = outcome.send;
+  if (!isRecord(send) || send.state !== 'sent' || send.how !== 'notice') return null;
+  if (send.answer === 'sent' || send.answer === 'sent?') return { state: 'delivered', at: send.at, answer: send.answer };
+  if (send.answer === 'woken' || send.answer === 'woken?') return { state: 'woken', at: send.at, answer: send.answer };
+  return null;
+}
 // When a task last changed, as a reader of the set's version 6 gives it: the later of the stored time and every time
 // the task carries (each is the set's one form of a time, so the later is the greater string)
 const changedAt = (task) =>
@@ -230,7 +270,7 @@ function targetOf(task, given) {
   const target = { session: asker.session, thread: 'thread' in set ? set.thread : asker.thread, project: 'project' in set ? set.project : task.project, state: set.state ?? 'gone', runner: set.runner ?? 'terminal', wake: set.wake ?? null, why: set.why ?? '', via: set.via ?? 'self' };
   return 'project_name' in set ? { ...target, project_name: set.project_name } : target;
 }
-function readerTask(task, given, day) {
+function readerTask(task, given, day, delivered = {}) {
   const target = targetOf(task, given);
   const named = 'project_name' in target ? { project_name: target.project_name } : {};
   // Each outcome with its `retold`, null where the store has none, as the readers give it from the set's version 4, and
@@ -240,10 +280,11 @@ function readerTask(task, given, day) {
   const filesOf = (holder) => (Array.isArray(holder?.files) ? holder.files : []);
   // From version 8 each outcome carries its `deferred`, and the task the deferral that stands on `day`; from version 9
   // each outcome its `by`, and the task its `closings` and its `closed` as they read.
-  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}) }));
-  const comments = SEVEN ? (task.comments ?? []).map((comment) => ({ ...comment, files: comment.by === 'human' ? filesOf((task.outcomes ?? []).find((o) => o.key === comment.outcome)) : filesOf(comment) })) : task.comments;
+  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}), ...(TEN ? { delivery: deliveryOf(outcome, delivered) } : {}) }));
+  // From version 11 each task and comment carries its `links`, a human's comment `[]`.
+  const comments = SEVEN ? (task.comments ?? []).map((comment) => ({ ...comment, files: comment.by === 'human' ? filesOf((task.outcomes ?? []).find((o) => o.key === comment.outcome)) : filesOf(comment), ...(ELEVEN ? { links: comment.by === 'human' ? [] : linksOf(comment) } : {}) })) : task.comments;
   const times = SIX ? { updatedAt: changedAt(task), reopens: task.reopens ?? [] } : {};
-  return { ...task, ...(EIGHT ? { deferred: deferredOf(task, day) } : {}), outcomes, comments, ...times, ...(SEVEN ? { files: filesOf(task) } : {}), ...(NINE ? { closed: readerClosed(task.closed), closings: closingsOf(task) } : {}), ...named, target, updated: task.agentSeq > task.seenSeq };
+  return { ...task, ...(EIGHT ? { deferred: deferredOf(task, day) } : {}), outcomes, comments, ...times, ...(SEVEN ? { files: filesOf(task) } : {}), ...(NINE ? { closed: readerClosed(task.closed), closings: closingsOf(task) } : {}), ...(ELEVEN ? { links: linksOf(task) } : {}), ...named, target, updated: task.agentSeq > task.seenSeq };
 }
 
 const [, verb, ...rest] = argv;
@@ -252,17 +293,18 @@ if (verb === 'list' || verb === 'show' || verb === 'waiting') {
   const store = readStore() ?? { seq: 0, tasks: {} };
   const given = targets();
   const day = today();
+  const delivered = TEN ? receipts() : {};
   const tasks = Object.values(store.tasks).sort(byNumber);
   if (verb === 'list') {
     // `--all` (the hosted store's H3, M2): the open tasks and every closed one, from the one read, by their ids' numbers
     const listed = rest.includes('--all') ? tasks : tasks.filter((task) => (rest.includes('--closed') ? task.state !== 'open' : task.state === 'open'));
-    process.stdout.write(`${answer({ seq: store.seq, tasks: listed.map((task) => readerTask(task, given, day)) })}\n`);
+    process.stdout.write(`${answer({ seq: store.seq, tasks: listed.map((task) => readerTask(task, given, day, delivered)) })}\n`);
   } else if (verb === 'show') {
     const id = rest.find((word) => word !== '--json');
     if (!/^t[1-9][0-9]*$/.test(id ?? '')) die(2, 'stand-in board: show takes a task id');
     const task = store.tasks[id];
     if (task === undefined) die(3, `no task ${id} on this machine's board`);
-    process.stdout.write(`${answer({ seq: store.seq, task: readerTask(task, given, day) })}\n`);
+    process.stdout.write(`${answer({ seq: store.seq, task: readerTask(task, given, day, delivered) })}\n`);
   } else {
     const rows = [];
     for (const task of tasks) {
@@ -514,8 +556,26 @@ function stage(args) {
   process.exit(0);
 }
 
+// A linked copy's kind, read from its bytes as the pin's `linked_kind` reads it: one of the seven by its signature; else
+// text where the whole is UTF-8 with no NUL byte; else other
+function linkedKindOf(bytes) {
+  const kind = kindOf(bytes.subarray(0, 64));
+  if (kind !== null) return kind;
+  if (bytes.includes(0)) return 'application/octet-stream';
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return 'text/plain';
+  } catch {
+    return 'application/octet-stream';
+  }
+}
+// a function, not a const: `file` runs at the top level, above this line
+function linkedBoundOf(kind) {
+  return kind in EXTENSION ? boundOf(kind) : 16 * 1024 * 1024;
+}
+
 // `task file <id>`: a held copy's bytes on standard output and nothing else: a regular file, of its extension's kind
-// within its bound.
+// within its bound; from the set's version 11, where none of the seven holds it, a linked copy within its kind's bound.
 function file(args) {
   const id = args[0] ?? '';
   if (!/^[0-9a-f]{64}$/.test(id)) die(2, `sminos: task file: '${id}' is no file's id (64 lower-case hex)`);
@@ -526,6 +586,14 @@ function file(args) {
     if (kindOf(bytes.subarray(0, 64)) !== kind || bytes.length > boundOf(kind)) continue;
     writeAll(1, bytes); // whole before the exit: process.exit drops what a pipe has not yet taken
     process.exit(0);
+  }
+  const linked = join(filesDir, `${id}.linked`);
+  if (ELEVEN && existsSync(linked) && lstatSync(linked).isFile()) {
+    const bytes = readFileSync(linked);
+    if (bytes.length <= linkedBoundOf(linkedKindOf(bytes))) {
+      writeAll(1, bytes);
+      process.exit(0);
+    }
   }
   die(3, `sminos: task file: no file ${id} in the board's store`);
 }

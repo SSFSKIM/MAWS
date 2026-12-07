@@ -7,9 +7,11 @@
 //   scripts/ci-gate.sh <head> --live --gates e2e:board-live --runner macos --evidence
 //
 // and skipped unless MAWS_LIVE is 1. Its dry run, under BOARD_LIVE_DRY=1, spends nothing, so a run that is not live takes
-// it (gate.yml's DRY_E2E), on the same Mac, the variable given the job by the launcher (CI-opt's manual gate:
-// `--gates e2e:board-live --e2e-script e2e:board-live --e2e-env 'BOARD_LIVE_DRY=1'`, without --live); a run with neither
-// variable is refused by board-live.config.ts, since it would pass having run nothing.
+// it (gate.yml's DRY_E2E), on the same Mac, the variable given the job by gate.yml for a run that is not live (the plain
+// route, `scripts/ci-gate.sh <sha> --gates e2e:board-live,e2e:board-app-live --runner macos --evidence`) or by the
+// launcher (CI-opt's manual gate: `--gates e2e:board-live --e2e-script e2e:board-live --e2e-env 'BOARD_LIVE_DRY=1'`,
+// without --live); a run with neither variable is refused by board-live.config.ts, since it would pass having run
+// nothing.
 //
 // It does everything here that calls no model, and starts no session: the setup with its checks but the session's own
 // (step 0, where the terminal's launch runs an inert command in the engine's place and shows it ran in the scratch; the
@@ -30,12 +32,15 @@
 // Its M6 adds steps 38 to 45, the dry run's alone too: another session's done, any session's reopen and the person's
 // Dismiss against the installed plugin's door, another session's done and reopen made from the rig's shell under that
 // session's id and sent to an asker whose stand-in runs (the composite's A16), and `sminos task dismiss` from the shell.
+// The Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, M2) adds step 46, the dry run's
+// alone too: a comment pressed on the built page pushed by the installed sminos to an asker whose stand-in runs with an
+// inbox the rig listens on, and its delivery as the reader, `sminos task show` and the card's line say it.
 //
 // This file is no *.spec.ts, so the page's suite never collects it; its own config,
 // board-live.config.ts, is its whole selection. Every variable has a default (test/support/board-live.ts,
 // BoardLiveConfig): BOARD_LIVE_DOPERPOWERS (the git source cloned, the public repository), BOARD_LIVE_DOPERPOWERS_REF
 // (main), BOARD_LIVE_OUT (test-results/board-live, a new directory), BOARD_LIVE_CLAUDE (`claude` on PATH, else
-// ~/.local/bin/claude), BOARD_LIVE_BUDGET (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (45, the last step; a
+// ~/.local/bin/claude), BOARD_LIVE_BUDGET (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (46, the last step; a
 // run that stops before it says it is partial and fails). The model is Haiku, pinned. It comes from the run's own
 // variables where its environment carries a credential (MODEL_KEYS), else from ClaudeUsage's relay, looked at first
 // from this process; step 0 says which. No file names a credential. The package script installs Playwright's pinned
@@ -84,6 +89,7 @@ import {
   dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, untilRowOf, SET_B8, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome,
   dismissedProblems, OTHERS_DONE, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer,
   nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems,
+  deliveredLine, deliveredProblems, SET_B10, showTime,
 } from '../../../test/support/board-live';
 import { media, pinStaged } from '../../../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../../../test/support/task-board-html';
@@ -95,7 +101,7 @@ import {
   BOARD_BARRIER, boardConfig, boardSminos, daemonLogOf, wokenSessionProblems, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
   gitEnv, hookMember, logControl, nothingStarted, readerSetOk, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
   filesHeld, hourlyDuty, olderSminos, PROBE_NAME, releasedSetOk,
-  storeDigest, type StandIn,
+  startInbox, storeDigest, type StandIn,
 } from './board-live';
 import { Daemon, haltWaitsWhen, idle, ping, presences, refuseOnceHalted, removeScratch, Terminals, until } from './live';
 import { observe } from './observe';
@@ -138,6 +144,10 @@ const M6_SECOND = '5eed0002-0000-4000-8000-0000000000e2';
 const M6_THIRD = '5eed0003-0000-4000-8000-0000000000e3';
 const M6_TITLES = { blocking: 'Clear the customs form', own: 'Book the harbour pilot', dismissed: 'File the crew list', later: 'Order the fenders' };
 const M6_TYPED = { done: 'Cleared it at the port office.', own: 'Booked for Tuesday.', reopen: 'The form came back unsigned.', dismissed: 'Already filed by the agent.', later: 'Ordered with the last batch.', reopenLater: 'The fenders are the wrong size.', ownReopen: 'The pilot cancelled.' };
+// B10's step (46): its asker, whose stand-in runs with an inbox the rig listens on, the task it assigns and the person's comment
+const B10_ASKER = '5eed0010-0000-4000-8000-0000000000f1';
+const B10_TITLE = 'Confirm the pilot boarding time';
+const B10_TYPED = 'Boarding at six, at the outer buoy.';
 const DISMISS_TITLE = 'Close it as done. Nobody is told.'; // K53
 const NOBODY_TOLD = 'Nobody was told.'; // K55
 // the clause of every notice the run expects: the session the scratch launched assigned each task itself
@@ -273,15 +283,16 @@ test('the board live: a terminal session assigns the human tasks and is answered
     // `b6Step`: one of the Task Board's B6 steps (12 to 19), the dry run's alone (M6's Decisions): a live run's board holds B2's tasks
     // `b7Step`: one of the Task Board's B7 steps (20 to 29), the dry run's alone as B6's are (B7's M8)
     // `b8Step`: one of the Task Board's B8 steps (30 to 37), the dry run's alone as B6's are (B8's M3)
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, session = model, b6Step = false, b7Step = false, b8Step = false }: { model?: boolean; session?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean } = {}) => {
+    // `b10Step`: the Task Board's B10 step (46), the dry run's alone as B6's are (B10's M2)
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, session = model, b6Step = false, b7Step = false, b8Step = false, b10Step = false }: { model?: boolean; session?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean; b10Step?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
       if (dry && session) {
         log(label, { skipped: 'DRY: the step needs the terminal’s session' });
         return false;
       }
-      if (!dry && (b6Step || b7Step || b8Step)) {
-        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : 'B8'}’s steps are the dry run’s: a live run’s board holds B2’s tasks` });
+      if (!dry && (b6Step || b7Step || b8Step || b10Step)) {
+        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : b8Step ? 'B8' : 'B10'}’s steps are the dry run’s: a live run’s board holds B2’s tasks` });
         return false;
       }
       try {
@@ -723,7 +734,9 @@ test('the board live: a terminal session assigns the human tasks and is answered
         const answer = (await (await response).json()) as { verdicts?: { verdict: string; told?: string; outcome?: string }[] };
         expect(answer.verdicts?.[0], 'applied by the door, inside a session’s variable (B.j)').toMatchObject({ verdict: 'applied', told: 'wake' });
         const doneKey = answer.verdicts![0]!.outcome!;
-        await expect(card(page, ids.console).locator('[data-task-closing="done"] [data-task-sent]')).toHaveText(BOARD_WORDS.woken(who), { timeout: 15_000 });
+        // K69 under a reader of the set's version 10 or more, the woken notice's time after K13's words (B10); K13 alone before
+        const wokenLine = new RegExp(`^${BOARD_WORDS.woken(who).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( at \\S.*)?$`);
+        await expect(card(page, ids.console).locator('[data-task-closing="done"] [data-task-sent]')).toHaveText(wokenLine, { timeout: 15_000 });
         await picture(page, '9a-done');
         // the setup's check on the woken process, before anything of A4 counts
         const pid = await until('the woken session’s process', 120_000, () => wokenPid() ?? null).catch(() => null);
@@ -2205,6 +2218,61 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await picture(page, '45-terminal');
       return { closedIn, ran };
     }, { b8Step: true });
+
+    // ---- 46: the Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, M2's Gate), the dry
+    // run's alone: a comment on the built page to an asker whose stand-in runs with an inbox the rig listens on (startInbox),
+    // so the installed sminos pushes the notice there. The reader then gives the outcome its delivery, `delivered` at the
+    // receipt's time; `sminos task show` prints it; the card's line under the comment says it (K68) with no press, as the
+    // board's poll reads it; and the store holds nothing of it (T8), its seq as it was when the sending was recorded.
+    await step(46, 'b10-delivered', async () => {
+      const { set } = await readerSetOk(scratch, SET_B10); // a SetupFault: the run stops here
+      const inbox = await startInbox(join(scratch.root, 'b10-inbox.sock'));
+      made.probes.push(inbox);
+      const member = await hookMember(scratch, plugin, B10_ASKER, scratch.work, { keep: true, inbox: inbox.path });
+      made.standIns.push(member.standIn!);
+      const assigned = await shell(['task', 'assign', '--class', 'needed', '--title', B10_TITLE], { CLAUDE_CODE_SESSION_ID: B10_ASKER });
+      expect(assigned.status, assigned.stderr).toBe(0);
+      const id = /^(t[0-9]+) /.exec(assigned.stdout)![1]!;
+      expect((await taskOf(scratch, id)).target, `${id} asked by the stand-in, running`).toMatchObject({ session: B10_ASKER, state: 'running' });
+      await page.goto(board);
+      await openTab().click();
+      await row(page, id).click();
+      await field(page, id).click();
+      await expect.poll(async () => (await taskOf(scratch, id)).updated, { message: 'the card’s seen landed', timeout: 15_000 }).toBe(false);
+      await field(page, id).fill(B10_TYPED);
+      await noWake(id);
+      const { line, verdict } = await pressAct(id, BOARD_WORDS.comment);
+      expect(line, 'one comment of the card’s task').toMatchObject({ act: 'comment', task: id, text: B10_TYPED });
+      expect(verdict?.verdict).toBe('applied');
+      const key = verdict!.outcome!;
+      const sent = await sentOutcome(id, key);
+      const seq = (await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq;
+      // delivered at the push, in the door's own call (sminos.board_notice_event): read until the reader says so, bounded
+      const outcome = await until(`${key}’s delivery`, 30_000, async () => {
+        const o = ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key);
+        return o?.delivery?.state === 'delivered' ? o : null;
+      }).catch(async () => ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key));
+      put('46-outcome.json', JSON.stringify({ sent: sent?.send, outcome: outcome && { send: outcome.send, delivery: outcome.delivery } }, null, 2));
+      expect(deliveredProblems(outcome, { asker: B10_ASKER }), 'a notice sent to the asker, delivered at a time no earlier than its sending').toEqual([]);
+      const at = outcome!.delivery!.at!;
+      const frames = inbox.frames().filter((frame) => frame.includes(`sminos task show ${id}`));
+      put('46-inbox.json', JSON.stringify({ frames: inbox.frames().length, naming: frames.length }, null, 2));
+      expect(frames, 'one frame pushed to the stand-in’s inbox, naming the task').toHaveLength(1);
+      // the delivery alone has happened since the sending's step (the `--json` reads write nothing): the store holds none of it
+      expect((await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq, 'the store holds nothing of the delivery: its seq as when the sending was recorded').toBe(seq);
+      const task = await taskOf(scratch, id);
+      const sentLines = card(page, id).locator('[data-task-event="person"] [data-task-sent]');
+      const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone); // the card's time in the page's zone
+      await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, whoOf(task), at, Date.now(), zone), { timeout: 15_000 });
+      // the text `show` last: from a terminal that is no session it writes a `seen` of what it printed (sminos's cmd_show,
+      // before B10), which moves the store's seq by one by design
+      const shown = await shell(['task', 'show', id]);
+      expect(shown.status, shown.stderr).toBe(0);
+      put('46-show.txt', shown.stdout);
+      expect(shown.stdout, '`sminos task show` says it was delivered, at the receipt’s time').toContain(`delivered ${showTime(at)}`);
+      await picture(page, '46-delivered');
+      return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), frames: inbox.frames().length, seq: { sent: seq, afterShow: (await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq } };
+    }, { b10Step: true });
     expect(said.filter((text) => /error/i.test(text) && !/ERR_CONNECTION_REFUSED|WebSocket connection to .* failed|Failed to load resource/.test(text)), 'no console errors on the person’s tab beyond the daemon’s absences').toEqual([]);
   } catch (error) {
     failure = error;

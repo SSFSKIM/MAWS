@@ -21,6 +21,7 @@ import type { SheetModel, SheetSummary } from '@shared/sheet/model';
 import { validateEventPayload } from '@shared/ipc/validate';
 import type { JournalRow } from '@shared/wire/journal';
 import { loadJournal, loadUxwaveJournal } from '../../../test/support/fixtures';
+import { joinQuestionText } from '../../../test/support/plugin-join-frames'; // board ticket 1120
 import { summary, tempDir } from '../../../test/support/index-fixture';
 import { Normalizer } from '../../engine-host/normalizer';
 import { Index } from '../index/index';
@@ -354,6 +355,25 @@ describe('the project channel journal', () => {
       ]);
       expect(h.history({ project: 'proj-1' }).entries.slice(0, 2).map((entry) => `${entry.kind}: ${entry.text}`)).toEqual(['answered: Yes', 'question: Ship it?']);
       expect(h.emitted).toHaveLength(6);
+    });
+
+    // Board ticket 1120: the engine's plugin join question (its own confirm, asked only while the session is idle) never
+    // holds the session, so the channel records neither it nor its answer, whoever answered; its other confirms, the
+    // mods consent among them, are recorded as any engine question.
+    it('records no plugin join question and no answer to one, answered by MAWS or by the person; the mods consent is recorded with its answer', () => {
+      const { appSessionId, engineSessionId: e } = h.session('proj-1');
+      const option = (label: string) => ({ label, description: '', preview: null });
+      const join = (requestId: string, toolUseId: string) => questionRequested(e, iso(NOW - 9_000), requestId, [{ question: joinQuestionText(['e8-probe@e8-scratch']), header: 'Plugins', options: [option('Not now'), option('Turn it on')], multiSelect: false }], { toolUseId });
+      const joinAnswer = (requestId: string, toolUseId: string, label: string) => questionAnswered(e, iso(NOW - 8_000), requestId, { [joinQuestionText(['e8-probe@e8-scratch'])]: label }, { toolUseId });
+      const consent = 'Enable hot reloading for this session?\n\nMods in this session’s folder load now and reload when their files change.';
+      h.batch(appSessionId, [
+        join('join-quiet', 'confirm_a1'), joinAnswer('join-quiet', 'confirm_a1', 'Turn it on'), // MAWS's answer
+        join('join-person', 'confirm_b2'), joinAnswer('join-person', 'confirm_b2', 'Not now'), // the person's, on the card
+        questionRequested(e, iso(NOW - 7_000), 'mods', [{ question: consent, header: 'Mods', options: [option('How does this work?'), option('Enable for this session'), option('Not now')], multiSelect: false }], { toolUseId: 'confirm_c3' }),
+        questionAnswered(e, iso(NOW - 6_000), 'mods', { [consent]: 'Enable for this session' }, { toolUseId: 'confirm_c3' }),
+      ]);
+      expect(h.history({ project: 'proj-1' }).entries.map((entry) => `${entry.kind}: ${entry.text}`)).toEqual(['answered: Enable for this session', `question: ${consent}`]);
+      expect(h.emitted).toHaveLength(2);
     });
 
     // The tool-choice branch review: an entry's text is cut to CHANNEL_BOUNDS.textBytes, its `src` never is, so the
