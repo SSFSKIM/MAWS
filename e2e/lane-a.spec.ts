@@ -4514,10 +4514,14 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(body, 'the card kept through the drop').toBeVisible();
     await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
     await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
-    // released: the new connection's reads land, and still no copy is offered or read
-    const heard = board.heard().length;
+    // the task changes under the card while the new connection's reads are held, so the change reaches the card only by
+    // one of them
+    const RETITLED = 'Log in to the backup console';
+    board.edit((tasks) => void (tasks.t1!.title = RETITLED));
+    await expect(card).not.toContainText(RETITLED);
+    // released: the new connection's reads land on the same card, and still no copy is offered or read
     board.hold(false);
-    await expect.poll(() => board.heard().length, { timeout: 20_000, message: 'the new connection read the board' }).toBeGreaterThan(heard);
+    await expect(card, 'the change read on the new connection, on the same card').toContainText(RETITLED, { timeout: 20_000 });
     await expect(body.locator('[data-chip="path"][data-path="docs/report.md"]')).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(1_500);
     await expect(card.locator('[data-linked-copy]')).toHaveCount(0);

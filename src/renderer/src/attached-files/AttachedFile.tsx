@@ -75,7 +75,7 @@ export function AttachedFile(props: AttachedFileProps) {
 
 function OneFile({ file, host, as, alt, caption, gone, words }: AttachedFileProps) {
   const loads = useFileLoads();
-  const load = useFileLoad(loads, file.id);
+  const load = useFileLoad(loads, file);
   const video = isVideo(file.kind);
   const [playing, setPlaying] = useState(false); // a video pressed
   const [unplayable, setUnplayable] = useState(false); // a video the engine could not play

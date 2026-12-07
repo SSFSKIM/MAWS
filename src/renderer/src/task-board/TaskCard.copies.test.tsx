@@ -39,6 +39,9 @@ const BYTES: Record<string, Uint8Array> = {
 
 // The files' road's answer for a file whose bytes it holds not (`gone`: none, or none of the kind asked) or could not read now
 const FILE_TROUBLE: Record<string, 'gone' | 'failed'> = {};
+// The kind the files' road reads a file's bytes as, where a test names one: a read asking another kind is `gone`, as the
+// surfaces' hosts answer it
+const FILE_KINDS: Record<string, string> = {};
 // A PNG's head: bytes the kind of a picture
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 
@@ -58,7 +61,7 @@ function hostOf({ openPath = false, here = true, save = true, linked = true }: {
     openLink: (url) => void links.push(url),
     file: (fileId, kind) => {
       files.push([fileId, kind]);
-      const trouble = FILE_TROUBLE[fileId];
+      const trouble = FILE_TROUBLE[fileId] ?? (FILE_KINDS[fileId] !== undefined && FILE_KINDS[fileId] !== kind ? 'gone' : undefined);
       return Promise.resolve<AttachedFileLoad>(trouble === undefined ? { ok: true, url: `blob:test/${fileId.slice(0, 2)}`, release: () => {} } : { ok: false, why: trouble });
     },
     ...(linked && {
@@ -99,6 +102,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   for (const key of Object.keys(FILE_TROUBLE)) delete FILE_TROUBLE[key];
+  for (const key of Object.keys(FILE_KINDS)) delete FILE_KINDS[key];
 });
 
 describe('on a surface that opens no path (the page)', () => {
@@ -339,12 +343,53 @@ describe('on a surface that opens no path (the page)', () => {
     fireEvent.keyDown(reader(), { key: 'Escape' });
     await settled();
     expect(revoke).toHaveBeenCalledWith('blob:test/own');
+    expect(document.activeElement, 'the keyboard back on the link the bytes moved into another dialog').toBe(within(body(view)).getByRole('button', { name: 'as text' }));
     fireEvent.click(within(body(view)).getByRole('button', { name: 'as picture' }));
     await settled();
     expect(files).toEqual([[AS_PICTURE.id, 'image/png']]);
     expect(asked).toEqual([AS_TEXT.id, AS_PICTURE.id]);
     expect(reader().getAttribute('data-copy-reader')).toBe('text');
     expect(reader().querySelector('[data-copy-text]')!.textContent).toBe('only words');
+    fireEvent.keyDown(reader(), { key: 'Escape' });
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement, 'the keyboard back on the picture’s link, its bytes text').toBe(within(body(view)).getByRole('button', { name: 'as picture' }));
+    // pressed again, each opens as its bytes are, its keyboard returned to it again
+    for (const name of ['as text', 'as picture']) {
+      fireEvent.click(within(body(view)).getByRole('button', { name }));
+      await settled();
+      expect(reader().querySelector(name === 'as text' ? 'img' : '[data-copy-text]'), name).not.toBeNull();
+      fireEvent.keyDown(reader(), { key: 'Escape' });
+      await settled();
+      expect(document.activeElement, name).toBe(within(body(view)).getByRole('button', { name }));
+    }
+  });
+
+  it('reads one id under two kinds as two reads, each judged against its own kind, whichever is pressed first: a picture’s bytes never drawn as a recording (N19)', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test/own');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const AS_PICTURE = record('shots/same.png', 'image/png', 22);
+    const AS_VIDEO = record('runs/same.mp4', 'video/mp4', 22); // the same id, its record saying a recording
+    BYTES[AS_PICTURE.id] = PNG;
+    FILE_KINDS[AS_PICTURE.id] = 'image/png';
+    // first the picture read and held (placed, then its link), then the recording's record; then the recording's first
+    for (const [order, placed] of [[['as picture', 'as video'], '![placed](shots/same.png)\n\n'], [['as video', 'as picture'], '']] as const) {
+      const { host, files, asked } = hostOf();
+      const view = draw(withBody(`${placed}[as picture](shots/same.png) and [as video](runs/same.mp4)`, [AS_PICTURE, AS_VIDEO]), host);
+      await settled();
+      for (const name of order) {
+        fireEvent.click(within(body(view)).getByRole('button', { name }));
+        await settled();
+        expect(reader().querySelector('video'), name).toBeNull();
+        expect(reader().querySelector('img')!.getAttribute('src'), name).toBe(name === 'as picture' ? `blob:test/${AS_PICTURE.id.slice(0, 2)}` : 'blob:test/own');
+        fireEvent.keyDown(reader(), { key: 'Escape' });
+        await settled();
+        expect(document.activeElement, name).toBe(within(body(view)).getByRole('button', { name }));
+      }
+      expect(files.map((read) => read.join(' ')).sort(), order.join(' then ')).toEqual([`${AS_PICTURE.id} image/png`, `${AS_PICTURE.id} video/mp4`]);
+      expect(asked, order.join(' then ')).toEqual([AS_PICTURE.id]);
+      view.unmount();
+    }
   });
 
   it('says a picture’s or a recording’s copy no longer held is no longer held, at its press and where it is placed (K65); a read that failed now keeps the files’ line; an attached file gone keeps K34’s', async () => {

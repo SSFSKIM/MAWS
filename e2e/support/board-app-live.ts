@@ -230,13 +230,24 @@ export function doorBefore(s: AppScratch, sminos: string, name = 'door-older'): 
   return door;
 }
 
+// doorSwitch's script: its files are the ones beside it
+const DOOR_SWITCH = [
+  '#!/bin/sh',
+  'here=$(dirname "$0")',
+  'printf \'%s\\n\' "$*" >> "$here/calls.log"',
+  'while [ -e "$here/hold" ]; do sleep 0.1; done',
+  'exec "$(cat "$here/target")" "$@"',
+  '',
+].join('\n');
+
 /**
  * A door whose sminos is switched while the app runs (B9's step 8: a card kept across its daemon's restart onto an older
- * sminos): the barrier in a plugin's layout, as `doorBefore`'s, handed `real` as its `SMINOS_REAL`, a script that writes
- * each call's arguments as a line of `calls` and runs the command `target` names. `point` names another command, and
- * links the door's `types` to that command's plugin's, both taken by the next call and the next probe.
+ * sminos): the barrier in a plugin's layout, as `doorBefore`'s, handed `real` as its `SMINOS_REAL`, a script that finds
+ * its files beside itself (no path is written into its source): it writes each call's arguments as a line of `calls`
+ * before it runs, waits while `hold` is on, then runs the command its `target` file names. `point` names another
+ * command, and links the door's `types` to that command's plugin's, both taken by the next call and the next probe.
  */
-export function doorSwitch(s: AppScratch, sminos: string, name = 'door-switch'): { door: string; real: string; calls: string; point(sminos: string): void } {
+export function doorSwitch(s: AppScratch, sminos: string, name = 'door-switch'): { door: string; real: string; calls: string; point(sminos: string): void; hold(on: boolean): void } {
   const dir = join(s.root, name);
   mkdirSync(join(dir, 'bin'), { recursive: true });
   const door = join(dir, 'bin', 'sminos');
@@ -244,8 +255,9 @@ export function doorSwitch(s: AppScratch, sminos: string, name = 'door-switch'):
   chmodSync(door, 0o755);
   const target = join(dir, 'target');
   const calls = join(dir, 'calls.log');
+  const held = join(dir, 'hold');
   const real = join(dir, 'real');
-  writeFileSync(real, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nexec "$(cat '${target}')" "$@"\n`, { mode: 0o755 });
+  writeFileSync(real, DOOR_SWITCH, { mode: 0o755 });
   const point = (to: string) => {
     writeFileSync(`${target}.next`, to);
     renameSync(`${target}.next`, target);
@@ -254,9 +266,10 @@ export function doorSwitch(s: AppScratch, sminos: string, name = 'door-switch'):
     symlinkSync(join(dirname(dirname(to)), 'types'), `${types}.next`);
     renameSync(`${types}.next`, types); // a link replaced whole: rename never follows it
   };
+  const hold = (on: boolean) => (on ? writeFileSync(held, '') : rmSync(held, { force: true }));
   point(sminos);
   writeFileSync(calls, '');
-  return { door, real, calls, point };
+  return { door, real, calls, point, hold };
 }
 
 // ---- what the door was handed ------------------------------------------------------------------------------------------

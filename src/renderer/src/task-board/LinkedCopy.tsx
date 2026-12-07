@@ -155,11 +155,12 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
   const loading: Shown = { as: 'reader', state: 'loading', bytes: link.bytes };
   const record = copyAsFile(link);
   const loads = useFileLoads();
-  const fileLoad = useFileLoad(loads, link.id);
+  const fileLoad = useFileLoad(loads, record);
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState<Shown>(loading);
-  // the dialog the opening stands in: a picture's or a video's, or the reader; moved only by what the bytes turn out to be
-  const [look, setLook] = useState<'media' | 'reader'>(record === null ? 'reader' : 'media');
+  // the dialog the opening stands in: a picture's or a video's full size (the file its head names), or the reader (null);
+  // set at a press by the record, moved only by what the bytes turn out to be
+  const [look, setLook] = useState<AttachedFileRecord | null>(record);
   const out = useRef<AbortController | null>(null);
   const watching = useRef<(() => void) | null>(null);
   const own = useRef<string | null>(null); // the object URL of a picture or a video read whole
@@ -193,8 +194,8 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
       if (controller.signal.aborted) return;
       out.current = null;
       setShown(next);
-      if (next.as === 'media') setLook('media');
-      else if (next.as === 'reader' && (next.state === 'text' || next.state === 'too-long')) setLook('reader');
+      if (next.as === 'media') setLook({ id: link.id, name, kind: next.kind, bytes: next.bytes });
+      else if (next.as === 'reader' && (next.state === 'text' || next.state === 'too-long')) setLook(null);
       if (quiet) setOpen(true);
     };
     if (copyHost === null) return settle({ as: 'reader', state: record === null ? 'unshown' : 'gone', bytes: link.bytes });
@@ -228,7 +229,7 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
     setShown({ as: 'files' });
     loads.load(host, file);
     const check = () => {
-      const now = loads.loadOf(file.id);
+      const now = loads.loadOf(file);
       if (now.state !== 'failed' && now.state !== 'ready') return;
       watching.current?.();
       watching.current = null;
@@ -244,11 +245,13 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
   const onOpenChange = (next: boolean) => {
     letGo();
     if (!next) {
+      // the bytes let go; the dialog it stood in stays until the next press, so the trigger that dialog closed into is the
+      // one the keyboard returns to (a dialog moved by the bytes closes into its own trigger)
       setOpen(false);
-      setShown(loading); // the bytes let go
-      setLook(record === null ? 'reader' : 'media');
+      setShown(loading);
       return;
     }
+    setLook(record);
     if (record !== null && fileHost !== null) {
       setOpen(true);
       return throughFiles(record, fileHost);
@@ -259,8 +262,8 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
     read(quiet);
   };
 
-  const file: AttachedFileRecord | null = shown.as === 'media' ? { id: link.id, name, kind: shown.kind, bytes: shown.bytes } : record;
-  if (look === 'media' && file !== null) {
+  if (look !== null) {
+    const file = look;
     const holds: FullSizeHolds =
       shown.as === 'media'
         ? { state: 'ready', url: shown.url }

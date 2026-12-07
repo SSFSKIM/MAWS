@@ -151,6 +151,7 @@ const B9_SECOND = '5eed000a-0000-4000-8000-0000000000fa';
 const B9_TITLES = { first: 'Read the migration report', away: 'Read the run’s log' };
 const B9_AWAY_BODY = 'The [log](run.log) as the run left it.';
 const B9_APPENDED = 'A line added after the copy.';
+const B9_KEPT_NOTE = 'Seen again once the board came back.'; // the comment made while the card was away (step 47's, the page's 53)
 const DISMISS_TITLE = 'Close it as done. Nobody is told.'; // K53
 // B10's step (39): the task its asker, an app session the rig starts, assigns, and the person's comment
 const B10_TITLE = 'Confirm the pilot boarding time';
@@ -2692,12 +2693,22 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         const calls = () => readFileSync(doorway.calls, 'utf8').split('\n').filter(Boolean);
         const fileReads = () => calls().filter((line) => line.startsWith('task file '));
         const before = fileReads().length;
-        const switched = calls().length;
+        // the new daemon's commands held at the door until the task has changed under the card, so the change can reach
+        // the card only by a read made on the new connection, over the older sminos
+        doorway.hold(true);
         doorway.point(older);
-        await daemonRestarted();
-        await expect(reader9(), 'the open reader closed').toHaveCount(0, { timeout: 30_000 });
-        await expect(body9(), 'the card kept through the drop').toBeVisible();
-        await until('the board read again over the older sminos', 60_000, async () => (calls().slice(switched).some((line) => line.startsWith('task list')) ? true : null));
+        try {
+          await daemonRestarted();
+          await expect(reader9(), 'the open reader closed').toHaveCount(0, { timeout: 30_000 });
+          await expect(body9(), 'the card kept through the drop').toBeVisible();
+          const r = await shell(['task', 'comment', b9.first, B9_KEPT_NOTE], asS());
+          put('47-comment.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+          expect(r.status, r.stderr).toBe(0);
+          await expect(taskCard(page(), b9.first), 'the comment not on the card before the new connection reads').not.toContainText(B9_KEPT_NOTE);
+        } finally {
+          doorway.hold(false);
+        }
+        await expect(taskCard(page(), b9.first), 'the comment made while the card was away, on the same card, read on the new connection').toContainText(B9_KEPT_NOTE, { timeout: 60_000 });
         // the report's link as before B9: a chip where the window holds S's record, else refused as its session's
         await expect(body9().locator('[data-chip="path"], [data-link-refused]').filter({ hasText: 'the report' }), 'the report’s link as before B9').toHaveCount(1, { timeout: 30_000 });
         await expect(taskRow(page(), b9.first), 'the task listed').toBeVisible();

@@ -27,7 +27,7 @@ export function AttachedFileLink(props: AttachedFileLinkProps) {
 
 function OneLink({ file, host, words, children }: AttachedFileLinkProps) {
   const loads = useFileLoads();
-  const load = useFileLoad(loads, file.id);
+  const load = useFileLoad(loads, file);
   const holds: FullSizeHolds =
     host === null || load.state === 'failed' ? { state: 'sentence', sentence: words.cannotShow } : load.state === 'ready' ? { state: 'ready', url: load.url } : { state: 'loading' };
   return (
