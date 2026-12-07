@@ -1,18 +1,16 @@
 # The question sheet's published set, pinned
 
 `set/` is doperpowers' `sminos/types/sheet/`, the published set of the question sheet (contracts X1, X2, X3, X4 and X7
-of `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`), copied whole and byte for byte from the head of
-doperpowers pull request #795 (the question sheet's C9, Track V: version 6, a question's `videos` and the record's `videos/`)
-before it merged: **a rehearsal's copy** (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M5), which the pin
-replaces with the merge commit's copy, whose digest must be this one. The gate's runners have no
-sminos to read it from. Its own `README.md` says what each file is. MAWS's reader (`src/shared/sheet/read.ts`, `src/services/sheet/reader.ts`) and the parsers of a stored call
+of `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`), copied whole and byte for byte from the merge commit
+of doperpowers pull request #795 (the question sheet's C9, Track V: version 6, a question's `videos` and the record's
+`videos/`). The gate's runners have no sminos to read it from. Its own `README.md` says what each file is. MAWS's reader (`src/shared/sheet/read.ts`, `src/services/sheet/reader.ts`) and the parsers of a stored call
 and of a delivery are held to it by tests that walk its directories (`src/shared/sheet/*.test.ts`,
 `src/services/sheet/reader.test.ts`); `src/shared/sheet/pin.test.ts` recomputes its digest and fails if one byte of
 it moves.
 
 | Set | doperpowers commit | sminos | set version | digest |
 |---|---|---|---|---|
-| `set/` | `d1b882605becfe508d9c5311d53e2f9887429215` (pull request #795's head, a rehearsal's copy: not a merge commit) | 1.95.0 | 6 | `78c07a59353c109dbfdc7779f7115aba24f62fe6ffa1a9583c4b93bb439a70f5` |
+| `set/` | `38c9ce630a1a3088e83f167a701a3dad7993a2f9` (pull request #795's merge commit) | 1.95.0 | 6 | `78c07a59353c109dbfdc7779f7115aba24f62fe6ffa1a9583c4b93bb439a70f5` |
 
 The digest is `MANIFEST.json`'s: the SHA-256 of the lines `<sha256>  <path>\n` of every file of the set but
 `MANIFEST.json`, sorted by path.
