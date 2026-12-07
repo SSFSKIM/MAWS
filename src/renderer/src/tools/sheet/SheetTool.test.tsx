@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { MachineState } from '@shared/ipc/schema/machines';
+import { commands as sheetCommands } from '@shared/ipc/schema/sheet';
 import { addressOf } from '@shared/machine/address';
 import type { SheetModel, SheetSummary } from '@shared/sheet/model';
 import { NEUTRAL_DOOR, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
@@ -262,6 +263,110 @@ describe('the side sheet after a fallback (C8)', () => {
     mount();
     await act(() => fake.reply('sheet.read', { model: OWN, door: { known: false } }));
     expect(entries()).toEqual([]);
+  });
+
+  // The question sheet's C9 (E11), from the branch review of its landing 2: a running preview lives while the side sheet
+  // is in view, and for the record it was drawn on. Each record asks its q1 with the same option and the same mockup,
+  // and another view (the transcript's row) holds each record read, so the body keeps its model while unseen and a
+  // switch between the two draws the other at once.
+  describe('with a running preview on a record', () => {
+    const MOCKUP: SheetModel['open'][number] = {
+      ...CLASH, id: 'q1', handle: 'q1',
+      options: [{ label: 'Sidebar', recommended: true, preview: '<p id="mock">Direction A</p><script>document.title = "ran";</script>', previewFormat: 'html' }, { label: 'Tabs' }],
+    };
+    const THEIRS = sheetOf([MOCKUP], { session: X });
+    const MINE = sheetOf([MOCKUP], { session: Y });
+    const frameAt = (token: string) => ({ token, url: `maws-artifact://${token}/frame.html` });
+    const frame = () => document.querySelector('[data-sheet-preview] iframe');
+    const settings = (window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation;
+    let navigates = false;
+    let held: (() => void)[] = [];
+    beforeEach(() => {
+      navigates = settings.disableChildFrameNavigation;
+      settings.disableChildFrameNavigation = true; // a frame's address is taken, never loaded
+      vi.stubGlobal('IntersectionObserver', undefined); // a place is near the view at once
+      window.maws = preloadOf(fake); // the side sheet's host speaks through the app's client (`ipc`)
+    });
+    afterEach(() => {
+      held.forEach((off) => off());
+      held = [];
+      settings.disableChildFrameNavigation = navigates;
+      vi.unstubAllGlobals();
+    });
+    async function readElsewhere(...models: SheetModel[]) {
+      held = models.map((model) => watchSheet(model.session));
+      for (const model of models) await act(() => fake.reply('sheet.read', { model, door: { known: false } }));
+    }
+
+    it('unmounts the preview while the tab is out of view, the record still read, and mints it anew back in view', async () => {
+      await listed(summaryOf(MINE, facts));
+      await readElsewhere(MINE);
+      const { state, view } = mount();
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(1));
+      await act(() => fake.reply('layout.sealedFrame', frameAt('a1'.repeat(16))));
+      expect(frame()?.getAttribute('src')).toBe(frameAt('a1'.repeat(16)).url);
+
+      const Body = sheetTool.render;
+      view.rerender(<Body state={state} ctx={ctx({ visible: false })} />); // a destination page over the side column
+      expect(document.querySelector('[data-sheet-question="q1"]'), 'the sheet stays mounted unseen').not.toBeNull();
+      await waitFor(() => expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: 'a1'.repeat(16) }]));
+      expect(frame()).toBeNull();
+      expect(fake.invoked('layout.sealedFrame')).toHaveLength(1);
+
+      view.rerender(<Body state={state} ctx={ctx()} />); // and the sheet again
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(2));
+      await act(() => fake.reply('layout.sealedFrame', frameAt('a2'.repeat(16))));
+      expect(frame()?.getAttribute('src')).toBe(frameAt('a2'.repeat(16)).url);
+    });
+
+    // the re-review: the tab's `visible` is the panel's (collapsed, a page over it); a minimized window hides the document
+    it('unmounts the preview while the document is hidden, the tab still the shown one, and mints it anew when the window shows again', async () => {
+      const setHidden = (hidden: boolean) => {
+        if (hidden) Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        else delete (document as { hidden?: unknown }).hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      try {
+        await listed(summaryOf(MINE, facts));
+        await readElsewhere(MINE);
+        mount();
+        await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(1));
+        await act(() => fake.reply('layout.sealedFrame', frameAt('c1'.repeat(16))));
+        expect(frame()).not.toBeNull();
+
+        act(() => setHidden(true)); // the window minimized
+        expect(document.querySelector('[data-sheet-question="q1"]'), 'the sheet stays mounted unseen').not.toBeNull();
+        await waitFor(() => expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: 'c1'.repeat(16) }]));
+        expect(frame()).toBeNull();
+        expect(fake.invoked('layout.sealedFrame')).toHaveLength(1);
+
+        act(() => setHidden(false));
+        await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(2));
+      } finally {
+        delete (document as { hidden?: unknown }).hidden;
+      }
+    });
+
+    it('runs each record’s preview for that record: a switch straight between two read records mints the other’s, and spends the ask', async () => {
+      await listed(summaryOf(THEIRS, facts), summaryOf(MINE, facts));
+      await readElsewhere(MINE, THEIRS);
+      mount({ at: 'q1' });
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(1));
+      await act(() => fake.reply('layout.sealedFrame', frameAt('b1'.repeat(16))));
+      expect(document.activeElement?.getAttribute('data-sheet-question')).toBe('q1');
+
+      fireEvent.click(document.querySelector(`[data-sheet-other="${X}"]`)!);
+      expect(entries().map(([session]) => session), 'the other record, drawn at once').toEqual([Y]);
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(2));
+      expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: 'b1'.repeat(16) }]);
+      expect(document.activeElement?.getAttribute('data-sheet-question') ?? null, 'the ask was used on the first record').toBeNull();
+      await act(() => fake.reply('layout.sealedFrame', frameAt('b2'.repeat(16))));
+
+      fireEvent.click(document.querySelector(`[data-sheet-other="${Y}"]`)!);
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(3));
+      expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: 'b1'.repeat(16) }, { token: 'b2'.repeat(16) }]);
+      expect(fake.invoked('sheet.read'), 'no read between: each record was read once').toHaveLength(2);
+    });
   });
 });
 
@@ -648,6 +753,54 @@ describe('the side sheet of a session on another machine', () => {
     expect(others(), 'and one back').toEqual([addressOf(OTHER_MACHINE, Y)]);
   });
 
+  // The question sheet's C9, M3 (§I4, §I6 row 19; L11): an option's HTML preview that arrived in the machine's view, as a
+  // build before Track H sends it (the view carries a question whole, its marker among it), runs in this Mac's own frame:
+  // the token is main's here, asked of no machine, and released here; the answer goes to the machine.
+  it('runs an HTML preview from the machine’s view in this Mac’s own frame, and sends its answer to the machine', async () => {
+    const TOKEN = 'ab'.repeat(16);
+    const SIDEBAR = '<!doctype html>\n<html><head><title>Sidebar</title></head><body><p id="mock">Direction A</p><script>document.title = "ran";</script></body></html>\n';
+    const MOCKUPS: SheetModel['open'][number] = {
+      id: 'q6', handle: 'q6', revision: 1, asker: 'main', askedAt: AT, callId: 'toolu_01Mockups0006', multiSelect: false, references: [], header: 'Settings',
+      question: 'Which layout should the settings page take?',
+      options: [
+        { label: 'Sidebar', recommended: true, preview: SIDEBAR, previewFormat: 'html' },
+        { label: 'Tabs', preview: '<div id="mock-tabs">Direction B</div>', previewFormat: 'html' },
+      ],
+    };
+    const settings = (window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation;
+    const navigates = settings.disableChildFrameNavigation;
+    settings.disableChildFrameNavigation = true; // a frame's address is taken, never loaded
+    vi.stubGlobal('IntersectionObserver', undefined); // a place is near the view at once
+    try {
+      await serving(remoteSummary({ open: 1 }));
+      window.maws = preloadOf(fake);
+      mount(undefined, 'sheet:framed', REMOTE);
+      const sent = JSON.parse(JSON.stringify(page(ENGINE, [openItem(MOCKUPS)]))) as SheetViewPage; // as the wire carries it
+      expect(sheetCommands['sheet.view'].output.parse(sent)).toEqual(sent);
+      await act(() => fake.reply('sheet.view', sent));
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(1));
+      // through the window's client a call that names no machine is this Mac's (`ipc` names it): never the other machine
+      expect(fake.machines('layout.sealedFrame')).toEqual([TEST_MACHINE]);
+      expect((fake.invoked('layout.sealedFrame')[0] as { document: string }).document).toContain(SIDEBAR);
+      await act(() => fake.reply('layout.sealedFrame', { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }));
+      expect(document.querySelector('[data-sheet-preview] iframe')?.getAttribute('src')).toBe(`maws-artifact://${TOKEN}/frame.html`);
+      expect(document.querySelector('#mock, [data-sheet-not-run]')).toBeNull();
+
+      fireEvent.click(screen.getByRole('radio', { name: /^Tabs/ }));
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(2));
+      expect(fake.machines('layout.sealedFrame')).toEqual([TEST_MACHINE, TEST_MACHINE]);
+      expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: TOKEN }]);
+      expect(fake.machines('layout.releaseFrame')).toEqual([TEST_MACHINE]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
+      await waitFor(() => expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]));
+      expect((fake.invoked('sheet.put')[0] as { lines: { id: string; picks: string[] }[] }).lines.map((line) => [line.id, line.picks])).toEqual([['q6', ['Tabs']]]);
+    } finally {
+      settings.disableChildFrameNavigation = navigates;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('counts the open questions of the machine’s summary on its tab', async () => {
     await serving(remoteSummary({ open: 2 }));
     mount(undefined, 'sheet:remote-count', REMOTE);
@@ -665,6 +818,34 @@ describe('the side sheet of a session on another machine', () => {
     act(() => useSessions.setState({ listed: new Map([[terminal, { lane: 'A' } as never]]) }));
     expect(usePanelHost.getState().titles['sheet:restored']).toBe('4');
     sheetTool.dispose(state);
+  });
+});
+
+// The question sheet's C9 (E6, §I4): this Mac's host frames an HTML preview at a sealed token of main's, minted for its
+// document and released once
+describe('the app’s host’s frames', () => {
+  const TOKEN = 'cd'.repeat(16);
+
+  it('asks main for a sealed token for each document, one a frame, answers its address, and releases the token once', async () => {
+    const minted = fakeClient({ 'layout.sealedFrame': { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }, 'layout.releaseFrame': undefined });
+    const host = appSheetHost(SHOWN, minted.client);
+    const first = await host.frame!('<p>a mockup</p>');
+    const second = await host.frame!('<p>a mockup</p>');
+    expect(minted.invoked('layout.sealedFrame')).toEqual([{ document: '<p>a mockup</p>' }, { document: '<p>a mockup</p>' }]); // none reused
+    expect(first).toMatchObject({ ok: true, url: `maws-artifact://${TOKEN}/frame.html` });
+    if (!first.ok || !second.ok) throw new Error('not framed');
+    first.release();
+    first.release();
+    expect(minted.invoked('layout.releaseFrame')).toEqual([{ token: TOKEN }]);
+  });
+
+  it('answers no address where main refused the token, or the wire did not carry the call', async () => {
+    const host = appSheetHost(SHOWN, fake.client);
+    const asked = host.frame!('<p>a mockup</p>');
+    await fake.fail('layout.sealedFrame', 'too many file frames in this window');
+    expect(await asked).toEqual({ ok: false });
+    const gone = appSheetHost(SHOWN, { ...fakeClient().client, invoke: () => Promise.reject(new Error('the bridge is gone')) });
+    expect(await gone.frame!('<p>a mockup</p>')).toEqual({ ok: false });
   });
 });
 
@@ -717,6 +898,22 @@ describe('the host of a session on another machine', () => {
     } finally {
       offActions();
     }
+  });
+
+  // The question sheet's C9, M3 (§I4): another machine's session's preview is framed by this Mac's main, as this Mac's are
+  it('frames a document at this Mac’s own token, asked of no machine, and releases it once', async () => {
+    const TOKEN = 'ef'.repeat(16);
+    const minted = fakeClient({ 'layout.sealedFrame': { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }, 'layout.releaseFrame': undefined });
+    const host = appSheetHost(REMOTE, minted.client);
+    const framed = await host.frame!('<p>a mockup</p>');
+    expect(minted.invoked('layout.sealedFrame')).toEqual([{ document: '<p>a mockup</p>' }]);
+    expect(minted.machines('layout.sealedFrame')).toEqual([undefined]);
+    expect(framed).toMatchObject({ ok: true, url: `maws-artifact://${TOKEN}/frame.html` });
+    if (!framed.ok) throw new Error('not framed');
+    framed.release();
+    framed.release();
+    expect(minted.invoked('layout.releaseFrame')).toEqual([{ token: TOKEN }]);
+    expect(minted.machines('layout.releaseFrame')).toEqual([undefined]);
   });
 
   it('offers no paste and no file control: a reference’s file lives on the other Mac', () => {

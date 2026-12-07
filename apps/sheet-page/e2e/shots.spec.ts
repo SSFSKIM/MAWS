@@ -4,12 +4,17 @@
 // the outline closed, then open; the drawer at 480 px; the band when MAWS is not reachable; and "Your answers are
 // being sent." after a reload while a Send is held. The Task Board's (docs/doperpowers/plans/2026-11-28-task-board-b2-
 // local-page.md M4, K1): the list beside a card at 1280 px, the list alone and a task at its own address at 480 px, a
-// stopped asker's wake, and the closed tab.
-import { mkdirSync } from 'node:fs';
+// stopped asker's wake, and the closed tab. The question sheet's C9 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md
+// §I7, pictures 7 and 9, and the figure): the card with two HTML previews, the first option picked; a preview whose frame
+// never came, "Not run here." over its text; and the time from a pick to its frame's first height on the page, five
+// times a mockup, written beside the pictures as c9-frame-times-page.json.
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { copyRecord, question, questionRecord } from './records';
+import { frameTimes } from '../../../e2e/support/frame-times';
+import { dashboardQuestion, MOCKUP_RAN, MOCKUPS, settingsQuestion, timingQuestion } from '../../../test/support/sheet-html';
+import { copyRecord, question, questionRecord, type Question } from './records';
 import { startMawsd } from './rig';
 
 const OUT = process.env.SHEET_SHOTS;
@@ -96,6 +101,51 @@ test('the board’s screens, pictured', async ({ page }) => {
     await page.locator('[data-task-row="t2"]').click();
     await expect(page.locator('[data-task-card="t2"]')).toBeVisible();
     await shot(page, 'board-480-task');
+  } finally {
+    await mawsd.dispose();
+  }
+});
+
+test('the question sheet’s HTML previews, pictured and timed (C9)', async ({ page }) => {
+  test.setTimeout(240_000);
+  mkdirSync(OUT!, { recursive: true });
+  const HTML = '5eed0000-0000-4000-8000-0000000000c9';
+  const mawsd = await startMawsd();
+  try {
+    questionRecord(mawsd.home, HTML, [settingsQuestion(1), dashboardQuestion(2), timingQuestion(3)] as unknown as Question[]);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${mawsd.url}/s/${HTML}`);
+    await mawsd.pair(page);
+    const card = (id: string) => page.locator(`[data-sheet-question="${id}"]`);
+    const preview = (id: string) => card(id).locator('[data-sheet-preview]');
+    await expect(card('q1')).toBeVisible({ timeout: 20_000 });
+
+    // 7: the first option picked, its mockup running under the options
+    await card('q1').getByRole('radio', { name: /^Sidebar/ }).click();
+    await expect(preview('q1')).toHaveAttribute('data-sheet-preview', 'Sidebar');
+    await expect(preview('q1').locator('iframe').contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+    await card('q1').evaluate((element) => element.scrollIntoView({ block: 'start' }));
+    await page.mouse.move(1, 1);
+    await shot(page, 'c9-7-page-wide-sidebar');
+
+    // the figure, on the timing question's card
+    await card('q3').evaluate((element) => element.scrollIntoView({ block: 'start' }));
+    await expect(preview('q3').locator('iframe').contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+    const figure = await frameTimes(card('q3'));
+    writeFileSync(join(OUT!, 'c9-frame-times-page.json'), `${JSON.stringify(figure, null, 1)}\n`);
+    console.log(`[c9] from a pick to its frame’s first height on the page, ms: ${JSON.stringify(figure)}`);
+
+    // 9: the frame host answers nothing, so the second option's frame is minted twice and never reports: its text under
+    // "Not run here."
+    await page.route((url) => url.hostname === 'sealed-frame.localhost', (route) => route.fulfill({ status: 404, body: '' }));
+    await card('q1').evaluate((element) => element.scrollIntoView({ block: 'start' }));
+    await card('q1').getByRole('radio', { name: /^Tabs/ }).click();
+    const notRun = preview('q1').locator('[data-sheet-not-run]');
+    await expect(notRun, 'drawn as its text once both tries are spent').toBeVisible({ timeout: 40_000 });
+    await expect(notRun).toContainText('Not run here.');
+    expect(await notRun.locator('code').evaluate((code) => code.textContent)).toBe(MOCKUPS.tabs);
+    await page.mouse.move(1, 1);
+    await shot(page, 'c9-9-page-not-run');
   } finally {
     await mawsd.dispose();
   }
