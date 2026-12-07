@@ -1,0 +1,48 @@
+P5-E337 live groups on the mini, Claude Code 2.1.337 (spikes/protocol-probe/findings-p5-e337-engine.txt; board ticket 1115)
+The mini's host through CI-opt's manual gate (one job at a time in its GUI session; no guest job), not a GitHub run:
+the reports were kept beside each job's log. Every group with MAWS_E2E_ENGINE_BIN at the installed 2.1.337 (each job's
+log names the engine it started), on Haiku. Run 1 ran the nine groups; run 2 reran plugins-live alone after #1121.
+
+== run 1: the nine live groups
+head 5d6232530 (tree 345ec373a), branch arch/engine-337; run 5d6232530f8e-20261207T024300Z, 02:43:45Z to 03:08:04Z
+(24.3 min)
+  e2e:available-live         success   1 passed (sessions-available-live, 16.0 s)                    02:43:45Z-02:45:23Z
+  e2e:tool-time-heavy-live   success   4 passed (tool-time-heavy.live.test.ts)                       02:45:23Z-02:46:11Z
+  e2e:agents-live            success   1 passed (agent-tools-live, steps i, v, vi and x, 6.4 min;    02:46:11Z-02:53:50Z
+                                       spend US$0.2253 of its US$0.65 cap)
+  e2e:p1-live                success   10 passed (S3 cases 1 to 4, S6 8 and 8t, A-47, S2(b) to (d))  02:53:50Z-02:57:41Z
+  e2e:plugins-library-live   success   1 passed (P2-B acceptance, 36.7 s)                            02:57:41Z-02:58:30Z
+  e2e:tools-live             success   1 passed (maws-tools-live, 1.2 min)                           02:58:30Z-02:59:56Z
+  e2e:ask-interrupt-live     success   1 passed (maws-ask-interrupt.live.test.ts, E11 S1)            02:59:56Z-03:00:20Z
+  e2e:plugins-live           FAILURE   1 failed (E8, step 09 "skills", 5.9 min)                      03:00:20Z-03:06:25Z
+  e2e:library-live           success   2 passed (22.2 s)                                             03:06:25Z-03:08:04Z
+  flaky lines: 0 in every job's log; the Playwright and Vitest reports: 0 flaky, 0 skipped.
+keep-quit-live, E312's ninth group, no longer exists (P5 O15 M1 retired the embedded-shape suites); library-live ran in
+its place. agents-live ran step vi, the direct tell through maws-tell, which E312 did not (maws-tell does not load on
+2.1.312).
+
+plugins-live failed in MAWS's handling of a new engine question, not in the wire. Step 09 sends "Reply with exactly: E8
+LIVE SKILLS" and waits, up to 240 s, for the session to hold no turn and no pending request before opening /skills;
+the wait read false (e2e/plugins-live.spec.ts:518 and its `idle`, "09-skills: Expected: true, Received: false"), so
+/skills never listed e8-probe:e8-hello.
+The earlier steps had installed e8-probe through the engine's CLI, as MAWS's plugin sheet does, and MAWS had reloaded
+the session's plugins. From 2.1.337 the engine itself also notices the install: while the session is idle it reads
+installed_plugins.json every 2 s, and a plugin another process installed after the session started, not in its own load
+record, gets a person-only question through canUseTool, header "Plugins": "Turn on the plugin e8-probe@e8-scratch?
+It was installed while this session was open. This reloads your plugins, as /reload-plugins does." (choices "Not now"
+and "Turn it on", defaulting to no). The question stayed pending, so the session never settled (the findings,
+"plugin_install_join"). MAWS will answer it itself when its own reload has already loaded every plugin the question
+names (board ticket 1120, ux-wave); e2e/plugins-live.spec.ts is unchanged here.
+  plugins-live: rerun alone after #1120 lands.
+
+== run 2: plugins-live alone, after #1121
+head 3812e1e6a (tree a352387fa), branch arch/engine-337 with #1121 merged from master 2995b2f62; run
+3812e1e6a27a-20261207T044922Z
+  e2e:plugins-live           success   1 passed (E8, all 16 steps, 1.9 min; cap US$0.15 at the       04:50:55Z-04:54:13Z
+                                       engine, no spend recorded)
+  flaky lines: 0 in the job's log; the Playwright report: passed on its first attempt.
+The engine 2.1.337 (the version's own path). Step 09 "skills" passed in 4.3 s, where run 1 waited out its 240 s: the
+turn "Reply with exactly: E8 LIVE SKILLS" settled with no pending request, and /skills listed the plugin's skill (the
+record: "skills: added: e8-probe:e8-hello"). No plugin-join question card appeared: the record has no "Turn on the
+plugin" line, and step 09's screenshot shows the Skills sheet with e8-hello badged E8 probe and no question card.
+plugins-live is green on 2.1.337; with run 1, all nine live groups are.
