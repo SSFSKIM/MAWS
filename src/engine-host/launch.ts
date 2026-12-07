@@ -17,6 +17,7 @@ import { GATEWAY_KEYS, readRoute, type LegacyRoute, type Route } from '@shared/e
 import type { SessionId } from '@shared/graph/ids';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { TELL_MOD } from '@shared/maws/tell'; // the direct tell
+import { belowModFloor } from './engine-compat'; // board ticket 1114: the sheet's floor
 
 // C11: the relay's URL and its dev-only override live in relay-url.ts (P5 O7 M9: off launch.ts, so mawsd reads it
 // without this module's graph); re-exported for this module's readers.
@@ -143,7 +144,8 @@ function isAllowed(key: string): boolean {
 // composite's §5.4); a plugin that knows no form 2 passes the value over, and the session keeps the engine's own
 // question tool. A sheet launch is one whose set's question tool is `engine` and whose spec names the sminos home
 // MAWS's reader reads (`SMINOS_HOME` in the settings' env, which the spine writes: SMINOS_HOME_ENV,
-// src/services/sessions/launch-mapping.ts): a sheet whose record MAWS could not find is one nobody could answer.
+// src/services/sessions/launch-mapping.ts): a sheet whose record MAWS could not find is one nobody could answer. An engine
+// below the sheet's floor makes none (board ticket 1114, sheetBelowFloor).
 export const QUESTION_SHEET_ENV = 'MAWS_QUESTION_SHEET';
 export const QUESTION_SHEET_FORM = 2; // the delivery's form: the tool delivers, MAWS rings (composite §5.4)
 // The question sheet's C7: an engine started ahead of use (a prestart, ticket 851) is marked `1` under this name, so
@@ -173,12 +175,22 @@ function isSheetLaunch(spec: LaunchSpec): boolean {
   return typeof home === 'string' && home !== '';
 }
 
+// Board ticket 1114: the sheet runs on sminos's mod, which an engine below the built-in mods' floor (engine-compat.ts,
+// MOD_FLOOR_ENGINE_VERSION) fails in `session.start` before it registers the sheet's tool. A sheet launch on such an
+// engine (`engineVersion`, the binary probe's at this launch) is made as a launch without the sheet: no
+// MAWS_QUESTION_SHEET, so the session asks with the engine's own question tool, which supplement 5 names where sminos's
+// is not listed, and the session says so once (session.ts). A version that does not parse is not below it.
+export function sheetBelowFloor(spec: LaunchSpec, engineVersion: string): boolean {
+  return isSheetLaunch(spec) && belowModFloor(engineVersion);
+}
+
 // `spawnerPid`: the process that spawns the engine, which is the engine's parent (sminos membership, below). P5 O16 M2:
 // `holder`, a launch under a session host (holder/transport.ts): the gate's socket for the observer bridge, and
 // `spawnerPid` a placeholder the launcher replaces with the session host's pid once it has started (the engine's parent).
 // The question sheet's C5: `sessionId`, the id the launch runs under (buildLaunch's, resolved), which a sheet launch's
-// MAWS_QUESTION_SHEET names.
-export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId): Record<string, string> {
+// MAWS_QUESTION_SHEET names. Board ticket 1114: `engineVersion`, the binary probe's (null, none known), below whose floor
+// a sheet launch names none (sheetBelowFloor).
+export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId, engineVersion: string | null = null): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(captured)) if (isAllowed(key)) env[key] = value;
   env.CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES = 'false';
@@ -217,8 +229,9 @@ export function buildEnvironment(spec: LaunchSpec, captured: Record<string, stri
   // P5 O16 M2 (Interfaces §E): where the observer bridge asks the engine host's gate (OX10); a refused connect is no gate
   // (nothing listens until M5). Never set without a session host, and never from the capture (`MAWS_*` fails the allowlist).
   if (holder !== null) env.MAWS_HOLDER_SOCKET = holder.gateSocket;
-  // The question sheet's C5 (F2): a sheet launch's form and session, never from the capture (`MAWS_*` fails the allowlist)
-  if (isSheetLaunch(spec)) env[QUESTION_SHEET_ENV] = `${QUESTION_SHEET_FORM}:${sessionId}`;
+  // The question sheet's C5 (F2): a sheet launch's form and session, never from the capture (`MAWS_*` fails the allowlist);
+  // board ticket 1114: none on an engine below the sheet's floor
+  if (isSheetLaunch(spec) && !belowModFloor(engineVersion)) env[QUESTION_SHEET_ENV] = `${QUESTION_SHEET_FORM}:${sessionId}`;
   env.TERM = 'dumb';
   env.DISABLE_AUTOUPDATER = '1'; // W13: MAWS's processes never race the user's own updater; Settings › Engine offers the update
   if (spec.subagentModel !== null) env.CLAUDE_CODE_SUBAGENT_MODEL = spec.subagentModel;
@@ -372,7 +385,7 @@ export function buildLaunch(
   return {
     bin: opts.bin,
     args,
-    env: buildEnvironment(spec, captured, opts.relayUrl, opts.spawnerPid, opts.holder ?? null, sessionId),
+    env: buildEnvironment(spec, captured, opts.relayUrl, opts.spawnerPid, opts.holder ?? null, sessionId, opts.engineVersion),
     cwd: spec.cwd,
     flagSettings,
     launchId: mintLaunchId(),

@@ -2,13 +2,14 @@
 // keyed by `claude_code_version`: the version MAWS was verified against (P2-F's live re-runs; the replay fixtures and
 // conformance tests were recorded on it or an older release, test/support/engine-pin), a comparison, and the one notice a
 // session gets when an engine newer than that sends something MAWS did not understand; and the first release MAWS's
-// built-in mod runs on, with the one notice a session gets on an older one. Information only: the product runs whatever
-// Claude Code the user has installed and never refuses a version.
-import { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY } from '@shared/engine/compat-notice';
+// built-in mod runs on, with the one notice a session gets on an older one, which is the question sheet's floor too (a
+// sheet launch below it is made without the sheet and says so). Information only: the product runs whatever Claude Code
+// the user has installed and never refuses a version.
+import { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, ENGINE_SHEET_FLOOR_NOTICE_KEY } from '@shared/engine/compat-notice';
 import type { SessionEvent } from '@shared/graph/events';
 import { isTellPlugin } from '@shared/maws/tell';
 
-export { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY };
+export { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, ENGINE_SHEET_FLOOR_NOTICE_KEY };
 
 // P5-E337 (2026-12-06) moves it to 2.1.337, the latest release, from P5-E312's 2.1.312 (2026-10-29), on which MAWS's own
 // built-in mod no longer loads (maws-tell's `tool.offer` arrived in 2.1.328). The frames 2.1.337 sends in normal use that
@@ -53,6 +54,11 @@ export const belowModFloor = (version: string | null): boolean => version !== nu
 // through its parent)
 export const modFloorNotice = (version: string): string =>
   `Messaging a subagent directly needs Claude Code ${MOD_FLOOR_ENGINE_VERSION} or later (this session runs ${version}); update Claude Code to turn it on`;
+
+// Board ticket 1114: a sheet launch on an engine below the floor, made without the sheet (launch.ts, sheetBelowFloor),
+// in the words of the session's Sheet; the session's questions then come as the engine's own, in the conversation
+export const sheetFloorNotice = (version: string): string =>
+  `The question sheet needs Claude Code ${MOD_FLOOR_ENGINE_VERSION} or later (this session runs ${version}), so this session asks its questions in the conversation; update Claude Code to use the sheet`;
 
 // What the engine sent that MAWS could not read: a frame of a type or subtype it does not map, or a known frame that
 // failed its schema.
