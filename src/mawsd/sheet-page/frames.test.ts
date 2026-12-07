@@ -44,7 +44,9 @@ describe('the frame host’s checks', () => {
   it('routes a ticket’s GET alone, with no Origin read and no credential, and answers anything else there 404', () => {
     expect(asked('GET', `/${TICKET}`, [FRAME(PORT)])).toEqual({ route: { kind: 'frame', ticket: TICKET }, credential: null });
     expect(asked('GET', `/${TICKET}`, [FRAME(PORT), ['Origin', 'null']])).toEqual({ route: { kind: 'frame', ticket: TICKET }, credential: null });
-    for (const target of ['/', '/api/tasks', '/api/pair', '/api/frames', '/live', '/tasks', '/s/x', '/index.html', `/${TICKET}/`, `/${TICKET.slice(1)}`, `/${TICKET}x`, `//${TICKET}`, '*']) expect(asked('GET', target, [FRAME(PORT)]), target).toMatchObject({ status: 404 });
+    // the sheet's body route among them, a video's name (C9, Track V) as a reference's
+    const body = '/api/sheets/5eed0000-0000-4000-8000-000000000045/body';
+    for (const target of ['/', '/api/tasks', '/api/pair', '/api/frames', '/live', '/tasks', '/s/x', '/index.html', `${body}?ref=${'a'.repeat(64)}`, `${body}?video=${'a'.repeat(64)}`, `/${TICKET}/`, `/${TICKET.slice(1)}`, `/${TICKET}x`, `//${TICKET}`, '*']) expect(asked('GET', target, [FRAME(PORT)]), target).toMatchObject({ status: 404 });
     for (const method of ['POST', 'HEAD', 'PUT', 'OPTIONS', 'DELETE']) expect(asked(method, `/${TICKET}`, [FRAME(PORT)]), method).toMatchObject({ status: 404 });
     expect(asked('POST', '/api/pair', [FRAME(PORT), ['Origin', `http://sealed-frame.localhost:${PORT}`]])).toMatchObject({ status: 404 });
     expect(asked('GET', '/live', [FRAME(PORT), ['Origin', `http://sheet.localhost:${PORT}`]], true)).toMatchObject({ status: 404 });
@@ -150,7 +152,7 @@ describe('the frame host, served', () => {
     const browser = await paired(made, port);
     const ticket = ticketOf(await mint(port, browser.credential, '<p>x</p>'), port);
     expect((await framed(port, 'U'.repeat(43))).status).toBe(404);
-    for (const target of ['/', '/api/tasks', '/api/pair', '/live', '/tasks', '/index.html']) expect((await request(port, 'GET', target, [FRAME(port)])).status, target).toBe(404);
+    for (const target of ['/', '/api/tasks', '/api/pair', '/live', '/tasks', '/index.html', `/api/sheets/5eed0000-0000-4000-8000-000000000045/body?video=${'a'.repeat(64)}`]) expect((await request(port, 'GET', target, [FRAME(port)])).status, target).toBe(404);
     for (const method of ['POST', 'PUT', 'DELETE']) expect((await request(port, method, `/${ticket}`, [FRAME(port)])).status, method).toBe(404);
   });
 

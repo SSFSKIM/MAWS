@@ -11,6 +11,9 @@ export const grades = {
   'sheet.body': { floor: 'view', byEffect: true },
   'sheet.put': { floor: 'converse', byEffect: true },
   'sheet.upload': { floor: 'converse', byEffect: true },
+  // C9, Track V (E4): a video's bytes, for a window of this machine alone: by effect with a `no-rule` row, which no
+  // remote caller passes, and offered by no row of the endpoint
+  'sheet.file': { floor: 'view', byEffect: true },
   // C6.1 (N6): by effect with a rule, not plainly `view`, so the app's link sends neither until C6.2's adapter asks the
   // capability first
   'sheet.view': { floor: 'view', byEffect: true },
