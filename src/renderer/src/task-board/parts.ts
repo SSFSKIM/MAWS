@@ -42,6 +42,10 @@ export interface BoardPartsProps {
   view: BoardView;
   onView(view: BoardView): void;
   memory: BoardMemory;
+  /** As `OneBoardProps.onMemory`: applies `update` at once to the memory as it stands, before it returns, since what the
+   *  board sends is decided on what the update found there. A mount keeps its memory in a ref or an external store (a
+   *  zustand store, `useSyncExternalStore` over one), never in a `useState` setter, whose updater React may defer to the
+   *  next render; the board throws at an act whose update did not run, rather than leave its card locked. */
   onMemory(update: (memory: BoardMemory) => BoardMemory): void;
   onClosedShown?(shown: boolean): void;
   onActed?(task: TaskRef): void;

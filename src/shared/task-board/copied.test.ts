@@ -55,6 +55,21 @@ describe('boardOfCopy (M3)', () => {
     expect(copied.card('t99')).toBe('none');
   });
 
+  it('offers a linked copy only where the record’s own envelope carries its bytes, the task’s and each comment’s', () => {
+    const record = recordOf(SHOW.task, SHOW.set);
+    const ids = (card: ReturnType<ReturnType<typeof boardOfCopy>['card']>) => {
+      if (card === 'none' || !('task' in card)) throw new Error('no task');
+      return { task: (card.task.links ?? []).map((link) => link.id), comments: card.task.comments.flatMap((comment) => (comment.links ?? []).map((link) => link.id)) };
+    };
+    const whole = ids(boardOfCopy([record], on(SHOW.set)).card('t1'));
+    expect(whole.task).toHaveLength(1);
+    expect(whole.comments).toHaveLength(1);
+    // a record whose envelope does not carry them (a link past the files cap, a machine older than the set it advertises)
+    const without = (gone: string) => ({ ...record, envelope: { ...record.envelope, bytes: record.envelope.bytes.filter((bytes) => bytes.sha256 !== gone) } });
+    expect(ids(boardOfCopy([without(whole.task[0]!)], on(SHOW.set)).card('t1'))).toEqual({ task: [], comments: whole.comments });
+    expect(ids(boardOfCopy([without(whole.comments[0]!)], on(SHOW.set)).card('t1'))).toEqual({ task: whole.task, comments: [] });
+  });
+
   it('draws a record too large to send as a stub, blocking where its envelope carries a notice, and offers it as a card', () => {
     const blocking = LIST.tasks.find((task) => task.class === 'blocking' && task.state === 'open')!;
     const needed = LIST.tasks.find((task) => task.class === 'needed' && task.state === 'open')!;

@@ -30,10 +30,11 @@ describe('settle’s press and seenPresses', () => {
     const settled = settle(held, 'a-1', queued, 'press-1');
     expect(settled.sending).toBeNull();
     expect(settled.acts.map((act) => act.press)).toEqual(['press-1', 'press-1', 'press-1']);
-    expect(seenPresses(settled, [])).toBe(settled);
-    const seen = seenPresses(settled, [pressOf({ state: 'waiting' })]);
+    expect(seenPresses(settled, MODEL, [])).toBe(settled);
+    const seen = seenPresses(settled, MODEL, [pressOf({ state: 'waiting' })]);
     expect(seen.acts.every((act) => !('press' in act) && act.state === 'sending')).toBe(true);
-    expect(seenPresses(seen, [])).toBe(seen);
+    expect(seenPresses(seen, MODEL, [])).toBe(seen);
+    expect(seenPresses(settled, MODEL, [pressOf({ state: 'waiting' }, null)])).toBe(settled); // a summary: no line to draw
     expect(settle(held, 'a-1', queued).acts.every((act) => act.press === undefined)).toBe(true); // a door's put names none
   });
 });

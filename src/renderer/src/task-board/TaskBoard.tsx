@@ -82,7 +82,9 @@ export interface OneBoardProps {
   host: TaskBoardHost;
   memory: BoardMemory;
   // applies `update` at once to the memory as it stands, before it returns (a store's set): what the board sends is
-  // decided on what the update found there, so a change another board or a remount made first is never sent over
+  // decided on what the update found there, so a change another board or a remount made first is never sent over. A
+  // mount keeps its memory in a ref or an external store, never in a `useState` setter, whose updater React may run at
+  // the next render: the board throws at an act whose update did not run (ONMEMORY_DEFERRED)
   onMemory(update: (memory: BoardMemory) => BoardMemory): void;
   onClosedShown?(shown: boolean): void; // the Closed tab shows, or no longer does: the surface reads the closed tasks while it does
   onActed?(task: string): void; // the door answered an act on the task: the surface reads it again
@@ -101,6 +103,8 @@ const CANNOT = new Set(['not-installed', 'not-runnable', 'old-sminos']);
 const appliedFor = (result: BoardActResult, key: string) => result.ok && result.verdicts.some((verdict) => verdict.key === key && verdict.verdict === 'applied');
 const NO_STUBS: readonly BoardStub[] = [];
 const NO_PRESSES: readonly StorePress<BoardActLine>[] = [];
+/** What the board throws where a mount's `onMemory` did not apply an update before it returned (a `useState` setter). */
+export const ONMEMORY_DEFERRED = 'TaskBoard: onMemory must apply each update before it returns (keep the memory in a ref or an external store, not a useState setter)';
 
 /** A host that draws from a store's copy (H7's S1): it presses where a door's acts. */
 const isStore = (host: TaskBoardHost | StoreBoardHost): host is StoreBoardHost => 'press' in host;
@@ -171,15 +175,20 @@ export function TaskBoard(props: TaskBoardProps) {
   const viewed = useRef<string | null>(null); // the task whose viewing is the present one
   // A change of the memory as it stands, and what it found there: what to send, whether a file may be read or staged.
   // Decided on the surface's memory and on no render's copy of it, which another board, a remount or a reset may have
-  // moved on from; undefined where the surface did not apply it at once
-  function transact<T>(step: (current: BoardMemory) => { memory: BoardMemory; found: T }): T | undefined {
-    let found: T | undefined;
+  // moved on from. A surface that did not apply the update before `onMemory` returned breaks its contract: it would
+  // leave the act claimed and unsent, so it is refused loudly instead
+  function transact<T>(step: (current: BoardMemory) => { memory: BoardMemory; found: T }): T {
+    const ran: { found: T }[] = [];
+    let open = true; // a run after `onMemory` returned is one the act was refused for: it leaves the memory as it is
     onMemory((current) => {
+      if (!open) return current;
       const next = step(current);
-      found = next.found;
+      ran.push({ found: next.found });
       return next.memory;
     });
-    return found;
+    open = false;
+    if (ran.length === 0) throw new Error(ONMEMORY_DEFERRED);
+    return ran[ran.length - 1]!.found; // the run the surface applied, its last
   }
   const seeing = useRef(new Set<string>()); // the tasks a `seen` is out for, by key
 

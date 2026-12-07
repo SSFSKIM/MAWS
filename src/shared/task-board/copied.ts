@@ -26,13 +26,23 @@ export type CopiedBoard = {
 
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** A task's linked copies, the task's and each comment's, kept only where the record's envelope carries their bytes: a
+ *  link past the files' cap, or one a machine older than the set its status advertises never named, has none at the hub. */
+function carried(task: BoardTask, bytes: readonly { sha256: string }[]): BoardTask {
+  const held = new Set(bytes.map((entry) => entry.sha256));
+  const keep = <T extends { links?: { id: string }[] }>(holder: T): T => (holder.links === undefined || holder.links.every((link) => held.has(link.id)) ? holder : { ...holder, links: holder.links.filter((link) => held.has(link.id)) });
+  const comments = task.comments.map(keep);
+  const kept = keep(task);
+  return comments.every((comment, i) => comment === task.comments[i]) ? kept : { ...kept, comments };
+}
+
 /**
  * M3. A part's reads from the records of kind `task` the copy holds for one machine, and that kind's status. The reads
  * carry `defers` and `dismisses` where the set's reader prints them (B8's `BoardReadSchema`), without which Later never
  * draws; what a card offers stays the host's (S14). A card's `files` is `readTakesFiles(set, true)`, and its `links`
  * `readTakesLinks(set, true)`: a machine's record from a reader of SET_LINKS or more names the task's linked copies among
  * its bytes (H3's `taskRecord`, B9's J11), so the hub holds what a link opens, as a door's read that says it gives
- * linked copies.
+ * linked copies; a link whose bytes the record's envelope does not carry is left out of the task (`carried`).
  */
 export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body'>[], status: { on: boolean; readOnly: boolean; set: number | null }): CopiedBoard {
   const tasks: BoardTask[] = [];
@@ -49,7 +59,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
       unread += 1;
       continue;
     }
-    tasks.push(read.data);
+    tasks.push(carried(read.data, envelope.bytes));
     wakesMaws ??= (body as TaskBody).wakesMaws;
   }
   const set = status.set ?? undefined;

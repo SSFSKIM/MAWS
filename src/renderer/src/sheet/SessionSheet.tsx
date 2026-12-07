@@ -33,7 +33,7 @@ import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shar
 import { sheetTakes, type SheetShown } from '@shared/sheet/store-host';
 import type { SheetTooLarge } from '@shared/sheet/view';
 import { sendOf, type QuestionDraft } from '@shared/sheet/words';
-import type { PartCopy, StoreMachine, StorePress } from '@shared/store-host/host';
+import type { PartCopy, Pressed, StoreMachine, StorePress } from '@shared/store-host/host';
 import { CardButton } from '../request-card/controls';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
@@ -60,7 +60,7 @@ interface SheetProps {
 
 /** A sheet a door answers: as every mount of before H7. */
 export interface DoorSessionSheetProps extends SheetProps {
-  host: SheetHost;
+  host: SheetHost & { press?: never }; // a host that presses is a store's, and its mount names what it drew and the part's copy
 }
 
 /** H7 (Z7): a sheet drawn from a machine's copy, given a store's host. `shown` and `copy` are required: a press signs the
@@ -69,7 +69,7 @@ export interface StoreSessionSheetProps extends SheetProps {
   host: StoreSheetHost;
   shown: SheetShown; // what the sheet drew of the body the model was made from (`sheetOfRecord`'s), handed back with a Send (S16)
   copy: PartCopy; // what the part's copy says of itself (KS3, S14)
-  machine?: StoreMachine; // whose sheet this is: its name in every sentence that names a Mac; absent: "this Mac"
+  machine: StoreMachine; // whose sheet this is: its name in every sentence that names a Mac, its ref the key a Send's call is kept by
   presses?: readonly StorePress<SheetLine>[]; // the presses the host holds of this record, whoever made them (S4)
   settling?: ReadonlyMap<string, 'applied' | 'other'>; // by question id: a verdict the copy does not show yet (KS11)
   sheetHref?: (session: string) => string; // the address of another sheet of the machine, by its id (S18): a note's link to the session a conversation moved on to; absent: no link
@@ -140,7 +140,14 @@ export function SessionSheet(props: SessionSheetProps) {
   }, [focusId, focusRequest, focusListed]);
 
   const held = memory.sending;
-  const lost = held?.state === 'sending' && !isKnown(held.attempt); // a call this window will not make or hear: its answer will not come
+  // a call this window will not make or hear: its answer will not come. A door's is offered again as the same lines; a
+  // store's is let go, its drafts kept (`settle`'s refused put), since a retry would sign a new press
+  const lost = held?.state === 'sending' && !isKnown(held.attempt);
+  const retries = door !== null && held !== null && (held.state === 'failed' || lost);
+  const storeHeld = door === null && held?.state === 'sending' ? held.attempt : null;
+  useEffect(() => {
+    if (storeHeld !== null && !isKnown(storeHeld)) onMemory((current) => settle(current, storeHeld, { ok: false, why: 'refused', message: S.lost }));
+  }, [storeHeld, onMemory]);
   // The call of the Send the memory holds, made once, by the first mount to show the hold.
   const heldAttempt = held?.state === 'sending' ? held.attempt : null;
   useEffect(() => {
@@ -150,8 +157,7 @@ export function SessionSheet(props: SessionSheetProps) {
   // the slot, or its host answered with a press the presses do not show yet, since its press then stands over the card,
   // which offers its own acts
   const holding = new Set(held?.lines.map((line) => line.key) ?? []);
-  const unseen = (act: SentAct) => act.press !== undefined && !presses.some((entry) => entry.key === act.press);
-  const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending' && (door !== null || holding.has(act.key) || unseen(act))).map((act) => act.id));
+  const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending' && (door !== null || holding.has(act.key) || act.press !== undefined)).map((act) => act.id));
   const sendable = new Map([...memory.drafts].filter(([id]) => !awaiting.has(id)));
   // A question a press stands over (H7) is left out of Send as a too-large one is: its draft is kept, uncounted, unsent
   const skip = pressed === null ? tooLarge.questions : new Set([...tooLarge.questions, ...model.open.filter((question) => standsOver(pressed.get(question.id))).map((question) => question.id)]);
@@ -167,7 +173,8 @@ export function SessionSheet(props: SessionSheetProps) {
   // then
   const put = (lines: SheetLine[], carried: { press: string | null }): Promise<SheetPutResult> => {
     if (stored === null) return door!.send(model.session, lines);
-    return stored.host.press(model.session, lines, stored.shown).then(
+    // a press that throws before it returns reads as one that rejects
+    return new Promise<Pressed>((resolve) => resolve(stored.host.press(model.session, lines, stored.shown))).then(
       (pressed) => {
         if (pressed.sent !== 'no') carried.press = pressed.press;
         return putOfPressed(lines, pressed);
@@ -176,7 +183,7 @@ export function SessionSheet(props: SessionSheetProps) {
     );
   };
   // the Sends of one session's sheet on one machine: two machines' sheets of one session id are two (clause 11)
-  const scope = machine === undefined ? model.session : `${machine.ref}/${model.session}`;
+  const scope = machine === undefined ? model.session : `${machine.ref}/${model.session}`; // a door's: its session
   const run = (lines: readonly SheetLine[], over: string | null = null) => {
     if (!takes.takes) return;
     const attempt = newAttempt();
@@ -190,7 +197,7 @@ export function SessionSheet(props: SessionSheetProps) {
   };
   const free = held === null;
   const send = () => free && plan.ids.length > 0 && run(sendOf(model.open, sendable, host.by, () => host.newKey(), skip).lines);
-  const sendAgain = () => held !== null && (held.state === 'failed' || lost) && run(held.lines, held.attempt);
+  const sendAgain = () => retries && held !== null && run(held.lines, held.attempt);
   const dismiss = (question: SheetQuestion) => free && run([{ v: 1, key: host.newKey(), kind: 'dismiss', id: question.id, by: host.by }]);
   const retract = (target: string) => free && run([{ v: 1, key: host.newKey(), kind: 'retract', target, by: host.by }]);
   // Take back on a card: on a store's host, an answer in a press that still waits is taken back by cancelling the press
@@ -229,7 +236,7 @@ export function SessionSheet(props: SessionSheetProps) {
   const foot = (() => {
     if (unavailable !== null) return <p className="m-0 flex-1 text-ui-sm text-fg-muted">{unavailable}</p>;
     if (!takes.takes) return <p className="m-0 flex-1 text-ui-sm text-fg-muted" data-sheet-takes-none={takes.why}>{S.takesNone[takes.why](mac)}</p>;
-    if (held !== null && (held.state === 'failed' || lost)) {
+    if (retries && held !== null) {
       return (
         <>
           <p className="m-0 min-w-0 flex-1 text-ui-sm text-fg-muted">

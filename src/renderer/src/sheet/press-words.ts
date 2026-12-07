@@ -75,12 +75,18 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
     const drawn = queued === undefined ? { key: applied!.key, answer: applied!.line === undefined ? null : answerOf(applied!.line) } : { key: queued.key, answer: { picks: queued.picks, text: queued.text } };
     cards.set(id, { ...drawn, words: verdict === 'applied' ? W.appliedUpdating(mac) : W.updatingFrom(mac), takeBack: false, edit: false, again: null });
   }
+  // a line a retract took back, which its own press still holds until its verdict comes: drawn as the copy draws it
+  const retracted = new Set<string>();
+  for (const { record, standing } of presses) {
+    if (record !== model.session || standing.state !== 'answered' || !('verdicts' in standing)) continue;
+    for (const verdict of Object.values(standing.verdicts)) if (verdict.verdict === 'retracted' && verdict.kind === 'retract' && typeof verdict.target === 'string') retracted.add(verdict.target);
+  }
   for (const press of presses) {
     if (press.record !== model.session) continue; // another sheet's, whose question ids are its own
     const { standing } = press;
     const together = (press.lines ?? []).filter((line) => line.kind !== 'retract').length;
     for (const line of press.lines ?? []) {
-      if (line.kind === 'retract' || line.id === undefined || !open.has(line.id)) continue;
+      if (line.kind === 'retract' || line.id === undefined || !open.has(line.id) || retracted.has(line.key)) continue;
       const answer = answerOf(line);
       if (standing.state === 'waiting') cards.set(line.id, { key: line.key, answer, words: W.waitingFor(mac), takeBack: true, edit: false, again: null, ...(together > 1 ? { takeBackAll: together } : {}) });
       else if (standing.state === 'handed') cards.set(line.id, { key: line.key, answer, words: W.handedTo(mac), takeBack: true, edit: false, again: null });
