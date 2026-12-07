@@ -18,6 +18,6 @@
     "forceConsistentCasingInFileNames": true,
     "paths": { "@shared/*": ["../../src/shared/*"], "@artifacts/*": ["../../src/artifacts/*"] }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "types/node-crypto-interim.d.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
   "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
 }
