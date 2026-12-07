@@ -36,7 +36,8 @@
 // to everyone until a later write succeeds. A lane B record not yet joined is marked by its engine session before the
 // join awaits the engine host (which may be away, or no longer list it), and a placement on that engine session finds it
 // and marks its app session in its stead, as the join does once it places the record. The mark is pruned of the app
-// sessions the spine no longer holds, once a process, when first read.
+// sessions the spine no longer holds, once a process, when first read. A first record held early (the prestart panel,
+// below) is the exception while it is held.
 //
 // P5 Decision Log 190, residue (b) (O12's "M11's MAWS half as built"): a `/clear` can replace a lane B session's engine
 // session before its first record arrives, or while the join reads `engine.sessions`, so the live rows never name the
@@ -66,11 +67,15 @@
 // when a live row pairs that engine session with the record's app session, so a session the endpoint met unjoined is
 // listed from Send on, not first at its next frame.
 // The prestart panel (ticket 851's xhigh round): a first lane B member whose engine session is not yet known as public is
-// held **early** while the host is asked about it (scalpel-4#6), only its sight marked (which closes it meanwhile): a live
-// row naming it makes it public (its join takes those rows), the hidden set naming it makes it a hidden pin's, and one
-// that names it not makes it ordinary; a host that cannot answer keeps it held until a word, the next whole-set read that
-// answers (a read begun after it was held), or EARLY_HOLD_MS. A pin's settlement at a link decides on that link's answers
-// alone (scalpel-5#1), and a committed member it replays is joined on the live row that settled it (scalpel-5#2).
+// held **early** while the host is asked about it (scalpel-4#6), only its sight marked: a live row naming it makes it
+// public (its join takes those rows), the hidden set naming it makes it a hidden pin's, and one that names it not makes
+// it ordinary; a host that cannot answer keeps it held until a word, the next whole-set read that answers (a read begun
+// after it was held), or EARLY_HOLD_MS. A pin's settlement at a link decides on that link's answers alone (scalpel-5#1),
+// and a committed member it replays is joined on the live row that settled it (scalpel-5#2). The hold withholds the
+// record's telling, not reading through the bridge (the plan's Decision Log 21): where the sight is its engine session's
+// first mark, this process reads that mark, once on disk, and any app session it alone passed to, as not yet made until
+// the member is processed or dropped, so its spawner alone reads it meanwhile, as before the record arrived. The mark is
+// on disk all the same, so a restart in the hold finds the session handed off until the record decides.
 //
 // The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md V21): a stopped MAWS-run
 // session with questions waiting on its sheet stays listed. While the spine is loaded, the sheet source places its sheet
@@ -106,7 +111,8 @@ import { HiddenPins } from './hidden-pins';
  * The prestart panel (scalpel-4#6): how long a first lane B member is held early when the engine host cannot say whether
  * it holds its engine session hidden. A prestart's `hidden` comes on a live link within moments, and a link's return
  * restates the hidden set at once (`restatePrestarts`), so the bound only meets a host away longer than this; an ordinary
- * member is then delayed by it once, at its first sight, closed meanwhile.
+ * member's record is then delayed by it once, at its first sight, its spawner's bridge standing meanwhile (Decision Log
+ * 21).
  */
 export const EARLY_HOLD_MS = 10_000;
 
@@ -458,7 +464,7 @@ export class Members implements RecordSource, CheckoutSource {
     const { restates } = how;
     if (frame.gone === true) {
       if (!isId(frame.session)) return;
-      if (this.#pins.drop(frame.session)) {
+      if (this.#dropHeld(frame.session)) {
         this.#unrestated?.delete(frame.session); // R4-6: held, so no trace
         return this.#forgetJoin(frame.session); // MAWS #974: but a kept join of a member gone goes, as `gone` forgets it
       }
@@ -480,10 +486,14 @@ export class Members implements RecordSource, CheckoutSource {
       if (restates) this.#unrestated?.delete(member.session);
       if (this.#pins.isEarly(member.session)) return this.#pins.hold(member.session, frame); // newer than the one held early
       const sight = await this.#firstSight(member.session, frame);
-      if (sight === null) return;
+      if (sight === null || !this.#pins.isEarly(member.session)) return; // or settled meanwhile by a word, which took it
       rows = sight.rows;
     }
-    this.#pins.drop(member.session); // a frame held for a pin committed since is older than this one, and its replay is moot
+    // A frame held for a pin committed since is older than this one, and its replay is moot. A first frame held early
+    // leaves its hold here, in the step it is processed (Decision Log 21: no decision reads it between the bridge and
+    // the record), its readers told with the record (`#changed`), or here when this frame is lane A's.
+    if (member.lane === 'A') this.#dropHeld(member.session);
+    else this.#pins.drop(member.session);
     // A session whose project is a declared channel's id is not held (Interfaces §D): a channel is no project, and its
     // frame is not kept, restates nothing and reports no listing. A lane B frame is still a sminos record seen (P5 O12
     // M11), handed off as the join hands one off (`#refusedSight`), so a spawner's bridge ends at it as at any first
@@ -527,7 +537,7 @@ export class Members implements RecordSource, CheckoutSource {
   /** A session that left (or wasn't restated): withdrawn, its record gone. */
   async gone(session: string): Promise<void> {
     this.#forgetJoin(session); // MAWS #974: a member gone, joined here or only on disk, is joined by nothing again
-    if (this.#pins.drop(session)) return; // ticket 851 (R4-6): a held member leaves no trace
+    if (this.#dropHeld(session)) return; // ticket 851 (R4-6): a held member leaves no trace
     const member = this.#members.get(session);
     // A session held only as a listing (from before a restart) is gone by its listing's id; read before the member goes.
     const listing = member === undefined ? session : this.listingId(session);
@@ -573,13 +583,15 @@ export class Members implements RecordSource, CheckoutSource {
     const session = payload.engineSessionId;
     const word = payload.state as PrestartWord;
     this.#awaiting.delete(session); // the host's own word settles it
+    // Decision Log 21: where a first frame's sight mark went while it was held early, taken back with it
+    const sight = [...(this.#pins.sight(session) ?? [])];
     if (word === 'hidden') {
       this.#pins.hide(session);
-      return this.#pullBack(session);
+      return this.#pullBack(session, sight);
     }
     if (word === 'ended') {
       this.#pins.end(session);
-      await this.#pullBack(session); // one processed before any word of it was heard
+      await this.#pullBack(session, sight); // one processed before any word of it was heard
       this.#pins.drop(session);
       return;
     }
@@ -773,11 +785,14 @@ export class Members implements RecordSource, CheckoutSource {
    * C6.3 (the branch review): `handedOff` as a decision reads it, writing nothing and reading only what a trusted
    * transition made: true until the mark was placed against the index at this start (`startMarks`), and while it cannot
    * be read. Its engine-to-app passing is that start's, the index's word (`recordChanged`) and the join's, never a read's.
+   * A first frame held early reads as `handedOff` says (Decision Log 21).
    */
   peekHandedOff(target: SessionTarget): boolean {
     const durable = this.#durable;
     // a member's engine session whose app session the index has not yet been read for: any bridge may be its successor's
     if (!this.#marksPlaced || this.#bridgesWait() || durable === null || target.lane !== 'B') return true;
+    const sighted = this.#sightReads(target, durable);
+    if (sighted !== null) return sighted;
     const { appSessionId: app, session } = target;
     return durable.apps.has(app) || this.#pending.apps.has(app) || durable.engines.has(session) || this.#pending.engines.has(session);
   }
@@ -929,6 +944,7 @@ export class Members implements RecordSource, CheckoutSource {
     for (const record of sessions) {
       const engine = record.engineSessionId;
       if (!isId(record.appId) || !isId(engine) || !(durable.engines.has(engine) || this.#pending.engines.has(engine))) continue;
+      this.#pins.markPassed(engine, record.appId, !durable.apps.has(record.appId) && !this.#pending.apps.has(record.appId)); // Decision Log 21
       this.#pending.apps.add(record.appId);
       passed.push(engine);
     }
@@ -949,14 +965,45 @@ export class Members implements RecordSource, CheckoutSource {
    * or the engine session placed, for a record the join could not place), after which the bridge never applies to it.
    * Every session reads as handed off while the mark can't be read, and once marked though not yet on disk. An engine
    * session's mark found under a placement passes to its app session, so the next engine session (a `/clear`) is covered.
+   * Ticket 851's panel, Decision Log 21: while a first frame is held early, the mark its sight made, wherever it passed,
+   * is no sight yet in this process (`#sightReads`).
    */
   handedOff(target: SessionTarget): boolean {
     const durable = this.#marks();
     if (durable === null || target.lane !== 'B') return true;
+    const sighted = this.#sightReads(target, durable);
+    if (sighted !== null) return sighted;
     const { appSessionId: app, session } = target;
     if (durable.apps.has(app) || this.#pending.apps.has(app)) return true;
     if (!durable.engines.has(session) && !this.#pending.engines.has(session)) return false;
     if (app !== '') this.#placed(session, app);
+    return true;
+  }
+
+  /**
+   * Ticket 851's panel, Decision Log 21 (docs/doperpowers/plans/2026-11-24-prestart-engine.md): whether `target` reads
+   * as handed off while its engine session's first frame is held early, its sight the first mark of that engine session.
+   * The hold withholds the record's telling, not reading through it: the mark that sight made counts for nothing in this
+   * process, nor any app session it alone passed to, so the spawner's bridge stands as it did before the record arrived.
+   * Null when no such sight is held, or while its mark is on disk nowhere (its write failed, a full disk): until then it
+   * counts as any mark not yet written does, so nothing is bridged on a sight a restart would forget. A mark older than
+   * the sight (a restart in the hold) counts as ever.
+   */
+  #sightReads(target: Extract<SessionTarget, { lane: 'B' }>, durable: MarkSets): boolean | null {
+    const sight = this.#pins.sight(target.session);
+    if (sight === null || !(durable.engines.has(target.session) || [...sight].some((passed) => durable.apps.has(passed)))) return null;
+    const app = target.appSessionId;
+    return app !== '' && !sight.has(app) && (durable.apps.has(app) || this.#pending.apps.has(app));
+  }
+
+  /**
+   * A held frame of `session` dropped unprocessed (sminos's departure); whether one was. A first frame's sight held
+   * early counts from now on (Decision Log 21), so its readers are told.
+   */
+  #dropHeld(session: string): boolean {
+    const sighted = this.#pins.sight(session) !== null;
+    if (!this.#pins.drop(session)) return false;
+    if (sighted) this.#tell({ lane: 'B', session, appSessionId: '' });
     return true;
   }
 
@@ -1016,8 +1063,10 @@ export class Members implements RecordSource, CheckoutSource {
    * M4's review, finding 4: one processed unjoined and gone before the word (sminos's `gone`, or left out of a
    * restatement) loses the same lasting traces, the mark and what RL10 kept of its audience. Its engine session's mark
    * tells it: an unjoined lane B member is marked by it, and a placement drops it, so a joined one keeps everything.
+   * Decision Log 21: `sight`, the app sessions a first frame's sight mark alone passed to while it was held early (the
+   * spine's word of its engine session), whose marks are taken back with it.
    */
-  async #pullBack(session: string): Promise<void> {
+  async #pullBack(session: string, sight: readonly string[] = []): Promise<void> {
     const member = this.#members.get(session);
     if (member !== undefined) {
       if (member.lane !== 'B') return;
@@ -1026,10 +1075,11 @@ export class Members implements RecordSource, CheckoutSource {
       this.#superseded.delete(session);
       this.#pins.hold(session, member as unknown as Record<string, unknown>);
       this.#see('gone');
-    } else if (!this.#pending.engines.has(session) && this.#marks()?.engines.has(session) !== true) return; // nothing of it kept
+    } else if (!this.#pending.engines.has(session) && this.#marks()?.engines.has(session) !== true && sight.length === 0) return; // nothing of it kept
     this.#pending.engines.delete(session);
+    for (const app of sight) this.#pending.apps.delete(app);
     const durable = this.#marks();
-    if (durable?.engines.has(session)) this.#persist(durable, { engines: [session] });
+    if (durable !== null && (durable.engines.has(session) || sight.some((app) => durable.apps.has(app)))) this.#persist(durable, { engines: [session], apps: sight });
     if (member !== undefined) this.#tell({ lane: 'B', session, appSessionId: '' });
     await this.#ctx.prestartMoved?.(session, 'held');
   }
@@ -1061,16 +1111,20 @@ export class Members implements RecordSource, CheckoutSource {
    * The prestart panel (scalpel-4#6): `frame`, the first of the lane B member `session`, held early while the engine host
    * is asked: a live row naming it makes it public, the rows answered then; the hidden set naming it makes it a hidden
    * pin's (null: held); one that names it not, an ordinary member (no rows: the join reads them again, a commit may have
-   * come between). A host that cannot answer leaves it held for a word, the next whole-set read, or the bound (null). A
-   * word heard meanwhile settles it (null). Its sight is on disk first (P5 O12 M11: a restart while the host is asked
-   * loses nothing), its engine session's handed-off mark, which closes the session meanwhile, its readers told; a hidden
-   * pin's mark is taken back as at its word (`#pullBack`). Nothing else of it is kept or told: no record, no audience, no
-   * project presence, no listing.
+   * come between). Public or ordinary, it stays held until it is processed (`#take`). A host that cannot answer leaves it
+   * held for a word, the next whole-set read, or the bound (null). A word heard meanwhile settles it (null). Its sight
+   * is on disk first (P5 O12 M11: a restart while the host is asked loses nothing), its engine session's handed-off
+   * mark; where that is the engine session's first mark, this process reads it, once on disk, as not yet made until the
+   * member is processed or dropped (Decision Log 21, `#sightReads`), so nothing any reading rests on moves and nobody is
+   * told (a write that fails is told, the mark counting meanwhile). A hidden pin's mark is taken back as at its word
+   * (`#pullBack`). Nothing else of it is kept or told: no record, no audience, no project presence, no listing.
    */
   async #firstSight(session: string, frame: Record<string, unknown>): Promise<{ rows: LiveRow[] | null } | null> {
-    this.#pins.holdEarly(session, frame);
-    this.#mark('engines', session);
-    this.#tell({ lane: 'B', session, appSessionId: '' });
+    const durable = this.#marks();
+    const first = durable !== null && !durable.engines.has(session) && !this.#pending.engines.has(session);
+    this.#pins.holdEarly(session, frame, first);
+    // a first mark whose write fails counts as written (`#sightReads`): the reading moved, and its readers are told
+    if (!this.#mark('engines', session) && first) this.#tell({ lane: 'B', session, appSessionId: '' });
     const rows = await this.#liveRowsRead();
     const live = rows?.some((row) => row.engineSessionId === session) === true;
     const hidden = live ? false : await this.#hostHides(session);
@@ -1083,7 +1137,6 @@ export class Members implements RecordSource, CheckoutSource {
       this.#armEarly(session);
       return null;
     }
-    this.#pins.take(session);
     return { rows: live ? rows : null };
   }
 
@@ -1459,6 +1512,7 @@ export class Members implements RecordSource, CheckoutSource {
 
   #placed(session: string, app: string): boolean {
     const durable = this.#marks();
+    this.#pins.markPassed(session, app, durable !== null && !durable.apps.has(app) && !this.#pending.apps.has(app)); // Decision Log 21
     this.#pending.apps.add(app);
     if (durable === null) return false;
     if (durable.apps.has(app) && !durable.engines.has(session) && !this.#pending.engines.has(session)) {
