@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoreIndexKind, StoreRead } from 'org-protocol';
 import { questionBody } from '@shared/sheet/store';
+import type { Pressed } from '@shared/store-host/host';
 import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY } from '../../../../src/renderer/src/task-board/memory';
 import { pinModel } from '../../../../src/renderer/src/sheet/test-support/pin';
@@ -96,9 +97,9 @@ function stand(questions: StoreRead[] = [sheetRecord], pressed: (places: PlacesS
     },
   };
   const frames = { made: 0, stopped: 0 };
-  const places = new PlacesState({
+  const places: PlacesState = new PlacesState({
     copy: copy as unknown as LiveCopy,
-    acts: { press: async () => (pressed(places), { sent: 'no', message: 'not in this suite' }), again: () => {}, cancelPress: async () => ({}) as never, upload: async () => 'a'.repeat(64) as never },
+    acts: { press: async (): Promise<Pressed> => (pressed(places), { sent: 'no', message: 'not in this suite' }), again: () => {}, cancelPress: async () => ({}) as never, upload: async () => 'a'.repeat(64) as never },
     client: { fileBytes: async () => new Uint8Array() },
     frameOrigin: 'https://frames.test',
     frames: () => {
@@ -173,7 +174,7 @@ describe('the board’s memory', () => {
     act(() => void fireEvent.change(note, { target: { value: 'Signed in; it loads.' } }));
     const typed = JSON.stringify(at.places.boardMemory());
     expect(typed).toContain('Signed in; it loads.');
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Done', exact: true })));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: /^Done$/ })));
     await waitFor(() => expect(seen).toHaveLength(1));
     // What the press saw as it was sent is what the Done's own update wrote over the typed note: had `onMemory` only
     // queued it, the press would have seen the memory as typed
