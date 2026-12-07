@@ -251,6 +251,18 @@ export class StoreEngine {
   }
 
   /**
+   * `link()` as a look that changes nothing, for what may make no store call (the hosted store's H5, MS13: an answer to
+   * `press?`): the named link where the enrollment written is the one it was named under and is listed now, else null.
+   * It ends nothing, pauses nothing and resumes nothing, so it asks no pass and no sweep; a paused link it finds listed
+   * again answers as `link()` would once it resumed, and is left for the engine's own next look to resume.
+   */
+  peekLink(): { epoch: number; fresh: boolean; sites: readonly string[] } | null {
+    const state = this.#state;
+    if (state.at !== 'named' || !sameTarget(this.#deps.enrollment(), state.enrollment) || this.#deps.target() === null) return null;
+    return { epoch: this.#epoch, fresh: state.fresh, sites: state.sites };
+  }
+
+  /**
    * The named link, while the enrollment written is the one it was named under and is listed. Another enrollment ends the
    * link now, as `enrollmentChanged`; the same one not listed pauses it. Either way null is answered, and every look at
    * the link goes through here, so no call starts after. A pause that ends asks the passes and the sweep again.

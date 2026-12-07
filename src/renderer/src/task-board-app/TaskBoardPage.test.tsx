@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
-import type { BoardRead, BoardTask } from '@shared/task-board/model';
+import type { BoardOutcome, BoardRead, BoardTask } from '@shared/task-board/model';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { record } from '../../../../test/support/builders';
@@ -79,8 +79,8 @@ describe('the board’s page', () => {
   });
 
   it('draws the snapshot; a row chosen opens the page at its task, the page kept mounted, and writes nothing', async () => {
-    await opened(null);
-    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't3']);
+    await opened(null, ON(), { ok: true, board: PIN_LIST, defers: true });
+    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't6', 't3']); // t4, the pin's deferred task, is Later's (B8's M3); t6, B10's, needed and undated after t2
     const board = document.querySelector('[data-task-board]');
     act(() => fireEvent.click(document.querySelector('[data-task-row="t2"] a, [data-task-row="t2"] button')!));
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't2' });
@@ -236,6 +236,32 @@ describe('the board’s page and a task’s files', () => {
     act(() => openTaskBoard('t2'));
     expect(card('t2')).not.toBeNull();
     expect(urls.revoked).toEqual(['blob:test/1']);
+  });
+});
+
+// The Task Board's B10 (M2; docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9): the line under an act
+// asks the outcome's `delivery`, and where the window's reads carry the set's version 10 or more and no `delivery`, as a
+// daemon of before B10 hands its reader's answer on through a model that drops it, every line is master's
+describe('the board’s page and what became of a notice', () => {
+  const t6 = pinTask({}, 't6'); // the pin's task of one outcome of each delivery's state (the set's version 10)
+  const lines = () => [...card('t6')!.querySelectorAll('[data-task-event="person"] [data-task-sent]')].map((line) => line.textContent);
+  const OWED = `A notice to ${ASKER} was recorded; its delivery was not confirmed then`;
+  const at11 = (task: BoardTask): BoardRead => ({ ok: true, board: { v: 1, set: 11, seq: 3, tasks: [task] }, defers: true, dismisses: true });
+
+  it('draws each state the reader gives under its act', async () => {
+    await opened('t6', ON(), at11(t6));
+    const drawn = lines();
+    expect(drawn).toHaveLength(5);
+    expect(drawn[0]).toMatch(new RegExp(`^Delivered to ${ASKER} at `));
+    expect(drawn[1]).toMatch(new RegExp(`^${ASKER} was woken for it at `));
+    expect(drawn.slice(2)).toEqual([`A notice to ${ASKER} is waiting to be delivered`, `Not delivered to ${ASKER}; it reads it at its next start`, `A notice to ${ASKER} is no longer waiting; what became of it was not recorded`]);
+  });
+
+  it('draws what master draws from reads that carry the set’s version 11 and no `delivery` (a daemon of before B10)', async () => {
+    const handedOn = { ...t6, outcomes: t6.outcomes.map((outcome) => Object.fromEntries(Object.entries(outcome).filter(([name]) => name !== 'delivery')) as BoardOutcome) };
+    await opened('t6', ON(), at11(handedOn));
+    // each sending's own answer, as master reads it: owed, woken, owed, owed, owed
+    expect(lines()).toEqual([OWED, `${ASKER} was woken for it`, OWED, OWED, OWED]);
   });
 });
 

@@ -313,7 +313,7 @@ export class SpineHostsAdapter implements SpineHosts {
   // subscribes to the link's state and streaming first, then asks the daemon for an engine host (`need`, which now passes
   // its `wanted` test), and resolves once the link is ready with a welcome, whether that came during the ask or after
   // it. It rejects when the link crashes, when this load closes, or past WANT_WAIT_MS.
-  want(reason: 'sheet' | 'board'): Promise<void> {
+  want(reason: 'sheet' | 'board' | 'held'): Promise<void> { // MAWS #974: 'held', the held reader's
     if (this.closed) return Promise.reject(new Error('the spine is stopping'));
     this.options.markWanted();
     if (this.welcomed()) return Promise.resolve();

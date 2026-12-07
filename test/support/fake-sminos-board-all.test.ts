@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BoardSnapshotSchema } from '@shared/task-board/model';
+import { BoardSnapshotSchema, SET_LINKS } from '@shared/task-board/model';
 import { FAKE_SMINOS_BOARD, seedStore } from './task-board-records';
 
 const scratch: string[] = [];
@@ -50,7 +50,7 @@ describe('the board’s stand-in, its `list --all --json`', { timeout: 30_000 },
 
   it('prints `set` as the version it plays, and an empty board where there is no store', () => {
     const home = tempDir();
-    expect(list(home, ['--all'])).toEqual({ v: 1, set: 7, seq: 0, tasks: [] });
+    expect(list(home, ['--all'])).toEqual({ v: 1, set: SET_LINKS, seq: 0, tasks: [] }); // the pin's version, the links' (B9)
     const set = join(tempDir(), 'set');
     writeFileSync(set, '5');
     seedStore(home, 'done-current', 'after');

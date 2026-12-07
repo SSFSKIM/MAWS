@@ -45,6 +45,10 @@ function wired() {
       calls.push(['file', id, offset, length]);
       return { ok: false, why: 'gone' };
     },
+    linked: async (id, offset, length) => {
+      calls.push(['linked', id, offset, length]);
+      return { ok: true, kind: 'text/plain', bytes: 5, content: Buffer.from('notes').toString('base64') };
+    },
     stageBegin: async () => {
       calls.push(['begin']);
       return { ok: true, upload: 'u1' };
@@ -61,7 +65,7 @@ function wired() {
     stageBytes: () => Promise.reject(new Error('not asked here')),
     stop: () => {},
   };
-  const watch: BoardWatch = { state: () => STATE, snapshot: () => null, onRead: () => () => {}, onStamp: () => () => {}, feed: (read) => void fed.push(read), stop: () => {} };
+  const watch: BoardWatch = { state: () => ({ on: false }), answer: () => Promise.resolve(STATE), snapshot: () => null, onRead: () => () => {}, onStamp: () => () => {}, feed: (read) => void fed.push(read), stop: () => {} };
   const handlers = new Map<string, (input: never, context: never) => unknown>();
   const taken: (BoardRead | TaskRead)[] = [];
   registerTaskBoard(service, watch, ((name: string, handler: (input: never, context: never) => unknown) => void handlers.set(name, handler)) as never, { takeClosed: (read) => void taken.push(read), takeTask: (read) => void taken.push(read) });
@@ -70,8 +74,14 @@ function wired() {
 }
 
 describe('the taskBoard handlers', () => {
-  it('registers the seven commands', () => {
-    expect([...wired().handlers.keys()].sort()).toEqual(['taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.file', 'taskBoard.stage', 'taskBoard.state', 'taskBoard.task']);
+  it('registers the eight commands', () => {
+    expect([...wired().handlers.keys()].sort()).toEqual(['taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.file', 'taskBoard.linked', 'taskBoard.stage', 'taskBoard.state', 'taskBoard.task']);
+  });
+
+  it('answers a linked copy’s page from the service (B9)', async () => {
+    const at = wired();
+    expect(await at.call('taskBoard.linked', { id: 'a'.repeat(64), offset: 0, length: 9 })).toEqual({ ok: true, kind: 'text/plain', bytes: 5, content: Buffer.from('notes').toString('base64') });
+    expect(at.calls).toEqual([['linked', 'a'.repeat(64), 0, 9]]);
   });
 
   it('answers the state from the watch, and the reads from the service; a board read feeds the watch', async () => {

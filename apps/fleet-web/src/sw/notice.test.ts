@@ -30,6 +30,30 @@ describe('parseStorePush', () => {
     }
   });
 
+  it('takes a push that says what waits and whose thread it is from, beside the keys of before (H5, M1)', () => {
+    for (const push of [
+      notice('message', { session: 's-1', alias: 'release-train', waiting: 5 }),
+      notice('message', { session: 's-1', alias: 'release-train' }),
+      notice('message', { session: 's-1', alias: 'x'.repeat(64) }),
+      notice('task', { waiting: 0 }),
+      { ...count('question', 2), waiting: 7 },
+    ]) {
+      expect(isStorePush(push), JSON.stringify(push)).toBe(true);
+      expect(parseStorePush(push)).toEqual(push);
+    }
+    const bad: unknown[] = [
+      { ...notice('message'), alias: '' },
+      { ...notice('message'), alias: 7 },
+      { ...notice('message'), alias: 'x'.repeat(65) },
+      { ...notice('message'), waiting: -1 },
+      { ...notice('message'), waiting: 1.5 },
+      { ...notice('message'), waiting: '5' },
+      { ...count('task'), alias: 'release-train' },
+      { ...count('task'), waiting: -1 },
+    ];
+    for (const value of bad) expect(parseStorePush(value), JSON.stringify(value)).toBeNull();
+  });
+
   it('takes nothing with a key it does not know, a key missing, or a field of another type', () => {
     const noSession: Record<string, unknown> = { ...notice('task') };
     delete noSession.session;
@@ -85,6 +109,15 @@ describe('describeStorePush', () => {
       renotify: true,
       data: { url: `/machines/${REF}/messages/s-1` },
     });
+  });
+
+  it('draws a message’s line over its thread’s alias and the Mac’s name, and the Mac’s name alone where it names none (H5, M1)', () => {
+    const push = notice('message', { record: 'm-9', session: 's-1', line: 'Can I push to main?', alias: 'release-train', waiting: 5 });
+    expect(describeStorePush(push)).toEqual({
+      title: 'Can I push to main?',
+      options: { body: 'release-train · studio', tag: `message/${REF}/s-1`, renotify: true, data: { url: `/machines/${REF}/messages/s-1` } },
+    });
+    expect(describeStorePush(notice('message', { record: 'm-9', session: 's-1', waiting: 5 })).options.body).toBe('studio');
   });
 
   it('draws a private count with how many and of what, the Mac’s name, and no session, record or title', () => {

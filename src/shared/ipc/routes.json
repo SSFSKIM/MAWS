@@ -611,6 +611,7 @@
   "sheet.body",
   "sheet.cards",
   "sheet.cardsBody",
+  "sheet.file",
   "sheet.list",
   "sheet.lookup",
   "sheet.put",
@@ -626,6 +627,7 @@
   "taskBoard.board",
   "taskBoard.closed",
   "taskBoard.file",
+  "taskBoard.linked",
   "taskBoard.stage",
   "taskBoard.state",
   "taskBoard.task"

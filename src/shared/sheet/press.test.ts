@@ -27,8 +27,21 @@ const SIDES = ['before', 'after'] as const;
 type Side = (typeof SIDES)[number];
 
 const caseOf = (name: string) => readJson(join(FIXTURES, name, 'case.json')) as { session: string };
-// The cases new in version 4 (§W9): each publishes what a reader of version 3 computes beside what this reader does
-const NEW = readdirSync(FIXTURES)
+// The cases new in version 4 (§W9): each publishes what a reader of version 3 computes beside what this reader does. From
+// version 5 (the question sheet's C9, M1) two more publish an earlier model, a reader of version 4's: preview-format.test.ts's
+const NEW = [
+  'press-after-earlier-step',
+  'press-answer-applied',
+  'press-closed',
+  'press-dismiss-applied',
+  'press-resent',
+  'press-retract-queued',
+  'press-retract-too-late',
+  'press-skipped',
+  'press-stale',
+  'today-beside-press',
+];
+const EARLIER = readdirSync(FIXTURES)
   .filter((name) => existsSync(join(FIXTURES, name, 'earlier.before.json')))
   .sort();
 const showOf = (name: string, side: Side): SheetModel | null => readJson(join(FIXTURES, name, `show.${side}.json`)) as SheetModel | null;
@@ -57,21 +70,10 @@ const DOOR_AT = '2026-11-23T11:05:00.000Z';
 const pressed = (line: Record<string, unknown>): string => `${JSON.stringify({ v: 1, by: 'desk', ...line, press: { at: PRESSED_AT }, at: DOOR_AT })}\n`;
 const pressFile = (home: string, session: string) => join(sheetRoot(home), session, 'press.jsonl');
 
-describe('the set at version 4', () => {
-  it('is version 4, with ten cases new in it', () => {
-    expect((readJson(join(SET, 'MANIFEST.json')) as { version: number }).version).toBe(4);
-    expect(NEW).toEqual([
-      'press-after-earlier-step',
-      'press-answer-applied',
-      'press-closed',
-      'press-dismiss-applied',
-      'press-resent',
-      'press-retract-queued',
-      'press-retract-too-late',
-      'press-skipped',
-      'press-stale',
-      'today-beside-press',
-    ]);
+describe('the set from version 4', () => {
+  it('is version 4 or later, with ten cases new in version 4, two in version 5 and four in version 6 that publish an earlier model', () => {
+    expect((readJson(join(SET, 'MANIFEST.json')) as { version: number }).version).toBeGreaterThanOrEqual(4);
+    expect(EARLIER).toEqual([...NEW, 'html-preview', 'mixed', 'mixed-video', 'video', 'video-closed', 'video-revised'].sort());
   });
 });
 

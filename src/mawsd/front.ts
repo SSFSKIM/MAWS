@@ -110,6 +110,12 @@ export const FRONT_COMMANDS = ['artifacts.export', 'browserEngine.answer', 'brow
 // The names a machine.sock client asks of the front for itself, never the endpoint. P5 O8 M6b: the local door is this
 // machine's own clients' way to the endpoint, never the endpoint's own way back to itself.
 const CLIENT_COMMANDS: ReadonlySet<string> = new Set(['browserEngine.answer', 'browserEngine.ended', 'browserEngine.frame', 'browserEngine.state', 'browserEngine.work', 'clientPort.answer', 'endpoint.local.act', 'endpoint.local.call', 'endpoint.local.grants', 'machine.client', 'projects.act.answer', 'projects.forward', 'projects.registry', 'render.answer', 'session.follow']);
+// The question sheet's C9, Track V (E4): the names a window of this machine alone may ask, its request relayed by main's
+// window bridge: on the app's connection (its hello lists machine.spine) and carrying the asking page's ClientRef. Any
+// other caller (the command line, the render host, another profile's link, the spine's own invoke) is refused before the
+// spine is asked. The token admits every one of them to machine.sock; the hello's list is what tells them apart, as it is
+// for render.answer.
+const WINDOW_COMMANDS: ReadonlySet<string> = new Set(['sheet.file']);
 // P5 O5 M4: the engine host's render requests, which the render seam answers and no client hears; P5 O17 M3: and its
 // browser idle notice, which mawsd answers (M5)
 const DAEMON_EVENTS: ReadonlySet<string> = new Set(['maws.artifact.capture', 'maws.artifact.export', 'host.browserIdle']);
@@ -453,7 +459,7 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
 
   // A client's request (`from`: its connection; null for the endpoint's), or the bus's invoke (`loaded`: the spine asks
   // it of itself, so it is not waited for).
-  async function answer(name: string, rawInput: unknown, context: HandlerContext, loaded: boolean, from: FrontClient | null): Promise<CommandResult<CommandName>> {
+  async function answer(name: string, rawInput: unknown, context: HandlerContext, loaded: boolean, from: FrontClient | null, fromWindow = false): Promise<CommandResult<CommandName>> {
     const arrivedAt = Date.now();
     if (!codec.isCommandName(name)) return { ok: false, error: ipcError('unknown_command', `unknown command: ${name}`) };
     const input = codec.readCommandInput(name, rawInput);
@@ -465,6 +471,7 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
       return taken.handler ? run(name, taken.handler, input.value, context) : forward(name, rawInput, context.client);
     }
     if (CLIENT_COMMANDS.has(name) && from === null) return { ok: false, error: ipcError('internal', `${name} is a machine.sock client's own`) };
+    if (WINDOW_COMMANDS.has(name) && !fromWindow) return { ok: false, error: ipcError('forbidden_sender', `${name} is a window's of this machine alone`) };
     if (OWN.has(name)) return run(name, (value, ctx) => own[name as keyof typeof own](value, ctx, from), input.value, context);
     if (!loaded) {
       try {
@@ -563,7 +570,8 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
         const ref = refs.refFor(client);
         owners.set(ref, { client: this, id: client ?? null });
         const end = options.work?.(); // P5 Decision Log 273: until the answer settles, the connection gone or not
-        void answer(name, input, { client: ref }, false, this).then((result) => {
+        const fromWindow = client !== undefined && this.facts.capabilities.includes(MACHINE_SPINE_CAPABILITY); // main's window bridge
+        void answer(name, input, { client: ref }, false, this, fromWindow).then((result) => {
           if (this.port === port) port.postMessage({ t: 'res', id, ...result });
         }).finally(() => end?.());
       });

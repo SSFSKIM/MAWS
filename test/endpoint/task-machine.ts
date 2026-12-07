@@ -9,7 +9,8 @@
 // store itself for what an agent or the asker does, as a door's step writes it (the file replaced whole). Its readers
 // print every time moved by the machine's shift (`shift`), the pin's day made today unless a case says otherwise; its
 // barrier (`hold`) keeps a door's run between writing the store and printing its verdict. Everything the stand-in was
-// handed is in `heard()`.
+// handed is in `heard()`. The Task Board's B9 (J11): a linked copy put in the store's files as sminos puts one
+// (`<sha256>.linked`), its record as a task's `links` names it.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,6 +29,8 @@ export type BoardStore = { v: 1; version: 1; seq: number; nextId: number; tasks:
 export type BoardTask = Record<string, unknown> & { id: string; title: string; body: string; state: string; class: string; revision: number };
 /** A file of a task as the store records it. */
 export type BoardFile = { bytes: number; id: string; kind: string; name: string };
+/** A linked copy of a task as the store records it (B9). */
+export type BoardLinkRecord = { path: string; id: string; kind: string; bytes: number; at: string };
 
 const KINDS: Record<string, string> = { '.png': 'image/png', '.mp4': 'video/mp4', '.webm': 'video/webm' };
 
@@ -62,7 +65,7 @@ export class TaskMachine {
       `#!/bin/sh\n${knob('FAKE_SMINOS_BOARD_HEARD', 'heard.jsonl')} ${knob('FAKE_SMINOS_TARGETS', 'targets.json')} ${knob('FAKE_SMINOS_BOARD_SHIFT', 'shift')} ${knob('FAKE_SMINOS_BOARD_HOLD', 'hold')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS_BOARD)} "$@"\n`,
     );
     chmodSync(launcher, 0o755);
-    copyFileSync(join(TASK_BOARD_SET, 'MANIFEST.json'), join(knobs, 'types', 'tasks', 'MANIFEST.json')); // the door's version: the pin's, 7
+    copyFileSync(join(TASK_BOARD_SET, 'MANIFEST.json'), join(knobs, 'types', 'tasks', 'MANIFEST.json')); // the door's version: the pin's
     const env = machine.env;
     delete env.MAWS_FLEET_STORE;
     Object.assign(env, { MAWS_SMINOS_CLI: launcher, MAWS_STORE_TASKS: '1', MAWS_TASK_BOARD: '1', MAWS_TASK_BOARD_WAKE: '0' });
@@ -110,6 +113,13 @@ export class TaskMachine {
     const id = createHash('sha256').update(bytes).digest('hex');
     copyFileSync(path, join(this.home, 'tasks', 'files', `${id}${extname(path)}`));
     return { bytes: bytes.length, id, kind: KINDS[extname(path)]!, name };
+  }
+
+  /** B9 (J11): `bytes` put in the store's files as a linked copy, as sminos copies a linked file; its record, as a task's `links` names it. */
+  linked(bytes: Buffer, path: string, kind: string, at: string): BoardLinkRecord {
+    const id = createHash('sha256').update(bytes).digest('hex');
+    writeFileSync(join(this.home, 'tasks', 'files', `${id}.linked`), bytes, { mode: 0o600 });
+    return { path, id, kind, bytes: bytes.length, at };
   }
 
   /** Every time the stand-in's readers print moved by `ms`. */

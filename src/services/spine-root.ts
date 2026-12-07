@@ -15,7 +15,8 @@
 // replays, lane A, the prompt history's commands, the worktree and session services, the owner channel, the sweep,
 // yield, side threads, the configure and defaults relays, the retired custody's removal); the read model, the inert index source,
 // observed facts and the library still answer, and the view says why the spine cannot be read.
-import { realpath, rm } from 'node:fs/promises';
+import { readFile, realpath, rm } from 'node:fs/promises';
+import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: the release ends still owed
 import { hostname, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { isActionable as archiveActionable, waits as archiveWaits } from '@shared/attention/kinds';
@@ -74,6 +75,7 @@ import { createPeersListingService, type PeersListingService } from './peers/ser
 import { registerPeers } from './peers/register'; // the Peers spec's M1
 import { createPeersSender } from './peers/send'; // the Peers spec's M4
 import { createChannelsService, type ChannelsService } from './channels/service'; // Fleet View's FV2 M1
+import { createWordsService, type WordsService } from './words/service'; // the hosted store's H5 M4
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
 import { startBoardWaker, wakeOn, type BoardWaker } from './task-board/waker'; // the Task Board's B3 M4
 import { feedBoardItems } from './task-board/attention'; // the Task Board's B3 M3
@@ -114,6 +116,10 @@ import { createSpineView } from './sessions/spine-view';
 import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
+import { keptEnds, startReleaseEnder } from './sessions/release-end'; // MAWS #974
+import { startHeldReader } from './sessions/held-reader'; // MAWS #974
+import { HELD_TAKEN_FILE, readHeldTaken, serializeHeldTaken } from './sheet/held'; // MAWS #974
+import { locateReleaseCli } from './sheet/release'; // MAWS #974
 
 /**
  * A session's current transcript: the index row's path while it names the session's current engine session id (a
@@ -178,7 +184,7 @@ export async function openSpineData(profile: string, { build, lock: given, syste
 // P5: `need`, a command waits on the engine host (mawsd wakes a parked one for it; main's host is never parked).
 // The question sheet's C5 (M4, F38): `want`, the sheet's statement of need (mawsd's: the load becomes wanted, and a parked
 // host is woken; resolves once a welcome is current); absent (a stand-in root's hosts), it resolves at once.
-export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; want?(reason: 'sheet' | 'board'): Promise<void>; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
+export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; want?(reason: 'sheet' | 'board' | 'held' /* MAWS #974 */): Promise<void>; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
 
 export interface SpineDeps {
   profile: string; // <userData>, the daemon's profile (O3 §1)
@@ -264,6 +270,10 @@ export interface SpineRoot {
   // the channel door, which the endpoint's Fleet View kinds reach in process through mawsd's seam; absent in a run refused
   // the spine.
   channels?: ChannelsService;
+  // The hosted store's H5 (M4, docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md): `sminos words act`, the
+  // door a reply reaches, which the endpoint's `message` kind reaches in process through mawsd's seam; absent in a run
+  // refused the spine.
+  words?: WordsService;
 }
 
 export function startSpine(deps: SpineDeps): SpineRoot {
@@ -419,7 +429,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       ready: () => index.unavailable === null,
       of: (engineSessionId) => {
         const record = index.sessions.getByEngineId(engineSessionId as SessionId);
-        return record === null ? null : { appSessionId: record.appId, launchedBy: record.launchedBy?.member ?? null };
+        return record === null ? null : { appSessionId: record.appId, launchedBy: record.launchedBy?.member ?? null, engineSessionId: record.engineSessionId };
       },
     };
     registerSheetRemote(service, bus.register, { bindings });
@@ -529,6 +539,21 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     channels = service;
   }
 
+  // The hosted store's H5 M4: the words service, from the same inputs. Making it starts nothing: it runs a command only
+  // when the endpoint's `message` kind asks (`SpineRoot.words`), and registers none on the bus.
+  let words: WordsService | undefined;
+  if (spineRuns) {
+    const service = createWordsService({
+      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      shell: engineEnv,
+      env: deps.env,
+      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      log: (line) => console.warn(line),
+    });
+    parts.push(['words', () => service.stop()]);
+    words = service;
+  }
+
   // C5: the read side (launch mode, read model, the stub source in launch mode scenario). A relative scenario path is
   // the development app root's.
   const sessions = startSessions({
@@ -633,8 +658,25 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // The session service (M3): intents, start, fork, archive, delete, rename and the trust check, reading the global
     // config and the store with the environment the engine receives. Its start resets every stale `self` holder at once
     // (D-16), then forgets stale bootstrap ids and reconciles interrupted handoffs once the engine host answers.
+    // MAWS #974: an archive or a delete ends sminos's release of the session, `sminos release <id> --end`, sminos found
+    // wherever the session's engine could have loaded it, under the engine's environment; what is still to be ended is
+    // kept in the profile, so a spine that unloads mid-ladder leaves it to the next load
+    const releaseEndsFile = join(profile, 'release-ends.json');
+    const releaseEnder = startReleaseEnder({
+      locate: async ({ cwd }) => {
+        const shell = await engineEnv;
+        return locateReleaseCli({ env: deps.env, shell, configHome: claudeConfigDir(shell, shell.HOME || deps.home), cwd });
+      },
+      kept: {
+        read: () => readFile(releaseEndsFile, 'utf8').then((text) => keptEnds(JSON.parse(text) as unknown), (error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? [] : Promise.reject(error))),
+        write: (ends) => atomicWriteFile(releaseEndsFile, JSON.stringify(ends)),
+      },
+      log: (line) => console.warn(line),
+    });
+    parts.push(['release end', () => releaseEnder.stop()]);
     const service = new SessionService({
       index,
+      releaseEnd: (target) => releaseEnder.end(target), // MAWS #974
       host: {
         dispatch: hosts.dispatch,
         onEvent: (name, listener) => hosts.onEvent(name, listener),
@@ -748,6 +790,28 @@ export function startSpine(deps: SpineDeps): SpineRoot {
         released = true;
         boardWaker?.stop();
       }]); // stopped before the index it reads closes
+    }
+    // MAWS #974 (sessions/held-reader.ts): a session MAWS released that sminos holds a message for is started, nothing
+    // sent; the listing is watched while the spine is loaded (mawsd's own watch loads it otherwise: held-watch.ts)
+    if (index.unavailable === null) {
+      const holding = new Work();
+      settling.push(holding);
+      const heldTakenFile = join(profile, HELD_TAKEN_FILE);
+      const heldReader = startHeldReader({
+        home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)).catch(() => null), // a test runner's refusal of the real home: nothing watched
+        sessions: {
+          byEngineId: (engineSessionId) => index.sessions.getByEngineId(engineSessionId as SessionId),
+          onChange: (listener) => index.sessions.onChange((record) => listener(record.appId)),
+          acquire: (appSessionId, reason, options, bound) => service.acquire(appSessionId, reason, options, bound),
+          onMessageCleared: (listener) => service.onMessageCleared(listener), // "Back to editing" (the L4 panel's scalpel-1#3)
+        },
+        taken: { read: () => readHeldTaken(heldTakenFile), write: (taken) => atomicWriteFile(heldTakenFile, serializeHeldTaken(taken)) }, // read by mawsd's watch too
+        host: { want: () => hosts.want?.('held') ?? Promise.resolve() },
+        work: holding,
+        log: (line) => console.warn(line),
+      });
+      releasers.push(['held reader', () => heldReader.quiesce()]);
+      parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['held reader', () => heldReader.stop()]); // stopped before the index it reads closes
     }
     // The sweep keeps the machine's interest union (D11): on the embedded shape main's interest report's set
     const inactiveArchive = new InactiveArchive({
@@ -981,6 +1045,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
     ...(peers === undefined ? {} : { peers }), // the Peers spec's M1
     ...(channels === undefined ? {} : { channels }), // Fleet View's FV2 M1
+    ...(words === undefined ? {} : { words }), // the hosted store's H5 M4
   };
 }
 

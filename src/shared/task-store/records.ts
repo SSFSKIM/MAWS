@@ -6,13 +6,21 @@
 // The body is not read under MAWS's model of a task (`BoardTaskSchema`), which drops every field it does not know and is
 // pinned at an older version of the set than the installed sminos prints: a page reads a body under the version of the
 // set the kind's status carries (the Task Board's X3).
+//
+// The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): a record's bytes
+// name a task's linked copies too, after every file, so that a link opens its copy on the hosted page (R52, R38): the
+// task's own `links`, then each comment's, newest first, each once by its id, from a reader of SET_LINKS or more. An
+// entry of `links` that does not read is passed over and fails no read: a linked copy is never worth an unsent board.
 import { createHash, createHmac } from 'node:crypto';
 import { isJsonObject, isStoreBytes, STORE_KINDS, STORE_RECORD_MAX_FILES, type StoreBytes, type StoreNotice, type StoreRecord, type StoreStub } from 'org-protocol';
-import { isFileId, isTaskId } from '@shared/task-board/model';
+import { BoardLinkSchema, isFileId, isTaskId, setTakesDefer, setTakesLinks } from '@shared/task-board/model';
 
 export const TASK_KIND = STORE_KINDS.task;
-/** T6: the revision of what a record holds, raised with every change of T3 to T5, so a daemon that synced under the one before reads again. */
-export const TASK_PROJECTION = 1;
+/**
+ * T6: the revision of what a record holds, raised with every change of T3 to T5, so a daemon that synced under the one
+ * before reads again. 2: a record's bytes name the task's linked copies (B9, J11).
+ */
+export const TASK_PROJECTION = 2;
 /** A closed task's thirty days, as its Mac keeps it. */
 export const TASK_KEPT_MS = 30 * 86_400_000;
 /** The reader's set from which a record names its files (T3): an older reader has no `sminos task file` to read one by. */
@@ -32,12 +40,20 @@ export type StoreTask = {
   title: string;
   opening: number; // T5's e: one more than the done closings (outcomes of kind done, set 9's closings) less the human's reopens of a done
   closedAt: string | null; // closed.at
+  /**
+   * H5's MS14: a deferral stands at this read, as the reader judged it by the machine's date: `deferred` an object, from
+   * a reader of the Task Board's SET_DEFERS or later. A reader older hands on a stored `deferred` it did not judge, which
+   * says nothing; a deferral to a day that has come the reader prints as none.
+   */
+  deferred: boolean;
   asker: string; // askers[0].session
   target: string; // target.session
   /** T4: every session the task names as an author, the asker and the target among them; null where one does not read. */
   authors: string[] | null;
-  files: StoreBytes[]; // T3: none below TASK_FILES_SET; else once by id, in order, at most 64
-  more: number; // files named past 64
+  files: StoreBytes[]; // T3: none below TASK_FILES_SET; else once by id, in order, at most 64; B9: the linked copies after the files, from SET_LINKS
+  more: number; // files and linked copies named past 64
+  /** B9 (J11): the ids of `files` that a `links` record named and no `files` entry did, the only ones read as linked copies. */
+  linked: string[];
 };
 
 type Obj = Record<string, unknown>;
@@ -67,26 +83,50 @@ function filesOf(holder: Obj): StoreBytes[] | null {
   return out;
 }
 
+// One holder's linked copies (the task's own, an agent's comment's) as the store's bytes: each entry of its `links` that
+// reads as a record and as the store's bytes, the others passed over; none where `links` is no list (B9, J11)
+function linksOf(holder: Obj): StoreBytes[] {
+  if (!Array.isArray(holder.links)) return [];
+  const out: StoreBytes[] = [];
+  for (const entry of holder.links) {
+    const record = BoardLinkSchema.safeParse(entry);
+    if (!record.success) continue;
+    const bytes = { sha256: record.data.id, size: record.data.bytes, type: record.data.kind };
+    if (isStoreBytes(bytes)) out.push(bytes);
+  }
+  return out;
+}
+
 /**
  * The files a task names, each once by its id, in T3's order: its own, then its comments' and outcomes' from the newest
  * back (by `seq`; a human's comment and its outcome name the same files and are counted once). Null where one does not
- * read.
+ * read. From a reader of SET_LINKS or more (`set`, the whole read's), its linked copies after every file (J11): the
+ * task's own, then each comment's from the newest back, an id already named (a file of the same bytes, a copy linked
+ * twice) not named again; an entry that does not read is passed over and fails nothing.
  */
-function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[]): StoreBytes[] | null {
+function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[], set: number | null): { files: StoreBytes[]; linked: Set<string> } | null {
   const seqOf = (holder: Obj) => (typeof holder.seq === 'number' ? holder.seq : 0);
   const holders = [task, ...[...comments, ...outcomes].sort((a, b) => seqOf(b) - seqOf(a))];
   const seen = new Set<string>();
   const out: StoreBytes[] = [];
+  const add = (bytes: StoreBytes): void => {
+    if (seen.has(bytes.sha256)) return;
+    seen.add(bytes.sha256);
+    out.push(bytes);
+  };
   for (const holder of holders) {
     const files = filesOf(holder);
     if (files === null) return null;
-    for (const file of files) {
-      if (seen.has(file.sha256)) continue;
-      seen.add(file.sha256);
-      out.push(file);
-    }
+    files.forEach(add);
   }
-  return out;
+  const linked = new Set<string>(); // the ids a `links` record named first: where each entry came from, never its type
+  if (setTakesLinks(set ?? undefined))
+    for (const holder of [task, ...[...comments].sort((a, b) => seqOf(b) - seqOf(a))])
+      for (const bytes of linksOf(holder)) {
+        if (!seen.has(bytes.sha256)) linked.add(bytes.sha256);
+        add(bytes);
+      }
+  return { files: out, linked };
 }
 
 /**
@@ -140,10 +180,11 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
   const undone = reopens.filter((reopen) => isObj(reopen.was) && reopen.was.how === 'done').length;
 
   let files: StoreBytes[] = [];
+  let linked = new Set<string>();
   if (set !== null && set >= TASK_FILES_SET) {
-    const named = namedFiles(printed, comments, outcomes);
+    const named = namedFiles(printed, comments, outcomes, set);
     if (named === null) return null;
-    files = named;
+    ({ files, linked } = named);
   }
   return {
     id,
@@ -153,11 +194,13 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
     title,
     opening: Math.max(0, dones - undone) + 1,
     closedAt: open ? null : ((closed as Obj).at as string),
+    deferred: setTakesDefer(set ?? undefined) && isObj(printed.deferred),
     asker: askers[0].session,
     target: target.session,
     authors,
     files: files.slice(0, STORE_RECORD_MAX_FILES),
     more: Math.max(0, files.length - STORE_RECORD_MAX_FILES),
+    linked: files.slice(0, STORE_RECORD_MAX_FILES).filter((file) => linked.has(file.sha256)).map((file) => file.sha256),
   };
 }
 
@@ -185,16 +228,14 @@ export function taskNotice(task: StoreTask): StoreNotice | undefined {
   return task.open && task.blocking ? { id: taskNoticeId(task.id, task.opening), line: cutTitle(task.title) } : undefined;
 }
 
-/** The reader's set from which a stored `deferred` is judged against the day (T3's "An unjudged deferral is not carried"); the Task Board's `SET_DEFERS` (B8) is the same number. */
-const TASK_DEFERS_SET = 8;
-
 /**
  * The task as a page is handed it: the printed object, but without `deferred` on the task and on each outcome where
- * the reader (`set`, null where it printed none) is below TASK_DEFERS_SET, whose `deferred` is not judged for a day that
- * has come or a task since reopened. The printed object itself, not a copy, where there is nothing to drop.
+ * the reader (`set`, null where it printed none) is below the Task Board's SET_DEFERS (B8; T3's "An unjudged deferral
+ * is not carried"), whose `deferred` is not judged for a day that has come or a task since reopened. The printed object
+ * itself, not a copy, where there is nothing to drop.
  */
 function carried(printed: Obj, set: number | null): Obj {
-  if (set !== null && set >= TASK_DEFERS_SET) return printed;
+  if (setTakesDefer(set ?? undefined)) return printed;
   const holds = (value: unknown): value is Obj => isObj(value) && 'deferred' in value;
   const outcomes = Array.isArray(printed.outcomes) ? printed.outcomes : null;
   if (!holds(printed) && !outcomes?.some(holds)) return printed;

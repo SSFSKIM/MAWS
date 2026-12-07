@@ -1,10 +1,12 @@
 {
- "seq": 35,
- "set": 7,
+ "seq": 39,
+ "set": 11,
  "v": 1,
  "waiting": [
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t1.1",
    "kind": "done",
@@ -29,6 +31,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t2.1",
    "kind": "done",
@@ -57,6 +61,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t3.1",
    "kind": "done",
@@ -90,6 +96,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t5.1",
    "kind": "done",
@@ -98,6 +106,10 @@
     "agent": null,
     "answer": "woken",
     "at": "2026-11-27T16:20:00.000Z",
+    "event": {
+     "seq": 412,
+     "writer": "testhost/human"
+    },
     "how": "notice",
     "liveOnly": false,
     "project": "1c0de000-0000-5000-8000-0000000000aa",
@@ -123,6 +135,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t6.1",
    "kind": "done",
@@ -151,6 +165,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t7.1",
    "kind": "done",
@@ -179,6 +195,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t8.1",
    "kind": "done",
@@ -207,6 +225,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t9.1",
    "kind": "done",
@@ -231,6 +251,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t10.1",
    "kind": "done",
@@ -255,6 +277,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t11.1",
    "kind": "done",
@@ -279,6 +303,8 @@
   },
   {
    "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": null,
    "form": 2,
    "key": "t12.1",
    "kind": "done",
@@ -287,6 +313,10 @@
     "agent": null,
     "answer": "woken",
     "at": "2026-11-27T16:20:00.000Z",
+    "event": {
+     "seq": 412,
+     "writer": "testhost/human"
+    },
     "how": "notice",
     "liveOnly": false,
     "project": "1c0de000-0000-5000-8000-0000000000aa",
@@ -309,6 +339,114 @@
    },
    "task": "t12",
    "wake": true
+  },
+  {
+   "at": "2026-11-27T16:15:00.000Z",
+   "by": null,
+   "deferred": {
+    "until": "2099-12-10"
+   },
+   "form": 4,
+   "key": "t13.1",
+   "kind": "comment",
+   "retold": null,
+   "send": {
+    "agent": null,
+    "answer": "sent",
+    "at": "2026-11-27T16:20:00.000Z",
+    "how": "notice",
+    "liveOnly": true,
+    "project": "1c0de000-0000-5000-8000-0000000000aa",
+    "session": "5eed0000-0000-4000-8000-0000000000a1",
+    "state": "sent"
+   },
+   "seq": 33,
+   "shown": null,
+   "state": "open",
+   "target": {
+    "project": "1c0de000-0000-5000-8000-0000000000aa",
+    "project_name": "web-console",
+    "runner": "terminal",
+    "session": "5eed0000-0000-4000-8000-0000000000a1",
+    "state": "running",
+    "thread": "7d000000-0000-4000-8000-0000000000b1",
+    "via": "self",
+    "wake": null,
+    "why": ""
+   },
+   "task": "t13",
+   "wake": false
+  },
+  {
+   "at": "2026-11-27T16:15:00.000Z",
+   "by": {
+    "alias": "relay-fix",
+    "project": "1c0de000-0000-5000-8000-0000000000aa",
+    "session": "5eed0000-0000-4000-8000-0000000000a2",
+    "thread": "7d000000-0000-4000-8000-0000000000b2"
+   },
+   "deferred": null,
+   "form": 5,
+   "key": "t14.1",
+   "kind": "done",
+   "retold": null,
+   "send": {
+    "agent": null,
+    "answer": "sent",
+    "at": "2026-11-27T16:20:00.000Z",
+    "how": "notice",
+    "liveOnly": true,
+    "project": "1c0de000-0000-5000-8000-0000000000aa",
+    "session": "5eed0000-0000-4000-8000-0000000000a1",
+    "state": "sent"
+   },
+   "seq": 34,
+   "shown": null,
+   "state": "done",
+   "target": {
+    "project": "1c0de000-0000-5000-8000-0000000000aa",
+    "project_name": "web-console",
+    "runner": "terminal",
+    "session": "5eed0000-0000-4000-8000-0000000000a1",
+    "state": "running",
+    "thread": "7d000000-0000-4000-8000-0000000000b1",
+    "via": "self",
+    "wake": null,
+    "why": ""
+   },
+   "task": "t14",
+   "wake": false
+  },
+  {
+   "at": "2026-11-27T16:20:00.000Z",
+   "by": {
+    "alias": "relay-fix",
+    "project": "1c0de000-0000-5000-8000-0000000000aa",
+    "session": "5eed0000-0000-4000-8000-0000000000a2",
+    "thread": "7d000000-0000-4000-8000-0000000000b2"
+   },
+   "deferred": null,
+   "form": 6,
+   "key": "t15.1",
+   "kind": "comment",
+   "retold": null,
+   "send": null,
+   "seq": 36,
+   "shown": null,
+   "state": "open",
+   "target": {
+    "project": "1c0de000-0000-5000-8000-0000000000aa",
+    "project_name": "web-console",
+    "runner": "terminal",
+    "session": "5eed0000-0000-4000-8000-0000000000a1",
+    "state": "running",
+    "thread": "7d000000-0000-4000-8000-0000000000b1",
+    "via": "self",
+    "wake": null,
+    "why": ""
+   },
+   "task": "t15",
+   "wake": false
   }
  ]
 }

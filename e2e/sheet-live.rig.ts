@@ -9,8 +9,18 @@
 //   pnpm install && scripts/e2e-build.sh plain
 //   SHEET_LIVE_DOPERPOWERS=<a doperpowers checkout at C2's merge> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_CLAUDE=<the terminal's claude, else the one on PATH>] [SHEET_LIVE_MODEL=haiku] [SHEET_LIVE_KEEP=1] \
-//   ANTHROPIC_BASE_URL=… ANTHROPIC_AUTH_TOKEN=… \
-//     pnpm exec playwright test --config e2e/sheet-live.config.ts
+//   SHEET_LIVE_CAP_USD=<the run's budget, at most 0.5> ANTHROPIC_BASE_URL=<the gateway's http address> ANTHROPIC_AUTH_TOKEN=… \
+//   [SHEET_LIVE_C9=1] pnpm exec playwright test --config e2e/sheet-live.config.ts
+//
+// The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16): the terminal reaches the
+// model through the run's guard (e2e/support/sheet-live.ts's liveGuard), its ANTHROPIC_BASE_URL the guard's, which sends
+// a request on to the gateway only while what was spent, what is in flight and the most the request can cost stay within
+// SHEET_LIVE_CAP_USD (given, never assumed), under the smallest model, once a preflight showed the gateway serves the
+// model the price is for (sheet-live.ts's GUARD_BOUND says what the cap then bounds). The `[c9-html]` scene is a test of
+// its own: a session of its own asks one question whose two options' previews are HTML, read in the app and then on a
+// page paired to the same scratch machine (a private mawsd of the run's; the page needs `pnpm --filter sheet-page build`
+// and Playwright's Chromium). A run is one scene, under one SHEET_LIVE_OUT and one cap: SHEET_LIVE_C9=1 runs the
+// `[c9-html]` scene alone, and pays for nothing else; without it the run is C3's check alone.
 //
 // The terminal is set up as C2's live check sets its sessions up (e2e/support/sheet-live.ts): scratch homes under /tmp,
 // the checkout's plugin by --plugin-dir, function hooks and SMINOS_QUESTION_SHEET on, C2's stand-in surface running; the
@@ -31,10 +41,11 @@ import { SHEET_ROW } from '../src/renderer/src/transcript/model/copy';
 import { questionSentence } from '../src/shared/sheet/words';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { asTheRigDraws, cardOf, closeNotices, needsYouRow, openLookSession, openSheetAt, rowHeads, rowLines, sheetRows, sheetTool } from './support/sheet-look';
+import type { ModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
 import {
-  README, envelopes, hasRecord, idle, inboxLines, keepRecord, liveConfig, messagesAfter, recordState, recordTranscript, removeScratch, scratchRoot, processIdentity, sheetCalls, show, spawnSurface, stopSurface,
-  surfaceRegistered, Terminals, transcriptRows, until, writeScratch, type LiveConfig, type Scratch, type TranscriptRow,
+  README, commitOf, envelopes, guardClean, guarded, GUARD_BOUND, SETTLE_MS, hasRecord, idle, inboxLines, keepRecord, columnsPictured, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
+  scratchRoot, processIdentity, SHEET_TOOL, sheetCalls, show, spawnSurface, stopSurface, surfaceRegistered, Terminals, transcriptRows, until, writeScratch, type LiveConfig, type Scratch, type TranscriptRow,
 } from './support/sheet-live';
 
 const TURN_MS = 240_000; // one model turn, a call of the tool and what follows it
@@ -59,7 +70,11 @@ const named = (entry: Entry) => entry.header ?? questionSentence(entry.question)
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
-test('the question sheet live: a terminal session asks on its sheet and is answered in MAWS (G2.a to G2.g)', async () => {
+// One scene a run: each writes SHEET_LIVE_OUT afresh and spends the run's cap (SHEET_LIVE_C9=1 chooses C9's). The other
+// is not declared, so nothing of it is set up (C9's browser among it)
+const C9_RUN = process.env.SHEET_LIVE_C9 === '1';
+
+if (!C9_RUN) test('the question sheet live: a terminal session asks on its sheet and is answered in MAWS (G2.a to G2.g)', async () => {
   test.setTimeout(35 * 60_000);
   // Teardown: each resource's release registered as it is acquired, run in reverse whatever happened; a release that
   // fails fails the run, after the others have run.
@@ -70,15 +85,21 @@ test('the question sheet live: a terminal session asks on its sheet and is answe
   let s: Scratch | null = null;
   let maws: MawsLaunch | null = null;
   let sid = '';
-  const log = (step: string, evidence: Record<string, unknown>) => cfg && appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step, ...evidence })}\n`);
+  let spending: ModelStub | null = null;
+  const log = (step: string, evidence: Record<string, unknown>) => cfg && appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step, ...evidence, ...(spending && { spentUsd: Number(spending.spentUsd().toFixed(5)) }) })}\n`);
   const admissionLoad = loadavg().map((n) => n.toFixed(2)); // sampled before anything of the run starts
   try {
     cfg = liveConfig();
     mkdirSync(cfg.out, { recursive: true });
     const config = cfg;
+    const guard = (spending = await liveGuard(config.gateway.ANTHROPIC_BASE_URL!, config.capUsd));
+    own('the guard', async () => {
+      await guard.finish(SETTLE_MS); // what is in flight booked before the verdict and the spend are written
+      await guard.close();
+    });
     const root = scratchRoot();
     own('the scratch root', () => removeScratch(root, config.keep));
-    const scratch = (s = writeScratch(config, root));
+    const scratch = (s = writeScratch(guarded(config, guard), root));
     const terminals = new Terminals(config, scratch);
     own('the terminals', () => terminals.closeAll());
     const surface = spawnSurface(config, scratch);
@@ -412,7 +433,161 @@ test('the question sheet live: a terminal session asks on its sheet and is answe
         failed.push(`${what}: ${String(error)}`);
       }
     }
-    log('teardown', { ok: failed.length === 0 && recording === null, failed, recording: recording === null ? null : String(recording) });
+    const verdict = spending && verdictOf(spending);
+    log('teardown', { ok: failed.length === 0 && recording === null && !verdict, failed, recording: recording === null ? null : String(recording), ...(verdict && { verdict: String(verdict) }), ...(spending && guardRecord(spending)) });
+    if (failure === null && verdict) failure = verdict;
+    if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
+    if (failure === null && recording !== null) failure = recording;
+  }
+  if (failure !== null) throw failure;
+});
+
+/** The guard's whole verdict once it has finished (a halt, or a request it refused), as an error, or null. */
+function verdictOf(guard: ModelStub): Error | null {
+  try {
+    guardClean(guard);
+    return null;
+  } catch (error) {
+    return error as Error;
+  }
+}
+
+/**
+ * What the guard sent on and refused, for the run's record: the spend, each request's bound and cost, and what the cap
+ * bounds (GUARD_BOUND).
+ */
+function guardRecord(guard: ModelStub): Record<string, unknown> {
+  return {
+    bound: GUARD_BOUND,
+    spentUsd: Number(guard.spentUsd().toFixed(5)),
+    halted: guard.halted(),
+    preflight: guard.preflighted(), // sent by the guard before its first forward, as the engine sends
+    requests: guard.requests.map((r) => ({ n: r.n, main: r.main, answered: r.answered, maxTokens: r.body.max_tokens, ...(r.forwarded && { servedBy: r.forwarded.servedBy, status: r.forwarded.status, boundUsd: Number(r.forwarded.boundUsd.toFixed(5)), boundBy: r.forwarded.boundBy, costUsd: Number(r.forwarded.costUsd.toFixed(5)), usage: r.forwarded.usage }), ...(r.error !== undefined && { error: r.error.slice(0, 400) }) })),
+  };
+}
+
+// The question sheet's C9, Track H's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4 and E16), in
+// a scratch, a terminal and an app of its own, so it rests on nothing above: a terminal session asks one question whose
+// two options' previews are HTML (e2e/support/sheet-live.ts's LIVE_HTML); the record keeps the marker on the two; the
+// app's side sheet runs each in a frame and draws the Markdown preview's and the context's blocks as text; then a page
+// paired to the same scratch machine does the same, by the same steps (previewsRead). Its evidence is SHEET_LIVE_OUT's
+// steps.jsonl (each step, the guard's spend), a picture of each surface, the record and the scrubbed transcript.
+if (C9_RUN) test('[c9-html] the question sheet live: a terminal session asks with two HTML previews; each runs in a frame in the app and on the page (C9: L2, Acceptance 21)', async ({ browser }) => {
+  test.setTimeout(20 * 60_000);
+  const releases: { what: string; run: () => unknown }[] = [];
+  const own = (what: string, run: () => unknown) => releases.push({ what, run });
+  let failure: unknown = null;
+  let cfg: LiveConfig | null = null;
+  let s: Scratch | null = null;
+  let guard: ModelStub | null = null;
+  let sid = '';
+  const log = (step: string, evidence: Record<string, unknown>) => cfg && appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step, ...evidence, ...(guard && { spentUsd: Number(guard.spentUsd().toFixed(5)) }) })}\n`);
+  try {
+    cfg = liveConfig();
+    mkdirSync(cfg.out, { recursive: true });
+    const config = cfg;
+    // before its first request: the plugin it loads and what it was given
+    const given = { doperpowers: commitOf(config.doperpowers), capUsd: config.capUsd, model: config.model, admissionLoad: loadavg().map((n) => n.toFixed(2)) };
+    console.log(`[sheet-live c9-html] plugin ${given.doperpowers}, cap US$${given.capUsd}`);
+    log('c9-html/given', given);
+    const started = (guard = await liveGuard(config.gateway.ANTHROPIC_BASE_URL!, config.capUsd));
+    own('the guard', async () => {
+      await started.finish(SETTLE_MS); // what is in flight booked before the verdict and the spend are written
+      await started.close();
+    });
+    const root = scratchRoot();
+    own('the scratch root', () => removeScratch(root, config.keep));
+    const scratch = (s = writeScratch(guarded(config, started), root));
+    const terminals = new Terminals(config, scratch);
+    own('the terminals', () => terminals.closeAll());
+    const surface = spawnSurface(config, scratch);
+    own('the stand-in surface', () => stopSurface(surface));
+    await surfaceRegistered(scratch);
+    const step = async (name: string, body: () => Promise<Record<string, unknown>>) => {
+      try {
+        log(`c9-html/${name}`, { ok: true, ...(await test.step(name, body)) });
+      } catch (error) {
+        log(`c9-html/${name}`, { ok: false, error: String(error).slice(0, 4_000) });
+        writeFileSync(join(config.out, `c9-html-${name}-FAILED-pane.txt`), terminals.pane('c9'));
+        if (sid !== '' && hasRecord(scratch, sid)) keepRecord(scratch, sid, join(config.out, `c9-html-${name}-FAILED-record`));
+        throw error;
+      }
+    };
+
+    let maws: MawsLaunch | null = null;
+    let id = '';
+    await step('asked', async () => {
+      // its pictures go to the owner: the machine's name an invented one, not the runner's
+      const launched = await launchMaws({ env: { CLAUDE_CONFIG_DIR: scratch.config, SMINOS_HOME: scratch.sminosHome, MAWS_SMINOS_CLI: scratch.sminos, MAWS_MACHINE_NAME: 'studio' } });
+      own('the app', () => launched.cleanup());
+      maws = launched;
+      await asTheRigDraws(launched);
+      ({ sid } = await terminals.open('c9'));
+      await terminals.say('c9', LIVE_HTML.prompt(SHEET_TOOL));
+      // a request the guard refused, or its halt, stops the scene at once, naming it: nothing past it can be read; and
+      // through the turn's end, a question already written or not (the teardown checks once more)
+      const call = await until('the call', 240_000, () => {
+        guardClean(started);
+        return sheetCalls(transcriptRows(scratch, sid)).find((c) => c.result !== null) ?? null;
+      }, () => terminals.pane('c9'));
+      await idle(scratch, sid);
+      guardClean(started);
+      const question = recordState(scratch, sid).questions.find((q) => q.callId === call.id) as Parameters<typeof liveHtmlShape>[0] | undefined;
+      expect(question, `the call added a question (its result: ${call.result})`).toBeDefined();
+      id = question!.id;
+      const shape = liveHtmlShape(question!);
+      keepRecord(scratch, sid, join(config.out, 'c9-html-record'));
+      expect(shape.ok, `the two HTML previews marked, each whole, and the Markdown one and the context as given: ${JSON.stringify(shape.shape)}`).toBe(true);
+      return { result: call.result, question: id, shape: shape.shape };
+    });
+
+    await step('app', async () => {
+      const page = maws!.page;
+      await closeNotices(page);
+      const appId = await appIdOf(page, sid);
+      await openLookSession(page, appId);
+      const row = sheetRows(page).last();
+      await expect(row, 'the call’s row').toBeVisible({ timeout: 15_000 });
+      await row.getByRole('button', { name: SHEET_ROW.openName(id), exact: true }).click();
+      await expect(cardOf(page, id), `the side sheet at ${id}`).toBeFocused({ timeout: 10_000 });
+      const read = await previewsRead(page, sheetTool(page), id, 'app');
+      const picture = await columnsPictured(page, cardOf(page, id), join(config.out, 'c9-html-app.png'));
+      expect(maws!.consoleErrors(), 'no console errors in the app').toEqual([]);
+      return { ...read, picture };
+    });
+
+    await step('page', async () => {
+      const daemon = await pageDaemon(scratch, own);
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      own('the page’s browser context', () => context.close());
+      const page = await context.newPage();
+      await daemon.open(page, sid);
+      const read = await previewsRead(page, page.locator('body'), id, 'page');
+      const picture = await columnsPictured(page, page.locator(`article[data-sheet-question="${id}"]`), join(config.out, 'c9-html-page.png'));
+      return { ...read, picture };
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    let recording: unknown = null;
+    if (cfg && s && sid !== '') {
+      try {
+        recordTranscript(s, sid, join(cfg.out, 'c9-html-transcript'));
+      } catch (error) {
+        recording = error;
+      }
+    }
+    const failed: string[] = [];
+    for (const { what, run } of releases.reverse()) {
+      try {
+        await run();
+      } catch (error) {
+        failed.push(`${what}: ${String(error)}`);
+      }
+    }
+    const verdict = guard && verdictOf(guard);
+    log('c9-html/teardown', { ok: failed.length === 0 && recording === null && !verdict, failed, recording: recording === null ? null : String(recording), ...(verdict && { verdict: String(verdict) }), ...(guard && guardRecord(guard)) });
+    if (failure === null && verdict) failure = verdict;
     if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
     if (failure === null && recording !== null) failure = recording;
   }

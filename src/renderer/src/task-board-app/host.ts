@@ -17,6 +17,11 @@
 // stays as it was under its key and goes again once that is so. A link opens in the
 // system's browser, as a transcript's does; only an http or https one reaches it.
 //
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, L16, L20): whether the door and the
+// service take a `defer` and an `undefer` is read from the store's reads (`takesDefer`) as `takesReopen` is; such a line,
+// new or let go before, goes out only while it is, and a new one only for a task that is current, as a done's does.
+// B8's M6 (§47, L36, L39): a `dismiss` likewise, by the store's word that they take a dismissal (`takesDismiss`).
+//
 // A task's file (the Task Board's B7, §35, Y18) is read over the wire's `taskBoard.file` in pages of ATTACHED_PAGE_BYTES
 // until its size is read, each page's size and kind equal to the first's, and drawn from an object URL of the bytes,
 // which the card releases. A card left ends the read at once on this side; a page already asked of main may finish there
@@ -50,11 +55,20 @@
 // the page gives from the records it subscribes to: ./TaskBoardPage.tsx). A
 // Command-click's placement is handed on as the chip hands it.
 //
+// A task's linked copy (the Task Board's B9, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, §52) is
+// read over the wire's `taskBoard.linked` in pages of ATTACHED_PAGE_BYTES until its size is read, each page's size and kind
+// equal to the first's, and handed back whole with its kind judged again from the bytes (`linkedKindOf`); bytes past their
+// kind's bound are `gone`, a page that does not match or a call the wire did not carry `failed`, as a file's. A copy is
+// saved as the page saves one: an object URL of its bytes typed `application/octet-stream`, pressed through an
+// `<a download>` of its name in no document and then revoked. Main has no `will-download` of the window's own session,
+// so the engine's own download asks where to save it; no line of main's is changed for it.
+//
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
-import type { AttachedFileHost, AttachedFileLoad, AttachedStageHost } from '@shared/attached-files/host';
+import type { AttachedFileHost, AttachedFileLoad, AttachedStageHost, LinkedCopyHost, LinkedCopyLoad } from '@shared/attached-files/host';
 import type { SealedFrameHost, SealedFrameLoad } from '@shared/sealed-frame/host';
 import { inTurn, STAGE_LET_GO, type StageAnswer } from '@shared/attached-files/stage';
 import { ATTACHED_PAGE_BYTES, boundOf, type AttachedKind } from '@shared/attached-files/kinds';
+import { linkedBoundOf, linkedKindOf, type LinkedKind } from '@shared/attached-files/linked';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -64,6 +78,7 @@ import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardStage } from '@shared/task-board/model';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { saveBytes } from '../attached-files';
 import { ipc } from '../ipc/client';
 import { shownSession } from '../panel/host';
 import { useSessions } from '../stores/sessions';
@@ -77,14 +92,19 @@ export interface AppTaskBoardStore {
   wakesMaws(): boolean; // the board's state's `wakesMaws`, false while off or unknown (Q7)
   takesReopen(): boolean; // the store's word that the door takes a reopen (B6's W19)
   takesFiles(): boolean; // the store's word that the link takes files (B7's Y23)
+  takesDefer(): boolean; // the store's word that the door and the service take a deferral (B8's L16)
+  takesDismiss(): boolean; // the store's word that the door and the service take a dismissal (B8's L36)
   link(): number | null; // the store's generation of the link (its `live`), which a staging is admitted under
 }
 
-const theStore: AppTaskBoardStore = { current: taskBoard.current, wakesMaws: () => wakesMawsOf(useTaskBoard.getState()), takesReopen: taskBoard.takesReopen, takesFiles: taskBoard.takesFiles, link: () => useTaskBoard.getState().live };
+const theStore: AppTaskBoardStore = { current: taskBoard.current, wakesMaws: () => wakesMawsOf(useTaskBoard.getState()), takesReopen: taskBoard.takesReopen, takesFiles: taskBoard.takesFiles, takesDefer: taskBoard.takesDefer, takesDismiss: taskBoard.takesDismiss, link: () => useTaskBoard.getState().live };
 
 // The door is done with a line once it gave its act a verdict, a reopen's among them or a `file-missing` (B7's K39), or
 // refused the call whole (it never will take it)
 const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined || (result.fileMissing?.includes(key) ?? false) : result.why === 'refused');
+
+// A line of B8's two acts, which goes out only where the door and the service take it (L16)
+const deferring = (line: BoardActLine): boolean => line.act === 'defer' || line.act === 'undefer';
 
 const web = (url: string): boolean => {
   try {
@@ -151,6 +171,44 @@ async function readFile(client: MawsBridge, id: string, kind: AttachedKind, sign
   if (offset !== size || signal.aborted) return { ok: false, why: 'failed' };
   const url = URL.createObjectURL(new Blob(pages, { type: kind }));
   return { ok: true, url, release: () => URL.revokeObjectURL(url) };
+}
+
+// A linked copy's bytes read in pages over the wire, whole; a read its signal ends answers `failed` at once and asks for
+// no further page
+async function readLinked(client: MawsBridge, id: string, signal: AbortSignal): Promise<LinkedCopyLoad> {
+  const pages: Uint8Array<ArrayBuffer>[] = [];
+  let size: number | null = null;
+  let kind: LinkedKind | null = null;
+  let offset = 0;
+  try {
+    while (size === null || offset < size) {
+      if (signal.aborted) return { ok: false, why: 'failed' };
+      const result = await untilEnded(client.invoke('taskBoard.linked', { id, offset, length: ATTACHED_PAGE_BYTES }), signal);
+      if (result === 'ended' || !result.ok) return { ok: false, why: 'failed' };
+      const page = result.value;
+      if (!page.ok) return { ok: false, why: page.why };
+      if (size === null) {
+        if (page.bytes > linkedBoundOf(page.kind)) return { ok: false, why: 'gone' };
+        size = page.bytes;
+        kind = page.kind;
+      } else if (page.kind !== kind || page.bytes !== size) return { ok: false, why: 'failed' };
+      const bytes = bytesOf(page.content);
+      if (bytes.length === 0 && offset < size) return { ok: false, why: 'failed' }; // a page that moves nothing
+      pages.push(bytes);
+      offset += bytes.length;
+    }
+  } catch {
+    return { ok: false, why: 'failed' };
+  }
+  if (offset !== size || signal.aborted) return { ok: false, why: 'failed' };
+  const bytes = new Uint8Array(offset);
+  let at = 0;
+  for (const page of pages) {
+    bytes.set(page, at);
+    at += page.length;
+  }
+  const judged = linkedKindOf(bytes);
+  return bytes.length > linkedBoundOf(judged) ? { ok: false, why: 'gone' } : { ok: true, kind: judged, bytes };
 }
 
 // A piece's bytes as base64, the wire's `content`
@@ -229,7 +287,7 @@ async function sealedFrame(client: MawsBridge, document: string): Promise<Sealed
   }
 }
 
-export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore, wait?: (ms: number) => Promise<void>): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost {
+export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore, wait?: (ms: number) => Promise<void>, save: (name: string, bytes: Uint8Array) => void = saveBytes): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost & LinkedCopyHost {
   const opening = (url: string) => {
     if (!web(url)) return;
     void client.invoke('layout.openExternal', { url }).catch(() => {});
@@ -264,6 +322,10 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
       if ((before?.line ?? line).act === 'reopen' && !store.takesReopen()) return { ok: false, why: 'failed', message: BOARD_WORDS.reopenNotRead };
       // a line with files, new or let go before, goes only over a link that takes them (Y35)
       if (carriesFiles(before?.line ?? line) && !store.takesFiles()) return { ok: false, why: 'failed', message: BOARD_WORDS.filesWait };
+      // a deferral or a Move to Open, new or let go before, goes only where the door and the service are known to take it (L16)
+      if (deferring(before?.line ?? line) && !store.takesDefer()) return { ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead };
+      // a dismissal, new or let go before, likewise where they are known to take it (L36)
+      if ((before?.line ?? line).act === 'dismiss' && !store.takesDismiss()) return { ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead };
       if (before === undefined && line.act !== 'reopen' && !store.current(line.task)) return { ok: false, why: 'failed', message: TASKS.notRead };
       const going = before ?? { line, out: 0, reached: false };
       unanswered.set(going.line.key, going);
@@ -285,10 +347,18 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     get takesFiles() {
       return store.takesFiles();
     },
+    get takesDefer() {
+      return store.takesDefer();
+    },
+    get takesDismiss() {
+      return store.takesDismiss();
+    },
     openLink: opening,
     openPath: (path, line, session, options) => openTaskPath(session, path, line, client.localMachine, options),
     open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),
+    linked: (id, signal) => readLinked(client, id, signal),
+    save,
     admit,
     // a staging keeps to the admission it is handed, and always to this host's own grant besides
     stage: (file, admitted) => {

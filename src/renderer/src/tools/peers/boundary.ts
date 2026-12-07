@@ -11,8 +11,9 @@
 // 3. A thread's send carries `acquire: 'never'`: where the send seam would start an engine for the record it refuses as
 //    not running, and the boundary takes the wake (this Mac) or the stopped line (elsewhere) instead. The panel never
 //    takes a seat over, however stale what it shows.
-// 4. The wake (M4; §9) asks main by the peer's target and the words (`peers.wake`); main checks the thread and runs
-//    sminos's guarded send. Its answer is §8's: pending with the message's id (`{ message }`, never sent: that is the
+// 4. The wake (M4; §9) asks main by the peer's target, the engine session this window draws it with (its record's, as
+//    the window holds it) and the words (`peers.wake`); main refuses where its record holds another session now (a
+//    `/clear` it had not yet heard of here), checks the thread and runs sminos's guarded send. Its answer is §8's: pending with the message's id (`{ message }`, never sent: that is the
 //    receipt's, `receiptOf`), held with sminos's reason, refused in sminos's words, or unknown, which a way to main that
 //    failed under the send is too. Nothing is sent again by itself.
 //
@@ -117,7 +118,9 @@ async function byRoute(peer: Peer, route: PeerRoute, words: string, client: Maws
 async function wake(peer: Peer, words: string, client: MawsBridge): Promise<PeerSend> {
   if (isCommand(words)) return refused(PEERS_COPY.stoppedCommand);
   if (new TextEncoder().encode(words).length > PEER_TEXT_MAX_BYTES) return refused(PEERS_COPY.tooLong); // the draft comes back to shorten
-  const answer = await client.invoke('peers.wake', { appSessionId: peer.target, text: words });
+  const session = useSessions.getState().records.get(peer.target)?.engineSessionId ?? null; // the conversation drawn here
+  if (session === null) return refused(PEERS_COPY.notSent);
+  const answer = await client.invoke('peers.wake', { appSessionId: peer.target, session, text: words });
   return answer.ok ? woken(answer.value) : { state: 'unknown', words: PEERS_COPY.mayBeOnItsWay }; // it may have run
 }
 

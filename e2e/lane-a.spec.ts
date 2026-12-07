@@ -33,7 +33,7 @@ import { backToTabs, openSurface, pageRegion, pageTitle, sessionCard, showSessio
 import { unfoldInfoGroup } from './support/session-info'; // the word cut (T252)
 import { END_ROW, rowOf } from './support/request-keys';
 import { stopRecord } from './support/stop-record';
-import { endProfileProcesses } from './support/processes'; // board 940: a restart ends the profile's daemon too
+import { endProfileProcesses, processesNaming } from './support/processes'; // board 940: a restart ends the profile's daemon too; B8: the daemon found to restart it
 import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6b-2
 import { created } from './support/nothing-created'; // UX wave U6b-2: B8
 import { sidebarOf, sidebarRow } from './support/sidebar';
@@ -41,11 +41,16 @@ import { FINISHED_TURN_LINE } from './support/turn-line'; // the word cut (T1)
 import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutcome, stepToAfter, withdrawn } from '../test/support/sheet-records'; // the question sheet's C3 M4; C8: stepToAfter
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
+import { frameDrawn, frameReading, lowestLineInk } from './support/frame-drawn'; // the question sheet's C9: a frame drawn at its height
+import { frameTimes } from './support/frame-times'; // the question sheet's C9 M4: the figure
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
-import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
+import { deliveredTo, DELIVERY_STEP, MASTER_LINES, PIN_WHO, pictureLines, pictureStore, pinDeliveries, pinLines } from '../test/support/task-board-delivery'; // the Task Board's B10 M2
+import { holdLinked, LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkedMedia, linkRecordOf, media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged; B9 M3's linked copies
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
+import { AGAIN_PATH, AGAIN_SENT, dashboardQuestion, MARKDOWN_BLOCK, MOCKUP_RAN, MOCKUP_TITLES, longQuestion, reportingPreview, reportingQuestion, settingsQuestion } from '../test/support/sheet-html'; // the question sheet's C9 M2 and M4
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
+import { dateTimeFormat, formatShortDate } from '../src/shared/app/date-format'; // the Task Board's B8 M3: a deferral's day in the app's words
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
 import { TASKS } from '../src/renderer/src/task-board-app/copy'; // the Task Board's B3 M2
 import { frameDocument, httpServer, httpsServer, linkAt, listenForFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type FrameRecord, type RigServer } from '../apps/sheet-page/e2e/sealed-frame'; // the Task Board's B7 M4
@@ -2093,21 +2098,28 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const BOARD_STOPPED = { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', project: 'harbour', project_name: 'quayside' };
   const boardDir = (store: StoreFixture) => join(store.configHome, 'task-board');
   const boardHome = (store: StoreFixture) => join(boardDir(store), 'sminos');
-  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5 or 7 is named (FAKE_SMINOS_BOARD_SET)
-  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 } = {}) => (store: StoreFixture): Record<string, string> => {
+  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5, 7, 8, 9, 10 or 11 is named (FAKE_SMINOS_BOARD_SET).
+  // The Task Board's B8: the date the stand-in judges a deferral's day by is the file FAKE_SMINOS_BOARD_TODAY names, the
+  // machine's own while it is absent (`boardOf(c).today`). `held`: the command named is a script in front of the stand-in
+  // that waits while the case holds the board (`boardOf(c).hold`), so a read started then lands only once it is let go.
+  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8 | 9 | 10 | 11; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
     const dir = boardDir(store);
     mkdirSync(boardHome(store), { recursive: true });
     writeFileSync(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: opts.targets ?? BOARD_RUNNING }));
     writeFileSync(join(dir, 'set'), `${opts.set ?? 6}\n`);
     if (opts.store) seedStore(boardHome(store), opts.store, opts.side ?? 'before');
+    const command = opts.held === true ? join(dir, 'sminos-held') : FAKE_SMINOS_BOARD;
+    if (opts.held === true) writeFileSync(command, `#!/bin/sh\nwhile [ -e '${join(dir, 'hold')}' ]; do sleep 0.1; done\nexec '${FAKE_SMINOS_BOARD}' "$@"\n`, { mode: 0o755 });
     return {
       MAWS_TASK_BOARD: opts.on === false ? '0' : '1',
-      MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD,
+      MAWS_SMINOS_CLI: command,
       SMINOS_HOME: boardHome(store),
       FAKE_SMINOS_BOARD_HEARD: join(dir, 'heard.jsonl'),
       FAKE_SMINOS_TARGETS: join(dir, 'targets.json'),
       FAKE_SMINOS_BOARD_EXIT: join(dir, 'exit'),
       FAKE_SMINOS_BOARD_SET: join(dir, 'set'),
+      FAKE_SMINOS_BOARD_TODAY: join(dir, 'today'),
+      FAKE_SMINOS_BOARD_RECEIPTS: join(dir, 'receipts.json'), // B10
     };
   };
   const boardOf = (c: Case) => {
@@ -2140,21 +2152,47 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       // a step staged over the store as it will stand at the act: the acted task as the step leaves it, every other as
       // it is, and the `seq` one past the store's, as the door moves it at every write (the pin's sides are each step's
       // own story, so two staged one after another would repeat a `seq` or undo the one before)
-      stageOn: (fixture: string, task: string) => {
+      // (B8: `made`, where given, makes the acted task from the store's own, for a step whose own task is not the one the
+      // case acts on as it stands)
+      // (B8: `line`, where given, changes the step's line as the stand-in is to receive it, for an act whose note the pin's
+      // step does not carry)
+      stageOn: (fixture: string, task: string, made?: (now: Record<string, unknown>) => Record<string, unknown>, line?: (stdin: string) => string) => {
         stageStep(home, fixture);
         const next = join(home, 'tasks.next');
-        const file = join(next, String(Math.max(...readdirSync(next).filter((entry) => /^[0-9]+$/.test(entry)).map(Number))), 'after', 'tasks', 'state.json');
-        type Store = { seq: number; tasks: Record<string, unknown>; applied?: Record<string, unknown> };
+        const staged = join(next, String(Math.max(...readdirSync(next).filter((entry) => /^[0-9]+$/.test(entry)).map(Number))));
+        if (line) {
+          const step = JSON.parse(readFileSync(join(staged, 'case.json'), 'utf8')) as { stdin: string };
+          writeFileSync(join(staged, 'case.json'), JSON.stringify({ ...step, stdin: line(step.stdin) }, null, 1));
+        }
+        const file = join(staged, 'after', 'tasks', 'state.json');
+        type Store = { seq: number; tasks: Record<string, Record<string, unknown>>; applied?: Record<string, unknown> };
         const step = JSON.parse(readFileSync(file, 'utf8')) as Store;
         const now = JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as Store;
-        writeFileSync(file, JSON.stringify({ ...step, seq: now.seq + 1, tasks: { ...now.tasks, [task]: step.tasks[task] }, applied: { ...now.applied, ...step.applied } }, null, 1));
+        writeFileSync(file, JSON.stringify({ ...step, seq: now.seq + 1, tasks: { ...now.tasks, [task]: made ? made(now.tasks[task]!) : step.tasks[task] }, applied: { ...now.applied, ...step.applied } }, null, 1));
       },
+      // B8: the keys the staged steps were bound to forgotten, so a step already met can be staged and met again under a
+      // key of its own (the stand-in binds a step's key to the first key it receives for it)
+      unbind: () => rmSync(join(home, 'tasks.next', 'bindings.json'), { force: true }),
+      // B8: the store as it stands changed by `change`, its `seq` moved on, as a write from outside the app
+      edit: (change: (tasks: Record<string, Record<string, unknown>>) => void) => {
+        const store = JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as { seq: number; tasks: Record<string, Record<string, unknown>> };
+        change(store.tasks);
+        store.seq += 1;
+        put(JSON.stringify(store, null, 1));
+      },
+      // B8: the set's version the stand-in plays from its next call, the date it judges a deferral's day by (null: the
+      // machine's own), and the hold on a `held` board's command
+      set: (version: 5 | 6 | 7 | 8 | 9 | 10 | 11) => writeFileSync(join(dir, 'set'), `${version}\n`),
+      // B10: the `delivery` the stand-in's readers print for each outcome named, from its next call
+      receipts: (deliveries: Record<string, unknown>) => replaced(join(dir, 'receipts.json'), JSON.stringify(deliveries)),
+      today: (day: string | null) => (day === null ? rmSync(join(dir, 'today'), { force: true }) : writeFileSync(join(dir, 'today'), `${day}\n`)),
+      hold: (on: boolean) => (on ? writeFileSync(join(dir, 'hold'), '') : rmSync(join(dir, 'hold'), { force: true })),
       // a staged step's own line handed to the door from outside the app, as a deliverer's `sminos task act` is
       door: (fixture: string) =>
         execFileSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', 'act'], { input: boardStep(fixture).stdin ?? '', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', SMINOS_HOME: home, FAKE_SMINOS_TARGETS: join(dir, 'targets.json'), FAKE_SMINOS_BOARD_HEARD: join(dir, 'heard.jsonl') }, encoding: 'utf8' }),
       fail: (code: number) => writeFileSync(join(dir, 'exit'), String(code)),
       bytes: () => readFileSync(join(home, 'tasks', 'state.json'), 'utf8'),
-      task: (id: string) => (JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, { state: string; seenSeq: number }> }).tasks[id]!,
+      task: (id: string) => (JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, { state: string; seenSeq: number; revision: number; deferred?: { until: string | null; text: string } | null }> }).tasks[id]!,
       // the stand-in's own `task list --json` over the store and targets as they stand
       list: () => JSON.parse(execFileSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', 'list', '--json'], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', SMINOS_HOME: home, FAKE_SMINOS_TARGETS: join(dir, 'targets.json') }, encoding: 'utf8' })) as { seq: number; tasks: { id: string; class: 'blocking' | 'needed' | 'optional'; state: string; due: string | null }[] },
     };
@@ -2905,6 +2943,222 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     }
   });
 
+  // The question sheet's C9, M2 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M2's Proves; L2, L3, L5, L6, L7;
+  // Q1): an option's HTML preview in the side sheet, over a record the case seeds as the pin's `two-surfaces` session's.
+  // It runs in B7's sealed frame part at a token of main's (`layout.sealedFrame`); what it could reach is judged where its
+  // requests would arrive (the rig's https server under a public name, the control; its plain http server; the https
+  // server by its loopback address); what it opened is the e2e's seam log of openings and the windows main holds.
+  const htmlSheet = async (c: Case, questions: Record<string, unknown>[]) => {
+    await wideWindows(c);
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions, nextId: questions.length + 1 }));
+    await expect.poll(() => sheetItems(c.page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await (await needsYouRow(c.page, c)).click();
+    const sheet = sheetOf(c.page);
+    await expect(sheet.locator('[data-sheet-question="q1"]')).toBeVisible({ timeout: 10_000 });
+    return sheet;
+  };
+  const previewIn = (sheet: Locator, id = 'q1') => sheet.locator(`[data-sheet-question="${id}"] [data-sheet-preview]`);
+  const contentHeight = (frame: Locator) => frame.contentFrame().locator('html').evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height));
+  const TOKEN_URL = /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/;
+
+  // L2 and Q1 for one mockup's frame: its own script drew what only it draws; the frame is as tall as its content; its own
+  // style is applied after the part's (its font, its title) and its text is in the app's `--fg`
+  const mockupRuns = async (page: Page, frame: Locator, mockup: keyof typeof MOCKUP_RAN) => {
+    await expect(frame.contentFrame().locator(MOCKUP_RAN[mockup]).first()).toBeAttached({ timeout: 15_000 });
+    await expect.poll(async () => (await frameHeight(frame)) === (await contentHeight(frame)), { timeout: 5_000, message: `${mockup}: as tall as its content` }).toBe(true);
+    expect(await frameHeight(frame)).toBeGreaterThan(100);
+    const colors = await frameColors(page);
+    const inside = await frame.contentFrame().locator('body').evaluate((body) => ({ font: getComputedStyle(body).fontFamily, color: getComputedStyle(body).color, title: document.title }));
+    expect(inside.font, `${mockup}: its own font`).toContain('Segoe UI');
+    expect(inside.font.replaceAll(' ', '')).not.toBe(colors.font.replaceAll(' ', ''));
+    expect(inside.color, `${mockup}: in the app’s --fg`).toBe(colors.fg);
+    expect(MOCKUP_TITLES).toContain(inside.title);
+    await frameDrawn(frame, mockup);
+  };
+
+  test('the question sheet’s HTML previews: each of the three mockups runs in a frame under the options, in the app’s colors with its own style over the part’s, as tall as its content and its script run; picking another makes its frame anew; a Markdown preview and the context draw their blocks as text; a card scrolled away and back holds a frame newly minted (C9: L2, L6, L7, Q1)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    const { page } = c;
+    const sheet = await htmlSheet(c, [settingsQuestion(1), dashboardQuestion(2), ...Array.from({ length: 8 }, (_, i) => longQuestion(i + 3))]);
+    const frame = previewIn(sheet).locator('iframe');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(previewIn(sheet)).toHaveAttribute('data-sheet-preview', 'Sidebar');
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+    const [optionsBox, previewBox] = [(await sheet.locator('[data-sheet-question="q1"]').getByRole('radiogroup').boundingBox())!, (await previewIn(sheet).boundingBox())!];
+    expect(previewBox.y, 'the preview under the options').toBeGreaterThanOrEqual(optionsBox.y + optionsBox.height);
+    await mockupRuns(page, frame, 'sidebar');
+    // the second question's mockup
+    await sheet.locator('[data-sheet-question="q2"]').scrollIntoViewIfNeeded();
+    await expect(previewIn(sheet, 'q2')).toHaveAttribute('data-sheet-preview', 'Chart first');
+    await expect(previewIn(sheet, 'q2').locator('iframe')).toHaveCount(1, { timeout: 15_000 });
+    await mockupRuns(page, previewIn(sheet, 'q2').locator('iframe'), 'dashboard');
+    // pointing at the other option changes nothing; picking it makes its frame anew, under a new token
+    const q1 = sheet.locator('[data-sheet-question="q1"]');
+    await q1.scrollIntoViewIfNeeded();
+    const first = await frame.getAttribute('src');
+    await q1.getByRole('radio', { name: /^Tabs/ }).hover();
+    await page.waitForTimeout(500);
+    await expect(frame).toHaveAttribute('src', first!);
+    await q1.getByRole('radio', { name: /^Tabs/ }).click();
+    await expect(previewIn(sheet)).toHaveAttribute('data-sheet-preview', 'Tabs');
+    await expect(frame).not.toHaveAttribute('src', first!, { timeout: 10_000 });
+    await mockupRuns(page, frame, 'tabs');
+    // L7: a Markdown preview and the context hold their blocks as text
+    await q1.getByRole('radio', { name: /^Keep/ }).click();
+    await expect(previewIn(sheet)).toContainText(MARKDOWN_BLOCK);
+    await expect(q1).toContainText('<div id="context-block">');
+    expect(await page.locator('#markdown-block, #context-block').count()).toBe(0);
+    await expect(previewIn(sheet).locator('iframe')).toHaveCount(0);
+    // back on a mockup by a press, as the live scenes take their picture: read the moment its script has run, then drawn
+    // whole, its window at its place's height and its lowest line painted (the live scene's picture, a strip of 16 px)
+    await q1.getByRole('radio', { name: /^Sidebar/ }).click();
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+    const atOnce = { reading: await frameReading(frame), ink: (await lowestLineInk(frame)).ink };
+    await test.info().attach('c9-repick-at-once', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
+    const drawn = await frameDrawn(frame, 'Sidebar picked again', { whole: true });
+    await test.info().attach('c9-repick-drawn', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
+    test.info().annotations.push({ type: 'C9: a re-picked frame, at once and drawn', description: JSON.stringify({ atOnce, drawn }) });
+    // L6: scrolled well away the frame is unmounted, and back it is made again under a new token
+    const before = await frame.getAttribute('src');
+    await sheet.locator('[data-sheet-question="q10"]').scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(0, { timeout: 10_000 });
+    await q1.scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(1, { timeout: 10_000 });
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame).not.toHaveAttribute('src', before!);
+    await mockupRuns(page, frame, 'sidebar');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the question sheet’s HTML preview, the seal from a card: the frame reaches the public web over https and nothing of the app; its loopback fetch is refused by main and its plain http by its policy; one press on a web link opens it once in the browser, and the other links, an unasked post and a second post after the press open nothing (C9: L3, L5)', async () => {
+    test.skip(Boolean(process.env.MAWS_E2E_EXECUTABLE), 'its main hook is a requireFirst, which a packaged app.asar cannot load; the unpackaged sets run it');
+    test.setTimeout(150_000);
+    const PUBLIC = 'public.example';
+    const https = await httpsServer(PUBLIC);
+    const http = await httpServer();
+    const hookDir = mkdtempSync(join(tmpdir(), 'maws-e2e-sealed-'));
+    const openLog = join(tmpdir(), `maws-e2e-open-${randomUUID()}.log`);
+    writeFileSync(openLog, '');
+    try {
+      const hook = join(hookDir, 'trusted-name.cjs');
+      writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
+      const httpsOrigin = `https://${PUBLIC}:${https.port}`;
+      const WEB = `${httpsOrigin}/sheet-frame-press`;
+      const links = ['mailto:someone@example.com', 'http://localhost:9/local-link', 'https://box.tail1234.ts.net/x', WEB];
+      const preview = reportingPreview({ links, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}` }, unasked: `${httpsOrigin}/unasked`, again: httpsOrigin });
+      const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: (store) => ({ ...sheetDoor()(store), MAWS_E2E_OPEN_LOG: openLog }), requireFirst: hook });
+      const { page } = c;
+      const reports: Record<string, unknown>[] = [];
+      page.on('console', (message) => void (message.text().startsWith(REPORT) && reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
+      const openings = () => readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal '));
+      const windows = () => c.maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+      let again = 0;
+      page.on('console', (message) => void (message.text() === AGAIN_SENT && (again += 1)));
+      const sheet = await htmlSheet(c, [reportingQuestion(preview)]);
+      const before = await windows();
+      const frame = previewIn(sheet).locator('iframe');
+      await expect(frame).toHaveCount(1, { timeout: 15_000 });
+      await expect(frame).toHaveAttribute('src', TOKEN_URL);
+      await expect.poll(() => reports.length, { timeout: 30_000 }).toBe(1);
+      const report = reports[0] as Record<string, string | string[]>;
+      test.info().annotations.push({ type: 'what a preview reached from the app’s card', description: JSON.stringify({ report, https: https.paths, http: http.paths }) });
+      expect(report.origin).toBe('null');
+      expect(report.appBridge).toBe('gave undefined');
+      expect(report.windowOpen).toBe('gave null');
+      for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
+      expect(report.https, 'the public web over https').toBe('answered 200 ok');
+      expect(report.http, 'plain http, refused by the frame’s policy').toMatch(/^failed: /);
+      expect(report.local, 'the rig’s server by its loopback address, refused by main’s filter').toMatch(/^failed: /);
+      expect(https.paths.filter((path) => path !== '/favicon.ico'), 'the control reached, and nothing at the loopback address').toEqual(['/ok']);
+      expect(http.paths, 'nothing at the plain http receiver').toEqual([]);
+      expect(await sheet.locator('#block, #report, #link-0').count()).toBe(0);
+
+      // the unasked post (300 ms after the frame's load) opened nothing; the mailto, the local and the tailnet link pressed
+      // open nothing; the web link pressed opens once, in the browser, and makes no window; the post 1.5 s after it, with
+      // no press of its own, opens nothing
+      await page.waitForTimeout(1_000);
+      expect(openings()).toEqual([]);
+      const box = (await frame.boundingBox())!;
+      const press = (i: number) => page.mouse.click(box.x + linkPoint(i).x, box.y + linkPoint(i).y);
+      for (const i of [0, 1, 2]) await press(i);
+      await page.waitForTimeout(1_000);
+      expect(openings()).toEqual([]);
+      await press(3);
+      await expect.poll(openings, { timeout: 10_000 }).toEqual([`openExternal ${WEB}`]);
+      await expect.poll(() => again, { timeout: 10_000, message: 'the second post was made' }).toBe(1);
+      await page.waitForTimeout(1_000);
+      expect(openings(), `no opening of ${AGAIN_PATH}`).toEqual([`openExternal ${WEB}`]);
+      expect(await windows()).toBe(before);
+      await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    } finally {
+      await https.close();
+      await http.close();
+      rmSync(hookDir, { recursive: true, force: true });
+      rmSync(openLog, { force: true });
+    }
+  });
+
+  // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md §I7, pictures 1 to 6, and the
+  // figure): the built card with two HTML previews, as the owner is shown it, each state reached by the steps of
+  // e2e/support/sheet-look.ts, asserted, and attached as the look's rig takes a picture (the window at its size); and the
+  // time from a pick to its frame's first height, five times a mockup, its medians attached. Every word is invented.
+  test('the question sheet’s HTML previews, the built look: a wide card and a narrow one with each of two mockups picked, the same beside its options as the standing rule would draw it, in the dark theme; and the time from a pick to its frame’s first height (C9: §I7 1 to 6, E15)', async () => {
+    test.setTimeout(300_000);
+    // the pictures go to the owner: the machine's name an invented one, not the runner's
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: (store) => ({ ...sheetDoor()(store), MAWS_MACHINE_NAME: 'studio' }) });
+    const { page, maws } = c;
+    await htmlSheet(c, look.htmlLookQuestions());
+    await look.asTheRigDraws(maws);
+    await look.closeNotices(page);
+    const picture = async (name: string) => test.info().attach(name, { body: await look.lookShot(page), contentType: 'image/png' });
+
+    // 1 and 2: a wide card, the first option picked, then the second
+    await look.cardWidth(page, 'q1', 'wide');
+    await look.pickOption(page, 'q1', 'Sidebar');
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    await picture('c9-1-wide-sidebar');
+    await look.pickOption(page, 'q1', 'Tabs');
+    await look.mockupShown(page, 'q1', 'Tabs');
+    await picture('c9-2-wide-tabs');
+    // 3 and 4: the same on a narrow card
+    await look.cardWidth(page, 'q1', 'narrow');
+    await look.pickOption(page, 'q1', 'Sidebar');
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    await picture('c9-3-narrow-sidebar');
+    await look.pickOption(page, 'q1', 'Tabs');
+    await look.mockupShown(page, 'q1', 'Tabs');
+    await picture('c9-4-narrow-tabs');
+    // 5: picture 1 with the preview beside the options, as the standing rule would draw it (set in the page alone)
+    await look.cardWidth(page, 'q1', 'wide');
+    await look.pickOption(page, 'q1', 'Sidebar');
+    await look.previewBeside(page, 'q1', true);
+    await look.mockupShown(page, 'q1', 'Sidebar', { beside: true });
+    await picture('c9-5-wide-sidebar-beside');
+    await look.previewBeside(page, 'q1', false);
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    // 6: picture 1 in the dark theme, its frame made again for the theme's colors
+    const light = await previewIn(sheetOf(page)).locator('iframe').getAttribute('src');
+    await look.themeOf(maws, 'dark');
+    await expect(previewIn(sheetOf(page)).locator('iframe')).not.toHaveAttribute('src', light!, { timeout: 15_000 });
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    const colors = await frameColors(page);
+    expect(await previewIn(sheetOf(page)).locator('iframe').contentFrame().locator('body').evaluate((body) => getComputedStyle(body).color), 'the mockup’s text in the dark theme’s --fg').toBe(colors.fg);
+    await picture('c9-6-wide-sidebar-dark');
+    await look.themeOf(maws, 'light');
+
+    // the figure: from a pick to its frame's first height, each mockup five times, on the timing question's card
+    await look.cardWidth(page, 'q3', 'wide');
+    await look.mockupShown(page, 'q3', 'Sidebar');
+    const figure = await frameTimes(sheetOf(page).locator('[data-sheet-question="q3"]'));
+    test.info().annotations.push({ type: 'C9: from a pick to its frame’s first height in the app, ms (median of five)', description: JSON.stringify(figure) });
+    await test.info().attach('c9-frame-times-app', { body: JSON.stringify(figure, null, 1), contentType: 'application/json' });
+    for (const values of Object.values(figure.times)) expect(values).toHaveLength(5);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
   // The Task Board's B6, M5 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §28; F.g, F.h; K26 to
   // K28; W19): Reopen on a closed card over the stand-in staged with the pin's reopen steps. A line must be the step's
   // own, so each case seeds the step's `before` and reopens the task its line names.
@@ -3275,8 +3529,12 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await sizedTo(c, width);
       const closing = taskCard(page, 't3').locator('[data-task-closing="done"]');
       await expect(closing).toContainText('rotated', { timeout: 20_000 });
+      // the board laid out at its new width first, then the block scrolled to as it stands: its picture may still be
+      // settling its size, which moves the block without making it again
+      await expect(boardPage(page).locator('[data-task-board]')).toHaveAttribute('data-task-board', width === 'wide' ? 'wide' : 'narrow');
       await expect(closing.locator(`[data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
-      await closing.scrollIntoViewIfNeeded();
+      await expect.poll(() => closing.locator(`[data-attached-file="${picture.id}"] img`).evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0), { timeout: 10_000 }).toBe(true);
+      await closing.evaluate((element) => element.scrollIntoView({ block: 'nearest' }));
       await b7Picture(page, width, 'light', '7-done-with-a-file');
     }
   });
@@ -3410,6 +3668,1186 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(needsYou.locator('[data-tone]')).toHaveAttribute('data-tone', 'warning');
     expect(await boardItems(c)).toEqual(['board:t1']);
     expect(board.acts()).toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B8, M3 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3's Proves; E.i to E.k; K43 to
+  // K52; L16, L19, L20, L23): Later, Defer and Move to Open in the app over the stand-in playing the set's version 8,
+  // staged with the pin's defer and undefer steps. A step is met only by its own line, its key and a null wake aside, so a
+  // case acts on the task and revision the step's line names; a choice no step describes (Tomorrow, Next week) is judged
+  // by the line the stand-in heard, which it answers as not sent. The stand-in's date is the case's (`boardOf(c).today`).
+  const boardTab = (page: Page, name: 'Open' | 'Later' | 'Closed') => boardPage(page).getByRole('tab', { name: new RegExp(`^${name}`) });
+  const boardTabs = (page: Page) => boardPage(page).getByRole('tab').evaluateAll((tabs) => tabs.map((tab) => tab.textContent ?? ''));
+  const deferMenu = (page: Page, id: string) => page.locator(`[data-task-defer-menu="${id}"]`);
+  const deferredLine = (page: Page, id: string) => taskCard(page, id).locator('[data-task-deferred]');
+  const moveToOpen = (page: Page, id: string) => deferredLine(page, id).getByRole('button', { name: 'Move to Open', exact: true });
+  const deferWake = (page: Page, id: string) => deferMenu(page, id).getByRole('menuitemcheckbox', { name: 'Wake session 5eed0000 to tell it', exact: true });
+  const DEFER_STALE = 'The task changed before your Defer arrived, so nothing was applied. Read it again, then choose Defer.';
+  const UNTIL_PAST = 'That day has already come. Pick a later one.';
+  const PIN_DAY = '2099-12-10'; // the day the pin's defer steps name
+  // A day as the menu's and the card's words name it (B8's K45, K48), and as a row's and the history's (K47, K49)
+  const dayAt = (day: string) => {
+    const [year, month, date] = day.split('-').map(Number);
+    return new Date(year!, month! - 1, date!).getTime();
+  };
+  const weekdayWords = (day: string) => dateTimeFormat(new Date(dayAt(day)).getFullYear() === new Date().getFullYear() ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }).format(dayAt(day));
+  const shortDayWords = (day: string) => formatShortDate(dayAt(day), Date.now());
+  // K49's line as the history's entry reads, "You" and the rest in elements of their own
+  const youDeferred = (words: string) => new RegExp(`^You\\s*${words}`); // the words hold no pattern's character
+  // The menu's days as the surface reads them from its clock (K45): the day after today, and the first Monday after it
+  const menuDays = () => {
+    const today = new Date();
+    const on = (days: number) => {
+      const at = new Date(today.getFullYear(), today.getMonth(), today.getDate() + days);
+      return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+    };
+    return { tomorrow: on(1), nextWeek: on((8 - today.getDay()) % 7 || 7) };
+  };
+  async function openDeferMenu(page: Page, id: string): Promise<void> {
+    await expect(cardButton(page, id, 'Defer')).toBeEnabled({ timeout: 15_000 });
+    await cardButton(page, id, 'Defer').click();
+    await expect(deferMenu(page, id)).toBeVisible();
+  }
+  /** "Pick a date…" chosen in an open menu and `day` typed in its field; nothing is pressed. */
+  async function pickDay(page: Page, id: string, day: string): Promise<void> {
+    await deferMenu(page, id).locator('[data-task-defer="pick"]').click();
+    const field = deferMenu(page, id).getByLabel('The day it comes back', { exact: true });
+    await expect(field).toBeVisible();
+    await field.fill(day);
+    await expect(field).toHaveValue(day);
+  }
+  const pickedDefer = (page: Page, id: string) => deferMenu(page, id).locator('[data-task-defer-pick]').getByRole('button', { name: 'Defer', exact: true });
+  /** Defer's "Pick a date…" with `day`, then the field's "Defer". */
+  async function deferTo(page: Page, id: string, day: string): Promise<void> {
+    await openDeferMenu(page, id);
+    await pickDay(page, id, day);
+    await pickedDefer(page, id).click();
+    await expect(deferMenu(page, id)).toHaveCount(0);
+  }
+  /** The row's acts in their order (K44), the attaching's own buttons aside. */
+  const actsOrder = (page: Page, id: string) =>
+    taskCard(page, id)
+      .locator('[data-task-acts] button')
+      .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() ?? '').filter((name) => ['Decline', 'Defer', 'Comment', 'Done'].includes(name)));
+  // B8's lines on what was handed the door: a deferral's and a Move to Open's
+  const deferLines = (c: Case) => boardOf(c).acts().filter((call) => /"act":"(un)?defer"/.test(call.stdin));
+  // the steps staged and not yet met (each met step's staging is removed)
+  const stagedLeft = (c: Case) => readdirSync(join(boardHome(c.store), 'tasks.next')).filter((entry) => /^[0-9]+$/.test(entry)).length;
+
+  test('the Task Board’s Later: three tabs with their counts; a deferral by a picked day sends nothing before its Defer, then the pin’s one line, and within two seconds the task is under Later with its day, its card and history saying so, the list left on Open, the note gone and the file kept; Move to Open the pin’s one line, the draft kept and the list left on Later (B8: E.i, E.j; K43 to K49, K52; L23)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'defer-to-a-day', set: 8 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    await expect(tasksRow(page).locator('[data-tasks-count="warning"]')).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
+    await openBoard(page);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open2', 'Later0', 'Closed']);
+    await boardTab(page, 'Later').click();
+    await expect(boardPage(page).locator('[data-task-list-note="none-deferred"]')).toHaveText('Nothing is deferred.');
+    await boardTab(page, 'Open').click();
+    await taskRow(page, 't2').getByRole('button').first().click();
+    await expect(cardButton(page, 't2', 'Defer')).toBeEnabled({ timeout: 15_000 });
+    expect(await actsOrder(page, 't2'), 'Defer directly after Decline (K44)').toEqual(['Decline', 'Defer', 'Comment', 'Done']);
+    await expect(cardButton(page, 't2', 'Decline'), 'Decline still asks for a reason').toBeDisabled();
+
+    // the draft: a note and a picture attached (L23)
+    const shot = pinStaged('shot.png');
+    await taskCard(page, 't2').locator('input[type="file"]').setInputFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: shot.data }]);
+    const attached = taskCard(page, 't2').locator('[data-attaching-file="shot.png"]');
+    await expect(attached).toHaveAttribute('data-attaching-state', 'attached', { timeout: 15_000 });
+    await noteField(page, 't2').fill('after the release');
+
+    // the menu (K45): the file's line first, the four choices, no wake box for a running asker (K46)
+    const days = menuDays();
+    await openDeferMenu(page, 't2');
+    await expect(deferMenu(page, 't2').locator('[data-task-files-stay]')).toHaveText('Attached files stay on the card.');
+    await expect(deferMenu(page, 't2').locator('[data-task-defer]')).toHaveText([`Tomorrow${weekdayWords(days.tomorrow)}`, `Next week${weekdayWords(days.nextWeek)}`, 'Pick a date…', 'No date']);
+    await expect(deferMenu(page, 't2').locator('[data-task-defer-wake]')).toHaveCount(0);
+    await pickDay(page, 't2', PIN_DAY);
+    await expect(deferMenu(page, 't2').getByLabel('The day it comes back', { exact: true })).toHaveAttribute('min', days.tomorrow);
+    await page.waitForTimeout(1_000);
+    expect(board.acts(), 'nothing sent before Defer is pressed').toEqual([]);
+    board.stageOn('defer-to-a-day', 't2');
+    await pickedDefer(page, 't2').click();
+    const by = Date.now() + 2_000;
+    const left = () => Math.max(1, by - Date.now());
+    await expect.poll(() => board.acts().length, { timeout: left() }).toBe(1);
+    expect(board.acts()[0]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
+    expect(lineOf(board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't2', revision: 1, text: 'after the release', until: PIN_DAY, wake: null });
+    await expect.poll(() => boardTabs(page), { timeout: left() }).toEqual(['Open1', 'Later1', 'Closed']);
+    await expect(deferredLine(page, 't2'), 'its card says so (K48)').toHaveAttribute('data-task-deferred', PIN_DAY, { timeout: left() });
+    expect(board.task('t2').deferred).toMatchObject({ until: PIN_DAY, text: 'after the release' });
+    await expect(deferredLine(page, 't2')).toContainText(`Deferred until ${weekdayWords(PIN_DAY)}`);
+    await expect(deferredLine(page, 't2')).toContainText('after the release');
+    await expect(moveToOpen(page, 't2')).toBeVisible();
+    const event = taskCard(page, 't2').locator('[data-task-event="deferred"]');
+    await expect(event, 'K49’s line').toContainText(youDeferred(`deferred it until ${shortDayWords(PIN_DAY)}`));
+    await expect(event).toContainText('after the release');
+    // K52: the card stays, the list on Open with the row gone from it; L23: the note taken, the file kept
+    await expect(boardTab(page, 'Open')).toHaveAttribute('aria-selected', 'true');
+    await expect(taskRow(page, 't2')).toHaveCount(0);
+    await expect(noteField(page, 't2')).toHaveValue('');
+    await expect(attached).toHaveAttribute('data-attaching-state', 'attached');
+    await expect(tasksRow(page).locator('[data-tasks-count="warning"]')).toHaveText(`${TASK_MARK}1 blocking task`);
+
+    // Later (K47): the row with its day
+    await boardTab(page, 'Later').click();
+    await expect(taskRow(page, 't2').locator('[data-task-until]')).toHaveText(`until ${shortDayWords(PIN_DAY)}`);
+
+    // Move to Open with a note typed and the file still attached: the pin's one undefer line, the draft as it was
+    await noteField(page, 't2').fill('kept across the move');
+    board.stageOn('undefer', 't2');
+    await moveToOpen(page, 't2').click();
+    const back = Date.now() + 2_000;
+    await expect.poll(() => board.acts().length, { timeout: Math.max(1, back - Date.now()) }).toBe(2);
+    expect(board.acts()[1]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
+    expect(lineOf(board.acts()[1]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'undefer', task: 't2' });
+    expect(lineOf(board.acts()[1]!).key).not.toBe(lineOf(board.acts()[0]!).key);
+    await expect.poll(() => boardTabs(page), { timeout: Math.max(1, back - Date.now()) }).toEqual(['Open2', 'Later0', 'Closed']);
+    await expect(deferredLine(page, 't2')).toHaveCount(0);
+    expect(board.task('t2').deferred ?? null).toBeNull();
+    await expect(boardTab(page, 'Later'), 'the list stays on Later (K52)').toHaveAttribute('aria-selected', 'true');
+    await expect(boardPage(page).locator('[data-task-list-note="none-deferred"]')).toBeVisible();
+    await expect(noteField(page, 't2')).toHaveValue('kept across the move');
+    await expect(attached).toHaveAttribute('data-attaching-state', 'attached');
+    await boardTab(page, 'Open').click();
+    await expect(taskRow(page, 't2')).toBeVisible();
+    expect(board.acts()).toHaveLength(2);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s deferred blocking task: under Later and out of the Tasks row’s count and the asker’s mark; the wake is Defer’s own, false with the menu’s box untouched and true ticked, a Done after still the card’s; the day’s turn brings it back under Open, the count and the mark within the watch’s interval; Move to Open does at once (B8: E.i, E.j; K46, K51; L19, L22)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'defer-blocking-wake-null', set: 8, targets: BOARD_STOPPED }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const sidebar = sidebarOf(page);
+    const row = await sidebarRow(page, { appSessionId: c.appId });
+    const blocking = tasksRow(page).locator('[data-tasks-count="warning"]');
+    const needsYou = () => sidebar.getByRole('list', { name: 'Needs you' });
+    await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 30_000 });
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU }), 'the asker marked').toHaveText(TASK_MARK, { timeout: 15_000 });
+    await expect(needsYou()).toHaveCount(1);
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const cardBox = taskCard(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' });
+    await expect(cardBox, 'a blocking card’s box ticked by default').toBeChecked({ timeout: 15_000 });
+
+    // the menu's own box, clear at the opening; untouched, the deferral carries false (L19)
+    board.stageOn('defer-blocking-wake-null', 't1');
+    await openDeferMenu(page, 't1');
+    await expect(deferWake(page, 't1')).toHaveAttribute('aria-checked', 'false');
+    await pickDay(page, 't1', PIN_DAY);
+    await pickedDefer(page, 't1').click();
+    await expect.poll(() => deferLines(c).length, { timeout: 10_000 }).toBe(1);
+    expect(lineOf(deferLines(c)[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 1, text: '', until: PIN_DAY, wake: false });
+    await expect.poll(() => boardTabs(page), { timeout: 2_000 }).toEqual(['Open1', 'Later1', 'Closed']);
+    // K51: out of the Tasks row's count and the mark; the asker's row shows its own glyph again
+    await expect(tasksRow(page).locator('[data-tasks-count="muted"]')).toHaveText('1 open task', { timeout: 10_000 });
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0, { timeout: 10_000 });
+    await expect(needsYou()).toHaveCount(0);
+    expect(await boardItems(c)).toEqual([]);
+    await expect(cardBox, 'the card’s own box unmoved').toBeChecked();
+
+    // the day's turn (L22): the stand-in's date at the day, no line sent, the page closed so the watch alone reads; the
+    // Tasks row's count and the mark within the watch's interval (BOARD_WATCH.idleMs, 30 s)
+    await backToTabs(page);
+    const sent = board.acts().length;
+    board.today(PIN_DAY);
+    const turned = Date.now();
+    await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 35_000 });
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveText(TASK_MARK, { timeout: Math.max(1, turned + 35_000 - Date.now()) });
+    expect(await boardItems(c)).toEqual(['board:t1']);
+    await openBoard(page);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open2', 'Later0', 'Closed']);
+    await expect(taskRow(page, 't1')).toBeVisible();
+    // and back: the machine's own date, before the day, under Later again within the page's reading
+    board.today(null);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open1', 'Later1', 'Closed']);
+    expect(board.acts().length, 'no line sent for a day').toBe(sent);
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveCount(0, { timeout: 10_000 });
+
+    // ticked, the deferral carries true: the pin's step met again under a key of its own
+    await boardTab(page, 'Later').click();
+    await taskRow(page, 't1').getByRole('button').first().click();
+    board.unbind();
+    board.stageOn('defer-blocking-wake-null', 't1');
+    await openDeferMenu(page, 't1');
+    await deferWake(page, 't1').click();
+    await expect(deferWake(page, 't1')).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    await expect(deferMenu(page, 't1')).toHaveCount(0);
+    await openDeferMenu(page, 't1');
+    await expect(deferWake(page, 't1'), 'clear at each opening').toHaveAttribute('aria-checked', 'false');
+    await deferWake(page, 't1').click();
+    await expect(deferWake(page, 't1')).toHaveAttribute('aria-checked', 'true');
+    await pickDay(page, 't1', PIN_DAY);
+    await pickedDefer(page, 't1').click();
+    await expect.poll(() => deferLines(c).length, { timeout: 10_000 }).toBe(2);
+    expect(lineOf(deferLines(c)[1]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 1, text: '', until: PIN_DAY, wake: true });
+    await expect.poll(() => stagedLeft(c), { timeout: 10_000, message: 'the step met by the line' }).toBe(0);
+    await expect(cardBox).toBeChecked();
+
+    // Move to Open: the pin's undefer of t1, its task left as the door leaves it (the deferral ended); within two seconds
+    // under Open, counted, and the asker marked again
+    board.stageOn('undefer-day-come', 't1', (task) => ({ ...task, deferred: null }));
+    await expect(moveToOpen(page, 't1')).toBeEnabled({ timeout: 10_000 });
+    await moveToOpen(page, 't1').click();
+    const moved = Date.now() + 2_000;
+    await expect.poll(() => deferLines(c).length, { timeout: Math.max(1, moved - Date.now()) }).toBe(3);
+    expect(lineOf(deferLines(c)[2]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'undefer', task: 't1' });
+    await expect.poll(() => boardTabs(page), { timeout: Math.max(1, moved - Date.now()) }).toEqual(['Open2', 'Later0', 'Closed']);
+    await expect(blocking).toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 5_000 });
+    await expect(row.getByRole('img', { name: TASK_FOR_YOU })).toHaveText(TASK_MARK, { timeout: 5_000 });
+
+    // a Done pressed after both deferrals carries the card's box, ticked (nothing staged: judged by the line heard)
+    await expect(cardBox).toBeChecked();
+    await expect(cardButton(page, 't1', 'Done')).toBeEnabled({ timeout: 10_000 });
+    await cardButton(page, 't1', 'Done').click();
+    await expect.poll(() => board.acts().filter((call) => lineOf(call).act === 'done').length, { timeout: 10_000 }).toBe(1);
+    expect(lineOf(board.acts().filter((call) => lineOf(call).act === 'done')[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'done', task: 't1', revision: 1, text: '', wake: true });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s Defer, the rest: No date failed and offered again as the same bytes, then under Later undated; an address at it opens under Later; a Done on it closes it; Tomorrow and Next week send the days the menu showed; until-past, stale and closed each said where K50 says (B8: E.j; K45, K50, K52)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'defer-no-date', set: 8 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    // two needed tasks more, the same asker's, for the choices no step describes (each left not sent)
+    board.changed('defer-no-date', 'before', 3, (tasks) => {
+      tasks.t3 = { ...structuredClone(tasks.t2!), id: 't3', title: 'Rotate the staging key' };
+      tasks.t4 = { ...structuredClone(tasks.t2!), id: 't4', title: 'Renew the certificate' };
+    });
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open4', 'Later0', 'Closed']);
+
+    // No date, at once, failed by the door and offered again: the second line the first, byte for byte
+    await taskRow(page, 't2').getByRole('button').first().click();
+    board.stageOn('defer-no-date', 't2');
+    board.fail(1);
+    await openDeferMenu(page, 't2');
+    await deferMenu(page, 't2').locator('[data-task-defer="no-date"]').click();
+    await expect(taskCard(page, 't2').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
+    await cardButton(page, 't2', 'Send again').click();
+    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(2);
+    const [first, second] = board.acts();
+    expect(second!.stdin).toBe(first!.stdin);
+    expect(lineOf(second!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't2', revision: 1, text: '', until: null, wake: null });
+    await expect(deferredLine(page, 't2')).toHaveAttribute('data-task-deferred', '', { timeout: 10_000 });
+    await expect(deferredLine(page, 't2')).toContainText('Deferred, no date');
+    await expect(taskCard(page, 't2').locator('[data-task-event="deferred"]')).toContainText(youDeferred('deferred it, no date'));
+    await boardTab(page, 'Later').click();
+    await expect(taskRow(page, 't2').locator('[data-task-until]')).toHaveText('no date');
+
+    // K52: an address at a deferred task opens under Later
+    await boardTab(page, 'Open').click();
+    await taskRow(page, 't3').getByRole('button').first().click();
+    await expect(taskCard(page, 't3')).toBeVisible({ timeout: 10_000 });
+    // the window's own write of its page at t3 landed first, so the address written after it is the one kept
+    await expect.poll(() => storedPage(page), { timeout: 10_000 }).toEqual({ kind: 'taskBoard', task: 't3' });
+    value(await invoke(page, 'layout.set', { key: 'destination', value: { version: 1, destination: { kind: 'taskBoard', task: 't2' } } }));
+    await expect.poll(() => storedPage(page), { timeout: 10_000 }).toEqual({ kind: 'taskBoard', task: 't2' });
+    await reloaded(page);
+    await expect(taskCard(page, 't2')).toBeVisible({ timeout: 30_000 });
+    await expect(boardTab(page, 'Later')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+    await expect(taskRow(page, 't2')).toBeVisible();
+
+    // a Done on a deferred card closes it as from Open
+    board.stageOn('done-on-a-deferred', 't2');
+    await noteField(page, 't2').fill('rotated');
+    await cardButton(page, 't2', 'Done').click();
+    await expect(taskCard(page, 't2').locator('[data-task-closing="done"]')).toContainText('Done by you', { timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'done', task: 't2', revision: 1, text: 'rotated', wake: null });
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open3', 'Later0', 'Closed']);
+
+    // Tomorrow and Next week: each one line, the day the menu showed beside the choice
+    await boardTab(page, 'Open').click();
+    for (const [id, choice] of [['t3', 'tomorrow'], ['t4', 'next-week']] as const) {
+      await taskRow(page, id).getByRole('button').first().click();
+      const before = board.acts().length;
+      const days = menuDays();
+      const day = choice === 'tomorrow' ? days.tomorrow : days.nextWeek;
+      await openDeferMenu(page, id);
+      await expect(deferMenu(page, id).locator(`[data-task-defer="${choice}"]`)).toHaveText(`${choice === 'tomorrow' ? 'Tomorrow' : 'Next week'}${weekdayWords(day)}`);
+      await deferMenu(page, id).locator(`[data-task-defer="${choice}"]`).click();
+      await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(before + 1);
+      expect(lineOf(board.acts().at(-1)!), choice).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: id, revision: 1, text: '', until: day, wake: null });
+      await expect(taskCard(page, id).locator('[data-task-not-sent]'), 'no step describes it').toBeVisible({ timeout: 10_000 });
+    }
+
+    // until-past, on the card (K50): a day typed before the field's earliest is the door's to refuse
+    await taskRow(page, 't1').getByRole('button').first().click();
+    board.stageOn('defer-until-past', 't1');
+    await deferTo(page, 't1', '2026-11-26');
+    await expect(taskCard(page, 't1').locator('[data-task-stale]')).toHaveText(UNTIL_PAST, { timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 1, text: '', until: '2026-11-26', wake: null });
+    await expect(taskRow(page, 't1'), 'still under Open').toBeVisible();
+
+    // stale, on the card: t1 revised from outside to revision 2, which the card reads before its Defer; the step finds 1
+    const reads = board.heard().length;
+    board.edit((tasks) => void (tasks.t1!.revision = 2));
+    await expect.poll(() => board.heard().length, { timeout: 10_000 }).toBeGreaterThan(reads + 1);
+    await page.waitForTimeout(1_000);
+    // a note typed, which the deferral carries and the stale answer leaves in the field (the pin's step carries none: its
+    // line is staged with this note)
+    const STALE_NOTE = 'not before the audit';
+    board.stageOn('defer-stale', 't1', undefined, (stdin) => stdin.replace('"text":""', `"text":${JSON.stringify(STALE_NOTE)}`));
+    await noteField(page, 't1').fill(STALE_NOTE);
+    await deferTo(page, 't1', PIN_DAY);
+    await expect(taskCard(page, 't1').locator('[data-task-stale]')).toHaveText(DEFER_STALE, { timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'defer', task: 't1', revision: 2, text: STALE_NOTE, until: PIN_DAY, wake: null });
+    await expect(noteField(page, 't1'), 'the note kept in the field').toHaveValue(STALE_NOTE);
+    await noteField(page, 't1').fill(''); // the closed case's line, as the pin's, carries none
+
+    // closed, at the list's head (K15): t1 at revision 2 again, which the door finds done
+    const again = board.heard().length;
+    board.edit((tasks) => void (tasks.t1!.revision = 2));
+    await expect.poll(() => board.heard().length, { timeout: 10_000 }).toBeGreaterThan(again + 1);
+    await page.waitForTimeout(1_000);
+    board.stageOn('defer-closed', 't1');
+    await deferTo(page, 't1', PIN_DAY);
+    await expect(boardPage(page).locator('[data-task-second="t1"]')).toHaveText('t1 was already completed', { timeout: 10_000 });
+    expect(lineOf(board.acts().at(-1)!)).toMatchObject({ act: 'defer', task: 't1', revision: 2, until: PIN_DAY });
+    expect(board.task('t1').state).toBe('done');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The daemon this launch's main started for its profile (`mawsd run --private --dir <profile>/mawsd`, main's link to
+  // the machine, the one the board's commands ride): ended by its clean stop, as a daemon restarts, and started again by
+  // main's transports; its new pid once it runs
+  const profileDaemon = (c: Case) => {
+    const found = processesNaming(join(c.maws.userData, 'mawsd')).filter((entry) => entry.command.includes(' run --private --dir '));
+    return found.length === 1 ? found[0]!.pid : null;
+  };
+  async function daemonRestarted(c: Case): Promise<void> {
+    const pid = profileDaemon(c);
+    expect(pid, 'the profile’s one mawsd').not.toBeNull();
+    process.kill(pid!, 'SIGTERM');
+    await expect.poll(() => profileDaemon(c), { timeout: 30_000, message: 'the daemon started again' }).not.toBe(pid);
+    await expect.poll(() => profileDaemon(c), { timeout: 30_000 }).not.toBeNull();
+  }
+
+  test('the Task Board’s B8 on the present connection: Later picked and the connection dropped, its first read held, the tabs are three and the task under Later with no Defer and no Move to Open; released at 8 both are back; the daemon restarted at 7, the tabs are two, Open picked, the task under it and counted, its card drawing no deferral, and no line carries one (B8: E.i, E.k; L16, L20)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'defer-blocking-wake-null', side: 'after', set: 8, held: true }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    await expect(tasksRow(page).locator('[data-tasks-count="muted"]'), 'the deferred blocking task not counted').toHaveText('1 open task', { timeout: 30_000 });
+    await openBoard(page);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open1', 'Later1', 'Closed']);
+    await boardTab(page, 'Later').click();
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await expect(moveToOpen(page, 't1')).toBeEnabled({ timeout: 15_000 });
+    await expect(cardButton(page, 't1', 'Defer'), 'at 8 a card offers Defer').toBeEnabled();
+
+    // dropped, and the new connection's first read held: nothing hidden, nothing offered (L16, L20)
+    board.hold(true);
+    await daemonRestarted(c);
+    await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0, { timeout: 10_000 });
+    await expect(moveToOpen(page, 't1')).toHaveCount(0);
+    // the new daemon tells the window the board is on once its switch answers, a moment after the link (its spine's load)
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open1', 'Later1', 'Closed']);
+    await expect(boardTab(page, 'Later')).toHaveAttribute('aria-selected', 'true');
+    await expect(taskRow(page, 't1')).toBeVisible();
+    await expect(deferredLine(page, 't1')).toContainText(`Deferred until ${weekdayWords(PIN_DAY)}`);
+    // released from a door at 8: the acts are offered again
+    board.hold(false);
+    await expect(moveToOpen(page, 't1')).toBeEnabled({ timeout: 20_000 });
+    await expect(cardButton(page, 't1', 'Defer')).toBeEnabled();
+
+    // the daemon restarted with the stand-in at 7, its first read held, then released
+    board.hold(true);
+    board.set(7);
+    await daemonRestarted(c);
+    await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0, { timeout: 10_000 });
+    await expect.poll(() => boardTabs(page), { timeout: 10_000, message: 'the read drawn still carries deferrals' }).toEqual(['Open1', 'Later1', 'Closed']);
+    board.hold(false);
+    await expect.poll(() => boardTabs(page), { timeout: 20_000 }).toEqual(['Open2', 'Closed']);
+    await expect(boardTab(page, 'Open')).toHaveAttribute('aria-selected', 'true');
+    await expect(taskRow(page, 't1')).toBeVisible();
+    await expect(tasksRow(page).locator('[data-tasks-count="warning"]'), 'counted').toHaveText(`${TASK_MARK}1 blocking task`, { timeout: 35_000 });
+    // its card over 7: no deferred line, no deferral in its history, no Defer
+    await expect(cardButton(page, 't1', 'Done')).toBeEnabled({ timeout: 15_000 });
+    await expect(deferredLine(page, 't1')).toHaveCount(0);
+    await expect(taskCard(page, 't1').locator('[data-task-event="deferred"]')).toHaveCount(0);
+    await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0);
+    expect(await actsOrder(page, 't1')).toEqual(['Decline', 'Comment', 'Done']);
+    expect(deferLines(c), 'no request carries a defer or an undefer').toEqual([]);
+  });
+
+  // The Task Board's B8, M3's Decisions: the app's pictures of the built tabs, Defer and a deferred card for the owner's
+  // eye, each wide (a 1440 px window: the list beside the card) and narrow (a 1000 px window: the card in the list's
+  // place). Each is written under the run's output directory, in `b8-pictures/`, named `app-<width>-<subject>.png`, which
+  // the gate keeps with the run's reports (gate.yml's e2e upload, under --evidence or a failure); none is committed. What
+  // a picture shows is asserted before it is taken.
+  const b8Picture = (page: Page, width: 'wide' | 'narrow', subject: string) =>
+    page.screenshot({ path: join(test.info().project.outputDir, 'b8-pictures', `app-${width}-${subject}.png`), animations: 'disabled', caret: 'hide' });
+
+  test('the Task Board’s pictures for the owner: the three tabs; the row of four acts with Defer’s menu open and with its date field; the menu’s wake box on a stopped asker’s card; Later with a dated and an undated row; a deferred card with its note and Move to Open; a deferral in its history; the board over an older sminos, wide and narrow (B8: E.m)', async () => {
+    test.setTimeout(300_000);
+    // t1 blocking and open; t2 deferred to the pin's day with its note (the pin's `undefer` before); t3 deferred, no date
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'undefer', set: 8 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    board.changed('undefer', 'before', 4, (tasks) => {
+      const t2 = tasks.t2!;
+      const outcome = (t2.outcomes as Record<string, unknown>[])[0]!;
+      tasks.t3 = {
+        ...structuredClone(t2),
+        id: 't3',
+        title: 'Archive the old dashboards',
+        deferred: { at: '2026-11-27T16:12:00.000Z', outcome: 't3.1', seq: 4, text: '', until: null },
+        outcomes: [{ ...structuredClone(outcome), key: 't3.1', seq: 4, at: '2026-11-27T16:12:00.000Z', text: '', deferred: { at: '2026-11-27T16:12:00.000Z', outcome: 't3.1', seq: 4, text: '', until: null } }],
+      };
+    });
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    for (const width of ['wide', 'narrow'] as const) {
+      await sizedTo(c, width);
+      await listAlone(page);
+      await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open1', 'Later2', 'Closed']);
+      // 1: the three tabs, with t1's card where the window lays it beside the list
+      if (width === 'wide') {
+        await taskRow(page, 't1').getByRole('button').first().click();
+        await expect(cardButton(page, 't1', 'Defer')).toBeEnabled({ timeout: 15_000 });
+      }
+      await b8Picture(page, width, '1-three-tabs');
+      if (width === 'narrow') await taskRow(page, 't1').getByRole('button').first().click();
+
+      // 2: the row of four acts with Defer's menu open (a running asker: no box), and 3: with its date field
+      await expect.poll(() => actsOrder(page, 't1'), { timeout: 15_000 }).toEqual(['Decline', 'Defer', 'Comment', 'Done']);
+      await openDeferMenu(page, 't1');
+      await expect(deferMenu(page, 't1').locator('[data-task-defer]')).toHaveCount(4);
+      await expect(deferMenu(page, 't1').locator('[data-task-defer-wake]')).toHaveCount(0);
+      await b8Picture(page, width, '2-acts-and-defer-menu');
+      await pickDay(page, 't1', PIN_DAY);
+      await expect(pickedDefer(page, 't1')).toBeEnabled();
+      await b8Picture(page, width, '3-defer-date-field');
+      await page.keyboard.press('Escape');
+      await expect(deferMenu(page, 't1')).toHaveCount(0);
+
+      // 4: the menu's wake box, the asker stopped and woken, so the card draws its own box
+      board.targets(BOARD_STOPPED);
+      await expect(taskCard(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' })).toBeChecked({ timeout: 10_000 });
+      await openDeferMenu(page, 't1');
+      await expect(deferWake(page, 't1')).toHaveAttribute('aria-checked', 'false');
+      await b8Picture(page, width, '4-defer-menu-wake-box');
+      await page.keyboard.press('Escape');
+      await expect(deferMenu(page, 't1')).toHaveCount(0);
+      board.targets(BOARD_RUNNING);
+      await expect(taskCard(page, 't1').getByRole('checkbox')).toHaveCount(0, { timeout: 10_000 });
+
+      // 5: Later with a dated and an undated row
+      await listAlone(page);
+      await boardTab(page, 'Later').click();
+      await expect(taskRow(page, 't2').locator('[data-task-until]')).toHaveText(`until ${shortDayWords(PIN_DAY)}`);
+      await expect(taskRow(page, 't3').locator('[data-task-until]')).toHaveText('no date');
+      await expect.poll(() => boardPage(page).locator('[data-task-row]').evaluateAll((rows) => rows.map((entry) => entry.getAttribute('data-task-row')))).toEqual(['t2', 't3']);
+      await b8Picture(page, width, '5-later-dated-and-undated');
+
+      // 6: a deferred card with its note and Move to Open, and 7: its deferral in the history
+      await taskRow(page, 't2').getByRole('button').first().click();
+      await expect(deferredLine(page, 't2')).toContainText(`Deferred until ${weekdayWords(PIN_DAY)}`, { timeout: 10_000 });
+      await expect(deferredLine(page, 't2')).toContainText('after the release');
+      await expect(moveToOpen(page, 't2')).toBeEnabled({ timeout: 10_000 });
+      await b8Picture(page, width, '6-deferred-card');
+      const event = taskCard(page, 't2').locator('[data-task-event="deferred"]');
+      await expect(event).toContainText(youDeferred(`deferred it until ${shortDayWords(PIN_DAY)}`));
+      await expect(event).toContainText('after the release');
+      await expect(async () => event.scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+      await b8Picture(page, width, '7-deferral-in-history');
+    }
+
+    // 8: the board over an older sminos, the set's version 7: two tabs, the deferred tasks under Open, no Defer
+    board.set(7);
+    for (const width of ['wide', 'narrow'] as const) {
+      await sizedTo(c, width);
+      await listAlone(page);
+      await expect.poll(() => boardTabs(page), { timeout: 15_000 }).toEqual(['Open3', 'Closed']);
+      await taskRow(page, 't2').getByRole('button').first().click();
+      await expect(cardButton(page, 't2', 'Done')).toBeEnabled({ timeout: 15_000 });
+      await expect(cardButton(page, 't2', 'Defer')).toHaveCount(0);
+      await expect(deferredLine(page, 't2')).toHaveCount(0);
+      await b8Picture(page, width, '8-older-sminos');
+    }
+    expect(deferLines(c), 'the pictures sent nothing').toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B8, M6 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M6's Proves; E.v, E.w; K53 to
+  // K59; L36, L38, L39): Dismiss, and who closed a task, in the app over the stand-in at the set's version 9. A daemon of
+  // B8a (set 9 and no `dismisses`) cannot stand in here, the service that says it being in-tree, as M3 found of `defers`:
+  // the unit tests of `takesDismissOf` and the page's routed case cover it.
+  const DISMISS_TITLE = 'Close it as done. Nobody is told.';
+  const DISMISS_FILES = 'A dismissal carries no file. Remove it, or choose Done.';
+  const DISMISS_STALE = 'The task changed before your Dismiss arrived, so nothing was applied. Your note is kept. Read it again, then choose Dismiss.';
+  const ANY_SESSION = 'Any session can reopen it. It is kept for 30 days.';
+  const ASKER_CAN = 'The asker can reopen it. It is kept for 30 days.';
+  /** The row's acts in their order (K53), the attaching's own buttons and the wake's box aside. */
+  const actsOf = (page: Page, id: string) =>
+    taskCard(page, id)
+      .locator('[data-task-acts] button')
+      .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() ?? '').filter((name) => ['Decline', 'Defer', 'Comment', 'Dismiss', 'Done'].includes(name)));
+  const closingOfCard = (page: Page, id: string) => taskCard(page, id).locator('[data-task-closing]');
+  const closedWho = (page: Page, id: string) => taskRow(page, id).locator('[data-task-who]');
+  const dismissLines = (c: Case) => boardOf(c).acts().filter((call) => /"act":"dismiss"/.test(call.stdin));
+  const historyOfCard = (page: Page, id: string) => taskCard(page, id).locator('[data-task-event]');
+  const m6At = (minute: number, second = 0) => `2026-11-27T16:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`;
+  const RELAY = { thread: '7d000000-0000-4000-8000-0000000000b2', session: '5eed0000-0000-4000-8000-0000000000a2', alias: 'relay-fix', project: null };
+  const GAMMA = { thread: '7d000000-0000-4000-8000-0000000000b3', session: '5eed0000-0000-4000-8000-0000000000a3', alias: 'gamma', project: null };
+  const OWN = { thread: '7d000000-0000-4000-8000-0000000000b1', session: BOARD_ASKER, alias: null, project: null }; // the asker itself
+  const SENT_TO_ASKER = (minute: number) => ({ state: 'sent', how: 'notice', at: m6At(minute, 1), session: BOARD_ASKER, agent: null, liveOnly: true, project: null, answer: 'sent' });
+  const RELAY_NOTE = 'Ran it with `harbour migrate`; the log is in [the notes](notes.md).';
+  const OWN_NOTE = 'Rotated it myself; see [the notes](notes.md).';
+  /**
+   * The pin's `dismiss` after (t1 dismissed, t2 open) with a closed task of each closer and a reopened one of each, as the
+   * set's version 9 writes them (the pin's examples' t14 to t16): t3 another session's done, told; t4 the asker's own
+   * done, recorded in `closings`; t5 the person's done; t6 another session's done the person reopened; t7 another
+   * session's done a third session reopened, told, with a comment of that session's after it that told nobody; t8 a
+   * dismissal the person reopened; t9 the asker's own done it reopened itself.
+   */
+  function closersStore(c: Case): void {
+    boardOf(c).changed('dismiss', 'after', 40, (tasks) => {
+      const base = (id: string, title: string, born: number, changes: Record<string, unknown>) => ({ ...structuredClone(tasks.t2!), id, title, born, agentSeq: born, seenSeq: born, ...changes });
+      const done = (key: string, seq: number, minute: number, text: string, by: unknown, send: unknown = null, revision = 1) => ({ at: m6At(minute), by, endedLine: null, form: 5, key, kind: 'done', revision, send, seq, shown: null, text, wake: false });
+      const closed = (seq: number, minute: number, text: string, more: Record<string, unknown>) => ({ at: m6At(minute), how: 'done', seq, text, ...more });
+      tasks.t3 = base('t3', 'Run the harbour migration', 3, { state: 'done', acts: 1, updatedAt: m6At(20), closed: closed(10, 20, RELAY_NOTE, { by: RELAY }), outcomes: [done('t3.1', 10, 20, RELAY_NOTE, RELAY, SENT_TO_ASKER(20))] });
+      tasks.t4 = base('t4', 'Rotate the staging key', 4, { state: 'done', updatedAt: m6At(21), closed: closed(12, 21, OWN_NOTE, { by: OWN }), closings: [closed(12, 21, OWN_NOTE, { by: OWN })] });
+      tasks.t5 = base('t5', 'Renew the certificate', 5, { state: 'done', acts: 1, updatedAt: m6At(22), closed: closed(14, 22, 'Renewed.', {}), outcomes: [{ at: m6At(22), endedLine: null, key: 't5.1', kind: 'done', revision: 1, send: null, seq: 14, shown: null, text: 'Renewed.', wake: false }] });
+      tasks.t6 = base('t6', 'Check the backup', 6, { revision: 2, acts: 1, updatedAt: m6At(24), outcomes: [done('t6.1', 16, 23, 'Checked the backup.', RELAY, SENT_TO_ASKER(23))], reopens: [{ at: m6At(24), seq: 17, text: 'the backup is still old', was: closed(16, 23, 'Checked the backup.', { by: RELAY }) }] });
+      tasks.t7 = base('t7', 'Fix the relay', 7, {
+        revision: 2,
+        acts: 2,
+        agentSeq: 20,
+        seenSeq: 20,
+        updatedAt: m6At(27),
+        outcomes: [done('t7.1', 18, 25, 'Restarted the relay.', RELAY, SENT_TO_ASKER(25)), { at: m6At(26), by: GAMMA, endedLine: null, form: 6, key: 't7.2', kind: 'comment', revision: 2, send: SENT_TO_ASKER(26), seq: 19, shown: null, text: '', wake: false }],
+        comments: [
+          { at: m6At(26), by: { agent: null, alias: 'gamma', session: GAMMA.session }, n: 1, outcome: 't7.2', seq: 19, text: 'the relay still drops packets' },
+          { at: m6At(27), by: { agent: null, alias: 'gamma', session: GAMMA.session }, n: 2, outcome: null, seq: 20, text: 'looking into it' },
+        ],
+      });
+      tasks.t8 = base('t8', 'Merge the docs', 8, { revision: 2, updatedAt: m6At(29), closings: [closed(21, 28, 'already merged', { dismissed: true })], reopens: [{ at: m6At(29), seq: 22, text: 'not merged after all', was: closed(21, 28, 'already merged', { dismissed: true }) }] });
+      tasks.t9 = base('t9', 'Tidy the logs', 9, {
+        revision: 2,
+        agentSeq: 24,
+        seenSeq: 24,
+        updatedAt: m6At(31),
+        closings: [closed(23, 30, 'Tidied them.', { by: OWN })],
+        comments: [{ at: m6At(31), by: { agent: null, alias: null, session: BOARD_ASKER }, n: 1, outcome: null, seq: 24, text: 'one log was missed' }],
+      });
+    });
+  }
+
+  test('the Task Board’s Dismiss: directly before Done on an open card and on a deferred one; pressed with a note, failed and offered again as the same bytes, then the pin’s one line with no wake and no file, and within two seconds the task reads Dismissed with its note and “Nobody was told.”, the list on its tab; the card’s ticked box is not Dismiss’s; a file attached disables it (B8: E.v; K53, K55; L39)', async () => {
+    test.setTimeout(240_000);
+    // t1 blocking and t3 its copy, open; t2 needed and deferred; the asker stopped and woken, so the card draws its box
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'dismiss-deferred', set: 9, targets: BOARD_STOPPED }) });
+    const { page } = c;
+    const board = boardOf(c);
+    board.changed('dismiss-deferred', 'before', 4, (tasks) => void (tasks.t3 = { ...structuredClone(tasks.t1!), id: 't3', title: 'Sign the harbour form', born: 3 }));
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open2', 'Later1', 'Closed']);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await expect(cardButton(page, 't1', 'Dismiss')).toBeEnabled({ timeout: 15_000 });
+    expect(await actsOf(page, 't1'), 'Dismiss directly before Done (K53)').toEqual(['Decline', 'Defer', 'Comment', 'Dismiss', 'Done']);
+    await expect(cardButton(page, 't1', 'Dismiss')).toHaveAttribute('title', DISMISS_TITLE);
+    await expect(taskCard(page, 't1').getByRole('checkbox', { name: 'Wake session 5eed0000' }), 'the card’s box, ticked on a blocking task').toBeChecked();
+
+    // pressed with a note, the door failed: offered again, and the second line the first byte for byte (P11)
+    board.stageOn('dismiss', 't1');
+    board.fail(1);
+    await noteField(page, 't1').fill('already merged');
+    await cardButton(page, 't1', 'Dismiss').click();
+    await expect(taskCard(page, 't1').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
+    await cardButton(page, 't1', 'Send again').click();
+    const by = Date.now() + 2_000;
+    const left = () => Math.max(1, by - Date.now());
+    await expect.poll(() => board.acts().length, { timeout: left() }).toBe(2);
+    const [first, second] = board.acts();
+    expect(second!.stdin).toBe(first!.stdin);
+    expect(second!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
+    expect(lineOf(second!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'dismiss', task: 't1', revision: 1, text: 'already merged' });
+    expect(Object.keys(lineOf(second!)), 'no wake and no files: the box is not Dismiss’s (L39)').toEqual(['v', 'key', 'act', 'task', 'revision', 'text']);
+    // within two seconds: Dismissed, its note, nobody told; the list on Open, the row gone from it
+    await expect(closingOfCard(page, 't1')).toHaveAttribute('data-task-closer', 'dismissed', { timeout: left() });
+    await expect(closingOfCard(page, 't1')).toContainText(/^Dismissed/);
+    await expect(closingOfCard(page, 't1')).toContainText('already merged');
+    await expect(closingOfCard(page, 't1').locator('[data-task-nobody-told]')).toHaveText('Nobody was told.');
+    await expect(closingOfCard(page, 't1').locator('[data-task-sent]')).toHaveCount(0);
+    await expect(boardTab(page, 'Open')).toHaveAttribute('aria-selected', 'true');
+    await expect(taskRow(page, 't1')).toHaveCount(0);
+    expect(board.task('t1').state).toBe('done');
+    await boardTab(page, 'Closed').click();
+    await expect(closedWho(page, 't1')).toHaveText(/^Dismissed · /, { timeout: 10_000 });
+    await expect(closedWho(page, 't1')).toHaveAttribute('data-task-closer', 'dismissed');
+    await boardTab(page, 'Open').click();
+
+    // a file attached: Dismiss disabled, its title saying why; removed, it is pressable again (L39)
+    await taskRow(page, 't3').getByRole('button').first().click();
+    await expect(cardButton(page, 't3', 'Dismiss')).toBeEnabled({ timeout: 15_000 });
+    const shot = pinStaged('shot.png');
+    await taskCard(page, 't3').locator('input[type="file"]').setInputFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: shot.data }]);
+    await expect(taskCard(page, 't3').locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 15_000 });
+    await expect(cardButton(page, 't3', 'Dismiss')).toBeDisabled();
+    await expect(cardButton(page, 't3', 'Dismiss')).toHaveAttribute('title', DISMISS_FILES);
+    await taskCard(page, 't3').getByRole('button', { name: 'Remove shot.png', exact: true }).click();
+    await expect(taskCard(page, 't3').locator('[data-attaching-file]')).toHaveCount(0);
+    await expect(cardButton(page, 't3', 'Dismiss')).toBeEnabled();
+    await expect(cardButton(page, 't3', 'Dismiss')).toHaveAttribute('title', DISMISS_TITLE);
+    // a Done on another such card still carries the card's box, ticked (no step describes it: it is left not sent)
+    await expect(taskCard(page, 't3').getByRole('checkbox', { name: 'Wake session 5eed0000' })).toBeChecked();
+    await cardButton(page, 't3', 'Done').click();
+    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(3);
+    expect(lineOf(board.acts()[2]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'done', task: 't3', revision: 1, text: '', wake: true });
+
+    // the deferred task, from Later: Dismiss before Done; dismissed, it leaves Later and the list stays there
+    await boardTab(page, 'Later').click();
+    await taskRow(page, 't2').getByRole('button').first().click();
+    await expect(cardButton(page, 't2', 'Dismiss')).toBeEnabled({ timeout: 15_000 });
+    expect(await actsOf(page, 't2')).toEqual(['Decline', 'Defer', 'Comment', 'Dismiss', 'Done']);
+    board.stageOn('dismiss-deferred', 't2');
+    await noteField(page, 't2').fill('already merged');
+    await cardButton(page, 't2', 'Dismiss').click();
+    const later = Date.now() + 2_000;
+    const laterLeft = () => Math.max(1, later - Date.now());
+    await expect.poll(() => dismissLines(c).length, { timeout: laterLeft() }).toBe(3);
+    expect(lineOf(dismissLines(c)[2]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'dismiss', task: 't2', revision: 1, text: 'already merged' });
+    await expect(closingOfCard(page, 't2')).toHaveAttribute('data-task-closer', 'dismissed', { timeout: laterLeft() });
+    await expect(closingOfCard(page, 't2')).toContainText('already merged');
+    await expect(boardTab(page, 'Later'), 'the list stays on Later').toHaveAttribute('aria-selected', 'true');
+    await expect(taskRow(page, 't2')).toHaveCount(0);
+    expect(board.task('t2').state).toBe('done');
+    expect(board.task('t2').deferred ?? null, 'the deferral ended with the task').toBeNull();
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s Dismiss refused and on the present connection: stale said on the card with the note kept, closed at the list’s head; while a new connection’s first read is held no card offers Dismiss and a done card offering no Reopen says any session can reopen it; the daemon restarted at 8, no Dismiss, the done card says the asker can, and no line carries a dismissal (B8: E.v, E.w; K57, K58; L36, L39)', async () => {
+    test.setTimeout(300_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'dismiss', set: 9, held: true }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await expect(cardButton(page, 't1', 'Dismiss')).toBeEnabled({ timeout: 15_000 });
+
+    // stale, on the card (K57): t1 revised from outside to revision 2, which the card reads first; the step finds 1. The
+    // note typed is kept (the pin's step carries none: its line is staged with this note)
+    const reads = board.heard().length;
+    board.edit((tasks) => void (tasks.t1!.revision = 2));
+    await expect.poll(() => board.heard().length, { timeout: 10_000 }).toBeGreaterThan(reads + 1);
+    await page.waitForTimeout(1_000);
+    const NOTE = 'not merged yet';
+    board.stageOn('dismiss-stale', 't1', undefined, (stdin) => stdin.replace('"text":""', `"text":${JSON.stringify(NOTE)}`));
+    await noteField(page, 't1').fill(NOTE);
+    await cardButton(page, 't1', 'Dismiss').click();
+    await expect(taskCard(page, 't1').locator('[data-task-stale]')).toHaveText(DISMISS_STALE, { timeout: 10_000 });
+    expect(lineOf(dismissLines(c).at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'dismiss', task: 't1', revision: 2, text: NOTE });
+    await expect(noteField(page, 't1'), 'the note kept in the field').toHaveValue(NOTE);
+    await noteField(page, 't1').fill(''); // the closed case's line, as the pin's, carries none
+
+    // closed, at the list's head (K15): t1 at revision 2 again, which the door finds done
+    const again = board.heard().length;
+    board.edit((tasks) => void (tasks.t1!.revision = 2));
+    await expect.poll(() => board.heard().length, { timeout: 10_000 }).toBeGreaterThan(again + 1);
+    await page.waitForTimeout(1_000);
+    board.stageOn('dismiss-closed', 't1');
+    await cardButton(page, 't1', 'Dismiss').click();
+    await expect(boardPage(page).locator('[data-task-second="t1"]')).toHaveText('t1 was already completed', { timeout: 10_000 });
+    expect(lineOf(dismissLines(c).at(-1)!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'dismiss', task: 't1', revision: 2, text: '' });
+    await expect(closingOfCard(page, 't1')).toHaveAttribute('data-task-closer', 'person', { timeout: 10_000 });
+    await expect(closingOfCard(page, 't1')).toContainText(/^Done by you/);
+    await expect(cardButton(page, 't1', 'Reopen')).toBeEnabled({ timeout: 10_000 });
+    const sent = dismissLines(c).length;
+
+    // the connection dropped and its first read held: the done card offers no Reopen and says any session can reopen it
+    // (K58, its read at 9); an open card offers no Dismiss (L39)
+    board.hold(true);
+    await daemonRestarted(c);
+    await expect(cardButton(page, 't1', 'Reopen')).toHaveCount(0, { timeout: 10_000 });
+    await expect(taskCard(page, 't1')).toContainText(ANY_SESSION, { timeout: 20_000 });
+    await taskRow(page, 't2').getByRole('button').first().click();
+    await expect(taskCard(page, 't2')).toBeVisible({ timeout: 10_000 });
+    await expect(cardButton(page, 't2', 'Dismiss')).toHaveCount(0);
+    // released from a door at 9: offered again
+    board.hold(false);
+    await expect(cardButton(page, 't2', 'Dismiss')).toBeEnabled({ timeout: 20_000 });
+
+    // the daemon restarted with the stand-in at 8: no Dismiss, the row of acts the four of B8a
+    board.hold(true);
+    board.set(8);
+    await daemonRestarted(c);
+    board.hold(false);
+    await expect(cardButton(page, 't2', 'Done')).toBeEnabled({ timeout: 20_000 });
+    await expect(cardButton(page, 't2', 'Dismiss')).toHaveCount(0, { timeout: 15_000 });
+    expect(await actsOf(page, 't2')).toEqual(['Decline', 'Defer', 'Comment', 'Done']);
+    // its done card, its read at 8, offering no Reopen while the next connection's first read is held: today's sentence
+    await boardTab(page, 'Closed').click();
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await expect(cardButton(page, 't1', 'Reopen')).toBeEnabled({ timeout: 15_000 });
+    board.hold(true);
+    await daemonRestarted(c);
+    await expect(cardButton(page, 't1', 'Reopen')).toHaveCount(0, { timeout: 10_000 });
+    await expect(taskCard(page, 't1')).toContainText(ASKER_CAN, { timeout: 20_000 });
+    await expect(taskCard(page, 't1')).not.toContainText('Any session');
+    board.hold(false);
+    expect(dismissLines(c).length, 'no request carries a dismissal after the stale and closed ones').toBe(sent);
+  });
+
+  test('the Task Board says who closed a task: on the Closed row, a closed card’s head and, once reopened, its history; a session’s note as Markdown with what was sent where it was told, its path link opening that session’s file; a dismissal plain with “Nobody was told.”; a session’s told reopen its line on what was sent; over the stand-in at 8 the same, with no Dismiss (B8: E.v, E.w; K54 to K56, K59; L38)', async () => {
+    test.setTimeout(240_000);
+    // the case's session is the asker, whose own done's note (t4) holds a relative path link to its working folder
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'dismiss', side: 'after', set: 9 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    writeFileSync(c.repo.path('notes.md'), '# Rotation notes\n\nThe staging key was rotated at noon.\n');
+    closersStore(c);
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+
+    // the Closed rows (K54)
+    await boardTab(page, 'Closed').click();
+    await expect(closedWho(page, 't3')).toHaveText(/^Done by relay-fix · /, { timeout: 15_000 });
+    await expect(closedWho(page, 't4')).toHaveText(/^Done by session 5eed0000 · /);
+    await expect(closedWho(page, 't5')).toHaveText(/^Done by you · /);
+    await expect(closedWho(page, 't1')).toHaveText(/^Dismissed · /);
+    expect(await Promise.all(['t3', 't4', 't5', 't1'].map((id) => closedWho(page, id).getAttribute('data-task-closer')))).toEqual(['session', 'session', 'person', 'dismissed']);
+
+    // the closed cards (K55)
+    await taskRow(page, 't3').getByRole('button').first().click();
+    const relay = closingOfCard(page, 't3');
+    await expect(relay).toHaveAttribute('data-task-closer', 'session', { timeout: 15_000 });
+    await expect(relay).toContainText(/^Done by relay-fix/);
+    await expect(relay.locator('[data-task-words] code'), 'the note drawn as an agent’s words, Markdown').toHaveText('harbour migrate');
+    await expect(relay.locator('[data-task-sent]')).toHaveText('Sent to session 5eed0000');
+    await expect(relay.locator('[data-task-nobody-told]')).toHaveCount(0);
+    await taskRow(page, 't4').getByRole('button').first().click();
+    const own = closingOfCard(page, 't4');
+    await expect(own).toContainText(/^Done by session 5eed0000/, { timeout: 15_000 });
+    await expect(own.locator('[data-task-sent]'), 'a session’s own done told nobody').toHaveCount(0);
+    await taskRow(page, 't5').getByRole('button').first().click();
+    await expect(closingOfCard(page, 't5')).toHaveAttribute('data-task-closer', 'person', { timeout: 15_000 });
+    await expect(closingOfCard(page, 't5')).toContainText(/^Done by you/);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const dismissal = closingOfCard(page, 't1');
+    await expect(dismissal).toHaveAttribute('data-task-closer', 'dismissed', { timeout: 15_000 });
+    await expect(dismissal).toContainText(/^Dismissed/);
+    await expect(dismissal.locator('[data-task-words]'), 'the person’s own words, plain').toHaveCount(0);
+    await expect(dismissal).toContainText('already merged');
+    await expect(dismissal.locator('[data-task-nobody-told]')).toHaveText('Nobody was told.');
+
+    // after a reopen, the history keeps each closing (K56), and a session's told reopen its line on what was sent (K59)
+    await boardTab(page, 'Open').click();
+    const kinds = (id: string) => historyOfCard(page, id).evaluateAll((events) => events.map((event) => `${event.getAttribute('data-task-event')}:${event.getAttribute('data-task-closer') ?? ''}:${event.querySelector('[data-task-sent]') === null ? '' : 'sent'}`));
+    await taskRow(page, 't6').getByRole('button').first().click();
+    await expect.poll(() => kinds('t6'), { timeout: 15_000 }).toEqual(['closed:session:sent', 'person::']);
+    await expect(historyOfCard(page, 't6').first()).toContainText(/^relay-fix\s*marked it done/);
+    await expect(historyOfCard(page, 't6').first()).toContainText('Checked the backup.');
+    await taskRow(page, 't7').getByRole('button').first().click();
+    await expect.poll(() => kinds('t7'), { timeout: 15_000 }).toEqual(['closed:session:sent', 'agent::sent', 'agent::']);
+    await expect(historyOfCard(page, 't7').nth(1)).toContainText('the relay still drops packets');
+    await expect(historyOfCard(page, 't7').nth(1).locator('[data-task-sent]')).toHaveText('Sent to session 5eed0000');
+    await taskRow(page, 't8').getByRole('button').first().click();
+    await expect.poll(() => kinds('t8'), { timeout: 15_000 }).toEqual(['closed:dismissed:', 'person::']);
+    await expect(historyOfCard(page, 't8').first()).toContainText(/^You\s*dismissed it/);
+    await expect(historyOfCard(page, 't8').first()).toContainText('already merged');
+    await expect(historyOfCard(page, 't8').nth(1)).toContainText(/^You\s*reopened it/);
+    await taskRow(page, 't9').getByRole('button').first().click();
+    await expect.poll(() => kinds('t9'), { timeout: 15_000 }).toEqual(['closed:session:', 'agent::']);
+    await expect(historyOfCard(page, 't9').first()).toContainText(/^session 5eed0000\s*marked it done/);
+
+    // over the stand-in at 8 (an older sminos, which hands on what the store holds): the same closers, and no Dismiss
+    await taskRow(page, 't2').getByRole('button').first().click();
+    await expect(cardButton(page, 't2', 'Dismiss')).toBeEnabled({ timeout: 15_000 });
+    board.set(8);
+    await expect(cardButton(page, 't2', 'Dismiss')).toHaveCount(0, { timeout: 20_000 });
+    await expect(cardButton(page, 't2', 'Done')).toBeEnabled();
+    await boardTab(page, 'Closed').click();
+    for (const [id, who, closer] of [['t3', /^Done by relay-fix · /, 'session'], ['t4', /^Done by session 5eed0000 · /, 'session'], ['t1', /^Dismissed · /, 'dismissed']] as const) {
+      await expect(closedWho(page, id)).toHaveText(who, { timeout: 15_000 });
+      await taskRow(page, id).getByRole('button').first().click();
+      await expect(closingOfCard(page, id)).toHaveAttribute('data-task-closer', closer, { timeout: 15_000 });
+    }
+    await expect(closingOfCard(page, 't1').locator('[data-task-nobody-told]')).toHaveText('Nobody was told.');
+
+    // in the app, a path link in a session's note opens that session's file, as a link in its comment does (B7c)
+    await taskRow(page, 't4').getByRole('button').first().click();
+    const link = closingOfCard(page, 't4').locator('[data-task-words] [data-chip="path"][data-path="notes.md"]');
+    await expect(link).toBeVisible({ timeout: 15_000 });
+    await link.click();
+    const viewer = page.locator('[data-file-viewer][data-path$="/notes.md"]');
+    await expect(viewer, 'the closer’s notes in the transcript’s viewer').toBeVisible({ timeout: 20_000 });
+    await expect(viewer).toContainText('The staging key was rotated at noon.', { timeout: 20_000 });
+    expect(dismissLines(c), 'nothing here sent a dismissal').toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B8, M6's Decisions: the app's pictures of the built Dismiss and of tasks a session closed, for the
+  // owner's eye, wide and narrow, beside M3's in `b8-pictures/`, named `app-<width>-m6-<n>-<subject>.png`. What a picture
+  // shows is asserted before it is taken.
+  test('the Task Board’s pictures for the owner: the row of five acts; Dismiss disabled with a file attached; the Closed tab with a session’s done, a dismissal and the person’s done; a session’s closed card with its note’s path link; a dismissed card; the histories of a session’s done and of a dismissal reopened; the board over an older sminos, wide and narrow (B8: E.w)', async () => {
+    test.setTimeout(300_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'dismiss', side: 'after', set: 9 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    closersStore(c);
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    const shot = pinStaged('shot.png');
+    for (const width of ['wide', 'narrow'] as const) {
+      await sizedTo(c, width);
+      await listAlone(page);
+      // 1: the row of five acts on an open card (a running asker: no box)
+      await taskRow(page, 't2').getByRole('button').first().click();
+      await expect(cardButton(page, 't2', 'Dismiss')).toBeEnabled({ timeout: 15_000 });
+      expect(await actsOf(page, 't2')).toEqual(['Decline', 'Defer', 'Comment', 'Dismiss', 'Done']);
+      await b8Picture(page, width, 'm6-1-acts');
+      // 2: Dismiss disabled with a file attached, its title saying why
+      await taskCard(page, 't2').locator('input[type="file"]').setInputFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: shot.data }]);
+      await expect(taskCard(page, 't2').locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 15_000 });
+      await expect(cardButton(page, 't2', 'Dismiss')).toBeDisabled();
+      await expect(cardButton(page, 't2', 'Dismiss')).toHaveAttribute('title', DISMISS_FILES);
+      await expect(async () => cardButton(page, 't2', 'Dismiss').scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+      await b8Picture(page, width, 'm6-2-dismiss-disabled');
+      await taskCard(page, 't2').getByRole('button', { name: 'Remove shot.png', exact: true }).click();
+      await expect(taskCard(page, 't2').locator('[data-attaching-file]')).toHaveCount(0);
+
+      // 3: the Closed tab, a session's done, a dismissal and the person's done among its rows
+      await listAlone(page);
+      await boardTab(page, 'Closed').click();
+      await expect(closedWho(page, 't3')).toHaveText(/^Done by relay-fix · /, { timeout: 15_000 });
+      await expect(closedWho(page, 't1')).toHaveText(/^Dismissed · /);
+      await expect(closedWho(page, 't5')).toHaveText(/^Done by you · /);
+      await b8Picture(page, width, 'm6-3-closed-tab');
+
+      // 4: a session's closed card, its note holding a path link, and what was sent; 5: a dismissed card
+      await taskRow(page, 't3').getByRole('button').first().click();
+      await expect(closingOfCard(page, 't3')).toContainText(/^Done by relay-fix/, { timeout: 15_000 });
+      // its writer's session is not this Mac's, so its relative path link is drawn refused, saying so (B7c)
+      await expect(closingOfCard(page, 't3').locator('[data-task-words] a[data-link-refused]')).toHaveAttribute('title', 'Its session isn’t on this Mac');
+      await expect(closingOfCard(page, 't3').locator('[data-task-sent]')).toBeVisible();
+      await b8Picture(page, width, 'm6-4-closed-by-session');
+      if (width === 'narrow') {
+        await listAlone(page);
+        await boardTab(page, 'Closed').click();
+      }
+      await taskRow(page, 't1').getByRole('button').first().click();
+      await expect(closingOfCard(page, 't1').locator('[data-task-nobody-told]')).toBeVisible({ timeout: 15_000 });
+      await b8Picture(page, width, 'm6-5-dismissed-card');
+
+      // 6: a session's done reopened by a third session: K56's line, then its comment with K59's; 7: a dismissal reopened
+      for (const [id, subject, first] of [['t7', 'm6-6-history-session-done-reopened', /^relay-fix\s*marked it done/], ['t8', 'm6-7-history-dismissed-reopened', /^You\s*dismissed it/]] as const) {
+        await listAlone(page);
+        await taskRow(page, id).getByRole('button').first().click();
+        const events = historyOfCard(page, id);
+        await expect(events.first()).toContainText(first, { timeout: 15_000 });
+        if (id === 't7') await expect(events.nth(1).locator('[data-task-sent]')).toBeVisible();
+        await expect(async () => events.last().scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+        await b8Picture(page, width, subject);
+      }
+    }
+
+    // 8: the board over an older sminos, the set's version 8: an open card's four acts, no Dismiss, beside (wide) the
+    // Closed tab's rows as the store holds them
+    board.set(8);
+    for (const width of ['wide', 'narrow'] as const) {
+      await sizedTo(c, width);
+      await listAlone(page);
+      await taskRow(page, 't2').getByRole('button').first().click();
+      await expect(cardButton(page, 't2', 'Done')).toBeEnabled({ timeout: 15_000 });
+      await expect(cardButton(page, 't2', 'Dismiss')).toHaveCount(0, { timeout: 20_000 });
+      expect(await actsOf(page, 't2')).toEqual(['Decline', 'Defer', 'Comment', 'Done']);
+      if (width === 'wide') {
+        await boardTab(page, 'Closed').click();
+        await expect(closedWho(page, 't3')).toHaveText(/^Done by relay-fix · /, { timeout: 15_000 });
+        await expect(closedWho(page, 't1')).toHaveText(/^Dismissed · /);
+      }
+      await b8Picture(page, width, 'm6-8-older-sminos');
+    }
+    expect(dismissLines(c), 'the pictures sent nothing').toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B9, M3 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3's Proves; Q.k, Q.m, K61,
+  // N17, N22): a link's copy in the app, over the stand-in at the set's version 11. The case's session is the body's asker,
+  // so a relative path link opens the file itself in the transcript's viewer, as it is now, and K61's control beside it
+  // opens the copy, as it was; a task another session asked, which this window holds no record of, opens its relative
+  // link's copy on the link's own press. A copy's bytes are one `task file` of the stand-in's, which the service holds.
+  const B9_OTHER = '5eed0000-0000-4000-8000-0000000000b9'; // an asker this window holds no session of
+  const b9Copies = () => {
+    const pictureOf = (tail: string) => Buffer.concat([media('console.png').data, Buffer.from(tail)]);
+    return {
+      REPORT: linkedCopy('docs/report.md', LINKED_REPORT),
+      LOG: linkedCopy('run.log', LINKED_LOG),
+      PAPER: linkedCopy('paper.pdf', LINKED_PDF),
+      TODAY: linkedCopy('shots/today.png', pictureOf('today'), 'image/png'),
+      CLIP: linkedMedia('run.mp4', 'clip.mp4'),
+    };
+  };
+  const b9Seed = (c: Case) => {
+    const copies = b9Copies();
+    const { REPORT, LOG, PAPER, TODAY, CLIP } = copies;
+    // the files themselves as they are now: the report changed since its copy was made
+    mkdirSync(c.repo.path('docs'), { recursive: true });
+    writeFileSync(c.repo.path('docs/report.md'), `${LINKED_REPORT}A line added after the copy.\n`);
+    holdLinked(boardHome(c.store), [REPORT, LOG, PAPER, TODAY, CLIP]);
+    storeWithFiles(boardHome(c.store), [], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: 'Read [the report](docs/report.md#L3), and the [paper](paper.pdf). [Gone](notes/gone.md).\n\n![the console today](shots/today.png)',
+        files: [],
+        links: [REPORT, PAPER, TODAY].map((copy) => linkRecordOf(copy)),
+        comments: [{ at: '2026-12-06T14:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [], links: [linkRecordOf(CLIP)], n: 1, outcome: null, seq: 2, text: 'The [recording](clip.mp4) of the run.' }],
+      });
+      Object.assign(tasks.t2!, { askers: [{ agent: null, alias: 'elsewhere', session: B9_OTHER, thread: null }], body: 'The [log](run.log) of the run.', links: [linkRecordOf(LOG)] });
+    });
+    return copies;
+  };
+  const copyReads = (c: Case, id: string) => boardOf(c).heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
+
+  test('the Task Board’s linked copies: a relative link opens the file as it is now and its control the copy as it was; a picture’s copy placed and a recording’s playing through the files’ road; another kind saved; a writer not here opens the copy on the link’s own press (B9: Q.k)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const { REPORT, PAPER, TODAY, CLIP } = b9Seed(c);
+    // main's downloads of the window's own session, seen and cancelled: the save reaches main and asks no dialog here
+    await c.maws.app.evaluate(({ session }) => {
+      const seen: string[] = [];
+      (globalThis as unknown as { b9Downloads: string[] }).b9Downloads = seen;
+      session.defaultSession.on('will-download', (_event, item) => {
+        seen.push(item.getFilename());
+        item.cancel();
+      });
+    });
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const body = card.locator('[data-task-markdown]');
+    // the picture placed from its copy, read through the files' road
+    const placed = body.locator(`[data-attached-as="placed"][data-attached-file="${TODAY.id}"] img`);
+    await expect(placed).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(await placed.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([160, 90]);
+    expect(copyReads(c, REPORT.id), 'no copy read before a press').toBe(0);
+    // K61's control: the copy, as it was
+    const control = taskCard(page, 't1').locator('[data-task-markdown] [data-linked-copy-control]').first();
+    await expect(control).toHaveAttribute('aria-label', /^Open the copy made /, { timeout: 15_000 });
+    await control.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+    await expect(dialog).not.toContainText('A line added after the copy.');
+    await expect(dialog).toContainText(/Copied Dec [67], /);
+    expect(copyReads(c, REPORT.id)).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // another kind, through its control: saved, main's download of its name started
+    await taskCard(page, 't1').locator(`[data-task-markdown] [data-linked-copy="${PAPER.id}"]`).click();
+    await expect.poll(() => c.maws.app.evaluate(() => (globalThis as unknown as { b9Downloads: string[] }).b9Downloads), { timeout: 15_000 }).toEqual(['paper.pdf']);
+    await expect(dialog).toHaveCount(0);
+    // a comment's recording, through its control: plays, read through the files' road
+    const words = taskCard(page, 't1').locator('[data-task-event="agent"]');
+    await words.locator(`[data-linked-copy="${CLIP.id}"]`).click();
+    const video = dialog.locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    // a task another session asked: its relative link opens the copy on its own press, and no control stands beside it
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const other = taskCard(page, 't2').locator('[data-task-markdown]');
+    await expect(other.locator('[data-linked-copy-control]')).toHaveCount(0, { timeout: 15_000 });
+    const own = other.getByRole('button', { name: 'log', exact: true });
+    await expect(own).toHaveAttribute('title', /^Opens a copy made /);
+    await own.click();
+    await expect(dialog.locator('pre[data-copy-text]')).toHaveText(LINKED_LOG, { timeout: 15_000 });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // last, t1's link's own press: the file itself, as it is now, in the transcript's viewer
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await taskCard(page, 't1').locator('[data-task-markdown] [data-chip="path"][data-path="docs/report.md"]').click();
+    const viewer = page.locator('[data-file-viewer][data-path$="/docs/report.md"]');
+    await expect(viewer).toBeVisible({ timeout: 20_000 });
+    // at the link's line, 3: a Markdown file opened at a line shows its source, the line flashed (CodeMirror's)
+    await expect(viewer.locator('.cm-flash-line'), 'the report at its third line').toHaveText('# The report', { timeout: 20_000 });
+    await expect(viewer).toContainText('A line added after the copy.', { timeout: 20_000 });
+    await test.info().attach('b9-app-file-itself', { body: await page.screenshot(), contentType: 'image/png' });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s linked copies over the stand-in at the set’s version 10: every link drawn as before B9, and no copy read (B9: Q.m, N17)', async () => {
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 10 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const { REPORT, PAPER, TODAY } = b9Seed(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const body = taskCard(page, 't1').locator('[data-task-markdown]');
+    await expect(body.locator('[data-chip="path"][data-path="docs/report.md"]')).toBeVisible({ timeout: 15_000 });
+    await expect(taskCard(page, 't1').locator('[data-linked-copy]')).toHaveCount(0);
+    await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
+    await page.waitForTimeout(1_000);
+    for (const copy of [REPORT, PAPER, TODAY]) expect(copyReads(c, copy.id), copy.path).toBe(0);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s linked copies on a card kept across a reconnection to a service that gives none: its open reader closed, no link offering a copy, nothing placed from one, and no copy read from before the drop through the new connection’s reads (B9: N17)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11, held: true }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const copies = b9Seed(c);
+    const { REPORT, TODAY } = copies;
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const body = card.locator('[data-task-markdown]');
+    await expect(body.locator(`[data-attached-as="placed"][data-attached-file="${TODAY.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await body.locator(`[data-linked-copy="${REPORT.id}"]`).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+    // every copy's reads (a linked one's and the files' road's are both one `task file` of the stand-in's), before the drop
+    const reads = () => Object.values(copies).map((copy) => `${copy.path} ${copyReads(c, copy.id)}`);
+    const before = reads();
+
+    // dropped and made again over the stand-in at the set's version before B9's, its first read held: the card kept as it was
+    // drawn, its reader closed and nothing of a copy offered
+    board.hold(true);
+    board.set(10);
+    await daemonRestarted(c);
+    await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+    await expect(body, 'the card kept through the drop').toBeVisible();
+    await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
+    await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
+    // the task changes under the card while the new connection's reads are held, so the change reaches the card only by
+    // one of them
+    const RETITLED = 'Log in to the backup console';
+    board.edit((tasks) => void (tasks.t1!.title = RETITLED));
+    await expect(card).not.toContainText(RETITLED);
+    // released: the new connection's reads land on the same card, and still no copy is offered or read
+    board.hold(false);
+    await expect(card, 'the change read on the new connection, on the same card').toContainText(RETITLED, { timeout: 20_000 });
+    await expect(body.locator('[data-chip="path"][data-path="docs/report.md"]')).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(1_500);
+    await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
+    await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
+    expect(reads(), 'no copy read from before the drop').toEqual(before);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B9, M3's Decisions: the app's pictures of the built links for the owner's eye, in a 1440 px window,
+  // under the run's output directory in `b9-pictures/`, named `app-1440-<n>-<subject>.png`; the gate keeps them with the
+  // run's reports (gate.yml's e2e upload, under --evidence or a failure), and none is committed. What a picture shows is
+  // asserted before it is taken.
+  const b9Picture = (page: Page, subject: string) => page.screenshot({ path: join(test.info().project.outputDir, 'b9-pictures', `app-1440-${subject}.png`), animations: 'disabled', caret: 'hide' });
+
+  test('the Task Board’s pictures for the owner: K61’s control beside a link that opens the file; the reader opened from it; a picture placed from its copy; a comment’s control; a writer not here, its link opening the copy (B9: Q.n)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const { CLIP } = b9Seed(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const dialog = page.getByRole('dialog');
+    await expect(card.locator('[data-task-markdown] [data-attached-as="placed"] img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(card.locator('[data-task-markdown] [data-linked-copy-control]').first()).toBeVisible();
+    await b9Picture(page, '1-control-beside-links-and-a-placed-picture');
+    await card.locator('[data-task-markdown] [data-linked-copy-control]').first().hover();
+    await b9Picture(page, '2-control-hovered');
+    await card.locator('[data-task-markdown] [data-linked-copy-control]').first().click();
+    await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+    await b9Picture(page, '3-reader-from-the-control');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    const words = card.locator('[data-task-event="agent"]');
+    await words.scrollIntoViewIfNeeded();
+    await expect(words.locator(`[data-linked-copy="${CLIP.id}"]`)).toBeVisible();
+    await b9Picture(page, '4-comment-with-its-control');
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const own = taskCard(page, 't2').locator('[data-task-markdown]').getByRole('button', { name: 'log', exact: true });
+    await expect(own).toBeVisible({ timeout: 15_000 });
+    await b9Picture(page, '5-writer-not-here-link-opens-the-copy');
+    await own.click();
+    await expect(dialog.locator('pre[data-copy-text]')).toHaveText(LINKED_LOG, { timeout: 15_000 });
+    await b9Picture(page, '6-reader-log');
+    await page.keyboard.press('Escape');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B10, M2 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9, K68 to K72; C.g,
+  // A18): the line under an act says what became of its notice as the reader's `delivery` gives it, over the pin's
+  // `show-delivery` store (t1: one notice of each row of the readers' rule, each delivery printed as the pin's reader
+  // did) and the two picture tasks beside it (test/support/task-board-delivery.ts); a delivery moves no `seq`, so the
+  // window's own reads find it; over the stand-in at 9, a sminos of before B10, every line is master's. And M2's
+  // Decisions: the app's two pictures for the owner's eye, wide (a 1440 px window), in `b10-pictures/`, which the gate
+  // keeps with the run's reports (gate.yml's e2e upload, under --evidence or a failure); none is committed. What a
+  // picture shows is asserted before it is taken.
+  test('the Task Board says what became of a notice: each state’s line with its time, the start that showed one not delivered, and master’s line where the read carries none; a notice owed reads waiting and then delivered within the window’s reading interval with no press; over the stand-in at 9 every line master’s; the pictures (B10: C.g, A18)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: DELIVERY_STEP, set: 11 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    const pictures = pictureStore(Date.now());
+    const pin = pinDeliveries();
+    board.put(pictures.store);
+    board.receipts({ ...pin, ...pictures.receipts });
+    const lines = (id: string) => taskCard(page, id).locator('[data-task-event="person"] [data-task-sent]');
+    const b10Picture = (subject: string) => page.screenshot({ path: join(test.info().project.outputDir, 'b10-pictures', `app-wide-${subject}.png`), animations: 'disabled', caret: 'hide' });
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+
+    // t1: each row of the readers' rule
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await expect(lines('t1')).toHaveCount(9, { timeout: 20_000 });
+    for (const [i, line] of pinLines(pin).entries()) await expect(lines('t1').nth(i), `t1.${i + 1}`).toHaveText(line);
+
+    // t1.7 owed, then the receipt says delivered: within the window's reading interval, no press, nothing sent, the
+    // store unwritten
+    const acts = board.acts().length;
+    const bytes = board.bytes();
+    const at = new Date(Date.now() - 30_000).toISOString().replace(/\.\d{3}Z$/, '.000Z');
+    board.receipts({ ...pin, ...pictures.receipts, 't1.7': { state: 'delivered', at, answer: 'sent' } });
+    // a liveness bound, not a measurement: the window's reading interval (4 s) and a read's own time
+    await expect(lines('t1').nth(6), 'redrawn at a read of the window’s, with no press').toHaveText(deliveredTo(PIN_WHO, at), { timeout: 10_000 });
+    expect(board.acts().length, 'nothing sent to the door').toBe(acts);
+    expect(board.bytes(), 'the store as it was: a delivery writes none').toBe(bytes);
+
+    // the pictures: t2 delivered, woken and shown at a start; t3 no longer waiting, not delivered and waiting
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const want = pictureLines(pictures.receipts);
+    await expect(lines('t2')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of want.t2.entries()) await expect(lines('t2').nth(i), `t2.${i + 1}`).toHaveText(line);
+    await expect(async () => historyOfCard(page, 't2').first().scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+    await b10Picture('1-delivered-woken-shown');
+    await taskRow(page, 't3').getByRole('button').first().click();
+    await expect(lines('t3')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of want.t3.entries()) await expect(lines('t3').nth(i), `t3.${i + 1}`).toHaveText(line);
+    await expect(async () => historyOfCard(page, 't3').first().scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+    await b10Picture('2-waiting-not-delivered-no-longer-waiting');
+
+    // over the stand-in at 9: no `delivery`, every line master's
+    board.set(9);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    for (const [i, line] of MASTER_LINES.entries()) await expect(lines('t1').nth(i), `t1.${i + 1} at 9`).toHaveText(line, { timeout: 15_000 });
+    expect(board.acts().length, 'the case sent nothing to the door').toBe(acts);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

@@ -127,6 +127,7 @@ async function world() {
       secret: secretIn(() => d?.state.current ?? null, log),
       bindings,
       deviceClass: (member, device) => head.state.members.find((x) => x.id === member)?.devices.find((x) => x.id === device)?.class ?? null,
+      hubReads: () => true,
       log,
     });
     const check = (link: PressCheckContext['link']): PressCheckContext => ({

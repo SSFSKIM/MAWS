@@ -5,7 +5,8 @@ turns each item into steps a person does in MAWS on the MacBook, with what they 
 carries M3 and M4. Do part A in one sitting. Parts B and C need the mini and a VM. Part D is run by an agent. Part E is
 proven by tests and is listed for completeness.
 
-**To open Peers:** in a session's side panel, open the **More surfaces** menu (or the "+" menu) and choose **Peers**.
+**To open Peers:** in the session's title bar, open the **…** button (More surfaces) and choose **Peers**; once a tool
+tab is open in the side panel, its **+** menu offers Peers too.
 The steps put the commands a session runs in quotes, typed to that session as a message, for example: *Run:
 `sminos spawn helper - <<< "say hello, then wait for me"`*.
 
@@ -26,13 +27,15 @@ Use any session MAWS runs on the MacBook, called S below. Keep Peers open in its
 6. **Commands and the consent sentence** (in `helper`'s drill-in):
    - `/compact`, Send: `helper` compacts.
    - A command `helper` runs itself (one of its skills, for example), Send: it runs, as when typed in its tab.
-   - `/model`, Send: nothing is sent. The panel says where the model is chosen, with **Open in tab**.
+   - `/model`, Send: nothing is sent. The panel says so in the port's words ("Use the model control"), with **Open in
+     tab**.
    - The sentence a permission card writes when you approve (for example "Yes, allow this"), Send: `helper` receives it
      as plain words, and nothing is approved.
 7. **Open in tab.** Press **Open in tab**: `helper`'s tab opens. Go back to S's panel. *See:* the drill-in reads
    **Open in its tab** with **Go to tab**, and shows no conversation. Close `helper`'s tab again.
-8. **Stopped, from the panel.** Ask an agent to end `helper`'s process (the `claude` process whose command line carries
-   its session id). Wait until `sminos list` reads `helper` as `stopped`.
+8. **Stopped, from the panel.** Stop `helper` with `claude stop <its short id>` (a seat is a Claude Code background
+   session, and killing its process is not enough: Claude Code's daemon resumes it within seconds). Check that it
+   stayed stopped, then wait until `sminos list` reads `helper` as `stopped`.
    *See:* its row reads **Stopped**. Its conversation opens with no Edit on any bubble and no Restore files on any
    receipt. The input reads **Message helper to wake it**.
    - `/compact`, Send: nothing is sent, the draft stays, and the panel reads **Stopped. Send a message to wake it, then
@@ -46,7 +49,7 @@ Use any session MAWS runs on the MacBook, called S below. Keep Peers open in its
      message in the drill-in and Send. *See:* the counting is not stopped and runs to its end. Your message reaches
      `helper` at its next tool round, which it reads and answers before going on, as with a message typed into a
      working session.
-   - With the row reading running (no word, or **Working**), end `helper`'s process and Send at once, before Peers
+   - With the row reading running (no word, or **Working**), stop `helper` (as in 8) and Send at once, before Peers
      reads again. *See:* MAWS starts no engine for `helper` (no new MAWS tab, and `helper`'s sidebar row does not turn
      into a MAWS session). The message goes by the wake (**Recorded: …**).
 10. **Stopped, from the tab.** With `helper` stopped again: the drill-in reads, beside **Open in tab**, **Typing in its
@@ -61,7 +64,7 @@ Use any session MAWS runs on the MacBook, called S below. Keep Peers open in its
 16. **A message whose fate is late.** In a stopped `helper`'s drill-in, Send, and before the answer shows, have another
     session send it a message (`sminos say "@helper hello"`). *See:* your message stays shown as **Recorded: sminos
     delivers it** until your own message is in the conversation, not when the other one arrives.
-17. **A wake reaches only its own session.** Have S run `sminos spawn seat5 - <<< "wait"`, end its process, and open
+17. **A wake reaches only its own session.** Have S run `sminos spawn seat5 - <<< "wait"`, stop it (as in 8), and open
     its drill-in once it reads **Stopped**. Keep the drill-in open. Have S run `sminos retire seat5`, then `sminos spawn
     seat5 - <<< "wait"` again, which fills the seat with a new session. Send from the still-open drill-in. *See:* the
     new `seat5` receives nothing, and the panel shows sminos's refusal in its words.
@@ -91,8 +94,9 @@ Needs a VM whose sminos is 1.84.0 or later.
    the command's line, `far` is under **Started** with the VM's name on its row. It opens in the panel, and a typed
    message is answered. An agent checks `sminos list --org --json`: `far`'s `origin.spawnerSession` is S's session id
    and `by_machine` the MacBook's name.
-11. (cloud) `sminos retire far`. *See:* the row leaves the list once the VM has withdrawn its listing, within a few
-    reads.
+11. (cloud) Retire `far` on its own machine: through its drill-in, ask it to run `sminos retire far` (sminos retires
+    only sessions of the machine it runs on, so the same command from the MacBook is refused). *See:* the row leaves
+    the list once the VM has withdrawn its listing, within a few reads.
 
 ## D. Run by an agent on the MacBook (no clicks)
 

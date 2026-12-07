@@ -120,12 +120,16 @@ import { SessionSafe } from './session-safe';
 import { anyCheckout, type CheckoutSource, type RecordSource, type SessionTarget } from './sources';
 import { EndpointState, type SheetCountedFile } from './state/store';
 import type { PressCheckContext } from './press-check';
+import { decidePress } from './rl10/press';
 import { answeredIn, StoreEngine, syncedIn } from './store/engine';
 import type { StoreKind } from './store/kind';
 import { keptIn } from './fleet/kept';
 import { fleetKinds } from './fleet/kinds';
 import { FleetReader } from './fleet/reader';
 import { QuestionKind } from './question/kind';
+import { MessageKind } from './message/kind';
+import type { HostMessage } from './message/journal';
+import type { WordsDoor } from '@shared/message-store/reply';
 import { secretIn } from './question/secret';
 import type { QuestionSource } from '@shared/sheet/store-source';
 import type { FleetSource } from '@shared/fleet/source';
@@ -209,12 +213,21 @@ export type EndpointOptions = {
    * and joins `store`'s and Fleet View's; `on` false, it says it is off. None, and it does not exist.
    */
   tasks?: TaskStoreOptions;
+  /**
+   * The hosted store's `message` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS2): `mawsd` gives
+   * it only where `MAWS_MESSAGE_STORE` asks for it, or asked for it here once (message-seam.ts). Given, the kind is built,
+   * RL10 hands it each `host` message, and it joins the others; `on` false, it says it is off and empties its journal.
+   * None, and it does not exist, no journal is kept, and no `notify` carries `cause: 'message'`.
+   */
+  message?: MessageOptions;
 };
 
 /** Fleet View's kinds as `mawsd` gives them: the machine's source, and whether they are on (F2's `1`) or off (`0`). */
 export type FleetOptions = { source: FleetSource; on: boolean; timing?: Partial<FleetTiming> };
 /** The `question` kind as `mawsd` gives it: the machine's sheets, and whether it is on (QS2's `1`) or off (`0`). */
 export type QuestionOptions = { source: QuestionSource; on: boolean };
+/** The `message` kind as `mawsd` gives it: whether it is on (MS2's `1`) or off (`0`), and the words door a reply reaches (MS12). */
+export type MessageOptions = { on: boolean; door: WordsDoor };
 
 /** A read of the hub's org state: whether it listed the machine, and whether it caught up with the hub's head (org-sync.ts). */
 type SyncRead = Awaited<ReturnType<typeof syncAndPromote>>;
@@ -331,6 +344,8 @@ export class Endpoint implements EndpointModule {
   readonly #tasks: TaskKind | null;
   /** The `question` kind, where `mawsd` gave it (H4, QS2); else null. */
   readonly #question: QuestionKind | null;
+  /** The `message` kind, where `mawsd` gave it (H5, MS2); else null. */
+  readonly #message: MessageKind | null;
   /** The machine's `defaultMode`, which a `settings` ceiling reads (the user's settings, or a suite's). */
   readonly #settingsMode: () => string;
   /** What `start` subscribed to on mawsd's seam, let go at `stop`. */
@@ -448,6 +463,7 @@ export class Endpoint implements EndpointModule {
             },
             now: this.deps.now,
             log,
+            hubReads: () => this.hub.capabilities.includes(RL1_CAPABILITIES.storeWaits), // H5 (MS1, MS14)
           });
     // The hosted store: its engine exists only where a kind was given, and the hello says `store` only then
     // H4: the `question` kind, where mawsd gave it: the machine's sheets, whose it is by the records RL10 holds
@@ -473,9 +489,42 @@ export class Endpoint implements EndpointModule {
               const org = this.#org;
               return org?.ready ? (org.head().state.members.find((m) => m.id === member)?.devices.find((d) => d.id === device)?.class ?? null) : null;
             },
+            hubReads: () => this.hub.capabilities.includes(RL1_CAPABILITIES.storeWaits), // H5 (MS1, MS14)
             log,
           });
-    const kinds = [...(options.store?.kinds ?? []), ...(fleet === undefined ? [] : fleetKinds(this.#fleet)), ...(this.#tasks === null ? [] : [this.#tasks]), ...(this.#question === null ? [] : [this.#question.kind])];
+    // H5: the `message` kind, where mawsd gave it: the journal RL10 feeds, whose a stream is by the records RL10 holds
+    const message = options.message;
+    this.#message =
+      message === undefined
+        ? null
+        : new MessageKind({
+            on: message.on,
+            door: message.door,
+            records: {
+              recordOf: (session) => this.rl10.members.recordOf(session),
+              projectOf: (session) => this.rl10.members.get(session)?.project ?? null,
+              linked: () => this.rl10.members.linked(),
+              onSeen: (listener) => this.rl10.members.onSeen(listener),
+            },
+            machineOwners: () => this.#ownersRead(),
+            machineName: () => (this.#state?.enrolled ? (this.#state.enrollment?.name ?? null) : null),
+            journalDir: () => {
+              const state = this.#state;
+              const of = state?.refusing === null ? state.storeOf() : null;
+              return of === null ? null : state!.messageJournalDir(of);
+            },
+            removeJournal: () => this.#state?.removeMessages(),
+            hubReads: () => this.hub.capabilities.includes(RL1_CAPABILITIES.storeWaits),
+            now: this.deps.now,
+            log,
+          });
+    const kinds = [
+      ...(options.store?.kinds ?? []),
+      ...(fleet === undefined ? [] : fleetKinds(this.#fleet)),
+      ...(this.#tasks === null ? [] : [this.#tasks]),
+      ...(this.#question === null ? [] : [this.#question.kind]),
+      ...(this.#message === null ? [] : [this.#message.kind]),
+    ];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
     // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the
     // ranks every other decision reads, the sheet's standing over the same records and bindings, a thread's over Fleet
@@ -503,11 +552,16 @@ export class Endpoint implements EndpointModule {
       },
       // FV2: a thread's standing reads the reader's listing and the endpoint's own record of each session's lane
       channel: this.#fleet === null ? undefined : { ranks: pressRanks, threads: this.#fleet, lane: (session) => this.rl10.members.recordOf(session)?.lane ?? null },
+      // H5 (MS11): a reply's standing reads the endpoint's own record of the session, either lane, and the machine's owners
+      converse: { machineOwners: () => this.#ownersRead(), records: { recordOf: (session) => this.rl10.members.recordOf(session), linked: () => this.rl10.members.linked() } },
       kind: (name) => byName.get(name) ?? null,
       now: this.deps.now,
       log,
       judgedMs: options.store?.timing?.judgedMs ?? STORE_TIMING.judgedMs,
     };
+    // H5 (MS13): `press?` is judged on the same context but for its look at the link, which changes nothing: an ask makes
+    // no store call, and the engine's `link()` resumes a paused link it finds listed again, which asks passes and a sweep
+    const heldCheck: PressCheckContext = { ...check, link: () => this.store?.peekLink() ?? null };
     this.store =
       kinds.length === 0
         ? null
@@ -541,6 +595,9 @@ export class Endpoint implements EndpointModule {
         welcome: ({ generation, capabilities }) => {
           this.links.hub = { connected: true, generation };
           this.store?.welcomed(capabilities); // the hosted store: `store-ready` to a hub that keeps one
+          this.#message?.hubMoved(); // H5 (MS1): whether this welcome lists `store-waits` is in the message kind's stamp
+          this.#question?.hubMoved(); // H5 (MS14): and in the question kind's and the board's, whose statuses say what waits only then
+          this.#tasks?.hubMoved();
           this.#reach?.judge(); // C6.4 (R6): the link is up
           this.rl10.hubWelcomed();
           this.registry.hubWelcomed();
@@ -550,6 +607,9 @@ export class Endpoint implements EndpointModule {
         },
         ended: () => {
           this.store?.ended();
+          this.#message?.hubMoved(); // H5 (MS1): no welcome, no `store-waits`
+          this.#question?.hubMoved();
+          this.#tasks?.hubMoved();
           this.notifier.ended(); // C6.3 (V16): what is in flight on it is told again at the next welcome
           this.links.hub = { connected: false };
           this.#reach?.judge(); // C6.4 (R6): the link ended, so the phone reaches nothing here
@@ -588,8 +648,8 @@ export class Endpoint implements EndpointModule {
       store: { read: () => this.#state?.notified ?? {}, write: (file) => this.#state?.setNotified(file) },
       // C6.3 (V17): what the hub holds of each sheet, only where this endpoint counts sheets (V10)
       ...(this.sheetCardsOffered() ? { sheets: { read: () => this.#state?.sheetCounted ?? null, write: (file: SheetCountedFile) => this.#state?.setSheetCounted(file) } } : {}),
-      // H4 (QS15): a sheet's new question says its cause while the store syncs the kind on the present link
-      ...(this.#question === null ? {} : { storeSyncs: (kind: 'question') => this.store?.syncs(kind) === true }),
+      // H4 (QS15), H5 (MS9): a sheet's new question, and a `wrote`, say their cause while the store syncs the kind on the present link
+      ...(this.#question === null && this.#message === null ? {} : { storeSyncs: (kind: 'question' | 'message') => this.store?.syncs(kind) === true }),
       log,
     });
     this.laneB = new LaneBPending({
@@ -640,6 +700,10 @@ export class Endpoint implements EndpointModule {
       behind: () => void this.#syncAfter(),
       // P5 O8 M7b: lane A's to-human entries, to the project channel's journal in the spine
       channel: { record: (entry) => this.#services?.channel.record(entry) },
+      // H5 (M3): each `host` message, to the message kind's journal, where mawsd gave the kind
+      ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, is: { news: boolean; private: boolean }) => this.#message?.take(m, is) } }),
+      // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where the message kind is built and on
+      ...(message?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, heldCheck) } : {}),
       now: this.deps.now,
       log,
       ...(options.uplink === undefined ? {} : { uplink: options.uplink }),
@@ -1050,6 +1114,7 @@ export class Endpoint implements EndpointModule {
       this.#fleet?.headMoved(); // FV2: the machine's owners, which a session's `@machine` resolves to, may have moved
       this.#tasks?.headMoved(); // H3: the machine's owners, whose the board's records are, may have moved
       this.#question?.headMoved(); // H4: likewise for whose a sheet is
+      this.#message?.headMoved(); // H5: likewise for whose a stream is
     });
     this.#state = state;
     this.#org = org;
@@ -1100,6 +1165,7 @@ export class Endpoint implements EndpointModule {
     // FV2: Fleet View's reader hears sminos's link from its first telling, so before RL10 can serve
     this.#fleet?.start();
     this.#tasks?.start(); // H3: the board's kind hears sminos's link from its first telling too
+    this.#message?.start(); // H5 (MS2): a kind that is off empties its journal, on a state that opened unrefused
     // C6.3 (the branch review): the hand-off mark read and placed against the index now, a trusted transition, so no
     // decision's read of a record starts a read of the spine or a write of the mark
     this.rl10.members.startMarks();
@@ -1163,6 +1229,7 @@ export class Endpoint implements EndpointModule {
     await this.store?.stop();
     this.#fleet?.stop();
     this.#tasks?.stop();
+    this.#message?.stop(); // H5: the journal's own pruning
     this.registry.stop();
   }
 
@@ -1226,6 +1293,7 @@ export class Endpoint implements EndpointModule {
         this.store?.enrollmentChanged();
         this.#fleet?.enrollmentChanged();
         this.#tasks?.enrollmentChanged();
+        this.#message?.enrollmentChanged(); // H5: the journal held is the enrollment before's
         void this.hub.stop();
         this.hub.reset();
         this.links.hub = { connected: false };
@@ -1275,6 +1343,7 @@ export class Endpoint implements EndpointModule {
     this.store?.enrollmentChanged(); // the hosted store: its files moved aside with the rest, nothing of them held
     this.#fleet?.enrollmentChanged();
     this.#tasks?.enrollmentChanged();
+    this.#message?.enrollmentChanged(); // H5: the journal was destroyed with the enrollment (M2)
     this.#judgments++;
     this.#speaks = false;
     this.#key = null;
@@ -1563,6 +1632,7 @@ export class Endpoint implements EndpointModule {
     this.#fleet?.headMoved();
     this.#tasks?.headMoved(); // H3: and the board's records are theirs
     this.#question?.headMoved(); // H4: likewise for whose a sheet is
+    this.#message?.headMoved(); // H5: likewise for whose a stream is
   }
 
   /**

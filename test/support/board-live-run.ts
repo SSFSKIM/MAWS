@@ -6,10 +6,13 @@
 // directory outside the scratch. What is decided without running anything is board-live.ts's, held by its tests, and
 // which processes are the run's is board-live-lifecycle.ts's. Nothing here names a machine, an account or a home.
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
-import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, type OlderRelease, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, SET_B6, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type Closer, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend, type StoreClosing, type StoreDelivery } from './board-live';
 import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
+import { LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkedMedia, media, type LinkedCopyFile } from './task-board-files';
 
 /** What failed in a run's setup, its step 0's: the run stops there and says so, which proves nothing of the board. */
 export class SetupFault extends Error {}
@@ -112,18 +115,31 @@ export interface StoreTask {
   project_name?: string | null;
   askers: { session: string; alias: string | null }[];
   target: { session: string; state: string; wake: string | null; runner?: string | null; project_name?: string | null };
-  outcomes?: { key: string; kind: string; text: string; wake: boolean | null; shown: { session: string } | null; retold?: string | null; send: Record<string, unknown> | null }[];
+  outcomes?: { key: string; kind: string; at?: string; text: string; wake: boolean | null; shown: { session: string } | null; retold?: string | null; send: Record<string, unknown> | null; form?: number; deferred?: { until: string | null } | null; revision?: number; by?: Closer | null; delivery?: StoreDelivery | null }[]; // `delivery`: the set's version 10
   history?: { kind?: string; by?: string; text?: string }[];
+  deferred?: { seq: number; at: string; until: string | null; text: string; outcome: string } | null; // the set's version 8: the deferral that stands at the read
+  closed?: StoreClosing | null; // how it closed; from the set's version 9 with its closer (`by`) and a dismissal's mark
+  closings?: StoreClosing[]; // the set's version 9: the closings that made no outcome, oldest first
+  links?: LinkRecord[]; // the set's version 11 (B9): the body's linked copies
+  comments?: { text?: string; links?: LinkRecord[] }[]; // an agent's comment, with its linked copies from the set's version 11
+}
+/** A linked copy's record, as a task and an agent's comment hold it (B9's §48). */
+export interface LinkRecord {
+  path: string;
+  id: string;
+  kind: string;
+  bytes: number;
+  at: string;
 }
 export const openTasks = async (s: SminosScratch) => (await sminosJson<{ seq: number; tasks: StoreTask[] }>(s, ['task', 'list', '--json'])).tasks;
 export const taskOf = async (s: SminosScratch, id: string) => (await sminosJson<{ task: StoreTask }>(s, ['task', 'show', id, '--json'])).task;
 
 // ---- the Task Board's B6 steps (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6) ----------
-/** The installed command's reader, `sminos task list --json`, held to a set of 6 or more: a SetupFault where it is not. */
-export async function readerSetOk(s: SminosScratch): Promise<{ set: number }> {
+/** The installed command's reader, `sminos task list --json`, held to a set of `floor` or more (B6's 6, B8's 8): a SetupFault where it is not. */
+export async function readerSetOk(s: SminosScratch, floor = SET_B6): Promise<{ set: number }> {
   const r = await boardSminos(s, ['task', 'list', '--json']);
-  const why = r.status === 0 ? readerSetProblem(r.stdout) : `sminos task list --json exited ${r.status}: ${r.stderr.slice(-500)}`;
-  if (why !== null) throw new SetupFault(`the B6 steps need the installed sminos at the set’s version 6 or later: ${why}`);
+  const why = r.status === 0 ? readerSetProblem(r.stdout, floor) : `sminos task list --json exited ${r.status}: ${r.stderr.slice(-500)}`;
+  if (why !== null) throw new SetupFault(`the steps need the installed sminos at the set’s version ${floor} or later: ${why}`);
   return { set: (JSON.parse(r.stdout) as { set: number }).set };
 }
 
@@ -151,18 +167,19 @@ export async function releasedSetOk(s: SminosScratch & { task: string }): Promis
 }
 
 /**
- * OLDER_SMINOS taken from the run's doperpowers clone at its release commit by `git archive` (its manifest, its command,
- * its skill's scripts and its set's manifest; a clone of blobs on demand fetches them then) into `into`, and checked
- * (olderSminosProblem): the command to run by path, which needs nothing of the marketplace (M8's step 10).
+ * An older sminos (OLDER_SMINOS unless `which` names another, B9's PRE_LINKS_SMINOS) taken from the run's doperpowers
+ * clone at its commit by `git archive` (its manifest, its command, its skill's scripts and its set's manifest; a clone of
+ * blobs on demand fetches them then) into `into`, and checked (olderSminosProblem): the command to run by path, which
+ * needs nothing of the marketplace (M8's step 10).
  */
-export function olderSminos(o: { clone: string; into: string; home: string }): string {
+export function olderSminos(o: { clone: string; into: string; home: string }, which: OlderRelease = OLDER_SMINOS): string {
   mkdirSync(o.into, { recursive: true });
   const tar = join(o.into, 'sminos.tar');
-  run(`taking sminos ${OLDER_SMINOS.version} from its release commit`, 'git', ['-C', o.clone, 'archive', '--format=tar', '-o', tar, OLDER_SMINOS.commit, 'sminos/.claude-plugin/plugin.json', 'sminos/bin/sminos', 'sminos/skills', 'sminos/types/tasks/MANIFEST.json'], { env: gitEnv(o.home), timeout: 300_000 });
+  run(`taking sminos ${which.version} from its commit`, 'git', ['-C', o.clone, 'archive', '--format=tar', '-o', tar, which.commit, 'sminos/.claude-plugin/plugin.json', 'sminos/bin/sminos', 'sminos/skills', 'sminos/types/tasks/MANIFEST.json'], { env: gitEnv(o.home), timeout: 300_000 });
   run('unpacking it', 'tar', ['-x', '-f', tar, '-C', o.into], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } });
   rmSync(tar, { force: true });
   const root = join(o.into, 'sminos');
-  const why = olderSminosProblem(readFileSync(join(root, '.claude-plugin', 'plugin.json'), 'utf8'), readFileSync(join(root, 'types', 'tasks', 'MANIFEST.json'), 'utf8'));
+  const why = olderSminosProblem(readFileSync(join(root, '.claude-plugin', 'plugin.json'), 'utf8'), readFileSync(join(root, 'types', 'tasks', 'MANIFEST.json'), 'utf8'), which);
   if (why !== null) throw new SetupFault(why);
   return join(root, 'bin', 'sminos');
 }
@@ -178,48 +195,188 @@ export function hourlyDuty(s: SminosScratch): string[] {
   return run('the tasks’ hourly duty', 'python3', ['-c', program, scripts], { cwd: s.work, env: sminosEnv(s), timeout: 120_000 }).split('\n').filter(Boolean);
 }
 
+// ---- the Task Board's B9 steps (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3) ---------------
+/** What B9's steps link, as the rig wrote it: each file's copy as the writer makes it (its path as the words link it). */
+export interface B9Files {
+  report: LinkedCopyFile; // docs/report.md: Markdown, its heading on its third line
+  picture: LinkedCopyFile; // shots/console.png: a PNG whose bytes are its own, so no attached file of the run's stands in
+  recording: LinkedCopyFile; // the recording, linked by its absolute path
+  paper: LinkedCopyFile; // paper.pdf: bytes of no text, so a copy of another kind
+  log: LinkedCopyFile; // run.log
+}
+
+/**
+ * B9's scratch files (Concrete Steps' M3 heading) written into the project `work`, the directory the rig's commands run
+ * in and an app session's working folder: the report, the log, the picture, the recording (`clip.webm` for the page,
+ * `clip.mp4` for the app), the PDF, a folder `build/` and a `.env`; `notes/gone.md` absent; and `.ssh/config` under the
+ * scratch `home` the commands run with.
+ */
+export function writeB9Files(s: { work: string; home: string }, recording: 'clip.webm' | 'clip.mp4'): B9Files {
+  const at = (path: string) => join(s.work, path);
+  for (const dir of ['docs', 'shots', 'build']) mkdirSync(at(dir), { recursive: true });
+  rmSync(at('notes/gone.md'), { force: true });
+  const files: B9Files = {
+    report: linkedCopy('docs/report.md', LINKED_REPORT),
+    picture: linkedCopy('shots/console.png', Buffer.concat([media('console.png').data, Buffer.from('the B9 rig')]), 'image/png'),
+    recording: linkedMedia(recording === 'clip.webm' ? 'run.webm' : 'run.mp4', at(recording)),
+    paper: linkedCopy('paper.pdf', LINKED_PDF),
+    log: linkedCopy('run.log', LINKED_LOG),
+  };
+  for (const copy of Object.values(files)) writeFileSync(resolve(s.work, copy.path), copy.data); // the recording's path is absolute
+  writeFileSync(at('build/output.txt'), 'built\n');
+  writeFileSync(at('.env'), 'EXAMPLE=1\n');
+  mkdirSync(join(s.home, '.ssh'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(s.home, '.ssh', 'config'), 'Host example\n  User nobody\n', { mode: 0o600 });
+  return files;
+}
+
+/** The linked copy `id` where the store keeps it, `tasks/files/<id>.linked`. */
+export const linkedPath = (s: { sminosHome: string }, id: string) => join(s.sminosHome, 'tasks', 'files', `${id}.linked`);
+
+/**
+ * B9's sweep with something to remove (M3's Concrete Steps, 7), the store's half, the page's rig's and the app's alike:
+ * every linked copy of the scratch's store set back two days, and the tasks' hourly duty run once, as the daemon runs it.
+ * Answers what the duty said, how many copies it aged and holds after, and what of the store is not as the step wants:
+ * `removed`'s copy still there, or one of `kept`'s gone.
+ */
+export function agedSweep(s: SminosScratch, removed: LinkedCopyFile, kept: readonly LinkedCopyFile[]): { said: string[]; aged: number; held: number; problems: string[] } {
+  const aged = filesHeld(s).filter((name) => name.endsWith('.linked'));
+  const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+  for (const name of aged) utimesSync(join(s.sminosHome, 'tasks', 'files', name), twoDaysAgo, twoDaysAgo);
+  const said = hourlyDuty(s);
+  const problems = [
+    ...(existsSync(linkedPath(s, removed.id)) ? [`${removed.path}’s copy, named by nothing, was not removed`] : []),
+    ...kept.filter((copy) => !existsSync(linkedPath(s, copy.id))).map((copy) => `${copy.path}’s copy, still named, was removed`),
+  ];
+  return { said, aged: aged.length, held: filesHeld(s).filter((name) => name.endsWith('.linked')).length, problems };
+}
+
+/** The store file's sha256, byte for byte, '' where there is none yet (B8's L22: a daemon started under another zone writes nothing). */
+export function storeDigest(s: { sminosHome: string }): string {
+  const file = join(s.sminosHome, 'tasks', 'state.json');
+  return existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : '';
+}
+
 /** The names under the store's `tasks/files/`, sorted: none where it is not there yet. */
 export function filesHeld(s: { sminosHome: string }): string[] {
   const dir = join(s.sminosHome, 'tasks', 'files');
   return existsSync(dir) ? readdirSync(dir).sort() : [];
 }
 
+/**
+ * The rig's stand-in for a session's engine: a process of the scratch's marks (`env`), and the record a running
+ * session's engine writes under the configuration's sessions/ (standInRecord), so sminos reads the session as running
+ * while it lives. With `inbox` (B10), the record names that socket as the session's inbox, as an engine's names its own,
+ * so sminos pushes the session a frame there (startInbox listens). `stop` ends it (SIGTERM, then SIGKILL) and removes its record, as an engine's exit does; it may be
+ * called again, and does nothing then.
+ */
+export interface StandIn {
+  pid: number;
+  record: string;
+  running(): boolean;
+  stop(): Promise<void>;
+}
+
+export function startStandIn(o: { config: string; sid: string; cwd: string; env: Record<string, string>; seconds?: number; inbox?: string }): StandIn {
+  const child = spawn('/bin/sleep', [String(o.seconds ?? 300)], { cwd: o.cwd, env: o.env, stdio: 'ignore' });
+  child.on('error', () => undefined);
+  const gone = new Promise<void>((done) => child.once('exit', () => done()));
+  const pid = child.pid;
+  if (pid === undefined) throw new SetupFault('the stand-in for the session’s engine did not start');
+  const record = join(o.config, 'sessions', `${pid}.json`);
+  const running = () => child.exitCode === null && child.signalCode === null;
+  try {
+    mkdirSync(join(o.config, 'sessions'), { recursive: true });
+    writeFileSync(record, `${JSON.stringify(standInRecord({ pid, session: o.sid, cwd: o.cwd, startedAt: Date.now(), inbox: o.inbox }))}\n`);
+  } catch (error) {
+    child.kill('SIGKILL');
+    throw error;
+  }
+  const exitWithin = (ms: number) => Promise.race([gone, new Promise<void>((wait) => setTimeout(wait, ms).unref())]);
+  let stopping: Promise<void> | null = null;
+  const stop = () =>
+    (stopping ??= (async () => {
+      try {
+        if (running()) child.kill('SIGTERM');
+        await exitWithin(10_000);
+        if (running()) child.kill('SIGKILL');
+        await exitWithin(5_000);
+      } finally {
+        rmSync(record, { force: true });
+      }
+    })());
+  return { pid, record, running, stop };
+}
+
+/** A session's inbox the rig stands in for (B10): the frames written to it, in order, each its bytes as UTF-8. */
+export interface Inbox {
+  path: string;
+  frames(): string[];
+  close(): Promise<void>;
+}
+
+/**
+ * A listener at `path` that takes what an engine's inbox takes (B10's M2: the page's rig gives its stood-in asker a peer
+ * that accepts a frame): each connection read to its end and closed, as the engine's inbox closes after its writer's
+ * end (sminos's send_frame waits for that close); a connection that brought nothing, sminos's check that a listener is
+ * there (socket_ok), is no frame. Nothing is written back.
+ */
+export function startInbox(path: string): Promise<Inbox> {
+  const frames: string[] = [];
+  const server = createServer((socket) => {
+    const parts: Buffer[] = [];
+    socket.on('data', (part: Buffer) => void parts.push(part));
+    socket.on('error', () => undefined);
+    socket.on('end', () => {
+      const text = Buffer.concat(parts).toString('utf8');
+      if (text.trim() !== '') frames.push(text);
+      socket.end();
+    });
+  });
+  return new Promise((done, failed) => {
+    server.once('error', failed);
+    server.listen(path, () => {
+      server.off('error', failed);
+      let closing: Promise<void> | null = null;
+      done({ path, frames: () => [...frames], close: () => (closing ??= new Promise<void>((closed) => server.close(() => closed()))) });
+    });
+  });
+}
+
 /** What making a session a member left: each start hook run, and sminos's own list of the member while its stand-in ran and after. */
 export interface HookMember {
-  hooks: { command: string; status: number | null; stderr: string }[];
+  hooks: { command: string; status: number | null; stdout: string; stderr: string }[];
   member: { alias: string | null; state: string; engine: string | null } | null; // while the stand-in ran; null: no member
-  after: { state: string } | null; // once the stand-in exited and its record went, as an engine's exit leaves it
+  after: { state: string } | null; // once the stand-in exited and its record went, as an engine's exit leaves it; null where it was kept
+  standIn: StandIn | null; // the stand-in, where `keep` left it running: the caller's to stop, at its teardown whatever the run did
 }
 
 /**
  * `sid` made a member of the project of `cwd` (the scratch's own by default) by the installed plugin's own SessionStart hooks, with no engine: the rig
- * stands in for the engine's part (a process of the scratch's marks, and the record a running session's engine writes
- * under the configuration's sessions/, standInRecord), runs every command hook the plugin's hooks.json gives a start
+ * stands in for the engine's part (startStandIn), runs every command hook the plugin's hooks.json gives a start
  * from `startup` with the payload and the variables an engine hands its hooks, then reads sminos's own list for the
  * member. The stand-in is then ended and its record removed, as an engine's exit does, so the member is stopped and a
- * human's act on its tasks waits for its next start. The transcript the payload names is never written: the
+ * human's act on its tasks waits for its next start; with `keep` it is left running, so sminos reads the session as
+ * running (B8's A15), and handed back for the caller to stop; with `inbox` too (B10) its record names that socket as its
+ * inbox (startStandIn). Run again for a member, it is the session's next start,
+ * whose hooks print its start line (each hook's stdout). The transcript the payload names is never written: the
  * configuration's projects/ holds no session's, so a dry run's count of the sessions it ran stays none.
  */
-export async function hookMember(s: SminosScratch, plugin: string, sid: string, cwd: string = s.work): Promise<HookMember> {
+export async function hookMember(s: SminosScratch, plugin: string, sid: string, cwd: string = s.work, { keep = false, inbox }: { keep?: boolean; inbox?: string } = {}): Promise<HookMember> {
   const env = sminosEnv(s);
-  const standIn = spawn('/bin/sleep', ['300'], { cwd, env, stdio: 'ignore' });
-  standIn.on('error', () => undefined);
-  const gone = new Promise<void>((done) => standIn.once('exit', () => done()));
-  const pid = standIn.pid;
-  if (pid === undefined) throw new SetupFault('the stand-in for the asker’s engine did not start');
-  const record = join(s.config, 'sessions', `${pid}.json`);
+  // a kept stand-in lives for the steps that need it; the teardown ends it before then in any case
+  const standIn = startStandIn({ config: s.config, sid, cwd, env, seconds: keep ? 3_600 : 300, inbox });
+  let kept = false;
   try {
-    mkdirSync(join(s.config, 'sessions'), { recursive: true });
-    writeFileSync(record, `${JSON.stringify(standInRecord({ pid, session: sid, cwd, startedAt: Date.now() }))}\n`);
     const commands = startHookCommands(JSON.parse(readFileSync(join(plugin, 'hooks', 'hooks.json'), 'utf8')), 'startup');
     const payload = startPayload({ session: sid, transcript: join(s.home, '.stand-in', `${sid}.jsonl`), cwd, source: 'startup' });
-    const hookEnv = { ...env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: cwd, CLAUDE_CODE_SESSION_ID: sid, CLAUDE_PID: String(pid) };
+    const hookEnv = { ...env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: cwd, CLAUDE_CODE_SESSION_ID: sid, CLAUDE_PID: String(standIn.pid) };
     const hooks: HookMember['hooks'] = [];
     for (const command of commands) {
       hooks.push(await new Promise<HookMember['hooks'][number]>((done) => {
-        const child = execFile('/bin/bash', ['-c', command], { cwd, env: hookEnv, encoding: 'utf8', timeout: 60_000 }, (error, _stdout, stderr) => {
+        const child = execFile('/bin/bash', ['-c', command], { cwd, env: hookEnv, encoding: 'utf8', timeout: 60_000 }, (error, stdout, stderr) => {
           const code = (error as { code?: unknown } | null)?.code;
-          done({ command, status: error === null ? 0 : typeof code === 'number' ? code : null, stderr: stderr.slice(-500) });
+          done({ command, status: error === null ? 0 : typeof code === 'number' ? code : null, stdout: stdout.slice(-20_000), stderr: stderr.slice(-500) });
         });
         child.stdin?.on('error', () => undefined); // a hook that exits before it reads its payload
         child.stdin?.end(payload);
@@ -227,14 +384,15 @@ export async function hookMember(s: SminosScratch, plugin: string, sid: string, 
     }
     const seen = (await membersOf(s, cwd)).find((m) => m.session === sid);
     const member = seen === undefined ? null : { alias: seen.alias, state: seen.state, engine: seen.engine?.kind ?? null };
-    standIn.kill('SIGTERM');
-    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 10_000))]);
-    rmSync(record, { force: true });
+    if (keep) {
+      kept = true;
+      return { hooks, member, after: null, standIn };
+    }
+    await standIn.stop();
     const after = (await membersOf(s, cwd)).find((m) => m.session === sid);
-    return { hooks, member, after: after === undefined ? null : { state: after.state } };
+    return { hooks, member, after: after === undefined ? null : { state: after.state }, standIn: null };
   } finally {
-    if (standIn.exitCode === null && standIn.signalCode === null) standIn.kill('SIGKILL');
-    rmSync(record, { force: true });
+    if (!kept) await standIn.stop();
   }
 }
 

@@ -17,6 +17,7 @@ import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; //
 import { autoResponder, scriptedTransport, type Responder, type ScriptedTransport } from '../conformance/scripted-transport';
 import { handshakeResponder, launchSpec } from '../conformance/session-harness';
 import { JournalWriter } from '../journal';
+import { TESTED_ENGINE_VERSION } from '../engine-compat'; // board ticket 1114: an engine at or above the sheet's floor
 import { buildLaunch, RELAY_URL, spawnMeta } from '../launch';
 import { createAdopter, journalDir, type LauncherDeps } from '../launcher';
 import { ProcessTable } from '../process-table';
@@ -46,7 +47,7 @@ afterEach(() => rmSync(userData, { recursive: true, force: true }));
 // The launch as the old manager made it, under the environment it captured then; its journal's spawn row names the keys
 // board ticket 421: `row` edits the spawn row as written (an older build's, which records no set)
 function launched(spec = SPEC, row: (meta: ReturnType<typeof spawnMeta>) => Record<string, unknown> = (meta) => meta): { launchId: string; entry: RosterEntry } {
-  const plan = buildLaunch(spec, { PATH: '/opt/then/bin', HOME: '/Users/x', CLAUDE_CONFIG_DIR: '/Users/x/.claude-then' }, { relayUrl: RELAY_URL, bin: '/x/claude', engineVersion: '2.1.283', spawnerPid: 4100, holder: { gateSocket: '/x/gate.sock' } });
+  const plan = buildLaunch(spec, { PATH: '/opt/then/bin', HOME: '/Users/x', CLAUDE_CONFIG_DIR: '/Users/x/.claude-then' }, { relayUrl: RELAY_URL, bin: '/x/claude', engineVersion: TESTED_ENGINE_VERSION, spawnerPid: 4100, holder: { gateSocket: '/x/gate.sock' } });
   const writer = new JournalWriter(journalDir(userData, ID), plan.launchId, { maxBytes: 1_000_000 });
   writer.row('meta', row(spawnMeta(plan, { appVersion: 'test', holder: { pid: 4100, holderId: plan.launchId, binary: '/x/maws-session-host' } })));
   writer.row('out', { type: 'control_request', request_id: `${plan.launchId}-1`, request: { subtype: 'initialize', hooks: {} } });

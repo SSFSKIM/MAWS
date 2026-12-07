@@ -11,9 +11,9 @@
 // board with 50 tasks, its store's stamp moved every 60 s; the static channel fixture, opened as a person opens it; and
 // six browser pages, one placed and five hidden. No terminal. The windows and an arm are e2e/support/load-arm.ts's.
 //
-// The idle time is left at its default (10 minutes): in the measured scene the sessions with no tab that never stream
-// are released about 10 minutes after setup, which is Landing 1's behaviour and what its comparison is to show; the
-// counted scene ends before then. Copy and names here are the scene's own; nothing is read from a real profile.
+// The idle time is left at its default (15 minutes): in the measured scene the sessions that never stream are released
+// about 15 minutes after setup, which is Landing 1's behaviour and what its comparison is to show; the counted scene ends
+// before then. Copy and names here are the scene's own; nothing is read from a real profile.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';

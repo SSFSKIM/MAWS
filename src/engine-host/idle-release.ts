@@ -33,9 +33,14 @@
 // The landing fix wave: before a due row starts to wait, browser work may settle what a dead producer held
 // (`browserCheck`, once per `fire`), and the row is read again; one it settled is released at once.
 //
-// perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): each holder's
-// `shown` set is kept beside its set, for the fs service's release of a quiet follow (`shownUnion`). It holds no row:
-// the rule above reads the whole interest. A holder that names none shows its whole set (an older client).
+// perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, DL-8, DL-16; Interfaces
+// §G): on a laptop (`byAttention`) interest no longer holds a row. A holder that names its `attended` sessions holds
+// only those: an attended row is never due, and attention never moves its clock; when attention ends the row is due at
+// the later of its own due time and the end of attention plus ATTENTION_GRACE_MS, so the person never watches the
+// session in front of them stop and looking does not buy another idle time. A holder that names none (an older client)
+// keeps the rule above for its whole set. A server keeps its use of interest whatever a holder names. Each holder's
+// `shown` set is kept for the fs service's release of a quiet follow (`shownUnion`; M12, DL-52), and holds no row; a
+// holder that names none shows its whole set (an older client).
 import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { ClientRef } from '@shared/ipc/client';
@@ -43,63 +48,97 @@ import { isIdleRow, isIdleRowIgnoringBrowser } from './budget'; // P5 O17 M7: is
 import type { EngineSession } from './session';
 
 export const RECHECK_MS = 60_000;
+export const ATTENTION_GRACE_MS = 2 * 60_000; // perf-under-load M14 (DL-16)
+
+// M14: the grace, which an end-to-end case shortens with MAWS_E2E_ATTENTION_GRACE_MS (a whole number of ms, read only
+// under MAWS_E2E=1, as M8's browser override is), so it need not wait two minutes for a session to leave attention
+export function attentionGraceMs(env: Record<string, string | undefined>): number {
+  const value = env.MAWS_E2E === '1' ? env.MAWS_E2E_ATTENTION_GRACE_MS : undefined;
+  return value !== undefined && /^\d+$/.test(value) ? Number(value) : ATTENTION_GRACE_MS;
+}
 
 // `idleMs` null is never; `active` false holds every row (E10's connected client, kept only as the one condition
-// Supervision may still set: RELEASE_WHILE_CONNECTED); `ignoreInterest` while exit-when-idle is armed.
-export interface IdleReleasePolicy { idleMs: number | null; active: boolean; ignoreInterest?: boolean }
+// Supervision may still set: RELEASE_WHILE_CONNECTED); `ignoreInterest` while exit-when-idle is armed; `byAttention` on
+// a laptop (perf-under-load M14): a holder that names its attended sessions holds only those.
+export interface IdleReleasePolicy { idleMs: number | null; active: boolean; ignoreInterest?: boolean; byAttention?: boolean }
+
+// perf-under-load M14 (Interfaces §G): what a holder says beside its set; each absent list keeps today's reading.
+export interface InterestAttention { shown?: readonly AppSessionId[]; attended?: readonly AppSessionId[] }
+
+// A holder's last report: its set, and its shown and attended sets, null where it named none
+interface Holding { sessions: ReadonlySet<AppSessionId>; shown: ReadonlySet<AppSessionId> | null; attended: ReadonlySet<AppSessionId> | null }
 
 export interface IdleReleaseDeps {
   current(session: EngineSession): EngineSessionStatus | null; // the session's status while it is its id's row, else null
   stateful(): ReadonlySet<string>;
   log(line: string): void;
   interestChanged?(): void; // a holder's set replaced or ended (the supervisor's quiet reads `interested`)
-  release(session: EngineSession): void; // O16 M5: the row's reap, due as `idle`
+  release(session: EngineSession): boolean; // O16 M5: the row's reap, due as `idle`; M14: true when that reap is now under way
   browserIdleDue?(appSessionId: AppSessionId): void; // P5 O17 M7: a due row held by its headless tab alone, once per wait
   browserCheck?(): void; // P5 O17 M7 landing fix wave: a due row is about to wait on its hold; a dead producer's holds may settle first
+  graceMs?: number; // M14: the attention's grace (attentionGraceMs of the host's environment unless given)
+  prestart?(appSessionId: AppSessionId): boolean; // M14 (the panel's F1): a New chat's hidden row, held by any set its tab is in (prestart D9)
 }
 
 interface RowClock { appSessionId: AppSessionId; since: number | null; kept: boolean; keptClearedAt: number | null }
 
 export class IdleRelease {
-  private policy: { idleMs: number | null; activeSince: number | null; ignoreInterest: boolean } = { idleMs: null, activeSince: null, ignoreInterest: false };
+  private policy: { idleMs: number | null; activeSince: number | null; ignoreInterest: boolean; byAttention: boolean } = { idleMs: null, activeSince: null, ignoreInterest: false, byAttention: false };
   private readonly rows = new Map<EngineSession, RowClock>(); // live rows, with when each became eligible by state
-  private readonly holders = new Map<string, ReadonlySet<AppSessionId>>(); // each holder's last full set
-  private readonly shownBy = new Map<string, ReadonlySet<AppSessionId>>(); // M12: what each holder that names it shows
-  private readonly interestEnded = new Map<AppSessionId, number>(); // when each session last left the union
+  private readonly holders = new Map<string, Holding>(); // each holder's last report
+  private readonly interestEnded = new Map<AppSessionId, number>(); // when each session last left the held set
+  private readonly openEnded = new Map<AppSessionId, number>(); // M14: when a tracked prestart's id last left every set, kept while its row is
+  private readonly attentionEnded = new Map<AppSessionId, number>(); // M14: when each session last left the attended set
+  private readonly handed = new WeakMap<EngineSession, RowClock>(); // M14: the clock of each row whose reap is under way (track keeps it)
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   // P5 O17 M7: the rows due and held by their headless tab alone, each with whether its `browserIdleDue` was told for
   // this wait; null while no row waits
   private waits: Map<EngineSession, boolean> | null = null;
 
-  constructor(private readonly deps: IdleReleaseDeps) {}
+  private readonly graceMs: number; // M14
+
+  constructor(private readonly deps: IdleReleaseDeps) {
+    this.graceMs = deps.graceMs ?? attentionGraceMs(process.env);
+  }
 
   // An activation keeps its start across a new idle time; arming exit-when-idle ends every held interest at once.
   setPolicy(policy: IdleReleasePolicy): void {
     const now = Date.now();
     const ignoreInterest = policy.ignoreInterest ?? false;
     if (ignoreInterest && !this.policy.ignoreInterest) for (const id of this.union()) this.interestEnded.set(id, now);
-    this.policy = { idleMs: policy.idleMs, activeSince: policy.active ? (this.policy.activeSince ?? now) : null, ignoreInterest };
+    const before = this.holds();
+    this.policy = { idleMs: policy.idleMs, activeSince: policy.active ? (this.policy.activeSince ?? now) : null, ignoreInterest, byAttention: policy.byAttention ?? false };
+    this.noteEnds(before, this.holds(), now);
     this.schedule();
   }
 
   // `host.interest`: the holder's full set, replacing its previous one. A holder seen for the first time is followed to
-  // its end (at once for one already gone), which ends its whole set. M12: with what it shows, when it says.
-  setInterest(holder: ClientRef, sessions: readonly AppSessionId[], shown?: readonly AppSessionId[]): void {
+  // its end (at once for one already gone), which ends its whole set. M14: with what it shows and attends, if it says.
+  setInterest(holder: ClientRef, sessions: readonly AppSessionId[], attention: InterestAttention = {}): void {
     const fresh = !this.holders.has(holder.id);
-    this.replaceInterest(holder.id, new Set(sessions), shown === undefined ? null : new Set(shown));
+    const set = (list: readonly AppSessionId[] | undefined) => (list === undefined ? null : new Set(list));
+    this.replaceInterest(holder.id, { sessions: new Set(sessions), shown: set(attention.shown), attended: set(attention.attended) });
     if (fresh) holder.onGone(() => this.replaceInterest(holder.id, null));
   }
 
   // Every status of a row's own process: its eligibility by state and its keep mark, each change stamped.
   track(session: EngineSession, status: EngineSessionStatus | null): void {
     if (status === null || status.process === 'exited') {
-      if (status !== null) this.interestEnded.delete(status.appSessionId); // a later launch's eligibility comes after it
+      if (status !== null) {
+        this.interestEnded.delete(status.appSessionId); // a later launch's eligibility comes after it
+        this.attentionEnded.delete(status.appSessionId); // M14: as is its attention
+      }
+      const id = status?.appSessionId ?? this.rows.get(session)?.appSessionId;
+      if (id !== undefined) this.openEnded.delete(id); // M14: a prestart's close goes with its row
       this.endWait(session);
+      this.handed.delete(session);
       if (this.rows.delete(session)) this.schedule();
       return;
     }
-    const prev = this.rows.get(session);
+    // M14: a row whose reap is under way is out of `rows`; its clock goes on in `handed`, read back by `restart`
+    const handed = this.handed.get(session);
+    const prev = handed ?? this.rows.get(session);
     const now = Date.now();
     const eligible = isIdleRowIgnoringBrowser(status, this.deps.stateful()); // P5 O17 M7: the clock sets the hold aside
     const kept = status.kept === true;
@@ -114,6 +153,7 @@ export class IdleRelease {
       keptClearedAt: prev?.kept === true && !kept ? now : (prev?.keptClearedAt ?? null),
     };
     if (!waitEnded && prev && prev.since === next.since && prev.kept === next.kept && prev.keptClearedAt === next.keptClearedAt) return;
+    if (handed !== undefined) return void this.handed.set(session, next);
     this.rows.set(session, next);
     this.schedule();
   }
@@ -128,29 +168,66 @@ export class IdleRelease {
     return this.union();
   }
 
-  // M12: every session some holder shows now; a holder that names no shown set shows its whole set.
+  // M14: every session some holder shows now; a holder that named no shown set shows its whole set.
   shownUnion(): ReadonlySet<AppSessionId> {
     const all = new Set<AppSessionId>();
-    for (const [holderId, set] of this.holders) for (const id of this.shownBy.get(holderId) ?? set) all.add(id);
+    for (const holding of this.holders.values()) for (const id of holding.shown ?? holding.sessions) all.add(id);
     return all;
   }
 
   // O16 M5: whether the rule holds the session now, the reap's step reading it again: the release off, or interest held
-  // (unless exit-when-idle ignores it). The keep mark and the row's state are the reap's own reads.
+  // (unless exit-when-idle ignores it). The keep mark and the row's state are the reap's own reads. M14: on a laptop the
+  // interest that holds is a whole set that names no attended one, and the attended sessions.
   held(appSessionId: AppSessionId): boolean {
     if (this.closed) return true; // P5 O16 M3b fix wave 1: closed (a handover, the exit order): nothing is released
     const { idleMs, activeSince, ignoreInterest } = this.policy;
-    return idleMs === null || activeSince === null || (!ignoreInterest && this.union().has(appSessionId));
+    if (idleMs === null || activeSince === null || ignoreInterest) return idleMs === null || activeSince === null;
+    return this.holds().whole.has(appSessionId) || this.heldByAttention(appSessionId);
+  }
+
+  // M14: whether attention alone holds the session now: attended, or inside the grace since its attention ended (so the
+  // reap's step, reading `held`, never stops a session inside its grace), and held by no whole set.
+  private heldByAttention(appSessionId: AppSessionId): boolean {
+    if (!this.policy.byAttention || this.policy.ignoreInterest) return false;
+    const { whole, attended } = this.holds();
+    if (whole.has(appSessionId)) return false;
+    const ended = this.attentionEnded.get(appSessionId);
+    return attended.has(appSessionId) || (ended !== undefined && Date.now() < ended + this.graceMs);
   }
 
   // O16 M5: the row's reap ended without a release: its clock starts again now, if its state still makes it eligible.
-  restart(session: EngineSession): void {
+  // M14: a reap vetoed by interest (`interest`) while attention alone held its row keeps the clock, as `track` kept it
+  // through the reap (so a Keep set and cleared meanwhile stands): attention defers a row and never restarts it, so it is
+  // due again at the grace's end once attention ends (dueOf), not an idle time later. Any other end starts it again.
+  restart(session: EngineSession, cause: 'interest' | 'other' = 'other'): void {
+    const handed = this.handed.get(session);
+    this.handed.delete(session);
     const status = this.deps.current(session);
     if (status === null || status.process === 'exited' || this.closed) return;
     const eligible = isIdleRowIgnoringBrowser(status, this.deps.stateful()); // P5 O17 M7: the clock's own read
+    const keep = cause === 'interest' && eligible && status.kept !== true && handed?.since != null && this.heldByAttention(status.appSessionId);
     this.endWait(session);
-    this.rows.set(session, { appSessionId: status.appSessionId, since: eligible ? Date.now() : null, kept: status.kept === true, keptClearedAt: null });
+    this.rows.set(session, keep ? handed! : { appSessionId: status.appSessionId, since: eligible ? Date.now() : null, kept: status.kept === true, keptClearedAt: null });
     this.schedule();
+  }
+
+  // MAWS #974: whether the row's reap (or the ask before it, process-table.ts `idleDue`) is still under way for this
+  // release: neither its exit nor a `restart` has ended it
+  handing(session: EngineSession): boolean {
+    return this.handed.has(session);
+  }
+
+  // MAWS #974: after the ask before its reap, the row's due time read again from its clock as `track` kept it (a turn
+  // meanwhile moved it, a raised idle time, attention): still due now (true), or back on the clock as it stands (false)
+  stillDue(session: EngineSession): boolean {
+    const clock = this.handed.get(session);
+    if (clock === undefined) return false;
+    const due = this.dueOf(session, clock, this.holds());
+    if (due !== null && due <= Date.now()) return true;
+    this.handed.delete(session);
+    this.rows.set(session, clock);
+    this.schedule();
+    return false;
   }
 
   // P5 O17 M7: a fresh `mawsd` link applied its first snapshot: every row still waiting asks again, at the next check
@@ -173,47 +250,78 @@ export class IdleRelease {
 
   // Whether any holder holds interest in any session.
   interested(): boolean {
-    for (const set of this.holders.values()) if (set.size > 0) return true;
+    for (const holding of this.holders.values()) if (holding.sessions.size > 0) return true;
     return false;
   }
 
-  private replaceInterest(holderId: string, next: ReadonlySet<AppSessionId> | null, shown: ReadonlySet<AppSessionId> | null = null): void {
-    const before = this.union();
+  private replaceInterest(holderId: string, next: Holding | null): void {
+    const before = this.holds();
     if (next === null) this.holders.delete(holderId);
     else this.holders.set(holderId, next);
-    if (next === null || shown === null) this.shownBy.delete(holderId);
-    else this.shownBy.set(holderId, shown);
-    const after = this.union();
-    const now = Date.now();
-    for (const id of before) if (!after.has(id)) this.interestEnded.set(id, now);
-    // P5 O17 M7: interest ends a row's wait (unless exit-when-idle ignores it); its end restarts the clock as before
-    if (!this.policy.ignoreInterest && this.waits !== null) for (const session of [...this.waits.keys()]) if (after.has(this.rows.get(session)!.appSessionId)) this.endWait(session);
+    const after = this.holds();
+    this.noteEnds(before, after, Date.now());
+    // P5 O17 M7: interest ends a row's wait (unless exit-when-idle ignores it); its end restarts the clock as before.
+    // M14: the interest that holds a row (holds())
+    if (!this.policy.ignoreInterest && this.waits !== null) for (const session of [...this.waits.keys()]) if (heldBy(after, this.rows.get(session)!.appSessionId)) this.endWait(session);
     this.schedule();
     this.deps.interestChanged?.();
   }
 
   private union(): Set<AppSessionId> {
     const all = new Set<AppSessionId>();
-    for (const set of this.holders.values()) for (const id of set) all.add(id);
+    for (const holding of this.holders.values()) for (const id of holding.sessions) all.add(id);
     return all;
   }
 
-  // When a row's clock runs out, or null while it is held (not eligible by state, kept, interest held) or the release
-  // is off.
-  private dueOf(session: EngineSession, clock: RowClock, union: ReadonlySet<AppSessionId>): number | null {
+  // M14: what holds rows now: `whole`, the sets whose holder named no attended one (every set, off a laptop), whose end
+  // restarts a row's clock; `attended`, the attended sessions of the others, whose end defers a row by the grace.
+  private holds(): Holds {
+    if (!this.policy.byAttention) {
+      const all = this.union();
+      return { whole: all, attended: new Set(), open: all };
+    }
+    const whole = new Set<AppSessionId>();
+    const attended = new Set<AppSessionId>();
+    for (const holding of this.holders.values()) {
+      if (holding.attended === null) for (const id of holding.sessions) whole.add(id);
+      else for (const id of holding.attended) attended.add(id);
+    }
+    return { whole, attended, open: this.union() };
+  }
+
+  // A session that left a hold is stamped with when: a whole set's end as interest's, an attended set's as attention's.
+  private noteEnds(before: Holds, after: Holds, now: number): void {
+    for (const id of before.whole) if (!after.whole.has(id)) this.interestEnded.set(id, now);
+    for (const id of before.attended) if (!after.attended.has(id)) this.attentionEnded.set(id, now);
+    // M14: only a tracked prestart's close is kept (its clock reads it); any other tab leaves nothing behind
+    const closed = [...before.open].filter((id) => !after.open.has(id) && this.deps.prestart?.(id) === true);
+    if (closed.length === 0) return;
+    const tracked = new Set([...this.rows.values()].map((clock) => clock.appSessionId));
+    for (const id of closed) if (tracked.has(id)) this.openEnded.set(id, now);
+  }
+
+  // When a row's clock runs out, or null while it is held (not eligible by state, kept, interest held, attended) or the
+  // release is off. M14: an attention that ended defers it to the grace's end, without moving its clock.
+  private dueOf(session: EngineSession, clock: RowClock, holds: Holds): number | null {
     const { idleMs, activeSince, ignoreInterest } = this.policy;
     if (idleMs === null || activeSince === null || clock.since === null || clock.kept) return null;
     if (this.waits?.get(session) === true) return null; // P5 O17 M7: it waits for its hold to clear, with no timer
-    if (!ignoreInterest && union.has(clock.appSessionId)) return null;
-    return Math.max(clock.since, this.interestEnded.get(clock.appSessionId) ?? -Infinity, clock.keptClearedAt ?? -Infinity, activeSince) + idleMs;
+    // M14 (the panel's F1): a New chat's hidden row is held while its tab is open, focused or not (prestart D9), and its
+    // clock runs from the tab's close; a tab has no record to attend
+    const prestart = this.deps.prestart?.(clock.appSessionId) === true;
+    if (!ignoreInterest && (heldBy(holds, clock.appSessionId) || (prestart && holds.open.has(clock.appSessionId)))) return null;
+    const closed = prestart ? (this.openEnded.get(clock.appSessionId) ?? -Infinity) : -Infinity;
+    const due = Math.max(clock.since, this.interestEnded.get(clock.appSessionId) ?? -Infinity, closed, clock.keptClearedAt ?? -Infinity, activeSince) + idleMs;
+    const attentionEnded = ignoreInterest ? undefined : this.attentionEnded.get(clock.appSessionId);
+    return attentionEnded === undefined ? due : Math.max(due, attentionEnded + this.graceMs);
   }
 
   private schedule(): void {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     if (this.closed) return;
-    const union = this.union();
-    const dues = [...this.rows].map(([session, clock]) => this.dueOf(session, clock, union)).filter((due): due is number => due !== null);
+    const holds = this.holds();
+    const dues = [...this.rows].map(([session, clock]) => this.dueOf(session, clock, holds)).filter((due): due is number => due !== null);
     if (dues.length === 0) return;
     const wait = Math.min(Math.max(0, Math.min(...dues) - Date.now()), RECHECK_MS);
     this.timer = setTimeout(() => this.fire(), wait);
@@ -225,12 +333,12 @@ export class IdleRelease {
   private fire(): void {
     this.timer = null;
     const now = Date.now();
-    const union = this.union();
+    const holds = this.holds();
     // P5 O17 M7: held by its headless tab alone (the landing fix wave: read before and after the check)
     const heldByTabAlone = (status: EngineSessionStatus | null): boolean => status !== null && status.kept !== true && !isIdleRow(status, this.deps.stateful()) && isIdleRowIgnoringBrowser(status, this.deps.stateful());
     let checked = false;
     for (const [session, clock] of [...this.rows]) {
-      const due = this.dueOf(session, clock, union);
+      const due = this.dueOf(session, clock, holds);
       if (due === null || now < due) continue;
       let status = this.deps.current(session);
       // P5 O17 M7 landing fix wave: a dead producer's holds settled first (once per fire), and the row read again
@@ -255,10 +363,15 @@ export class IdleRelease {
         continue;
       }
       this.rows.delete(session);
+      this.handed.set(session, clock); // M14: kept while its reap is under way (track, restart)
       const { idleMs, ignoreInterest } = this.policy;
-      this.deps.log(`idle release of ${status.appSessionId}: idle for ${idleMs} ms with no interest held${ignoreInterest ? ' (exit-when-idle armed: interest ignored)' : ''}`);
-      this.deps.release(session); // O16 M5
+      this.deps.log(`idle release of ${status.appSessionId}: idle for ${idleMs} ms with no interest held${this.policy.byAttention ? ' and not attended' : ''}${ignoreInterest ? ' (exit-when-idle armed: interest ignored)' : ''}`);
+      if (!this.deps.release(session)) this.handed.delete(session); // O16 M5; M14: no reap under way, as before, nothing kept
     }
     this.schedule();
   }
 }
+
+interface Holds { whole: ReadonlySet<AppSessionId>; attended: ReadonlySet<AppSessionId>; open: ReadonlySet<AppSessionId> /* every set's ids */ }
+
+const heldBy = (holds: Holds, id: AppSessionId): boolean => holds.whole.has(id) || holds.attended.has(id);

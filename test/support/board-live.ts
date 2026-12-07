@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
-import { formatDateTime } from '../../src/shared/app/date-format';
+import { DISPLAY_LOCALE, formatDateTime, formatShortDate } from '../../src/shared/app/date-format';
 import { budgetVerdict, type MachineLoad } from './latency-budget';
 import { noticeIs, readNotice, type NoticeWant } from './task-notice';
 
@@ -25,8 +25,8 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
-/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's and 20 to 29 B7's, the dry run's alone. */
-export const LAST_STEP = 29;
+/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, 20 to 29 B7's, 30 to 37 B8's M3's, 38 to 45 its M6's, 46 B10's and 47 to 54 B9's M3's, the dry run's alone. */
+export const LAST_STEP = 54;
 /** A live run's last step: B6's steps never run in one (M6's Decisions), so a live run that reaches 11 is whole. */
 export const LIVE_LAST_STEP = 11;
 
@@ -646,8 +646,11 @@ export function outcomeProblems(outcome: Outcome | undefined, want: { key: strin
  */
 export const SET_B6 = 6;
 
-/** Why the installed command's reader (`sminos task list --json`'s output) is no set the B6 steps can run on; null when it is. */
-export function readerSetProblem(stdout: string): string | null {
+/**
+ * Why the installed command's reader (`sminos task list --json`'s output) is no set the steps can run on, `floor` or
+ * later (B6's, or B8's SET_B8); null when it is.
+ */
+export function readerSetProblem(stdout: string, floor = SET_B6): string | null {
   let read: unknown;
   try {
     read = JSON.parse(stdout);
@@ -656,7 +659,7 @@ export function readerSetProblem(stdout: string): string | null {
   }
   const set = (read as { set?: unknown } | null)?.set;
   if (typeof set !== 'number' || !Number.isInteger(set)) return 'the installed reader gives no set: it is older than the set’s version 6';
-  return set >= SET_B6 ? null : `the installed reader gives set ${set}, older than the set’s version ${SET_B6}`;
+  return set >= floor ? null : `the installed reader gives set ${set}, older than the set’s version ${floor}`;
 }
 
 /**
@@ -682,8 +685,9 @@ export function startHookCommands(hooks: unknown, source: string): string[] {
  * The engine's record of a running session, the fields sminos reads of what the engine writes under
  * `<config>/sessions/<pid>.json`: the rig stands in for it, so the plugin's start hooks find the session as an engine's.
  */
-export function standInRecord(o: { pid: number; session: string; cwd: string; startedAt: number }): Record<string, unknown> {
-  return { pid: o.pid, sessionId: o.session, cwd: o.cwd, startedAt: o.startedAt, kind: 'interactive', entrypoint: 'cli', status: 'idle' };
+export function standInRecord(o: { pid: number; session: string; cwd: string; startedAt: number; inbox?: string }): Record<string, unknown> {
+  // B10: an inbox where one is given, named as an engine names its own (`uds:` and the socket's path; sminos's socket_path_of)
+  return { pid: o.pid, sessionId: o.session, cwd: o.cwd, startedAt: o.startedAt, kind: 'interactive', entrypoint: 'cli', status: 'idle', ...(o.inbox !== undefined && { messagingSocketPath: `uds:${o.inbox}` }) };
 }
 
 /** What the engine hands a SessionStart hook on its standard input. */
@@ -875,11 +879,14 @@ export function pinnedSet(provenance: string): { set: number; digest: string } {
 
 /**
  * The sets after the pinned one that keep every act of it, each taken only under its own digest: B7's steps run on one
- * as on the pin. Set 8 is the Task Board's B8, M1 (doperpowers pull request #747, sminos 1.79.0): it adds the human's
- * deferral and changes nothing B7's steps use. A set is added here by its digest, never by a range of
- * versions, since a later set may drop or change an act.
+ * as on the pin. B8's M2 moved the pin to set 8 (doperpowers pull request #747, sminos 1.79.0), which B7's steps ran on
+ * as a later set before, and B8's M5 to set 9 (#780, sminos 1.90.0). Sets 10 (the Task Board's B10, its M1: doperpowers
+ * #786, sminos 1.92.0, what became of a notice) and 11 (B9's M1: #792, sminos 1.94.0, a file a task's words link to
+ * copied to the board) were named here under set 9's pin, each changing no act, verdict or line of set 9's; B10's M2
+ * moved the pin to set 11, and none is named after it. A set is added here by its digest, never by a range of versions,
+ * since a later set may drop or change an act.
  */
-export const LATER_SETS: readonly { set: number; digest: string }[] = [{ set: 8, digest: 'e6aa0063ec784e88f82d027e030aac5a989d22744e1a63381dd8077fd161173c' }];
+export const LATER_SETS: readonly { set: number; digest: string }[] = [];
 
 /**
  * Why the installed board is not one the run holds it to, or null (M8's refusal): its reader (`sminos task list
@@ -917,8 +924,15 @@ export function releasedSetProblem(reader: string, manifest: string, held: reado
  */
 export const OLDER_SMINOS = { version: '1.73.0', commit: 'd2e1c5e9ff2a294d017c862231fd11c5b709a1ef', set: 6 } as const;
 
-/** Why an archived sminos is not OLDER_SMINOS, or null: its plugin.json's version, and the version of the set it ships. */
-export function olderSminosProblem(plugin: string, manifest: string): string | null {
+/** An older sminos release a rig runs by path: its plugin.json's version, its release commit in doperpowers, its set's version. */
+export interface OlderRelease {
+  readonly version: string;
+  readonly commit: string;
+  readonly set: number;
+}
+
+/** Why an archived sminos is not `which` (OLDER_SMINOS unless another is named), or null: its plugin.json's version, and the version of the set it ships. */
+export function olderSminosProblem(plugin: string, manifest: string, which: OlderRelease = OLDER_SMINOS): string | null {
   let version: unknown;
   let set: unknown;
   try {
@@ -927,8 +941,8 @@ export function olderSminosProblem(plugin: string, manifest: string): string | n
   } catch {
     return 'the archived plugin.json or its set’s MANIFEST.json is not JSON';
   }
-  if (version !== OLDER_SMINOS.version) return `the archived sminos is ${String(version)}, not ${OLDER_SMINOS.version}`;
-  if (set !== OLDER_SMINOS.set) return `the archived sminos ships the set’s version ${String(set)}, not ${OLDER_SMINOS.set}`;
+  if (version !== which.version) return `the archived sminos is ${String(version)}, not ${which.version}`;
+  if (set !== which.set) return `the archived sminos ships the set’s version ${String(set)}, not ${which.set}`;
   return null;
 }
 
@@ -937,3 +951,549 @@ export function shownFilePath(text: string, home: string, id: string): string | 
   const escaped = `${home}/tasks/files/${id}.`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?:^|\\s)(${escaped}[a-z0-9]+)(?=\\s|$)`, 'm').exec(text)?.[1] ?? null;
 }
+
+// ---- B8's steps (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3's Concrete Steps) ---------------------
+/**
+ * The set's version from which B8's steps run: the board's SET_DEFERS (src/shared/task-board/model.ts, held equal by
+ * the test), the door that takes `defer` and `undefer` and readers that give a deferral.
+ */
+export const SET_B8 = 8;
+
+/**
+ * The two zones of the day's turn (L22), each a whole number of hours from UTC with no summer time: a deferral made
+ * from the rig's shell under the first, until the day after its date, stands while the daemon reads under the first,
+ * and has come under the second, whose date is always at least one day on (26 hours ahead of the first).
+ */
+export const ZONES = { behind: { name: 'Etc/GMT+12', hours: -12 }, ahead: { name: 'Pacific/Kiritimati', hours: 14 } } as const;
+
+/** The date, YYYY-MM-DD, at the moment `now` in the zone `hours` from UTC. */
+export const dayInZone = (now: number, hours: number): string => new Date(now + hours * 3_600_000).toISOString().slice(0, 10);
+
+/** How long from `now` until the date turns in the zone `hours` from UTC: a step that must not see it turn waits that out. */
+export const msToZoneMidnight = (now: number, hours: number): number => 86_400_000 - ((((now + hours * 3_600_000) % 86_400_000) + 86_400_000) % 86_400_000);
+
+/** The calendar day after `day` (YYYY-MM-DD). */
+export const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The day's turn at `now` (L22): the date under each zone, and the day the deferral names, the day after the first
+ * zone's. `turns`: the deferral stands under the first zone (its day after that zone's date) and has come under the
+ * second (its day not after that zone's date), which a 26 hours' lead always gives.
+ */
+export function zoneTurn(now: number): { behind: string; ahead: string; until: string; turns: boolean } {
+  const behind = dayInZone(now, ZONES.behind.hours);
+  const ahead = dayInZone(now, ZONES.ahead.hours);
+  const until = dayAfter(behind);
+  return { behind, ahead, until, turns: until > behind && until <= ahead };
+}
+
+/** An outcome of a deferral, as `sminos task show --json` holds it (§38). */
+export interface DeferOutcome extends Outcome {
+  form?: number;
+  deferred?: { until: string | null } | null;
+}
+
+/**
+ * What is wrong with the outcome a `defer` made (§38): a comment's kind with the note, form 4, its `deferred` naming
+ * the day; and what was sent for it, as `sent` says: `live`, a notice sent to the asker for the live alone (a running
+ * asker told `now`, the line's wake not true); `none`, nothing sent and nothing due (an asker told at its next start).
+ */
+export function deferOutcomeProblems(outcome: DeferOutcome | undefined, want: { key: string; until: string | null; text: string; session: string; sent: 'live' | 'none' }): string[] {
+  if (outcome === undefined) return [`no outcome ${want.key}`];
+  const problems: string[] = [];
+  if (outcome.kind !== 'comment' || outcome.text !== want.text) problems.push(`${want.key} is a ${outcome.kind} with ${JSON.stringify(outcome.text)}, not a deferral’s comment with ${JSON.stringify(want.text)}`);
+  if (outcome.form !== 4) problems.push(`${want.key} is of form ${JSON.stringify(outcome.form ?? null)}, not 4`);
+  if (outcome.deferred?.until !== want.until) problems.push(`${want.key}’s deferral names ${JSON.stringify(outcome.deferred ?? null)}, not until ${JSON.stringify(want.until)}`);
+  if (want.sent === 'none') {
+    if (outcome.send !== null && outcome.send !== undefined) problems.push(`${want.key} has a sending, ${JSON.stringify(outcome.send)}, where nothing is sent or due`);
+    return problems;
+  }
+  const send = outcome.send ?? {};
+  const expected: Record<string, unknown> = { state: 'sent', how: 'notice', liveOnly: true, session: want.session };
+  for (const [key, value] of Object.entries(expected)) if (send[key] !== value) problems.push(`${want.key}'s send has ${key} ${JSON.stringify(send[key])}, not ${JSON.stringify(value)}`);
+  return problems;
+}
+
+/**
+ * What is wrong with a start line's text (the plugin's start hooks' output, or a session's start context): each act it
+ * must name named whole (`deferred t9`, `marked t7 done`: not a longer id's), and none of `forbidden` (titles, notes).
+ */
+export function startNamesProblems(text: string, named: readonly string[], forbidden: readonly string[]): string[] {
+  const whole = (act: string) => new RegExp(`(?<![\\w])${act.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`).test(text);
+  return [...named.filter((act) => !whole(act)).map((act) => `it does not name “${act}”`), ...forbidden.filter((words) => words !== '' && text.includes(words)).map((words) => `it holds “${words}”`)];
+}
+
+/**
+ * What a row under Later says of a deferral to `day` (K47), as the surface draws it on this machine's clock and zone at
+ * `now`: the board's `untilRow` words (BOARD_WORDS's, which a rig hands in: this module stays out of the renderer's
+ * project) over the day's short date, "Dec 10", its year where that is not `now`'s, as the board's `laterDay` makes it.
+ */
+export function untilRowOf(day: string, now: number, untilRow: (shown: string) => string): string {
+  const [year, month, date] = day.split('-').map(Number);
+  return untilRow(formatShortDate(new Date(year!, month! - 1, date!).getTime(), now));
+}
+
+/** The page's title over `blocking` open blocking tasks (K18): `(2) Tasks`, or `Tasks` alone over none. */
+export const pageTitleOf = (blocking: number): string => (blocking > 0 ? `(${blocking}) Tasks` : 'Tasks');
+
+/**
+ * The last line of a door verb's standard output as its verdict (`sminos task defer` and `undefer`, as `human_act`
+ * prints it), or null where that line is no JSON object: a verb that prints words, as `revise` does, has no verdict.
+ */
+export function verdictLine(stdout: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A command of B8's terminal step and what it must answer: its exit, and its verdict's members or the line it prints. */
+export interface ShellDeferral {
+  name: string;
+  args: string[];
+  asAsker: boolean; // run inside the asker's session (a revise), not from the terminal the door verbs need
+  asSecond?: boolean; // run inside the second member's session (a door verb it is refused), M6's
+  exit: number;
+  verdict?: Record<string, unknown>;
+  printed?: string;
+}
+
+/**
+ * B8's terminal step (Concrete Steps' 8), the same in both rigs: `defer` applied, `undefer` applied, `undefer` again
+ * answered `open` (exit 3), a revise by the asker printing its revision, then `defer` at the read revision answered
+ * `stale` at the new one, and a past day answered `until-past`.
+ */
+export const shellDeferrals = (task: string, until: string, title: string): ShellDeferral[] => [
+  { name: 'defer', args: ['task', 'defer', `${task}@1`, '--until', until], asAsker: false, exit: 0, verdict: { act: 'defer', verdict: 'applied', task } },
+  { name: 'undefer', args: ['task', 'undefer', task], asAsker: false, exit: 0, verdict: { act: 'undefer', verdict: 'applied', task } },
+  { name: 'undefer-again', args: ['task', 'undefer', task], asAsker: false, exit: 3, verdict: { act: 'undefer', verdict: 'open', task } },
+  { name: 'revise', args: ['task', 'revise', task, '--title', title], asAsker: true, exit: 0, printed: `${task} revision 2` },
+  { name: 'stale', args: ['task', 'defer', `${task}@1`], asAsker: false, exit: 3, verdict: { act: 'defer', verdict: 'stale', task, revision: 2 } },
+  { name: 'until-past', args: ['task', 'defer', `${task}@2`, '--until', '2020-01-01'], asAsker: false, exit: 3, verdict: { act: 'defer', verdict: 'refused', reason: 'until-past' } },
+];
+
+/** What a command of the terminal step answered that it should not have: its exit, then its verdict's members or its printed line. */
+export function shellDeferralProblems(want: ShellDeferral, got: { status: number | null; stdout: string; stderr: string }): string[] {
+  const problems: string[] = [];
+  if (got.status !== want.exit) problems.push(`${want.name}: exit ${got.status}, not ${want.exit}${got.stderr.trim() === '' ? '' : ` (${got.stderr.trim().split('\n').at(-1)})`}`);
+  if (want.printed !== undefined && got.stdout.trim().split('\n').at(-1) !== want.printed) problems.push(`${want.name}: printed ${JSON.stringify(got.stdout.trim())}, not ${JSON.stringify(want.printed)}`);
+  if (want.verdict !== undefined) {
+    const answer = verdictLine(got.stdout);
+    if (answer === null) problems.push(`${want.name}: no verdict on its last line`);
+    else for (const [name, value] of Object.entries(want.verdict)) if (answer[name] !== value) problems.push(`${want.name}: ${name} ${JSON.stringify(answer[name])}, not ${JSON.stringify(value)}`);
+  }
+  return problems;
+}
+
+/** What a shell command of a terminal step answered: its exit, its verdict where its last line is one, and that line. */
+export type ShellRan = Record<string, { status: number | null; answer: Record<string, unknown> | null; printed: string }>;
+
+/**
+ * A terminal step's commands run through a rig's shell, in order, each held to its own exit and answer
+ * (`shellDeferralProblems`), each in the session it names (the asker's, or the second member's) or none; `after` runs
+ * once the command named `afterName` has returned (the board read within two seconds of it). Answers what each command
+ * answered, as evidence, and stops at the first command that answered wrong.
+ */
+export async function runShellSteps<T>(
+  shell: (args: string[], extra: Record<string, string>) => Promise<{ status: number | null; stdout: string; stderr: string }>,
+  wants: readonly ShellDeferral[],
+  o: { asker: Record<string, string>; second?: Record<string, string>; afterName: string; after(returnedAt: number): Promise<T> },
+): Promise<{ ran: ShellRan; after: T }> {
+  const ran: ShellRan = {};
+  let after: { value: T } | null = null;
+  for (const want of wants) {
+    const got = await shell(want.args, want.asAsker ? o.asker : want.asSecond === true ? (o.second ?? {}) : {});
+    const returnedAt = Date.now();
+    ran[want.name] = { status: got.status, answer: verdictLine(got.stdout), printed: got.stdout.trim().split('\n').at(-1) ?? '' };
+    const problems = shellDeferralProblems(want, got);
+    if (problems.length > 0) throw new Error(`the terminal step: ${problems.join('; ')}`);
+    if (want.name === o.afterName) after = { value: await o.after(returnedAt) };
+  }
+  return { ran, after: after!.value };
+}
+
+/**
+ * B8's terminal step run through a rig's shell, in order, each command's answer held to `shellDeferrals`'; `afterDefer`
+ * runs once the first `defer` has returned (the board read within two seconds of it).
+ */
+export async function runShellDeferrals<T>(
+  shell: (args: string[], extra: Record<string, string>) => Promise<{ status: number | null; stdout: string; stderr: string }>,
+  o: { task: string; until: string; title: string; asker: Record<string, string>; afterDefer(returnedAt: number): Promise<T> },
+): Promise<{ ran: ShellRan; afterDefer: T }> {
+  const { ran, after } = await runShellSteps(shell, shellDeferrals(o.task, o.until, o.title), { asker: o.asker, afterName: 'defer', after: o.afterDefer });
+  return { ran, afterDefer: after };
+}
+
+// ---- B8's M6 steps (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M6's Concrete Steps) -----------------
+/**
+ * The set's version from which M6's steps run: the board's SET_DISMISS (src/shared/task-board/model.ts, held equal by
+ * the test), the door that takes a `dismiss`, a session's `done` and any session's `reopen`, and readers that say who
+ * closed a task.
+ */
+export const SET_B8_CLOSERS = 9;
+
+/** The session a session's done or reopen records (§43): its thread, the session, its alias and project. */
+export interface Closer {
+  thread: string | null;
+  session: string;
+  alias: string | null;
+  project: string | null;
+}
+
+/** A closing as `sminos task show --json` gives it: from the set's version 9 with its closer and the dismissal's mark. */
+export interface StoreClosing {
+  how: string;
+  seq: number;
+  at: string;
+  text: string;
+  by?: Closer;
+  dismissed?: boolean;
+}
+
+/** An outcome as `show --json` gives it at the set's version 9: who made another session's done or reopen, null for the human's. */
+export interface CloserOutcome extends DeferOutcome {
+  revision?: number;
+  by?: Closer | null;
+}
+
+/** A task as `show --json` gives it at the set's version 9, as far as how it closed and who closed it. */
+export interface ClosedStoreTask {
+  id: string;
+  state: string;
+  revision: number;
+  closed?: StoreClosing | null;
+  closings?: StoreClosing[];
+  outcomes?: CloserOutcome[];
+  deferred?: unknown;
+}
+
+/** How `sminos task show` writes a session (`_who`): its alias, or the first eight of its id in brackets. */
+export const showWho = (by: Pick<Closer, 'session' | 'alias'>): string => by.alias ?? `[${by.session.slice(0, 8)}]`;
+
+/**
+ * What is wrong with a task a session marked done (§43): done, its closing the session's with the note; where the
+ * session was its target (`own`), no outcome made and the closing last in `closings`; else one outcome made that
+ * `before` (the task's outcome keys before the done) did not hold, answered as `made`.
+ */
+export function sessionDoneProblems(task: ClosedStoreTask, want: { session: string; text: string; own: boolean; before: readonly string[] }): { problems: string[]; made: CloserOutcome | null } {
+  const problems: string[] = [];
+  if (task.state !== 'done') problems.push(`${task.id} is ${task.state}, not done`);
+  const c = task.closed ?? null;
+  if (c === null || c.how !== 'done' || c.text !== want.text) problems.push(`${task.id}’s closing is ${JSON.stringify(c)}, not a done with ${JSON.stringify(want.text)}`);
+  if (c?.by?.session !== want.session) problems.push(`${task.id}’s closing names ${JSON.stringify(c?.by ?? null)}, not the session ${want.session}`);
+  if (c?.dismissed === true) problems.push(`${task.id}’s closing is marked dismissed`);
+  const fresh = (task.outcomes ?? []).filter((o) => !want.before.includes(o.key));
+  if (want.own) {
+    if (fresh.length > 0) problems.push(`${task.id}, the session’s own done, made outcomes: ${fresh.map((o) => o.key).join(', ')}`);
+    const last = (task.closings ?? []).at(-1);
+    if (last === undefined || last.by?.session !== want.session || last.text !== want.text || (c !== null && last.seq !== c.seq)) problems.push(`${task.id}’s last closing kept is ${JSON.stringify(last ?? null)}, not the session’s own done`);
+    return { problems, made: null };
+  }
+  if (fresh.length !== 1) problems.push(`${task.id} has ${fresh.length} new outcomes, not one: ${fresh.map((o) => o.key).join(', ') || 'none'}`);
+  return { problems, made: fresh.length === 1 ? fresh[0]! : null };
+}
+
+/**
+ * What is wrong with the outcome another session's done or reopen made (§43): a done's with the note, form 5, or a
+ * reopen's, a comment's kind with no words and no wake, form 6 at `revision`; its `by` the session; and sent to the
+ * asker as a notice, for the live alone where `liveOnly` (a reopen's always, a done's of a task that is not blocking),
+ * else one that can wake.
+ */
+export function sessionOutcomeProblems(o: CloserOutcome | null | undefined, want: { kind: 'session-done'; by: string; asker: string; text: string; blocking: boolean } | { kind: 'session-reopen'; by: string; asker: string; revision: number }): string[] {
+  if (o === null || o === undefined) return ['no outcome was made'];
+  const problems: string[] = [];
+  const done = want.kind === 'session-done';
+  const expected: Record<string, unknown> = done ? { kind: 'done', text: want.text, form: 5, wake: want.blocking } : { kind: 'comment', text: '', form: 6, wake: false, revision: want.revision };
+  for (const [key, value] of Object.entries(expected)) if ((o as unknown as Record<string, unknown>)[key] !== value) problems.push(`${o.key} has ${key} ${JSON.stringify((o as unknown as Record<string, unknown>)[key])}, not ${JSON.stringify(value)}`);
+  if (o.by?.session !== want.by) problems.push(`${o.key} names ${JSON.stringify(o.by ?? null)}, not the session ${want.by}`);
+  const send = o.send ?? {};
+  const sent: Record<string, unknown> = { state: 'sent', how: 'notice', session: want.asker, liveOnly: done ? !want.blocking : true };
+  for (const [key, value] of Object.entries(sent)) if (send[key] !== value) problems.push(`${o.key}'s send has ${key} ${JSON.stringify(send[key])}, not ${JSON.stringify(value)}`);
+  return problems;
+}
+
+/**
+ * What is wrong with a task the human dismissed (§43): done, its closing marked dismissed with the note and no closer,
+ * the same closing last in `closings`, and no deferral standing.
+ */
+export function dismissedProblems(task: ClosedStoreTask, want: { text: string }): string[] {
+  const problems: string[] = [];
+  if (task.state !== 'done') problems.push(`${task.id} is ${task.state}, not done`);
+  const c = task.closed ?? null;
+  if (c === null || c.how !== 'done' || c.dismissed !== true || c.text !== want.text) problems.push(`${task.id}’s closing is ${JSON.stringify(c)}, not a dismissal with ${JSON.stringify(want.text)}`);
+  if (c?.by !== undefined) problems.push(`${task.id}’s dismissal names a session, ${JSON.stringify(c.by)}`);
+  const last = (task.closings ?? []).at(-1);
+  if (last === undefined || last.dismissed !== true || last.text !== want.text || (c !== null && last.seq !== c.seq)) problems.push(`${task.id}’s last closing kept is ${JSON.stringify(last ?? null)}, not the dismissal`);
+  if (task.deferred !== undefined && task.deferred !== null) problems.push(`${task.id} still holds a deferral`);
+  return problems;
+}
+
+/**
+ * What `sminos task show`, as text, must say of how a task closed (§43): another session's or a session's own done,
+ * "done by" the session as it writes one and the history's done line by it with the note; a dismissal, that the human
+ * dismissed it and nobody was told, and its history line with the note.
+ */
+export function showClosedProblems(text: string, want: { who: string; note: string } | { dismissed: true; note: string }): string[] {
+  const quoted = `"${want.note}"`;
+  const lines = text.split('\n');
+  if ('dismissed' in want) {
+    const problems = text.includes('done, dismissed by the human: nobody was told') ? [] : ['it does not say the human dismissed it and nobody was told'];
+    if (!lines.some((line) => /^\s*dismissed\s/.test(line) && line.endsWith(quoted))) problems.push(`no history line “dismissed … ${quoted}”`);
+    return problems;
+  }
+  const problems = text.includes(`, done by ${want.who}`) ? [] : [`its second line does not say “done by ${want.who}”`];
+  if (!lines.some((line) => /^\s*done\s/.test(line) && line.includes(`  by ${want.who}  `) && line.endsWith(quoted))) problems.push(`no history line “done … by ${want.who} ${quoted}”`);
+  return problems;
+}
+
+/** The outcome keys `after` holds that `before` did not, task by task (what an act made). */
+export function newOutcomeKeys(before: Sendings, after: Sendings): { task: string; key: string }[] {
+  return Object.entries(after).flatMap(([task, outcomes]) => Object.keys(outcomes).filter((key) => before[task]?.[key] === undefined).map((key) => ({ task, key })));
+}
+
+/** What moved of what was sent for the outcomes `before` held: one gone, or its send, showing or retelling changed. [] for none. */
+export function movedSendingProblems(before: Sendings, after: Sendings): string[] {
+  return Object.entries(before).flatMap(([task, outcomes]) =>
+    Object.entries(outcomes).flatMap(([key, sent]) => {
+      const now = after[task]?.[key];
+      return now === undefined ? [`${task} no longer has its outcome ${key}`] : now !== sent ? [`${key}: what was sent for it moved, from ${sent} to ${now}`] : [];
+    }),
+  );
+}
+
+/** The events whose text holds any of `words` (a session's note or comment, which no notice and no event quotes): each by writer and seq. */
+export function wordsInLogProblems(events: LogEvent[], words: readonly string[]): string[] {
+  return events.flatMap((e) => (typeof e.text === 'string' ? words.filter((w) => w !== '' && (e.text as string).includes(w)).map((w) => `${eventId(e)} holds “${w}”`) : []));
+}
+
+/** What a step reads before and after an act: every task's sendings and the log, read together. */
+export interface MadeReading {
+  sendings: Sendings;
+  log: LogEvent[];
+}
+
+/** The rig's own line, said from its shell between a step's two readings (logControlProblems). */
+export interface ControlLine {
+  writer: string;
+  seq: number;
+  text: string;
+}
+
+/** The one outcome key `task` holds that `before` did not (what an act made of it), or what is wrong instead. */
+export function oneMadeKey(before: Sendings, task: SendingTask): { key: string | null; problems: string[] } {
+  const made = (task.outcomes ?? []).map((o) => o.key).filter((key) => before[task.id]?.[key] === undefined);
+  return made.length === 1 ? { key: made[0]!, problems: [] } : { key: null, problems: [`${task.id} has ${made.length} new outcomes, not one: ${made.join(', ') || 'none'}`] };
+}
+
+/**
+ * What is wrong where an act must have made nothing between two readings (M6's steps 4 to 7, both rigs): the log
+ * reader calibrated by the rig's own line (logControlProblems), and no outcome key, sending record or `tasks` notice
+ * made or moved (reopenMadeProblems). [] for none.
+ */
+export function nothingMadeProblems(before: MadeReading, after: MadeReading, ownLine: ControlLine): string[] {
+  return [...logControlProblems(before.log, after.log, ownLine), ...reopenMadeProblems(before, after)];
+}
+
+/**
+ * What is wrong with what another session's done or reopen made between two readings (M6's steps 3 and 7, both rigs):
+ * the outcome `key` of `task` and no other, no sending record moved, the log reader calibrated by the rig's own line,
+ * and one new `tasks` notice, the act's form for `task`, to the asker alone (doneNoticeProblems). [] for none.
+ */
+export function sessionActMadeProblems(before: MadeReading, after: MadeReading, ownLine: ControlLine, want: { task: string; key: string; kind: 'session-done' | 'session-reopen'; asker: string }): string[] {
+  const made = newOutcomeKeys(before.sendings, after.sendings);
+  const one = made.length === 1 && made[0]!.task === want.task && made[0]!.key === want.key;
+  return [
+    ...(one ? [] : [`the outcomes made are ${JSON.stringify(made)}, not ${want.key} of ${want.task} alone`]),
+    ...movedSendingProblems(before.sendings, after.sendings),
+    ...logControlProblems(before.log, after.log, ownLine),
+    ...doneNoticeProblems(tasksNotices(newEvents(before.log, after.log)), { notice: { kind: want.kind, task: want.task, words: '', clause: 'asker', agent: null }, session: want.asker }),
+  ];
+}
+
+/** A card's history entry as a rig reads it from the drawn card: its kind, its closer where it has one, its text, and whether a line on a sending stands under it. */
+export interface DrawnEntry {
+  kind: string | null;
+  closer: string | null;
+  text: string;
+  sent: boolean;
+}
+
+/**
+ * What is wrong with the history of a task another session reopened (K56, K59): an entry for the closing the reopen
+ * undid, of `closer` and holding each of `closing`'s words; after it, the reopen's comment; and under that, where
+ * `sent`, the line on what was sent. [] when it reads so.
+ */
+export function reopenedHistoryProblems(history: readonly DrawnEntry[], want: { closer: string; closing: readonly string[]; comment: string; sent?: boolean }): string[] {
+  const drawn = history.map((e) => (e.closer === null ? e.kind : `${e.kind} (${e.closer})`)).join(', ') || 'nothing';
+  const closedAt = history.findIndex((e) => e.kind === 'closed' && e.closer === want.closer && want.closing.every((w) => e.text.includes(w)));
+  const commentAt = history.findIndex((e) => e.kind === 'agent' && e.text.includes(want.comment));
+  if (closedAt < 0) return [`no ${want.closer} closing holding ${JSON.stringify(want.closing)} in the history: ${drawn}`];
+  if (commentAt < 0) return [`no comment holding “${want.comment}” in the history: ${drawn}`];
+  if (commentAt < closedAt) return [`the comment stands before the closing it undid: ${drawn}`];
+  if (want.sent === true && !history[commentAt]!.sent) return ['no line on what was sent stands under the comment'];
+  return [];
+}
+
+/**
+ * What is wrong with a start line's sentence that begins `head` ("Other sessions marked tasks you assigned done: ", …):
+ * the line is there and its list names each of `named` whole (the ids, before ". Read one" or "(and …"); and no
+ * sentence of the text names any of `absent` as a whole id.
+ */
+export function startSentenceProblems(text: string, head: string, named: readonly string[], absent: readonly string[] = []): string[] {
+  const line = text.split('\n').find((l) => l.includes(head));
+  const problems: string[] = [];
+  if (line === undefined) problems.push(`no sentence “${head.trim()}”`);
+  else {
+    const list = line.slice(line.indexOf(head) + head.length).split(/\. Read one| \(and /)[0]!.split('; ').map((id) => id.trim());
+    for (const id of named) if (!list.includes(id)) problems.push(`“${head.trim()}” does not name ${id}: ${JSON.stringify(list)}`);
+  }
+  for (const id of absent) if (new RegExp(`(?<![\\w])${id}(?![\\w])`).test(text)) problems.push(`it names ${id}`);
+  return problems;
+}
+
+/** The start line's sentences for other sessions' acts (§44), as sminos writes them. */
+export const OTHERS_DONE = 'Other sessions marked tasks you assigned done: ';
+export const OTHERS_REOPENED = 'Other sessions reopened tasks you assigned: ';
+
+/**
+ * M6's terminal step (Concrete Steps' 8), the same in both rigs: the human's `dismiss` of the task reopened at revision
+ * 2, applied; again, `closed`; the second member's `dismiss` refused inside its session (exit 3, no verdict); the asker's
+ * revise of the third task, printing its revision 3; then a `dismiss` of it at revision 2 answered `stale` at 3.
+ */
+export const shellDismissals = (o: { dismissed: string; refused: string; stale: string }): ShellDeferral[] => [
+  { name: 'dismiss', args: ['task', 'dismiss', `${o.dismissed}@2`], asAsker: false, exit: 0, verdict: { act: 'dismiss', verdict: 'applied', task: o.dismissed, state: 'done' } },
+  { name: 'dismiss-again', args: ['task', 'dismiss', `${o.dismissed}@2`], asAsker: false, exit: 3, verdict: { act: 'dismiss', verdict: 'closed', task: o.dismissed } },
+  { name: 'dismiss-in-a-session', args: ['task', 'dismiss', o.refused], asAsker: false, asSecond: true, exit: 3 },
+  { name: 'revise', args: ['task', 'revise', o.stale, '--title', 'x'], asAsker: true, exit: 0, printed: `${o.stale} revision 3` },
+  { name: 'stale', args: ['task', 'dismiss', `${o.stale}@2`], asAsker: false, exit: 3, verdict: { act: 'dismiss', verdict: 'stale', task: o.stale, revision: 3 } },
+];
+
+// ---- B10's step (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, M2's Gate) ---------------------------
+/**
+ * The set's version from which B10's step runs: the readers give each outcome its `delivery` (B10's M1, doperpowers
+ * #786).
+ */
+export const SET_B10 = 10;
+
+/** A delivery as a reader of the set's version 10 or more gives it on an outcome. */
+export interface StoreDelivery {
+  state: string;
+  at: string | null;
+  answer: string | null;
+}
+
+const STORE_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
+
+/**
+ * What is wrong with a notice's outcome once delivered, as `task show --json` gives it (the step's middle): its sending a
+ * notice to `asker`, recorded `sent`, and its `delivery` delivered, at a time in the store's form no earlier than the act
+ * (the outcome's own time: a push made inside the door's call is settled before the sending's time is stamped), with
+ * sminos's word for a push (`sent`, or `sent?` where the push could not be confirmed).
+ */
+export function deliveredProblems(o: { key: string; at?: string; send?: Record<string, unknown> | null; delivery?: StoreDelivery | null } | undefined, want: { asker: string }): string[] {
+  if (o === undefined) return ['no such outcome'];
+  const problems: string[] = [];
+  const send = o.send ?? null;
+  if (send === null || send.state !== 'sent' || send.how !== 'notice' || send.session !== want.asker) problems.push(`${o.key}'s send is ${JSON.stringify(send)}, not a notice sent to ${want.asker}`);
+  const d = o.delivery ?? null;
+  if (d === null) return [...problems, `${o.key} carries no delivery`];
+  if (d.state !== 'delivered') problems.push(`${o.key}'s delivery is ${d.state}, not delivered`);
+  if (typeof d.at !== 'string' || !STORE_TIME.test(d.at)) problems.push(`${o.key}'s delivery has no time in the store's form: ${JSON.stringify(d.at)}`);
+  else if (typeof o.at === 'string' && d.at < o.at) problems.push(`${o.key} was delivered at ${d.at}, before its act at ${o.at}`);
+  if (d.answer !== 'sent' && d.answer !== 'sent?') problems.push(`${o.key}'s delivery says ${JSON.stringify(d.answer)}, not sminos's word for a push`);
+  return problems;
+}
+
+/** A time as `sminos task show` prints a delivery's (sminos_tasks.local_time): `YYYY-MM-DD HH:MM` in the machine's zone. */
+export function showTime(iso: string): string {
+  const at = new Date(Date.parse(iso));
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
+/**
+ * The line a card draws under an act whose notice was delivered at `at` to `who` (B10's K68), as a pattern of the whole
+ * line: its clock time where `at` is `now`'s day, else its day and clock time, as the history's times are drawn, both in
+ * `timeZone` (the drawing renderer's; this process's where none is given); any space in the time matched by any space,
+ * since an ICU build may write a narrow one before AM or PM.
+ */
+export function deliveredLine(line: (who: string, at: string) => string, who: string, at: string, now: number = Date.now(), timeZone?: string): RegExp {
+  const ms = Date.parse(at);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const today = day.format(ms) === day.format(now);
+  // date-format.ts's clock and dayTime, in the zone asked
+  const time = new Intl.DateTimeFormat(DISPLAY_LOCALE, { timeZone, ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(ms);
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const [head, tail] = line(who, '\u0000').split('\u0000') as [string, string];
+  return new RegExp(`^${escape(head)}${escape(time).replace(/\s/g, '\\s')}${escape(tail)}$`);
+}
+
+// ---- B9's steps (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3's Concrete Steps) ---------------
+/**
+ * The set's version from which B9's steps run: the board's SET_LINKS (src/shared/task-board/model.ts, held equal by the
+ * test), the writer that copies a file a task's words link (`<id>.linked`) and readers that give its records.
+ */
+export const SET_B9 = 11;
+
+/**
+ * The sminos of the commit before B9's M1 merged (N16: the set's version before the links version, whatever it is):
+ * the first parent of doperpowers' merge of pull request #792, sminos 1.93.0 at the set's version 10, which B9's step 8
+ * takes from the rigs' clone by `git archive` and runs by path over the store the released one wrote.
+ */
+export const PRE_LINKS_SMINOS: OlderRelease = { version: '1.93.0', commit: '81c864839b7e675f800c2d2cf750b4f9b923149b', set: 10 };
+
+/** The reason §49 gives for a place the board never copies from. */
+export const NEVER_COPIED = 'the board never copies from there';
+
+/**
+ * The first task's body (Concrete Steps' 1): a link to the report at its third line; the console's picture as a Markdown
+ * image, unless `picture` is false (step 7's revise, which leaves the picture's copy named by nothing); and links to a
+ * file that is not there, a folder, the key under the home and the project's `.env`, none of which the writer copies.
+ */
+export const b9Body = (picture = true): string =>
+  [
+    'Read [the report](docs/report.md#L3) before the review.',
+    '',
+    ...(picture ? ['![the console](shots/console.png)', ''] : []),
+    'These stay on this Mac: [the gone notes](notes/gone.md), [the build](build/), [the key](~/.ssh/config) and [the env](.env).',
+    '',
+  ].join('\n');
+
+/** The comment of step 4: the recording by its absolute path, and the PDF by a relative one. */
+export const b9Comment = (recording: string): string => `The [recording](${recording}) of the run, and [the paper](paper.pdf).`;
+
+/** What a command's standard error said of the files its words link (§49's lines), each kind in the order said. */
+export interface LinkedSaid {
+  copied: string[]; // the paths the `copied` line names
+  notCopied: { path: string; why: string }[]; // a line each for a link not copied, with its reason
+  kept: string[]; // a line each for a copy kept from before, the file not read now (a revise's, N14)
+  other: string[]; // a `linked:` line of none of these forms
+}
+
+/** §49's lines read from a command's standard error; a line that does not begin `linked: ` is not one of them. */
+export function linkedSaid(stderr: string): LinkedSaid {
+  const said: LinkedSaid = { copied: [], notCopied: [], kept: [], other: [] };
+  for (const line of stderr.split('\n')) {
+    if (!line.startsWith('linked: ')) continue;
+    const notCopied = /^linked: not copied, (.+?): (.+)\. Its link opens in the MAWS app only$/.exec(line);
+    const kept = /^linked: kept the copy of (.+?) made .+?: the file could not be read now \(.*\)$/.exec(line);
+    if (line.startsWith('linked: copied ')) said.copied.push(...[...line.slice('linked: copied '.length).matchAll(/(.+?) \([^)]*\)(?:, |$)/g)].map((m) => m[1]!));
+    else if (notCopied) said.notCopied.push({ path: notCopied[1]!, why: notCopied[2]! });
+    else if (kept) said.kept.push(kept[1]!);
+    else said.other.push(line);
+  }
+  return said;
+}
+
+/** A link not copied as step 1 and step 5 expect it: its path, and its reason without the error's text in brackets. */
+export const notCopiedOf = (said: LinkedSaid) => said.notCopied.map((n) => [n.path, n.why.replace(/ \(.*\)$/, '')]);
+
+/** The four links of b9Body that are never copied, with the reasons §49 gives, in the order they stand. */
+export const B9_NOT_COPIED = [
+  ['notes/gone.md', 'it could not be read'],
+  ['build/', 'it is a folder'],
+  ['~/.ssh/config', NEVER_COPIED],
+  ['.env', NEVER_COPIED],
+];

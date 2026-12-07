@@ -12,12 +12,17 @@
 // the connection a line would go out on takes files. A card offers attaching only where both hold; a staging is asked of
 // none that does not take files, and a line with files, new or sent before, goes out only while it does: one held so
 // stays as it was under its key.
-import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
+//
+// The Task Board's B9 (§52, N22): a surface that reads a task's linked copies over its own authenticated path gives
+// `linked`, and `save` where it can save a copy as a download (@shared/attached-files/host's LinkedCopyHost); one that
+// gives no `linked` opens a copy of text or of another kind with K63's sentence, a picture's and a video's still through
+// `file`.
+import type { AttachedFileHost, AttachedStageHost, LinkedCopyHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { PressHost, Pressed } from '@shared/store-host/host';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 
-export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost>, Partial<AttachedStageHost> {
+export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost>, Partial<AttachedStageHost>, Partial<LinkedCopyHost> {
   newKey(): string; // a UUID in lower case; from crypto.getRandomValues where the surface has no randomUUID (T21)
   act(line: BoardActLine): Promise<BoardActResult>; // one press, one line
   current(task: string): boolean; // P21: the surface has read this task on the connection it would send on; a card whose task is not current offers no act
@@ -31,6 +36,16 @@ export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<Sealed
   // applied in the present generation of the connection a line would go out on; read when a card is drawn, at a choice
   // of a file and at a press, as `takesReopen` is
   readonly takesFiles: boolean;
+  // B8's L16: a board read carrying the set's version 8 or more and the service's word that it judges and sends deferrals
+  // was started and applied in the present generation of the connection a line would go out on; read when a card is
+  // drawn and at a press, as `takesReopen` is. A new `defer` or `undefer` line, or one sent before, goes out only while
+  // it is true, and a new one is held to `current` too (L20). Absent: false, a host that offers no deferral
+  readonly takesDefer?: boolean;
+  // B8's L36, L39: a board read carrying the set's version 9 or more and the service's word that it sends dismissals was
+  // started and applied in the present generation of the connection a line would go out on; read as `takesDefer` is. A
+  // new `dismiss` line, or one sent before, goes out only while it is true, and a new one is held to `current` too.
+  // Absent: false, a host that offers no dismissal
+  readonly takesDismiss?: boolean;
   openLink(url: string): void; // an http or https link; no other link reaches a host but through `openPath`
   // B7c (MAWS issue 1055): a surface that opens a file on its machine as a transcript's path link does (the app) gives
   // `openPath`, handed a card's path link's path and line as the transcript's chip reads them (an image's source, its

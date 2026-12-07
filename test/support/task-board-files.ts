@@ -76,3 +76,69 @@ export const PLACING_BODY = [
   '',
   'A picture of elsewhere: ![elsewhere](other.png)',
 ].join('\n');
+
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3): a task's linked copies for the
+// browser and the app suites, held as the store keeps them (`tasks/files/<sha256>.linked`, which the stand-in's
+// `task file` reads from the set's version 11), each with its record as a task or an agent's comment holds it.
+
+/** A linked copy: the link's path, its bytes, the kind the writer read of them, and its id, the bytes' SHA-256. */
+export interface LinkedCopyFile {
+  path: string;
+  id: string;
+  kind: string;
+  bytes: number;
+  data: Buffer;
+}
+
+/** When the suites' copies were made. */
+export const COPIED_AT = '2026-12-06T14:02:00.000Z';
+
+/** A linked copy of `data` under the link's `path`, its kind as the writer reads it (text where it is UTF-8 with no NUL, else other, but for `kind` given). */
+export function linkedCopy(path: string, data: Buffer | string, kind?: string): LinkedCopyFile {
+  const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
+  let text = !bytes.includes(0);
+  if (text) {
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      text = false;
+    }
+  }
+  return { path, id: createHash('sha256').update(bytes).digest('hex'), kind: kind ?? (text ? 'text/plain' : 'application/octet-stream'), bytes: bytes.length, data: bytes };
+}
+
+/** One of the generated media as a linked copy under the link's `path`. */
+export function linkedMedia(fixture: 'console.png' | 'run.webm' | 'run.mp4', path: string): LinkedCopyFile {
+  const file = media(fixture);
+  return { path, id: file.id, kind: file.kind, bytes: file.bytes, data: file.data };
+}
+
+/** A linked copy's record, as a task and an agent's comment hold it. */
+export const linkRecordOf = (copy: LinkedCopyFile, at = COPIED_AT) => ({ path: copy.path, id: copy.id, kind: copy.kind, bytes: copy.bytes, at });
+
+/** The copies' bytes put under `home` as the store holds them, `<id>.linked`. */
+export function holdLinked(home: string, copies: readonly LinkedCopyFile[]): void {
+  const dir = join(home, 'tasks', 'files');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const copy of copies) writeFileSync(join(dir, `${copy.id}.linked`), copy.data, { mode: 0o600 });
+}
+
+/** A Markdown report: a heading on its third line, a bold word, and a web link. */
+export const LINKED_REPORT = ['Notes from the run', '', '# The report', '', 'The migration **held** on every shard. See [the dashboard](https://dashboard.example/runs/42).', '', '- shard a: 41 s', '- shard b: 39 s', ''].join('\n');
+
+/** A run's log. */
+export const LINKED_LOG = ['12:00:01 start', '12:00:02 shard a ok', '12:00:03 shard b ok', '12:00:04 done', ''].join('\n');
+
+/** A PDF's head: bytes that are no UTF-8, so a copy of another kind. */
+export const LINKED_PDF = Buffer.concat([Buffer.from('%PDF-1.4\n%', 'latin1'), Buffer.from([0xe2, 0xe3, 0xcf, 0xd3, 0x0a, 0x00]), Buffer.from('1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'latin1')]);
+
+/**
+ * Copies that must not run (Q.l): an HTML document and an SVG, each with a script and a request it would make, and a
+ * Markdown file with an HTML block, an image by a path, an inline data image, a path link, a mail link, a web link, and a
+ * `mermaid` fence whose diagram would hold an image and a link of its own.
+ */
+export const HOSTILE = {
+  html: '<!doctype html><html><body><h1>hostile</h1><img src="https://hostile.example/pixel.png"><script>fetch("https://hostile.example/ran");document.title="ran"</script><iframe src="https://hostile.example/frame"></iframe></body></html>\n',
+  svg: '<svg xmlns="http://www.w3.org/2000/svg" onload="fetch(\'https://hostile.example/svg\')"><script>document.title="ran"</script><image href="https://hostile.example/svg.png"/></svg>\n',
+  markdown: ['# Notes with markup', '', '<div onclick="document.title=\'ran\'"><img src="https://hostile.example/block.png">a block</div>', '', 'An image by a path: ![the chart](charts/chart.png)', '', 'An inline one: ![a dot](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==)', '', 'A path link: [the plan](docs/plan.md), a mail link: [write](mailto:someone@example.com), a web link: [the site](https://site.example/page).', '', 'A diagram:', '', '```mermaid', 'graph TD', '  A["<img src=\'https://hostile.example/diagram.png\'>"] --> B', '  click A "https://hostile.example/away"', '```', ''].join('\n'),
+};

@@ -28,11 +28,12 @@ describe('the sheet namespace on the wire', () => {
     expect(validateCommandOutput('sheet.cards', { page: { ...page, withdrawn: [entry(1)] }, unreadable: false, fresh: true }).ok).toBe(true);
   });
 
-  it('is the machine’s, ten commands and one event, and the event is among the machine host’s', () => {
+  it('is the machine’s, eleven commands and one event, and the event is among the machine host’s', () => {
     expect(Object.fromEntries(Object.entries(commands).map(([name, spec]) => [name, spec.owner]))).toEqual({
       'sheet.list': 'machine', 'sheet.read': 'machine', 'sheet.put': 'machine', 'sheet.body': 'machine', 'sheet.upload': 'machine',
       'sheet.view': 'machine', 'sheet.lookup': 'machine', 'sheet.session': 'machine', // the question sheet's C6.1
       'sheet.cards': 'machine', 'sheet.cardsBody': 'machine', // the question sheet's C6.3
+      'sheet.file': 'machine', // the question sheet's C9, Track V
     });
     expect(Object.keys(events)).toEqual(['sheet.changed']);
     expect(MACHINE_EVENTS).toContain('sheet.changed');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, matchesGlob } from 'node:path';
 import process from 'node:process';
@@ -322,6 +322,16 @@ test("every LIVE_E2E group's spec skips on a flag the e2e job sets under live", 
     assert.equal(flags.length, 1, `${specs[0]} skips on one flag`);
     assert.ok(exported.includes(flags[0]), `${specs[0]} skips without ${flags[0]}, which the e2e job does not set under live`);
   }
+});
+
+// A DRY_E2E group's config refuses a run with neither MAWS_LIVE nor its dry flag, so a run that is not live (which the plan
+// admits it to) needs the e2e job to set that flag for the group's own job, or the run fails having run nothing.
+test("every DRY_E2E group's job gets its dry flag on a run that is not live", () => {
+  const workflow = readWorkflow();
+  const dry = /^ {2}DRY_E2E: (.*)$/m.exec(workflow)[1].split(/\s+/).filter(Boolean).sort();
+  const flagged = (job) => [...jobBody(workflow, job).matchAll(/^ {6}\w+_DRY: \$\{\{ needs\.plan\.outputs\.live != 'true' && matrix\.group == '([\w-]+)' && '1' \|\| '' \}\}$/gm)].map((match) => match[1]).sort();
+  assert.deepEqual(flagged('e2e'), dry);
+  assert.deepEqual(flagged('e2e-vm'), dry);
 });
 
 // A measured group's job waits first for ci-kit's measured-job guard on a Mac, and, when its script builds out/, again
@@ -2087,8 +2097,10 @@ test('unit:darwin takes a direct hosted Mac only when HOSTED_MAC_JOBS admits it,
 test('packaged shards only on direct hosted Macs; every self-hosted route builds once', () => {
   const base = { HEAD_MESSAGE: 'Gates: packaged\nRunner: macos', HOSTED_MAC_ROUTE: 'direct', HOSTED_MAC_JOBS: 'packaged' };
   assert.deepEqual(JSON.parse(plan(base).outputs.packaged_shards), [
-    { shard: '1/2', slug: '-1of2', checks: true },
-    { shard: '2/2', slug: '-2of2', checks: false },
+    { shard: '1/4', slug: '-1of4', checks: true },
+    { shard: '2/4', slug: '-2of4', checks: false },
+    { shard: '3/4', slug: '-3of4', checks: false },
+    { shard: '4/4', slug: '-4of4', checks: false },
   ]);
   for (const override of [
     { HOSTED_MAC_ROUTE: 'mirror' },
@@ -2104,10 +2116,10 @@ test('the default set holds packaged wherever it would take a hosted Mac, and le
   const { outputs, summary } = plan(base);
   assert.equal(outputs.packaged, 'true');
   assert.equal(outputs.packaged_runner, '"macos-26"');
-  assert.deepEqual(JSON.parse(outputs.packaged_shards).map((entry) => entry.shard), ['1/2', '2/2']);
+  assert.deepEqual(JSON.parse(outputs.packaged_shards).map((entry) => entry.shard), ['1/4', '2/4', '3/4', '4/4']);
   assert.match(summary, /^- `packaged`$/m);
   assert.match(summary, /From: the default \(class 1a, with unit:darwin and class 1 e2e on a macOS lane, and packaged where it takes a hosted Mac\)\./);
-  assert.match(summary, / Hosted Mac \(direct, macos-26\): packaged 1\/2, packaged 2\/2\./);
+  assert.match(summary, / Hosted Mac \(direct, macos-26\): packaged 1\/4, packaged 2\/4, packaged 3\/4, packaged 4\/4\./);
   assert.equal(plan({ ...base, EVENT: 'workflow_dispatch', INPUT_RUNNER: 'macos', HEAD_MESSAGE: '' }).outputs.packaged, 'true');
   // Lane moves e2e groups only, so neither hosted lane takes packaged out.
   for (const lane of ['hosted', 'no-hosted']) assert.equal(plan({ ...base, HEAD_MESSAGE: `Runner: macos\nLane: ${lane}` }).outputs.packaged, 'true', lane);
@@ -2134,25 +2146,51 @@ test('packaged workflow gives each shard its own bare command and report, and ru
   assert.match(job, /fail-fast: false/);
   const name = /^ {4}name: \$\{\{ (.*?) \}\}$/m.exec(job)[1];
   const artifact = /^ {10}name: (e2e-packaged.*)$/m.exec(job)[1];
-  const bare = job.split(/\n {6}- /).find((step) => step.includes('pnpm e2e:packaged'));
+  const steps = job.split(/\n {6}- /);
+  // A hosted shard lists the suite and writes its files' patterns from packaged-shard.mjs; the unsharded job lists nothing.
+  const lister = steps.find((step) => step.startsWith('id: shard'));
+  assert.match(lister, /SHARD: \$\{\{ matrix\.shard \}\}/);
+  assert.match(lister, /pnpm e2e:packaged --list --reporter=json/);
+  assert.match(lister, /node \.github\/scripts\/packaged-shard\.mjs "\$SHARD" "\$PLAYWRIGHT_JSON_OUTPUT_FILE" > "\$RUNNER_TEMP\/packaged-files"/);
+  const condition = (step) => /^ *if: \$\{\{ (.*?) \}\}$/m.exec(step)[1];
+  const listed = (matrix) => Function('matrix', 'steps', 'cancelled', `return (${condition(lister)})`)(matrix, { build: { outcome: 'success' } }, () => false);
+  const bare = steps.find((step) => step.includes('pnpm e2e:packaged ${files[@]+'));
   assert.match(bare, /SHARD: \$\{\{ matrix\.shard \}\}/);
-  const command = /pnpm e2e:packaged(.*)/.exec(bare)[0];
-  for (const [matrix, expectedName, expectedArtifact, expectedCommand] of [
-    [{ shard: '1/2', slug: '-1of2', checks: true }, 'packaged 1/2', 'e2e-packaged-1of2', 'pnpm e2e:packaged --shard=1/2'],
-    [{ shard: '2/2', slug: '-2of2', checks: false }, 'packaged 2/2', 'e2e-packaged-2of2', 'pnpm e2e:packaged --shard=2/2'],
-    [{ shard: '', slug: '', checks: true }, 'packaged', 'e2e-packaged', 'pnpm e2e:packaged'],
-  ]) {
-    assert.equal(Function('matrix', 'format', `return (${name})`)(matrix, (template, value) => template.replace('{0}', value)), expectedName);
-    assert.equal(artifact.replace(/\$\{\{ matrix\.slug \}\}/, matrix.slug), expectedArtifact);
-    assert.equal(execFileSync('bash', ['-c', `pnpm() { printf '%s' "pnpm $*"; }; ${command}`], { env: { ...process.env, SHARD: matrix.shard }, encoding: 'utf8' }), expectedCommand);
-    for (const script of ['supervisor-daemon:packaged', 'voice:packaged']) {
-      const step = job.split(/\n {6}- /).find((chunk) => chunk.includes(`pnpm e2e:${script}`));
-      const condition = /^if: \$\{\{ (.*?) \}\}/.exec(step)[1];
-      const enabled = (built, cancelled) => Function('matrix', 'steps', 'cancelled', `return (${condition})`)(matrix, { build: { outcome: built } }, () => cancelled);
-      assert.equal(enabled('success', false), matrix.checks, script);
-      assert.equal(enabled('failure', false), false, script);
-      assert.equal(enabled('success', true), false, script);
+  const bareRuns = (matrix, listOutcome) => Function('matrix', 'steps', 'cancelled', `return (${condition(bare)})`)(matrix, { build: { outcome: 'success' }, shard: { outcome: listOutcome } }, () => false);
+  const bareScript = /\n {8}run: \|\n((?: {10}.*\n?)+)/.exec(bare)[1].replace(/^ {10}/gm, '');
+  // The step as the job runs it, macOS's own bash included, with gate-run.sh printing the command one argument a line.
+  const dir = mkdtempSync(join(tmpdir(), 'packaged-bare-'));
+  mkdirSync(join(dir, '.github/scripts'), { recursive: true });
+  writeFileSync(join(dir, '.github/scripts/gate-run.sh'), '#!/usr/bin/env bash\nshift\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const files = ['^/w/MAWS/e2e/a\\.spec\\.ts$', '^/w/MAWS/e2e/duo smoke \\(\\*\\)\\.spec\\.ts$'];
+  writeFileSync(join(dir, 'packaged-files'), `${files.join('\n')}\n`);
+  try {
+    for (const [matrix, expectedName, expectedArtifact, expectedArgs] of [
+      [{ shard: '1/4', slug: '-1of4', checks: true }, 'packaged 1/4', 'e2e-packaged-1of4', ['pnpm', 'e2e:packaged', ...files]],
+      [{ shard: '4/4', slug: '-4of4', checks: false }, 'packaged 4/4', 'e2e-packaged-4of4', ['pnpm', 'e2e:packaged', ...files]],
+      [{ shard: '', slug: '', checks: true }, 'packaged', 'e2e-packaged', ['pnpm', 'e2e:packaged']],
+    ]) {
+      assert.equal(Function('matrix', 'format', `return (${name})`)(matrix, (template, value) => template.replace('{0}', value)), expectedName);
+      assert.equal(artifact.replace(/\$\{\{ matrix\.slug \}\}/, matrix.slug), expectedArtifact);
+      assert.equal(listed(matrix), matrix.shard !== '');
+      // The unsharded job runs the whole suite with its list step skipped; a shard whose list failed runs nothing.
+      assert.equal(bareRuns(matrix, matrix.shard === '' ? 'skipped' : 'success'), true);
+      if (matrix.shard !== '') assert.equal(bareRuns(matrix, 'failure'), false);
+      for (const shell of ['/bin/bash', 'bash']) {
+        const printed = execFileSync(shell, ['-e', '-c', bareScript], { cwd: dir, env: { ...process.env, SHARD: matrix.shard, RUNNER_TEMP: dir }, encoding: 'utf8' });
+        assert.deepEqual(printed.split('\n').slice(0, -1), expectedArgs, shell);
+      }
+      for (const script of ['supervisor-daemon:packaged', 'voice:packaged']) {
+        const step = job.split(/\n {6}- /).find((chunk) => chunk.includes(`pnpm e2e:${script}`));
+        const condition = /^if: \$\{\{ (.*?) \}\}/.exec(step)[1];
+        const enabled = (built, cancelled) => Function('matrix', 'steps', 'cancelled', `return (${condition})`)(matrix, { build: { outcome: built } }, () => cancelled);
+        assert.equal(enabled('success', false), matrix.checks, script);
+        assert.equal(enabled('failure', false), false, script);
+        assert.equal(enabled('success', true), false, script);
+      }
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

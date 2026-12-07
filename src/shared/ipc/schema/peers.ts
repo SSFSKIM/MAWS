@@ -6,7 +6,8 @@
 //   reader keeps it (src/services/peers/), its rows cut to `SminosRow`; a hold, kept against the asking client and let go
 //   at its end; and the signals that mark the listing dirty. Only main hears `peers.listingChanged`.
 // - A window may send, answered by main (owner `main`): each names a session by its `appSessionId` and nothing else, and
-//   main works out the machine and the conversation's ids itself (§3, §4). Graded `client`: answered by this app for a
+//   main works out the machine and the conversation's ids itself (§3, §4); the wake adds the engine session the window
+//   drew, which main only checks against its record and never sends on. Graded `client`: answered by this app for a
 //   session of any machine, and offered to no other machine's app.
 //
 // `peers.changed` tells every window main's projection revision moved, and whether what the reader may see could have
@@ -47,9 +48,10 @@ export const commands = {
   // M3: where a thread Peers showed stands now, from a read made for the ask (never a kept listing), before a launching
   // command starts an engine for it (the renderer's command client, src/renderer/src/sessions/thread-standing.ts)
   'peers.standing': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ standing: z.enum(['live', 'stopped', 'ended', 'unknown']) }), owner: 'main' },
-  // M4: wake a stopped thread of this Mac with the text, the peer's target naming it; and whether a message the wake
-  // recorded is in its conversation yet
-  'peers.wake': { input: z.strictObject({ appSessionId: AppSessionIdSchema, text: TextSchema }), output: PeerSendOutcomeSchema, owner: 'main' },
+  // M4: wake a stopped thread of this Mac with the text, the peer's target naming it and `session` the engine session the
+  // window drew it with (main refuses where the record holds another now, and names the session to `mawsd` itself); and
+  // whether a message the wake recorded is in its conversation yet
+  'peers.wake': { input: z.strictObject({ appSessionId: AppSessionIdSchema, session: SessionSchema, text: TextSchema }), output: PeerSendOutcomeSchema, owner: 'main' },
   'peers.receipt': { input: z.strictObject({ appSessionId: AppSessionIdSchema, id: MessageIdSchema }), output: z.strictObject({ seen: z.boolean() }), owner: 'main' },
 } as const satisfies Record<`peers.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 

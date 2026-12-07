@@ -3,7 +3,7 @@
 // laid out as an installed plugin, with a scratch SMINOS_HOME; and the receipt read off the peer's transcript in a
 // scratch config home. The scripted answers are M0's fourth question's, verbatim but for the machine, alias and ids
 // (.doperpowers/sde/2026-12-04-peer-sessions-design/m0-q4.md), and the held line ticket 711's sminos prints.
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -171,6 +171,14 @@ describe('the outcome, by M0’s table (token, never the whole sentence)', () =>
     expect(classifySend(ran(4, '', 'sminos: warning: helper is retired; re-fill it to reach it\n'))).toMatchObject({ outcome: 'unknown' });
   });
 
+  // `deliver_sent`: a send recorded behind an earlier message of its writer still owed to the session; sminos delivers it
+  // after that one, so it is pending with its id, its receipt followed as any other's.
+  it('is pending with the message’s id where sminos records it behind an earlier message', () => {
+    const owed = 'recorded thismac/human:15 for helper: owed behind an earlier message (pending)';
+    expect(classifySend(ran(0, `${owed}\nid: 5e6f7a8b\n`))).toEqual({ outcome: 'pending', words: owed, id: '5e6f7a8b' });
+    expect(classifySend(ran(0, 'recorded thismac/human:15 for helper: owed behind an earlier message (woken?)\nid: 5e6f7a8b\n'))).toMatchObject({ outcome: 'pending', id: '5e6f7a8b' });
+  });
+
   it('is unknown for anything the table does not name', () => {
     expect(classifySend(ran(0, 'recorded thismac/human:13 for helper; the endpoint decides its delivery\n'))).toMatchObject({ outcome: 'unknown', id: null }); // no id line
     expect(classifySend(ran(0, 'something new\nid: ebd5fd84\n'))).toMatchObject({ outcome: 'unknown' });
@@ -206,6 +214,19 @@ describe('the receipt', () => {
     const answers: boolean[] = [];
     for (let check = 0; check < 3; check++) answers.push(await sender.seen(SESSION, 'ebd5fd84'));
     expect(answers).toContain(true);
+  });
+
+  // The cursor is the transcript's as it was at the send: a file put in its place since (another inode), regrown past the
+  // cursor, is read as a file of its own, so a receipt early in it is not passed over.
+  it('reads a transcript replaced since the send as another file, its receipt before the old cursor included', async () => {
+    for (let row = 0; row < 4; row++) writeRow({ type: 'user', uuid: `old-${row}`, message: { role: 'user', content: 'o'.repeat(2000) } });
+    knobs({ stdout: ENDPOINT });
+    const sender = make();
+    await sender.send(SESSION, 'are you there?');
+    const fresh = `${transcriptPath()}.new`;
+    writeFileSync(fresh, [woken('ebd5fd84'), ...Array.from({ length: 6 }, (_, row) => ({ type: 'user', uuid: `new-${row}`, message: { role: 'user', content: 'n'.repeat(2000) } }))].map((row) => `${JSON.stringify(row)}\n`).join(''));
+    renameSync(fresh, transcriptPath());
+    expect(await sender.seen(SESSION, 'ebd5fd84')).toBe(true);
   });
 
   it('reads the transcript’s end for an id it did not send (a daemon started since), and answers false where there is no transcript', async () => {

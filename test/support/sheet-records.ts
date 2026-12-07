@@ -13,9 +13,10 @@ export const fixtureSession = (name: string): string => (readJson(join(SHEET_FIX
 
 /**
  * The model this build's reader computes from one side of a fixture: the case's `show.<side>.json`, what a reader of the
- * set's version 4 prints (the hosted store's H4 made MAWS's reader one). A case new in version 4 also publishes
- * `earlier.<side>.json`, what a reader of version 3 computes from the same record, which no reader of this build is.
- * Null where the side has no record.
+ * set's version 6 prints (the hosted store's H4 made MAWS's reader one of version 4, the question sheet's C9 one of
+ * version 6: a video's `changed`). A case new in version 4, 5 or 6 also publishes `earlier.<side>.json`, what a reader of
+ * the version before computes from the same record, which no reader of this build is (src/shared/sheet/video.test.ts
+ * holds version 6's to what this one computes less a video's `changed`). Null where the side has no record.
  */
 export function readerModel(name: string, side: 'before' | 'after'): unknown {
   return readJson(join(SHEET_FIXTURES, name, `show.${side}.json`));

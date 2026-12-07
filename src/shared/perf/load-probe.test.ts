@@ -96,6 +96,26 @@ describe('switched off', () => {
     expect(readProbe()).toMatchObject({ gauges: { g: 4 }, fields: { f: { x: 1 } } });
     stop();
   });
+
+  // Acceptance 14: an idle process whose probe is off loads neither builtin; arming asks for node:perf_hooks, and only a
+  // requested CPU profile for node:inspector
+  it('asks for node:perf_hooks only once it arms, and node:inspector only for a CPU profile', async () => {
+    const asked = vi.spyOn(process, 'getBuiltinModule');
+    const builtins = () => asked.mock.calls.map(([id]) => id).filter((id) => id === 'node:perf_hooks' || id === 'node:inspector');
+    try {
+      startLoadProbe('pty-host', { env: env(), profileMs: 100 });
+      process.emit('SIGUSR2', 'SIGUSR2'); // a signal with no switch file changes nothing
+      expect(builtins()).toEqual([]);
+      startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), profileMs: 100 });
+      expect(probing()).toBe(true);
+      expect(builtins()).toEqual(['node:perf_hooks']);
+      writeFileSync(join(out, 'profile-request-pty-host'), '');
+      await vi.waitFor(() => expect(readdirSync(out).some((name) => name.endsWith('.cpuprofile'))).toBe(true), { timeout: 10_000, interval: 50 });
+      expect(builtins()).toEqual(['node:perf_hooks', 'node:inspector']);
+    } finally {
+      asked.mockRestore();
+    }
+  });
 });
 
 describe('collectCounts', () => {

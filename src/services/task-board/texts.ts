@@ -5,7 +5,10 @@
 // S asked, S's own comments on any task and the notes of S's withdrawals, open tasks and closed alike, each with S's
 // working folder as the base of a relative link. Who wrote what is the board's own record (a task's askers, a comment's
 // author, a person's comment never S's), matched here against S's engine sessions: its record's, and the ones its
-// conversation went on from (board 940's `continuedFrom`); nothing the window sends takes part.
+// conversation went on from (board 940's `continuedFrom`); nothing the window sends takes part. From the Task Board's B8
+// (M5; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §46, L37) it also holds the note of each done S made: a
+// told done's outcome, whose `by` names S, and S's own done, kept in the task's `closings`, which no reopen changes, so
+// the note stays S's while a card can draw it. A dismissal's note is the person's and no session's.
 //
 // It runs nothing. The open tasks are the watch's held snapshot (./watch.ts), taken at each of its reads. The closed ones
 // are those the reads a window made said were closed, handed here by ./register.ts: a closed list (`taskBoard.closed`)
@@ -43,7 +46,8 @@ interface Written {
 }
 
 // A task's texts by who wrote them: its body and its withdrawals' notes, its askers'; each comment, its author's, none a
-// person's
+// person's; each note of a session's done, that session's (B8's L37): an outcome of another session's done names it in
+// `by`, and an entry of `closings` that is a session's done does too (a dismissal's has no `by`, as the model reads it)
 function writtenOf(task: BoardTask): Written[] {
   const askers = task.askers.map((asker) => asker.session);
   const out: Written[] = [];
@@ -51,6 +55,8 @@ function writtenOf(task: BoardTask): Written[] {
   for (const comment of task.comments) if (comment.by !== 'human') out.push({ by: [comment.by.session], text: comment.text });
   if (task.closed?.how === 'withdrawn' && task.closed.text !== '') out.push({ by: askers, text: task.closed.text });
   for (const reopen of task.reopens ?? []) if (reopen.was.how === 'withdrawn' && reopen.was.text !== '') out.push({ by: askers, text: reopen.was.text });
+  for (const outcome of task.outcomes) if (outcome.kind === 'done' && outcome.by && outcome.text !== '') out.push({ by: [outcome.by.session], text: outcome.text });
+  for (const closing of task.closings ?? []) if ('by' in closing && closing.text !== '') out.push({ by: [closing.by.session], text: closing.text });
   return out;
 }
 

@@ -34,19 +34,46 @@
 // draft with what became of its staging and a Remove; with a file chosen, Comment can be pressed with no words. The
 // door's `file-missing` is said on the card (K39). A line with files held for a connection that takes them says it
 // waits, in Send again's place, with no button (K41).
-import { Checkbox } from 'radix-ui';
+//
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, K44 to K50; L19, L20, L23): where
+// the host says the connection takes a deferral (`canDefer`), an open card's row of acts reads Decline, Defer, Comment,
+// Done, and Defer opens a menu of Tomorrow, Next week, Pick a date… and No date, its days read from the surface's clock
+// when it opens. A deferral takes the field's note and no file, so while a file is attached the menu says those stay.
+// Where the card draws its wake box the menu draws a box of its own, clear at each opening, which is what the deferral
+// carries; the card's box is neither read nor moved by it. A deferred task's card says so under who asked, with its note,
+// and offers Move to Open. Both are held to a current card and to no line pending, as the three acts are (P21); while a
+// line is not sent, its Send again is the card's only action.
+//
+// The Task Board's B8, M6 (§47, K53 to K59; L38, L39): where the host says the connection takes a dismissal
+// (`canDismiss`), an open card's row of acts gains Dismiss directly before Done, drawn as Decline is: its line carries the
+// note and nothing else, so while a file is attached it cannot be pressed and says why. A done card's closing says who
+// closed it (`closerOf`): a session's note is drawn as an agent's words are, for that session, with what was sent where
+// another session's done was told, and a dismissal's note is the person's, with "Nobody was told." under it. The history
+// keeps a closing a reopen undid, and under the comment of another session's reopen what was sent of it.
+//
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §52, N17, N24): where the read the
+// card is drawn from allows linked copies (`links`), the body is handed the task's and an agent's comment its own, and
+// their links and placed pictures open them; elsewhere none, and every link is drawn as before B9. The scope of the
+// card's reads is keyed by both grants, so a read of a copy's picture ends when the read no longer allows copies.
+import { Checkbox, DropdownMenu } from 'radix-ui';
 import { useState } from 'react';
 import type { Root } from 'mdast';
 import { readBody, type BodyReading } from '@shared/task-board/body';
-import { setTakesReopen, type BoardFile, type BoardTask } from '@shared/task-board/model';
+import { isCalendarDay, isDeferred, setTakesDismiss, setTakesReopen, type BoardFile, type BoardLink, type BoardTask } from '@shared/task-board/model';
 import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from '../attached-files';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { DRAFT_FILES_MAX, type DraftFile, type TaskMemory, wakeChoice } from './memory';
 import { TaskMarkdown, TaskWords, useFileHost } from './TaskMarkdown';
-import { askerName, askerSentence, closingOf, dueOf, fullOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
+import { askerName, askerSentence, closedHowOf, closingOf, deferDays, dueOf, fullOf, historyOf, laterDay, projectOf, sentLine, shortDayOf, subagentOf, weekdayOf, whenOf, type HistoryEntry } from './words';
 
-export type TaskAct = 'done' | 'decline' | 'comment' | 'reopen';
+export type TaskAct = 'done' | 'decline' | 'comment' | 'reopen' | 'defer' | 'undefer' | 'dismiss';
+
+/** A Defer's choice (B8's K45, K46): the day it returns (null: no date), and the menu's own wake box as it was left. */
+export interface Deferral {
+  until: string | null;
+  wake: boolean;
+}
 export const NOTE_MAX = 10_000; // the door's bound on a line's text, in code points
 
 export interface TaskCardProps {
@@ -63,10 +90,13 @@ export interface TaskCardProps {
   canReopen?: boolean; // B6's W19: the host says the door takes a reopen (`takesReopen`); a closed card then offers one
   canAttach?: boolean; // B7's Y23: the host stages files and says its connection takes them (`takesFiles`); an open card then offers Attach
   files?: boolean; // B7's Y23: the read the task is drawn from allows its files (its `set` 7 or more and the service's `files`)
+  links?: boolean; // B9's N17: the read the task is drawn from allows its linked copies (its `set` 11 or more and the service's `links`)
+  canDefer?: boolean; // B8's L16: the host says the connection takes a deferral (`takesDefer`); an open card then offers Defer, a deferred one Move to Open
+  canDismiss?: boolean; // B8's L36, L39: the host says the connection takes a dismissal (`takesDismiss`); an open card then offers Dismiss
   now: number;
   onNote(note: string): void;
   onWake(wake: boolean): void;
-  onAct(act: TaskAct): void;
+  onAct(act: TaskAct, deferral?: Deferral): void; // a Defer's choice carries its deferral
   onAgain(): void;
   onTag(tag: string): void;
   onAttach?(file: Blob, name: string | null): void; // B7: a file chosen for the next act, with its own name or none (a paste)
@@ -76,7 +106,9 @@ export interface TaskCardProps {
 const BUTTON = 'rounded-sm border px-2.5 py-1 whitespace-nowrap outline-accent focus-visible:outline-2';
 const PRIMARY = `${BUTTON} border-fg bg-fg text-bg hover:bg-fg-muted disabled:border-fg-faint disabled:bg-fg-faint`;
 const SECONDARY = `${BUTTON} border-border-strong text-fg hover:bg-bg-hover disabled:text-fg-faint disabled:hover:bg-transparent`;
-const QUIET = 'mr-auto rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:text-fg-faint';
+const QUIET = 'rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:text-fg-faint data-[state=open]:text-fg';
+const MENU = 'z-50 min-w-56 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
+const ITEM = 'flex h-7 cursor-default items-center gap-3 rounded-sm px-2 outline-none select-none data-highlighted:bg-bg-hover';
 const TAG = 'rounded-sm border border-border px-1.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
 function Head({ task, updated, now }: { task: BoardTask; updated: boolean; now: number }) {
@@ -146,22 +178,29 @@ function Times({ task, set }: { task: BoardTask; set: number | undefined }) {
   );
 }
 
-function History({ task, since, now, set, files, host }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; host: TaskBoardHost }) {
+function History({ task, since, now, set, files, links, host }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; links: boolean; host: TaskBoardHost }) {
   const fileHost = useFileHost(host);
-  const entries = historyOf(task, since, set, files);
+  const entries = historyOf(task, since, set, files, links);
   if (entries.length === 0) return null;
   return (
     <ol className="m-0 flex list-none flex-col gap-3 border-t border-border p-0 pt-3" aria-label={W.history}>
       {entries.map((entry) => (
-        <li key={`${entry.kind}-${entry.seq}`} data-task-event={entry.kind} className="flex min-w-0 flex-col gap-0.5">
+        <li key={`${entry.kind}-${entry.seq}`} data-task-event={entry.kind} data-task-closer={entry.kind === 'closed' ? entry.closer.who : undefined} className="flex min-w-0 flex-col gap-0.5">
           <div className="flex items-baseline gap-1.5 text-ui-sm text-fg-muted">
-            {entry.kind === 'agent' ? (
+            {entry.kind === 'closed' ? (
+              <ClosedBy entry={entry} />
+            ) : entry.kind === 'agent' ? (
               <>
                 <span className="font-medium text-fg">{entry.who}</span>
                 {entry.isNew && <span data-task-new="" className="font-medium text-accent">{W.new}</span>}
               </>
             ) : entry.kind === 'withdrawn' ? (
               <span className="font-medium text-fg">{W.closedHow.withdrawn}</span>
+            ) : entry.kind === 'deferred' ? (
+              <>
+                <span className="font-medium text-fg">{W.you}</span>
+                <span>{W.deferredIt(entry.until === null ? null : shortDayOf(entry.until, now))}</span>
+              </>
             ) : (
               <>
                 <span className="font-medium text-fg">{W.you}</span>
@@ -171,17 +210,19 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
             <span className="ml-auto tabular-nums">{whenOf(entry.at, now)}</span>
           </div>
           {entry.text !== '' &&
-            (entry.kind === 'person' ? (
+            (entry.kind === 'person' || entry.kind === 'deferred' || (entry.kind === 'closed' && entry.closer.who !== 'session') ? (
               <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{entry.text}</p>
             ) : entry.kind === 'agent' ? (
-              <TaskWords markdown={entry.text} host={host} session={entry.session} files={entry.files} />
+              <TaskWords markdown={entry.text} host={host} session={entry.session} files={entry.files} links={entry.links} />
+            ) : entry.kind === 'closed' && entry.closer.who === 'session' ? (
+              <TaskWords markdown={entry.text} host={host} session={entry.closer.session} />
             ) : (
               <TaskWords markdown={entry.text} host={host} session={task.askers[0]!.session} />
             ))}
-          {entry.kind !== 'withdrawn' && entry.files !== undefined && <AttachedFiles files={entry.files} host={fileHost} words={W.files} />}
-          {entry.kind === 'person' && entry.outcome !== null && (
+          {(entry.kind === 'agent' || entry.kind === 'person' || entry.kind === 'closed') && entry.files !== undefined && <AttachedFiles files={entry.files} host={fileHost} words={W.files} />}
+          {entry.kind !== 'withdrawn' && entry.outcome !== null && (
             <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
-              {sentLine(task, entry.outcome)}
+              {sentLine(task, entry.outcome, now)}
             </p>
           )}
         </li>
@@ -190,29 +231,49 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
   );
 }
 
+// A closing a reopen undid, in the history (B8's K56): "‹name› marked it done", or "You dismissed it"
+function ClosedBy({ entry }: { entry: Extract<HistoryEntry, { kind: 'closed' }> }) {
+  const { closer } = entry;
+  return (
+    <>
+      <span className="font-medium text-fg">{closer.who === 'session' ? closer.name : W.you}</span>
+      <span>{closer.who === 'dismissed' ? W.dismissedIt : W.acted.done}</span>
+    </>
+  );
+}
+
 // What became of a closed task, and how long it is kept: where the card offers Reopen, the same sentence for the three
-// closings (B6's K26), the asker's own reopen of a done task being no longer the only way back
-function Closing({ task, now, reopenable, files, host }: { task: BoardTask; now: number; reopenable: boolean; files: boolean; host: TaskBoardHost }) {
+// closings (B6's K26), the asker's own reopen of a done task being no longer the only way back. A done's head says who
+// closed it (B8's K55): a session's note is its words, drawn for that session; a withdrawal's is its session's, the
+// asker's; every other is the person's own, plain. Where no Reopen is offered, a done task reads that any session can
+// reopen it over the set's version 9, whose door takes any session's reopen (K58), and that the asker can elsewhere
+function Closing({ task, now, reopenable, files, set, host }: { task: BoardTask; now: number; reopenable: boolean; files: boolean; set: number | undefined; host: TaskBoardHost }) {
   const fileHost = useFileHost(host);
   const closing = closingOf(task, files);
   if (closing === null) return null;
+  const closer = closing.closer;
+  const wordsOf = closing.how === 'withdrawn' ? task.askers[0]!.session : closer?.who === 'session' ? closer.session : null;
   return (
     <>
-      <div data-task-closing={closing.how} className="flex flex-col gap-0.5 rounded-sm bg-bg px-2.5 py-2">
+      <div data-task-closing={closing.how} data-task-closer={closer?.who} className="flex flex-col gap-0.5 rounded-sm bg-bg px-2.5 py-2">
         <div className="flex items-baseline gap-1.5">
-          <span className="font-medium">{W.closedHow[closing.how]}</span>
+          <span className="font-medium">{closedHowOf(task.closed!)}</span>
           <span className="ml-auto text-ui-sm text-fg-muted tabular-nums">{whenOf(closing.at, now)}</span>
         </div>
-        {closing.text !== '' &&
-          (closing.how === 'withdrawn' ? <TaskWords markdown={closing.text} host={host} session={task.askers[0]!.session} /> : <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{closing.text}</p>)}
+        {closing.text !== '' && (wordsOf !== null ? <TaskWords markdown={closing.text} host={host} session={wordsOf} /> : <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{closing.text}</p>)}
         <AttachedFiles files={closing.files} host={fileHost} words={W.files} />
         {closing.outcome !== null && (
           <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
-            {sentLine(task, closing.outcome)}
+            {sentLine(task, closing.outcome, now)}
+          </p>
+        )}
+        {closer?.who === 'dismissed' && (
+          <p data-task-nobody-told="" className="m-0 text-ui-sm text-fg-faint">
+            {W.nobodyTold}
           </p>
         )}
       </div>
-      <p className="m-0 text-ui-sm text-fg-muted">{closing.how === 'done' && !reopenable ? W.keptDone : W.kept}</p>
+      <p className="m-0 text-ui-sm text-fg-muted">{closing.how === 'done' && !reopenable ? (setTakesDismiss(set) ? W.keptAnySession : W.keptDone) : W.kept}</p>
     </>
   );
 }
@@ -238,7 +299,7 @@ function refusalOf(memory: TaskMemory): string | null {
   if (verdict === null) return null;
   if (verdict.verdict === 'stale') return W.stale[verdict.act];
   if (verdict.verdict === 'unknown') return W.unknownTask;
-  if (verdict.verdict === 'refused') return verdict.reason === 'file-missing' ? W.fileMissing : verdict.reason === 'too-many-open' ? W.tooManyOpen : W.keyReused;
+  if (verdict.verdict === 'refused') return verdict.reason === 'file-missing' ? W.fileMissing : verdict.reason === 'too-many-open' ? W.tooManyOpen : verdict.reason === 'until-past' ? W.untilPast : W.keyReused;
   return null;
 }
 
@@ -292,7 +353,139 @@ function Reopen({ task, memory, cannot, trouble, onNote, onAct }: Pick<TaskCardP
   );
 }
 
-function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, canAttach = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {} }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
+const CHECK = (
+  <svg viewBox="0 0 12 12" className="size-2.5" aria-hidden="true">
+    <path d="m2.5 6.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+// Defer and its menu (B8's K44 to K46; L19, L23): drawn as Decline is, pressable with the field empty. Its days are read
+// from the surface's clock when it opens and sent as dates; "Pick a date…" puts a date field and "Defer" in the menu's
+// place, and sends nothing until that is pressed. A day typed before the field's earliest is the door's to refuse, not
+// the menu's (K50). Where the card draws its wake box (`wakeBox`) the menu's last row is a box of its own, clear at each
+// opening; the deferral carries it. While a file is attached the menu's first line says it stays on the card.
+function DeferMenu({ task, wakeBox, attached, disabled, onDefer }: { task: BoardTask; wakeBox: boolean; attached: boolean; disabled: boolean; onDefer(deferral: Deferral): void }) {
+  const [open, setOpen] = useState(false);
+  const [days, setDays] = useState<{ now: number; tomorrow: string; nextWeek: string } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState('');
+  const [wake, setWake] = useState(false);
+  const opened = (next: boolean) => {
+    if (next) {
+      const now = Date.now();
+      setDays({ now, ...deferDays(now) });
+      setPicking(false);
+      setPicked('');
+      setWake(false);
+    }
+    setOpen(next);
+  };
+  const defer = (until: string | null) => {
+    setOpen(false);
+    onDefer({ until, wake });
+  };
+  // `now` handed in, not read from `days` here: the compiler reads a closure's dependencies where it is made
+  const choice = (label: string, until: string, name: string, now: number) => (
+    <DropdownMenu.Item data-task-defer={name} onSelect={() => defer(until)} className={ITEM}>
+      <span className="flex-1">{label}</span>
+      <span className="text-ui-sm text-fg-muted tabular-nums">{weekdayOf(until, now)}</span>
+    </DropdownMenu.Item>
+  );
+  return (
+    <DropdownMenu.Root modal={false} open={open} onOpenChange={opened}>
+      <DropdownMenu.Trigger disabled={disabled} className={`${QUIET} mr-auto`}>
+        {W.defer}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="start" sideOffset={4} aria-label={W.deferMenu(task.id)} data-task-defer-menu={task.id} className={MENU}>
+          {attached && (
+            <DropdownMenu.Label data-task-files-stay="" className="px-2 py-1 text-ui-sm text-fg-muted">
+              {W.filesStay}
+            </DropdownMenu.Label>
+          )}
+          {days !== null && !picking && (
+            <>
+              {choice(W.tomorrow, days.tomorrow, 'tomorrow', days.now)}
+              {choice(W.nextWeek, days.nextWeek, 'next-week', days.now)}
+              <DropdownMenu.Item
+                data-task-defer="pick"
+                onSelect={(event) => {
+                  event.preventDefault(); // the menu stays, the date field in its choices' place
+                  setPicking(true);
+                }}
+                className={ITEM}
+              >
+                {W.pickDate}
+              </DropdownMenu.Item>
+              <DropdownMenu.Item data-task-defer="no-date" onSelect={() => defer(null)} className={ITEM}>
+                {W.noDate}
+              </DropdownMenu.Item>
+            </>
+          )}
+          {days !== null && picking && (
+            // the menu's keys (its typeahead, its Tab held in place) are not the field's: Escape alone still closes it
+            <div data-task-defer-pick="" className="flex items-center gap-2 px-2 py-1" onKeyDown={(event) => event.key !== 'Escape' && event.stopPropagation()}>
+              <input
+                type="date"
+                aria-label={W.dayName}
+                min={days.tomorrow}
+                value={picked}
+                autoFocus
+                onChange={(event) => setPicked(event.target.value)}
+                className="h-7 min-w-0 flex-1 rounded-sm border border-border-strong bg-bg px-1.5 text-ui-sm text-fg outline-accent focus-visible:outline-2"
+              />
+              <button type="button" disabled={!isCalendarDay(picked)} onClick={() => defer(picked)} className={SECONDARY}>
+                {W.defer}
+              </button>
+            </div>
+          )}
+          {wakeBox && (
+            <>
+              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+              <DropdownMenu.CheckboxItem
+                data-task-defer-wake=""
+                checked={wake}
+                onCheckedChange={(checked) => setWake(checked === true)}
+                onSelect={(event) => event.preventDefault()} // the box is ticked in the menu, which stays
+                className={ITEM}
+              >
+                <span className="inline-flex size-3.5 flex-none items-center justify-center rounded-[4px] border border-border-strong bg-bg text-bg data-[state=checked]:border-fg data-[state=checked]:bg-fg" data-state={wake ? 'checked' : 'unchecked'}>
+                  <DropdownMenu.ItemIndicator>{CHECK}</DropdownMenu.ItemIndicator>
+                </span>
+                <span>{W.deferWake(askerName(task))}</span>
+              </DropdownMenu.CheckboxItem>
+            </>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+// A deferred task (B8's K48), under who asked: until when, the note where one was written, and Move to Open where the
+// connection takes it. It is held as the acts are: pressable on a current card with no line out, and not offered while a
+// line not sent waits for its Send again
+function Deferred({ task, memory, current, canDefer, now, onAct }: Pick<TaskCardProps, 'task' | 'memory' | 'current' | 'canDefer' | 'now' | 'onAct'>) {
+  const day = laterDay(task, now);
+  if (day === null) return null;
+  const pending = memory.pending;
+  const busy = pending !== null || memory.queued !== null || !current;
+  return (
+    <div data-task-deferred={task.deferred!.until ?? ''} className="flex flex-col gap-0.5 rounded-sm bg-bg px-2.5 py-2">
+      <div className="flex items-baseline gap-2">
+        <span className="font-medium">{day.card}</span>
+        {canDefer === true && (pending === null || pending.state === 'sending') && (
+          <button type="button" disabled={busy} onClick={() => onAct('undefer')} className={`${SECONDARY} ml-auto text-ui-sm`}>
+            {W.moveToOpen}
+          </button>
+        )}
+      </div>
+      {task.deferred!.text !== '' && <p className="m-0 whitespace-pre-wrap text-fg-muted [overflow-wrap:anywhere]">{task.deferred!.text}</p>}
+    </div>
+  );
+}
+
+function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, canAttach = false, canDefer = false, canDismiss = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {} }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
   // an act out, or one pressed and waiting for its files: nothing is added to the draft or changed in it, but a file
@@ -360,13 +553,20 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
               {W.notRead}
             </p>
           )}
-          <div className="flex items-center gap-2">
-            <button type="button" disabled={busy || !hasText} onClick={() => onAct('decline')} className={QUIET}>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={busy || !hasText} onClick={() => onAct('decline')} className={canDefer ? QUIET : `${QUIET} mr-auto`}>
               {W.decline}
             </button>
+            {canDefer && <DeferMenu task={task} wakeBox={choice.box !== null} attached={chosen > 0} disabled={busy} onDefer={(deferral) => onAct('defer', deferral)} />}
             <button type="button" disabled={busy || (!hasText && chosen === 0)} onClick={() => onAct('comment')} className={SECONDARY}>
               {W.comment}
             </button>
+            {canDismiss && (
+              // B8's K53, L39: drawn as Decline is, pressable with the field empty; a dismissal carries no file, so not while one is attached
+              <button type="button" data-task-dismiss="" disabled={busy || chosen > 0} title={chosen > 0 ? W.dismissFiles : W.dismissTitle} onClick={() => onAct('dismiss')} className={QUIET}>
+                {W.dismiss}
+              </button>
+            )}
             <button type="button" disabled={busy} onClick={() => onAct('done')} className={PRIMARY}>
               {W.done}
             </button>
@@ -378,6 +578,7 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
 }
 
 const NO_FILES: readonly BoardFile[] = [];
+const NO_LINKS: readonly BoardLink[] = [];
 const NO_BODY: Root = { type: 'root', children: [] };
 
 // A list of files as their records, each once, in no order
@@ -385,14 +586,14 @@ const recordsOf = (files: readonly BoardFile[]) => [...new Set(files.map((file) 
 
 // The body, and the row of the files it does not place (K32). The row is drawn from the reading the body's own pass
 // handed up, once it covers the task's files as they are now; an empty body places none, and its reading is of no body.
-function Body({ task, host, files }: { task: BoardTask; host: TaskBoardHost; files: readonly BoardFile[] }) {
+function Body({ task, host, files, links }: { task: BoardTask; host: TaskBoardHost; files: readonly BoardFile[]; links: readonly BoardLink[] }) {
   const fileHost = useFileHost(host);
   const [read, setRead] = useState<BodyReading | null>(null);
   const reading = files.length === 0 ? null : task.body === '' ? readBody(NO_BODY, files) : read;
   const covers = reading !== null && recordsOf([...reading.marks.flatMap((mark) => (mark.kind === 'file' ? [mark.file] : [])), ...reading.unplaced]) === recordsOf(files);
   return (
     <>
-      {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} session={task.askers[0]!.session} files={files} onRead={setRead} />}
+      {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} session={task.askers[0]!.session} files={files} links={links} onRead={setRead} />}
       {covers && <AttachedFiles files={reading.unplaced} host={fileHost} label={W.attached} words={W.files} />}
     </>
   );
@@ -400,14 +601,14 @@ function Body({ task, host, files }: { task: BoardTask; host: TaskBoardHost; fil
 
 export function TaskCard(props: TaskCardProps) {
   return (
-    <AttachedFileScope key={props.task.id} grant={props.files === true}>
+    <AttachedFileScope key={props.task.id} grant={`${props.files === true}/${props.links === true}`}>
       <Card {...props} />
     </AttachedFileScope>
   );
 }
 
 function Card(props: TaskCardProps) {
-  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false } = props;
+  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, links = false } = props;
   const refusal = refusalOf(memory);
   // a Reopen's refusal is said on the closed card it was pressed on, any other act's on an open one
   const refused = refusal !== null && (memory.verdict?.act === 'reopen') === (task.state !== 'open');
@@ -426,18 +627,19 @@ function Card(props: TaskCardProps) {
         <Who task={task} onTag={onTag} />
         <Times task={task} set={set} />
       </div>
+      {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current} canDefer={props.canDefer} now={now} onAct={props.onAct} />}
       {refused && (
         <p role="status" data-task-stale="" className="m-0 rounded-sm border border-warning px-2.5 py-1.5 text-fg">
           {refusal}
         </p>
       )}
-      <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} />
-      <History task={task} since={since} now={now} set={set} files={files} host={host} />
+      <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} links={links ? (task.links ?? NO_LINKS) : NO_LINKS} />
+      <History task={task} since={since} now={now} set={set} files={files} links={links} host={host} />
       {task.state === 'open' ? (
         <Acts {...props} />
       ) : (
         <>
-          <Closing task={task} now={now} reopenable={reopens} files={files} host={host} />
+          <Closing task={task} now={now} reopenable={reopens} files={files} set={set} host={host} />
           {reopenable && <Reopen {...props} />}
           {pending?.state === 'held' && <Waiting />}
           {pending?.state === 'not-sent' && (

@@ -41,8 +41,16 @@
 //   wd-allow    the check outside the project under a broad allow rule for Read
 //   compact     one compaction after the model read a text (the control), then one after the plugin's calls of a text and
 //               of the three recordings: the model's next request searched whole
+//   wd-launch   a launch given a directory with --add-dir: whether $.settings.read() names it (V3), at the start and in an
+//               act, and the check of a recording under it; recorded, and judged by nothing (added for the rerun)
+//
+// The output root: the journals go under $PROBE_FIXTURE_ROOT/fixtures/qsheet/ where PROBE_FIXTURE_ROOT is set (the harness's
+// knob, which the terminal half takes too), else under this directory's fixtures/qsheet/. A cell that throws is recorded
+// (`scenario_error`), the next cell runs, and the run exits non-zero. The rerun of a new engine build runs both halves into
+// one scratch root and judges them: qsheet-c9-reprobe.mjs (§S9, "The rerun").
 import {Probe} from '../../harness.mjs';
 import {probeInitialize} from '../../probe-initialize.mjs';
+import {leftover} from './qsheet-c9-sweep.mjs';
 import {startStubApi,textTurn,toolTurn} from '../../stub-api.mjs';
 import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,existsSync,readdirSync,realpathSync,cpSync,symlinkSync,statSync} from 'node:fs';
 import {join,basename} from 'node:path';
@@ -105,7 +113,7 @@ function makeFiles(r){
   w(r.work,`au-rulectl-${t}.txt`,`AU-RULECTL ${t}\n`);
   for(const v of ['plain','redir','redir-target','standin','standin-noref','after','after-noref','replay','replay-after','timer'])w(r.work,`pv-${v}.${ext}`,REC[t]);
   w(r.work,`cp-rec.${ext}`,REC[t]);
-  w(r.outside,`wd-out.${ext}`,REC[t]);w(r.added,`wd-added.${ext}`,REC[t]);w(r.live,`wd-live.${ext}`,REC[t]);
+  w(r.outside,`wd-out.${ext}`,REC[t]);w(r.added,`wd-added.${ext}`,REC[t]);w(r.live,`wd-live.${ext}`,REC[t]);w(r.launched,`wd-launched.${ext}`,REC[t]);
  }
  w(r.work,'pv-after-text.txt','PV-AFTER-TEXT a readable text\n');w(r.work,'pv-replay-text.txt','PV-REPLAY-TEXT a readable text\n');
  w(r.work,'pv-tr.mp4',REC.mp4);w(r.work,'pv-tr-target.txt','PV-TR-TARGET the text a redirect hands the engine\n');
@@ -124,8 +132,8 @@ function makeFiles(r){
 // ---------------------------------------------------------------- the scratch root, all of it under /tmp
 export function scratchRoot(tag,{terminal=false}={}){
  const root=realpathSync(mkdtempSync(`/tmp/qc9-${tag}-`));
- const r={root,home:join(root,'home'),config:join(root,'config'),work:join(root,'work'),qc9:join(root,'qc9'),outside:join(root,'outside'),added:join(root,'added'),live:join(root,'live'),plugins:join(root,'plugins')};
- for(const k of ['home','config','work','qc9','outside','added','live','plugins']){mkdirSync(r[k],{recursive:true});if(!r[k].startsWith('/private/tmp/')&&!r[k].startsWith('/tmp/'))throw new Error(`${k} is not under /tmp: refused`);}
+ const r={root,home:join(root,'home'),config:join(root,'config'),work:join(root,'work'),qc9:join(root,'qc9'),outside:join(root,'outside'),added:join(root,'added'),live:join(root,'live'),launched:join(root,'launched'),plugins:join(root,'plugins')};
+ for(const k of ['home','config','work','qc9','outside','added','live','launched','plugins']){mkdirSync(r[k],{recursive:true});if(!r[k].startsWith('/private/tmp/')&&!r[k].startsWith('/tmp/'))throw new Error(`${k} is not under /tmp: refused`);}
  if(r.work===OWN_HOME||r.work.startsWith(OWN_HOME+'/'))throw new Error('a work folder under the invoking account\'s home is refused');
  for(const d of ['log','cmd','res','spec'])mkdirSync(join(r.qc9,d),{recursive:true});
  execFileSync('git',['init','-q'],{cwd:r.work});writeFileSync(join(r.work,'one.txt'),'ONE\n');
@@ -137,6 +145,8 @@ export function scratchRoot(tag,{terminal=false}={}){
  return r;
 }
 export const pluginDirs=(r,order)=>order.flatMap(m=>['--plugin-dir',join(r.plugins,m)]);
+// A directory given at launch (the cell wd-launch): the launch's --add-dir.
+export const launchDirs=(r,addDir)=>addDir?['--add-dir',r.launched]:[];
 
 // ---------------------------------------------------------------- the preflight's checks of the route
 // Managed settings a Mac can carry, whose env or apiKeyHelper could route a launch to a paid model whatever its own
@@ -326,12 +336,10 @@ export function engineEnv(r,stub){
 }
 const DIR='fixtures/qsheet/';
 const scrub=t=>t.split(HOST).join('<host>').replace(/\/tmp\/cc-socks\/[^"\s]*/g,'<socket>').replace(/"messaging_socket_path":"[^"]*"/g,'"messaging_socket_path":"<socket>"');
-// What a cell left running: this probe's descendants, and any process naming the cell's scratch root.
+// What a cell left running (qsheet-c9-sweep.mjs, `leftover`), noted and killed.
 export function sweep(note,r){
  const rows=execFileSync('ps',['-axo','pid=,ppid=,command='],{encoding:'utf8'}).trim().split('\n').map(l=>l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean).map(([,pid,ppid,cmd])=>({pid:Number(pid),ppid:Number(ppid),cmd}));
- const mine=new Set([process.pid]);
- for(let grew=true;grew;){grew=false;for(const x of rows)if(!mine.has(x.pid)&&mine.has(x.ppid)){mine.add(x.pid);grew=true;}}
- const left=rows.filter(x=>x.pid!==process.pid&&!/^ps /.test(x.cmd)&&(mine.has(x.pid)||x.cmd.includes(r.root)));
+ const left=leftover(rows,process.pid,r.root);
  note({event:'qc9_sweep',left:left.map(x=>({pid:x.pid,command:x.cmd.split(r.root).join('<root>').slice(0,160)}))});
  for(const x of left)try{process.kill(x.pid,'SIGKILL');}catch{}
 }
@@ -343,7 +351,7 @@ export function transcriptAttachments(r,sid){
   .map(x=>({type:x.type,subtype:x.subtype,attachment:x.attachment?.type,filename:x.attachment?.filename??x.attachment?.file_path??x.attachment?.path,content:typeof x.attachment?.content==='string'?x.attachment.content.slice(0,160):x.attachment?.content?JSON.stringify(x.attachment.content).slice(0,160):undefined}));
 }
 
-export async function wireDriver(name,r,{order=['qc9probe','qc9guard'],settings={},bypass=false,question}){
+export async function wireDriver(name,r,{order=['qc9probe','qc9guard'],settings={},bypass=false,addDir=false,question}){
  const s=script();
  const stub=await startStubApi({record,respond:s.respond,side:s.side});
  writeFileSync(join(r.config,'settings.json'),JSON.stringify(settingsFor(r,settings))+'\n');
@@ -353,8 +361,8 @@ export async function wireDriver(name,r,{order=['qc9probe','qc9guard'],settings=
  if(!route.ok){await stub.close();throw new Error('preflight: the launch would hold a model route other than the stand-in\'s loopback: '+JSON.stringify(route));}
  const sid=randomUUID();const debug=join(r.root,'engine-debug.log');
  const p=new Probe(name,{cwd:r.work,env,bin:BIN,model:'haiku',dir:DIR,settingSources:'user,project,local',strictMcp:false,mode:'default',
-  flags:['--include-hook-events','--session-id',sid,...pluginDirs(r,order),'--debug-file',debug,'--max-budget-usd','0.01',...(bypass?['--allow-dangerously-skip-permissions']:[])]});
- p.note({event:'provenance',...PROVENANCE,cell:name.replace(/^qsheet-c9-/,''),question,engine:'QC9_ENGINE (its realpath is not recorded)',order,settings:settingsFor(r,settings),bypassLaunchFlag:bypass,routeCheck:route,envKeys:Object.keys(env).sort(),root:r.root});
+  flags:['--include-hook-events','--session-id',sid,...pluginDirs(r,order),...launchDirs(r,addDir),'--debug-file',debug,'--max-budget-usd','0.01',...(bypass?['--allow-dangerously-skip-permissions']:[])]});
+ p.note({event:'provenance',...PROVENANCE,cell:name.replace(/^qsheet-c9-/,''),question,engine:'QC9_ENGINE (its realpath is not recorded)',order,settings:settingsFor(r,settings),bypassLaunchFlag:bypass,addDirAtLaunch:addDir?r.launched:undefined,routeCheck:route,envKeys:Object.keys(env).sort(),root:r.root});
  const asks=[];
  p.on('can_use_tool',q=>{const h=d.onAsk?.(q);const response=h??{behavior:'allow',updatedInput:q.input};asks.push({tool:q.tool_name,input:q.input,suggestions:q.permission_suggestions??null,response});p.note({event:'qc9_can_use_tool',tool:q.tool_name,tool_use_id:q.tool_use_id??null,input:q.input,suggestions:q.permission_suggestions??null,response});return response;});
  p.on('request_user_dialog',q=>{p.note({event:'dialog_seen',kind:q.dialog_kind});return {behavior:'completed',result:'continue'};});
@@ -417,7 +425,7 @@ async function wireCell(name,r,opts,body){
   d.note({event:'qc9_mods',loaded:loaded(r)});
   if(!l)throw new Error(`${name}: the two mods did not both load`);
   out=await body(d);
- }catch(e){d.note({event:'scenario_error',error:e.stack});console.error(name,e.message);}
+ }catch(e){d.note({event:'scenario_error',error:e.stack});console.error(name,e.message);process.exitCode=1;}
  await d.finish();
  console.log(scrub(JSON.stringify({cell:name,fixture:basename(d.p.file)})));
  return out;
@@ -459,7 +467,17 @@ const CELLS={
   d.note({event:'qc9_wd',step:'allow rule: dirs',record:(await d.act({label:'wd-allow: dirs',dirs:true})).record?.dirs});
  });},
  compact:async()=>{const r=scratchRoot('cp');await wireCell('compact',r,{question:'compaction: the control (the model read a text), then the plugin\'s calls of a text and of the three recordings: what the model\'s next request carries'},cellCompact);},
+ 'wd-launch':async()=>{const r=scratchRoot('wl');await wireCell('wd-launch',r,{addDir:true,question:'a directory given at launch with --add-dir: does $.settings.read() name it (V3)? Recorded, judged by nothing'},cellWdLaunch);},
 };
+// What a mod reads of a directory the launch gave with --add-dir: at the session's start (the mod's `loaded` log), in an
+// act, and the check of a recording under it.
+export async function cellWdLaunch(d){
+ const r=d.r;setGuard(r,[]);
+ const x={dir:r.launched,atStart:loaded(r).probe?.dirs??null};
+ x.dirs=(await d.act({label:'wd-launch: dirs',dirs:true})).record?.dirs;
+ x.check=(await d.act({label:'wd-launch: check a recording under it',path:join(r.launched,'wd-launched.mp4'),check:true})).observed;
+ d.note({event:'qc9_add_dir_at_launch',...x});
+}
 export async function cellWd(d){
  const r=d.r;setGuard(r,[]);const W=(step,o)=>d.note({event:'qc9_wd',step,...o});
  const dirs=async label=>(await d.act({label:`wd: dirs, ${label}`,dirs:true})).record?.dirs;

@@ -19,7 +19,7 @@ import { activeTab, currentSet } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
 import { registerFocusTarget, resetComposerStore, useComposerStore } from '../stores/composer';
 import { hideSideChild, showSideChild } from '../side/store';
-import { hideCardThread, showCardThread } from '../side/card/store'; // P2-E1
+import { hideCardThread, showCardThread, showPeerThread } from '../side/card/store'; // P2-E1; Peers M3
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { applyAskEvents, resetAskSheets } from '../tools/maws/ask/store';
 import { closeCard, floatSplit, useFloatingCard } from '../shell/floating'; // P4-B3
@@ -476,6 +476,27 @@ describe('the fallback toast', () => {
       expect(toasted()).toEqual([`attention:${item.id}`]);
     } finally {
       hideCardThread(child);
+    }
+  });
+
+  // Peers M3, the closing review's sweep#7: a Peers drill-in draws the requests its transcript places, and a sheet
+  // question is placed nowhere in a transcript (the drill-in mounts no sheet), so its notice still toasts
+  it('posts no toast for a request a Peers drill-in draws, and one for a sheet question it does not', () => {
+    const child = idOf('Quota reset recovery') as AppSessionId;
+    const drawn = nine.attention.find((a) => a.appSessionId === child)!.items[0];
+    const sheet = item(child, 'async_input', '2026-09-28T10:00:00.000Z', { id: addressOf(TEST_MACHINE, 'sheet:5eed0000-0000-4000-8000-000000000042:q3') as AttentionId, request: { requestId: 'q3' as RequestId, toolUseId: null, taskId: null, agentId: null } });
+    act(() => useAttention.getState().applyChanged({ appSessionId: child, items: [drawn, sheet] }, TEST_MACHINE));
+    const notify = (one: AttentionItem) => fake.event('attention.notified', { appSessionId: child, attentionId: one.id, delivery: 'fallback', at: one.createdAt });
+    const toasted = () => useNotices.getState().notices.map((n) => n.id);
+    useLayout.getState().setPanel({ collapsed: true });
+    const hide = showPeerThread(child);
+    try {
+      notify(drawn);
+      expect(toasted()).toEqual([]);
+      notify(sheet);
+      expect(toasted()).toEqual([`attention:${sheet.id}`]);
+    } finally {
+      hide();
     }
   });
 

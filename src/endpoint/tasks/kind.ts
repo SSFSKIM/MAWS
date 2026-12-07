@@ -43,7 +43,12 @@
 // the store's file, the sessions' part and linked's generation are what that read was made under. Each attempt has its
 // own name and removes only its own copy; only the latest-begun attempt answers a path (one superseded across a
 // reconnect removes its copy when it completes, and answers null); the copy answered before is removed at the next
-// `open`, and the directory is swept at the first `open`, at a change of enrollment and at the stop.
+// `open`, and the directory is swept at the first `open`, at a change of enrollment and at the stop. The Task Board's B9
+// (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): a record's bytes name its task's linked
+// copies after its files, and the held read keeps, for each id it admitted, which of the source's two reads gives its
+// bytes, by where the id came from and never by the type an entry claims: `linked` for one a `links` record named, of a
+// kind outside the seven (a linked copy of text or of another kind); `file` for every other, a `files` entry whatever its
+// type and a linked picture or recording, which the file's road serves (N18). `open` chooses once, before its pages.
 //
 // **A press** (T7, M4) is one act on one task, its line the door's exactly. `admit` reads the press's shape, the door's
 // version and nothing the press did not sign but the board: it prepares the held read where the present is not the one
@@ -59,7 +64,15 @@
 // engine's judgment last (`DoorContext.holds()`, MAWS #1074: the link's `sites`, the press's age), as `hand`'s `stands`,
 // asked once the command is found and before it is spawned. The lapse is not in `admit`'s `stands()`:
 // it does not come back, so a step that said `moved` for it would be judged again to the same answer until the press
-// expired, where the door's step ends it. What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
+// expired, where the door's step ends it.
+//
+// **What waits** (H5's M6, MS14): on a link whose hub said it reads a status's `waits` (`hubReads`, in the stamp and the
+// bound, the watch told by `hubMoved`), the status says one entry, for the machine's owners: the tasks open, blocking and
+// under no deferral that stands at the read (`StoreTask.deferred`, the reader's own judgment by the machine's date, whose
+// change of day moves the source's stamp), sent and private alike; `[]` where none. A board that does not read whole
+// gives no read at all, so the count is whole wherever one is made.
+//
+// What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
 // (`files`) until M7, and there is no `stage`, `known` or `verdict`. Nothing here logs content: the kind's name, a
 // task's id, a press's key, an exit code, a count.
 import { createHash } from 'node:crypto';
@@ -68,11 +81,13 @@ import { join } from 'node:path';
 import type { Hex64, Press, PressLine, StorePrivate, StoreRecord } from 'org-protocol';
 import { STORE_PRIVATE_NOTICES_MAX } from 'org-protocol';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
+import { isAttachedKind } from '@shared/attached-files/linked';
 import { privateNoticeId, readStoreTask, TASK_KIND, TASK_PROJECTION, taskRecord, taskStub, type StoreTask } from '@shared/task-store/records';
 import { readPressLine } from '@shared/task-store/acts';
 import { TASK_STORE_TIMING, type TaskHanded, type TaskStoreOptions, type TaskWhole } from '@shared/task-store/source';
 import type { Members } from '../rl10/members';
 import type { DoorAnswer, DoorContext, KindAdmit, KindRead, StoreKind } from '../store/kind';
+import { waitsOf } from '../store/list';
 import { TaskLink } from './linked';
 
 export type TaskKindDeps = TaskStoreOptions & {
@@ -90,6 +105,8 @@ export type TaskKindDeps = TaskStoreOptions & {
   noticeKey(): Uint8Array | null;
   now(): number;
   log(line: string): void;
+  /** H5 (MS1, MS14): whether the hub on the present link reads a status's `waits`, asked with no await; `hubMoved` tells of a change. */
+  hubReads(): boolean;
 };
 
 /**
@@ -97,25 +114,32 @@ export type TaskKindDeps = TaskStoreOptions & {
  * changes and stops (`enrollment`), which moves in the very call that tells of one, before the link's own teardown does.
  */
 type TaskUnder = { file: string | null; sessions: string; generation: number; enrollment: number };
+/** Which of the source's reads gives a held id's bytes (B9, J11): an attached kind's by `file`, any other by `linked`. */
+type TaskReader = 'file' | 'linked';
 /**
  * The held read: the ids it sent (the door's step reads them, M4), each closed one's lapse (the envelope's, in
- * milliseconds: the reader stops listing a task thirty days after it closed, with no write of the store), the files those
- * records name, and what it was made under.
+ * milliseconds: the reader stops listing a task thirty days after it closed, with no write of the store), the files and
+ * linked copies those records name with the read that gives each one's bytes, and what it was made under.
  */
-type TaskHeld = { ids: ReadonlySet<string>; lapses: ReadonlyMap<string, number>; files: ReadonlySet<string>; under: TaskUnder; standing(): boolean };
+type TaskHeld = { ids: ReadonlySet<string>; lapses: ReadonlyMap<string, number>; files: ReadonlyMap<string, TaskReader>; under: TaskUnder; standing(): boolean };
 
 export type TaskKind = StoreKind & {
   /** Listens to the endpoint's records, before sminos can connect. */
   start(): void;
   /** The org's head or its certificates moved: the machine's owners may have. */
   headMoved(): void;
+  /** A hub link was welcomed or ended: whether the hub reads `waits`, which is in the stamp, may have moved. */
+  hubMoved(): void;
   /** The enrollment changed: what was held of the one before is dropped. */
   enrollmentChanged(): void;
   stop(): void;
 };
 
-/** What the latest stamp answer digested (the bound), the owners among it, and whether the head they were read under stands. */
-type Bound = TaskUnder & { owners: string; standing(): boolean };
+/**
+ * What the latest stamp answer digested (the bound), the owners among it, whether the head they were read under stands,
+ * and whether the hub read `waits` (H5).
+ */
+type Bound = TaskUnder & { owners: string; standing(): boolean; waits: boolean };
 
 const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null, private: [] }, records: [] };
 /** The stamp of a kind that is off: a constant, so the engine reads once and sends the empty list that says so. */
@@ -298,8 +322,8 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     const { owners } = read;
     // owners read under a head that has moved since bind nothing: a projection under them could count for removed owners
     if (stopped || own === null || owners === null || !read.standing() || !link.linked) return null;
-    const at: Bound = { ...underNow(), owners: owners.join(','), standing: read.standing };
-    return { digest: digest([TASK_KIND, TASK_PROJECTION, own, at.file, owners, at.sessions]), bound: at };
+    const at: Bound = { ...underNow(), owners: owners.join(','), standing: read.standing, waits: deps.hubReads() };
+    return { digest: digest([TASK_KIND, TASK_PROJECTION, own, at.file, owners, at.sessions, at.waits]), bound: at };
   }
 
   /** Whether nothing a read looks at has moved from `at`, with no await. */
@@ -341,20 +365,22 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     const [read, wakes] = await Promise.all([ownersNow(), source.wakes().catch(() => false)]);
     const { owners } = read;
     // the synchronous step (T4): nothing awaits from here to the answer, which is a projection of the bound alone
-    if (owners === null || owners.join(',') !== at.owners || !read.standing() || !stands(at)) return null;
+    if (owners === null || owners.join(',') !== at.owners || !read.standing() || !stands(at) || deps.hubReads() !== at.waits) return null;
     const open: StoreRecord[] = [];
     const closed: Array<{ at: string; record: StoreRecord }> = [];
     const blocking: StoreTask[] = []; // private, open and blocking
     const ids = new Set<string>();
     const lapses = new Map<string, number>();
-    const files = new Set<string>();
+    const files = new Map<string, TaskReader>();
     let count = 0;
+    let waiting = 0; // MS14: open, blocking and under no deferral that stands, sent and private alike
     for (const printed of whole.tasks) {
       const task = readStoreTask(printed, whole.set);
       if (task === null) {
         once('unread', `endpoint: a task of the board does not read as the store's ${TASK_KIND} kind reads one; nothing is sent until it does`);
         return null;
       }
+      if (task.open && task.blocking && !task.deferred) waiting += 1;
       if (!sends(task)) {
         if (task.open) {
           count += 1;
@@ -366,7 +392,12 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       const record = taskRecord(printed, task, wakes, whole.set);
       ids.add(task.id);
       if (record.envelope.lapses !== null) lapses.set(task.id, Date.parse(record.envelope.lapses));
-      for (const file of task.files) files.add(file.sha256);
+      // B9 (J11): `linked` only for an id a `links` record of some task named, of a kind outside the seven; a `files`
+      // entry, whatever type it claims, is read by `file`, which refuses bytes of none of the seven
+      for (const file of task.files) {
+        if (task.linked.includes(file.sha256) && !isAttachedKind(file.type)) files.set(file.sha256, 'linked');
+        else if (!files.has(file.sha256)) files.set(file.sha256, 'file');
+      }
       if (task.closedAt === null) open.push(record);
       else closed.push({ at: task.closedAt, record });
     }
@@ -389,7 +420,8 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     }
     held = { ids, lapses, files, under: { file: at.file, sessions: at.sessions, generation: at.generation, enrollment: at.enrollment }, standing: at.standing };
     closed.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    return { form: 'whole', status: { on: true, set: whole.set, private: counted }, records: [...open, ...closed.map((entry) => entry.record)] };
+    const waits = at.waits ? waitsOf([{ owners, count: waiting }]) : undefined;
+    return { form: 'whole', status: { on: true, set: whole.set, private: counted, ...(waits === undefined ? {} : { waits }) }, records: [...open, ...closed.map((entry) => entry.record)] };
   }
 
   /** Writes all of `bytes` at `offset`: a write may take fewer bytes than it was given. */
@@ -416,6 +448,10 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     },
 
     headMoved() {
+      if (!stopped && !off) tell();
+    },
+
+    hubMoved() {
       if (!stopped && !off) tell();
     },
 
@@ -480,6 +516,8 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
 
     async open(sha256: Hex64) {
       if (!(await isOn()) || stopped || !holds(sha256)) return null;
+      // B9 (J11): the read that gives its bytes, chosen once for every page
+      const read = held!.files.get(sha256) === 'linked' ? source.linked.bind(source) : source.file.bind(source);
       if (!swept) sweep();
       if (answered !== null) {
         remove(answered);
@@ -496,7 +534,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
           let offset = 0;
           let size: number | null = null;
           while (size === null || offset < size) {
-            const page = await source.file(sha256, offset, ATTACHED_PAGE_BYTES);
+            const page = await read(sha256, offset, ATTACHED_PAGE_BYTES);
             if (!page.ok || (size !== null && page.bytes !== size)) return null;
             size = page.bytes;
             const bytes = Buffer.from(page.content, 'base64');

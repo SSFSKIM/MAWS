@@ -3,7 +3,8 @@
 // parsed once in static mode, and loses its caret. A surface with a link policy of its own (the question sheet's) draws
 // its links itself through `link`; the transcript passes none and keeps TranscriptLink. A surface that draws images of
 // its own (the Task Board's attached files, B7's J8) draws every image through `image`; the transcript passes none and
-// keeps TranscriptImage. A surface that reads HTML of its own (the Task Board's blocks and tags in a sentence, B7's J8)
+// keeps TranscriptImage. A surface that draws what it did not write (the Task Board's linked copies, B9) passes `fences:
+// 'code'`, and every fence is its code, a `mermaid` one never a diagram. A surface that reads HTML of its own (the Task Board's blocks and tags in a sentence, B7's J8)
 // passes `html: 'constructs'`, with which the parser keeps CommonMark's two HTML constructs, and a `decorate` pair that
 // decides what each becomes; the transcript passes neither, and its parser is as it was (sanitize.ts, remarkLiteralHtml).
 // perf-under-load M18 (board 951, ./parse-cache.ts): a caller that knows its text is finished passes `cache`, and that
@@ -30,6 +31,10 @@ const PLUGINS = { code, math, renderers: RENDERERS };
 // Find's off-screen drawing (the context's `offscreen`) has no highlighter: Streamdown then draws each block's plain
 // lines, as it does before highlighting arrives, with the same text
 const OFFSCREEN_PLUGINS = { math, renderers: RENDERERS };
+// A surface that draws every fence as code (`fences: 'code'`, the Task Board's linked copies, B9's K66): no renderer, so
+// a `mermaid` fence is its source, highlighted as any, and nothing of it becomes a diagram's markup
+const CODE_PLUGINS = { code, math };
+const OFFSCREEN_CODE_PLUGINS = { math };
 
 // The transcript's remark stages with CommonMark's HTML constructs left on (J8's `html: 'constructs'`)
 const KEEPING_HTML = STREAMDOWN_OPTIONS.remarkPlugins.filter((plugin) => plugin !== remarkLiteralHtml);
@@ -42,6 +47,7 @@ export interface MarkdownProps {
   image?: ComponentType<ComponentProps<'img'> & ExtraProps>; // draws every image in place of TranscriptImage; the transcript passes none
   html?: 'constructs'; // the parser keeps CommonMark's HTML block and inline HTML for the caller's `decorate`; the transcript passes none
   cache?: boolean; // the text is finished and will not change: keep its parse (ignored while live, and where `html` is passed)
+  fences?: 'code'; // every fence drawn as code, a `mermaid` one among them, never as a diagram; the transcript passes none
 }
 
 const wholeDocument = (text: string) => [text];
@@ -51,7 +57,7 @@ const wholeDocument = (text: string) => [text];
 // different processors in Streamdown's processor cache, which is keyed by the plugins' names.
 const STATIC_REMARK = [remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins];
 
-export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false }: MarkdownProps) {
+export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false, fences }: MarkdownProps) {
   const { offscreen } = useTranscriptContext();
   const markdown = useMemo(() => (live ? holdBackTable(text) : text), [text, live]);
   // find's off-screen drawing keeps the words it reads itself: it leaves the shared cache alone; and a parse that keeps the
@@ -69,7 +75,7 @@ export function Markdown({ markdown: text, live, decorate, link, image, html, ca
   // Streamdown's own memo compares `plugins` by identity and not the remark or rehype stages: a caller that reads HTML of
   // its own hands each new `decorate` pair with a `plugins` of its own, so the pass runs again under the same text and
   // nothing below it is remounted. The transcript (no `html`) keeps the shared objects, as it always has.
-  const shown = offscreen ? OFFSCREEN_PLUGINS : PLUGINS;
+  const shown = fences === 'code' ? (offscreen ? OFFSCREEN_CODE_PLUGINS : CODE_PLUGINS) : offscreen ? OFFSCREEN_PLUGINS : PLUGINS;
   const plugins = useMemo(() => (html === 'constructs' && decorate ? { ...shown } : shown), [shown, html, decorate]);
   return (
     <Streamdown

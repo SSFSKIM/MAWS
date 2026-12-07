@@ -10,17 +10,19 @@ import { useShallow } from 'zustand/react/shallow';
 import { ipc } from '../ipc/client';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
-import { cardOf, chosenOf, takesFilesOf, takesReopenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
+import { cardOf, chosenOf, takesDeferOf, takesDismissOf, takesFilesOf, takesReopenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
 import { TaskBoard, type TaskBoardHost } from '../task-board';
 import { TASKS } from './copy';
 import { sessionOfEngine, windowTaskBoardHost } from './host';
 
 // The window's host, answering what the board draws from the store with what the page read and subscribed to: whether
-// the chosen card's read is current, whether MAWS wakes its sessions, and whether the door takes a reopen and files. A
+// the chosen card's read is current, whether MAWS wakes its sessions, and whether the door takes a reopen, files, a
+// deferral and a dismissal (B8). A
 // new host when any of them moves, so the board draws again for it. The window host's B7 capabilities (a file's bytes,
 // a sealed frame and its links, a staging and its admission) and B7c's path opener are handed on as they are, the same
 // functions each time, so a host made again for a read moves no file and no frame. B7c's `writerHere` is the page's.
-function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean, takesReopen: boolean, takesFiles: boolean, writerHere: (session: string) => boolean): TaskBoardHost {
+// B9's linked copy's read and its save (§52) are handed on the same way.
+function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean, takesReopen: boolean, takesFiles: boolean, takesDefer: boolean, takesDismiss: boolean, writerHere: (session: string) => boolean): TaskBoardHost {
   return {
     newKey: () => base.newKey(),
     act: (line) => base.act(line),
@@ -28,6 +30,8 @@ function withRead(base: TaskBoardHost, task: string | null, current: boolean, wa
     wakesMawsSessions: wakes,
     takesReopen,
     takesFiles,
+    takesDefer,
+    takesDismiss,
     openLink: (url) => base.openLink(url),
     openPath: base.openPath,
     writerHere,
@@ -36,6 +40,8 @@ function withRead(base: TaskBoardHost, task: string | null, current: boolean, wa
     open: base.open,
     admit: base.admit,
     stage: base.stage,
+    linked: base.linked,
+    save: base.save,
   };
 }
 
@@ -55,12 +61,14 @@ export function TaskBoardPage({ task }: { task: string | null }) {
   const wakes = useTaskBoard(wakesMawsOf);
   const takesReopen = useTaskBoard(takesReopenOf);
   const takesFiles = useTaskBoard(takesFilesOf);
+  const takesDefer = useTaskBoard(takesDeferOf);
+  const takesDismiss = useTaskBoard(takesDismissOf);
   const view = useTaskBoard((s) => s.view);
   // B7c: whether a card's writer is a session of this machine, from the window's sessions; a new host when they move, so
   // a relative path link is drawn open once its writer's session is here
   const records = useSessions((s) => s.records);
   const writerHere = useCallback((session: string) => sessionOfEngine(session, records, ipc.localMachine) !== null, [records]);
-  const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes, takesReopen, takesFiles, writerHere), [task, chosenCurrent, wakes, takesReopen, takesFiles, writerHere]);
+  const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes, takesReopen, takesFiles, takesDefer, takesDismiss, writerHere), [task, chosenCurrent, wakes, takesReopen, takesFiles, takesDefer, takesDismiss, writerHere]);
   useEffect(() => taskBoard.show({ task }), [task]);
   useEffect(() => () => taskBoard.show(null), []);
 

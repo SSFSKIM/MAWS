@@ -1,5 +1,49 @@
 {
  "$defs": {
+  "closer": {
+   "properties": {
+    "alias": {
+     "oneOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "project": {
+     "oneOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "session": {
+     "$ref": "#/$defs/uuid"
+    },
+    "thread": {
+     "oneOf": [
+      {
+       "$ref": "#/$defs/uuid"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "thread",
+    "session",
+    "alias",
+    "project"
+   ],
+   "type": "object"
+  },
   "outcomeKey": {
    "pattern": "^t[1-9][0-9]*\\.[1-9][0-9]*$",
    "type": "string"
@@ -46,6 +90,22 @@
       },
       "at": {
        "$ref": "#/$defs/time"
+      },
+      "event": {
+       "properties": {
+        "seq": {
+         "minimum": 1,
+         "type": "integer"
+        },
+        "writer": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "writer",
+        "seq"
+       ],
+       "type": "object"
       },
       "how": {
        "enum": [
@@ -240,6 +300,43 @@
      "at": {
       "$ref": "#/$defs/time"
      },
+     "by": {
+      "oneOf": [
+       {
+        "$ref": "#/$defs/closer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "deferred": {
+      "oneOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "until": {
+          "oneOf": [
+           {
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         }
+        },
+        "required": [
+         "until"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "form": {
       "minimum": 1,
       "type": "integer"
@@ -325,6 +422,8 @@
      "send",
      "retold",
      "form",
+     "deferred",
+     "by",
      "target"
     ],
     "type": "object"

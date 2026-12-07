@@ -155,7 +155,7 @@ export async function sideThreadRefusal(s: Pick<Setup, 'sessions' | 'env'>, sour
   return transcript ? null : { reason: 'no_engine_session', message: NO_CONVERSATION };
 }
 
-export async function guardResumeStart(s: Setup, record: SessionRecord, args: { message: FirstMessage | null; options: StartOptions }, resumeMessages: Map<string, FirstMessage>, paused?: PausedHolder): Promise<Guarded> {
+export async function guardResumeStart(s: Setup, record: SessionRecord, args: { message: FirstMessage | null; options: StartOptions; onLaunched?: () => void /* MAWS #974 */ }, resumeMessages: Map<string, FirstMessage>, paused?: PausedHolder): Promise<Guarded> {
   const appSessionId = record.appId;
   // P3-H (Decision Log 88): as an intent's, refused leaving a retained message where it is
   if (args.options.requireEmptyMessage && (args.message !== null || resumeMessages.has(appSessionId))) return [pendingMessageRefusal(appSessionId), null];
@@ -183,7 +183,7 @@ export async function guardResumeStart(s: Setup, record: SessionRecord, args: { 
   const message = resumeMessages.get(appSessionId) ?? null;
   // the retained message goes once it is C3's (sent) or handed back (a failure other than C3's relay answer)
   const drop = () => resumeMessages.delete(appSessionId);
-  const run = () => runResume(s, record, { decision, options: args.options, message, onSent: drop, onFailed: drop, paused });
+  const run = () => runResume(s, record, { decision, options: args.options, message, onSent: drop, onFailed: drop, paused, ...(args.onLaunched && { onLaunched: args.onLaunched }) });
   return [{ status: 'starting', appSessionId }, run];
 }
 

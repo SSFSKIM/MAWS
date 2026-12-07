@@ -1043,6 +1043,45 @@ describe('ipcSource', () => {
       }
     });
 
+    // A New chat whose engine was started ahead (ticket 851's prestart): Send's record opens the pane while the engine host
+    // still holds the row hidden for its adopt, and refuses the read in its word for a hidden row, naming the bare id
+    // (docs/doperpowers/plans/2026-11-24-prestart-engine.md, Decision Log 11, finding 3).
+    describe('a New chat whose prestart is still being adopted', () => {
+      const HIDDEN = { ok: false, error: { code: 'internal', message: `unknown session ${MAIN_APP}` } } as const;
+
+      it('stays hydrating through the hidden row’s refusal and reads again at the reveal’s status, then goes live', async () => {
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        fake.calls[0].answer(HIDDEN);
+        await settle();
+        expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'hydrating', error: null });
+        fake.emit('session.status', { appSessionId: APP, status: {} as never });
+        await settle();
+        expect(fake.calls.map((call) => call.name)).toEqual(['session.events', 'session.events']);
+        const events = builder();
+        events.turn('u1');
+        fake.calls[1].answer({ ok: true, value: { events: events.events, lastSeq: events.events.length - 1, complete: true } } as never);
+        await hydrated;
+        expect(useTranscriptStore.getState().entries[APP].phase).toBe('live');
+        expect(useTranscriptStore.getState().entries[APP].rows.some((row) => row.kind === 'user')).toBe(true);
+      });
+
+      it('still fails at the watchdog when the row is never revealed', async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        const fake = fakeClient();
+        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+        await vi.advanceTimersByTimeAsync(0);
+        fake.calls[0].answer(HIDDEN);
+        await vi.advanceTimersByTimeAsync(KNOWN_WAIT_MS - 1);
+        expect(useTranscriptStore.getState().entries[APP].phase).toBe('hydrating');
+        await vi.advanceTimersByTimeAsync(1);
+        await hydrated;
+        expect(fake.calls).toHaveLength(1);
+        expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: HIDDEN.error.message });
+      });
+    });
+
     it('gives up at once when the key detaches while it waits, and fails the key when no sign comes in time', async () => {
       const fake = fakeClient();
       const store = useTranscriptStore.getState();

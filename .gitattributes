@@ -8,3 +8,6 @@ test/fixtures/task-board/set/** -text
 # Fleet View's pin of the channel door's published set, whose digest a test recomputes
 # (src/shared/fleet/channel-act/PROVENANCE.md).
 src/shared/fleet/channel-act/set/** -text
+# The message kind's pin of the words door's published set, whose digest a test recomputes
+# (src/shared/message-store/words/PROVENANCE.md).
+src/shared/message-store/words/set/** -text

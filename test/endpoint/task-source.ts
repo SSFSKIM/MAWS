@@ -3,9 +3,10 @@
 // a test writes (`printed` makes one as a reader of the set's version 7 prints it); the store's file, the date and the
 // switches are values a test moves; files are bytes by id whose read a test can hold; the door records each text it was
 // handed and answers what the test scripted; and each call is counted, those that would load the spine apart, and each
-// can be made to fail. Every id, session and text here is invented.
+// can be made to fail. Every id, session and text here is invented. The Task Board's B9 (J11): linked copies are bytes by
+// id too, read through `linked`, counted apart from `file`, their kind text.
 import { createHash } from 'node:crypto';
-import type { BoardFileRead } from '@shared/task-board/model';
+import type { BoardFileRead, BoardLinkedRead } from '@shared/task-board/model';
 import type { TaskHanded, TaskSource, TaskWhole } from '@shared/task-store/source';
 import { gate } from './fleet-support';
 
@@ -70,9 +71,9 @@ export function named(name: string, bytes: Uint8Array | string, kind = 'image/pn
   return { named: { id: fileIdOf(data), name, kind, bytes: data.length }, data };
 }
 
-type Call = 'on' | 'wakes' | 'stamp' | 'whole' | 'doorSet' | 'hand' | 'file';
+type Call = 'on' | 'wakes' | 'stamp' | 'whole' | 'doorSet' | 'hand' | 'file' | 'linked';
 /** The calls that load the spine (mawsd's seam's `spine.ensure('event')`). */
-const SPINE: ReadonlySet<Call> = new Set(['whole', 'doorSet', 'hand', 'file']);
+const SPINE: ReadonlySet<Call> = new Set(['whole', 'doorSet', 'hand', 'file', 'linked']);
 
 /** mawsd's `TaskSource`, scripted. */
 export class FakeTaskSource implements TaskSource {
@@ -91,6 +92,8 @@ export class FakeTaskSource implements TaskSource {
   today = '2026-12-05';
   /** Each file's bytes, by id. */
   readonly files = new Map<string, Buffer>();
+  /** Each linked copy's bytes, by id (B9), which `linked` answers as text and `file` does not. */
+  readonly linkedCopies = new Map<string, Buffer>();
   /** The door's version (`doorSet`), and what each run of the door answers. */
   door: number | null = 7;
   /** What each run of the door answers: a run, or one made from the text it was handed. */
@@ -108,7 +111,7 @@ export class FakeTaskSource implements TaskSource {
   /** Called as `whole()` starts and as each `file()` page starts. */
   onWhole: (() => void) | null = null;
   onFile: ((id: string, offset: number) => void) | null = null;
-  readonly calls: Record<Call, number> = { on: 0, wakes: 0, stamp: 0, whole: 0, doorSet: 0, hand: 0, file: 0 };
+  readonly calls: Record<Call, number> = { on: 0, wakes: 0, stamp: 0, whole: 0, doorSet: 0, hand: 0, file: 0, linked: 0 };
   readonly #watches = new Set<() => void>();
   #replaced = 1;
 
@@ -223,5 +226,12 @@ export class FakeTaskSource implements TaskSource {
     const data = this.files.get(id);
     if (data === undefined) return { ok: false, why: 'gone' };
     return { ok: true, kind: 'image/png', bytes: data.length, content: data.subarray(offset, offset + length).toString('base64') };
+  }
+  async linked(id: string, offset: number, length: number): Promise<BoardLinkedRead> {
+    this.calls.linked += 1;
+    if (this.failing.has('linked')) return { ok: false, why: 'failed' };
+    const data = this.linkedCopies.get(id);
+    if (data === undefined) return { ok: false, why: 'gone' };
+    return { ok: true, kind: 'text/plain', bytes: data.length, content: data.subarray(offset, offset + length).toString('base64') };
   }
 }
