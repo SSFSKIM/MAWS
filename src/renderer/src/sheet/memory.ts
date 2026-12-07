@@ -347,7 +347,7 @@ export function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: re
       seen.push(sent.key);
       continue;
     }
-    const header = 'id' in sent ? memory.headers.get(sent.id) : undefined;
+    const header = 'id' in sent && typeof sent.id === 'string' ? memory.headers.get(sent.id) : undefined;
     const kind = sent.kind === 'dismiss' ? ('dismiss' as const) : ('answer' as const);
     if (sent.state === 'closed') made.push({ key: sent.key, kind, id: sent.id, draft: null, sentAt: now, state: 'closed', note: NA.closed(mac), ...(header === undefined ? {} : { header }) });
     else if (sent.state === 'stale' && listed.has(sent.id)) made.push({ key: sent.key, kind, id: sent.id, draft: null, sentAt: now, state: 'stale', note: null });
