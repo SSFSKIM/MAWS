@@ -13,6 +13,12 @@
 // its document with the credential (`POST /api/frames`, the one call the board's host makes too), asked at every mount
 // and none kept: a ticket the frame host dropped as its credential's oldest answers 404, and the frame part mints again.
 // Its release forgets it, which asks nothing; a frame's pressed web link opens as `openLink` opens one.
+//
+// Track V (E5, E6, §I4): a question's file is fetched whole with the credential, a picture by the body route's `ref=` and
+// a video by its `video=`, and drawn from an object URL of its bytes, made only once their first bytes are read as the
+// kind asked and their length is within its bound: anything else is `gone`, whatever type the answer declared. A read its
+// signal ended, or a body that ended short of its length, makes no URL.
+import type { AttachedFileLoad } from '@shared/attached-files/host';
 import type { SheetImageType, SheetPutResult } from '@shared/sheet/model';
 import { downscaleImage } from '../../../src/renderer/src/composer/editor/attachments';
 import type { SheetHost } from '../../../src/renderer/src/sheet';
@@ -60,6 +66,7 @@ export function pageSheetHost(deps: {
       const answer = await api.frame(document);
       return answer.ok ? { ok: true, url: answer.url, release: () => {} } : { ok: false };
     },
+    file: async (): Promise<AttachedFileLoad> => ({ ok: false, why: 'failed' }), // RED: not yet
     async saveImage(session, image) {
       let scaled: { mediaType: string; data: string };
       try {

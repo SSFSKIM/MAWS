@@ -39,6 +39,12 @@ export type TaskAnswer = { ok: true; read: TaskRead } | { ok: false; why: 'unpro
 // A task's file: its bytes and the kind the service read from them, or `gone` (no such file, 404), or `failed` (no proven
 // connection, a failure, an answer of another kind or none, or a read ended by its signal)
 export type FileAnswer = { ok: true; kind: AttachedKind; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
+// The question sheet's C9, Track V (its MAWS plan's E5, §I3): a question's file by its hash, a picture as a reference's
+// body (`ref=`) or a video by its own name (`video=`); its bytes whole as the body route sent them, or `gone` (no such
+// file, 404, or a hash that is none), or `failed` (no proven connection, a failure, a body that did not run to the length
+// it declared or declared none, or a read ended by its signal). The kind is the caller's to read from the bytes.
+export type SheetFileOf = { ref: string } | { video: string };
+export type BytesAnswer = { ok: true; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
 // A sealed frame's address on the frame host, or `failed`
 export type FrameAnswer = { ok: true; url: string } | { ok: false; why: 'failed' };
 
@@ -54,6 +60,7 @@ export interface Api extends FrameApi {
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>; // not made, a failure, a 5xx or no answer in time: `failed`
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>; // rejects where it could not be asked or read
   upload(session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }): Promise<UploadAnswer>;
+  bodyBytes(session: string, of: SheetFileOf, signal: AbortSignal): Promise<BytesAnswer>; // C9, Track V: a question's file, whole
 }
 
 // The Task Board's requests, made by the same createApi
@@ -225,6 +232,8 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
       if (body.ok === true && typeof body.path === 'string') return { ok: true, path: body.path };
       return { ok: false, why: typeof body.why === 'string' ? body.why : SEND.imageNotSaved };
     },
+
+    bodyBytes: async () => ({ ok: false, why: 'failed' }), // RED: not yet
 
     board: () => boardGet('/api/tasks', BoardReadSchema),
     closed: () => boardGet('/api/tasks/closed', BoardReadSchema),

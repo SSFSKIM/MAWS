@@ -4,18 +4,25 @@
 // transcript.css), an image scaled to the card from the bytes the host supplied, as a `data:` URL, and never from a
 // URL: C4's page allows no other image source. `changed` null (a reader off the session's machine) says nothing. The
 // question sheet's C6.1 (Y2): a body a remote host could not send is drawn where a gone one is, its path and range kept.
+// The question sheet's C9, Track V (its MAWS plan's E8, §I5): a video is a row like any reference's, saying `video` where
+// a text says its lines, and opened it holds B7's file part, a tile read and played at its press through the surface's
+// file host; where the surface reads no file, its name and the sentence. No body is ever asked of `body` for a video.
 import { useEffect, useState } from 'react';
-import type { SheetReference } from '@shared/sheet/model';
+import type { AttachedFileHost } from '@shared/attached-files/host';
+import type { SheetFile, SheetReference } from '@shared/sheet/model';
 import type { RemoteSheetBody } from '@shared/sheet/view';
+import { AttachedFile } from '../attached-files';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
+import { attachedOf } from './files';
 import type { SheetHost } from './host';
 import { Chevron, OpenIcon } from './icons';
 
 export interface ReferenceViewProps {
   session: string;
-  reference: SheetReference;
+  reference: SheetFile; // C9: a video among them
   host: SheetHost;
+  fileHost?: AttachedFileHost | null; // C9: the file part's host for the session (`useSheetFileHost`), which a video's tile reads through; absent or null: none
   open?: boolean; // controlled by the card, which opens a reference its Markdown links to
   onOpenChange?: (open: boolean) => void;
 }
@@ -50,13 +57,14 @@ function Body({ body, reference }: { body: RemoteSheetBody | null; reference: Sh
   return <TextBody text={body.text} startLine={reference.kind === 'text' ? reference.startLine : 1} />;
 }
 
-export function ReferenceView({ session, reference, host, open: controlled, onOpenChange }: ReferenceViewProps) {
+export function ReferenceView({ session, reference, host, fileHost = null, open: controlled, onOpenChange }: ReferenceViewProps) {
   const [own, setOwn] = useState(false);
   const open = controlled ?? own;
   const [loaded, setLoaded] = useState<{ sha256: string; body: RemoteSheetBody } | null>(null);
   const body = loaded?.sha256 === reference.sha256 ? loaded.body : null; // a body is its capture's alone
   const [asked, setAsked] = useState(false);
-  if (open && !asked) setAsked(true); // asked once, when first opened
+  const video = reference.kind === 'video';
+  if (open && !asked && !video) setAsked(true); // asked once, when first opened; a video's bytes are the file part's
   useEffect(() => {
     if (!asked) return;
     let live = true;
@@ -73,7 +81,7 @@ export function ReferenceView({ session, reference, host, open: controlled, onOp
     setOwn(!open);
     onOpenChange?.(!open);
   };
-  const range = rangeOf(reference);
+  const range = reference.kind === 'video' ? null : rangeOf(reference);
   const startLine = reference.kind === 'text' ? reference.startLine : null;
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-sheet-reference={reference.sha256}>
@@ -83,6 +91,7 @@ export function ReferenceView({ session, reference, host, open: controlled, onOp
           <span className="flex min-w-0 flex-[1_1_0] font-mono">
             <span className="min-w-0 truncate text-fg">{reference.path}</span>
             {range && <span className="shrink-0">{range}</span>}
+            {video && <span className="ml-1.5 shrink-0 font-sans">{SHEET_WORDS.video}</span>}
           </span>
           {reference.changed === true && (
             <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
@@ -97,7 +106,14 @@ export function ReferenceView({ session, reference, host, open: controlled, onOp
           </NamedGlyph>
         )}
       </div>
-      {open && <Body body={body} reference={reference} />}
+      {open &&
+        (reference.kind === 'video' ? (
+          <div className="pl-[18px]" data-reference-body="video">
+            <AttachedFile file={attachedOf(reference, reference.mediaType)} host={fileHost} as="placed" words={SHEET_WORDS.files} />
+          </div>
+        ) : (
+          <Body body={body} reference={reference} />
+        ))}
     </div>
   );
 }

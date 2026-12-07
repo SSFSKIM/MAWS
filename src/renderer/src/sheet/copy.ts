@@ -58,6 +58,17 @@ export const SHEET_WORDS = {
   loading: 'Loading…',
   notRun: 'Not run here.', // C9 (E9, E13): above an HTML preview drawn as its text; the composite's §8, the board's sentence
   gone: 'No longer available', // a body the record no longer holds
+  // C9, Track V (E13): a placed file and a video's row, in the Task Board's sentences (B7's K29 to K34), one person
+  // reading the same part on the board and on the sheet
+  files: {
+    loading: 'Loading…', // a video read after its press
+    cannotPlay: 'This video can’t be played here.',
+    cannotShow: 'This file can’t be shown here.', // its bytes not had, or a surface with no way to read them (E8)
+    close: 'Close', // the full size's close button
+    play: (name: string) => `Play ${name}`, // a video's tile, its accessible name
+    size: (bytes: number) => sizeOf(bytes),
+  },
+  video: 'video', // a video's row, where a text's says its lines
   // The question sheet's C6.1 (the composite's §4, Y2): a body, a question or an outcome a remote view could not send to
   // this device, drawn in its place with nothing to act on
   tooLarge: 'Too large to show on this device.',
@@ -93,3 +104,12 @@ export const SHEET_WORDS = {
     empty: 'No session has open questions',
   },
 } as const;
+
+// A file's size as the Task Board writes one (`sminos task show`; B7's §29 as built): bytes under 1 KB, whole KB under
+// 1 MB, MB to a tenth under 10 MB, whole MB above. The board's own copy is not imported: the sheet takes nothing of it.
+function sizeOf(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  const mb = bytes / (1024 * 1024);
+  return mb < 10 ? `${mb.toFixed(1)} MB` : `${Math.round(mb)} MB`;
+}

@@ -5,6 +5,11 @@
 // The question sheet's C9 (its MAWS plan's E6, §I4): a surface that serves a sealed frame's document at an address of its
 // own gives `frame`, and the card runs an option's HTML preview there through B7's frame part, whose opening of a pressed
 // web link is the host's `openLink`; one that gives none draws such a preview as its text under "Not run here.".
+// Track V (E6, E8, §I4): a surface that reads a question's files gives `file`, an object URL of its own making for one
+// of them, which the card hands B7's file part; one that gives none draws a placed picture as the chip it is today and a
+// video as its name, and asks for no body but a reference opened.
+import type { AttachedFileLoad } from '@shared/attached-files/host';
+import type { AttachedKind } from '@shared/attached-files/kinds';
 import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { SheetBodyRequest, SheetImageType, SheetLine, SheetPutResult, SheetSummary } from '@shared/sheet/model';
 import type { SheetShown } from '@shared/sheet/store-host';
@@ -32,6 +37,10 @@ export interface SheetHost {
   // C9: an address that serves a frame's document as it is handed, under the sealed frame's policy, with its release; one a
   // call, none kept. Absent: this surface runs no HTML preview.
   frame?(document: string): Promise<SealedFrameLoad>;
+  // C9, Track V: one of the session's question's files, a picture or a video by its hash, as an object URL typed `kind`
+  // with its release; made only of bytes whose first bytes are `kind`'s and within its bound, else `gone`. A read
+  // `signal` ends, or whose bytes end short, is `failed` and asks for nothing more. Absent: this surface reads no file.
+  file?(session: string, file: { sha256: string; kind: AttachedKind }, signal: AbortSignal): Promise<AttachedFileLoad>;
 }
 
 // The hosted store's H7 (Z7, S1, S16; docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The sheet"): a

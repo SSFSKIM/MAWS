@@ -24,6 +24,14 @@
 // none reused, as the Task Board's frames are (R/task-board-app/host.ts); a frame's pressed web link opens as a link does.
 // Another machine's session's preview (its M3) is framed the same way, by this Mac's main: the frame is the app's own, and
 // nothing of it is asked of the other machine.
+//
+// Track V (its E3, E6, §I4): a question's file is read for B7's file part, a picture through `sheet.body` and a video
+// through `sheet.file` in pages of ATTACHED_PAGE_BYTES until its length is read, each page's kind and length the first's,
+// and drawn from an object URL of the bytes, made only once their first bytes are read as the kind asked, within its
+// bound: anything else is `gone`, whatever kind an answer declared. A read the card ended answers `failed` at once and
+// asks for no further page; a page already asked of main may finish there (the bridge has no cancel), and its answer is
+// let go. The loop is the board's (R/task-board-app/host.ts) written again on purpose (E14). Another machine's session's
+// host reads no file (M7's): its card draws a picture as its chip and a video as its name.
 import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
@@ -67,6 +75,7 @@ export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBrid
     openPath: openPathFor(appSessionId, true),
     sessionHeld: held,
     frame: (document) => sealedFrame(client, document),
+    file: async () => ({ ok: false, why: 'failed' }), // RED: not yet
   };
 }
 

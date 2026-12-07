@@ -16,15 +16,22 @@
 // reports, it is "Not run here." over its text. Every other place an agent's text stands draws a tag as its text. In a
 // question that has an HTML preview the previews stand under the options at every width, pointing shows none, and the
 // option whose preview holds the focus stays the one shown.
+// Track V (E7, E8, E12): the card is one scope of files, a question's id and revision its grant, so the places that draw
+// one file share its read and a card left or revised lets every read go. A Markdown image in the context or a Markdown
+// preview places one of the question's files there; the list beneath the context is every file (`filesOf`) the context
+// did not place, drawn once the context's own drawing has said what it placed, so a file stands in one place and never
+// none. A file placed only in a preview keeps its row, a preview being shown one at a time.
 import { Checkbox, RadioGroup } from 'radix-ui';
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type ReactNode } from 'react';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
-import { isHtmlPreview, type SheetImageType, type SheetOption, type SheetQuestion, type SheetReference } from '@shared/sheet/model';
+import { filesOf, isHtmlPreview, type SheetFile, type SheetImageType, type SheetOption, type SheetQuestion, type SheetReference } from '@shared/sheet/model';
 import type { RemoteSheetBody } from '@shared/sheet/view';
 import { confirmDraft, draftConflict, isConfirmed, isTooLong, questionSentence, type QuestionDraft } from '@shared/sheet/words';
+import { AttachedFileScope } from '../attached-files';
 import { CardButton } from '../request-card/controls';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
+import { useSheetFileHost } from './files';
 import type { SheetHost } from './host';
 import { Chevron, CloseIcon } from './icons';
 import { ReferenceView } from './ReferenceView';
@@ -191,7 +198,9 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   const [focused, setFocused] = useState<string | null>(null);
   const [held, setHeld] = useState<string | null>(null); // C9's E10: the option whose preview holds the focus
   const place = useRef<HTMLDivElement>(null); // the preview's box
-  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set()); // references open, by their place in the list (two may share a hash)
+  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set()); // files open, by their place among the question's files (two may share a hash)
+  // C9's E7: the files the context's drawing placed, for the files it was drawn with
+  const [placedIn, setPlacedIn] = useState<{ files: readonly SheetFile[]; placed: ReadonlySet<SheetFile> } | null>(null);
   // compact only. A card mounted over an answer this surface queued starts open (C3 M4's review): the Overview's card
   // moves to another group once its last question no longer waits, and its sheet mounts again there with the person's
   // answer and Take back in view. Every other card is folded to its line until chosen.
@@ -261,8 +270,17 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
 
   // MAWS issue 1073: a subagent's path links stand in its text, in the conversation the sheet is of
   const asker = question.asker === 'main' ? {} : { agent: question.asker.agentId, conversation: session };
+  const files = useMemo(() => filesOf(question), [question]);
+  const fileHost = useSheetFileHost(host, session);
+  const onPlaced = useCallback(
+    (placed: ReadonlySet<SheetFile>) => setPlacedIn((was) => (was?.files === files && was.placed.size === placed.size && [...placed].every((file) => was.placed.has(file)) ? was : { files, placed })),
+    [files],
+  );
+  const hasContext = question.context !== undefined && question.context !== '';
+  // the list: every file where there is no context; where there is, those its drawing did not place, once it has said
+  const listed = !hasContext ? files : placedIn?.files === files ? files.filter((file) => !placedIn.placed.has(file)) : null;
   const openReference = (reference: SheetReference) => {
-    const at = question.references.indexOf(reference);
+    const at = files.indexOf(reference);
     if (at >= 0) setOpened((was) => new Set(was).add(at));
   };
   const setReference = (at: number, open: boolean) =>
@@ -361,12 +379,13 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
 
   const body = (
     <>
-      {question.context !== undefined && question.context !== '' && <SheetMarkdown markdown={question.context} references={question.references} host={host} onReference={openReference} {...asker} />}
-      {question.references.length > 0 && (
+      {hasContext && <SheetMarkdown markdown={question.context!} references={question.references} files={files} fileHost={fileHost} onPlaced={onPlaced} host={host} onReference={openReference} {...asker} />}
+      {listed !== null && listed.length > 0 && (
         <div className="flex min-w-0 flex-col gap-0.5">
-          {question.references.map((reference, at) => (
-            <ReferenceView key={`${at}:${reference.sha256}`} session={session} reference={reference} host={host} open={opened.has(at)} onOpenChange={(open) => setReference(at, open)} />
-          ))}
+          {listed.map((file) => {
+            const at = files.indexOf(file);
+            return <ReferenceView key={`${at}:${file.sha256}`} session={session} reference={file} host={host} fileHost={fileHost} open={opened.has(at)} onOpenChange={(open) => setReference(at, open)} />;
+          })}
         </div>
       )}
       {queued !== undefined && !editing && !conflict ? (
@@ -432,7 +451,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
                   {isHtmlPreview(preview) ? (
                     inView && <HtmlPreview key={preview.label} html={preview.preview ?? ''} n={question.options.indexOf(preview) + 1} host={frameHost} />
                   ) : (
-                    <SheetMarkdown markdown={preview.preview ?? ''} references={question.references} host={host} onReference={openReference} {...asker} />
+                    <SheetMarkdown markdown={preview.preview ?? ''} references={question.references} files={files} fileHost={fileHost} host={host} onReference={openReference} {...asker} />
                   )}
                 </div>
               )}
@@ -468,6 +487,9 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     </>
   );
 
+  // E12: one scope of files a card, by the question's id and revision
+  const scoped = (card: ReactNode) => <AttachedFileScope grant={`${session}/${question.id}@${question.revision}`}>{card}</AttachedFileScope>;
+
   if (tooLarge) {
     if (density === 'compact') {
       return (
@@ -491,7 +513,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   }
 
   if (density === 'compact') {
-    return (
+    return scoped(
       <article data-sheet-question={question.id} tabIndex={-1} {...ring} className={`@container flex min-w-0 flex-col rounded-sm ${RING} data-[focus-ring]:-outline-offset-2 [&+&]:border-t [&+&]:border-border`}>
         <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)} className="flex w-full min-w-0 items-baseline gap-1.5 rounded-sm py-1.5 text-left text-fg-muted outline-accent focus-visible:outline-2">
           <Chevron className="self-center" />
@@ -507,10 +529,10 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
             {body}
           </div>
         )}
-      </article>
+      </article>,
     );
   }
-  return (
+  return scoped(
     <article data-sheet-question={question.id} tabIndex={-1} {...ring} className={`@container min-w-0 rounded-md ${RING}`}>
       <div className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
         <div className="flex min-w-0 flex-col gap-1">
@@ -519,6 +541,6 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
         </div>
         {body}
       </div>
-    </article>
+    </article>,
   );
 }

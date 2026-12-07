@@ -1,0 +1,207 @@
+// A question's files on the card (the question sheet's C9, Track V; docs/doperpowers/plans/2026-12-06-question-sheet-c9.md
+// E7, E8, E12, §I5 and M6's Proves): a Markdown image places one of them where it stands, drawn by B7's real file part
+// over a stand-in host that answers each read an address of its own; the list beneath the context holds what the context
+// did not place; the card is one scope of reads; and a surface with no `file` draws a picture as its chip and a video as
+// its name. Every path and word is invented.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AttachedFileHost } from '@shared/attached-files/host';
+import type { SheetQuestion, SheetReference, SheetVideo } from '@shared/sheet/model';
+import { SHEET_WORDS } from './copy';
+import { QuestionCard, type QuestionCardProps } from './QuestionCard';
+import { ReferenceView } from './ReferenceView';
+import { fixtureHost, type RecordingHost } from './test-support/fixture-host';
+
+beforeEach(() => {
+  vi.stubGlobal('IntersectionObserver', undefined); // a place is near the view at once (the suite's DOM never says so)
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const SESSION = '5eed0000-0000-4000-8000-0000000000c9';
+const at = { size: 68, mtimeMs: 1, changed: null };
+const NOTES: SheetReference = { ...at, kind: 'text', path: 'src/login.ts', abs: '/Users/me/work/proj/src/login.ts', sha256: 'c'.repeat(64), bytes: 120, startLine: 1, numLines: 4, totalLines: 4 };
+const SHOT: SheetReference = { ...at, kind: 'image', path: 'docs/login.png', abs: '/Users/me/work/proj/docs/login.png', sha256: 'a'.repeat(64), bytes: 68, mediaType: 'image/png' };
+const RUN: SheetVideo = { ...at, kind: 'video', place: 2, path: 'recordings/run.mp4', abs: '/Users/me/work/proj/recordings/run.mp4', sha256: 'b'.repeat(64), bytes: 3997, mediaType: 'video/mp4' };
+const OTHER: SheetVideo = { ...at, kind: 'video', place: 4, path: 'recordings/other.webm', abs: '/Users/me/work/proj/recordings/other.webm', sha256: 'd'.repeat(64), bytes: 6786, mediaType: 'video/webm' };
+
+// The entry's order (`filesOf`): the text, the placed video, the picture, the video that is not placed
+const LOGIN: SheetQuestion = {
+  id: 'q1', handle: 'q1', revision: 1, asker: 'main', askedAt: '2026-12-06T09:30:00.000Z', callId: 'toolu_01Placed0001', header: 'Login flow', multiSelect: false,
+  question: 'Does the login flow as built match the design?',
+  context: 'The design:\n\n![the design](docs/login.png)\n\nAs built: ![as built](recordings/run.mp4) and the design once more ![](login.png).',
+  options: [{ label: 'Yes', recommended: true }, { label: 'No' }],
+  references: [NOTES, SHOT],
+  videos: [RUN, OTHER],
+};
+
+function card(question: SheetQuestion, host: RecordingHost, props: Partial<QuestionCardProps> = {}) {
+  const element = (more: Partial<QuestionCardProps> = {}) => (
+    <QuestionCard session={SESSION} question={question} draft={undefined} mark="none" busy={false} host={host} onDraft={vi.fn()} onDismiss={vi.fn()} onRetract={vi.fn()} onAttach={vi.fn()} {...props} {...more} />
+  );
+  const view = render(element());
+  return { ...view, redraw: (more: Partial<QuestionCardProps>) => view.rerender(element(more)) };
+}
+
+const context = () => document.querySelector<HTMLElement>('[data-sheet-markdown]')!;
+const rows = () => [...document.querySelectorAll('[data-sheet-reference]')].map((row) => row.getAttribute('data-sheet-reference'));
+const asked = (host: RecordingHost, sha256: string) => host.fileAsks.filter((ask) => ask.sha256 === sha256);
+
+describe('a file placed in the context (E7)', () => {
+  it('draws a picture where it stands, from a blob: address the host made, its alternative text its own; its row leaves the list, and the files not placed keep theirs in the entry’s order', async () => {
+    const host = fixtureHost({ file: true });
+    card(LOGIN, host);
+    const pictures = () => [...context().querySelectorAll<HTMLImageElement>('[data-attached-as="placed"] img')];
+    await waitFor(() => expect(pictures()).toHaveLength(2));
+    expect(pictures().map((image) => [image.getAttribute('src'), image.getAttribute('alt')])).toEqual([
+      ['blob:fixture/1', 'the design'],
+      ['blob:fixture/1', 'login.png'], // no alternative text written: its name
+    ]);
+    expect(host.fileAsks).toEqual([{ session: SESSION, sha256: SHOT.sha256, kind: 'image/png' }]); // named twice, read once
+    expect(rows()).toEqual([NOTES.sha256, OTHER.sha256]);
+    expect(host.bodies).toEqual([]);
+  });
+
+  it('draws a video as a tile that asks for nothing before its press; pressed, it is read once and plays from the address the host made', async () => {
+    const host = fixtureHost({ file: true });
+    card(LOGIN, host);
+    const tile = within(context()).getByRole('button', { name: 'Play as built' });
+    expect(tile.textContent).toContain('run.mp4');
+    expect(tile.textContent).toContain('4 KB');
+    expect(context().querySelector('video')).toBeNull();
+    await waitFor(() => expect(asked(host, SHOT.sha256)).toHaveLength(1)); // the picture beside it was read: the card is drawn
+    expect(asked(host, RUN.sha256)).toEqual([]);
+    fireEvent.click(tile);
+    await waitFor(() => expect(context().querySelector('video')).not.toBeNull());
+    const video = context().querySelector('video')!;
+    expect(video.getAttribute('src')).toBe(host.fileUrls.find((entry) => entry.sha256 === RUN.sha256)!.url);
+    expect(video.getAttribute('src')).toMatch(/^blob:/);
+    expect(video.querySelectorAll('source')).toHaveLength(0);
+    expect(asked(host, RUN.sha256)).toEqual([{ session: SESSION, sha256: RUN.sha256, kind: 'video/mp4' }]);
+    expect(host.bodies).toEqual([]); // `body` is never asked for a file the part draws
+  });
+
+  it('draws an image inside a link’s text just after the link, the link kept with its words, so a press on the picture follows nothing', async () => {
+    const host = fixtureHost({ file: true });
+    card({ ...LOGIN, context: 'See [![the design](docs/login.png)](https://example.com/design) for the rest.' }, host);
+    const link = within(context()).getByRole('link', { name: 'the design' });
+    expect(link.getAttribute('href')).toBe('https://example.com/design');
+    expect(link.querySelector('[data-attached-file]')).toBeNull();
+    const placed = context().querySelector<HTMLElement>('[data-attached-as="placed"]')!;
+    expect(link.compareDocumentPosition(placed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() => expect(placed.querySelector('img')?.getAttribute('src')).toBe('blob:fixture/1'));
+    fireEvent.click(placed.querySelector('img')!);
+    expect(host.links).toEqual([]);
+    expect(rows()).toEqual([NOTES.sha256, RUN.sha256, OTHER.sha256]);
+  });
+
+  it('never draws a placed file’s row, not even before the context has said what it placed; where there is no context, every file has its row', () => {
+    const host = fixtureHost({ file: true });
+    // every row ever added to the document, a row added and taken away again in one drawing among them
+    const added: string[] = [];
+    const heard = (records: MutationRecord[]) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node instanceof Element) for (const row of [node, ...node.querySelectorAll('[data-sheet-reference]')]) if (row.hasAttribute('data-sheet-reference')) added.push(row.getAttribute('data-sheet-reference')!);
+    };
+    const watch = new MutationObserver(heard);
+    watch.observe(document.body, { childList: true, subtree: true });
+    try {
+      card(LOGIN, host);
+      heard(watch.takeRecords());
+    } finally {
+      watch.disconnect();
+    }
+    expect(rows()).toEqual([NOTES.sha256, OTHER.sha256]);
+    expect(added).toContain(NOTES.sha256);
+    expect(added).not.toContain(SHOT.sha256);
+    expect(added).not.toContain(RUN.sha256);
+    cleanup();
+    const bare = Object.fromEntries(Object.entries(LOGIN).filter(([member]) => member !== 'context')) as SheetQuestion;
+    card(bare, host);
+    expect(rows()).toEqual([NOTES.sha256, RUN.sha256, SHOT.sha256, OTHER.sha256]);
+  });
+
+  it('keeps the row of a file placed only in a preview, which is shown one at a time', async () => {
+    const host = fixtureHost({ file: true });
+    const question: SheetQuestion = {
+      ...LOGIN,
+      context: 'Nothing placed here; [the notes](src/login.ts) are linked.',
+      options: [{ label: 'Yes', recommended: true, preview: 'As drawn: ![the design](docs/login.png)' }, { label: 'No', preview: 'Plain words.' }],
+    };
+    card(question, host);
+    const preview = document.querySelector<HTMLElement>('[data-sheet-preview]')!;
+    await waitFor(() => expect(preview.querySelector('[data-attached-as="placed"] img')?.getAttribute('src')).toBe('blob:fixture/1'));
+    expect(rows()).toEqual([NOTES.sha256, RUN.sha256, SHOT.sha256, OTHER.sha256]);
+  });
+});
+
+describe('a card is one scope of files (E12)', () => {
+  it('releases every address it was handed when it is left', async () => {
+    const host = fixtureHost({ file: true });
+    const { unmount } = card(LOGIN, host);
+    await waitFor(() => expect(host.fileUrls).toHaveLength(1));
+    fireEvent.click(within(context()).getByRole('button', { name: 'Play as built' }));
+    await waitFor(() => expect(host.fileUrls).toHaveLength(2));
+    expect(host.fileUrls.map((entry) => entry.released)).toEqual([false, false]);
+    unmount();
+    expect(host.fileUrls.map((entry) => entry.released)).toEqual([true, true]);
+  });
+
+  it('releases what it read when the question is revised, and reads the revision’s files afresh', async () => {
+    const host = fixtureHost({ file: true });
+    const { redraw } = card(LOGIN, host);
+    await waitFor(() => expect(host.fileUrls).toHaveLength(1));
+    redraw({ question: { ...LOGIN, revision: 2, handle: 'q1@2' } });
+    expect(host.fileUrls[0]!.released).toBe(true);
+    await waitFor(() => expect(host.fileUrls).toHaveLength(2));
+    expect(host.fileUrls[1]!.released).toBe(false);
+    expect(asked(host, SHOT.sha256)).toHaveLength(2);
+  });
+});
+
+describe('a surface with no `file` (E8)', () => {
+  it('draws a placed picture as the chip it is today, which opens its row, where its body is asked for', async () => {
+    const host = fixtureHost({ body: async () => ({ kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }) });
+    card(LOGIN, host);
+    expect(context().querySelector('[data-attached-file] img, img')).toBeNull();
+    expect(rows()).toEqual([NOTES.sha256, SHOT.sha256, OTHER.sha256]); // the picture keeps its row; the placed video stands in the text
+    const chip = within(context()).getByText('the design');
+    expect(chip.closest('[data-chip="path"]')).not.toBeNull();
+    expect(host.bodies).toEqual([]);
+    fireEvent.click(chip);
+    await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }]));
+    expect(document.querySelector(`[data-sheet-reference="${SHOT.sha256}"] button`)!.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('draws a video, placed or in the list, as its name and the sentence, and asks no body for it', () => {
+    const host = fixtureHost();
+    card(LOGIN, host);
+    const placed = context().querySelector<HTMLElement>(`[data-attached-file="${RUN.sha256}"]`)!;
+    expect(placed.querySelector('[data-attached-cannot]')!.textContent).toBe(`run.mp4${SHEET_WORDS.files.cannotShow}`);
+    expect(context().querySelector('button[aria-label^="Play"], video')).toBeNull();
+    fireEvent.click(document.querySelector(`[data-sheet-reference="${OTHER.sha256}"] button`)!);
+    const row = document.querySelector<HTMLElement>(`[data-sheet-reference="${OTHER.sha256}"]`)!;
+    expect(row.querySelector('[data-attached-cannot]')!.textContent).toBe(`other.webm${SHEET_WORDS.files.cannotShow}`);
+    expect(host.bodies).toEqual([]);
+  });
+});
+
+describe('a video’s row', () => {
+  it('says video where a text says its lines, and opened holds the part, read at its press and never through `body`', async () => {
+    const host = fixtureHost({ file: true });
+    const fileHost: AttachedFileHost = { file: (id, kind, signal) => host.file!(SESSION, { sha256: id, kind }, signal) };
+    render(<ReferenceView session={SESSION} reference={OTHER} host={host} fileHost={fileHost} />);
+    const toggle = screen.getByRole('button', { expanded: false });
+    expect(toggle.textContent).toBe(`${OTHER.path}${SHEET_WORDS.video}`);
+    fireEvent.click(toggle);
+    const tile = screen.getByRole('button', { name: 'Play other.webm' });
+    expect(host.fileAsks).toEqual([]);
+    fireEvent.click(tile);
+    await waitFor(() => expect(document.querySelector('video')?.getAttribute('src')).toBe('blob:fixture/1'));
+    expect(host.fileAsks).toEqual([{ session: SESSION, sha256: OTHER.sha256, kind: 'video/webm' }]);
+    expect(host.bodies).toEqual([]);
+  });
+});

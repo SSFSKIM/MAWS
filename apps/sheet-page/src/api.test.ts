@@ -229,6 +229,55 @@ describe('the sheet’s requests (§N)', () => {
   });
 });
 
+// The question sheet's C9, Track V (its MAWS plan's E5, §I3, §I4): a question's file, a picture by the body route's `ref=`
+// and a video by its `video=`, fetched whole with the credential and its signal; its bytes are had only where the answer
+// ran to the length it declared
+describe('a question’s file', () => {
+  const S = '5eed0000-0000-4000-8000-0000000000c9';
+  const HASH = 'ab'.repeat(32);
+  const MP4 = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 1, 2, 3, 4]);
+  const answered = (status: number, body: Uint8Array | string, headers: Record<string, string>) => async () => new Response(body, { status, headers });
+  const whole = answered(200, MP4, { 'Content-Type': 'video/mp4', 'Content-Length': String(MP4.length) });
+
+  it('GETs a video by `video=` and a picture by `ref=` with the credential and its signal, and answers the bytes whole', async () => {
+    const { api, calls, prove } = harness(whole);
+    prove(PAIRING);
+    const signal = new AbortController().signal;
+    const video = await api.bodyBytes(S, { video: HASH }, signal);
+    expect(video.ok).toBe(true);
+    expect(new Uint8Array(await (video as { bytes: Blob }).bytes.arrayBuffer())).toEqual(MP4);
+    await api.bodyBytes(S, { ref: HASH }, signal);
+    expect(calls.map((call) => [call.url, call.init.method, headersOf(call.init).get('authorization'), call.init.signal, call.init.credentials])).toEqual([
+      [`/api/sheets/${S}/body?video=${HASH}`, 'GET', `Bearer ${CREDENTIAL}`, signal, 'omit'],
+      [`/api/sheets/${S}/body?ref=${HASH}`, 'GET', `Bearer ${CREDENTIAL}`, signal, 'omit'],
+    ]);
+  });
+
+  it('answers gone for a 404, and for a hash that is no hash, which it asks nothing for', async () => {
+    const gone = harness(answered(404, 'Not found.', {}));
+    gone.prove(PAIRING);
+    expect(await gone.api.bodyBytes(S, { video: HASH }, new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    const { api, calls, prove } = harness(whole);
+    prove(PAIRING);
+    expect(await api.bodyBytes(S, { video: '../state.json' }, new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await api.bodyBytes(S, { ref: 'AB'.repeat(32) }, new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(calls).toEqual([]);
+  });
+
+  it('answers failed unproven (asking nothing), for a 503, a body that ends short of its length or declares none, and a request that failed or was ended', async () => {
+    const unproven = harness(whole);
+    expect(await unproven.api.bodyBytes(S, { video: HASH }, new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    expect(unproven.calls).toEqual([]);
+    const short = answered(200, MP4, { 'Content-Type': 'video/mp4', 'Content-Length': String(MP4.length + 1) });
+    const unsaid = answered(200, MP4, { 'Content-Type': 'video/mp4' });
+    for (const answer of [json(503, { why: 'failed' }), short, unsaid, async () => Promise.reject(new DOMException('aborted', 'AbortError'))]) {
+      const { api, prove } = harness(answer);
+      prove(PAIRING);
+      expect(await api.bodyBytes(S, { video: HASH }, new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    }
+  });
+});
+
 describe('the board’s requests (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9, §12)', () => {
   const KEY = '5eed0000-0000-4000-8000-00000000c001';
   const READ = { ok: true, board: PIN_LIST };
