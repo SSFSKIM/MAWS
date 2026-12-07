@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createEndpoint, type Endpoint, type EndpointOptions } from '../../src/endpoint';
 import { fleetExtras } from '../../src/mawsd/fleet-seam';
 import { questionExtras } from '../../src/mawsd/question-seam';
+import { MESSAGE_STORE_MARKER, messageExtras } from '../../src/mawsd/message-seam';
 import { STORE_TASKS_MARKER, taskExtras } from '../../src/mawsd/task-store-seam';
 import { delegationLapsed, writeEnrollment } from '../../src/endpoint/enroll';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
@@ -22,6 +23,7 @@ import { StoreHub } from './store-hub';
 import { fakeServices } from './fake-services';
 import { genesis, iso, memberId, newDevice, successor } from './org-fixtures';
 import { TestKind } from './store-kind';
+import { FakeSminos } from './rl10/fake-sminos';
 import { FAST, scratch, sleep } from './store-rig';
 
 const ORG = 'org-store-link';
@@ -33,7 +35,7 @@ afterEach(async () => {
 });
 
 /** An endpoint enrolled with the stand-in hub, listed in its org's state; `kind`: the store's one kind, or none. */
-async function world(options: { store: boolean; welcome: string[]; fetch?: typeof fetch; extras?: Pick<EndpointOptions, 'fleet' | 'tasks' | 'question'> }) {
+async function world(options: { store: boolean; welcome: string[]; fetch?: typeof fetch; extras?: Pick<EndpointOptions, 'fleet' | 'tasks' | 'question' | 'message'>; before?: (stateDir: string) => void }) {
   const owner = memberId();
   const device = await newDevice('a1');
   const recovery = await generateSigningKey();
@@ -59,6 +61,7 @@ async function world(options: { store: boolean; welcome: string[]; fetch?: typeo
   await new EndpointOrg(state, { log: () => {} }).adopt(chain, []);
   const kind = new TestKind(join(scratch(closers as Array<() => void>), 'kind'));
   kind.write('t1', { title: 'Review the change', state: 'open', revision: 1 });
+  options.before?.(services.machine.stateDir);
   const endpoint: Endpoint = createEndpoint({ env: {}, sleep: (ms) => sleep(Math.min(ms, 50)), ...(options.fetch === undefined ? {} : { fetch: options.fetch }), ...(options.store ? { store: { kinds: [kind], timing: FAST } } : {}), ...options.extras });
   await endpoint.start(services);
   closers.push(() => endpoint.stop());
@@ -172,6 +175,63 @@ describe('the hosted store on the hub link', () => {
       const { hub, endpoint } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, async () => null, { MAWS_QUESTION_STORE: value }, () => {}) });
       expect(endpoint.store).not.toBeNull();
       expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
+    }
+  });
+
+  // The hosted store's H5 switch (MS2; acceptance 16): unset where it was never on, as at landing, the endpoint is
+  // today's and keeps no journal; at 1 or 0 the message kind is in the engine, and at 0 it says it is off and empties
+  // the journal once the state is open
+  it('with MAWS_MESSAGE_STORE unset where it was never on, builds no store engine, keeps no journal, and says in its hello what it said before', async () => {
+    const profile = scratch(closers as Array<() => void>);
+    const { hub, endpoint, storeCalls, stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile, spine: { ensure: () => Promise.reject(new Error('no spine in this suite')) } }, {}, () => {}) });
+    expect(endpoint.store).toBeNull();
+    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience']);
+    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
+    await sleep(300);
+    expect(hub.frames('store-ready')).toEqual([]);
+    expect(storeCalls()).toEqual([]);
+    expect(fs.existsSync(join(profile, MESSAGE_STORE_MARKER))).toBe(false);
+    expect(fs.existsSync(join(stateDir, 'messages'))).toBe(false);
+  });
+
+  it('with MAWS_MESSAGE_STORE at 1 or 0, builds the store engine with the message kind, which at 0 empties its journal and sends the list that says off', async () => {
+    for (const value of ['1', '0']) {
+      const profile = scratch(closers as Array<() => void>);
+      // a journal an earlier run left, under an enrollment of its own
+      const left = (stateDir: string) => {
+        fs.mkdirSync(join(stateDir, 'messages', 'f'.repeat(32)), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(join(stateDir, 'messages', 'f'.repeat(32), `p-${'0'.repeat(32)}.jsonl`), '', { mode: 0o600 });
+      };
+      const { hub, endpoint, storeCalls, stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile, spine: { ensure: () => Promise.reject(new Error('no spine in this suite')) } }, { MAWS_MESSAGE_STORE: value }, () => {}), before: left });
+      expect(endpoint.store).not.toBeNull();
+      expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'store']);
+      if (value === '1') {
+        // on, it keeps the journal, and sends nothing before sminos restated its sessions, which this suite's sminos never does
+        expect(fs.existsSync(join(stateDir, 'messages'))).toBe(true);
+        continue;
+      }
+      expect(fs.existsSync(join(stateDir, 'messages'))).toBe(false);
+      await until(() => hub.frames('store-ready').length === 1, 'store-ready');
+      hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: false, sites: [] }));
+      await until(() => storeCalls().some((r) => r.url === STORE_PATHS.list), 'the list');
+      const list = JSON.parse(storeCalls().find((r) => r.url === STORE_PATHS.list)!.body.toString('utf8')) as { kind: string; status: { on: boolean }; streams: unknown[] };
+      expect(list).toMatchObject({ kind: 'message', form: 'streams', status: { on: false }, streams: [] });
+    }
+  });
+
+  // H5 (MS13, acceptance 16): RL10's welcome lists `press` exactly where the message kind is built and on
+  it('lists `press` in RL10’s welcome with MAWS_MESSAGE_STORE at 1, and not at 0 nor unset', async () => {
+    for (const value of ['1', '0', undefined]) {
+      const profile = scratch(closers as Array<() => void>);
+      const env = value === undefined ? {} : { MAWS_MESSAGE_STORE: value };
+      const { stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile, spine: { ensure: () => Promise.reject(new Error('no spine in this suite')) } }, env, () => {}) });
+      await until(() => fs.existsSync(join(stateDir, 'rl10.json')), 'rl10.json');
+      const info = JSON.parse(fs.readFileSync(join(stateDir, 'rl10.json'), 'utf8')) as { socket: string; token: string };
+      const sminos = await FakeSminos.open(info.socket);
+      closers.push(() => sminos.close());
+      sminos.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities: [], token: info.token, sminos: { version: 'store-link' }, policy: { read_only: false, ceiling: 'settings' } });
+      const welcome = await sminos.next((f) => f.t === 'welcome', 'the welcome');
+      expect((welcome.capabilities as string[]).includes('press'), String(value)).toBe(value === '1');
     }
   });
 

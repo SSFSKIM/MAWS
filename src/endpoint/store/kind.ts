@@ -21,10 +21,15 @@
 //     the machine's own listing and records;
 //   - `known` answers what running the door again would, for a key the door applied; `door` runs the door and nothing
 //     before it, and a door that awaits before its command starts asks `DoorContext.holds()` last, in the step it starts.
-import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
+import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWaits, StoreWhose } from 'org-protocol';
 import type { SheetKept, SheetStanding } from '../sheet-standing';
 
-export type KindStatus = { on: boolean; set: number | null; private: StorePrivate[] };
+/**
+ * `waits` (H5's MS14): for each owner set, how many of the kind's things wait on it now, sent and private alike, by
+ * `waitsOf`; given only where the hub said it reads them (the kind's own `hubReads`, in its stamp) and the kind counted
+ * everything it holds. Absent, the hub cannot tell what waits here. A kind that says it is off gives none.
+ */
+export type KindStatus = { on: boolean; set: number | null; private: StorePrivate[]; waits?: StoreWaits[] };
 export type KindRead =
   | { form: 'whole'; status: KindStatus; records: StoreRecord[] }
   | { form: 'streams'; status: KindStatus; streams: Array<{ project: string; writer: string; whose: StoreWhose; records: StoreRecord[] }> };
@@ -33,7 +38,8 @@ export type KindRead =
 export type PressTarget =
   | { of: 'machine' } // an owner of the machine
   | { of: 'sheet'; session: string } // an owner of the record's keeper as the machine holds it, by sheet-standing.ts
-  | { of: 'channel'; thread: string; session: string; machine?: true }; // an owner of the session the machine holds for the thread, which must be `session` (with `machine`, of the machine too), by channel-standing.ts
+  | { of: 'channel'; thread: string; session: string; machine?: true } // an owner of the session the machine holds for the thread, which must be `session` (with `machine`, of the machine too), by channel-standing.ts
+  | { of: 'converse'; session: string }; // one who may converse with the session, by converse-standing.ts (H5's MS11)
 export type KindAdmit =
   | { ok: true; target: PressTarget; stands(): boolean } // stands: synchronous; false once anything admit read has moved
   | { ok: false; refusal: 'malformed' | 'switched-off' | 'old-door'; detail?: string }
@@ -52,7 +58,9 @@ export type DoorContext = {
   holds(): boolean;
 };
 export type DoorAnswer =
-  | { is: 'receipt'; receipt: Record<string, unknown>; verdicts?: string[] } // verdicts: line keys whose verdict follows
+  // verdicts: line keys whose verdict follows. about: what the receipt says something of, in the kind's own words, kept
+  // beside it and handed to the kind's `leaves` before each send of the press's answer (road.ts)
+  | { is: 'receipt'; receipt: Record<string, unknown>; verdicts?: string[]; about?: string }
   | { is: 'refusal'; refusal: PressRefusal; detail?: string }
   | { is: 'wait'; why: string };
 
@@ -85,6 +93,13 @@ export type StoreKind = {
   known?(press: Press, ctx: Pick<DoorContext, 'kept' | 'standing'>): Promise<DoorAnswer | null>;
   /** Runs the door, and does nothing else before it. */
   door(press: Press, ctx: DoorContext): Promise<DoorAnswer>;
+  /**
+   * Whether an answer whose receipt was given with `about` may leave now, asked synchronously in the step of each send
+   * of it, a retry's and one after a restart's among them; false keeps it queued, unsent. A receipt given with no
+   * `about` asks nothing and leaves as it is owed; one given with `about` leaves only on an explicit true, so a kind
+   * that tags its receipts must give this hook, and a tagged receipt whose kind is absent or has none stays queued.
+   */
+  leaves?(about: string): boolean;
   /** A line's verdict from the record, by its key; null: not yet; 'never': it will not come. Absent where no receipt names one. */
   verdict?(press: { key: string; record: string | null }, line: string): Promise<Record<string, unknown> | null | 'never'>;
 };

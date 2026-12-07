@@ -14,6 +14,12 @@
 // `MachineOptions`: its environment (the question's switch among it), lines its launcher runs first (the sheet's verbs
 // sent to the stand-in door, question-machine.ts), its project, which sminos may open on the log plane so that its
 // sessions are listed and the older road pushes, and a proxy that can refuse every connection.
+//
+// The hosted store's H5 (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, M7) adds what its scene needs and
+// no other user calls: sminos's `host` message for a session it holds (`host`), sent again at every link as sminos sends
+// a session's last messages after a reconnect; one frame sent and the endpoint's frame naming the same `id` read back
+// (`ask`), which is how a `press?` is asked; the welcome the last link read (`welcome`); and a proxy that refuses the
+// hub link's upgrade alone (`refuseLink`), so a machine enrolls over HTTP and syncs nothing until `mend`.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
@@ -25,7 +31,7 @@ import { ADMIN, type LocalHub } from '../../apps/desk-hub/test/support/local';
 import type { TestOrg } from '../../apps/desk-hub/test/support/rl1';
 import { readLock } from '../../src/engine-host/supervisor-files';
 import { endHostProcess, exitOf } from '../support/host-exit';
-import { FakeSminos } from './rl10/fake-sminos';
+import { FakeSminos, type Frame } from './rl10/fake-sminos';
 
 export const MAWSD = resolve(__dirname, '../../out/main/mawsd.js');
 const FAKE_SMINOS = resolve(__dirname, '../support/fake-sminos-fleet.mjs');
@@ -77,7 +83,7 @@ export class CaptureProxy {
     readonly url: string,
     readonly bodies: CapturedBody[],
     private readonly sockets: Set<Socket>,
-    private readonly away: { cut: boolean },
+    private readonly away: { cut: boolean; link: boolean },
   ) {}
 
   static async start(upstream: string): Promise<CaptureProxy> {
@@ -85,7 +91,7 @@ export class CaptureProxy {
     const host = `${target.hostname}:${target.port}`;
     const bodies: CapturedBody[] = [];
     const sockets = new Set<Socket>();
-    const away = { cut: false };
+    const away = { cut: false, link: false };
     const server = createServer((req, res) => {
       if (away.cut) return void req.socket.destroy();
       const chunks: Buffer[] = [];
@@ -105,7 +111,7 @@ export class CaptureProxy {
       });
     });
     server.on('upgrade', (req, socket: Socket, head: Buffer) => {
-      if (away.cut) return void socket.destroy();
+      if (away.cut || away.link) return void socket.destroy();
       const up = connect(Number(target.port), target.hostname, () => {
         const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
         for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i]!.toLowerCase() === 'host' ? host : req.rawHeaders[i + 1]}`);
@@ -134,8 +140,14 @@ export class CaptureProxy {
     for (const s of this.sockets) s.destroy();
   }
 
+  /** The hub link's upgrade refused, and each new one, until `mend` (H5's M7); every other call crosses as before. */
+  refuseLink(): void {
+    this.away.link = true;
+  }
+
   mend(): void {
     this.away.cut = false;
+    this.away.link = false;
   }
 
   /** The bytes uploaded from the `from`th body on, joined: what a search for a file's bytes reads. */
@@ -198,6 +210,9 @@ export class FleetMachine {
   #output = '';
   #starts = 0;
   #sminos: FakeSminos | null = null;
+  #welcome: Frame | null = null;
+  /** The `host` messages sminos sent (H5's M7), in order: sent again at each link, as sminos sends a session's last ones. */
+  readonly #hosts: object[] = [];
 
   private constructor(
     readonly name: string,
@@ -346,17 +361,24 @@ export class FleetMachine {
       if (opened === null) return null;
       opened.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities: [], token: info.token, sminos: { version: SMINOS_VERSION }, policy: { read_only: false, ceiling: 'settings' } });
       const welcomed = await opened.next((x) => x.t === 'welcome', 'welcome').then(
-        () => true,
-        () => false,
+        (welcome) => welcome,
+        () => null,
       );
-      if (!welcomed) opened.close();
-      return welcomed ? opened : null;
+      if (welcomed === null) opened.close();
+      else this.#welcome = welcomed;
+      return welcomed === null ? null : opened;
     }, () => `sminos welcomed on ${this.name}'s RL10 socket:\n${this.log()}`);
     s.send({ t: 'session', message: { project: this.project, machine: this.name, session: null, kind: 'machine', sub: null, n: null, body: { online: true, policy: { read_only: false, ceiling: 'settings' }, checkouts: [{ path: '/work/fleet', branch: 'main' }], desk: {} } } });
     if (this.relay) s.send({ t: 'hello', project: this.project, name: 'maws', have: {} });
     for (const m of this.members.values()) s.send(memberFrame(m, this.project));
     s.send({ t: 'restated' });
+    for (const frame of this.#hosts) s.send(frame);
     this.#sminos = s;
+  }
+
+  /** The welcome the endpoint wrote on sminos's last link; null before any. */
+  get welcome(): Frame | null {
+    return this.#welcome;
   }
 
   /** sminos's connection ended: the link is down, and the endpoint keeps what it held until the next restatement. */
@@ -369,6 +391,24 @@ export class FleetMachine {
   put(m: HeldMember): void {
     this.members.set(m.session, m);
     if (this.linked) this.#sminos!.send(memberFrame(m, this.project));
+  }
+
+  /**
+   * sminos's `host` message for `session`, writer `<machine>/<session>` at `seq`, as sminos frames one (H5's M7): sent now
+   * where linked, and again at each link. `event` lies over a message's own fields (`kind`, `writer`, `seq`).
+   */
+  host(session: string, seq: number, event: Record<string, unknown>): void {
+    const writer = `${this.name}/${session}`;
+    const frame = { t: 'session', message: { project: this.project, machine: this.name, session, kind: 'host', sub: null, n: null, body: { id: { writer, seq }, event: { writer, seq, kind: 'message', ...event } } } };
+    this.#hosts.push(frame);
+    if (this.linked) this.#sminos!.send(frame);
+  }
+
+  /** One frame sent on sminos's link, and the endpoint's frame that names its `id` (H5's M7: a `press?` and its answer). */
+  ask(frame: { t: string; id: string } & Record<string, unknown>, ms = 10_000): Promise<Frame> {
+    if (!this.linked) throw new Error(`sminos is not linked to ${this.name}'s endpoint`);
+    this.#sminos!.send(frame);
+    return this.#sminos!.next((x) => x.id === frame.id, `the endpoint's answer to ${frame.t} ${frame.id}`, ms);
   }
 
   /** A member no longer held (and, while linked, said gone). */

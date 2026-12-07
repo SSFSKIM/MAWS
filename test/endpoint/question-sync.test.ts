@@ -54,6 +54,8 @@ async function machine(options: MachineOptions = {}) {
   const source = new SheetSourceFake(home);
   /** `gate`: where set, the next owner lookup awaits it (a head read still pending), and takes it, so one lookup alone is held. */
   const owners: { value: string[]; stands: boolean; gate: Promise<void> | null } = { value: [OWNER], stands: true, gate: null };
+  /** H5 (MS14): whether the hub on the present link reads `waits`; a suite that moves it calls `kind.hubMoved()`. */
+  const hubReads = { waits: false };
   const lines: string[] = [];
   const start = (on = true, projection?: number) => {
     let d: ReturnType<typeof daemon> | null = null;
@@ -70,6 +72,7 @@ async function machine(options: MachineOptions = {}) {
       secret: secretIn(() => d?.state.current ?? null, (line) => void lines.push(line)),
       bindings: { ready: () => false, record: () => null },
       deviceClass: () => null,
+      hubReads: () => hubReads.waits,
       log: (line) => void lines.push(line),
       ...(projection === undefined ? {} : { projection }),
     });
@@ -78,7 +81,7 @@ async function machine(options: MachineOptions = {}) {
     cleanups.push(stop);
     return { d, kind, stop };
   };
-  return { stateDir, home, hub, records, source, owners, lines, start };
+  return { stateDir, home, hub, records, source, owners, hubReads, lines, start };
 }
 type Machine = Awaited<ReturnType<typeof machine>>;
 
@@ -778,5 +781,170 @@ describe('question-secret.json (QS8), kept as store-synced.json is', () => {
     await until(() => m.hub.list(KIND)?.status.private[0]?.notices[0] === now, 'the list under the new secret');
     await second.d.idle();
     expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [now] }]);
+  });
+});
+
+describe('H5’s M6: the status says what waits, on a link whose hub reads it (acceptance 14)', () => {
+  const X = fixtureSession('keeper-chain'); // a record whose conversation moved twice: kept by Z, Y among its former keepers
+  const Y = '5eed0000-0000-4000-8000-000000000223';
+  const Z = '5eed0000-0000-4000-8000-000000000323';
+  const waitsNow = (m: Machine) => m.hub.list(KIND)?.status.waits;
+  /** A machine whose hub reads `waits`, synced once. */
+  async function reading(seed: (m: Machine) => void) {
+    const m = await machine();
+    m.hubReads.waits = true;
+    seed(m);
+    const started = await synced(m);
+    return { m, ...started };
+  }
+
+  it('counts each owner set’s waiting questions across sent and private sheets, one entry a set', async () => {
+    const { m } = await reading((m) => {
+      seedRecord(m.home, 'references'); // q1 and q2 wait
+      seedRecord(m.home, 'answer-applied'); // q1 and q2 wait, under a private session of the same owners
+      seedRecord(m.home, 'references', 'before', P); // two more, for another member
+      m.records.put(keeper(S));
+      m.records.put(keeper(A, { access: 'private' }));
+      m.records.put(keeper(P, { owners: [OTHER] }));
+    });
+    expect(waitsNow(m)).toEqual([
+      { owners: [OWNER], count: 4 },
+      { owners: [OTHER], count: 2 },
+    ]);
+    expect(m.hub.list(KIND)!.status.private).toEqual([expect.objectContaining({ owners: [OWNER], count: 2 })]);
+    // a question answered at the Mac leaves the count at the next list
+    rewriteState(m.home, S, closedAnswered('q1', [], 'maws-00000001', AT));
+    m.source.changed();
+    await until(() => waitsNow(m)?.[0]?.count === 3, 'the answered question no longer counted');
+  });
+
+  it('leaves out a question with a queued answer and one a queued dismissal hides, and says `[]` where nothing waits', async () => {
+    const { m } = await reading((m) => {
+      seedRecord(m.home, 'answer-applied');
+      const line = (fields: Record<string, unknown>) => `${JSON.stringify({ v: 1, by: 'page', at: AT, ...fields })}\n`;
+      fs.appendFileSync(
+        join(m.home, 'sheet', A, 'inbox.jsonl'),
+        line({ key: 'page-0000d001', kind: 'dismiss', id: 'q1' }) + line({ key: 'page-0000a002', kind: 'answer', id: 'q2', revision: 1, picks: [], text: 'x', images: [] }),
+      );
+      m.records.put(keeper(A));
+    });
+    const model = await modelOf(m.home, A);
+    expect(model.hidden.map((h) => h.id)).toEqual(['q1']);
+    expect(model.open.map((q) => [q.id, q.queued !== undefined])).toEqual([['q2', true]]);
+    expect(entries(m.hub).map((e) => e.id)).toEqual([A]); // the sheet is sent: it holds something to act on
+    expect(waitsNow(m)).toEqual([]);
+  });
+
+  it('counts a record whose conversation moved twice once, under its keeper’s owners, and a stopped session’s question like any other', async () => {
+    const { m } = await reading((m) => {
+      seedRecord(m.home, 'keeper-chain', 'after');
+      m.records.put(keeper(X, { owners: [OTHER] }));
+      m.records.put(keeper(Y, { owners: [OTHER] }));
+      m.records.put(keeper(Z, { state: 'stopped' }));
+    });
+    expect((await modelOf(m.home, X)).formerKeepers).toEqual([Y]);
+    expect(entries(m.hub).map((e) => e.id)).toEqual([X]);
+    expect(waitsNow(m)).toEqual([{ owners: [OWNER], count: 1 }]);
+  });
+
+  it('says no `waits` at all with any sheet it cannot read, whoever it would be counted for, and says the count again once it is gone', async () => {
+    const named = '5eed0000-0000-4000-8000-0000000000c1';
+    const nameless = '5eed0000-0000-4000-8000-0000000000c2';
+    const unheld = '5eed0000-0000-4000-8000-0000000000c3';
+    const { m } = await reading((m) => {
+      seedRecord(m.home, 'references');
+      m.records.put(keeper(S));
+    });
+    const counted = [{ owners: [OWNER], count: 2 }];
+    expect(waitsNow(m)).toEqual(counted);
+    const notAList = (state: StoredState) => ({ ...state, questions: 'not a list' }) as unknown as StoredState;
+    /** From a list that says the count: `make` adds an unreadable sheet, and a new list says no `waits`, S still sent; then it goes, and the count is said again. */
+    const phase = async (what: string, make: () => void, storage: string, sent: boolean) => {
+      expect(waitsNow(m)).toEqual(counted);
+      const before = lists(m.hub);
+      make();
+      m.source.changed();
+      await until(() => lists(m.hub) > before && m.hub.list(KIND)!.status.waits === undefined, `no waits with ${what}`);
+      expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
+      expect(entries(m.hub).map((e) => e.id)).toEqual(sent ? [S, storage] : [S]);
+      fs.rmSync(join(m.home, 'sheet', storage), { recursive: true });
+      m.source.changed();
+      await until(() => JSON.stringify(waitsNow(m)) === JSON.stringify(counted), `the count again once ${what} is gone`);
+    };
+    await phase('a sheet whose keeper it holds no record of', () => seedRecord(m.home, 'references', 'before', unheld, notAList), unheld, false);
+    await phase('a sheet kept by a session it holds', () => {
+      seedRecord(m.home, 'references', 'before', named, notAList);
+      m.records.put(keeper(named));
+    }, named, true);
+    await phase('a sheet kept by a private session', () => {
+      seedRecord(m.home, 'references', 'before', named, notAList);
+      m.records.put(keeper(named, { access: 'private' }));
+    }, named, false);
+    expect(m.hub.list(KIND)!.status.private).toEqual([]); // an unreadable private sheet is no private count either
+    await phase('a sheet that names no keeper', () => seedRecord(m.home, 'references', 'before', nameless, (state) => ({ ...state, v: 2 })), nameless, false);
+  });
+
+  it('says once in the log why it leaves `waits` out, again only after a whole read between, and nothing of a sheet’s content', async () => {
+    const named = '5eed0000-0000-4000-8000-0000000000c1';
+    const { m } = await reading((m) => {
+      seedRecord(m.home, 'references');
+      seedRecord(m.home, 'references', 'before', named, (state) => ({ ...state, questions: 'not a list', header: 'Secret words' }) as unknown as StoredState);
+      m.records.put(keeper(S));
+      m.records.put(keeper(named));
+    });
+    const said = () => m.lines.filter((line) => line.includes('question store says no waits'));
+    expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
+    expect(said()).toEqual([`endpoint: question store says no waits: 1 sheet(s) cannot be read, among them ${named}`]);
+    // a second read with the same sheet still unreadable: said no more
+    let before = lists(m.hub);
+    rewriteState(m.home, S, closedAnswered('q1', [], 'maws-00000001', AT));
+    m.source.changed();
+    await until(() => lists(m.hub) > before, 'a second list with the sheet still unreadable');
+    expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
+    expect(said()).toHaveLength(1);
+    // a whole read between, and the sheet unreadable again: said again
+    fs.rmSync(join(m.home, 'sheet', named), { recursive: true });
+    m.source.changed();
+    await until(() => m.hub.list(KIND)?.status.waits !== undefined, 'a whole read');
+    before = lists(m.hub);
+    seedRecord(m.home, 'references', 'before', named, (state) => ({ ...state, questions: 'not a list' }) as unknown as StoredState);
+    m.source.changed();
+    await until(() => lists(m.hub) > before && m.hub.list(KIND)!.status.waits === undefined, 'the sheet unreadable again');
+    expect(said()).toHaveLength(2);
+    expect(m.lines.join('\n')).not.toContain('Secret words');
+  });
+
+  it('on a link whose hub does not read it, says none, in the bytes of before; the stamp differs, and a change of the hub brings a new list', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S));
+    const { d, kind } = await synced(m);
+    const statusText = () => JSON.stringify((m.hub.calls('list').at(-1)!.body as { status: unknown }).status);
+    expect(statusText()).toBe('{"on":true,"readOnly":false,"set":4,"private":[]}');
+    await d.idle();
+    const without = await kind.stamp();
+    m.hubReads.waits = true;
+    const withWaits = await kind.stamp();
+    expect(withWaits).not.toBeNull();
+    expect(withWaits).not.toBe(without);
+    kind.hubMoved();
+    await until(() => waitsNow(m) !== undefined, 'the list that says what waits');
+    expect(statusText()).toBe(`{"on":true,"readOnly":false,"set":4,"private":[],"waits":[{"owners":["${OWNER}"],"count":2}]}`);
+    // the hub's next link reads it no more: the list goes again as before, byte for byte
+    m.hubReads.waits = false;
+    kind.hubMoved();
+    await until(() => waitsNow(m) === undefined, 'the list of before again');
+    expect(statusText()).toBe('{"on":true,"readOnly":false,"set":4,"private":[]}');
+  });
+
+  it('says no `waits` where the kind is off', async () => {
+    const m = await machine();
+    m.hubReads.waits = true;
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S));
+    const off = m.start(false);
+    off.d.connect();
+    await until(() => m.hub.list(KIND)?.status.on === false, 'the list that says off');
+    expect(m.hub.list(KIND)!.status).toEqual({ on: false, readOnly: false, set: null, private: [] });
   });
 });

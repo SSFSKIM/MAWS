@@ -150,7 +150,7 @@ env:
   LIVE_E2E: library-live document-live document-provisional-live presentations-live presentations-provisional-live design-systems-live design-live dashboard-live available-live plugins-library-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live board-live board-app-live
   LIVE_GUARD_E2E: tool-time-heavy-live
   # The live groups a run that is not live may take: run with no run flag they call no model. board-live's dry run
-  # (BOARD_LIVE_DRY=1, given its job as `--e2e-env`) does everything the live run does but start a session, and its
+  # (BOARD_LIVE_DRY=1, which the e2e job's env sets for its group) does everything the live run does but start a session, and its
   # config refuses a run with neither MAWS_LIVE nor BOARD_LIVE_DRY at 1, which would pass having run nothing.
   # board-app-live's (BOARD_APP_DRY=1) likewise, starting no session: the app over its scratch, the door and the switch.
   DRY_E2E: board-live board-app-live
@@ -946,6 +946,10 @@ jobs:
       MAWS_P1_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
       MAWS_E1_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
       MAWS_C8B_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
+      # Each DRY_E2E group's dry-run flag, `1` for its own job on a run that is not live, so a selection naming the group
+      # runs its dry run; empty on a live run, where MAWS_LIVE runs it for real.
+      BOARD_LIVE_DRY: ${{ needs.plan.outputs.live != 'true' && matrix.group == 'board-live' && '1' || '' }}
+      BOARD_APP_DRY: ${{ needs.plan.outputs.live != 'true' && matrix.group == 'board-app-live' && '1' || '' }}
     # One list for both e2e jobs (a YAML anchor, which e2e-vm aliases): what differs is the entry's `variant`, which only
     # a guest-eligible entry carries.
     steps: &e2e-steps

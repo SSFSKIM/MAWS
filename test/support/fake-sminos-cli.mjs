@@ -35,6 +35,20 @@
 //   with `stdout` printed and nothing appended, or, with `stdout` alone, appends and then prints `stdout` as it is.
 // - FAKE_SMINOS_LOG: a file it appends one JSON line to at every run, `{args, stdin}`.
 // - FAKE_SMINOS_PRINT_BARRIER: a put waits, after its append and before its print, until that file exists.
+// - The words door (the hosted store's H5, docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, "Test
+//   support"; the words set's README, pinned in src/shared/message-store/words/): `words act --set` prints the set's
+//   line (or FAKE_SMINOS_DOOR's `wordsSet`, as it is), or exits 2 where its `words` is `none` (a sminos with no door) and
+//   1 where it is `fail`.
+//   `words act` logs `{args, stdin, parent}` to FAKE_SMINOS_LOG (`parent`: the session variable the run kept, which must
+//   be none), and exits 3 where it kept one, as the real door refuses a caller that is a session. `wordsAct: {exit,
+//   stdout}` prints `stdout` (where given) and exits `exit` (0 where not given) before anything is kept: a lock held (75),
+//   no answer (1), or what a door of no set would print. Else each line's key is kept once, in `<SMINOS_HOME>/words/kept.json`
+//   with the signed line (the line less `press`) and the verdict: a key held answers its kept verdict for the same
+//   signed line, whatever `press` holds, and `key-reused` for another; a new key takes FAKE_SMINOS_DOOR's `wordsVerdict`
+//   (`{delivery}`, `{delivery: 'held', hold}`, or `{refused: <words>}`; `running` where none). A run waits at
+//   FAKE_SMINOS_PRINT_BARRIER after it keeps and before it prints, so a suite can end the daemon between the two; while it
+//   waits there, the file FAKE_SMINOS_DIE names, once written, ends it with nothing printed (exit 137, as a run killed
+//   with its daemon), and is removed as it goes.
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -79,6 +93,8 @@ const storageOf = (session) =>
       const state = readState(dir);
       return state !== null && (state.keeper === session || (state.formerKeepers ?? []).includes(session));
     }) ?? session;
+
+if (args[0] === 'words') await words();
 
 if (args[0] === 'sheet' && args[1] === 'version') {
   logRun('');
@@ -238,4 +254,62 @@ function stage(keys, inboxLength, pressLength) {
   writeFileSync(temporary, `${JSON.stringify(state, null, 1)}\n`, { mode: 0o600 });
   renameSync(temporary, join(record, 'state.json'));
   rmSync(next, { recursive: true });
+}
+
+// The words door: one verdict line a line, a key kept once (above, in the knobs' list).
+async function words() {
+  if (args[1] !== 'act' || args.length > 3 || (args.length === 3 && args[2] !== '--set')) die(2, 'usage: sminos words act [--set]');
+  if (args[2] === '--set') {
+    logRun('');
+    if (knobs.words === 'none') die(2, "usage: sminos ...\nsminos: error: argument verb: invalid choice: 'words'");
+    if (knobs.words === 'fail') die(1, 'stand-in door: the set could not be read, as FAKE_SMINOS_DOOR asks');
+    process.stdout.write(knobs.wordsSet ?? '{"v":1,"door":"words","set":1,"acts":["reply"]}\n');
+    process.exit(0);
+  }
+  const parent = env.CLAUDE_CODE_SESSION_ID ?? null;
+  const input = parent === null ? readFileSync(0, 'utf8') : '';
+  if (env.FAKE_SMINOS_LOG) appendFileSync(env.FAKE_SMINOS_LOG, `${JSON.stringify({ args, stdin: input, parent })}\n`);
+  if (parent !== null) die(3, 'sminos words act: a session may not run the door; nothing read');
+  if (knobs.wordsAct !== undefined) {
+    if (knobs.wordsAct.stdout !== undefined) process.stdout.write(knobs.wordsAct.stdout);
+    if ((knobs.wordsAct.exit ?? 0) === 0) process.exit(0);
+    die(knobs.wordsAct.exit, `stand-in door: exit ${knobs.wordsAct.exit}, as FAKE_SMINOS_DOOR asks`);
+  }
+  if (!home) die(1, 'stand-in door: no SMINOS_HOME');
+  const dir = join(home, 'words');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'kept.json');
+  const kept = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const out = [];
+  for (const text of input.split('\n').filter((line) => line.trim() !== '')) {
+    const signed = JSON.parse(text);
+    delete signed.press; // the digest covers the signed line alone
+    const held = kept[signed.key];
+    if (held !== undefined) {
+      out.push(held.signed === JSON.stringify(signed) ? held.verdict : { v: 1, key: signed.key, act: 'reply', verdict: 'refused', reason: 'key-reused', words: 'this key was sent before with another line: nothing was applied; a new act takes a new key' });
+      continue;
+    }
+    const set = knobs.wordsVerdict ?? {};
+    const verdict =
+      set.refused !== undefined
+        ? { v: 1, key: signed.key, act: 'reply', verdict: 'refused', words: set.refused }
+        : set.delivery === 'held'
+          ? { v: 1, key: signed.key, act: 'reply', verdict: 'applied', delivery: 'held', hold: set.hold ?? 'lane', words: `recorded and held (held:${set.hold ?? 'lane'})` }
+          : { v: 1, key: signed.key, act: 'reply', verdict: 'applied', delivery: set.delivery ?? 'running', words: set.delivery === 'waking' ? "recorded: its session is stopped, and is woken for this once this machine's endpoint has passed it" : "recorded: its session runs, and gets this once this machine's endpoint has passed it" };
+    kept[signed.key] = { signed: JSON.stringify(signed), verdict };
+    out.push(verdict);
+  }
+  writeFileSync(`${file}.tmp`, JSON.stringify(kept));
+  renameSync(`${file}.tmp`, file);
+  if (env.FAKE_SMINOS_PRINT_BARRIER) {
+    while (!existsSync(env.FAKE_SMINOS_PRINT_BARRIER)) {
+      if (env.FAKE_SMINOS_DIE && existsSync(env.FAKE_SMINOS_DIE)) {
+        rmSync(env.FAKE_SMINOS_DIE);
+        process.exit(137);
+      }
+      await sleep(20);
+    }
+  }
+  process.stdout.write(out.map((verdict) => `${JSON.stringify(verdict)}\n`).join(''));
+  process.exit(0);
 }

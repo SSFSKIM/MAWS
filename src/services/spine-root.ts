@@ -75,6 +75,7 @@ import { createPeersListingService, type PeersListingService } from './peers/ser
 import { registerPeers } from './peers/register'; // the Peers spec's M1
 import { createPeersSender } from './peers/send'; // the Peers spec's M4
 import { createChannelsService, type ChannelsService } from './channels/service'; // Fleet View's FV2 M1
+import { createWordsService, type WordsService } from './words/service'; // the hosted store's H5 M4
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
 import { startBoardWaker, wakeOn, type BoardWaker } from './task-board/waker'; // the Task Board's B3 M4
 import { feedBoardItems } from './task-board/attention'; // the Task Board's B3 M3
@@ -269,6 +270,10 @@ export interface SpineRoot {
   // the channel door, which the endpoint's Fleet View kinds reach in process through mawsd's seam; absent in a run refused
   // the spine.
   channels?: ChannelsService;
+  // The hosted store's H5 (M4, docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md): `sminos words act`, the
+  // door a reply reaches, which the endpoint's `message` kind reaches in process through mawsd's seam; absent in a run
+  // refused the spine.
+  words?: WordsService;
 }
 
 export function startSpine(deps: SpineDeps): SpineRoot {
@@ -532,6 +537,21 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     });
     parts.push(['channels', () => service.stop()]);
     channels = service;
+  }
+
+  // The hosted store's H5 M4: the words service, from the same inputs. Making it starts nothing: it runs a command only
+  // when the endpoint's `message` kind asks (`SpineRoot.words`), and registers none on the bus.
+  let words: WordsService | undefined;
+  if (spineRuns) {
+    const service = createWordsService({
+      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      shell: engineEnv,
+      env: deps.env,
+      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      log: (line) => console.warn(line),
+    });
+    parts.push(['words', () => service.stop()]);
+    words = service;
   }
 
   // C5: the read side (launch mode, read model, the stub source in launch mode scenario). A relative scenario path is
@@ -1025,6 +1045,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
     ...(peers === undefined ? {} : { peers }), // the Peers spec's M1
     ...(channels === undefined ? {} : { channels }), // Fleet View's FV2 M1
+    ...(words === undefined ? {} : { words }), // the hosted store's H5 M4
   };
 }
 
