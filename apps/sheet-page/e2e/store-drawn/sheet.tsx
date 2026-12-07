@@ -42,7 +42,7 @@ function Sheet({ state }: { state: SheetState }) {
   return (
     <div data-sheet-page="" className="relative flex h-full min-h-0">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <SessionSheet model={copied.model} tooLarge={copied.tooLarge} shown={copied.shown} settling={copied.settling} presses={presses} memory={memory} onMemory={setMemory} host={state.host} live machine={STUDIO} copy={fresh(SET)} />
+        <SessionSheet model={copied.model} tooLarge={copied.tooLarge} shown={copied.shown} settling={copied.settling} presses={presses} memory={memory} onMemory={setMemory} host={state.host} live machine={STUDIO} copy={fresh(SET)} sheetHref={(session) => `/machines/${STUDIO.ref}/s/${session}`} />
       </div>
     </div>
   );
@@ -121,6 +121,8 @@ function Overview() {
   );
 }
 
+// The session the conversation went on in, which a `fell-back` receipt names
+const SUCCESSOR = '5eed0000-0000-4000-8000-0000000000ab';
 // H4's receipt for a press queued where the session's last start cannot apply a press's line
 const APPENDED_FOR_NEXT_START = { sheet: 'appended', lines: 1, running: true, startSet: 3 };
 
@@ -128,14 +130,16 @@ const SCENES: Record<string, () => ReactElement> = {
   // 10: the owner's answer to q2 sent from this page, waiting; then handed
   'sheet-answer': () => storeSheet(ANSWERING, (state) => ({ ...handed(state), 'next-start': () => state.host.fixture.fate(answeredWith(state.host, APPENDED_FOR_NEXT_START)) })),
   // 11: the owner's answer to q1 sent from this page, answered `closed`: another page's answer was applied first, and q1
-  // is gone from the copy
-  'sheet-closed': () =>
+  // is gone from the copy. 14 (M4): a Send of two answers, one taken back while it waits. 15 (M4): a Send answered
+  // `fell-back`, the conversation gone on in a session the receipt names
+  'sheet-both': () =>
     storeSheet(BOTH_OPEN, (state) => ({
       closed: () => {
         const { lines } = lastSend(state.host);
         state.host.fixture.fate(answeredWith(state.host, { sheet: 'appended', lines: 1 }, { [lines.q1!]: { verdict: 'closed', kind: 'answer', at: ago(2), id: 'q1', how: 'answered' } }));
         state.model = { ...state.model, open: state.model.open.filter((question) => question.id !== 'q1') };
       },
+      'fell-back': () => state.host.fixture.fate(answeredWith(state.host, { sheet: 'fell-back', fallback: { why: 'today', successor: SUCCESSOR } })),
     })),
   // 12: the overview of two machines, a stub's row among it
   overview: () => <Overview />,

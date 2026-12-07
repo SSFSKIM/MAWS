@@ -477,6 +477,21 @@ for (const width of ['wide', 'narrow'] as const) {
       await shot(page, width, 'light', 7, 'later-from-a-copy');
     });
 
+    test('13 (M3): a Done answered by a receipt this version cannot read: the row says its answer is unread, the card why', async ({ page }) => {
+      await open(page, width, 'answered');
+      await pressAct(page, 'Done', DONE_NOTE);
+      await step(page, 'unreadable');
+      const shown = card(page).locator('[data-task-press-note]');
+      await expect(shown).toContainText('studio answered, and this version cannot read the answer. The task below is as studio has it.');
+      if (wide) await flagged(page, 'Answer unread');
+      await into(shown);
+      await shotAtRest(page, width, 'light', 13, wide ? 'answer-unread' : 'answer-unread-card');
+      if (wide) return;
+      await toList(page);
+      await flagged(page, 'Answer unread');
+      await shotAtRest(page, width, 'light', 13, 'answer-unread-row');
+    });
+
     test('8: a stub’s row and card, a blocking one’s among them', async ({ page }) => {
       const rows = async () => {
         await expect(page.locator('[data-task-group="blocking"] [data-task-stub="t12"]')).toContainText('Reconcile the year’s receipts');
@@ -522,11 +537,11 @@ for (const width of ['wide', 'narrow'] as const) {
 
   test.describe(`${width}: the sheet and the overview`, () => {
     /** 10, 11: the owner answers `id` with `pick` (and `text`) on the sheet and sends it, as a person does. */
-    const answer = async (page: Page, id: string, pick: string, text?: string) => {
+    const answer = async (page: Page, id: string, pick: string, text?: string, send = true) => {
       const asked = question(page, id);
       await asked.getByRole('radio', { name: pick, exact: true }).click();
       if (text !== undefined) await asked.locator('textarea').fill(text);
-      await page.getByRole('button', { name: /^Send/ }).click();
+      if (send) await page.getByRole('button', { name: /^Send/ }).click();
     };
     /** 10: the answer to q2 drawn from its press, F4's words (or its Mac's, handed) in the place of "Queued…", Take back
      *  and no Edit. */
@@ -553,7 +568,7 @@ for (const width of ['wide', 'narrow'] as const) {
     });
 
     test('11: a sheet’s answer not applied, and one that waits for its session’s next start', async ({ page }) => {
-      await open(page, width, 'sheet-closed');
+      await open(page, width, 'sheet-both');
       await answer(page, 'q1', 'OAuth');
       await expect(question(page, 'q1')).toContainText(WAITING);
       await step(page, 'closed'); // another page's answer to q1 was applied first, and q1 left the sheet
@@ -572,6 +587,32 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(q2.getByRole('button', { name: 'Take back' })).toBeVisible();
       await into(q2);
       await shotAtRest(page, width, 'light', 11, 'sheet-answer-waits-next-start');
+    });
+
+    test('14 (M4): Take back of one answer of a waiting Send of two says first that the other goes back with it', async ({ page }) => {
+      await open(page, width, 'sheet-both');
+      await answer(page, 'q1', 'OAuth', undefined, false);
+      await answer(page, 'q2', 'No', 'Not before the backup finishes.');
+      await expect(question(page, 'q1')).toContainText(WAITING);
+      const q2 = question(page, 'q2');
+      await expect(q2).toContainText(WAITING);
+      await q2.getByRole('button', { name: 'Take back' }).click();
+      await expect(q2).toContainText('This was sent with 1 other answer, which goes back with it.');
+      await expect(q2.getByRole('button', { name: 'Take back all' })).toBeVisible();
+      await expect(q2.getByRole('button', { name: 'Keep' })).toBeVisible();
+      await into(q2);
+      await shotAtRest(page, width, 'light', 14, 'sheet-take-back-of-two');
+    });
+
+    test('15 (M4): a Send answered fell-back links the session the conversation moved to', async ({ page }) => {
+      await open(page, width, 'sheet-both');
+      await answer(page, 'q1', 'OAuth');
+      await step(page, 'fell-back');
+      const shown = page.locator('[data-sheet-note]');
+      await expect(shown).toContainText('Not sent: the conversation moved to another session.');
+      await expect(shown.locator('[data-sheet-successor]')).toHaveAttribute('href', `/machines/${STUDIO}/s/5eed0000-0000-4000-8000-0000000000ab`);
+      await expect(shown.locator('[data-sheet-successor]')).toHaveText('Open the sheet it moved to');
+      await shotAtRest(page, width, 'light', 15, 'sheet-moved-on');
     });
 
     test('12: the overview of two machines, a stub’s row among it', async ({ page }) => {
