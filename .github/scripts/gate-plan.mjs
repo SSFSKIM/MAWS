@@ -87,8 +87,8 @@
 // exclusion is mirror-only: MAWS's own checkout can fetch its peer. HOSTED_MAC_E2E serves both routes and mirror refuses
 // a peer group, so the list cannot name one; under direct a peer group is hosted as if listed, on either lane (it takes a
 // Mac on both), `Lane: no-hosted` keeping it on the Mac. Unsigned packaged can also take the direct Mac on a macOS lane when HOSTED_MAC_JOBS admits it, except
-// on reserved final refs. Hosted packaged runs two bare-suite shards, each building its app; self-hosted stays one
-// unsharded job. Lane moves e2e groups only, not packaged.
+// on reserved final refs. Hosted packaged runs PACKAGED_HOSTED_SHARDS bare-suite shards, each building its app;
+// self-hosted stays one unsharded job. Lane moves e2e groups only, not packaged.
 // A fresh Mac-Backlog: trailer from ci-gate's account-wide count can overflow direct hosted e2e onto EC2 or the mini when
 // its speed-weighted queue starts sooner than the hosted queue (fractional rounds at HOSTED_MAC_CAP slots, default five); ties stay hosted.
 // HOSTED_MAC_ONLY_E2E excludes parity failures. Overflow retains the hosted retry policy and uses its target
@@ -389,6 +389,11 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   // and 40631172347 (terminal) took 2m51s and 4m11s; the original spike's slowest groups took 14m.
   // Keep each group's own budget, adding 15 minutes for that overhead, also for the peer's second build.
   const HOSTED_MARGIN_MINUTES = 15;
+  // The bare suite's shards on a hosted Mac, each within 30 + HOSTED_MARGIN_MINUTES. Two (gate-offload Decision Log 154)
+  // outgrew it by 2026-12-07: each half ran 28-36 min serially (workers: 1), and with setup (2.5-4 min) and the app's
+  // build (4.4-10 min) packaged 1/2 was cut at 45 min with no test failed (runs 47769950859, 47788614775; 43.6 and
+  // 44.1 min on 12-05, 47547189413). Three leave each job about 30-38 min.
+  const PACKAGED_HOSTED_SHARDS = 3;
   // A peer group's minutes: the peer's fetch, install and build, this tree's build and the spec's two crossings, which
   // took 3 min 22 s on the mini (run 40495960740: the peer 47 s, this tree's build 40 s, the crossings 1.4 min), four
   // times over for a cold store or a slow Mac.
@@ -573,9 +578,10 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   };
   // Each hosted shard builds once. The first owns the small checks; keeping them together preserves their order
   // and leaves the other shard bare-only. Self-hosted routes keep one build and every check on the one Mac.
-  outputs.packaged_shards = JSON.stringify(packagedHosted
-    ? [{ shard: '1/2', slug: '-1of2', checks: true }, { shard: '2/2', slug: '-2of2', checks: false }]
-    : [{ shard: '', slug: '', checks: true }]);
+  const packagedShards = packagedHosted
+    ? Array.from({ length: PACKAGED_HOSTED_SHARDS }, (_, i) => ({ shard: `${i + 1}/${PACKAGED_HOSTED_SHARDS}`, slug: `-${i + 1}of${PACKAGED_HOSTED_SHARDS}`, checks: i === 0 }))
+    : [{ shard: '', slug: '', checks: true }];
+  outputs.packaged_shards = JSON.stringify(packagedShards);
   if (packagedHosted) {
     outputs.packaged_runner = JSON.stringify(RUNNERS.macHosted);
     outputs.timeouts = JSON.stringify({ ...timeouts, packaged: 30 + HOSTED_MARGIN_MINUTES });
@@ -597,7 +603,7 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   const hostedNote =
     (keptForFinal ? ` On the reserved final ref ${finalRef}, so no group of this run is hosted: a group's final bundle is written only on the runner that ran it.` : '') +
     said(direct ? 'Hosted Mac (direct, macos-26)' : 'Hosted Mac (SSFSKIM/maws-app, each through a waiter on the pool)', e2e.filter((entry) => entry.hosted).map((entry) => `e2e:${entry.group}`)) +
-    (packagedHosted && gates.has('packaged') ? ' Hosted Mac (direct, macos-26): packaged 1/2, packaged 2/2.' : '') +
+    (packagedHosted && gates.has('packaged') ? ` Hosted Mac (direct, macos-26): ${packagedShards.map((entry) => `packaged ${entry.shard}`).join(', ')}.` : '') +
     (unitDarwinHosted && gates.has('unit:darwin') ? ' Hosted Mac (direct, macos-26): unit:darwin.' : '') +
     (keptOffHosted.length > 0 ? ` Lane: hosted, but never on a hosted Mac, so where it would be: ${named(keptOffHosted, 'e2e:')}.` : '') +
     (laneAsked === 'hosted' && !e2e.some((entry) => entry.hosted) && keptOffHosted.length === 0 && !keptForFinal ? ' Lane: hosted, but no e2e group of this run is hosted.' : '') +

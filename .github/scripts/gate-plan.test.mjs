@@ -2097,8 +2097,9 @@ test('unit:darwin takes a direct hosted Mac only when HOSTED_MAC_JOBS admits it,
 test('packaged shards only on direct hosted Macs; every self-hosted route builds once', () => {
   const base = { HEAD_MESSAGE: 'Gates: packaged\nRunner: macos', HOSTED_MAC_ROUTE: 'direct', HOSTED_MAC_JOBS: 'packaged' };
   assert.deepEqual(JSON.parse(plan(base).outputs.packaged_shards), [
-    { shard: '1/2', slug: '-1of2', checks: true },
-    { shard: '2/2', slug: '-2of2', checks: false },
+    { shard: '1/3', slug: '-1of3', checks: true },
+    { shard: '2/3', slug: '-2of3', checks: false },
+    { shard: '3/3', slug: '-3of3', checks: false },
   ]);
   for (const override of [
     { HOSTED_MAC_ROUTE: 'mirror' },
@@ -2114,10 +2115,10 @@ test('the default set holds packaged wherever it would take a hosted Mac, and le
   const { outputs, summary } = plan(base);
   assert.equal(outputs.packaged, 'true');
   assert.equal(outputs.packaged_runner, '"macos-26"');
-  assert.deepEqual(JSON.parse(outputs.packaged_shards).map((entry) => entry.shard), ['1/2', '2/2']);
+  assert.deepEqual(JSON.parse(outputs.packaged_shards).map((entry) => entry.shard), ['1/3', '2/3', '3/3']);
   assert.match(summary, /^- `packaged`$/m);
   assert.match(summary, /From: the default \(class 1a, with unit:darwin and class 1 e2e on a macOS lane, and packaged where it takes a hosted Mac\)\./);
-  assert.match(summary, / Hosted Mac \(direct, macos-26\): packaged 1\/2, packaged 2\/2\./);
+  assert.match(summary, / Hosted Mac \(direct, macos-26\): packaged 1\/3, packaged 2\/3, packaged 3\/3\./);
   assert.equal(plan({ ...base, EVENT: 'workflow_dispatch', INPUT_RUNNER: 'macos', HEAD_MESSAGE: '' }).outputs.packaged, 'true');
   // Lane moves e2e groups only, so neither hosted lane takes packaged out.
   for (const lane of ['hosted', 'no-hosted']) assert.equal(plan({ ...base, HEAD_MESSAGE: `Runner: macos\nLane: ${lane}` }).outputs.packaged, 'true', lane);
@@ -2148,8 +2149,8 @@ test('packaged workflow gives each shard its own bare command and report, and ru
   assert.match(bare, /SHARD: \$\{\{ matrix\.shard \}\}/);
   const command = /pnpm e2e:packaged(.*)/.exec(bare)[0];
   for (const [matrix, expectedName, expectedArtifact, expectedCommand] of [
-    [{ shard: '1/2', slug: '-1of2', checks: true }, 'packaged 1/2', 'e2e-packaged-1of2', 'pnpm e2e:packaged --shard=1/2'],
-    [{ shard: '2/2', slug: '-2of2', checks: false }, 'packaged 2/2', 'e2e-packaged-2of2', 'pnpm e2e:packaged --shard=2/2'],
+    [{ shard: '1/3', slug: '-1of3', checks: true }, 'packaged 1/3', 'e2e-packaged-1of3', 'pnpm e2e:packaged --shard=1/3'],
+    [{ shard: '3/3', slug: '-3of3', checks: false }, 'packaged 3/3', 'e2e-packaged-3of3', 'pnpm e2e:packaged --shard=3/3'],
     [{ shard: '', slug: '', checks: true }, 'packaged', 'e2e-packaged', 'pnpm e2e:packaged'],
   ]) {
     assert.equal(Function('matrix', 'format', `return (${name})`)(matrix, (template, value) => template.replace('{0}', value)), expectedName);
