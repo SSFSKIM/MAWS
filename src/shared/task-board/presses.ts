@@ -50,6 +50,27 @@ export function verdictOfReceipt(receipt: Record<string, unknown>): ReceiptVerdi
 
 const closes = (act: string): boolean => act === 'done' || act === 'decline';
 
+type Answered = Extract<PressFate, { state: 'answered' }>;
+
+// A receipt's verdict held to what it answers: the line's key and act where the line is held, and the task the press
+// names where the verdict names one; null where the fate is no receipt, or no verdict this build reads for it
+function heldVerdict(line: BoardActLine | null, fate: Answered, record: string | null): ReceiptVerdict | null {
+  if (!('receipt' in fate)) return null;
+  const verdict = verdictOfReceipt(fate.receipt);
+  if (verdict === null || (line !== null && (verdict.key !== line.key || verdict.act !== line.act))) return null;
+  return record !== null && 'task' in verdict && verdict.task !== record ? null : verdict;
+}
+
+/**
+ * M3: the verdict an answered press's receipt reads as, the one reading that folding, drawing and counting share: by the
+ * model's own schemas, held to the press's line where the host holds it (its key and act) and to the task the press
+ * names. Null where the press is not answered by a receipt, or the receipt reads as no verdict for this press: such a
+ * receipt is one this build cannot read, which may have applied it, and is drawn so.
+ */
+export function receiptOf(press: StorePress<BoardActLine>): ReceiptVerdict | null {
+  return press.standing.state === 'answered' ? heldVerdict(press.lines?.[0] ?? null, press.standing, press.record) : null;
+}
+
 /**
  * S6, as a row draws it: each task of `open` the owner's `done` or `decline` keeps out of the counts, `waiting` or
  * `handed` where its press is open so and its line is held, `applied` where its press was answered by a receipt that reads
@@ -63,8 +84,8 @@ export function awaiting(presses: readonly StorePress<BoardActLine>[], open: rea
     const { standing } = press;
     if (standing.state === 'waiting' || standing.state === 'handed') {
       for (const line of press.lines ?? []) if (closes(line.act) && openOf(line.task) !== undefined) found.set(line.task, standing.state);
-    } else if (standing.state === 'answered' && 'receipt' in standing) {
-      const verdict = verdictOfReceipt(standing.receipt);
+    } else {
+      const verdict = receiptOf(press);
       if (verdict === null || verdict.verdict !== 'applied' || !closes(verdict.act) || !('outcome' in verdict)) continue;
       const task = openOf(verdict.task);
       if (task !== undefined && !task.outcomes.some((outcome) => outcome.key === verdict.outcome) && !found.has(task.id)) found.set(task.id, 'applied');
@@ -86,10 +107,9 @@ export function awaited(presses: readonly StorePress<BoardActLine>[], open: read
  * key and act are held (a verdict for another line answers nothing of this one); or null where the host holds none, when
  * the receipt's own are read.
  */
-export function resultOfFate(line: BoardActLine | null, fate: Extract<PressFate, { state: 'answered' }>): BoardActResult | null {
-  if (!('receipt' in fate)) return null;
-  const verdict = verdictOfReceipt(fate.receipt);
-  if (verdict === null || (line !== null && (verdict.key !== line.key || verdict.act !== line.act))) return null;
+export function resultOfFate(line: BoardActLine | null, fate: Answered): BoardActResult | null {
+  const verdict = heldVerdict(line, fate, line?.task ?? null);
+  if (verdict === null) return null;
   if (verdict.verdict === 'refused' && verdict.reason === 'file-missing') return { ok: true, verdicts: [], fileMissing: [verdict.key] };
   switch (verdict.act) {
     case 'reopen':

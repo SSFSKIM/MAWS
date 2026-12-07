@@ -3,30 +3,34 @@
 // and from its line where the host holds it, whoever made it; the memory adds only what was done with its answer. A
 // board's press carries one line. A `seen` is never drawn (S11).
 //
-// Open (waiting or handed) with its line: KS5, a Cancel while it waits. Of unknown arrival with its line: KS6, and no
-// other act on the task until it is known. Answered and not applied, once folded and until its note is closed: KS7, with
-// the reason and, where the line is held, what was sent. With no line (a press another page made): an open one is not
-// drawn, and an answered one only where its receipt reads as a door's verdict that was not applied, since nothing else
-// of it names its act. An applied answer is drawn by the counts alone (S6).
-import type { PressStanding, StorePress } from '@shared/store-host/host';
-import type { BoardActLine } from '@shared/task-board/model';
-import { verdictOfReceipt } from '@shared/task-board/presses';
+// Open (waiting or handed) with its line: KS5, a Take back while it waits. Of unknown arrival with its line: KS6, and no
+// other act on the task until it is known. Answered and applied, with its line, while the copy does not show it yet: the
+// same line in the door's word (M3, clause 5), "Applied on ‹Mac› · updating". Answered and not applied, once folded and
+// until its note is closed: KS7, with the reason and, where the line is held, what was sent. With no line (a press
+// another page made): an open one is not drawn, an applied one only by the counts (S6), and one not applied only where
+// its receipt reads as a door's verdict, since nothing else of it names its act. A receipt is read once, by
+// `receiptOf`, which the fold and the counts read too.
+import type { StorePress } from '@shared/store-host/host';
+import type { BoardActLine, BoardTask } from '@shared/task-board/model';
+import { receiptOf } from '@shared/task-board/presses';
 import { BOARD_WORDS as W } from './copy';
 import { shortDayOf } from './words';
 
-type Answered = Extract<PressStanding, { state: 'answered' }>;
-
-/** One press of a task as its card draws it. */
+/** One press of a task as its card draws it. `open`: waiting (a Take back offered), handed, or applied and not yet in
+ *  the copy. */
 export type DrawnPress =
-  | { is: 'open'; key: string; line: BoardActLine; cancel: boolean }
+  | { is: 'open'; key: string; line: BoardActLine; standing: 'waiting' | 'handed' | 'applied' }
   | { is: 'unknown'; key: string; line: BoardActLine }
   | { is: 'not-applied'; key: string; line: BoardActLine | null; reason: string; unread?: true }; // `unread`: an answer this build cannot read, which may have applied it
 
 /** Why an answered press was not applied, in KS7's words for `mac`, each leading with "Not applied:"; `applied` where it
- *  was (an undefer's `open` among them, which says nothing); null where the answer names no act this card can draw it
- *  for. `task`: the id; `now`: what a day the line names is written against. */
-export function notAppliedWhy(standing: Answered, line: BoardActLine | null, mac: string, task: string, now: number = Date.now()): string | 'applied' | null {
+ *  was (an undefer's `open` among them, which says nothing); null where it is not answered, or the answer names no act
+ *  this card can draw it for. `now`: what a day the line names is written against. */
+export function notAppliedWhy(press: StorePress<BoardActLine>, mac: string, now: number = Date.now()): string | 'applied' | null {
   const words = W.notApplied;
+  const { standing } = press;
+  if (standing.state !== 'answered') return null;
+  const line = press.lines?.[0] ?? null;
   if ('end' in standing) {
     if (line === null) return null; // the hub's end names no act (S7)
     return standing.end === 'cancelled' ? words.cancelled : standing.end === 'expired' ? words['too-old'](mac) : words['machine-gone'](mac);
@@ -45,7 +49,7 @@ export function notAppliedWhy(standing: Answered, line: BoardActLine | null, mac
         return words[standing.refusal](mac);
     }
   }
-  const verdict = verdictOfReceipt(standing.receipt);
+  const verdict = receiptOf(press);
   if (verdict === null) return line === null ? null : words.unreadable(mac);
   if (verdict.act === 'seen' || verdict.act === 'shown' || verdict.act === 'tell') return null;
   if (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open')) return 'applied';
@@ -57,26 +61,41 @@ export function notAppliedWhy(standing: Answered, line: BoardActLine | null, mac
     case 'unknown':
       return words.unknownTask(mac);
     case 'open':
-      return words.open(task); // a reopen of a task already open
+      return words.open(press.record); // a reopen of a task already open
     case 'refused':
       if (verdict.reason === 'until-past') return words.untilPast(line?.act === 'defer' && line.until !== null ? shortDayOf(line.until, now) : null);
       return verdict.reason === 'file-missing' ? words.fileMissing : verdict.reason === 'too-many-open' ? words.tooManyOpen : words.keyReused;
   }
 }
 
-/** What a card draws of `press`, or null for nothing. `kept`: what the memory keeps of it (S4). */
-export function drawnPress(press: StorePress<BoardActLine>, mac: string, task: string, kept: 'folded' | 'closed' | undefined, now: number = Date.now()): DrawnPress | null {
+/** Whether the copy shows what an applied verdict did: the outcome it made where it names one, else the task at the
+ *  revision it left. `shown` null: the task as the copy has it is not known, and the act is not shown yet. */
+function inCopy(verdict: NonNullable<ReturnType<typeof receiptOf>>, shown: Pick<BoardTask, 'revision' | 'outcomes'> | null): boolean {
+  if (shown === null) return false;
+  if ('outcome' in verdict) return shown.outcomes.some((outcome) => outcome.key === verdict.outcome);
+  return 'revision' in verdict && shown.revision >= verdict.revision;
+}
+
+/** What a card draws of `press`, or null for nothing. `kept`: what the memory keeps of it (S4); `shown`: the task as the
+ *  copy has it, which an applied act is drawn until it shows. */
+export function drawnPress(press: StorePress<BoardActLine>, mac: string, kept: 'folded' | 'closed' | undefined, shown: Pick<BoardTask, 'revision' | 'outcomes'> | null, now: number = Date.now()): DrawnPress | null {
   const line = press.lines?.[0] ?? null;
   if (line?.act === 'seen') return null;
   const { standing } = press;
-  if (standing.state === 'waiting' || standing.state === 'handed') return line === null ? null : { is: 'open', key: press.key, line, cancel: standing.state === 'waiting' };
+  if (standing.state === 'waiting' || standing.state === 'handed') return line === null ? null : { is: 'open', key: press.key, line, standing: standing.state };
   if (standing.state === 'unknown') return line === null ? null : { is: 'unknown', key: press.key, line };
-  if (kept !== 'folded') return null;
-  const reason = notAppliedWhy(standing, line, mac, task, now);
-  if (reason === null || reason === 'applied') return null;
-  const unread = 'receipt' in standing && verdictOfReceipt(standing.receipt) === null;
+  const reason = notAppliedWhy(press, mac, now);
+  if (reason === 'applied') {
+    const verdict = receiptOf(press)!;
+    return line === null || inCopy(verdict, shown) ? null : { is: 'open', key: press.key, line, standing: 'applied' };
+  }
+  if (kept !== 'folded' || reason === null) return null;
+  const unread = 'receipt' in standing && receiptOf(press) === null;
   return { is: 'not-applied', key: press.key, line, reason, ...(unread && { unread: true as const }) };
 }
+
+/** Where an open press stands, in the card's words for `mac`. */
+export const standingWords = (press: Extract<DrawnPress, { is: 'open' }>, mac: string): string => (press.standing === 'waiting' ? W.waitingFor(mac) : press.standing === 'handed' ? W.handedTo(mac) : W.appliedUpdating(mac));
 
 /** A done, a decline or a dismissal that waits holds the card's closing acts (KS5); any other is a line of its history. */
 export const closesTask = (line: BoardActLine): boolean => line.act === 'done' || line.act === 'decline' || line.act === 'dismiss';

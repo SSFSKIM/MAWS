@@ -47,7 +47,7 @@ import { heldName, nameFor } from '@shared/attached-files/names';
 import type { AttachedCheck } from '@shared/attached-files/stage';
 import { extensionOf, type AttachedKind } from '@shared/attached-files/kinds';
 import type { StorePress } from '@shared/store-host/host';
-import { refOfKey, resultOfFate } from '@shared/task-board/presses';
+import { receiptOf, refOfKey } from '@shared/task-board/presses';
 import { commentLine, declineLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine, type LineFile } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardFile, BoardFileMissing, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 
@@ -218,10 +218,15 @@ export function answered(memory: BoardMemory, key: string, result: BoardActResul
   if (verdict === undefined) return withTask(memory, task, { pending: { ...pending!, state: 'not-sent' } });
   if (verdict.act === 'undefer' && (verdict.verdict === 'applied' || verdict.verdict === 'open')) return withTask(memory, task, { pending: null, verdict });
   if (verdict.verdict === 'applied') return withTask(memory, task, verdict.act === 'defer' ? { note: '', pending: null, verdict } : { note: '', files: [], pending: null, verdict });
-  const next = withTask(memory, task, { pending: null, verdict });
-  const second = verdict.verdict === 'open' ? 'open' : verdict.verdict === 'closed' && (verdict.state === 'done' || verdict.state === 'declined' || verdict.state === 'withdrawn') ? verdict.state : null;
-  if (second === null) return next;
-  return { ...next, second: [...next.second.filter((entry) => entry.task !== task), { task, state: second }] };
+  return seconded(withTask(memory, task, { pending: null, verdict }), task, verdict);
+}
+
+/** K15's note for a verdict that says the act came second: a `closed` names how the task closed, and a reopen's `open`
+ *  that it was open already (B6's K28). It takes the place of the task's note before; any other verdict adds none. */
+function seconded(memory: BoardMemory, at: string, verdict: { verdict: string; state?: string }): BoardMemory {
+  const { state } = verdict;
+  const second = verdict.verdict === 'open' ? 'open' : verdict.verdict === 'closed' && (state === 'done' || state === 'declined' || state === 'withdrawn') ? state : null;
+  return second === null ? memory : { ...memory, second: [...memory.second.filter((entry) => entry.task !== at), { task: at, state: second }] };
 }
 
 /**
@@ -390,9 +395,6 @@ export function recorded(memory: BoardMemory, key: string, at: string): BoardMem
   return withTask(memory, at, { pending: null, verdict: null, trouble: null, ...carried });
 }
 
-// The one verdict a receipt read as a door's call holds (`resultOfFate`)
-const verdictOf = (result: BoardActResult | null): BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | undefined => (result?.ok ? (result.verdicts[0] ?? result.reopened?.[0] ?? result.deferred?.[0] ?? result.dismissed?.[0]) : undefined);
-
 /**
  * H7's M3 (S5, S7, S11): a store's press of the task at `at`, answered, folded once by its mark (`pressMark`); the
  * memory as it was where it is marked already, or not answered, or a `seen`, whose answer is never folded. Applied (an
@@ -407,16 +409,15 @@ export function fold(memory: BoardMemory, mark: string, at: string, press: Store
   const { standing } = press;
   if (standing.state !== 'answered' || memory.presses?.[mark] !== undefined) return memory;
   const line = press.lines?.[0] ?? null;
-  const verdict = verdictOf('receipt' in standing ? resultOfFate(line, standing) : null);
+  const verdict = receiptOf(press); // the one reading the card and the counts make of it too
   if (line?.act === 'seen' || verdict?.act === 'seen') return memory;
   const marked = (to: 'folded' | 'closed', next: BoardMemory = memory): BoardMemory => ({ ...next, presses: { ...next.presses, [mark]: to } });
-  if (verdict !== undefined && (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open'))) return marked('folded');
+  if (verdict !== null && (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open'))) return marked('folded');
   const text = line !== null && 'text' in line ? line.text : '';
   const kept = taskMemory(memory, at);
   const back = text !== '' && kept.note === '' && kept.pending === null && kept.queued === null;
-  let next = back ? withTask(memory, at, { note: text }) : memory;
-  const second = verdict === undefined ? null : verdict.verdict === 'open' ? 'open' : verdict.verdict === 'closed' && (verdict.state === 'done' || verdict.state === 'declined' || verdict.state === 'withdrawn') ? verdict.state : null;
-  if (second !== null) next = { ...next, second: [...next.second.filter((entry) => entry.task !== at), { task: at, state: second }] };
+  const given = back ? withTask(memory, at, { note: text }) : memory;
+  const next = verdict === null ? given : seconded(given, at, verdict);
   const cancelled = 'end' in standing && standing.end === 'cancelled';
   return marked(cancelled && (back || text === '') ? 'closed' : 'folded', next);
 }

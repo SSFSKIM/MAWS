@@ -465,7 +465,7 @@ export function TaskBoard(props: TaskBoardProps) {
     const flags = new Map<string, RowFlag>();
     if (part.machine === null) return flags;
     for (const entry of part.presses) {
-      const drawn = drawnPress(entry, part.machine.name, entry.record, memory.presses?.[pressMark(part.machine.ref, entry.key)], now);
+      const drawn = drawnPress(entry, part.machine.name, memory.presses?.[pressMark(part.machine.ref, entry.key)], null, now);
       const flag: RowFlag | null = drawn?.is === 'unknown' ? 'not-confirmed' : drawn?.is === 'not-applied' ? (drawn.unread ? 'unread' : 'not-applied') : null;
       const had = flags.get(entry.record);
       if (flag !== null && (had === undefined || FLAG_RANK[flag] < FLAG_RANK[had])) flags.set(entry.record, flag);
@@ -474,11 +474,12 @@ export function TaskBoard(props: TaskBoardProps) {
   };
   // What the list draws of each part, what the owner already did among it (S6)
   // A store's part draws a task whose `seen` this viewing pressed as no longer updated on its row (S11: "Updated" clears
-  // at once), its copy saying so only once its Mac has applied the press and synced
+  // at once), its copy saying so only once its Mac has applied the press and synced; but not where the copy has moved
+  // past the `seq` that `seen` named (S11: the task's `agentSeq`), whose newer update the person has not seen
   const seenOff = (part: Part): BoardRead | null => {
     const { board, machine } = part;
     if (machine === null || !isStore(part.host) || board === null || !board.ok) return board;
-    const seen = (task: BoardTask) => task.updated && (memory.tasks[taskKey(machine.ref, task.id)]?.seen ?? null) !== null;
+    const seen = (task: BoardTask) => task.updated && (memory.tasks[taskKey(machine.ref, task.id)]?.seen ?? -1) >= task.agentSeq;
     return board.board.tasks.some(seen) ? { ...board, board: { ...board.board, tasks: board.board.tasks.map((task) => (seen(task) ? { ...task, updated: false } : task)) } } : board;
   };
   const listParts: ListPart[] = parts.map((part) => ({

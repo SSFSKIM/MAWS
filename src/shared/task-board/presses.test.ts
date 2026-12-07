@@ -9,7 +9,7 @@ import type { PressStanding, StorePress } from '@shared/store-host/host';
 import { boardCounts } from './counts';
 import { commentLine, declineLine, deferLine, doneLine, reopenLine, seenLine, undeferLine } from './lines';
 import type { BoardActLine } from './model';
-import { awaited, awaiting, refOfKey, resultOfFate, taskKey, verdictOfReceipt } from './presses';
+import { awaited, awaiting, receiptOf, refOfKey, resultOfFate, taskKey, verdictOfReceipt } from './presses';
 
 const STUDIO = 'studio-0000000000a1'; // a valid ref: the fixture machine whose name is "studio"
 const LOFT = 'loft-00000000000000b2';
@@ -177,5 +177,28 @@ describe('resultOfFate (M3, S5)', () => {
     expect(resultOfFate(done(), { key: 'p', state: 'answered', at, end: 'cancelled' })).toBeNull();
     expect(resultOfFate(done(), fate(verdict('done', { verdict: 'exploded', task: 't7' })))).toBeNull();
     expect(resultOfFate(seenLine({ key: KEY, task: 't7', seq: 4 }), fate({ ok: true }))).toBeNull();
+  });
+});
+
+describe('receiptOf: the one reading of a receipt that folding, drawing and counting share (M3)', () => {
+  const OTHER = '00000000-0000-4000-8000-0000000000ff';
+  const t7 = { id: 't7', state: 'open' as const, outcomes: [] };
+
+  it('reads a receipt held to the press’s line and task, and the receipt’s own where no line is held', () => {
+    expect(receiptOf(press([done()], answered(appliedDone('t7', 't7.4'))))).toMatchObject({ verdict: 'applied', outcome: 't7.4' });
+    expect(receiptOf(press(null, answered(appliedDone('t7', 't7.4'))))).toMatchObject({ verdict: 'applied' });
+    expect(receiptOf(press([done()], { state: 'waiting' }))).toBeNull();
+    expect(receiptOf(press([done()], { key: 'p', state: 'answered', at, refusal: 'read-only' }))).toBeNull();
+  });
+
+  it('reads none for a receipt of another line, another act or another task, and the counts then keep nothing out', () => {
+    const otherKey = press([done()], answered({ ...appliedDone('t7', 't7.4'), key: OTHER }));
+    const otherAct = press([decline()], answered(appliedDone('t7', 't7.4')));
+    const otherTask = press(null, answered(appliedDone('t8', 't8.4')), 't7');
+    for (const mismatched of [otherKey, otherAct, otherTask]) {
+      expect(receiptOf(mismatched)).toBeNull();
+      expect(awaited([mismatched], [t7])).toEqual(new Set());
+    }
+    expect(awaited([press([done()], answered(appliedDone('t7', 't7.4')))], [t7])).toEqual(new Set(['t7']));
   });
 });

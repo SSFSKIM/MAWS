@@ -56,7 +56,8 @@
 // them (./press-words.ts). Under its head, the part's line where its copy is behind. A done, a decline or a dismissal that
 // waits at the hub is a line above the acts with what was sent, a Take back while it waits and none once handed, and
 // holds Done, Decline, Defer and Dismiss off the card; the field (a comment's) and Comment stay. A comment, a deferral, a
-// Move to Open or a reopen that waits is a line of the history in the same words. A press whose arrival is not known says
+// Move to Open or a reopen that waits is a line of the history in the same words, and so is each press its Mac applied
+// while the copy does not show it yet, in the door's word (H7's M3). A press whose arrival is not known says
 // so with Send again, in the acts' place, and no other act or field is offered until it is known; nor is a field where
 // the part takes no act. A press not applied, once its answer was folded, is a note above the task as it now reads, with
 // the reason and what was sent where no field holds it already, until the person closes it; where the field holds other
@@ -75,7 +76,7 @@ import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { DRAFT_FILES_MAX, type DraftFile, type TaskMemory, wakeChoice } from './memory';
 import type { BoardStub } from './parts';
-import { actWord, closesTask, drawnPress, sentFiles, sentText, type DrawnPress } from './press-words';
+import { actWord, closesTask, drawnPress, sentFiles, sentText, standingWords, type DrawnPress } from './press-words';
 import { TaskMarkdown, TaskWords, useFileHost } from './TaskMarkdown';
 import { CloseIcon } from './TaskList';
 import { askerName, askerSentence, closedHowOf, closingOf, deferDays, dueOf, fullOf, historyOf, laterDay, projectOf, sentLine, shortDayOf, subagentOf, weekdayOf, whenOf, type HistoryEntry } from './words';
@@ -278,8 +279,9 @@ function History({ task, since, now, set, files, host, pressed = [], mac = '', o
   );
 }
 
-// H7's KS5: a comment, a deferral, a Move to Open or a reopen that waits at the hub, a line of the history: what the
-// person did, "Sent · waiting for ‹Mac›" in its time's place with a Cancel while it waits, and its note
+// H7's KS5: a comment, a deferral, a Move to Open or a reopen that waits at the hub, or that its Mac applied and the copy
+// does not show yet (M3), a line of the history: what the person did, where it stands in its time's place with a Take
+// back while it waits, and its note
 function PressedEntry({ press, mac, now, onCancel }: { press: OpenPress; mac: string; now: number; onCancel?(press: string): void }) {
   const { line } = press;
   const what = line.act === 'defer' ? W.deferredIt(line.until === null ? null : shortDayOf(line.until, now)) : line.act === 'undefer' ? W.movedToOpen : line.act === 'reopen' ? W.acted.reopen : W.acted.comment;
@@ -290,9 +292,9 @@ function PressedEntry({ press, mac, now, onCancel }: { press: OpenPress; mac: st
         <span className="font-medium text-fg">{W.you}</span>
         <span>{what}</span>
         <span className="ml-auto" data-task-press-standing="">
-          {press.cancel ? W.waitingFor(mac) : W.handedTo(mac)}
+          {standingWords(press, mac)}
         </span>
-        {press.cancel && (
+        {press.standing === 'waiting' && (
           <button type="button" onClick={() => onCancel?.(press.key)} className={QUIET}>
             {W.cancel}
           </button>
@@ -303,8 +305,9 @@ function PressedEntry({ press, mac, now, onCancel }: { press: OpenPress; mac: st
   );
 }
 
-// H7's KS5, KS6: a done, a decline or a dismissal that waits at the hub, above the acts, with a Cancel while it waits;
-// and any press whose arrival is not known, in the acts' place, with Send again
+// H7's KS5, KS6: a done, a decline or a dismissal that waits at the hub, or that its Mac applied and the copy does not
+// show yet (M3), above the acts, with a Take back while it waits; and any press whose arrival is not known, in the acts'
+// place, with Send again
 function PressLine({ press, mac, onCancel, onAgain }: { press: OpenPress | UnknownPress; mac: string; onCancel?(press: string): void; onAgain?(press: string): void }) {
   const text = sentText(press.line);
   return (
@@ -313,10 +316,10 @@ function PressLine({ press, mac, onCancel, onAgain }: { press: OpenPress | Unkno
         <span className="font-medium">{actWord(press.line)}</span>
         {press.is === 'open' && (
           <span className="ml-auto text-ui-sm text-fg-muted" data-task-press-standing="">
-            {press.cancel ? W.waitingFor(mac) : W.handedTo(mac)}
+            {standingWords(press, mac)}
           </span>
         )}
-        {press.is === 'open' && press.cancel && (
+        {press.is === 'open' && press.standing === 'waiting' && (
           <button type="button" onClick={() => onCancel?.(press.key)} className={`${SECONDARY} text-ui-sm`}>
             {W.cancel}
           </button>
@@ -790,7 +793,7 @@ export function TaskCard(props: TaskCardProps) {
 function Card(props: TaskCardProps) {
   const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, mac = null, behind = null, label = null, presses = [], markOf, onCancelPress, onAgainPress, onClosePress } = props;
   // H7: the task's presses as the card draws them, on a machine's part
-  const drawn = mac === null ? [] : presses.flatMap((press) => drawnPress(press, mac, task.id, markOf?.(press.key), now) ?? []);
+  const drawn = mac === null ? [] : presses.flatMap((press) => drawnPress(press, mac, markOf?.(press.key), task, now) ?? []);
   const opens = drawn.filter((press): press is OpenPress => press.is === 'open');
   const unknown = drawn.filter((press): press is UnknownPress => press.is === 'unknown');
   const notes = drawn.filter((press): press is Extract<DrawnPress, { is: 'not-applied' }> => press.is === 'not-applied');

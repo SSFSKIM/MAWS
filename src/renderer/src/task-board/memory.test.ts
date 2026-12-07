@@ -802,6 +802,13 @@ describe('a store’s press (H7’s M3: S5, S11)', () => {
       expect(fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(null, answer({ receipt: { v: 1, key: KEY, act: 'seen', verdict: 'applied', task: 't1', revision: 3, state: 'open' }, verdicts: {} })))).toBe(EMPTY_BOARD_MEMORY);
     });
 
+    it('reads a receipt for another line as one it cannot read: not applied, its note given back', () => {
+      const other = receipt({ key: NEXT, verdict: 'applied', task: 't1', revision: 4, state: 'done', outcome: 't1.9', told: 'now' });
+      const folded = fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(doneLine, other));
+      expect(taskMemory(folded, AT).note).toBe('paid it');
+      expect(folded.presses).toEqual({ [MARK]: 'folded' });
+    });
+
     it('folds nothing of a press that is not answered', () => {
       for (const standing of [{ state: 'waiting' }, { state: 'handed' }, { state: 'unknown' }] as const) expect(fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(doneLine, standing))).toBe(EMPTY_BOARD_MEMORY);
     });
