@@ -62,15 +62,21 @@
 // handed on exactly as the store holds it, none on a waiting row, and a call of the door that holds a `dismiss` exits 2
 // with nothing applied.
 //
+// The set's version 10 (the Task Board's B10, docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54): every
+// outcome a reader prints (never a waiting row) carries `delivery`, what became of its notice as the pin's readers judge it
+// from sminos's receipt: the delivery FAKE_SMINOS_BOARD_RECEIPTS's file gives for the outcome's key, read at each call, so a
+// test moves a notice from owed to delivered without writing the store; else, for a sent notice whose own answer was a
+// push, the pin's two rows for it (`sent` or `sent?` delivered, `woken` or `woken?` woken, at the sending's time); else
+// null. Played at 9 (or below), it prints no `delivery`, as a sminos of before B10 does. The door is the same at 9, 10
+// and 11.
+//
 // The set's version 11 (the Task Board's B9, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51), what it
 // plays unless told otherwise: every reader's answer says `set` 11, every task and agent's comment carries `links`, each
 // stored record that reads as the pin's `is_link_record` reads one (`[]` where none), a human's comment `[]`; and `task
 // file <id>` prints a linked copy, `<SMINOS_HOME>/tasks/files/<id>.linked`, where no file of the seven holds the id and
 // the copy is a regular file within its kind's bound (its kind read from its bytes, as the pin's `linked_kind` reads it).
 // Played at 10 (or below), it is a sminos of before B9 as it really reads: a stored `links` handed on as the store holds
-// it, none added, and `file` exit 3 for a linked copy. Version 10's own part (B10's `delivery` on every outcome) is not
-// played: MAWS's model reads none yet, so a reader here prints what the model passes whole, and the suite's comparisons
-// with the pin's reader steps set `delivery` aside.
+// it, none added, and `file` exit 3 for a linked copy.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
 // step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
@@ -99,6 +105,8 @@
 // - FAKE_SMINOS_TARGETS: the targets above.
 // - FAKE_SMINOS_BOARD_SET: a file holding the set's version to play, 11, 10, 9, 8, 7, 6 or 5, read at each call, so that
 //   a test moves a running daemon's door between them; no file is 11.
+// - FAKE_SMINOS_BOARD_RECEIPTS (B10): a file of `{ "<outcome key>": <a delivery> }`, read at each call: the `delivery` a
+//   reader at 10 or more prints for each outcome it names; no file names none.
 // - FAKE_SMINOS_BOARD_TODAY: a file holding the date, YYYY-MM-DD, the readers judge a deferral's day by, read at each
 //   call; no file is the process's own local date.
 // - FAKE_SMINOS_BOARD_SHIFT (the hosted store's H3, M5): a file holding a number of milliseconds, read at each call,
@@ -178,6 +186,7 @@ const SIX = playing >= 6; // a reader's `set`, a task's times and reopens, an ou
 const SEVEN = playing >= 7; // a line's files, the readers' files, `stage` and `file`
 const EIGHT = playing >= 8; // the readers' judged `deferred`, and the door's `defer` and `undefer`
 const NINE = playing >= 9; // the readers' `by` and `closings`, a closing's `by` and `dismissed` as they read, and the door's `dismiss`
+const TEN = playing >= 10; // an outcome's `delivery` on the readers (B10)
 const ELEVEN = playing >= 11; // the readers' `links`, and `file` for a linked copy
 
 // The set's version 8: the date the readers judge a deferral's day by, YYYY-MM-DD
@@ -235,6 +244,17 @@ const controlIn = (text) => [...text].some((c) => c.charCodeAt(0) <= 0x1f || (c.
 const linkReads = (r) =>
   isRecord(r) && typeof r.path === 'string' && [...r.path].length >= 1 && [...r.path].length <= 1024 && !controlIn(r.path) && !loneSurrogate.test(r.path) && typeof r.id === 'string' && /^[0-9a-f]{64}$/.test(r.id) && LINKED_KINDS.includes(r.kind) && Number.isInteger(r.bytes) && r.bytes >= 0 && stampReads(r.at);
 const linksOf = (holder) => (Array.isArray(holder?.links) ? holder.links.filter(linkReads) : []);
+// The set's version 10: an outcome's `delivery`, the receipts' file's for its key where it names one, else the pin's two
+// rows for a sent notice whose own answer was a push, else null
+const receipts = () => (env.FAKE_SMINOS_BOARD_RECEIPTS && existsSync(env.FAKE_SMINOS_BOARD_RECEIPTS) ? readJson(env.FAKE_SMINOS_BOARD_RECEIPTS) : {});
+function deliveryOf(outcome, given) {
+  if (typeof outcome.key === 'string' && Object.hasOwn(given, outcome.key)) return given[outcome.key];
+  const send = outcome.send;
+  if (!isRecord(send) || send.state !== 'sent' || send.how !== 'notice') return null;
+  if (send.answer === 'sent' || send.answer === 'sent?') return { state: 'delivered', at: send.at, answer: send.answer };
+  if (send.answer === 'woken' || send.answer === 'woken?') return { state: 'woken', at: send.at, answer: send.answer };
+  return null;
+}
 // When a task last changed, as a reader of the set's version 6 gives it: the later of the stored time and every time
 // the task carries (each is the set's one form of a time, so the later is the greater string)
 const changedAt = (task) =>
@@ -250,7 +270,7 @@ function targetOf(task, given) {
   const target = { session: asker.session, thread: 'thread' in set ? set.thread : asker.thread, project: 'project' in set ? set.project : task.project, state: set.state ?? 'gone', runner: set.runner ?? 'terminal', wake: set.wake ?? null, why: set.why ?? '', via: set.via ?? 'self' };
   return 'project_name' in set ? { ...target, project_name: set.project_name } : target;
 }
-function readerTask(task, given, day) {
+function readerTask(task, given, day, delivered = {}) {
   const target = targetOf(task, given);
   const named = 'project_name' in target ? { project_name: target.project_name } : {};
   // Each outcome with its `retold`, null where the store has none, as the readers give it from the set's version 4, and
@@ -260,7 +280,7 @@ function readerTask(task, given, day) {
   const filesOf = (holder) => (Array.isArray(holder?.files) ? holder.files : []);
   // From version 8 each outcome carries its `deferred`, and the task the deferral that stands on `day`; from version 9
   // each outcome its `by`, and the task its `closings` and its `closed` as they read.
-  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}) }));
+  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}), ...(EIGHT ? { deferred: deferralOf(outcome) } : {}), ...(NINE ? { by: byOf(outcome) } : {}), ...(TEN ? { delivery: deliveryOf(outcome, delivered) } : {}) }));
   // From version 11 each task and comment carries its `links`, a human's comment `[]`.
   const comments = SEVEN ? (task.comments ?? []).map((comment) => ({ ...comment, files: comment.by === 'human' ? filesOf((task.outcomes ?? []).find((o) => o.key === comment.outcome)) : filesOf(comment), ...(ELEVEN ? { links: comment.by === 'human' ? [] : linksOf(comment) } : {}) })) : task.comments;
   const times = SIX ? { updatedAt: changedAt(task), reopens: task.reopens ?? [] } : {};
@@ -273,17 +293,18 @@ if (verb === 'list' || verb === 'show' || verb === 'waiting') {
   const store = readStore() ?? { seq: 0, tasks: {} };
   const given = targets();
   const day = today();
+  const delivered = TEN ? receipts() : {};
   const tasks = Object.values(store.tasks).sort(byNumber);
   if (verb === 'list') {
     // `--all` (the hosted store's H3, M2): the open tasks and every closed one, from the one read, by their ids' numbers
     const listed = rest.includes('--all') ? tasks : tasks.filter((task) => (rest.includes('--closed') ? task.state !== 'open' : task.state === 'open'));
-    process.stdout.write(`${answer({ seq: store.seq, tasks: listed.map((task) => readerTask(task, given, day)) })}\n`);
+    process.stdout.write(`${answer({ seq: store.seq, tasks: listed.map((task) => readerTask(task, given, day, delivered)) })}\n`);
   } else if (verb === 'show') {
     const id = rest.find((word) => word !== '--json');
     if (!/^t[1-9][0-9]*$/.test(id ?? '')) die(2, 'stand-in board: show takes a task id');
     const task = store.tasks[id];
     if (task === undefined) die(3, `no task ${id} on this machine's board`);
-    process.stdout.write(`${answer({ seq: store.seq, task: readerTask(task, given, day) })}\n`);
+    process.stdout.write(`${answer({ seq: store.seq, task: readerTask(task, given, day, delivered) })}\n`);
   } else {
     const rows = [];
     for (const task of tasks) {

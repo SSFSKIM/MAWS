@@ -77,6 +77,30 @@ export type StoredReference = z.infer<typeof StoredReferenceSchema>;
 export const SheetReferenceSchema = z.discriminatedUnion('kind', [z.looseObject({ ...textReference, ...changed }), z.looseObject({ ...imageReference, ...changed })]);
 export type SheetReference = z.infer<typeof SheetReferenceSchema>;
 
+/** The three types a captured video is (the set's version 6), each told by its bytes: `kindOfBytes`'s video kinds. */
+export const SheetVideoTypeSchema = z.enum(['video/mp4', 'video/quicktime', 'video/webm']);
+export type SheetVideoType = z.infer<typeof SheetVideoTypeSchema>;
+// A captured video (the set's version 6, §S1): where it was, its hash and length, its type, and its place among the
+// entry's references as written, from 1. The record stores it under `videos`; the model adds `changed`.
+const video = {
+  place: Int1,
+  path: z.string().min(1),
+  abs: z.string().min(1),
+  sha256: z.string().regex(SHA256),
+  bytes: Int1,
+  kind: z.literal('video'),
+  mediaType: SheetVideoTypeSchema,
+  size: Int0,
+  mtimeMs: z.number().int(), // the set's schemas state no minimum for a video's (a file's time may be before 1970)
+};
+export const StoredVideoSchema = z.looseObject(video);
+export type StoredVideo = z.infer<typeof StoredVideoSchema>;
+/** A video as `filesOf` reads it from a question: `changed` null where the build that sent it said nothing (E1). */
+export const SheetVideoSchema = z.looseObject({ ...video, ...changed });
+export type SheetVideo = z.infer<typeof SheetVideoSchema>;
+/** A file of a question: one of its references or one of its videos. */
+export type SheetFile = SheetReference | SheetVideo;
+
 const question = {
   id: QuestionId,
   revision: Int1,
@@ -90,7 +114,19 @@ const question = {
   callId: z.string().min(1),
   importedFrom: z.looseObject({ callId: z.string().min(1), index: Int0 }).optional(),
 };
-const StoredQuestionSchema = z.looseObject({ ...question, references: z.array(StoredReferenceSchema) });
+// The question sheet's C9, Track V (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E1, §I1): a question's videos,
+// beside its references, as the wire carries them: a list of plain objects, each taken as it was sent and nothing of an
+// entry required or defaulted, since a build before Track V copies `videos` through as stored with no `changed` and a
+// validator of the wire never transforms. An entry is checked and never rebuilt: a loose object's parse is a copy, which
+// drops an own `__proto__` member, so the value accepted would not be the value sent. `filesOf` is their one reader; an
+// entry it does not know is left out there.
+const plainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+const videos = { videos: z.array(z.custom<Record<string, unknown>>(plainObject, { message: 'A video entry is an object.' })).optional() };
+const StoredQuestionSchema = z.looseObject({ ...question, references: z.array(StoredReferenceSchema), ...videos });
 
 /** A queued answer that stands on an open question: the first such line of the inbox's tail. */
 export const SheetQueuedSchema = z.looseObject({
@@ -109,10 +145,40 @@ export type SheetQueued = z.infer<typeof SheetQueuedSchema>;
 export const SheetQuestionSchema = z.looseObject({
   ...question,
   references: z.array(SheetReferenceSchema),
+  ...videos,
   handle: z.string().regex(HANDLE),
   queued: SheetQueuedSchema.optional(),
 });
 export type SheetQuestion = z.infer<typeof SheetQuestionSchema>;
+
+/**
+ * A question's files (E1, §I1): its references and its videos as one list, in the entry's order, each video at its
+ * `place` among the entry's references and the references in their order around them. The one reader of `videos` for a
+ * component, a host or the service: an entry that is no video this build knows (one with no hash, a type outside the
+ * three) is left out, never a reason to refuse the question, and a missing `changed` is null, not known (a build before
+ * Track V sends none).
+ */
+export function filesOf(question: Pick<SheetQuestion, 'references' | 'videos'>): SheetFile[] {
+  // Every entry with a place holds it, known or not, so dropping an unknown one moves nothing it stood among (the review
+  // of M5); one with no place stands nowhere
+  const placed = (question.videos ?? [])
+    .flatMap((entry) => {
+      const place = Int1.safeParse(entry.place);
+      if (!place.success) return [];
+      const read = SheetVideoSchema.safeParse({ changed: null, ...entry });
+      return [{ place: place.data, video: read.success ? read.data : null }];
+    })
+    .sort((a, b) => a.place - b.place);
+  const laid: (SheetFile | null)[] = [];
+  for (let r = 0, v = 0; r < question.references.length || v < placed.length; ) {
+    if (v < placed.length && (placed[v]!.place <= laid.length + 1 || r === question.references.length)) laid.push(placed[v++]!.video);
+    else laid.push(question.references[r++]!);
+  }
+  return laid.filter((file): file is SheetFile => file !== null);
+}
+
+/** Whether `hash` is one an open question's video carries, a video this build knows or not (E4): never a body's. */
+export const isVideoHash = (model: Pick<SheetModel, 'open'>, hash: string): boolean => model.open.some((question) => (question.videos ?? []).some((entry) => entry.sha256 === hash));
 
 // A pending outcome: the record holds it whole; the model cuts its question's strings and adds `places` (I4 step 7).
 const outcome = <Q extends z.ZodType, A extends z.core.$ZodLooseShape>(snapshot: Q, answer: A) => {
@@ -423,3 +489,14 @@ export const SheetBodySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('gone') }),
 ]);
 export type SheetBody = z.infer<typeof SheetBodySchema>;
+
+/**
+ * A page of a video's bytes (the question sheet's C9, Track V, §I2): its type as read from the bytes, its whole length and
+ * the page, base64; or why there is none: `gone`, no video of an open question by that hash, or bytes that are not that
+ * video's; `failed`, it could not be read now. Every page of one read carries the same `kind` and `bytes`.
+ */
+export const SheetFileReadSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), kind: SheetVideoTypeSchema, bytes: Int1, content: z.string() }),
+  z.strictObject({ ok: z.literal(false), why: z.enum(['gone', 'failed']) }),
+]);
+export type SheetFileRead = z.infer<typeof SheetFileReadSchema>;

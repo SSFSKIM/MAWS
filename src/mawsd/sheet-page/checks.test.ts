@@ -106,20 +106,21 @@ describe('routeOf', () => {
       expect(routeOf('POST', target), target).toMatchObject({ status: 404 });
     }
   });
-  it('reads the sheet’s four routes (M3), the session decoded once and passed on as the path gave it', () => {
+  it('reads the sheet’s four routes (M3), a body by any of its four names, the session decoded once and passed on as the path gave it', () => {
     expect(routeOf('GET', `/api/sheets/${SESSION}`)).toEqual({ kind: 'read', session: SESSION });
     expect(routeOf('POST', `/api/sheets/${SESSION}/put`)).toEqual({ kind: 'put', session: SESSION });
     expect(routeOf('POST', `/api/sheets/${SESSION}/uploads`)).toEqual({ kind: 'upload', session: SESSION });
     expect(routeOf('GET', `/api/sheets/${SESSION}/body?ref=${'a'.repeat(64)}`)).toEqual({ kind: 'body', session: SESSION, of: { ref: 'a'.repeat(64) } });
     expect(routeOf('GET', `/api/sheets/${SESSION}/body?text=${'b'.repeat(64)}`)).toEqual({ kind: 'body', session: SESSION, of: { text: 'b'.repeat(64) } });
     expect(routeOf('GET', `/api/sheets/${SESSION}/body?upload=maws-1.png`)).toEqual({ kind: 'body', session: SESSION, of: { upload: 'uploads/maws-1.png' } });
+    expect(routeOf('GET', `/api/sheets/${SESSION}/body?video=${'c'.repeat(64)}`)).toEqual({ kind: 'body', session: SESSION, of: { video: 'c'.repeat(64) } }); // C9, Track V: never a `ref`
     // the service is the boundary that holds a name: whatever the path gave, decoded once, goes on
     expect(routeOf('GET', '/api/sheets/not-a-session')).toEqual({ kind: 'read', session: 'not-a-session' });
     expect(routeOf('GET', '/api/sheets/..%2F..%2Fetc')).toEqual({ kind: 'read', session: '../../etc' });
     expect(routeOf('GET', '/api/sheets/%2525')).toEqual({ kind: 'read', session: '%25' });
   });
   it('reads a body asked by no one thing, or by two, as asking nothing', () => {
-    for (const query of ['', '?', '?ref=', `?ref=${'a'.repeat(64)}&text=${'b'.repeat(64)}`, `?ref=${'a'.repeat(64)}&ref=${'a'.repeat(64)}`, '?other=1']) {
+    for (const query of ['', '?', '?ref=', '?video=', `?ref=${'a'.repeat(64)}&text=${'b'.repeat(64)}`, `?ref=${'a'.repeat(64)}&ref=${'a'.repeat(64)}`, `?video=${'a'.repeat(64)}&ref=${'a'.repeat(64)}`, '?other=1']) {
       expect(routeOf('GET', `/api/sheets/${SESSION}/body${query}`), query).toEqual({ kind: 'body', session: SESSION, of: null });
     }
   });
@@ -172,7 +173,7 @@ describe('admit: §L’s table, row by row', () => {
   });
 
   it('GET /api/sheets/<session> and …/body: the Host, the page’s Origin or none, then the credential', () => {
-    for (const target of [`/api/sheets/${SESSION}`, `/api/sheets/${SESSION}/body?ref=${'a'.repeat(64)}`]) {
+    for (const target of [`/api/sheets/${SESSION}`, `/api/sheets/${SESSION}/body?ref=${'a'.repeat(64)}`, `/api/sheets/${SESSION}/body?video=${'a'.repeat(64)}` /* C9, Track V */]) {
       const route = routeOf('GET', target);
       expect(admit(ask('GET', target, [host(), bearer()]), PORT)).toEqual({ route, credential: CREDENTIAL });
       expect(admit(ask('GET', target, [host(), origin(), bearer()]), PORT)).toEqual({ route, credential: CREDENTIAL });

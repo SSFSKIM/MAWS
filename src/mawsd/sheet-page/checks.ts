@@ -12,8 +12,9 @@
 // sheet's reads, M3, refuse only another's), and a navigation carries none: the shell stands on the Host alone.
 //
 // The sheet's routes (M3, §N) pass a session on as the path gave it, decoded once: C3's service is the boundary that
-// holds it to the engine's id form. A body is asked by exactly one of `ref`, `upload` or `text`, an upload by its name
-// under the record's `uploads/`; anything else asks nothing, which the handler answers as a body that is gone.
+// holds it to the engine's id form. A body is asked by exactly one of `ref`, `upload`, `text` or (the question sheet's C9,
+// Track V) `video`, an upload by its name under the record's `uploads/`; anything else asks nothing, which the handler
+// answers as a body that is gone.
 //
 // The Task Board's routes (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9) meet the same checks in the
 // same order: `/tasks` and anything under `/tasks/` are the shell, as `/` and `/s/` are; the board's three reads refuse
@@ -36,6 +37,9 @@ import { FRAME_HOST, HEADERS_MAX, pageOrigin, refusal, SHEET_HOST, type Refusal 
 
 export { HEADERS_MAX, pageOrigin, type Refusal };
 
+/** What the body route names: a body as `sheet.body` takes it, or (C9, Track V, E5) a video by its hash, which is no body. */
+export type PageBodyRequest = SheetBodyRequest | { video: string };
+
 export type Route =
   | { kind: 'shell' }
   | { kind: 'file'; path: string }
@@ -43,7 +47,7 @@ export type Route =
   | { kind: 'unpair' }
   | { kind: 'live' }
   | { kind: 'read'; session: string }
-  | { kind: 'body'; session: string; of: SheetBodyRequest | null }
+  | { kind: 'body'; session: string; of: PageBodyRequest | null }
   | { kind: 'put'; session: string }
   | { kind: 'upload'; session: string }
   | { kind: 'boardShell' }
@@ -162,8 +166,9 @@ function boardRouteOf(method: string, rest: string): Route | Refusal {
   return isTaskId(task) ? only('GET', { kind: 'boardTask', task }) : refusal(404);
 }
 
-// The one body a query asks for, or null
-function bodyOf(target: string): SheetBodyRequest | null {
+// The one body a query asks for, or null. `video` (C9, Track V, E5) is a fourth name and never a `ref`, so a `ref` stays
+// what `sheet.body` serves, which no video is.
+function bodyOf(target: string): PageBodyRequest | null {
   const at = target.indexOf('?');
   const params = [...new URLSearchParams(at < 0 ? '' : target.slice(at + 1))];
   if (params.length !== 1) return null;
@@ -172,6 +177,7 @@ function bodyOf(target: string): SheetBodyRequest | null {
   if (name === 'ref') return { ref: value };
   if (name === 'text') return { text: value };
   if (name === 'upload') return { upload: `uploads/${value}` };
+  if (name === 'video') return { video: value };
   return null;
 }
 

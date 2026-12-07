@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { gradeOf } from '@shared/ipc/grades';
 import { REGISTRY } from '@shared/ipc/registry';
 import { BY_EFFECT, NO_RULE, slashGrade, textGrade, type EffectReads } from '../../src/endpoint/by-effect';
+import { OFFERS, SHEET_ROWS } from '../../src/endpoint/offers';
 
 const registryByEffect = Object.keys(REGISTRY.commands).filter((name) => {
   const spec = gradeOf(name);
@@ -47,6 +48,15 @@ describe('the table', () => {
     for (const name of ['taskBoard.file', 'taskBoard.stage']) expect(BY_EFFECT[name], name).toBe(NO_RULE);
     // the Task Board's B9 M2 (J10): a linked copy's bytes, likewise
     expect(BY_EFFECT['taskBoard.linked']).toBe(NO_RULE);
+  });
+
+  // The question sheet's C9, Track V (E4, §I2): a video's bytes are a window's of this machine alone. Graded as a body is
+  // for a window, refused to every remote caller by its `no-rule` row, and offered by no row of the endpoint
+  it('holds sheet.file at `view` by effect with `no-rule`, and no offer for it', () => {
+    expect(gradeOf('sheet.file')).toEqual({ floor: 'view', byEffect: true });
+    expect(BY_EFFECT['sheet.file']).toBe(NO_RULE);
+    expect(Object.hasOwn(OFFERS.commands, 'sheet.file')).toBe(false);
+    expect(SHEET_ROWS).not.toContain('sheet.file');
   });
 
   // The question sheet's C6.1 (N6): the view, its lookups and a body read at `view`; a put is `converse` whatever its lines say.

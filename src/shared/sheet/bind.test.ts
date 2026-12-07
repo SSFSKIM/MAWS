@@ -187,6 +187,7 @@ describe('what the digest covers, field by field', () => {
     importedFrom: 'left out', // where an imported question came from: not what the person reads
     handle: 'left out', // the model's own name for it
     queued: 'left out', // moves with no change to the question
+    videos: 'left out', // the set's version 6 (§S7): a question's digest is the same with its videos as without
   };
   const OPTION: Record<string, Class> = { label: 'hashed', description: 'hashed', preview: 'hashed', recommended: 'hashed' };
   const AGENT: Record<string, Class> = { agentId: 'hashed', name: 'hashed' };

@@ -16,7 +16,7 @@ import {join,relative} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 
-const ENGINE='2.1.312'; // src/engine-host/engine-compat.ts TESTED_ENGINE_VERSION
+const ENGINE='2.1.337'; // src/engine-host/engine-compat.ts TESTED_ENGINE_VERSION (P5-E337; 2.1.312 before)
 const HERE=fileURLToPath(new URL('.',import.meta.url));
 const REPO=join(HERE,'..','..');
 const PDF_MARKER='PDFMARKER7Q';

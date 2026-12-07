@@ -9,12 +9,15 @@
 // no check of its own: the service holds each line to a surface's. A body goes out as plain text or as one of the four
 // raster types, by the record's own account of it and never by its bytes or a name (rule 4): a captured HTML or SVG
 // file is text. An upload arrives as the image's bytes under one of those four types, held to 5 MiB here before the
-// service, which checks them against the type's signature, sees them.
+// service, which checks them against the type's signature, sees them. A video (the question sheet's C9, Track V) is
+// asked by its own name, `?video=`, and goes out as its stored type only once its first bytes have been read as that
+// type, a page at a time.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ATTACHED_HEAD_BYTES, ATTACHED_PAGE_BYTES, kindOfBytes } from '@shared/attached-files/kinds';
 import { SheetImageTypeSchema, type SheetLine } from '@shared/sheet/model';
 import type { Route } from './checks';
 import { refusal, STANDING_HEADERS, type Refusal } from './headers';
-import { sendBytes } from './respond';
+import { sendBytes, written } from './respond';
 import { SheetsUnavailable, type SheetAccess } from './sheets';
 
 export const PUT_BODY_MAX = 8 * 1024 * 1024; // fifty lines of 20,000 code points, with room
@@ -42,6 +45,31 @@ export function createSheetRoutes(deps: SheetRoutesDeps): (route: SheetRoute, re
 
   const bytes = (res: ServerResponse, type: string, body: Buffer) => sendBytes(res, 200, { ...STANDING_HEADERS(deps.port()), 'Content-Type': type, 'Cache-Control': 'no-store' }, body);
 
+  // The question sheet's C9, Track V (E5, §I3): a video's bytes, a page at a time from the service, never held whole and
+  // never ranged. The stored type and length go out only once the first page has been read and its first bytes are that
+  // type's; a page is read only once the last has drained, a client that closes ends the read, and a page that fails or
+  // disagrees with the first ends the response short of its length, which the page's script reads as a failure.
+  async function video(session: string, hash: string, res: ServerResponse): Promise<void> {
+    const service = await deps.sheets.service();
+    if (res.destroyed) return; // its client left while the service was had: no page is read for it
+    const first = await service.file(session, hash, 0, ATTACHED_PAGE_BYTES);
+    if (!first.ok) return first.why === 'gone' ? refuse(res, refusal(404)) : json(res, 503, { why: 'failed' });
+    let page = Buffer.from(first.content, 'base64');
+    if (kindOfBytes(page.subarray(0, ATTACHED_HEAD_BYTES)) !== first.kind) return refuse(res, refusal(404));
+    const { kind, bytes } = first;
+    res.writeHead(200, { ...STANDING_HEADERS(deps.port()), 'Content-Type': kind, 'Content-Length': String(bytes), 'Cache-Control': 'no-store' });
+    for (let at = 0; ; ) {
+      if (page.length === 0 || at + page.length > bytes) return void res.destroy(); // no progress, or past the length it began with
+      await written(res, page);
+      at += page.length;
+      if (at === bytes) return void res.end();
+      if (res.destroyed) return;
+      const next = await service.file(session, hash, at, Math.min(ATTACHED_PAGE_BYTES, bytes - at));
+      if (!next.ok || next.kind !== kind || next.bytes !== bytes) return void res.destroy(); // the video changed under the answer
+      page = Buffer.from(next.content, 'base64');
+    }
+  }
+
   async function answer(route: SheetRoute, req: IncomingMessage, res: ServerResponse, paired: () => boolean): Promise<void> {
     switch (route.kind) {
       case 'read': {
@@ -51,6 +79,7 @@ export function createSheetRoutes(deps: SheetRoutesDeps): (route: SheetRoute, re
       }
       case 'body': {
         if (route.of === null) return refuse(res, refusal(404));
+        if ('video' in route.of) return video(route.session, route.of.video, res);
         const service = await deps.sheets.service();
         const body = await service.body(route.session, route.of);
         if (body.kind === 'text') return bytes(res, 'text/plain; charset=utf-8', Buffer.from(body.text, 'utf8'));
@@ -92,7 +121,9 @@ export function createSheetRoutes(deps: SheetRoutesDeps): (route: SheetRoute, re
       await answer(route, req, res, paired);
     } catch (error) {
       if (!(error instanceof SheetsUnavailable)) throw error; // not the spine's: the handler's 500
+      // a video's answer whose head and length went out can no longer say 503: its connection ends, as a changed one's does
       if (!res.headersSent) json(res, 503, { why: error.why });
+      else res.destroy();
     } finally {
       release();
     }

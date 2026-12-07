@@ -8,6 +8,7 @@ import { sha256Hex } from '@shared/composer/sha256';
 import { boundQuestion } from './bind';
 import {
   isSheetSession,
+  StoredVideoSchema,
   type SheetBy,
   type SheetModel,
   type SheetOutcome,
@@ -20,6 +21,7 @@ import {
   type StoredOutcome,
   type StoredQuestion,
   type StoredReference,
+  type StoredVideo,
 } from './model';
 import { codePoints, cut, hasLoneSurrogate, wellFormed } from './text';
 
@@ -256,11 +258,11 @@ const NO_BYTES = new Uint8Array();
 /**
  * The model of a record (C2's I4, steps 2 to 7) from a `state.json`, the inbox's bytes from `state.inbox.offset` to the
  * end of the file, and (the set's version 4) the press file's from `state.press.offset` to its end: none where the record
- * has no press file. `changedOf` says whether a reference's file differs from the one captured, or null where the reader
+ * has no press file. `changedOf` says whether a reference's or a video's file differs from the one captured, or null where the reader
  * is not on the session's machine. A press's line no step has judged reads queued, whatever its session is doing: a
  * stopped session's lines stay queued until it runs (what the hosted store's `known` rests on).
  */
-export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (reference: StoredReference) => boolean | null, pressTail: Uint8Array = NO_BYTES): SheetModel {
+export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (file: StoredReference | StoredVideo) => boolean | null, pressTail: Uint8Array = NO_BYTES): SheetModel {
   const queued = queuedLines(state, tail, pressTail);
   const retracted = new Set(queued.filter((line) => line.kind === 'retract').map((line) => line.target as string));
   const cancelled = new Set(
@@ -303,6 +305,8 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (referen
     open.push({
       ...question,
       references: question.references.map((reference) => ({ ...reference, changed: changedOf(reference) })),
+      // C9, Track V (§I1): a video this build knows gains `changed` as a reference does; any other entry is copied as stored
+      ...(question.videos === undefined ? {} : { videos: question.videos.map((entry) => (StoredVideoSchema.safeParse(entry).success ? { ...entry, changed: changedOf(entry as StoredVideo) } : entry)) }),
       handle: question.revision === 1 ? question.id : `${question.id}@${question.revision}`,
       ...(answer === undefined
         ? {}
