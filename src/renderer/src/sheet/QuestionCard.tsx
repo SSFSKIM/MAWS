@@ -176,12 +176,13 @@ function showPlaced(box: HTMLElement | null, sha256: string): void {
   }
 }
 
-// Each of the question's files' identity as a row: what it captured (`fileKeyOf`, and a text's range), and its turn
-// among files captured alike, so a row's state follows its file and not its place in the list
+// Each of the question's files' identity as a row: its kind, its paths and a text's range, and its turn among files named
+// alike, so a row's state follows its file and not its place in the list. A rewrite that captured the same file again
+// is the same row, its body the new capture's (ReferenceView keeps a body to its hash)
 function rowIdsOf(files: readonly SheetFile[]): string[] {
   const seen = new Map<string, number>();
   return files.map((file) => {
-    const captured = `${fileKeyOf(file)}\u0000${file.kind === 'text' ? `${file.startLine}:${file.numLines}` : ''}`;
+    const captured = [file.kind, file.path, file.abs, file.kind === 'text' ? `${file.startLine}:${file.numLines}` : ''].join('\u0000');
     const n = seen.get(captured) ?? 0;
     seen.set(captured, n + 1);
     return `${captured}#${n}`;

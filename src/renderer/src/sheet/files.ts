@@ -2,7 +2,7 @@
 // 2026-12-06-question-sheet-c9.md E6, E12, §I4, §I5): a file's record for the part, and the part's host made of the
 // surface's `file` for the session the card is of (the board's `useFileHost`), with what the card's parts read by.
 import { createContext, useContext, useMemo, useState } from 'react';
-import type { AttachedFileHost } from '@shared/attached-files/host';
+import type { AttachedFileHost, AttachedFileLoad } from '@shared/attached-files/host';
 import type { AttachedFile, AttachedKind } from '@shared/attached-files/kinds';
 import type { SheetFile } from '@shared/sheet/model';
 import { nameOf } from '@shared/sheet/placed';
@@ -26,6 +26,7 @@ export const SheetFilesProvider = SheetFilesContext.Provider;
 export const useSheetFiles = (): SheetFiles => useContext(SheetFilesContext);
 
 const NONE: ReadonlySet<string> = new Set();
+const FAILED: AttachedFileLoad = { ok: false, why: 'failed' };
 const NO_TRIES: ReadonlyMap<string, number> = new Map();
 
 /**
@@ -60,16 +61,13 @@ export function useCardFiles(host: Pick<SheetHost, 'file'>, session: string, gra
     if (file === undefined) return null;
     const heard = (sha256: string) => setFailed((was) => ({ grant: was.grant, hashes: new Set(was.hashes).add(sha256) }));
     return {
-      file: async (id, kind, signal) => {
+      file: (id, kind, signal) => {
         const sha256 = hashOf(id);
-        try {
-          const load = await file(session, { sha256, kind }, signal);
-          if (!load.ok && load.why === 'failed' && !signal.aborted) heard(sha256);
-          return load;
-        } catch (error) {
+        const failed = (): AttachedFileLoad => {
           if (!signal.aborted) heard(sha256);
-          throw error;
-        }
+          return FAILED;
+        };
+        return file(session, { sha256, kind }, signal).then((load) => (!load.ok && load.why === 'failed' ? failed() : load), failed);
       },
     };
   }, [file, session]);
