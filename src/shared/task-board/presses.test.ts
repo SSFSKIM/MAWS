@@ -102,10 +102,11 @@ describe('awaited (S6)', () => {
     expect(awaited(otherwise.map((standing) => press([done()], standing)), [open('t7')]).size).toBe(0);
   });
 
-  it('marks an open press waiting and an applied one applied, which the row says apart', () => {
-    const presses = [press([done('t7')], { state: 'waiting' }), press([done('t9')], answered(appliedDone('t9', 't9.2')))];
-    expect([...awaiting(presses, [open('t7'), open('t9')])]).toEqual([
+  it('marks an open press waiting or handed and an applied one applied, which the row says apart', () => {
+    const presses = [press([done('t7')], { state: 'waiting' }), press([done('t8')], { state: 'handed' }), press([done('t9')], answered(appliedDone('t9', 't9.2')))];
+    expect([...awaiting(presses, [open('t7'), open('t8'), open('t9')])]).toEqual([
       ['t7', 'waiting'],
+      ['t8', 'handed'],
       ['t9', 'applied'],
     ]);
   });

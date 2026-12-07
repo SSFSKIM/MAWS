@@ -101,9 +101,10 @@ export const SHEET_WORDS = {
     copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
     noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's sheets
     waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS11: the owner's F4
+    handedTo: (mac: string) => `Sent · ${mac} has it`, // own (KS11; ux-wave): an answer its Mac has taken and not answered; proposed to the owner in place of F4's words there
     appliedUpdating: (mac: string) => `Applied on ${mac} · updating`, // own (KS11): an applied line the copy does not show yet
     updatingFrom: (mac: string) => `Updating from ${mac}`, // own (KS11): a hidden row whose dismissal has a verdict the copy does not show yet
-    notKnown: (mac: string) => `It is not known whether this reached the hub. If it did, ${mac} applies it as usual.`, // KS6, Fleet Web's sentence
+    notKnown: 'The connection dropped, so it is not known whether this was sent. Sending again is safe.', // KS6, ux-wave's, as the board's
     // KS12, H4's table: a line appended to a running session whose last start's step cannot apply a press's line
     startWait: (mac: string) => `Queued · waits for this session’s next start on ${mac}.`,
     // KS12: why a Send was not applied, as a note at the sheet's head
@@ -128,11 +129,11 @@ export const SHEET_WORDS = {
     takesNone: {
       'read-only': (mac: string) => `Nothing can be sent to ${mac} from here: it is set read-only.`, // own, as the board's
       off: (mac: string) => `Questions are switched off on ${mac}.`, // own
-      gone: (mac: string) => `Nothing is kept of ${mac}: it has not been heard from for 30 days.`, // own, as the board's
+      gone: (mac: string) => `${mac} is not shown: not heard from for 30 days. It is shown again once ${mac} is on and online.`, // own, as the board's (ux-wave)
       'old-door': (mac: string) => `Answers cannot be sent from here: sminos on ${mac} needs an update.`, // own, after H4's `old-door`
     },
     privateMore: (count: number, mac: string) => `${count} more on ${mac}, from private sessions`, // KS9, KS13: the composite's section 6
-    tooLargeRow: 'Too large to show here.', // KS13: a stub's row in the overview
+    tooLargeRow: 'Too large to show here', // KS13: a stub's row in the overview, among the counts (ux-wave: no full stop)
     stub: (mac: string) => `Too large to show here. Open it on ${mac}.`, // own (KS13): a stub in the sheet's place, as the board's
   },
 } as const;

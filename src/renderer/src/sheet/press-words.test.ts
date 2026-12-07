@@ -21,10 +21,10 @@ const drawn = (presses: StorePress<SheetLine>[], settling = NONE, model: Pick<Sh
 const Q2 = answer('desk-0001', 'q2', ['Yes'], 'and soon');
 
 describe('cardPresses', () => {
-  it('draws an open press’s answer on its question with F4’s words and Take back, waiting and handed alike', () => {
+  it('draws an open press’s answer on its question with F4’s words while it waits, its Mac’s once handed, and Take back', () => {
     const expected: CardPress = { key: 'desk-0001', answer: { picks: ['Yes'], text: 'and soon' }, words: 'Sent · waiting for studio', takeBack: true, edit: false, again: null };
     expect(drawn([press({ state: 'waiting' }, [Q2])]).get('q2')).toEqual(expected);
-    expect(drawn([press({ state: 'handed' }, [Q2])]).get('q2')).toEqual(expected);
+    expect(drawn([press({ state: 'handed' }, [Q2])]).get('q2')).toEqual({ ...expected, words: 'Sent · studio has it' });
   });
 
   it('draws a dismissal as one, and every answer and dismissal of one Send on its own card', () => {
@@ -34,7 +34,7 @@ describe('cardPresses', () => {
   });
 
   it('draws a press of unknown arrival with Fleet Web’s sentence and Send again of that press, and no other act', () => {
-    expect(drawn([press({ state: 'unknown' }, [Q2], 'press-9')]).get('q2')).toEqual({ key: 'desk-0001', answer: { picks: ['Yes'], text: 'and soon' }, words: W.notKnown('studio'), takeBack: false, edit: false, again: 'press-9' });
+    expect(drawn([press({ state: 'unknown' }, [Q2], 'press-9')]).get('q2')).toEqual({ key: 'desk-0001', answer: { picks: ['Yes'], text: 'and soon' }, words: W.notKnown, takeBack: false, edit: false, again: 'press-9' });
   });
 
   it('draws nothing of a press whose lines the host does not hold, of a retract, or of a question not open', () => {
@@ -70,7 +70,7 @@ describe('cardPresses', () => {
   it('reads only the presses of this sheet’s record: another sheet’s q2 is its own', () => {
     const other = press({ state: 'waiting' }, [answer('desk-0006', 'q2', ['No'])], 'press-7', '5eed0000-0000-4000-8000-0000000000ff');
     expect(drawn([other]).size).toBe(0);
-    expect(drawn([press({ state: 'unknown' }, [Q2]), other]).get('q2')).toMatchObject({ key: 'desk-0001', words: W.notKnown('studio') });
+    expect(drawn([press({ state: 'unknown' }, [Q2]), other]).get('q2')).toMatchObject({ key: 'desk-0001', words: W.notKnown });
   });
 
   it('says which presses stand over their card’s answer: every one but a press the copy shows queued', () => {

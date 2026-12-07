@@ -6,7 +6,7 @@
 // on a store's part does nothing until M3.
 import { useState } from 'react';
 import { deferLine, doneLine } from '@shared/task-board/lines';
-import type { BoardActLine, BoardRead, BoardTask } from '@shared/task-board/model';
+import { setTakesDefer, setTakesReopen, type BoardActLine, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import { taskKey } from '@shared/task-board/presses';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { PartCopy, PressStanding, StoreMachine } from '@shared/store-host/host';
@@ -23,6 +23,10 @@ const SET = 9; // the pin's list's set
 const STUDIO_TASKS: BoardTask[] = [pinTask({ updated: false }), pinTask({}, 't2'), pinTask({}, 't3')];
 const LOFT_TASKS: BoardTask[] = [pinTask({ title: 'Renew the backup drive’s key', project_name: 'home-lab', updated: false }), pinTask({ project_name: 'home-lab', deferred: null }, 't4')];
 const T1 = STUDIO_TASKS[0]!;
+// t1 as studio's copy has it once the task changed under a Done (the stale scenes): a revision on, its body rewritten
+const T1_CHANGED: BoardTask = { ...T1, revision: T1.revision + 1, body: 'Open the console and sign in, then confirm the second factor on your phone. Done when the dashboard loads.' };
+// a Mac whose name is long, for a waiting row with a due date: the row's words have to find room beside it
+const WORK: StoreMachine = { ref: 'work-macbook-0000000c3', name: 'work-macbook-pro' };
 
 // the keys of the lines the scenes' presses carry: a line's key is a UUID, as the door's verdict names it
 const LINE = { done: '00000000-0000-4000-8000-0000000000d1', defer: '00000000-0000-4000-8000-0000000000d2' };
@@ -40,25 +44,30 @@ interface PartOptions {
   presses?: Pressing[];
   stubs?: BoardStub[];
   unread?: number;
-  read?: { defers: true }; // what the read prints beside its board: B8's `defers`
-  takesDefer?: boolean;
 }
 
-/** One machine's store part over `tasks`, its presses put in place through its fixture host. */
+/** One machine's store part over `tasks`, its presses put in place through its fixture host. What its host says the
+ *  door takes is read from the part's copy as S14 has it (the set's own tests, with the kind on and not read-only;
+ *  Dismiss not until H3 names it), and its read prints what a reader of that set prints (B8's `defers`), as M3's
+ *  `boardOfCopy` will. */
 async function storePart(machine: StoreMachine, tasks: BoardTask[], options: PartOptions): Promise<BoardPart> {
+  const { copy } = options;
+  const set = copy.set ?? undefined;
+  const writable = copy.on && !copy.readOnly && !copy.gone;
   const unknown = options.presses?.find((press) => press.standing === 'unknown');
-  const store = storeBoardHost({
+  const host = storeBoardHost({
     markdown: { diagrams: false }, // the hosted page's host (S19)
+    takesReopen: writable && setTakesReopen(set),
+    takesDefer: writable && setTakesDefer(set),
     ...(unknown && { outcome: () => ({ unknown: unknown.key, retry: () => new Promise<{ key: string }>(() => {}) }) }), // `PressUnknown`, its retry never answered
   });
-  const host = options.takesDefer ? { ...store, takesDefer: true } : store;
   for (const { key, line, standing } of options.presses ?? []) {
     const recorded = ago(5);
-    if (standing === 'unknown') await store.press(line);
-    else if (standing === 'waiting' || standing === 'handed') store.fixture.summary({ key, kind: 'task', record: line.task, recorded, state: standing, parts: 0 }, [line]);
-    else store.fixture.view({ fate: standing, kind: 'task', record: line.task, recorded }, [line]); // read by its key, its lines held by the page that sent it
+    if (standing === 'unknown') await host.press(line);
+    else if (standing === 'waiting' || standing === 'handed') host.fixture.summary({ key, kind: 'task', record: line.task, recorded, state: standing, parts: 0 }, [line]);
+    else host.fixture.view({ fate: standing, kind: 'task', record: line.task, recorded }, [line]); // read by its key, its lines held by the page that sent it
   }
-  const board: BoardRead = { ok: true, board: { v: 1, seq: 9, tasks, set: SET }, ...options.read };
+  const board: BoardRead = { ok: true, board: { v: 1, seq: 9, tasks, set: SET }, ...(setTakesDefer(set) && { defers: true as const }) };
   const stubs = options.stubs ?? [];
   return {
     machine,
@@ -73,8 +82,8 @@ async function storePart(machine: StoreMachine, tasks: BoardTask[], options: Par
     stubs,
     ...(options.unread !== undefined && { unread: options.unread }),
     host,
-    presses: store.fixture.presses,
-    copy: options.copy,
+    presses: host.fixture.presses,
+    copy,
   };
 }
 
@@ -106,7 +115,8 @@ const folded = (press: string, note: string): BoardMemory => ({
 
 const studioT1: TaskRef = { machine: STUDIO.ref, task: 't1' };
 const loft = () => storePart(LOFT, LOFT_TASKS, { copy: fresh(SET) });
-const studio = (options: Partial<PartOptions> = {}) => storePart(STUDIO, STUDIO_TASKS, { copy: fresh(SET), ...options });
+const studio = (options: Partial<PartOptions> = {}, tasks = STUDIO_TASKS) => storePart(STUDIO, tasks, { copy: fresh(SET), ...options });
+const STALE_TASKS = [T1_CHANGED, ...STUDIO_TASKS.slice(1)];
 
 type Scene = { parts: () => Promise<BoardPart[]>; chosen: TaskRef | null; memory?: BoardMemory };
 
@@ -117,26 +127,32 @@ const SCENES: Record<string, Scene> = {
   // 3 to 5: a Done with a note, waiting, handed, of unknown arrival
   waiting: { parts: async () => [await studio({ presses: [{ key: 'press-studio-waiting', line: done, standing: 'waiting' }] }), await loft()], chosen: studioT1 },
   handed: { parts: async () => [await studio({ presses: [{ key: 'press-studio-handed', line: done, standing: 'handed' }] }), await loft()], chosen: studioT1 },
+  // 3: a waiting Done on a task with a due date, on a Mac with a long name: the row's words and the date take a line of their own
+  'waiting-due': {
+    parts: async () => [await storePart(WORK, STUDIO_TASKS, { copy: fresh(SET), presses: [{ key: 'press-work-waiting', line: doneLine({ key: LINE.done, task: 't2', revision: STUDIO_TASKS[1]!.revision, text: 'Rotated.', wake: null }), standing: 'waiting' }] }), await loft()],
+    chosen: null,
+  },
   unknown: { parts: async () => [await studio({ presses: [{ key: 'press-studio-unknown', line: done, standing: 'unknown' }] }), await loft()], chosen: studioT1 },
   // 6: a Done not applied as `stale`, its note given back to the empty field; the same with other words in the field; one refused `read-only`
   'stale-given-back': {
-    parts: async () => [await studio({ presses: [{ key: 'press-studio-stale', line: done, standing: answered('press-studio-stale', { receipt: STALE }) }] }), await loft()],
+    parts: async () => [await studio({ presses: [{ key: 'press-studio-stale', line: done, standing: answered('press-studio-stale', { receipt: STALE }) }] }, STALE_TASKS), await loft()],
     chosen: studioT1,
     memory: folded('press-studio-stale', DONE_NOTE),
   },
   'stale-other-words': {
-    parts: async () => [await studio({ presses: [{ key: 'press-studio-stale', line: done, standing: answered('press-studio-stale', { receipt: STALE }) }] }), await loft()],
+    parts: async () => [await studio({ presses: [{ key: 'press-studio-stale', line: done, standing: answered('press-studio-stale', { receipt: STALE }) }] }, STALE_TASKS), await loft()],
     chosen: studioT1,
     memory: folded('press-studio-stale', 'The console asks for a second factor now.'),
   },
   'refused-read-only': {
-    parts: async () => [await studio({ presses: [{ key: 'press-studio-refused', line: done, standing: answered('press-studio-refused', { refusal: 'read-only' }) }] }), await loft()],
+    // the Mac has been set read-only since, as its copy now says: the card under the note offers nothing (state 9's)
+    parts: async () => [await studio({ copy: fresh(SET, { readOnly: true }), presses: [{ key: 'press-studio-refused', line: done, standing: answered('press-studio-refused', { refusal: 'read-only' }) }] }), await loft()],
     chosen: studioT1,
     memory: folded('press-studio-refused', DONE_NOTE),
   },
   // 7: a deferral refused `until-past`, its note given back; and Later from a copy whose set takes deferrals
   'until-past': {
-    parts: async () => [await studio({ takesDefer: true, read: { defers: true }, presses: [{ key: 'press-studio-defer', line: defer, standing: answered('press-studio-defer', { receipt: UNTIL_PAST }) }] }), await loft()],
+    parts: async () => [await studio({ presses: [{ key: 'press-studio-defer', line: defer, standing: answered('press-studio-defer', { receipt: UNTIL_PAST }) }] }), await loft()],
     chosen: studioT1,
     memory: folded('press-studio-defer', DEFER_NOTE),
   },
@@ -144,8 +160,6 @@ const SCENES: Record<string, Scene> = {
     parts: async () => [
       await storePart(STUDIO, [...STUDIO_TASKS, pinTask({}, 't4'), pinTask({ id: 't8', class: 'blocking', title: 'Book the van for the move', deferred: { seq: 8, at: ago(24 * 60), until: null, text: '', outcome: 't8.1' } })], {
         copy: fresh(SET),
-        read: { defers: true },
-        takesDefer: true,
       }),
       await loft(),
     ],

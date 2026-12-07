@@ -3,7 +3,7 @@
 // and from its lines where the host holds them, whoever made it; a press with no lines draws nothing on a card. Each of
 // its answer and dismissal lines names its question, whose card it stands on:
 //
-// - open (`waiting`, `handed`): KS11's "Sent · waiting for ‹Mac›" in the place of "Queued…", with Take back;
+// - open: KS11's "Sent · waiting for ‹Mac›" (`waiting`) or "Sent · ‹Mac› has it" (`handed`) in the place of "Queued…", with Take back;
 // - of unknown arrival: KS6's sentence, with Send again and no other act;
 // - answered by a receipt that appended its lines, where the line has no verdict yet: queued, in the words H4's table
 //   gives for the receipt's evidence (KS12), with Take back, and Edit where the copy shows the line queued too.
@@ -70,8 +70,8 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
     for (const line of press.lines ?? []) {
       if (line.kind === 'retract' || line.id === undefined || !open.has(line.id)) continue;
       const answer = answerOf(line);
-      if (standing.state === 'waiting' || standing.state === 'handed') cards.set(line.id, { key: line.key, answer, words: W.waitingFor(mac), takeBack: true, edit: false, again: null });
-      else if (standing.state === 'unknown') cards.set(line.id, { key: line.key, answer, words: W.notKnown(mac), takeBack: false, edit: false, again: press.key });
+      if (standing.state === 'waiting' || standing.state === 'handed') cards.set(line.id, { key: line.key, answer, words: standing.state === 'waiting' ? W.waitingFor(mac) : W.handedTo(mac), takeBack: true, edit: false, again: null });
+      else if (standing.state === 'unknown') cards.set(line.id, { key: line.key, answer, words: W.notKnown, takeBack: false, edit: false, again: press.key });
       else if ('receipt' in standing && standing.receipt.sheet === 'appended' && !Object.hasOwn(standing.verdicts, line.key) && !settling.has(line.id)) {
         const shown = open.get(line.id)!.queued?.key === line.key;
         cards.set(line.id, { key: line.key, answer, words: queuedWords(standing.receipt, mac, live), takeBack: true, edit: shown, again: null });

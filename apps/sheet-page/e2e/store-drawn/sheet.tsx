@@ -47,7 +47,7 @@ const APPENDED_FOR_NEXT_START = { sheet: 'appended', lines: 1, running: true, st
 // The pin's `press-closed`: the owner's answer to q1, pressed from a page, came after another page's answer was applied
 const CLOSED: SheetMemory = {
   ...EMPTY_MEMORY,
-  acts: [{ key: 'desk-3301a001', kind: 'answer', id: 'q1', draft: { revision: 1, picks: ['OAuth'], text: '', images: [] }, sentAt: Date.now() - 5 * 60_000, state: 'closed', note: SHEET_WORDS.store.notApplied.closed(STUDIO.name) }],
+  acts: [{ key: 'desk-3301a001', kind: 'answer', id: 'q1', draft: { revision: 1, picks: ['OAuth'], text: '', images: [] }, sentAt: Date.now() - 5 * 60_000, state: 'closed', note: SHEET_WORDS.store.notApplied.closed(STUDIO.name), header: 'Auth method' }],
 };
 
 /** An overview's row of a pin's model, as a machine's summary would print it, under a title of the scene's. */

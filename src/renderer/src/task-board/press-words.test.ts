@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { PRESS_ENDS, PRESS_REFUSALS } from 'org-protocol';
 import type { PressStanding, StorePress } from '@shared/store-host/host';
-import { commentLine, doneLine, seenLine } from '@shared/task-board/lines';
+import { commentLine, deferLine, doneLine, seenLine } from '@shared/task-board/lines';
 import type { BoardActLine } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 import { drawnPress, notAppliedWhy } from './press-words';
@@ -35,7 +35,7 @@ describe('drawnPress', () => {
   it('draws a press not applied once its answer was folded, until its note is closed', () => {
     const stale = press(receipt({ act: 'done', verdict: 'stale', task: 't7', revision: 4, state: 'open' }));
     expect(drawnPress(stale, 'studio', 't7', undefined)).toBeNull();
-    expect(drawnPress(stale, 'studio', 't7', 'folded')).toEqual({ is: 'not-applied', key: 'press-1', line: done, reason: W.stale.done });
+    expect(drawnPress(stale, 'studio', 't7', 'folded')).toEqual({ is: 'not-applied', key: 'press-1', line: done, reason: W.notApplied.stale.done });
     expect(drawnPress(stale, 'studio', 't7', 'closed')).toBeNull();
   });
 
@@ -54,18 +54,25 @@ describe('drawnPress', () => {
 });
 
 describe('notAppliedWhy (KS7)', () => {
-  const why = (standing: PressStanding, line: BoardActLine | null = done) => notAppliedWhy(standing as Answered, line, 'studio', 't7');
+  const NOW = Date.parse('2026-12-06T10:00:00.000Z');
+  const why = (standing: PressStanding, line: BoardActLine | null = done) => notAppliedWhy(standing as Answered, line, 'studio', 't7', NOW);
 
-  it('says each door verdict in the card’s words, “this Mac” given the Mac’s name', () => {
-    expect(why(receipt({ act: 'done', verdict: 'stale', task: 't7', revision: 4, state: 'open' }))).toBe(W.stale.done);
+  it('says each door verdict in the store’s words, each leading with “Not applied:”, “this Mac” given the Mac’s name', () => {
+    expect(why(receipt({ act: 'done', verdict: 'stale', task: 't7', revision: 4, state: 'open' }))).toBe('Not applied: the task changed before your Done arrived. Your note is kept. Read the task again, then choose Done.');
     expect(why(receipt({ act: 'done', verdict: 'closed', task: 't7', revision: 4, state: 'done' }))).toBe('Not applied: already answered at studio');
-    expect(why(receipt({ act: 'done', verdict: 'unknown', task: 't7' }))).toBe('This task is no longer on studio’s board, so nothing was applied.');
-    expect(why(receipt({ act: 'done', verdict: 'refused', reason: 'key-reused' }))).toBe(W.keyReused);
-    expect(why(receipt({ act: 'reopen', verdict: 'refused', reason: 'too-many-open' }))).toBe(W.tooManyOpen);
-    expect(why(receipt({ act: 'reopen', verdict: 'open', task: 't7', revision: 4, state: 'open' }))).toBe('t7 was already reopened');
-    expect(why(receipt({ act: 'done', verdict: 'refused', reason: 'file-missing' }))).toBe(W.fileMissing);
-    expect(why(receipt({ act: 'defer', verdict: 'refused', reason: 'until-past' }))).toBe(W.untilPast);
+    expect(why(receipt({ act: 'done', verdict: 'unknown', task: 't7' }))).toBe('Not applied: this task is no longer on studio’s board.');
+    expect(why(receipt({ act: 'done', verdict: 'refused', reason: 'key-reused' }))).toBe(W.notApplied.keyReused);
+    expect(why(receipt({ act: 'reopen', verdict: 'refused', reason: 'too-many-open' }))).toBe(W.notApplied.tooManyOpen);
+    expect(why(receipt({ act: 'reopen', verdict: 'open', task: 't7', revision: 4, state: 'open' }))).toBe('Not applied: t7 was already reopened.');
+    expect(why(receipt({ act: 'done', verdict: 'refused', reason: 'file-missing' }))).toBe(W.notApplied.fileMissing);
     expect(why(receipt({ act: 'undefer', verdict: 'open', task: 't7', revision: 4, state: 'open' }))).toBe('applied');
+  });
+
+  it('names the day a refused deferral asked for, as the board writes a day, where its line is held', () => {
+    const untilPast = receipt({ act: 'defer', verdict: 'refused', reason: 'until-past' });
+    expect(why(untilPast, deferLine({ key: KEY, task: 't7', revision: 3, text: '', until: '2026-12-01', wake: null }))).toBe('Not applied: Dec 1 has already come. Pick a later day.');
+    expect(why(untilPast)).toBe('Not applied: that day has already come. Pick a later day.'); // the line is no deferral's
+    expect(why(untilPast, null)).toBe('Not applied: that day has already come. Pick a later day.');
   });
 
   it('says every refusal of the machine’s and every end of the hub’s, each in words of its own', () => {
@@ -78,11 +85,11 @@ describe('notAppliedWhy (KS7)', () => {
       'Not applied: studio is set read-only.',
       'Not applied: tasks are switched off on studio.',
       'Not applied: sminos on studio needs an update to take this from here.',
-      W.fileMissing,
+      W.notApplied.fileMissing,
       'Not applied: studio was not reached within 30 days.',
     ]);
     expect(why({ key: 'press-1', state: 'answered', at, refusal: 'switched-off', detail: 'no-record' })).toBe('Not applied: studio no longer shares this task.');
-    expect(PRESS_ENDS.map((end) => why({ key: 'press-1', state: 'answered', at, end }))).toEqual(['Cancelled.', 'Not applied: studio was not reached within 30 days.', 'Not applied: studio has not been heard from for 30 days.']);
+    expect(PRESS_ENDS.map((end) => why({ key: 'press-1', state: 'answered', at, end }))).toEqual(['Not applied: taken back.', 'Not applied: studio was not reached within 30 days.', 'Not applied: studio has not been heard from for 30 days.']);
   });
 
   it('says a receipt this build cannot read, where the line is held', () => {

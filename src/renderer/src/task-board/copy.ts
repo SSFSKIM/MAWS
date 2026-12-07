@@ -195,23 +195,48 @@ export const BOARD_WORDS = {
   copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
   noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's tasks
   waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS4, KS5: the owner's F4
+  handedTo: (mac: string) => `Sent · ${mac} has it`, // own (KS4, KS5; ux-wave): a press its Mac has taken and not answered; proposed to the owner in place of F4's words there
   appliedUpdating: (mac: string) => `Applied on ${mac} · updating`, // own (KS4): an applied act the copy does not show yet
-  cancel: 'Cancel', // own (KS5): a press that waits at the hub
+  // KS4 on a row, the same words in three parts: where the row has no room, the Mac's part is left out first and whole
+  // (ux-wave), and the rest is never cut; the row names its Mac already
+  waitingRow: (mac: string) => ({ lead: 'Sent · waiting', mac: ` for ${mac}`, tail: '' }),
+  handedRow: (mac: string) => ({ lead: 'Sent', mac: ` · ${mac} has it`, tail: '' }),
+  notAppliedRow: 'Not applied', // own (ux-wave): a row whose press was not applied, its note not closed yet
+  notConfirmedRow: 'Not confirmed', // own (ux-wave): a row whose press's arrival is not known
+  appliedRow: (mac: string) => ({ lead: 'Applied', mac: ` on ${mac}`, tail: ' · updating' }),
+  cancel: 'Take back', // own (KS5; ux-wave, the sheet's word for the same act): a press that waits at the hub
   movedToOpen: 'moved it to Open', // own (KS5), after "You": a Move to Open that waits, in the history
-  notKnown: (mac: string) => `It is not known whether this reached the hub. If it did, ${mac} applies it as usual.`, // KS6, Fleet Web's sentence
-  putBack: 'Put it back', // own (KS7): the sent note in the field's words' place
+  notKnown: 'The connection dropped, so it is not known whether this was sent. Sending again is safe.', // KS6, ux-wave's (the same signed press again, under its key: never a second)
+  putBack: 'Use this note', // own (KS7; ux-wave): the sent note in the field's words' place, on the sent line
+  fieldComment: 'A comment', // own (KS5; ux-wave): the field's words while a done or a decline waits, when Comment is its one act
   filesNotKept: 'Its files were not kept: attach them again.', // own (KS7)
   stub: (mac: string) => `Too large to show here. Open it on ${mac}.`, // own (KS8)
+  stubRow: 'too large to show here', // own (KS8; ux-wave): a stub row's second line, after its Mac
+  stubRowAlone: 'Too large to show here', // own (KS8): the same, on a board with no Mac to name
+  stubsHeading: 'Too large to show', // own (KS8; ux-wave): the heading of the stubs that are no blocking task's, after the class headings
   privateMore: (count: number, mac: string) => `${count} more on ${mac}, from private sessions`, // KS9: the composite's section 6
-  unreadOn: (count: number, mac: string) => `${count} ${count === 1 ? 'task' : 'tasks'} on ${mac} cannot be read by this version.`, // own (KS9)
+  unreadOn: (count: number, mac: string) => `${count} ${count === 1 ? 'task' : 'tasks'} on ${mac} can’t be shown here. Open ${count === 1 ? 'it' : 'them'} on ${mac}.`, // own (KS9; ux-wave)
   partReadOnly: (mac: string) => `Nothing can be sent to ${mac} from here: it is set read-only.`, // own (KS10)
   partOff: (mac: string) => `Tasks are switched off on ${mac}.`, // own (KS10)
-  partGone: (mac: string) => `Nothing is kept of ${mac}: it has not been heard from for 30 days.`, // own (KS10)
+  partGone: (mac: string) => `${mac} is not shown: not heard from for 30 days. It is shown again once ${mac} is on and online.`, // own (KS10; ux-wave)
   partUnreadable: (mac: string) => `The tasks of ${mac} could not be read.`, // own: a part whose read failed, beside parts that read
   // KS7: why a press was not applied. A door's verdict keeps the card's words for it (above), "this Mac" given the Mac's name
+  // Each leads with "Not applied:" (ux-wave), so a door's verdict reads in the store's own words here, not the card's
   notApplied: {
     closed: (mac: string) => `Not applied: already answered at ${mac}`, // the owner's F4
-    unknownTask: (mac: string) => `This task is no longer on ${mac}’s board, so nothing was applied.`, // own: `unknownTask` with the Mac's name
+    unknownTask: (mac: string) => `Not applied: this task is no longer on ${mac}’s board.`, // own: `unknownTask` with the Mac's name
+    stale: {
+      done: 'Not applied: the task changed before your Done arrived. Your note is kept. Read the task again, then choose Done.',
+      decline: 'Not applied: the task changed before your Decline arrived. Your reason is kept. Read the task again, then choose Decline.',
+      reopen: 'Not applied: the task changed before your Reopen arrived. Read the task again, then choose Reopen.',
+      defer: 'Not applied: the task changed before your Defer arrived. Read the task again, then choose Defer.',
+      dismiss: 'Not applied: the task changed before your Dismiss arrived. Your note is kept. Read the task again, then choose Dismiss.',
+    }, // own, after the card's (ux-wave: "Read the task again")
+    open: (id: string) => `Not applied: ${id} was already reopened.`, // own, after B6's K28
+    keyReused: 'Not applied: press it again to send it anew.', // own
+    tooManyOpen: 'Not applied: the board holds its most open tasks. Close one, then reopen this.', // own, after K28
+    fileMissing: 'Not applied: a file was no longer held. Attach it again, then choose again.', // own, after K39
+    untilPast: (day: string | null) => (day === null ? 'Not applied: that day has already come. Pick a later day.' : `Not applied: ${day} has already come. Pick a later day.`), // own (ux-wave): the day the press named, where its line is held
     'read-only': (mac: string) => `Not applied: ${mac} is set read-only.`, // own
     'switched-off': (mac: string) => `Not applied: tasks are switched off on ${mac}.`, // own
     'no-record': (mac: string) => `Not applied: ${mac} no longer shares this task.`, // own: `switched-off` with the detail `no-record`
@@ -222,7 +247,7 @@ export const BOARD_WORDS = {
     'machine-gone': (mac: string) => `Not applied: ${mac} has not been heard from for 30 days.`, // own: the hub's end
     unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
     unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer. The task below is as ${mac} has it.`, // own: a receipt this build cannot read
-    cancelled: 'Cancelled.', // own: the hub's `cancelled`, where the sent note could not go back into the field by itself
+    cancelled: 'Not applied: taken back.', // own: the hub's `cancelled`, where the sent note could not go back into the field by itself
   },
 } as const;
 

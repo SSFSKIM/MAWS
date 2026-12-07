@@ -51,7 +51,8 @@ export interface ListPart {
   stubs: readonly BoardStub[]; // records too large to send (S13)
   unread: number; // records this build cannot read, left out (KS9)
   copy: PartCopy | null; // what the part's copy says of itself; null: this machine's own board
-  awaiting: ReadonlyMap<string, 'waiting' | 'applied'>; // by task id, what the owner already did that keeps a task out of the counts (S6)
+  awaiting: ReadonlyMap<string, 'waiting' | 'handed' | 'applied'>; // by task id, what the owner already did that keeps a task out of the counts (S6)
+  flags?: ReadonlyMap<string, 'not-applied' | 'not-confirmed'>; // by task id, a press of the owner's that still needs them (ux-wave): drawn on the row, counted as any
 }
 
 export interface TaskListProps {
@@ -156,15 +157,21 @@ function Chooser({ rowKey, chosen, onRow, hrefOf, children }: { rowKey: string; 
 
 // H7's KS1: a row's Mac, where the board has more than one part, first among its second line's parts and the last to
 // give way: the age gives way first, then who asked
-function MacName({ name, alone = false }: { name: string | null; alone?: boolean }) {
+function MacName({ name }: { name: string | null }) {
   if (name === null) return null;
   return (
     <span className="flex-none" data-task-mac="">
       <span className="text-fg">{name}</span>
-      {!alone && <span aria-hidden="true"> · </span>}
+      <span aria-hidden="true"> · </span>
     </span>
   );
 }
+
+// H7 (KS1, KS4; ux-wave): a row's second line on a board of several parts holds, between its Mac and its dates, one box a
+// line tall that wraps and clips: a part of it that does not fit on its first line goes to the next, out of view, whole,
+// and those before it take the room it leaves. Clipped, not hidden, so the box keeps its least width (`overflow: hidden`
+// would make it a scroll container, whose least width is 0)
+const LINE = 'flex h-[1lh] flex-wrap items-baseline overflow-clip';
 
 // H7's KS8: a record too large to send, a row of its title, chosen as a task's row is
 function StubItem({ stub, rowKey, machine, mac, chosen, onRow, hrefOf }: { stub: BoardStub; rowKey: string; machine: string | null; mac: string | null; chosen: boolean; onRow: TaskListProps['onRow']; hrefOf?: (key: string) => string }) {
@@ -175,11 +182,10 @@ function StubItem({ stub, rowKey, machine, mac, chosen, onRow, hrefOf }: { stub:
           <span className="w-6 flex-none text-ui-sm text-fg-faint tabular-nums">{stub.id}</span>
           <span className="min-w-0 truncate font-medium">{stub.title}</span>
         </span>
-        {mac !== null && (
-          <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm text-fg-muted">
-            <MacName name={mac} alone />
-          </span>
-        )}
+        <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted" data-task-stub-line="">
+          <MacName name={mac} />
+          <span className="min-w-0 truncate">{mac === null ? W.stubRowAlone : W.stubRow}</span>
+        </span>
       </Chooser>
     </li>
   );
@@ -187,24 +193,26 @@ function StubItem({ stub, rowKey, machine, mac, chosen, onRow, hrefOf }: { stub:
 
 const joined = (parts: readonly (string | null)[]) => parts.filter((part): part is string => part !== null).join(' · ');
 
+type WaitingWords = { lead: string; mac: string; tail: string };
+
 // The row's second line: who asked, then the times, all one row of parts. Where it is too narrow the age gives way
 // first, wholly, then who asked; the due date and a Later row's day (B8's K47, a day of another year written with its
-// year) never shrink, so they stay whole on the list's edge
-// (H7's KS1, KS4: a row's Mac first, where the board has more than one part; a task the owner already closed by a press
-// says so in its age's place, and those words stay whole: who asked gives way to them)
-function OpenSecond({ task, now, mac = null, waiting = null }: { task: BoardTask; now: number; mac?: string | null; waiting?: string | null }) {
+// year) never shrink, so they stay whole on the list's edge.
+// H7 (KS1, KS4; ux-wave), on a board of several parts: a row's Mac first, the last to give way, then a line box (LINE)
+// and the dates. In the box the age gives way first, then the session's state word, each whole, then who asked. A task
+// the owner already closed by a press says so in its age's place, muted, and a press of the owner's that still needs
+// them ("Not applied", "Not confirmed") in the accent: who asked gives way to those words, then the words' own Mac part
+// ("for ‹Mac›"), whole, since the row names its Mac already, then, last, the row's Mac name; the rest of the words is
+// never cut.
+function OpenSecond({ task, now, mac = null, waiting = null, flag = null }: { task: BoardTask; now: number; mac?: string | null; waiting?: WaitingWords | null; flag?: string | null }) {
   const due = dueOf(task.due, now);
   const from = subagentOf(task);
   const day = laterDay(task, now); // B8's K47: a deferred task's day, after its due date
-  return (
-    <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
-      <MacName name={mac} />
-      <span className="mr-2 min-w-0 truncate" data-task-who="">
-        {joined([projectOf(task), askerName(task), from === null ? null : W.from(from), W.states[stateWord(task.target)]])}
-      </span>
-      <span data-task-age="" data-task-awaiting={waiting === null ? undefined : ''} className={waiting === null ? 'ml-auto min-w-0 shrink-[1000] truncate tabular-nums' : 'ml-auto flex-none tabular-nums'}>
-        {waiting ?? W.createdAge(ageOf(task.createdAt, now))}
-      </span>
+  const asked = joined([projectOf(task), askerName(task), from === null ? null : W.from(from)]);
+  const state = W.states[stateWord(task.target)];
+  const who = joined([asked, state]);
+  const dates = (
+    <>
       {due !== null && (
         <span className="flex-none tabular-nums">
           <span aria-hidden="true"> · </span>
@@ -219,6 +227,75 @@ function OpenSecond({ task, now, mac = null, waiting = null }: { task: BoardTask
           <span data-task-until="">{day.row}</span>
         </span>
       )}
+    </>
+  );
+  const words = waiting ?? (flag === null ? null : { lead: flag, mac: '', tail: '' });
+  if (words !== null)
+    return (
+      <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
+        {mac !== null && (
+          // not `truncate`, whose nowrap would drop the separator's trailing space: the row's `pre` keeps it
+          <span className="min-w-0 overflow-hidden text-ellipsis" data-task-mac="">
+            <span className="text-fg">{mac}</span>
+            <span aria-hidden="true"> · </span>
+          </span>
+        )}
+        {/* the box takes the room the row's Mac and the dates leave, and no less than the words' lead: who asked claims
+            no width of its own and fills what the words leave on the first line; the words' Mac part breaks anywhere,
+            so its least width is no floor of the box's */}
+        <span className={`${LINE} flex-[1_1_0%]`} data-task-line="">
+          <span className="w-0 grow truncate" data-task-who="">
+            {who}
+          </span>
+          <span data-task-age="" data-task-awaiting={waiting === null ? undefined : ''} data-task-flag={flag === null ? undefined : ''} className="contents tabular-nums">
+            <span className={`flex-none pl-2 ${flag === null ? '' : 'text-accent'}`} data-task-awaiting-lead="">
+              {words.lead}
+            </span>
+            {words.mac !== '' && (
+              <span className="whitespace-pre-wrap [overflow-wrap:anywhere]" data-task-awaiting-mac="" data-task-whole="">
+                {words.mac}
+              </span>
+            )}
+          </span>
+        </span>
+        {words.tail !== '' && (
+          <span className="flex-none tabular-nums" data-task-awaiting-tail="">
+            {words.tail}
+          </span>
+        )}
+        {dates}
+      </span>
+    );
+  if (mac !== null)
+    return (
+      <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
+        <MacName name={mac} />
+        <span className={`${LINE} min-w-0 flex-[1_1_0%]`} data-task-line="">
+          <span className="min-w-0 truncate" data-task-who="">
+            {asked}
+          </span>
+          {state !== '' && (
+            <span className="flex-none" data-task-state="" data-task-whole="">
+              {asked === '' ? '' : ' · '}
+              {state}
+            </span>
+          )}
+          <span className="ml-auto flex-none pl-2 tabular-nums" data-task-age="" data-task-whole="">
+            {W.createdAge(ageOf(task.createdAt, now))}
+          </span>
+        </span>
+        {dates}
+      </span>
+    );
+  return (
+    <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
+      <span className="mr-2 min-w-0 truncate" data-task-who="">
+        {who}
+      </span>
+      <span data-task-age="" className="ml-auto min-w-0 shrink-[1000] truncate tabular-nums">
+        {W.createdAge(ageOf(task.createdAt, now))}
+      </span>
+      {dates}
     </span>
   );
 }
@@ -375,9 +452,9 @@ export function ReadNote(props: { read: BoardUnreadableRead } | { trouble: 'unav
 // A part's lines at the list's head (H7's KS3, KS10, S17): nothing is kept of it, or its copy is behind and its tasks
 // switched off; and, beside other parts, that the read of the shown tab's tasks failed, whether or not a read of them
 // was had before. A board of one says a failed read in the list's place instead
-function partLines(part: ListPart, many: boolean, now: number, tab: BoardTab): { ref: string; note: string; text: string; exact?: string }[] {
+function partLines(part: ListPart, many: boolean, now: number, tab: BoardTab, filter: string | null): { ref: string; note: string; text: string; exact?: string }[] {
   const { machine, copy } = part;
-  if (machine === null) return [];
+  if (machine === null || (filter !== null && filter !== machine.ref)) return []; // a Mac filtered out says nothing over another's rows (ux-wave)
   const { ref, name } = machine;
   const lines: { ref: string; note: string; text: string; exact?: string }[] = [];
   if (copy !== null && copy.gone) lines.push({ ref, note: 'gone', text: W.partGone(name) });
@@ -422,10 +499,15 @@ export function TaskList(props: TaskListProps) {
   };
   const stubRowOf = (row: StubRow) => <StubItem key={row.key} stub={row.stub} rowKey={row.key} machine={parts[row.part]!.machine?.ref ?? null} mac={macOf(row)} chosen={chosen === row.key} onRow={onRow} hrefOf={hrefOf} />;
   // KS4: a task the owner already closed by a press, in its age's place
-  const waitingWords = (row: TaskRow): string | null => {
+  const waitingWords = (row: TaskRow): WaitingWords | null => {
     const name = parts[row.part]!.machine?.name;
     if (row.awaiting === null || name === undefined) return null;
-    return row.awaiting === 'waiting' ? W.waitingFor(name) : W.appliedUpdating(name);
+    return row.awaiting === 'waiting' ? W.waitingRow(name) : row.awaiting === 'handed' ? W.handedRow(name) : W.appliedRow(name);
+  };
+  // a press of the owner's that still needs them, on its row (ux-wave)
+  const flagOf = (row: TaskRow): string | null => {
+    const flag = parts[row.part]!.flags?.get(row.task.id);
+    return flag === undefined ? null : flag === 'not-applied' ? W.notAppliedRow : W.notConfirmedRow;
   };
 
   const headingsOf = (headings: readonly Heading[]) =>
@@ -441,7 +523,7 @@ export function TaskList(props: TaskListProps) {
           <span className="font-normal tracking-normal tabular-nums">{heading.count}</span>
         </h3>
         <ul aria-label={W.classes[heading.class]} className="m-0 flex list-none flex-col gap-px p-0">
-          {heading.rows.map((row) => rowOf(row, <OpenSecond task={row.task} now={now} mac={macOf(row)} waiting={waitingWords(row)} />))}
+          {heading.rows.map((row) => rowOf(row, <OpenSecond task={row.task} now={now} mac={macOf(row)} waiting={waitingWords(row)} flag={flagOf(row)} />))}
           {heading.stubs.map(stubRowOf)}
         </ul>
       </section>
@@ -463,9 +545,16 @@ export function TaskList(props: TaskListProps) {
       <>
         {headingsOf(open.headings)}
         {open.loose.length > 0 && (
-          <ul data-task-stubs="" className="m-0 flex list-none flex-col gap-px p-0">
-            {open.loose.map(stubRowOf)}
-          </ul>
+          // KS8 (ux-wave): the stubs that are no blocking task's, under a heading of their own after the class headings
+          <section className="flex min-w-0 flex-col" data-task-group="stubs">
+            <h3 className={HEADING}>
+              {W.stubsHeading}
+              <span className="font-normal tracking-normal tabular-nums">{open.loose.length}</span>
+            </h3>
+            <ul data-task-stubs="" aria-label={W.stubsHeading} className="m-0 flex list-none flex-col gap-px p-0">
+              {open.loose.map(stubRowOf)}
+            </ul>
+          </section>
         )}
       </>
     );
@@ -508,7 +597,7 @@ export function TaskList(props: TaskListProps) {
   };
 
   const troubled = parts.filter((part) => part.trouble !== null && part.board !== null);
-  const heads = parts.flatMap((part) => partLines(part, many, now, tab));
+  const heads = parts.flatMap((part) => partLines(part, many, now, tab, machine));
   // KS9: what a part could not draw, one line each at the list's foot
   const feet = parts.flatMap((part) => {
     if (part.machine === null) return [];

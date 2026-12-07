@@ -12,6 +12,7 @@ import type { PressStanding, StorePress } from '@shared/store-host/host';
 import type { BoardActLine } from '@shared/task-board/model';
 import { verdictOfReceipt } from '@shared/task-board/presses';
 import { BOARD_WORDS as W } from './copy';
+import { shortDayOf } from './words';
 
 type Answered = Extract<PressStanding, { state: 'answered' }>;
 
@@ -21,9 +22,10 @@ export type DrawnPress =
   | { is: 'unknown'; key: string; line: BoardActLine }
   | { is: 'not-applied'; key: string; line: BoardActLine | null; reason: string };
 
-/** Why an answered press was not applied, in KS7's words for `mac`; `applied` where it was (an undefer's `open`
- *  among them, which says nothing); null where the answer names no act this card can draw it for. `task`: the id. */
-export function notAppliedWhy(standing: Answered, line: BoardActLine | null, mac: string, task: string): string | 'applied' | null {
+/** Why an answered press was not applied, in KS7's words for `mac`, each leading with "Not applied:"; `applied` where it
+ *  was (an undefer's `open` among them, which says nothing); null where the answer names no act this card can draw it
+ *  for. `task`: the id; `now`: what a day the line names is written against. */
+export function notAppliedWhy(standing: Answered, line: BoardActLine | null, mac: string, task: string, now: number = Date.now()): string | 'applied' | null {
   const words = W.notApplied;
   if ('end' in standing) {
     if (line === null) return null; // the hub's end names no act (S7)
@@ -38,7 +40,7 @@ export function notAppliedWhy(standing: Answered, line: BoardActLine | null, mac
       case 'switched-off':
         return standing.detail === 'no-record' ? words['no-record'](mac) : words['switched-off'](mac);
       case 'file-missing':
-        return W.fileMissing;
+        return words.fileMissing;
       default:
         return words[standing.refusal](mac);
     }
@@ -49,27 +51,28 @@ export function notAppliedWhy(standing: Answered, line: BoardActLine | null, mac
   if (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open')) return 'applied';
   switch (verdict.verdict) {
     case 'stale':
-      return W.stale[verdict.act];
+      return words.stale[verdict.act];
     case 'closed':
       return words.closed(mac);
     case 'unknown':
       return words.unknownTask(mac);
     case 'open':
-      return W.second.open(task); // a reopen of a task already open
+      return words.open(task); // a reopen of a task already open
     case 'refused':
-      return verdict.reason === 'file-missing' ? W.fileMissing : verdict.reason === 'too-many-open' ? W.tooManyOpen : verdict.reason === 'until-past' ? W.untilPast : W.keyReused;
+      if (verdict.reason === 'until-past') return words.untilPast(line?.act === 'defer' && line.until !== null ? shortDayOf(line.until, now) : null);
+      return verdict.reason === 'file-missing' ? words.fileMissing : verdict.reason === 'too-many-open' ? words.tooManyOpen : words.keyReused;
   }
 }
 
 /** What a card draws of `press`, or null for nothing. `kept`: what the memory keeps of it (S4). */
-export function drawnPress(press: StorePress<BoardActLine>, mac: string, task: string, kept: 'folded' | 'closed' | undefined): DrawnPress | null {
+export function drawnPress(press: StorePress<BoardActLine>, mac: string, task: string, kept: 'folded' | 'closed' | undefined, now: number = Date.now()): DrawnPress | null {
   const line = press.lines?.[0] ?? null;
   if (line?.act === 'seen') return null;
   const { standing } = press;
   if (standing.state === 'waiting' || standing.state === 'handed') return line === null ? null : { is: 'open', key: press.key, line, cancel: standing.state === 'waiting' };
   if (standing.state === 'unknown') return line === null ? null : { is: 'unknown', key: press.key, line };
   if (kept !== 'folded') return null;
-  const reason = notAppliedWhy(standing, line, mac, task);
+  const reason = notAppliedWhy(standing, line, mac, task, now);
   return reason === null || reason === 'applied' ? null : { is: 'not-applied', key: press.key, line, reason };
 }
 

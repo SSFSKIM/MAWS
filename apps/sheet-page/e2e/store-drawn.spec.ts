@@ -37,20 +37,49 @@ function withoutGate(options: PluginOption[]): { plugins: PluginOption[]; droppe
   return { plugins: walk(options), dropped };
 }
 
+// The page's own build warns of four things the harness's build meets too, and nothing else of them is let through:
+// Lightning CSS, under Tailwind, of the renderer's two `::highlight(…)` rules (transcript.css), which it does not know,
+// printed to the console as one message; and Rollup of the two comments in zod's sources it cannot place.
+const KNOWN_CSS = /^Found 2 warnings while optimizing generated CSS:/;
+const KNOWN_CSS_ISSUE = /\^-- 'highlight' is not recognized as a valid pseudo-element/g;
+const KNOWN_ROLLUP = [/[\\/]node_modules[\\/]zod[\\/]v4[\\/]core[\\/]util\.js$/, /[\\/]node_modules[\\/]zod[\\/]v4[\\/]core[\\/]regexes\.js$/];
+// eslint-disable-next-line no-control-regex
+const plain = (text: string) => text.replace(/\u001b\[[0-9;]*m/g, '');
+
 async function buildHarness(outDir: string): Promise<void> {
   const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, resolve(PAGE, 'vite.config.ts'), PAGE, 'warn');
   if (loaded === null) throw new Error('the page has no Vite configuration');
   const { config } = loaded;
   const { plugins, dropped } = withoutGate(config.plugins ?? []);
   expect(dropped, `the page's configuration holds ${GATE} once`).toBe(1);
-  await build({
-    ...config,
-    configFile: false,
-    root: HARNESS,
-    logLevel: 'error', // its warnings are the page's own build's, which the same job prints
-    plugins,
-    build: { ...config.build, outDir, emptyOutDir: true, chunkSizeWarningLimit: 1e6, rollupOptions: { ...config.build?.rollupOptions, input: resolve(HARNESS, 'index.html') } },
-  });
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    const text = args.length === 1 && typeof args[0] === 'string' ? plain(args[0]) : null;
+    if (text !== null && KNOWN_CSS.test(text) && text.match(KNOWN_CSS_ISSUE)?.length === 2) return;
+    warn(...args);
+  };
+  try {
+    await build({
+      ...config,
+      configFile: false,
+      root: HARNESS,
+      logLevel: 'warn',
+      plugins,
+      build: {
+        ...config.build,
+        outDir,
+        emptyOutDir: true,
+        chunkSizeWarningLimit: 1e6,
+        rollupOptions: {
+          ...config.build?.rollupOptions,
+          input: resolve(HARNESS, 'index.html'),
+          onwarn: (warning, next) => (warning.code === 'INVALID_ANNOTATION' && KNOWN_ROLLUP.some((path) => path.test(warning.id ?? '')) ? undefined : next(warning)),
+        },
+      },
+    });
+  } finally {
+    console.warn = warn;
+  }
 }
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.json': 'application/json' };
@@ -122,7 +151,27 @@ const question = (page: Page, id: string) => page.locator(`[data-sheet-question=
 const into = async (locator: Locator) => locator.scrollIntoViewIfNeeded();
 
 const DONE_NOTE = 'Signed in and the dashboard loads.';
-const STALE_DONE = 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.';
+const CHANGED_BODY = 'then confirm the second factor on your phone';
+const STALE_DONE = 'Not applied: the task changed before your Done arrived. Your note is kept. Read the task again, then choose Done.';
+const WAITING = 'Sent · waiting for studio';
+const HANDED = 'Sent · studio has it';
+
+/** Every part of the rows' second lines that stands whole or not at all (the age, the session's state word, a waiting
+ *  row's Mac part) stands whole inside its line box, on the line's baseline, or out of view below it, never cut. */
+async function wholes(page: Page): Promise<void> {
+  const drawn = await page.locator('[data-task-whole]').evaluateAll((parts) =>
+    parts.flatMap((element) => {
+      const box = element.closest('[data-task-line]')!.getBoundingClientRect();
+      const words = element.getBoundingClientRect();
+      const who = element.closest('[data-task-line]')!.querySelector('[data-task-who]')!.getBoundingClientRect();
+      if (words.top >= box.bottom - 0.5) return []; // out of view
+      const whole = words.left >= box.left - 0.5 && words.right <= box.right + 0.5;
+      const level = Math.abs(words.top - who.top) <= 0.5;
+      return whole && level ? [] : [`${element.textContent}: ${whole ? 'off the line' : 'cut'}`];
+    }),
+  );
+  expect(drawn, 'no part that stands whole is cut or off the line').toEqual([]);
+}
 
 for (const width of ['wide', 'narrow'] as const) {
   const wide = width === 'wide';
@@ -134,9 +183,14 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(row(page, 't1', LOFT)).toContainText('Renew the backup drive’s key');
       await expect(row(page, 't1', STUDIO).locator('[data-task-mac]')).toHaveText('studio · ');
       await expect(page.locator('[data-task-part="behind"]')).toHaveText(['studio · copy from 2h ago']);
-      await expect(page.locator('[data-task-part="private"], [data-task-part="unread"]')).toHaveText(['2 more on loft, from private sessions', '1 task on loft cannot be read by this version.']);
+      await expect(page.locator('[data-task-part="private"], [data-task-part="unread"]')).toHaveText(['2 more on loft, from private sessions', '1 task on loft can’t be shown here. Open it on loft.']);
       await expect(page.locator('[data-task-row] [data-task-behind]')).toHaveCount(0); // on no row
-      if (wide) await expect(card(page).locator('[data-task-behind]')).toHaveText('studio · copy from 2h ago');
+      await wholes(page);
+      if (wide) {
+        await expect(card(page).locator('[data-task-card-mac]')).toHaveText('studio'); // the card names its Mac: there are two
+        await expect(card(page).locator('[data-task-behind]')).toHaveText('studio · copy from 2h ago');
+        await expect(cardButton(page, 'Defer')).toBeVisible(); // a writable part whose set takes a deferral offers it (S14)
+      }
     };
 
     test('1: the list of two machines, a part behind and a private count, in both themes', async ({ page }) => {
@@ -151,6 +205,7 @@ for (const width of ['wide', 'narrow'] as const) {
       await open(page, width, 'filter', { list: !wide });
       const filter = page.locator('[data-task-view="machine"]');
       await expect(filter).toHaveText('All Macs');
+      await expect(page.locator('[data-task-part="behind"]')).toHaveText(['studio · copy from 2h ago']);
       await filter.click();
       await expect(page.getByRole('menuitemradio')).toHaveText(['All Macs', 'studio', 'loft']);
       await shot(page, width, 'light', 2, 'mac-filter-open');
@@ -160,102 +215,189 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(row(page, 't1', STUDIO)).toHaveCount(0);
       await expect(row(page, 't1', LOFT)).toBeVisible();
       await expect(page.locator('[data-task-hidden]')).toContainText('2 of 5 shown');
+      await expect(page.locator('[data-task-part="behind"]')).toHaveCount(0); // studio's copy is behind, and studio is not shown
       if (wide) await expect(card(page)).toContainText('Renew the backup drive’s key');
       await shot(page, width, 'light', 2, 'mac-filter-chosen');
     });
 
-    /** 3, 4: studio's t1 drawn waiting in its row, out of its tab's and its heading's count. */
-    const waitingRow = async (page: Page) => {
+    /** 3, 4: a waiting row's words stand inside the row with the dates after them: "Sent · waiting" never cut, and the
+     *  words' Mac part ("for ‹Mac›") whole or left out whole (ux-wave). Answers whether that part is shown. */
+    const standsWhole = async (waiting: Locator, words: string): Promise<boolean> => {
+      await expect(waiting.locator('[data-task-age]')).toHaveText(words);
+      const drawn = await waiting.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const within = (rect: DOMRect) => rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5;
+        const room = element.querySelector('[data-task-line]')!.getBoundingClientRect();
+        const lead = element.querySelector('[data-task-awaiting-lead]')!;
+        const mac = element.querySelector('[data-task-awaiting-mac]')!.getBoundingClientRect();
+        const due = element.querySelector('[data-task-due]');
+        return {
+          lead: within(lead.getBoundingClientRect()) && lead.getBoundingClientRect().top < room.bottom - 0.5 && lead.getBoundingClientRect().right <= room.right + 0.5,
+          due: due === null || within(due.getBoundingClientRect()),
+          macShown: mac.top < room.bottom - 0.5,
+          macWhole: mac.top >= room.bottom - 0.5 || (mac.right <= room.right + 0.5 && within(mac)),
+        };
+      });
+      expect(drawn.lead, '"Sent · waiting" stands whole inside the row').toBe(true);
+      expect(drawn.due, 'the due date stands inside the row').toBe(true);
+      expect(drawn.macWhole, 'the words\' Mac part is whole or out of view').toBe(true);
+      return drawn.macShown;
+    };
+    /** 3, 4: studio's t1 drawn waiting (or handed) in its row, out of its tab's and its heading's count. */
+    const waitingRow = async (page: Page, words: string) => {
       await expect(row(page, 't1', STUDIO)).toHaveAttribute('data-task-waiting', /.*/);
-      const words = row(page, 't1', STUDIO).locator('[data-task-age]');
-      await expect(words).toHaveText('Sent · waiting for studio');
-      expect(await words.evaluate((element) => element.scrollWidth <= element.clientWidth), 'the words stand whole').toBe(true);
+      expect(await standsWhole(row(page, 't1', STUDIO), words), 'with room for it, the words name the Mac').toBe(true);
+      await wholes(page);
       await expect(openTab(page)).toHaveText('Open4');
       await expect(page.locator('[data-task-group="blocking"] h3')).toHaveText(/Blocking1$/);
     };
-    /** 3, 4: the waiting Done above the card's acts, with what was sent; Cancel while it waits; no closing act. */
-    const waitingCard = async (page: Page, cancel: boolean) => {
+    /** 3, 4: the waiting (or handed) Done above the card's acts, with what was sent; Take back while it waits at the hub;
+     *  no closing act, the field a comment's, and no word of what the asker hears at once while the Done is out. */
+    const waitingCard = async (page: Page, handed: boolean) => {
       const line = card(page).locator('[data-task-press-is="open"]');
       await expect(line).toContainText('Done');
       await expect(line).toContainText(DONE_NOTE);
-      await expect(line.locator('[data-task-press-standing]')).toHaveText('Sent · waiting for studio');
-      await expect(line.getByRole('button', { name: 'Cancel' })).toHaveCount(cancel ? 1 : 0);
-      for (const name of ['Done', 'Decline', 'Dismiss']) await expect(cardButton(page, name)).toHaveCount(0);
+      await expect(line.locator('[data-task-press-standing]')).toHaveText(handed ? HANDED : WAITING);
+      await expect(line.getByRole('button', { name: 'Take back' })).toHaveCount(handed ? 0 : 1);
+      for (const name of ['Done', 'Decline', 'Defer', 'Dismiss']) await expect(cardButton(page, name)).toHaveCount(0);
       await expect(cardButton(page, 'Comment')).toBeVisible();
       await expect(note(page)).toHaveValue('');
+      await expect(note(page)).toHaveAttribute('placeholder', 'A comment');
+      await expect(card(page).locator('[data-task-sentence]')).toHaveCount(0);
       await into(line);
     };
 
-    test('3: a waiting Done’s row and card, with Cancel, and its counts, the card in both themes', async ({ page }) => {
+    test('3: a waiting Done’s row and card, with Take back, and its counts, the card in both themes', async ({ page }) => {
       if (wide) {
         for (const look of ['light', 'dark'] as const) {
           await open(page, width, 'waiting', { look });
-          await waitingRow(page);
-          await waitingCard(page, true);
+          await waitingRow(page, WAITING);
+          await waitingCard(page, false);
           await shot(page, width, look, 3, 'waiting-done');
         }
         return;
       }
       await open(page, width, 'waiting', { list: true });
-      await waitingRow(page);
+      await waitingRow(page, WAITING);
       await shot(page, width, 'light', 3, 'waiting-done-row');
       await row(page, 't1', STUDIO).locator('a, button').first().click();
-      await waitingCard(page, true);
+      await waitingCard(page, false);
       await shot(page, width, 'light', 3, 'waiting-done-card');
       await open(page, width, 'waiting', { look: 'dark' });
-      await waitingCard(page, true);
+      await waitingCard(page, false);
       await shot(page, width, 'dark', 3, 'waiting-done-card');
     });
 
-    test('4: the same Done, handed: the same words and no Cancel', async ({ page }) => {
-      await open(page, width, 'handed');
-      if (wide) await waitingRow(page);
-      await waitingCard(page, false);
-      await shot(page, width, 'light', 4, wide ? 'handed-done' : 'handed-done-card');
+    test('3: a waiting Done on a task with a due date, on a Mac with a long name: the words and the date stand whole in the row', async ({ page }) => {
+      await open(page, width, 'waiting-due', { list: true });
+      const waiting = row(page, 't2', 'work-macbook-0000000c3');
+      await expect(waiting).toHaveAttribute('data-task-waiting', /.*/);
+      await expect(waiting.locator('[data-task-mac]')).toHaveText('work-macbook-pro · ');
+      await expect(waiting.locator('[data-task-due]')).toHaveText(/^due Jan 5/);
+      const named = await standsWhole(waiting, 'Sent · waiting for work-macbook-pro');
+      if (wide) expect(named, 'in the 340 px list the words’ Mac part gives way').toBe(false);
+      await wholes(page);
+      await shot(page, width, 'light', 3, 'waiting-done-due-long-mac-name');
     });
 
-    test('5: an arrival not known: the sentence and Send again, and no other act', async ({ page }) => {
+    test('4: the same Done, handed: its row and counts, its Mac’s words and no Take back', async ({ page }) => {
+      if (wide) {
+        await open(page, width, 'handed');
+        await waitingRow(page, HANDED);
+        await waitingCard(page, true);
+        await shot(page, width, 'light', 4, 'handed-done');
+        return;
+      }
+      await open(page, width, 'handed', { list: true });
+      await waitingRow(page, HANDED);
+      await shot(page, width, 'light', 4, 'handed-done-row');
+      await row(page, 't1', STUDIO).locator('a, button').first().click();
+      await waitingCard(page, true);
+      await shot(page, width, 'light', 4, 'handed-done-card');
+    });
+
+    /** 5 to 7: a row whose press still needs the owner says so in its age's place, in the accent. */
+    const flagged = async (page: Page, words: string) => {
+      await expect(row(page, 't1', STUDIO).locator('[data-task-flag]')).toHaveText(words);
+      await expect(row(page, 't1', STUDIO).locator('[data-task-awaiting-lead]')).toHaveClass(/text-accent/);
+    };
+
+    test('5: an arrival not known: the sentence and Send again, and no other act or field', async ({ page }) => {
+      if (!wide) {
+        await open(page, width, 'unknown', { list: true });
+        await flagged(page, 'Not confirmed');
+        await shot(page, width, 'light', 5, 'arrival-not-known-row');
+      }
       await open(page, width, 'unknown');
+      if (wide) await flagged(page, 'Not confirmed');
       const line = card(page).locator('[data-task-press-is="unknown"]');
-      await expect(line).toContainText('It is not known whether this reached the hub. If it did, studio applies it as usual.');
+      await expect(line).toContainText('The connection dropped, so it is not known whether this was sent. Sending again is safe.');
       await expect(line).toContainText(DONE_NOTE);
       await expect(line.getByRole('button', { name: 'Send again' })).toBeVisible();
-      for (const name of ['Done', 'Decline', 'Comment']) await expect(cardButton(page, name)).toHaveCount(0);
+      for (const name of ['Done', 'Decline', 'Defer', 'Comment']) await expect(cardButton(page, name)).toHaveCount(0);
+      await expect(card(page).locator('textarea')).toHaveCount(0);
+      await expect(card(page).locator('[data-task-sentence]')).toHaveCount(0);
       await expect(card(page)).not.toContainText('Not sent');
       if (wide) await expect(openTab(page)).toHaveText('Open5'); // still the owner's to do
       await into(line);
-      await shot(page, width, 'light', 5, 'arrival-not-known');
+      await shot(page, width, 'light', 5, wide ? 'arrival-not-known' : 'arrival-not-known-card');
     });
 
-    /** 6, 7: a press not applied as a note above the task, with its reason and what was sent, and the task counted again. */
-    const notApplied = async (page: Page, reason: string, sent: string, field: string, putBack: boolean) => {
+    /** 6, 7: a press not applied as a note above the task, with its reason, what was sent where the field does not hold
+     *  it already (`sent` null: the field holds it), Use this note where the field holds other words, and the task
+     *  counted again, the owner's to act on, its row flagged. */
+    const notApplied = async (page: Page, reason: string | RegExp, sent: string | null, field: string) => {
       const shown = card(page).locator('[data-task-press-note]');
-      await expect(shown).toContainText(reason);
-      await expect(shown.locator('[data-task-press-sent]')).toHaveText(sent);
+      if (typeof reason === 'string') await expect(shown).toContainText(reason);
+      else await expect(shown.locator('p').first()).toHaveText(reason);
+      if (sent === null) await expect(shown.locator('[data-task-press-sent]')).toHaveCount(0);
+      else await expect(shown.locator('[data-task-press-sent]')).toHaveText(sent);
       await expect(shown.getByRole('button', { name: 'Close' })).toBeVisible();
-      await expect(shown.getByRole('button', { name: 'Put it back' })).toHaveCount(putBack ? 1 : 0);
+      await expect(shown.getByRole('button', { name: 'Use this note' })).toHaveCount(sent !== null && field !== '' ? 1 : 0);
       await expect(note(page)).toHaveValue(field);
-      if (wide) await expect(openTab(page)).toHaveText('Open5');
+      await expect(cardButton(page, 'Done')).toBeVisible();
+      await expect(cardButton(page, 'Defer')).toBeVisible();
+      if (wide) {
+        await expect(openTab(page)).toHaveText('Open5');
+        await flagged(page, 'Not applied');
+      }
       await into(shown);
     };
 
     test('6: a Done not applied as stale, its note given back to the empty field (in both themes) or offered over other words; one refused read-only', async ({ page }) => {
+      if (!wide) {
+        await open(page, width, 'stale-given-back', { list: true });
+        await flagged(page, 'Not applied');
+        await shot(page, width, 'light', 6, 'stale-row');
+      }
       for (const look of ['light', 'dark'] as const) {
         await open(page, width, 'stale-given-back', { look });
-        await notApplied(page, STALE_DONE, `Done ${DONE_NOTE}`, DONE_NOTE, false);
+        await notApplied(page, STALE_DONE, null, DONE_NOTE);
+        await expect(card(page)).toContainText(CHANGED_BODY); // the task as it now reads, under the note
         await shot(page, width, look, 6, 'stale-note-given-back');
       }
       await open(page, width, 'stale-other-words');
-      await notApplied(page, STALE_DONE, `Done ${DONE_NOTE}`, 'The console asks for a second factor now.', true);
+      await notApplied(page, STALE_DONE, `Done ${DONE_NOTE}`, 'The console asks for a second factor now.');
+      await expect(card(page)).toContainText(CHANGED_BODY);
       await shot(page, width, 'light', 6, 'stale-other-words-in-field');
+
+      // refused read-only, and set read-only since: state 9's card under the note, no field, so what was sent is shown
       await open(page, width, 'refused-read-only');
-      await notApplied(page, 'Not applied: studio is set read-only.', `Done ${DONE_NOTE}`, DONE_NOTE, false);
+      const shown = card(page).locator('[data-task-press-note]');
+      await expect(shown).toContainText('Not applied: studio is set read-only.');
+      await expect(shown.locator('[data-task-press-sent]')).toHaveText(`Done ${DONE_NOTE}`);
+      await expect(shown.getByRole('button', { name: 'Use this note' })).toHaveCount(0);
+      await expect(card(page).locator('[data-task-cannot]')).toHaveText('Nothing can be sent to studio from here: it is set read-only.');
+      for (const name of ['Done', 'Decline', 'Defer', 'Comment']) await expect(cardButton(page, name)).toHaveCount(0);
+      await expect(card(page).locator('textarea')).toHaveCount(0);
+      await into(shown);
       await shot(page, width, 'light', 6, 'refused-read-only');
     });
 
     test('7: a deferral refused until-past, and Later from a copy', async ({ page }) => {
       await open(page, width, 'until-past');
-      await notApplied(page, 'That day has already come. Pick a later one.', 'Defer After the printer reopens.', 'After the printer reopens.', false);
+      // the day the Defer named, as the app writes a date; the field holds the note, so the sent line is not drawn
+      await notApplied(page, /^Not applied: Dec 1(, 2026)? has already come\. Pick a later day\.$/, null, 'After the printer reopens.');
       await shot(page, width, 'light', 7, 'defer-refused-until-past');
 
       await open(page, width, 'later', { list: !wide });
@@ -274,9 +416,11 @@ for (const width of ['wide', 'narrow'] as const) {
     test('8: a stub’s row and card, a blocking one’s among them', async ({ page }) => {
       const rows = async () => {
         await expect(page.locator('[data-task-group="blocking"] [data-task-stub="t12"]')).toContainText('Reconcile the year’s receipts');
-        await expect(page.locator('[data-task-stubs] [data-task-stub="t14"]')).toContainText('Read the long import log');
+        await expect(page.locator('[data-task-group="stubs"] [data-task-stub="t14"]')).toContainText('Read the long import log');
+        await expect(page.locator('[data-task-group="stubs"] h3')).toHaveText(/^Too large to show1$/); // after the class headings
+        await expect(page.locator('[data-task-group]').last()).toHaveAttribute('data-task-group', 'stubs');
         await expect(page.locator('[data-task-group="blocking"] h3')).toHaveText(/Blocking3$/);
-        await expect(page.locator('[data-task-stub="t12"] [data-task-mac]')).toHaveText('studio'); // its Mac alone, nothing after it
+        await expect(page.locator('[data-task-stub="t12"] [data-task-stub-line]')).toHaveText('studio · too large to show here');
       };
       const stubCard = async () => {
         await expect(card(page)).toContainText('Reconcile the year’s receipts');
@@ -299,12 +443,13 @@ for (const width of ['wide', 'narrow'] as const) {
     test('9: a read-only part’s card, and a part that is gone', async ({ page }) => {
       await open(page, width, 'read-only');
       await expect(card(page).locator('[data-task-cannot]')).toHaveText('Nothing can be sent to studio from here: it is set read-only.');
-      for (const name of ['Done', 'Decline', 'Comment']) await expect(cardButton(page, name)).toHaveCount(0);
+      for (const name of ['Done', 'Decline', 'Defer', 'Comment']) await expect(cardButton(page, name)).toHaveCount(0);
+      await expect(card(page).locator('textarea')).toHaveCount(0);
       await into(card(page).locator('[data-task-cannot]'));
       await shot(page, width, 'light', 9, 'read-only-card');
 
       await open(page, width, 'gone', { list: !wide });
-      await expect(page.locator(`[data-task-part="gone"][data-task-machine="${LOFT}"]`)).toHaveText('Nothing is kept of loft: it has not been heard from for 30 days.');
+      await expect(page.locator(`[data-task-part="gone"][data-task-machine="${LOFT}"]`)).toHaveText('loft is not shown: not heard from for 30 days. It is shown again once loft is on and online.');
       await expect(page.locator(`[data-task-part="behind"][data-task-machine="${LOFT}"]`)).toHaveCount(0);
       await expect(row(page, 't1', STUDIO)).toBeVisible();
       await shot(page, width, 'light', 9, 'part-gone');
@@ -312,10 +457,11 @@ for (const width of ['wide', 'narrow'] as const) {
   });
 
   test.describe(`${width}: the sheet and the overview`, () => {
-    /** 10: the answer to q2 read back from its press, F4's words in the place of "Queued…", Take back and no Edit. */
-    const sheetWaiting = async (page: Page) => {
+    /** 10: the answer to q2 read back from its press, F4's words (or its Mac's, handed) in the place of "Queued…", Take
+     *  back and no Edit. */
+    const sheetWaiting = async (page: Page, words: string) => {
       const q2 = question(page, 'q2');
-      await expect(q2).toContainText('Sent · waiting for studio');
+      await expect(q2).toContainText(words);
       await expect(q2).toContainText('No');
       await expect(q2.getByRole('button', { name: 'Take back' })).toBeVisible();
       await expect(q2.getByRole('button', { name: 'Edit' })).toHaveCount(0);
@@ -325,11 +471,11 @@ for (const width of ['wide', 'narrow'] as const) {
     test('10: a sheet’s waiting answer (in both themes) and one handed', async ({ page }) => {
       for (const look of ['light', 'dark'] as const) {
         await open(page, width, 'sheet-waiting', { look });
-        await sheetWaiting(page);
+        await sheetWaiting(page, WAITING);
         await shot(page, width, look, 10, 'sheet-answer-waiting');
       }
       await open(page, width, 'sheet-handed');
-      await sheetWaiting(page);
+      await sheetWaiting(page, HANDED);
       await shot(page, width, 'light', 10, 'sheet-answer-handed');
     });
 
@@ -337,7 +483,7 @@ for (const width of ['wide', 'narrow'] as const) {
       await open(page, width, 'sheet-not-applied');
       const shown = page.locator('[data-sheet-note="desk-3301a001"]');
       await expect(shown).toContainText('Not applied: already answered at studio');
-      await expect(shown.locator('[data-sheet-sent-answer]')).toContainText('OAuth');
+      await expect(shown.locator('[data-sheet-sent-answer]')).toHaveText('Auth method → OAuth'); // the question named
       await expect(question(page, 'q1')).toHaveCount(0);
       await expect(question(page, 'q2')).toBeVisible();
       await shot(page, width, 'light', 11, 'sheet-answer-not-applied');
@@ -362,7 +508,8 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(login.first()).toHaveAttribute('href', `/machines/${STUDIO}/s/5eed0000-0000-4000-8000-000000000002`);
       await expect(login.last()).toHaveAttribute('href', `/machines/${LOFT}/s/5eed0000-0000-4000-8000-000000000002`);
       await expect(page.locator('li[data-sheet-stub]')).toContainText('Winter timetable import');
-      await expect(page.locator('li[data-sheet-stub]')).toContainText('Too large to show here.');
+      await expect(page.locator('li[data-sheet-stub]')).toContainText('Too large to show here');
+      await expect(page.locator('li[data-sheet-stub]')).not.toContainText('here.');
       await expect(page.locator('[data-sheet-overview-line="head"]')).toHaveText(['studio · copy from 2h ago']);
       await expect(page.locator('[data-sheet-overview-line="foot"]')).toHaveText(['2 more on studio, from private sessions']);
       await shot(page, width, 'light', 12, 'overview-two-macs');

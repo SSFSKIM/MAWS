@@ -242,7 +242,8 @@ describe('a waiting press (S6; KS4, KS5; clause 4)', () => {
   it('draws an applied Done the copy does not show yet the same way, in its own words', () => {
     const applied: PressStanding = { key: 'p', state: 'answered', at: ago(1000), receipt: { v: 1, key: KEY, act: 'done', verdict: 'applied', task: 't7', revision: 4, state: 'done', outcome: 't7.9', told: 'now' }, verdicts: {} };
     render(<Surface parts={[studio([pressOf(null, applied, 't7')]), part(LOFT, [T3_LOFT])]} />);
-    expect(rowOf('t7', STUDIO).querySelector('[data-task-age]')!.textContent).toBe('Applied on studio · updating');
+    expect(rowOf('t7', STUDIO).querySelector('[data-task-age]')!.textContent).toBe('Applied on studio');
+    expect(rowOf('t7', STUDIO).querySelector('[data-task-awaiting-tail]')!.textContent).toBe(' · updating'); // after the words' Mac part, kept when that gives way
     expect(screen.getByRole('tab', { name: /Open/ }).textContent).toBe('Open2');
   });
 
@@ -252,27 +253,28 @@ describe('a waiting press (S6; KS4, KS5; clause 4)', () => {
     expect(screen.getByRole('tab', { name: /Open/ }).textContent).toBe('Open3');
   });
 
-  it('draws a waiting Done on its card above the acts, with what was sent and a Cancel, and Done, Decline and Dismiss off', () => {
+  it('draws a waiting Done on its card above the acts, with what was sent and a Take back, and Done, Decline and Dismiss off', () => {
     wide();
     render(<Surface parts={[studio([pressOf(done('paid it'), { state: 'waiting' })]), part(LOFT, [T3_LOFT])]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     const line = card().querySelector('[data-task-press-is="open"]') as HTMLElement;
     expect(line.textContent).toContain('Done');
     expect(line.textContent).toContain('paid it');
     expect(line.querySelector('[data-task-press-standing]')!.textContent).toBe('Sent · waiting for studio');
-    expect(within(line).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(within(line).getByRole('button', { name: 'Take back' })).toBeTruthy();
     expect(button('Done')).toBeNull();
     expect(button('Decline')).toBeNull();
     expect(button('Dismiss')).toBeNull();
     expect(button('Comment')).not.toBeNull();
-    expect(within(card()).getByRole('textbox')).toBeTruthy();
+    expect(within(card()).getByRole('textbox').getAttribute('placeholder')).toBe('A comment'); // Comment its one act
+    expect(card().querySelector('[data-task-sentence]')).toBeNull(); // nothing is heard at once while the Done is out
   });
 
-  it('offers no Cancel once the press is handed, with the same words', () => {
+  it('offers no Take back once the press is handed, in its Mac’s words', () => {
     wide();
     render(<Surface parts={[studio([pressOf(done(), { state: 'handed' })]), part(LOFT, [T3_LOFT])]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     const line = card().querySelector('[data-task-press-is="open"]') as HTMLElement;
-    expect(line.querySelector('[data-task-press-standing]')!.textContent).toBe('Sent · waiting for studio');
-    expect(within(line).queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(line.querySelector('[data-task-press-standing]')!.textContent).toBe('Sent · studio has it');
+    expect(within(line).queryByRole('button', { name: 'Take back' })).toBeNull();
   });
 
   it('draws a waiting comment as a line of the card’s history in the same words, and the acts as they are', () => {
@@ -293,9 +295,10 @@ describe('an arrival not known (KS6)', () => {
     const host = storeBoardHost();
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host, copy: fresh(), presses: [pressOf(done(), { state: 'unknown' })] }), part(LOFT, [T3_LOFT])]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     const line = card().querySelector('[data-task-press-is="unknown"]') as HTMLElement;
-    expect(line.textContent).toContain('It is not known whether this reached the hub. If it did, studio applies it as usual.');
+    expect(line.textContent).toContain('The connection dropped, so it is not known whether this was sent. Sending again is safe.');
     expect(within(line).getByRole('button', { name: 'Send again' })).toBeTruthy();
     for (const name of ['Done', 'Decline', 'Comment']) expect(button(name)).toBeNull();
+    expect(within(card()).queryByRole('textbox')).toBeNull(); // nothing can be sent, so no field
     expect(card().textContent).not.toContain('Not sent');
   });
 });
@@ -309,9 +312,9 @@ describe('a press not applied (KS7)', () => {
     const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [pressMark(STUDIO.ref, press.key)]: 'folded' } });
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh(), presses: [press] }), part(LOFT, [T3_LOFT])]} kept={kept} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     const note = card().querySelector('[data-task-press-note]') as HTMLElement;
-    expect(note.textContent).toContain('The task changed before your Done arrived, so nothing was applied.');
+    expect(note.textContent).toContain('Not applied: the task changed before your Done arrived.');
     expect(note.querySelector('[data-task-press-sent]')!.textContent).toBe('Done paid it');
-    expect(within(note).queryByRole('button', { name: 'Put it back' })).toBeNull(); // the field holds no other words
+    expect(within(note).queryByRole('button', { name: 'Use this note' })).toBeNull(); // the field holds no other words
     expect(screen.getByRole('tab', { name: /Open/ }).textContent).toBe('Open2'); // the task counts again
     await userEvent.click(within(note).getByRole('button', { name: 'Close' }));
     expect(card().querySelector('[data-task-press-note]')).toBeNull();
@@ -325,8 +328,9 @@ describe('a press not applied (KS7)', () => {
     const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [pressMark(STUDIO.ref, press.key)]: 'folded' }, tasks: { [taskKey(STUDIO.ref, 't7')]: { ...EMPTY_TASK_MEMORY, note: 'newer words' } } });
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh(), presses: [press, other] }), part(LOFT, [T3_LOFT])]} kept={kept} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     expect(card().querySelectorAll('[data-task-press-note]')).toHaveLength(1);
-    await userEvent.click(within(card()).getByRole('button', { name: 'Put it back' }));
+    await userEvent.click(within(card()).getByRole('button', { name: 'Use this note' }));
     expect(taskMemory(kept.get(), taskKey(STUDIO.ref, 't7')).note).toBe('paid it');
+    expect(card().querySelector('[data-task-press-sent]')).toBeNull(); // the field holds it now: it is not drawn twice
   });
 });
 
@@ -353,8 +357,8 @@ describe('what a part says of itself (S17; KS9, KS10; clause 9)', () => {
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh({ private: 2 }), unread: 1 }), part(LOFT, [T3_LOFT], { host: storeBoardHost(), copy: fresh({ private: 0 }), unread: 3 })]} />);
     expect([...document.querySelectorAll('[data-task-part="private"], [data-task-part="unread"]')].map((line) => line.textContent)).toEqual([
       '2 more on studio, from private sessions',
-      '1 task on studio cannot be read by this version.',
-      '3 tasks on loft cannot be read by this version.',
+      '1 task on studio can’t be shown here. Open it on studio.',
+      '3 tasks on loft can’t be shown here. Open them on loft.',
     ]);
   });
 
@@ -368,7 +372,7 @@ describe('what a part says of itself (S17; KS9, KS10; clause 9)', () => {
   it('says at the list’s head that a part is switched off, or that nothing is kept of it', () => {
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh({ on: false }) }), part(LOFT, [T3_LOFT], { host: storeBoardHost(), copy: fresh({ gone: true, heard: ago(31 * 24 * 60 * 60_000) }) })]} />);
     expect(document.querySelector(`[data-task-part="off"][data-task-machine="${STUDIO.ref}"]`)!.textContent).toBe('Tasks are switched off on studio.');
-    expect(document.querySelector(`[data-task-part="gone"][data-task-machine="${LOFT.ref}"]`)!.textContent).toBe('Nothing is kept of loft: it has not been heard from for 30 days.');
+    expect(document.querySelector(`[data-task-part="gone"][data-task-machine="${LOFT.ref}"]`)!.textContent).toBe('loft is not shown: not heard from for 30 days. It is shown again once loft is on and online.');
     expect(document.querySelector(`[data-task-part="behind"][data-task-machine="${LOFT.ref}"]`)).toBeNull(); // gone says it all
   });
 });
@@ -446,7 +450,7 @@ describe('what the review asked of M2a (fix round 1)', () => {
     const closedT7 = pinTask({ id: 't7', state: 'done', updated: false, closed: { how: 'done', at: ago(1000), seq: 4, text: '' } });
     render(<Surface parts={[part(STUDIO, [], { host: storeBoardHost(), copy: fresh({ readOnly: true }), presses: [pressOf(done('paid it'), { state: 'handed' })] }, [closedT7]), part(LOFT, [T3_LOFT])]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     const line = card().querySelector('[data-task-press-is="open"]') as HTMLElement;
-    expect(line.querySelector('[data-task-press-standing]')!.textContent).toBe('Sent · waiting for studio');
+    expect(line.querySelector('[data-task-press-standing]')!.textContent).toBe('Sent · studio has it');
     expect(card().querySelector('[data-task-cannot]')!.textContent).toBe('Nothing can be sent to studio from here: it is set read-only.');
   });
 

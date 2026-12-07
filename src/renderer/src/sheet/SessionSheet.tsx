@@ -195,7 +195,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
             <div key={act.key} role="status" data-sheet-note={act.key} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1 pr-1 pl-2.5 text-fg">
               <span className="min-w-0 flex-1">
                 {act.note}
-                <SentAnswer draft={goneAnswer(act)} />
+                <SentAnswer draft={goneAnswer(act)} header={act.header ?? null} />
               </span>
               <NamedGlyph label={SHEET_WORDS.closeNote} onClick={() => onMemory((current) => closeNote(current, act.key))} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
                 <CloseIcon />
@@ -277,12 +277,14 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
 }
 
 // KS12: the answer a note's act sent, where its question is gone from the sheet
-function SentAnswer({ draft }: { draft: QuestionDraft | null }) {
+// KS12: the answer a note's gone question was sent, under the question's header where the act kept it (ux-wave), so the
+// note says which question it was: "Auth method → OAuth"
+function SentAnswer({ draft, header }: { draft: QuestionDraft | null; header: string | null }) {
   if (draft === null) return null;
   const head = draft.picks.length > 0 ? draft.picks.join(', ') : draft.text;
   return (
     <span data-sheet-sent-answer="" className="block text-ui-sm text-fg-muted [overflow-wrap:anywhere]">
-      → {head}
+      {header !== null && header !== '' && <span className="text-fg">{header} </span>}→ {head}
       {draft.picks.length > 0 && draft.text.trim() !== '' && <span className="block whitespace-pre-wrap">{draft.text}</span>}
     </span>
   );

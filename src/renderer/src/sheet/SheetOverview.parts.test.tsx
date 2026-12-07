@@ -60,7 +60,8 @@ describe('SheetOverview with parts', () => {
     render(<SheetOverview sessions={[]} parts={[part('studio-0000000000a1', 'studio', { sessions: [], stubs: [{ session: STUB, title: 'Fare table cleanup' }] })]} onOpen={onOpen} />);
     const row = document.querySelector<HTMLElement>('li[data-sheet-stub]')!;
     expect(row.textContent).toContain('Fare table cleanup');
-    expect(row.textContent).toContain('Too large to show here.');
+    expect(row.textContent).toContain('Too large to show here');
+    expect(row.textContent).not.toContain('here.'); // a row's words, no sentence (ux-wave)
     fireEvent.click(within(row).getByRole('button'));
     expect(onOpen).toHaveBeenCalledWith(STUB, 'studio-0000000000a1');
   });

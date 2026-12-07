@@ -45,18 +45,18 @@ export function verdictOfReceipt(receipt: Record<string, unknown>): ReceiptVerdi
 const closes = (act: string): boolean => act === 'done' || act === 'decline';
 
 /**
- * S6, as a row draws it: each task of `open` the owner's `done` or `decline` keeps out of the counts, `waiting` where its
- * press is open (waiting or handed) and its line is held, `applied` where its press was answered by a receipt that reads
+ * S6, as a row draws it: each task of `open` the owner's `done` or `decline` keeps out of the counts, `waiting` or
+ * `handed` where its press is open so and its line is held, `applied` where its press was answered by a receipt that reads
  * `applied` for one while the task stands open without the outcome that receipt names. A press of unknown arrival, an
  * open press whose lines the host does not hold, and every other answer keep nothing out.
  */
-export function awaiting(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'outcomes'>[]): ReadonlyMap<string, 'waiting' | 'applied'> {
-  const found = new Map<string, 'waiting' | 'applied'>();
+export function awaiting(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'outcomes'>[]): ReadonlyMap<string, 'waiting' | 'handed' | 'applied'> {
+  const found = new Map<string, 'waiting' | 'handed' | 'applied'>();
   const openOf = (id: string) => open.find((task) => task.id === id && task.state === 'open');
   for (const press of presses) {
     const { standing } = press;
     if (standing.state === 'waiting' || standing.state === 'handed') {
-      for (const line of press.lines ?? []) if (closes(line.act) && openOf(line.task) !== undefined) found.set(line.task, 'waiting');
+      for (const line of press.lines ?? []) if (closes(line.act) && openOf(line.task) !== undefined) found.set(line.task, standing.state);
     } else if (standing.state === 'answered' && 'receipt' in standing) {
       const verdict = verdictOfReceipt(standing.receipt);
       if (verdict === null || verdict.verdict !== 'applied' || !closes(verdict.act) || !('outcome' in verdict)) continue;

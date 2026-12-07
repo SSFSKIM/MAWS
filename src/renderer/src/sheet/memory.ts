@@ -16,6 +16,7 @@ export interface SentAct {
   sentAt: number;
   state: 'sending' | SheetSentState | 'failed'; // 'sending' until the model knows the key (S15)
   note: string | null; // what the sheet's head says of it: an act that came second, a retract too late
+  header?: string; // H7's KS12: its question's header as drawn when sent, which a note names once the question is gone
 }
 
 export interface SheetMemory {

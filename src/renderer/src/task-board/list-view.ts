@@ -20,11 +20,11 @@ export interface ViewPart {
   board: BoardRead | null;
   closed: BoardRead | null;
   stubs: readonly BoardStub[];
-  awaiting: ReadonlyMap<string, 'waiting' | 'applied'>; // by task id (S6)
+  awaiting: ReadonlyMap<string, 'waiting' | 'handed' | 'applied'>; // by task id (S6)
 }
 
 /** A task's row. `part`: the index of its part. */
-export type TaskRow = { key: string; task: BoardTask; part: number; awaiting: 'waiting' | 'applied' | null };
+export type TaskRow = { key: string; task: BoardTask; part: number; awaiting: 'waiting' | 'handed' | 'applied' | null };
 /** A stub's row. */
 export type StubRow = { key: string; stub: BoardStub; part: number };
 /** A class heading of Open or Later: its rows, its stubs and its count. */

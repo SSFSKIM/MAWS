@@ -34,11 +34,11 @@ const cardOf = (id: string) => document.querySelector<HTMLElement>(`[data-sheet-
 const button = (root: HTMLElement, name: string | RegExp) => within(root).queryByRole('button', { name });
 
 describe('a sheet’s waiting answer (KS11)', () => {
-  it('reads F4’s words with the Mac’s name and Take back in the place of "Queued…", and no Edit, waiting and handed alike', () => {
-    for (const state of ['waiting', 'handed'] as const) {
+  it('reads F4’s words with the Mac’s name (its Mac’s own once handed) and Take back in the place of "Queued…", and no Edit', () => {
+    for (const [state, words] of [['waiting', 'Sent · waiting for studio'], ['handed', 'Sent · studio has it']] as const) {
       sheet(MODEL, { presses: [press({ state })] });
       const card = cardOf('q2');
-      expect(within(card).getByText('Sent · waiting for studio')).toBeTruthy();
+      expect(within(card).getByText(words)).toBeTruthy();
       expect(within(card).getByText('Yes')).toBeTruthy(); // the answer read back from the press's line
       expect(button(card, 'Take back')).toBeTruthy();
       expect(button(card, 'Edit')).toBeNull();
@@ -118,7 +118,7 @@ describe('an arrival not known (KS6)', () => {
   it('reads Fleet Web’s sentence and offers Send again, and no Take back', () => {
     sheet(MODEL, { presses: [press({ state: 'unknown' })] });
     const card = cardOf('q2');
-    expect(within(card).getByText(W.notKnown('studio'))).toBeTruthy();
+    expect(within(card).getByText(W.notKnown)).toBeTruthy();
     expect(button(card, 'Send again')).toBeTruthy();
     expect(button(card, 'Take back')).toBeNull();
   });
@@ -156,7 +156,7 @@ describe('what a part takes (S14, KS10)', () => {
 
   it('offers no Send again on a part that takes none', () => {
     sheet(MODEL, { presses: [press({ state: 'unknown' })], copy: copy({ readOnly: true }) });
-    expect(within(cardOf('q2')).getByText(W.notKnown('studio'))).toBeTruthy();
+    expect(within(cardOf('q2')).getByText(W.notKnown)).toBeTruthy();
     expect(button(cardOf('q2'), 'Send again')).toBeNull();
   });
 
@@ -216,6 +216,11 @@ describe('notes at the head (KS12)', () => {
     expect(shown.textContent).toContain('Not sent: this sheet is no longer on studio.');
     expect(shown.querySelector('[data-sheet-sent-answer]')!.textContent).toContain('Keep it');
     expect(shown.textContent).toContain('for now');
+  });
+
+  it('names the question the answer was to, by the header it had when sent (ux-wave)', () => {
+    sheet(MODEL, {}, { ...EMPTY_MEMORY, acts: [note({ header: 'Auth method' })] });
+    expect(document.querySelector('[data-sheet-note="desk-0007"] [data-sheet-sent-answer]')!.textContent).toBe('Auth method → Keep itfor now'); // the header, the pick, then the typed words on a line of their own
   });
 
   it('shows none where the question is still on the sheet, nor on a door’s host', () => {

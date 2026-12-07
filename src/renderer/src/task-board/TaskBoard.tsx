@@ -49,6 +49,7 @@ import { awaiting, refOfKey, taskKey } from '@shared/task-board/presses';
 import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { StoreBoardHost, TaskBoardHost } from './host';
+import { drawnPress } from './press-words';
 import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, hold, opened, press, pressMark, pressQueued, queue, queuedState, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import type { BoardPart, BoardPartsProps, BoardStub, TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
@@ -410,6 +411,20 @@ export function TaskBoard(props: TaskBoardProps) {
     }
   });
 
+  // The Mac a card names on its id line, where the board has more than one part (ux-wave)
+  const labelOf = (part: Part) => (parts.length > 1 ? (part.machine?.name ?? null) : null);
+  // A press of the owner's that still needs them, by task, drawn on its row (ux-wave): one whose arrival is not known,
+  // or one not applied whose note stands on its card
+  const flagsOf = (part: Part): ReadonlyMap<string, 'not-applied' | 'not-confirmed'> => {
+    const flags = new Map<string, 'not-applied' | 'not-confirmed'>();
+    if (part.machine === null) return flags;
+    for (const entry of part.presses) {
+      const drawn = drawnPress(entry, part.machine.name, entry.record, memory.presses?.[pressMark(part.machine.ref, entry.key)], now);
+      if (drawn?.is === 'unknown') flags.set(entry.record, 'not-confirmed');
+      else if (drawn?.is === 'not-applied' && !flags.has(entry.record)) flags.set(entry.record, 'not-applied');
+    }
+    return flags;
+  };
   // What the list draws of each part, what the owner already did among it (S6)
   const listParts: ListPart[] = parts.map((part) => ({
     machine: part.machine,
@@ -421,6 +436,7 @@ export function TaskBoard(props: TaskBoardProps) {
     unread: part.unread,
     copy: part.copy,
     awaiting: part.presses.length === 0 || !part.board?.ok ? new Map() : awaiting(part.presses, part.board.board.tasks),
+    flags: flagsOf(part),
   }));
   // KS3: a part's line under a card's head, where its copy is behind
   const behindOfPart = (part: Part) => {
@@ -435,7 +451,7 @@ export function TaskBoard(props: TaskBoardProps) {
     const { board, trouble, host } = part;
     if (chosenCard === 'none') return <p className="m-0 p-6 text-center text-fg-muted">{W.noTask}</p>;
     if (chosenCard !== null && 'trouble' in chosenCard) return <ReadNote trouble={chosenCard.trouble} />;
-    if (chosenCard !== null && 'stub' in chosenCard) return <StubCard stub={chosenCard.stub} mac={part.machine?.name ?? null} behind={behindOfPart(part)} />;
+    if (chosenCard !== null && 'stub' in chosenCard) return <StubCard stub={chosenCard.stub} mac={part.machine?.name ?? null} behind={behindOfPart(part)} label={labelOf(part)} />;
     if (chosenCard !== null && !('task' in chosenCard)) return <ReadNote read={chosenCard} />;
     if (chosenCard === null) {
       // not read yet: where the list is not beside it, why the board could not be read stands in the card's place
@@ -472,6 +488,7 @@ export function TaskBoard(props: TaskBoardProps) {
           now={now}
           mac={part.machine?.name ?? null}
           behind={behindOfPart(part)}
+          label={labelOf(part)}
           presses={part.presses.filter((entry) => entry.record === task.id)}
           markOf={(pressKey) => (machineRef === null ? undefined : memory.presses?.[pressMark(machineRef, pressKey)])}
           onClosePress={(pressKey) => {

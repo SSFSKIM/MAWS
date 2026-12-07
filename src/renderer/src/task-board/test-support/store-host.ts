@@ -17,6 +17,7 @@ export interface FixtureStoreBoardOptions extends FixturePressesOptions<BoardAct
   current?: (task: string) => boolean; // whether the copy holds the task whole; default: every task
   wakesMawsSessions?: boolean;
   takesReopen?: boolean; // S14: the part's set takes a reopen, the kind is on and not read-only
+  takesDefer?: boolean; // S14: the part's set takes a deferral (B8's `takesDefer`), the kind is on and not read-only; absent: none
   markdown?: { diagrams: boolean }; // S19: `{ diagrams: false }` as the hosted page's host gives it; absent, diagrams draw
 }
 
@@ -33,6 +34,7 @@ export function storeBoardHost(options: FixtureStoreBoardOptions = {}): FixtureS
     current: options.current ?? (() => true),
     wakesMawsSessions: options.wakesMawsSessions ?? false,
     takesReopen: options.takesReopen ?? false,
+    ...(options.takesDefer !== undefined && { takesDefer: options.takesDefer }),
     takesFiles: false, // S14: until H3's M7 says from which version a press brings files
     ...(options.markdown !== undefined && { markdown: options.markdown }),
     openLink: (url) => void links.push(url),
