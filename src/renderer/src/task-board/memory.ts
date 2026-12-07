@@ -391,7 +391,7 @@ export function recorded(memory: BoardMemory, key: string, at: string): BoardMem
 }
 
 // The one verdict a receipt read as a door's call holds (`resultOfFate`)
-const verdictOf = (result: BoardActResult | null) => (result?.ok ? (result.verdicts[0] ?? result.reopened?.[0] ?? result.deferred?.[0] ?? result.dismissed?.[0]) : undefined);
+const verdictOf = (result: BoardActResult | null): BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | undefined => (result?.ok ? (result.verdicts[0] ?? result.reopened?.[0] ?? result.deferred?.[0] ?? result.dismissed?.[0]) : undefined);
 
 /**
  * H7's M3 (S5, S7, S11): a store's press of the task at `at`, answered, folded once by its mark (`pressMark`); the
