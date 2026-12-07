@@ -255,7 +255,7 @@ describe('a sheet too large to send (KS13)', () => {
 // A mount of a store's host names what the sheet drew and the part's copy (the typecheck holds it): without `shown` a
 // press would sign no bounds and every answer be refused; without `copy` a part off or read-only would read as taking
 describe('a store’s host and its props', () => {
-  it('takes no store’s host without `shown` and `copy`, and a door’s host without either', () => {
+  it('takes no store’s host without `shown`, `copy` and `machine`, nor a door’s host that presses; a door’s host without any', () => {
     const host = storeSheetHost();
     // @ts-expect-error -- `shown` and `copy` are missing
     const neither = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} />;
@@ -263,7 +263,11 @@ describe('a store’s host and its props', () => {
     const noShown = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} copy={copy()} />;
     // @ts-expect-error -- `copy` is missing
     const noCopy = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} shown={shownOf(MODEL)} />;
+    // @ts-expect-error -- `machine` is missing: a Send's call is kept by machine and session
+    const noMachine = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} shown={shownOf(MODEL)} copy={copy()} />;
+    // @ts-expect-error -- a host that presses is a store's, whatever else it gives
+    const pressingDoor = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={{ ...fixtureHost(), press: host.press, again: host.again, cancel: host.cancel }} />;
     const door = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={fixtureHost()} />;
-    expect([neither, noShown, noCopy, door].every((element) => element.type === SessionSheet)).toBe(true);
+    expect([neither, noShown, noCopy, noMachine, pressingDoor, door].every((element) => element.type === SessionSheet)).toBe(true);
   });
 });

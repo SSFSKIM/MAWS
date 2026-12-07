@@ -14,6 +14,7 @@ import type { QuestionDraft } from '@shared/sheet/words';
 import type { PartCopy, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
 import { EMPTY_MEMORY, type SentAct, type SheetMemory } from './memory';
+import { forgetAttempts } from './attempts';
 import { SessionSheet } from './SessionSheet';
 import { pinModel } from './test-support/pin';
 import { CLASH, FIXTURE, NOTICES, sheetOf } from './test-support/questions';
@@ -156,6 +157,56 @@ describe('a Send on a store’s host (clause 11, S16)', () => {
     expect(screen.queryByRole('button', { name: SHEET_WORDS.sendAgain })).toBeNull();
     expect((within(cardOf('q4')).getByRole('radio', { name: new RegExp(`^${CLASH.options[0]!.label}`) }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
     expect(kept.memory.sending).toBeNull();
+    expect(sendButton().textContent).toBe('Send 1 answer');
+  });
+
+  it('handles a press that throws as one that rejects: the drafts kept, and no Send again', async () => {
+    const host = storeSheetHost();
+    const signed = vi.fn(() => {
+      throw new Error('the page lost its connection');
+    });
+    mount(() => bodyOf(TWO), { host: Object.assign(host, { press: signed }), memory: drafted([[CLASH, pick(CLASH)]]) });
+    await press(document.body, 'Send 1 answer');
+    expect(signed).toHaveBeenCalledTimes(1);
+    expect(notes()).toEqual(['Not sent: the page lost its connection']);
+    expect(screen.queryByRole('button', { name: SHEET_WORDS.sendAgain })).toBeNull();
+    expect(kept.memory.sending).toBeNull();
+    expect(sendButton().textContent).toBe('Send 1 answer');
+  });
+
+  it('lets go of a Send whose call this page no longer has, its drafts kept, offering no Send again', async () => {
+    const host = storeSheetHost({ outcome: () => new Promise(() => {}) });
+    mount(() => bodyOf(TWO), { host, memory: drafted([[CLASH, pick(CLASH)]]) });
+    fireEvent.click(sendButton());
+    await act(async () => {});
+    const held = kept.memory;
+    expect(held.sending?.state).toBe('sending');
+    cleanup();
+    forgetAttempts(); // a reload, as far as this window's calls go: the memory kept, the call gone
+    mount(() => bodyOf(TWO), { host, memory: held });
+    await settle();
+    expect(kept.memory.sending).toBeNull();
+    expect(notes()).toEqual([`Not sent: ${W.lost}`]);
+    expect(screen.queryByRole('button', { name: SHEET_WORDS.sendAgain })).toBeNull();
+    expect(sendButton().textContent).toBe('Send 1 answer');
+  });
+
+  it('keeps a sent question out of Send while the presses show its press only as a summary, with no lines to draw it by', async () => {
+    let shown: 'none' | 'summary' | 'whole' = 'none';
+    const host = mount(() => bodyOf(TWO), {
+      memory: drafted([[CLASH, pick(CLASH)]]),
+      presses: (all) => (shown === 'none' ? [] : shown === 'summary' ? all.map((entry) => ({ ...entry, lines: null })) : all),
+    });
+    fireEvent.click(sendButton());
+    await settle();
+    shown = 'summary';
+    await settle();
+    expect(host.fixture.presses).toHaveLength(1);
+    fireEvent.click(within(cardOf('q5')).getByRole('checkbox', { name: /Tidal restrictions/ }));
+    expect(sendButton().textContent).toBe('Send 1 answer'); // q5's alone
+    shown = 'whole';
+    await settle();
+    expect(within(cardOf('q4')).getByText(W.waitingFor('studio'))).toBeTruthy();
     expect(sendButton().textContent).toBe('Send 1 answer');
   });
 

@@ -371,10 +371,18 @@ export function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: re
   return { ...memory, acts: made.length === 0 ? memory.acts : [...memory.acts, ...made], folded: new Set([...(memory.folded ?? []), ...seen, ...made.map((act) => act.key)]) };
 }
 
-/** Each act whose press the host's presses now show lets that press go: from then on the press stands over its card, or
- *  its verdict settles the act, and a press the hub later erases holds nothing back. */
-export function seenPresses(memory: SheetMemory, presses: readonly StorePress<SheetLine>[]): SheetMemory {
-  const shown = (act: SentAct) => act.press !== undefined && presses.some((entry) => entry.key === act.press);
+/** Each act whose line can now be drawn or is settled lets its press go: the host's presses show the press with the act's
+ *  line, or answered; the copy lists the line (queued, hidden, or with a verdict); or the act has its own verdict. A press
+ *  shown only as a summary, with no lines, draws nothing of its question, which waits on. From then on the press stands
+ *  over its card, or its verdict settles the act, and a press the hub later erases holds nothing back. */
+export function seenPresses(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[]): SheetMemory {
+  const drawable = (act: SentAct) =>
+    act.state !== 'sending' ||
+    presses.some((entry) => entry.key === act.press && (entry.standing.state === 'answered' || (entry.lines?.some((line) => line.key === act.key) ?? false))) ||
+    model.open.some((question) => question.queued?.key === act.key) ||
+    model.hidden.some((entry) => entry.key === act.key) ||
+    model.sent.some((entry) => entry.key === act.key);
+  const shown = (act: SentAct) => act.press !== undefined && drawable(act);
   if (!memory.acts.some(shown)) return memory;
   return {
     ...memory,
@@ -392,7 +400,7 @@ export function seenPresses(memory: SheetMemory, presses: readonly StorePress<Sh
  *  nothing changed. */
 export function reconcileStore(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now = Date.now()): SheetMemory {
   // headers kept before `reconcile` drops a question that left, and after it lists one newly drawn
-  return withHeaders(reconcile(foldVerdicts(endPresses(seenPresses(withHeaders(memory), presses), model, presses, mac), model, presses, mac, now), model, { mac }));
+  return withHeaders(reconcile(foldVerdicts(endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac), model, presses, mac, now), model, { mac }));
 }
 
 /** The person closed a note on a store's sheet: as `closeNote`, and its key is not noted again for the page's life. */
