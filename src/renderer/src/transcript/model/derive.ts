@@ -4,7 +4,7 @@
 // loose rows placed after the turn they followed and time separators inserted by the thresholds in time.ts.
 import { stripAnsi } from '@shared/wire/ansi';
 import type { QueueEntry } from '@shared/engine/session-state-store';
-import { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY } from '@shared/engine/compat-notice'; // W13; board ticket 1115
+import { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, ENGINE_SHEET_FLOOR_NOTICE_KEY } from '@shared/engine/compat-notice'; // W13; board tickets 1115 and 1114
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId, MessageUuid, RequestId, TaskId, ToolUseId } from '@shared/graph/ids';
 import { askAnswersFromSteer /* board ticket 711 */, withQuestionIds, type AskCancelReason } from '@shared/maws/ask'; // E1
@@ -1933,8 +1933,8 @@ function gapRow(event: Event<'notice.posted'>, turnId: TurnId | null): RowOf<'ga
 }
 
 // The engine host's notices about the session's Claude Code: newer than tested (W13), too old for the built-in mod
-// (board ticket 1115); Settings › Engine is where it is updated
-const ENGINE_NOTICE_KEYS = new Set<string | null>([ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY]);
+// (board ticket 1115) or for the question sheet (board ticket 1114); Settings › Engine is where it is updated
+const ENGINE_NOTICE_KEYS = new Set<string | null>([ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, ENGINE_SHEET_FLOOR_NOTICE_KEY]);
 
 function noticeRow(event: SessionEvent, text: string, turnId: TurnId | null): RowOf<'error'> {
   const row: RowOf<'error'> = { id: rowId.error(event.id), turnId, at: event.at, kind: 'error', severity: 'notice', text, attempt: null, scope: 'notice', lostAttentionCount: null };
