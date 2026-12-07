@@ -274,12 +274,10 @@ function OpenSecond({ task, now, mac = null, waiting = null, flag = null }: { ta
           <span className="min-w-0 truncate" data-task-who="">
             {asked}
           </span>
-          {state !== '' && (
-            <span className="flex-none" data-task-state="" data-task-whole="">
-              {asked === '' ? '' : ' · '}
-              {state}
-            </span>
-          )}
+          <span className="flex-none" data-task-state="" data-task-whole="">
+            {asked === '' ? '' : ' · '}
+            {state}
+          </span>
           <span className="ml-auto flex-none pl-2 tabular-nums" data-task-age="" data-task-whole="">
             {W.createdAge(ageOf(task.createdAt, now))}
           </span>
