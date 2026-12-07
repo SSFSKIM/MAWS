@@ -7,13 +7,14 @@ import type { SessionEvent } from '@shared/graph/events';
 
 export { ENGINE_COMPAT_NOTICE_KEY };
 
-// P5-E312 (2026-10-29) moved it to 2.1.312, the engine the owner runs: the frames 2.1.312 sends in normal use that MAWS had
-// no mapping for are typed and mapped (spikes/protocol-probe/findings-p5-e312-engine.txt); its probes on a devcloud VM
-// replayed through the normaliser with no unknown or invalid frame, and five are fixtures (pass3/p5-e312-*); the core
-// live paths P2-F's R1 to R4 and E11's sittings ran (2.1.296 and 2.1.293 then, docs/doperpowers/evidence/p2-finish/,
-// p1-e11/) re-ran on the mini as LIVE_E2E groups (docs/doperpowers/evidence/p5-e312/). The older fixtures (2.1.283 to
-// 2.1.299) still replay clean; their pin (test/support/engine-pin) stays where it is.
-export const TESTED_ENGINE_VERSION = '2.1.312';
+// P5-E337 (2026-12-06) moves it to 2.1.337, the latest release, from P5-E312's 2.1.312 (2026-10-29), on which MAWS's own
+// built-in mod no longer loads (maws-tell's `tool.offer` arrived in 2.1.328). The frames 2.1.337 sends in normal use that
+// MAWS had no mapping for are typed and mapped, and MAWS's own spawn journals and the repository's fixtures recorded on
+// 2.1.316 to 2.1.337 replay through the normaliser with no unknown frame (spikes/protocol-probe/findings-p5-e337-engine.txt);
+// it lands with E312's probe sweep on 2.1.337 and the core live paths re-run on the mini as LIVE_E2E groups
+// (docs/doperpowers/evidence/p5-e337/). The older fixtures (2.1.283 to 2.1.299) still replay clean; their pin
+// (test/support/engine-pin) stays where it is.
+export const TESTED_ENGINE_VERSION = '2.1.337';
 
 // The numeric parts of a version (`2.1.287`, `2.1.290-dev`); null when it does not start with one.
 function partsOf(version: string): number[] | null {
