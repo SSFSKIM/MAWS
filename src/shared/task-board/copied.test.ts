@@ -46,12 +46,12 @@ describe('boardOfCopy (M3)', () => {
     expect(boardOfCopy([], on(null)).board).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] } });
   });
 
-  it('hands a card its task at its `agentSeq`, under the part’s set, with its files from the set’s version 7', () => {
+  it('hands a card its task at its `agentSeq`, under the part’s set, with its files from the set’s version 7 and its linked copies from 11', () => {
     const copied = boardOfCopy([recordOf(SHOW.task, SHOW.set)], on(SHOW.set));
     const card = copied.card('t1');
-    expect(card).toMatchObject({ seq: (SHOW.task.agentSeq as number), set: SHOW.set, files: true });
+    expect(card).toMatchObject({ seq: (SHOW.task.agentSeq as number), set: SHOW.set, files: true, links: true });
     expect(card !== 'none' && 'task' in card! && card.task.files?.length).toBe((SHOW.task.files as unknown[]).length);
-    expect(boardOfCopy([recordOf(SHOW.task, 6)], on(6)).card('t1')).toMatchObject({ set: 6, files: false });
+    expect(boardOfCopy([recordOf(SHOW.task, 6)], on(6)).card('t1')).toMatchObject({ set: 6, files: false, links: false });
     expect(copied.card('t99')).toBe('none');
   });
 

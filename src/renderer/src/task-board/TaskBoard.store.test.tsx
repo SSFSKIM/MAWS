@@ -9,13 +9,14 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRESS_ENDS, PRESS_REFUSALS, type PressFate, type StorePressView } from 'org-protocol';
-import type { AttachedFileLoad } from '@shared/attached-files/host';
+import type { AttachedFileLoad, LinkedCopyLoad } from '@shared/attached-files/host';
 import type { PartCopy } from '@shared/store-host/host';
 import { boardOfCopy } from '@shared/task-board/copied';
 import { commentLine, doneLine } from '@shared/task-board/lines';
-import { setTakesDefer, setTakesReopen, type BoardActLine, type BoardActResult, type BoardFile, type BoardRead, type BoardTask } from '@shared/task-board/model';
+import { setTakesDefer, setTakesReopen, type BoardActLine, type BoardActResult, type BoardFile, type BoardLink, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import { taskKey } from '@shared/task-board/presses';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
+import { readStoreTask, taskRecord } from '@shared/task-store/records';
 import type { TaskBoardHost } from './host';
 import { EMPTY_BOARD_MEMORY, pressMark, taskMemory, type BoardMemory } from './memory';
 import type { BoardPart, TaskRef } from './parts';
@@ -432,7 +433,7 @@ describe('an arrival not known (S5; clause 6)', () => {
 /** A record of a task as a machine sends it (H3's `taskRecord`'s shape): the body the task, the envelope its id. */
 const recordOf = (task: BoardTask, notice = false) => ({ envelope: { v: 1 as const, kind: 'task', id: task.id, whose: { of: 'machine' as const }, lapses: null, bytes: [], ...(notice && { notice: { id: 'a'.repeat(32), line: task.title } }) }, body: { v: 1, task, wakesMaws: false } });
 /** A part read from a copy's records by `boardOfCopy`, as a host makes it. */
-function copiedPart(machine: typeof STUDIO, records: ReturnType<typeof recordOf>[], host: FixtureStoreBoardHost, set = 9, copy: PartCopy = fresh({ set })): BoardPart {
+function copiedPart(machine: typeof STUDIO, records: Parameters<typeof boardOfCopy>[0], host: FixtureStoreBoardHost, set = 9, copy: PartCopy = fresh({ set })): BoardPart {
   const copied = boardOfCopy(records, { on: copy.on, readOnly: copy.readOnly, set });
   return {
     machine,
@@ -887,5 +888,23 @@ describe('clauses 2, 3 and 9 whole, on parts read from a copy (M5)', () => {
     expect(rowOf('t3', STUDIO)).not.toBeNull();
     expect(rowOf('t40', STUDIO)).toBeNull();
     expect(lines('gone')).toEqual(['loft is not shown: not heard from for 30 days. It is shown again once loft is on and online.']);
+  });
+});
+
+// B9's linked copies on a part read from a copy: a machine whose reader gives them (SET_LINKS) names their bytes in the
+// task's record (H3's `taskRecord`, J11), and the card draws the body's link to its copy, as a door's read allowing
+// copies does; below SET_LINKS it draws none
+describe('a linked copy from a copy (B9’s N17 and J11, through boardOfCopy)', () => {
+  const REPORT: BoardLink = { path: 'docs/report.md', id: '1'.repeat(64), kind: 'text/plain', bytes: 10, at: ago(60_000) };
+  const printed = { ...pinTask({ id: 't7', class: 'blocking', title: 'Read the report', body: 'Read [the report](docs/report.md).', links: [REPORT], files: [], comments: [], outcomes: [], updated: false }) };
+  const linked = () => Promise.resolve<LinkedCopyLoad>({ ok: false, why: 'gone' });
+
+  it.each([[11, 1], [10, 0]])('a set of %s draws %s copy', async (set, copies) => {
+    wide();
+    const record = taskRecord(printed, readStoreTask(printed, set)!, false, set);
+    if (set >= 11) expect(record.envelope.bytes.map((bytes) => bytes.sha256)).toEqual([REPORT.id]); // the hub holds its bytes
+    mount(() => [copiedPart(STUDIO, [record], Object.assign(storeBoardHost(), { linked }), set, fresh({ set })), part(LOFT, () => [T3], storeBoardHost())], { chosen: STUDIO_T7 });
+    await vi.waitFor(() => expect(card().querySelector('[data-task-markdown] a, [data-task-markdown] button, [data-task-markdown] [data-link-refused]')).not.toBeNull());
+    expect(card().querySelectorAll('[data-linked-copy]').length).toBe(copies);
   });
 });
