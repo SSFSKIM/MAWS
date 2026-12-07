@@ -324,6 +324,16 @@ test("every LIVE_E2E group's spec skips on a flag the e2e job sets under live", 
   }
 });
 
+// A DRY_E2E group's config refuses a run with neither MAWS_LIVE nor its dry flag, so a run that is not live (which the plan
+// admits it to) needs the e2e job to set that flag for the group's own job, or the run fails having run nothing.
+test("every DRY_E2E group's job gets its dry flag on a run that is not live", () => {
+  const workflow = readWorkflow();
+  const dry = /^ {2}DRY_E2E: (.*)$/m.exec(workflow)[1].split(/\s+/).filter(Boolean).sort();
+  const flagged = (job) => [...jobBody(workflow, job).matchAll(/^ {6}\w+_DRY: \$\{\{ needs\.plan\.outputs\.live != 'true' && matrix\.group == '([\w-]+)' && '1' \|\| '' \}\}$/gm)].map((match) => match[1]).sort();
+  assert.deepEqual(flagged('e2e'), dry);
+  assert.deepEqual(flagged('e2e-vm'), dry);
+});
+
 // A measured group's job waits first for ci-kit's measured-job guard on a Mac, and, when its script builds out/, again
 // after that build, before its command; it gets both guards' 15-minute bounds on top of the usual 30 (Decision Log 75's
 // posture go, automated); on the exclusive Mac instance, both get the 10 minutes its start may wait for the shared
