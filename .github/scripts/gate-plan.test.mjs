@@ -1312,7 +1312,8 @@ test("gate.yml times every job that can take the exclusive Mac instance by the p
   for (const route of ['mirror', 'direct']) {
     const outputs = plan({ HEAD_MESSAGE: 'Gates: packaged\nRunner: macos', HOSTED_MAC_ROUTE: route, HOSTED_MAC_JOBS: 'packaged' }).outputs;
     assert.deepEqual(evaluate('runs-on', outputs), route === 'direct' ? 'macos-26' : ['self-hosted', 'macOS', 'ARM64']);
-    assert.equal(evaluate('timeout-minutes', outputs), route === 'direct' ? 45 : 40);
+    // A self-hosted route runs the whole suite as one job (gate-offload Decision Log 165).
+    assert.equal(evaluate('timeout-minutes', outputs), route === 'direct' ? 45 : 80);
   }
   assert.match(body('plan'), /\n {4}timeout-minutes: \$\{\{ vars\.GATE_RUNNER == 'macos' && 40 \|\| 30 \}\}\n/);
   assert.match(workflow, /\n {6}unit_darwin_runner: \$\{\{ steps\.plan\.outputs\.unit_darwin_runner \}\}\n {6}timeouts: \$\{\{ steps\.plan\.outputs\.timeouts \}\}\n/);
