@@ -477,6 +477,14 @@ test.describe('the sheet on the cards screen', () => {
     const chip = context.locator('[data-chip="path"]', { hasText: PLACED.picture });
     await expect(chip).toBeVisible();
     await expect(q1.locator('img, video, iframe, button[aria-label^="Play"]')).toHaveCount(0);
+    // the question sheet's C9, M8 (§I7, picture 14; E19): the question at a phone's size, the recording its name where it
+    // was placed, written beside the run's results (the gate's evidence keeps it); the suite's own size put back
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await q1.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(400); // the layout settles at the new width
+    await page.screenshot({ path: test.info().outputPath('c9-14-desk-web-390.png'), animations: 'disabled', caret: 'hide' });
+    if (size !== null) await page.setViewportSize(size);
     // the recording not placed: its row says video and, opened, its name and the sentence
     const row = q1.locator(`[data-sheet-reference="${SHEET_MEDIA.mp4.id}"]`);
     await expect(row.getByRole('button').first()).toHaveText(new RegExp(`^${PATHS.recording('run.mp4').replace('.', '\\.')}\\s*video`));

@@ -3206,6 +3206,38 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
+  // The question sheet's C9, M8 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md §I7, pictures 10 to 12, and E19):
+  // the built card with a picture and a recording placed in its context and a second recording in its list (M6's seeded
+  // question, test/support/sheet-files.ts), as the owner is shown it: each state reached by the steps of
+  // e2e/support/sheet-look.ts, asserted, and attached as the look's rig takes a picture (the window at its size). Every
+  // word and path is invented.
+  test('the question sheet’s placed files, the built look: a wide card with a picture and a recording placed in its context, the recording before its press and playing, and the recording not placed with its row opened (C9: §I7 10 to 12, E19)', async () => {
+    test.setTimeout(180_000);
+    // the pictures go to the owner: the machine's name an invented one, not the runner's
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: (store) => ({ ...sheetDoor()(store), MAWS_MACHINE_NAME: 'studio' }) });
+    const { page, maws } = c;
+    await wideWindows(c);
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions: [placedQuestion(1, 'run.mp4')], nextId: 2 }), placedFiles());
+    await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await (await needsYouRow(page, c)).click();
+    await expect(look.cardOf(page, 'q1')).toBeVisible({ timeout: 10_000 });
+    await look.asTheRigDraws(maws);
+    await look.closeNotices(page);
+    const picture = async (name: string) => test.info().attach(name, { body: await look.lookShot(page), contentType: 'image/png' });
+
+    // 10: a wide card, the picture in the text and the recording a tile where each was placed
+    await look.cardWidth(page, 'q1', 'wide');
+    await look.placedAtRest(page, 'q1');
+    await picture('c9-10-wide-placed');
+    // 11: the recording pressed, playing in its place
+    await look.placedPlaying(page, 'q1');
+    await picture('c9-11-wide-playing');
+    // 12: the recording not placed, its row opened
+    await look.listedOpened(page, 'q1');
+    await picture('c9-12-wide-row-opened');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
   // The Task Board's B6, M5 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §28; F.g, F.h; K26 to
   // K28; W19): Reopen on a closed card over the stand-in staged with the pin's reopen steps. A line must be the step's
   // own, so each case seeds the step's `before` and reopens the task its line names.

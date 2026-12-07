@@ -97,3 +97,35 @@ test('a picture placed in the context is drawn in the text from a blob: address 
   const routed = await page.evaluate(() => [...document.querySelectorAll('img, video, audio, source, iframe, object, embed')].map((element) => element.getAttribute('src') ?? element.getAttribute('data') ?? '').filter((src) => src.includes('/api/')));
   expect(routed).toEqual([]);
 });
+
+// The question sheet's C9, M8 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md §I7, picture 13, and E19): the
+// card of the app's picture 10 on the page at the app's window size, the placed recording before its press and then
+// playing, written beside the run's results (the gate's evidence keeps them). The recording is a second long and would
+// end before the picture is taken, so the second sets its player to loop in the page; nothing in the product does.
+test('the built look: the card with its placed picture and recording, the recording before its press and playing (C9: §I7 13, E19)', async ({ page, mawsd }) => {
+  seed(mawsd);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${mawsd.url}/s/${S}`);
+  await mawsd.pair(page);
+  await expect(card(page)).toBeVisible({ timeout: 20_000 });
+  const picture = context(page).locator('[data-attached-as="placed"] img');
+  await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth]), { timeout: 15_000 }).toEqual([true, 160]);
+  const tile = context(page).getByRole('button', { name: `Play ${PLACED.recording}` });
+  await expect(tile).toBeVisible();
+  const shot = async (name: string) => {
+    await card(page).evaluate((element) => element.scrollIntoView({ block: 'start' }));
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(400); // transitions settle
+    await page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled', caret: 'hide' });
+  };
+  await shot('c9-13-page-placed');
+  await tile.click();
+  const video = context(page).locator('video');
+  await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  await video.evaluate((element: HTMLVideoElement) => {
+    element.loop = true;
+    return element.play();
+  });
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState >= 2 && element.currentTime > 0 && !element.paused), { timeout: 10_000, message: 'the recording plays' }).toBe(true);
+  await shot('c9-13-page-playing');
+});
