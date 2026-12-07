@@ -26,19 +26,32 @@
 // are kept by their files (the latest INKS_KEPT), each made under a name never used before, so one dropped and made again
 // is a new processor; within a pair the latest readings are kept by the text they read (READINGS_KEPT), which is the text
 // the card handed Markdown (static, one block for the whole body: Markdown's `decorate` mode).
+//
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §52, N24, N25): a pair is made for
+// a list of files and a list of linked copies, the card's where its read allows them. An image the reading marks
+// `linked` is placed as a file is, its `img` carrying the record's place in that list in `data-linked-place` instead of a
+// name: two linked pictures may share a last name. The reading is over the sources as written (an image's `file:` address
+// names a copy by its rest, never an attached file by its last name); after it, an inline link or image whose destination
+// is a `file:` address naming this machine, and whose rest has a record, is given the path form the window makes of it,
+// so the page, which never turns the window's `file:` reading on, finds the copy too; one with no record is left to the
+// surface, as before. A comment's words gain that stage alone (`wordsInkFor`), a pair named as the body's are.
 import type { Element, Properties, Root as HastRoot } from 'hast';
 import type { Node, Root } from 'mdast';
 import { fromMarkdown, type Extension as FromMarkdownExtension } from 'mdast-util-from-markdown';
 import type { Extension } from 'micromark-util-types';
 import type { Plugin, Processor } from 'unified';
 import { SKIP, visit } from 'unist-util-visit';
-import { giveBack, readBody, type BodyMark, type BodyReading, type FileMark, type FrameMark, type TagMark } from '@shared/task-board/body';
-import type { BoardFile } from '@shared/task-board/model';
+import { fileUrlRest } from '@shared/files/file-url';
+import { giveBack, readBody, type BodyMark, type BodyReading, type FileMark, type FrameMark, type LinkedMark, type TagMark } from '@shared/task-board/body';
+import { linkedPath, linkOf } from '@shared/task-board/link';
+import type { BoardFile, BoardLink } from '@shared/task-board/model';
 
 /** The prop of a placed image's element (`dataAttachedName` in hast) that names the file it draws, by its name. */
 export const ATTACHED_NAME_PROP = 'data-attached-name';
 /** The prop of a frame's place (`dataTaskFrame` in hast): the frame's number among the body's blocks, from 1. */
 export const FRAME_PLACE_PROP = 'data-task-frame';
+/** The prop of a placed linked copy's element (`dataLinkedPlace` in hast): its record's place among the links the pair was made for (B9's N24). */
+export const LINKED_PLACE_PROP = 'data-linked-place';
 
 interface AttachedFilePlace extends Node {
   type: 'attachedFilePlace';
@@ -105,7 +118,7 @@ function placeMarks(tree: Root, marks: readonly BodyMark[]): void {
     parentOf.set(by, parent);
   };
   for (const mark of marks) {
-    if (mark.kind === 'file') replace(mark.node, { type: 'attachedFilePlace', position: mark.node.position, data: { hName: 'span', hChildren: [{ type: 'text', value: mark.node.alt ?? '' }] } } satisfies AttachedFilePlace);
+    if (mark.kind === 'file' || mark.kind === 'linked') replace(mark.node, { type: 'attachedFilePlace', position: mark.node.position, data: { hName: 'span', hChildren: [{ type: 'text', value: mark.node.alt ?? '' }] } } satisfies AttachedFilePlace);
     else if (mark.kind === 'frame') replace(mark.node, { type: 'sealedFramePlace', position: mark.node.position, data: { hName: 'div', hChildren: [] } } satisfies SealedFramePlace);
     else if (tagRangeOf(mark) !== null) {
       if (mark.close === null) {
@@ -133,14 +146,14 @@ const styleOf = (style: Record<string, string>): Properties => {
 };
 
 // The marks drawn after the gates (the rehype stage), each from its mark alone
-function drawMarks(tree: HastRoot, reading: BodyReading): void {
-  const fileAt = new Map<string, FileMark>();
+function drawMarks(tree: HastRoot, reading: BodyReading, links: readonly BoardLink[]): void {
+  const fileAt = new Map<string, FileMark | LinkedMark>();
   const frameAt = new Map<string, FrameMark>();
   const tagAt = new Map<string, TagMark>();
   for (const mark of reading.marks) {
     const range = mark.kind === 'tag' ? tagRangeOf(mark) : rangeOf(mark.node.position);
     if (range === null) continue;
-    if (mark.kind === 'file') fileAt.set(range, mark);
+    if (mark.kind === 'file' || mark.kind === 'linked') fileAt.set(range, mark);
     else if (mark.kind === 'frame') frameAt.set(range, mark);
     else tagAt.set(range, mark);
   }
@@ -160,7 +173,15 @@ function drawMarks(tree: HastRoot, reading: BodyReading): void {
   });
   if (fileAt.size === 0) return;
   const markOf = (node: Element) => (node.tagName === 'span' ? fileAt.get(rangeOf(node.position) ?? '') : undefined);
-  const imageOf = (mark: FileMark, place: Element): Element => ({ type: 'element', tagName: 'img', properties: { dataAttachedName: mark.file.name, alt: mark.node.alt ?? '' }, children: [], position: place.position });
+  const imageOf = (mark: FileMark | LinkedMark, place: Element): Element => ({
+    type: 'element',
+    tagName: 'img',
+    properties: mark.kind === 'file' ? { dataAttachedName: mark.file.name, alt: mark.node.alt ?? '' } : { dataLinkedPlace: String(links.indexOf(mark.link)), alt: mark.node.alt ?? '' },
+    children: [],
+    position: place.position,
+  });
+  // the words a placed file inside a link leaves there: its alternative text, or its name
+  const wordsOf = (mark: FileMark | LinkedMark): string => mark.node.alt || (mark.kind === 'file' ? mark.file.name : mark.link.path.slice(mark.link.path.lastIndexOf('/') + 1));
   visit(tree, 'element', (node, index, parent) => {
     if (parent === undefined || index === undefined) return;
     if (node.tagName === 'a') {
@@ -170,7 +191,7 @@ function drawMarks(tree: HastRoot, reading: BodyReading): void {
       visit(node, 'element', (inner, i, holder) => {
         const mark = markOf(inner);
         if (mark === undefined || holder === undefined || i === undefined) return;
-        (holder.children as unknown[])[i] = { type: 'text', value: mark.node.alt || mark.file.name };
+        (holder.children as unknown[])[i] = { type: 'text', value: wordsOf(mark) };
         images.push(imageOf(mark, inner));
         return SKIP;
       });
@@ -184,7 +205,25 @@ function drawMarks(tree: HastRoot, reading: BodyReading): void {
   });
 }
 
-function makeInk(files: readonly BoardFile[], n: number): BodyInk {
+/**
+ * N25: each inline link or image of `tree` whose destination is a `file:` address naming this machine and whose rest has
+ * a record in `links` takes that rest as its destination, the path form the window makes of it. An autolink, whose node
+ * spans its address and its two brackets alone, stays as it is, as the window reads it; so does every other link.
+ */
+export function pathFormOfFileLinks(tree: Root, links: readonly BoardLink[]): void {
+  if (links.length === 0) return;
+  visit(tree, (node) => {
+    if (node.type !== 'link' && node.type !== 'image') return;
+    const rest = fileUrlRest(node.url);
+    if (rest === null) return;
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (typeof start !== 'number' || typeof end !== 'number' || (node.type === 'link' && end - start === node.url.length + 2)) return;
+    if (linkOf(linkedPath(rest), links) !== null) node.url = rest;
+  });
+}
+
+function makeInk(files: readonly BoardFile[], links: readonly BoardLink[], n: number): BodyInk {
   const readings = new Map<string, BodyReading>();
   const keep = (text: string, reading: BodyReading) => {
     readings.delete(text);
@@ -197,7 +236,10 @@ function makeInk(files: readonly BoardFile[], n: number): BodyInk {
       const tree = node as Root;
       const text = String(file.value);
       giveBack(tree, text, read);
-      const reading = readBody(tree, files);
+      // read over the sources as written, so a `file:` image never names an attached file by its last name (B7's rule
+      // refuses a scheme), and only then each `file:` link and image with a copy given its path form (N25)
+      const reading = readBody(tree, files, links);
+      pathFormOfFileLinks(tree, links);
       (file.data as { bodyReading?: BodyReading }).bodyReading = reading;
       keep(text, reading);
       placeMarks(tree, reading.marks);
@@ -205,7 +247,7 @@ function makeInk(files: readonly BoardFile[], n: number): BodyInk {
   };
   const decorate: Plugin<[], HastRoot> = () => (tree, file) => {
     const reading = (file.data as { bodyReading?: BodyReading }).bodyReading;
-    if (reading !== undefined && reading.marks.length > 0) drawMarks(tree, reading);
+    if (reading !== undefined && reading.marks.length > 0) drawMarks(tree, reading, links);
   };
   return {
     name: `taskBodyInk${n}`,
@@ -214,20 +256,49 @@ function makeInk(files: readonly BoardFile[], n: number): BodyInk {
   };
 }
 
-// A list of files as a key: each record's id, kind, size and name, the name last (a name holds no `/`, Y5)
-const keyOf = (files: readonly BoardFile[]): string => files.map((file) => `${file.id}:${file.kind}:${file.bytes}:${file.name}`).join('/');
+// A list of files as a key: each record's id, kind, size and name, the name last (a name holds no `/`, Y5); and a list of
+// linked copies, each record whole (a path may hold any character)
+const keyOf = (files: readonly BoardFile[], links: readonly BoardLink[]): string =>
+  `${files.map((file) => `${file.id}:${file.kind}:${file.bytes}:${file.name}`).join('/')}${links.length === 0 ? '' : `\n${JSON.stringify(links.map((link) => [link.path, link.id, link.kind, link.bytes, link.at]))}`}`;
 
 const inks = new Map<string, BodyInk>();
 let made = 0;
 
-/** The pair for a list of files (none among them): the one kept for an equal list, or one made under names never used before. */
-export function bodyInkFor(files: readonly BoardFile[]): BodyInk {
-  const key = keyOf(files);
+const NO_LINKS: readonly BoardLink[] = [];
+
+/** The pair for a list of files and of linked copies (none among them): the one kept for equal lists, or one made under names never used before. */
+export function bodyInkFor(files: readonly BoardFile[], links: readonly BoardLink[] = NO_LINKS): BodyInk {
+  const key = keyOf(files, links);
   const kept = inks.get(key);
   inks.delete(key);
-  const ink = kept ?? makeInk(files, (made += 1));
+  const ink = kept ?? makeInk(files, links, (made += 1));
   inks.set(key, ink);
   if (inks.size > INKS_KEPT) inks.delete(inks.keys().next().value!);
+  return ink;
+}
+
+/** A comment's pair (B9's N25): the `file:` stage alone, for its linked copies, named as no other pair is. */
+export interface WordsInk {
+  name: string;
+  decorate: { source: Plugin; decorate: Plugin<[], HastRoot> };
+}
+
+const wordsInks = new Map<string, WordsInk>();
+
+function makeWordsInk(links: readonly BoardLink[], n: number): WordsInk {
+  const source: Plugin = () => (node) => pathFormOfFileLinks(node as Root, links);
+  const decorate: Plugin<[], HastRoot> = () => () => {};
+  return { name: `taskWordsInk${n}`, decorate: { source: named(`taskWordsSource${n}`, source), decorate: named(`taskWordsInk${n}`, decorate) } };
+}
+
+/** The pair for a comment's linked copies (at least one): the one kept for an equal list, or one made under names never used before. */
+export function wordsInkFor(links: readonly BoardLink[]): WordsInk {
+  const key = keyOf([], links);
+  const kept = wordsInks.get(key);
+  wordsInks.delete(key);
+  const ink = kept ?? makeWordsInk(links, (made += 1));
+  wordsInks.set(key, ink);
+  if (wordsInks.size > INKS_KEPT) wordsInks.delete(wordsInks.keys().next().value!);
   return ink;
 }
 

@@ -50,11 +50,16 @@
 // closed it (`closerOf`): a session's note is drawn as an agent's words are, for that session, with what was sent where
 // another session's done was told, and a dismissal's note is the person's, with "Nobody was told." under it. The history
 // keeps a closing a reopen undid, and under the comment of another session's reopen what was sent of it.
+//
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §52, N17, N24): where the read the
+// card is drawn from allows linked copies (`links`), the body is handed the task's and an agent's comment its own, and
+// their links and placed pictures open them; elsewhere none, and every link is drawn as before B9. The scope of the
+// card's reads is keyed by both grants, so a read of a copy's picture ends when the read no longer allows copies.
 import { Checkbox, DropdownMenu } from 'radix-ui';
 import { useState } from 'react';
 import type { Root } from 'mdast';
 import { readBody, type BodyReading } from '@shared/task-board/body';
-import { isCalendarDay, isDeferred, setTakesDismiss, setTakesReopen, type BoardFile, type BoardTask } from '@shared/task-board/model';
+import { isCalendarDay, isDeferred, setTakesDismiss, setTakesReopen, type BoardFile, type BoardLink, type BoardTask } from '@shared/task-board/model';
 import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from '../attached-files';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
@@ -85,6 +90,7 @@ export interface TaskCardProps {
   canReopen?: boolean; // B6's W19: the host says the door takes a reopen (`takesReopen`); a closed card then offers one
   canAttach?: boolean; // B7's Y23: the host stages files and says its connection takes them (`takesFiles`); an open card then offers Attach
   files?: boolean; // B7's Y23: the read the task is drawn from allows its files (its `set` 7 or more and the service's `files`)
+  links?: boolean; // B9's N17: the read the task is drawn from allows its linked copies (its `set` 11 or more and the service's `links`)
   canDefer?: boolean; // B8's L16: the host says the connection takes a deferral (`takesDefer`); an open card then offers Defer, a deferred one Move to Open
   canDismiss?: boolean; // B8's L36, L39: the host says the connection takes a dismissal (`takesDismiss`); an open card then offers Dismiss
   now: number;
@@ -172,9 +178,9 @@ function Times({ task, set }: { task: BoardTask; set: number | undefined }) {
   );
 }
 
-function History({ task, since, now, set, files, host }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; host: TaskBoardHost }) {
+function History({ task, since, now, set, files, links, host }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; links: boolean; host: TaskBoardHost }) {
   const fileHost = useFileHost(host);
-  const entries = historyOf(task, since, set, files);
+  const entries = historyOf(task, since, set, files, links);
   if (entries.length === 0) return null;
   return (
     <ol className="m-0 flex list-none flex-col gap-3 border-t border-border p-0 pt-3" aria-label={W.history}>
@@ -207,7 +213,7 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
             (entry.kind === 'person' || entry.kind === 'deferred' || (entry.kind === 'closed' && entry.closer.who !== 'session') ? (
               <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{entry.text}</p>
             ) : entry.kind === 'agent' ? (
-              <TaskWords markdown={entry.text} host={host} session={entry.session} files={entry.files} />
+              <TaskWords markdown={entry.text} host={host} session={entry.session} files={entry.files} links={entry.links} />
             ) : entry.kind === 'closed' && entry.closer.who === 'session' ? (
               <TaskWords markdown={entry.text} host={host} session={entry.closer.session} />
             ) : (
@@ -572,6 +578,7 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
 }
 
 const NO_FILES: readonly BoardFile[] = [];
+const NO_LINKS: readonly BoardLink[] = [];
 const NO_BODY: Root = { type: 'root', children: [] };
 
 // A list of files as their records, each once, in no order
@@ -579,14 +586,14 @@ const recordsOf = (files: readonly BoardFile[]) => [...new Set(files.map((file) 
 
 // The body, and the row of the files it does not place (K32). The row is drawn from the reading the body's own pass
 // handed up, once it covers the task's files as they are now; an empty body places none, and its reading is of no body.
-function Body({ task, host, files }: { task: BoardTask; host: TaskBoardHost; files: readonly BoardFile[] }) {
+function Body({ task, host, files, links }: { task: BoardTask; host: TaskBoardHost; files: readonly BoardFile[]; links: readonly BoardLink[] }) {
   const fileHost = useFileHost(host);
   const [read, setRead] = useState<BodyReading | null>(null);
   const reading = files.length === 0 ? null : task.body === '' ? readBody(NO_BODY, files) : read;
   const covers = reading !== null && recordsOf([...reading.marks.flatMap((mark) => (mark.kind === 'file' ? [mark.file] : [])), ...reading.unplaced]) === recordsOf(files);
   return (
     <>
-      {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} session={task.askers[0]!.session} files={files} onRead={setRead} />}
+      {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} session={task.askers[0]!.session} files={files} links={links} onRead={setRead} />}
       {covers && <AttachedFiles files={reading.unplaced} host={fileHost} label={W.attached} words={W.files} />}
     </>
   );
@@ -594,14 +601,14 @@ function Body({ task, host, files }: { task: BoardTask; host: TaskBoardHost; fil
 
 export function TaskCard(props: TaskCardProps) {
   return (
-    <AttachedFileScope key={props.task.id} grant={props.files === true}>
+    <AttachedFileScope key={props.task.id} grant={`${props.files === true}/${props.links === true}`}>
       <Card {...props} />
     </AttachedFileScope>
   );
 }
 
 function Card(props: TaskCardProps) {
-  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false } = props;
+  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, links = false } = props;
   const refusal = refusalOf(memory);
   // a Reopen's refusal is said on the closed card it was pressed on, any other act's on an open one
   const refused = refusal !== null && (memory.verdict?.act === 'reopen') === (task.state !== 'open');
@@ -626,8 +633,8 @@ function Card(props: TaskCardProps) {
           {refusal}
         </p>
       )}
-      <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} />
-      <History task={task} since={since} now={now} set={set} files={files} host={host} />
+      <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} links={links ? (task.links ?? NO_LINKS) : NO_LINKS} />
+      <History task={task} since={since} now={now} set={set} files={files} links={links} host={host} />
       {task.state === 'open' ? (
         <Acts {...props} />
       ) : (

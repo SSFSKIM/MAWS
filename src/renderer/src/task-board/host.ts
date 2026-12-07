@@ -12,12 +12,17 @@
 // the connection a line would go out on takes files. A card offers attaching only where both hold; a staging is asked of
 // none that does not take files, and a line with files, new or sent before, goes out only while it does: one held so
 // stays as it was under its key.
-import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
+//
+// The Task Board's B9 (§52, N22): a surface that reads a task's linked copies over its own authenticated path gives
+// `linked`, and `save` where it can save a copy as a download (@shared/attached-files/host's LinkedCopyHost); one that
+// gives no `linked` opens a copy of text or of another kind with K63's sentence, a picture's and a video's still through
+// `file`.
+import type { AttachedFileHost, AttachedStageHost, LinkedCopyHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { PressHost, Pressed } from '@shared/store-host/host';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 
-export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost>, Partial<AttachedStageHost> {
+export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost>, Partial<AttachedStageHost>, Partial<LinkedCopyHost> {
   newKey(): string; // a UUID in lower case; from crypto.getRandomValues where the surface has no randomUUID (T21)
   act(line: BoardActLine): Promise<BoardActResult>; // one press, one line
   current(task: string): boolean; // P21: the surface has read this task on the connection it would send on; a card whose task is not current offers no act
