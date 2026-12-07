@@ -77,6 +77,8 @@ export class FleetController {
   #ready: Ready | null = null;
   #stopped = false;
   #reloaded = false;
+  /** The document is being replaced (`leave`): asked once. Apart from `#reloaded`, which Access's reload may decline. */
+  #replaced = false;
   #unlisten: Array<() => void> = [];
   /** Raised by every boot, so an older one's answer lands nowhere. */
   #boot = 0;
@@ -109,8 +111,8 @@ export class FleetController {
   async start(): Promise<void> {
     const boot = ++this.#boot;
     this.#stopped = false;
+    // Kept until a start has read where the session stands: a start that failed before then leaves it for the next
     const left = this.#left;
-    this.#left = null;
     this.#leave();
     this.#set({ at: 'loading' });
     const { transport } = this.deps;
@@ -149,6 +151,7 @@ export class FleetController {
       if (boot !== this.#boot) return;
       // The sign-out the document before this one could not get to the hub is still not ended while it is out of reach
       if (reason === 'unavailable' && left?.notEnded === true) {
+        this.#left = null;
         this.#ready = ready;
         return this.#set({ at: 'not-ended', me, trying: false });
       }
@@ -156,7 +159,11 @@ export class FleetController {
       return;
     }
     if (boot !== this.#boot) return;
+    this.#left = null;
     this.#ready = ready;
+    // A sign-out still owed is made before anything is drawn, though the record could not be marked as ending
+    if (atStart.kind === 'signed-in' && left?.notEnded === true) atStart = await endSession(ready.session);
+    if (boot !== this.#boot) return;
     await this.#enter(atStart, left?.pushNote ?? false);
   }
 
@@ -280,6 +287,9 @@ export class FleetController {
       view.copy.stop();
       view.push.stop();
     }
+    // A sign-out under way owns what follows: its ending's own 401 lands here first, and its retirement and its note
+    // are still to come
+    if (view.at === 'signed-in' && view.signingOut && lost !== 'access') return;
     if (lost === 'access') {
       if (view.at === 'signed-in') this.#set({ at: 'failed', reason: 'signed-out' });
       return this.#accessEnded();
@@ -324,8 +334,8 @@ export class FleetController {
   async #replaceDocument(note: LeaveNote): Promise<void> {
     this.#set({ at: 'loading' });
     await this.#pushRetired.catch(() => undefined);
-    if (this.#stopped || this.#reloaded) return;
-    this.#reloaded = true;
+    if (this.#stopped || this.#replaced) return;
+    this.#replaced = true;
     this.deps.leave!(note);
   }
 

@@ -640,6 +640,19 @@ describe('signing out', () => {
     expect(next.view()).toMatchObject({ at: 'gate', pushNote: true });
   });
 
+  it('keeps its own note when the session had already ended at the hub: the ending’s 401 does not take the sign-out over', async () => {
+    const member = await StoreMember.join(org, 'push-out-ended@example.com');
+    const at = phone(member, 'signing-out-ended');
+    const left: LeaveNote[] = [];
+    const { controller, view } = await signedIn(member, at, undefined, { leave: (note) => void left.push(note) });
+    await view.push.enable();
+    at.push.letGoWith(async () => false);
+    await member.browserFetch('/api/store/session', { method: 'DELETE', cookie: at.browser.session! });
+    await controller.signOut();
+    await until(() => left.length > 0, 'the document left');
+    expect(left).toEqual([{ pushNote: true, notEnded: false }]);
+  });
+
   it('says notifications may still arrive where neither the browser nor the hub let the subscription go, and draws none of their content', async () => {
     const member = await StoreMember.join(org, 'push-out-kept@example.com');
     const at = phone(member, 'signing-out-kept');

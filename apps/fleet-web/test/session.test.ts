@@ -312,6 +312,29 @@ describe('a page that drew the store, leaving its signed-in state', () => {
     expect(next.controller.view().at).toBe('gate');
   });
 
+  it('ends a sign-out still owed at the next start, though the record could not be marked as ending and the hub reads the session', async () => {
+    const browser = new SuiteBrowser(hub, owner.email);
+    const kept = memorySessionStore();
+    let refuseSaves = false;
+    const sessions: SessionStore = { load: (o) => kept.load(o), forget: (o) => kept.forget(o), save: (o, r) => (refuseSaves ? Promise.reject(new Error('the write failed')) : kept.save(o, r)) };
+    const stores = { sessions, devices: memoryDeviceStore() };
+    const left: LeaveNote[] = [];
+    await signedIn(page(browser, owner, { ...stores, leave: (note) => void left.push(note) }));
+    const cookie = browser.session!;
+    refuseSaves = true;
+    browser.unreachable = (a) => a.method === 'DELETE';
+    await pages[0]!.signOut();
+    await until(() => left.length > 0, 'the document left');
+    expect(left).toEqual([{ pushNote: false, notEnded: true }]);
+    expect(await kept.load(ORG)).toMatchObject({ confirmed: true });
+    browser.unreachable = null;
+    refuseSaves = false;
+    const next = page(browser, owner, { ...stores, left: left[0] });
+    await next.controller.start();
+    expect(next.controller.view().at).toBe('gate');
+    expect(await owner.browserFetch('/api/store/machines', { cookie })).toMatchObject({ status: 401 });
+  });
+
   it('replaces its document at a session ended or another identity’s, and the next start reads each again', async () => {
     const other = await StoreMember.join(org, 'leaving-second@example.com');
     for (const [why, lose, then] of [

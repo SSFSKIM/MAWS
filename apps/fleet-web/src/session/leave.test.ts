@@ -13,18 +13,20 @@ function tab() {
 describe('leaving a signed-in page', () => {
   it('replaces the document with the page’s start, and the next reads the note once', () => {
     const t = tab();
-    leaveTo(t.storage, t.location, { pushNote: true, notEnded: false });
+    leaveTo(() => t.storage, t.location, { pushNote: true, notEnded: false });
     expect(t.replaced).toEqual(['/']);
     expect([...t.kept.values()]).toEqual([JSON.stringify({ pushNote: true, notEnded: false })]);
-    expect(takeLeft(t.storage)).toEqual({ pushNote: true, notEnded: false });
-    expect(takeLeft(t.storage)).toBeNull();
+    expect(takeLeft(() => t.storage)).toEqual({ pushNote: true, notEnded: false });
+    expect(takeLeft(() => t.storage)).toBeNull();
   });
 
   it('leaves anyway where the storage refuses the note, and reads a note it cannot parse as none', () => {
     const t = tab();
-    leaveTo({ setItem: () => { throw new Error('full'); } }, t.location, { pushNote: false, notEnded: true });
-    expect(t.replaced).toEqual(['/']);
+    leaveTo(() => ({ setItem: () => { throw new Error('full'); } }), t.location, { pushNote: false, notEnded: true });
+    leaveTo(() => { throw new Error('storage refused'); }, t.location, { pushNote: false, notEnded: true });
+    expect(t.replaced).toEqual(['/', '/']);
+    expect(takeLeft(() => { throw new Error('storage refused'); })).toBeNull();
     t.kept.set('fleet.left', '{not json');
-    expect(takeLeft(t.storage)).toBeNull();
+    expect(takeLeft(() => t.storage)).toBeNull();
   });
 });

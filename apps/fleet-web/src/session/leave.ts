@@ -5,10 +5,11 @@ import type { LeaveNote } from '../fleet';
 
 const LEFT = 'fleet.left';
 
-/** Keeps `note` for the next document of this tab, then replaces this one with the page's start. */
-export function leaveTo(storage: Pick<Storage, 'setItem'>, location: Pick<Location, 'replace'>, note: LeaveNote): void {
+/** Keeps `note` for the next document of this tab, then replaces this one with the page's start. `storage` is read inside
+ * the guard: a browser's policy can refuse the property itself. */
+export function leaveTo(storage: () => Pick<Storage, 'setItem'>, location: Pick<Location, 'replace'>, note: LeaveNote): void {
   try {
-    storage.setItem(LEFT, JSON.stringify({ pushNote: note.pushNote, notEnded: note.notEnded }));
+    storage().setItem(LEFT, JSON.stringify({ pushNote: note.pushNote, notEnded: note.notEnded }));
   } catch {
     // Storage refused (full, or off): the next start reads where the browser stands, without the note
   }
@@ -16,11 +17,12 @@ export function leaveTo(storage: Pick<Storage, 'setItem'>, location: Pick<Locati
 }
 
 /** The note the document before this one left, once: it is removed as it is read. */
-export function takeLeft(storage: Pick<Storage, 'getItem' | 'removeItem'>): LeaveNote | null {
+export function takeLeft(storage: () => Pick<Storage, 'getItem' | 'removeItem'>): LeaveNote | null {
   let raw: string | null;
   try {
-    raw = storage.getItem(LEFT);
-    storage.removeItem(LEFT);
+    const kept = storage();
+    raw = kept.getItem(LEFT);
+    kept.removeItem(LEFT);
   } catch {
     return null;
   }

@@ -23,7 +23,7 @@ import { idbGrants } from './sw/grant';
 const RELOADED = 'fleet.reloaded-for-access';
 
 /** The note the document before this one left on leaving a signed-in state (fleet.ts), read once as the document loads. */
-const LEFT = typeof sessionStorage === 'undefined' ? null : takeLeft(sessionStorage);
+const LEFT = takeLeft(() => sessionStorage);
 
 function reloadOnce(): void {
   const last = Number(sessionStorage.getItem(RELOADED) ?? 0);
@@ -50,7 +50,7 @@ function inBrowser(): FleetController {
     origin: location.origin,
     rpId: location.hostname,
     reload: reloadOnce,
-    leave: (note) => leaveTo(sessionStorage, location, note),
+    leave: (note) => leaveTo(() => sessionStorage, location, note),
     left: LEFT,
     push: browserPushEnv(registerServiceWorker()),
     pushKinds: PLACE_KINDS,
