@@ -4,11 +4,12 @@
 import { describe, expect, it } from 'vitest';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import type { PressFate } from 'org-protocol';
 import type { PressStanding, StorePress } from '@shared/store-host/host';
 import { boardCounts } from './counts';
 import { commentLine, declineLine, deferLine, doneLine, reopenLine, seenLine, undeferLine } from './lines';
 import type { BoardActLine } from './model';
-import { awaited, awaiting, refOfKey, taskKey, verdictOfReceipt } from './presses';
+import { awaited, awaiting, refOfKey, resultOfFate, taskKey, verdictOfReceipt } from './presses';
 
 const STUDIO = 'studio-0000000000a1'; // a valid ref: the fixture machine whose name is "studio"
 const LOFT = 'loft-00000000000000b2';
@@ -138,5 +139,43 @@ describe('verdictOfReceipt', () => {
     expect(verdictOfReceipt({ v: 1, key: KEY, act: 'dismiss', verdict: 'stale', task: 't7', revision: 2, state: 'open' })?.act).toBe('dismiss');
     expect(verdictOfReceipt({ v: 1, key: KEY, act: 'done', verdict: 'refused', reason: 'file-missing' })).toEqual({ v: 1, key: KEY, act: 'done', verdict: 'refused', reason: 'file-missing' });
     expect(verdictOfReceipt({ ok: true })).toBeNull();
+  });
+});
+
+describe('resultOfFate (M3, S5)', () => {
+  type Answered = Extract<PressFate, { state: 'answered' }>;
+  const fate = (receipt: Record<string, unknown>): Answered => ({ key: 'p', state: 'answered', at, receipt, verdicts: {} });
+  const verdict = (act: string, rest: Record<string, unknown>) => ({ v: 1, key: KEY, act, ...rest });
+
+  it('puts the receipt’s one verdict in the list its act rides, as a door’s call answers it', () => {
+    const applied = appliedDone('t7', 't7.4');
+    expect(resultOfFate(done(), fate(applied))).toEqual({ ok: true, verdicts: [applied] });
+    const reopen = verdict('reopen', { verdict: 'open', task: 't7', revision: 4, state: 'open' });
+    expect(resultOfFate(reopenLine({ key: KEY, task: 't7', revision: 3, text: '' }), fate(reopen))).toEqual({ ok: true, verdicts: [], reopened: [reopen] });
+    const past = verdict('defer', { verdict: 'refused', reason: 'until-past' });
+    expect(resultOfFate(deferLine({ key: KEY, task: 't7', revision: 3, text: '', until: '2026-12-08', wake: null }), fate(past))).toEqual({ ok: true, verdicts: [], deferred: [past] });
+    const open = verdict('undefer', { verdict: 'open', task: 't7', revision: 3, state: 'open' });
+    expect(resultOfFate(undeferLine({ key: KEY, task: 't7' }), fate(open))).toEqual({ ok: true, verdicts: [], deferred: [open] });
+    const dismissed = verdict('dismiss', { verdict: 'stale', task: 't7', revision: 4, state: 'open' });
+    expect(resultOfFate(null, fate(dismissed))).toEqual({ ok: true, verdicts: [], dismissed: [dismissed] });
+  });
+
+  it('names a file-missing refusal by its key, as the door’s call does', () => {
+    expect(resultOfFate(done(), fate(verdict('done', { verdict: 'refused', reason: 'file-missing' })))).toEqual({ ok: true, verdicts: [], fileMissing: [KEY] });
+  });
+
+  it('reads the receipt’s own key and act where no line is held, and holds a held line to them', () => {
+    const stale = verdict('decline', { verdict: 'stale', task: 't7', revision: 4, state: 'open' });
+    expect(resultOfFate(null, fate(stale))).toEqual({ ok: true, verdicts: [stale] });
+    expect(resultOfFate(decline(), fate(stale))).toEqual({ ok: true, verdicts: [stale] });
+    expect(resultOfFate(done(), fate(stale))).toBeNull(); // another act's verdict
+    expect(resultOfFate(doneLine({ key: '00000000-0000-4000-8000-0000000000ff', task: 't7', revision: 3, text: '', wake: null }), fate(appliedDone('t7', 't7.4')))).toBeNull(); // another line's
+  });
+
+  it('answers null for a fate that is no receipt, and for a receipt this build does not read', () => {
+    expect(resultOfFate(done(), { key: 'p', state: 'answered', at, refusal: 'read-only' })).toBeNull();
+    expect(resultOfFate(done(), { key: 'p', state: 'answered', at, end: 'cancelled' })).toBeNull();
+    expect(resultOfFate(done(), fate(verdict('done', { verdict: 'exploded', task: 't7' })))).toBeNull();
+    expect(resultOfFate(seenLine({ key: KEY, task: 't7', seq: 4 }), fate({ ok: true }))).toBeNull();
   });
 });

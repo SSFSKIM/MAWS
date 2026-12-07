@@ -6,8 +6,10 @@ import { readLine } from '@shared/task-board/lines';
 import type { BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 import { lineText } from '@shared/task-board/lines';
 import type { AttachedCheck } from '@shared/attached-files/stage';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, pressMark, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, pressMark, recorded, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
 import { taskKey } from '@shared/task-board/presses';
+import type { PressStanding, StorePress } from '@shared/store-host/host';
+import type { BoardActLine } from '@shared/task-board/model';
 import { pinTask } from './test-support/pin';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
@@ -697,5 +699,111 @@ describe('an answer settles the task it was pressed for (H7: S3)', () => {
     expect(answered(both('sending'), NEXT, verdicts(applied(NEXT)), LOFT)).toEqual(both('sending'));
     const first = answered(both('sending'), KEY, verdicts(applied(KEY)));
     expect(taskMemory(first, STUDIO).pending).toBeNull(); // a board of one: as before
+  });
+});
+
+describe('a store’s press (H7’s M3: S5, S11)', () => {
+  const AT = taskKey('studio-0000000000a1', 't1');
+  const MARK = pressMark('studio-0000000000a1', 'press-1');
+  const staged = { ref: 'r1', name: 'shot.png', kind: 'image/png' as const, state: 'staged' as const, file: { id: '1'.repeat(64), name: 'shot.png', kind: 'image/png' as const, bytes: 445 } };
+  const sending = (act: 'done' | 'comment' | 'defer' | 'undefer' | 'reopen' | 'dismiss', note = 'paid') => {
+    const from = withTask(withNote(note, AT), { files: [staged], wake: true }, AT);
+    return press(from, pinTask(), act, KEY, null, act === 'defer' ? '2026-12-20' : null, AT);
+  };
+
+  describe('recorded: what a press the hub took, or whose arrival is not known, leaves', () => {
+    it('ends the pending act and takes what the line carried out of the field: a done’s note and files', () => {
+      const { memory } = sending('done');
+      const left = taskMemory(recorded(withTask(memory, { trouble: { key: NEXT, message: 'busy', cannot: false, answered: true } }, AT), KEY, AT), AT);
+      expect(left).toMatchObject({ pending: null, note: '', files: [], trouble: null, wake: true });
+    });
+
+    it('takes a deferral’s, a reopen’s and a dismissal’s note alone, and nothing for a Move to Open', () => {
+      for (const act of ['defer', 'reopen', 'dismiss'] as const) {
+        const left = taskMemory(recorded(sending(act).memory, KEY, AT), AT);
+        expect(left.pending).toBeNull();
+        expect(left.note).toBe('');
+        expect(left.files).toEqual([staged]);
+      }
+      const undefer = taskMemory(recorded(sending('undefer').memory, KEY, AT), AT);
+      expect(undefer).toMatchObject({ pending: null, note: 'paid', files: [staged] });
+    });
+
+    it('changes nothing where the task holds no pending act under the key', () => {
+      const { memory } = sending('done');
+      expect(recorded(memory, NEXT, AT)).toBe(memory);
+      expect(recorded(memory, KEY, taskKey('loft-00000000000000b2', 't1'))).toBe(memory);
+    });
+  });
+
+  describe('fold: an answered press, once', () => {
+    let made = 0;
+    const answer = (rest: Record<string, unknown>): PressStanding => ({ key: 'press-1', state: 'answered', at: '2026-12-06T10:00:00.000Z', ...rest }) as PressStanding;
+    const storePress = (line: BoardActLine | null, standing: PressStanding): StorePress<BoardActLine> => ({ key: `press-${(made += 1)}`, record: 't1', recorded: '2026-12-06T09:00:00.000Z', lines: line === null ? null : [line], standing });
+    const doneLine = sending('done', 'paid it').line;
+    const receipt = (rest: Record<string, unknown>) => answer({ receipt: { v: 1, key: KEY, act: 'done', ...rest }, verdicts: {} });
+    const STALE = receipt({ verdict: 'stale', task: 't1', revision: 4, state: 'open' });
+
+    it('puts the sent note back into a field that is empty and no act holds, and marks the press folded', () => {
+      const folded = fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(doneLine, STALE));
+      expect(taskMemory(folded, AT).note).toBe('paid it');
+      expect(folded.presses).toEqual({ [MARK]: 'folded' });
+    });
+
+    it('leaves a field that holds other words, or that an act holds, as it is', () => {
+      const typed = fold(withNote('newer', AT), MARK, AT, storePress(doneLine, STALE));
+      expect(taskMemory(typed, AT).note).toBe('newer');
+      expect(typed.presses).toEqual({ [MARK]: 'folded' });
+      const out = sending('done', '').memory; // a Done with no words is being sent, and another press's answer lands meanwhile
+      const during = fold(out, MARK, AT, storePress(doneLine, STALE));
+      expect(taskMemory(during, AT).note).toBe('');
+      expect(taskMemory(during, AT).pending).toEqual(taskMemory(out, AT).pending);
+      const queued = withTask(EMPTY_BOARD_MEMORY, { queued: { act: 'comment', key: NEXT, refs: [], revision: 2, text: '', wake: null } }, AT);
+      expect(taskMemory(fold(queued, MARK, AT, storePress(doneLine, STALE)), AT).note).toBe('');
+    });
+
+    it('folds once: a press marked already changes nothing', () => {
+      const once = fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(doneLine, STALE));
+      const emptied = withTask(once, { note: '' }, AT);
+      expect(fold(emptied, MARK, AT, storePress(doneLine, STALE))).toBe(emptied);
+    });
+
+    it('changes nothing but the mark for an applied answer, an undefer’s `open` among them', () => {
+      const typed = withNote('typed since', AT);
+      const applied = fold(typed, MARK, AT, storePress(doneLine, receipt({ verdict: 'applied', task: 't1', revision: 4, state: 'done', outcome: 't1.9', told: 'now' })));
+      expect(applied).toEqual({ ...typed, presses: { [MARK]: 'folded' } });
+      const undefer = sending('undefer').line;
+      const open = fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(undefer, answer({ receipt: { v: 1, key: KEY, act: 'undefer', verdict: 'open', task: 't1', revision: 3, state: 'open' }, verdicts: {} })));
+      expect(open).toEqual({ ...EMPTY_BOARD_MEMORY, presses: { [MARK]: 'folded' } });
+    });
+
+    it('adds K15’s note for a `closed`, and for a reopen’s `open`', () => {
+      expect(fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(doneLine, receipt({ verdict: 'closed', task: 't1', revision: 4, state: 'declined' }))).second).toEqual([{ task: AT, state: 'declined' }]);
+      const reopen = sending('reopen', 'again').line;
+      const open = fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(reopen, answer({ receipt: { v: 1, key: KEY, act: 'reopen', verdict: 'open', task: 't1', revision: 4, state: 'open' }, verdicts: {} })));
+      expect(open.second).toEqual([{ task: AT, state: 'open' }]);
+      expect(taskMemory(open, AT).note).toBe('again');
+    });
+
+    it('closes a cancel at once where its note went back into the field, or it had none, and keeps it folded where not', () => {
+      const cancelled = answer({ end: 'cancelled' });
+      expect(fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(doneLine, cancelled)).presses).toEqual({ [MARK]: 'closed' });
+      expect(fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(sending('done', '').line, cancelled)).presses).toEqual({ [MARK]: 'closed' });
+      const typed = fold(withNote('newer', AT), MARK, AT, storePress(doneLine, cancelled));
+      expect(typed.presses).toEqual({ [MARK]: 'folded' });
+      expect(taskMemory(typed, AT).note).toBe('newer');
+    });
+
+    it('gives nothing back where the host holds no line, and never folds a `seen`', () => {
+      const noLine = fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(null, STALE));
+      expect(noLine).toEqual({ ...EMPTY_BOARD_MEMORY, presses: { [MARK]: 'folded' } });
+      const seen = { v: 1 as const, key: KEY, act: 'seen' as const, task: 't1', seq: 4 };
+      expect(fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(seen, answer({ refusal: 'read-only' })))).toBe(EMPTY_BOARD_MEMORY);
+      expect(fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(null, answer({ receipt: { v: 1, key: KEY, act: 'seen', verdict: 'applied', task: 't1', revision: 3, state: 'open' }, verdicts: {} })))).toBe(EMPTY_BOARD_MEMORY);
+    });
+
+    it('folds nothing of a press that is not answered', () => {
+      for (const standing of [{ state: 'waiting' }, { state: 'handed' }, { state: 'unknown' }] as const) expect(fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(doneLine, standing))).toBe(EMPTY_BOARD_MEMORY);
+    });
   });
 });

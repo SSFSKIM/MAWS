@@ -3,6 +3,7 @@
 // components run this module, and it is bundled into the local page and the hosted page, so it imports the protocol
 // package as types alone (test/support/protocol-guard.test.ts), and not `@shared/machine/address`, whose imports are the
 // wire's schemas: `taskKey` spells a key as `addressOf` does, which presses.test.ts holds.
+import type { PressFate } from 'org-protocol';
 import type { StorePress } from '@shared/store-host/host';
 import {
   BoardDeferVerdictSchema,
@@ -11,6 +12,7 @@ import {
   BoardReopenVerdictSchema,
   BoardVerdictSchema,
   type BoardActLine,
+  type BoardActResult,
   type BoardDeferVerdict,
   type BoardDismissVerdict,
   type BoardFileMissing,
@@ -28,6 +30,10 @@ export const refOfKey = (key: string): { machine: string | null; task: string } 
   const at = key.indexOf('/');
   return at < 0 ? { machine: null, task: key } : { machine: key.slice(0, at), task: key.slice(at + 1) };
 };
+
+/** A record too large to send (the composite's section 3; `StoreStub`). `blocking`: its envelope carries a notice (S13).
+ *  Declared here, beside the rules, so that a host's reading of a copy (./copied.ts) and the components name one type. */
+export type BoardStub = { id: string; title: string; state: string; blocking: boolean };
 
 /** One verdict the board's door prints, of any act, as a receipt carries it. */
 export type ReceiptVerdict = BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | BoardFileMissing;
@@ -71,4 +77,29 @@ export function awaiting(presses: readonly StorePress<BoardActLine>[], open: rea
  *  `boardCounts` takes as its second argument. */
 export function awaited(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'outcomes'>[]): ReadonlySet<string> {
   return new Set(awaiting(presses, open).keys());
+}
+
+/**
+ * M3, S5: a door's receipt as a `BoardActResult`, its one verdict in the list its act rides (`verdicts`, `reopened`,
+ * `deferred`, `dismissed`, or its key in `fileMissing`), so that it is read as a door's answer is; null where the fate is
+ * no receipt, or the receipt is no verdict this build reads. `line`: the line it was pressed with, to which the receipt's
+ * key and act are held (a verdict for another line answers nothing of this one); or null where the host holds none, when
+ * the receipt's own are read.
+ */
+export function resultOfFate(line: BoardActLine | null, fate: Extract<PressFate, { state: 'answered' }>): BoardActResult | null {
+  if (!('receipt' in fate)) return null;
+  const verdict = verdictOfReceipt(fate.receipt);
+  if (verdict === null || (line !== null && (verdict.key !== line.key || verdict.act !== line.act))) return null;
+  if (verdict.verdict === 'refused' && verdict.reason === 'file-missing') return { ok: true, verdicts: [], fileMissing: [verdict.key] };
+  switch (verdict.act) {
+    case 'reopen':
+      return { ok: true, verdicts: [], reopened: [verdict as BoardReopenVerdict] };
+    case 'defer':
+    case 'undefer':
+      return { ok: true, verdicts: [], deferred: [verdict as BoardDeferVerdict] };
+    case 'dismiss':
+      return { ok: true, verdicts: [], dismissed: [verdict as BoardDismissVerdict] };
+    default:
+      return { ok: true, verdicts: [verdict as BoardVerdict] };
+  }
 }

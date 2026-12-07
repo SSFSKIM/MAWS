@@ -4,6 +4,7 @@
 // a door's host and no copy. `TaskBoardProps` takes one board (`OneBoardProps`) or these (`BoardPartsProps`).
 import type { PartCopy, StoreMachine, StorePress } from '@shared/store-host/host';
 import type { BoardActLine, BoardRead } from '@shared/task-board/model';
+import type { BoardStub } from '@shared/task-board/presses';
 import type { BoardView } from '@shared/task-board/view';
 import type { StoreBoardHost, TaskBoardHost } from './host';
 import type { BoardMemory } from './memory';
@@ -11,8 +12,8 @@ import type { OneBoardProps } from './TaskBoard';
 
 /** A task among several machines' (S3): `machine` is a `StoreMachine.ref`. */
 export type TaskRef = { machine: string; task: string };
-/** A record too large to send (the composite's section 3; `StoreStub`). `blocking`: its envelope carries a notice (S13). */
-export type BoardStub = { id: string; title: string; state: string; blocking: boolean };
+/** A record too large to send (`@shared/task-board/presses`' own, which a host's reading of a copy names too). */
+export type { BoardStub };
 
 /** One machine's board among several (S2). The first five members are `OneBoardProps`' own, for this machine. */
 export interface BoardPart {

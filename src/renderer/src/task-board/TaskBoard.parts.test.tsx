@@ -1,7 +1,8 @@
 // A board of several machines' parts, drawn from props (the hosted store's H7, M2: docs/doperpowers/plans/2026-12-06-
 // hosted-store-h7-components.md, S2 to S4, S6, S8 to S10, S12 to S14, S17; "The look", KS1 to KS10). Equal ids stay apart
 // by the task's key; a line names the task's own id and goes through its own part's host; each state of the look is
-// drawn from the parts' reads, presses and copies and from the memory, and a store's part sends nothing yet (M3).
+// drawn from the parts' reads, presses and copies and from the memory. How a store's part sends, folds and cancels a
+// press is TaskBoard.store.test.tsx's (M3).
 // "studio" and "loft" are two fixture machines.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -163,13 +164,15 @@ describe('equal ids stay apart (S3, clause 1)', () => {
     expect(card().textContent).toContain('Pay the printer’s invoice');
   });
 
-  it('presses nothing on a store’s part yet (M3)', async () => {
+  it('presses a store’s part’s line through its own host, naming the task’s own id (M3)', async () => {
     wide();
     const host = storeBoardHost();
-    render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host, copy: fresh() }), part(LOFT, [T7_LOFT])]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
+    const loft = doorHost();
+    render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host, copy: fresh() }), part(LOFT, [T7_LOFT], { host: loft })]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     await userEvent.click(button('Done')!);
     await settle();
-    expect(host.pressed).toEqual([]);
+    expect(host.pressed.map((line) => [line.act, line.task])).toEqual([['done', 't7']]);
+    expect(loft.lines).toEqual([]);
   });
 });
 
@@ -321,16 +324,17 @@ describe('a press not applied (KS7)', () => {
     expect(kept.get().presses).toEqual({ [pressMark(STUDIO.ref, press.key)]: 'closed' });
   });
 
-  it('puts the sent note in place of other words in the field, and draws no note an answer the memory has not folded', async () => {
+  it('puts the sent note in place of other words in the field, and folds an answer the memory has not, by itself (M3)', async () => {
     wide();
     const press = pressOf(done('paid it'), stale);
     const other = pressOf(done('second try'), { key: 'q', state: 'answered', at: ago(1000), refusal: 'read-only' });
     const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [pressMark(STUDIO.ref, press.key)]: 'folded' }, tasks: { [taskKey(STUDIO.ref, 't7')]: { ...EMPTY_TASK_MEMORY, note: 'newer words' } } });
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh(), presses: [press, other] }), part(LOFT, [T3_LOFT])]} kept={kept} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
-    expect(card().querySelectorAll('[data-task-press-note]')).toHaveLength(1);
-    await userEvent.click(within(card()).getByRole('button', { name: 'Use this note' }));
+    expect(card().querySelectorAll('[data-task-press-note]')).toHaveLength(2); // `other`, unmarked, is folded at the first render
+    expect(kept.get().presses?.[pressMark(STUDIO.ref, other.key)]).toBe('folded');
+    await userEvent.click(within(card().querySelector(`[data-task-press-note="${press.key}"]`) as HTMLElement).getByRole('button', { name: 'Use this note' }));
     expect(taskMemory(kept.get(), taskKey(STUDIO.ref, 't7')).note).toBe('paid it');
-    expect(card().querySelector('[data-task-press-sent]')).toBeNull(); // the field holds it now: it is not drawn twice
+    expect(card().querySelector(`[data-task-press-note="${press.key}"] [data-task-press-sent]`)).toBeNull(); // the field holds it now: it is not drawn twice
   });
 });
 
@@ -433,16 +437,17 @@ describe('what the review asked of M2a (fix round 1)', () => {
     }
   });
 
-  it('keeps a press’s mark by its machine: the same key folded on loft draws no note on studio', () => {
+  it('keeps a press’s mark by its machine: the same key closed on loft leaves studio’s to be folded and drawn', () => {
     wide();
     const stale: PressStanding = { key: 'p', state: 'answered', at: ago(1000), receipt: { v: 1, key: KEY, act: 'done', verdict: 'stale', task: 't7', revision: 4, state: 'open' }, verdicts: {} };
     const studioPress = { ...pressOf(done('paid it'), stale), key: 'press-shared' };
     const loftPress = { ...pressOf(done('mine'), stale), key: 'press-shared' };
-    const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [pressMark(LOFT.ref, 'press-shared')]: 'folded' } });
+    const kept = keptMemory({ ...EMPTY_BOARD_MEMORY, presses: { [pressMark(LOFT.ref, 'press-shared')]: 'closed' } });
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { host: storeBoardHost(), copy: fresh(), presses: [studioPress] }), part(LOFT, [T7_LOFT], { host: storeBoardHost(), copy: fresh(), presses: [loftPress] })]} kept={kept} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
-    expect(card().querySelector('[data-task-press-note]')).toBeNull();
-    pressRow('t7', LOFT);
     expect(card().querySelector('[data-task-press-note]')).not.toBeNull();
+    expect(kept.get().presses).toEqual({ [pressMark(LOFT.ref, 'press-shared')]: 'closed', [pressMark(STUDIO.ref, 'press-shared')]: 'folded' });
+    pressRow('t7', LOFT);
+    expect(card().querySelector('[data-task-press-note]')).toBeNull();
   });
 
   it('settles a door’s answer on the task it was pressed for, though the other machine’s host minted the same key', async () => {

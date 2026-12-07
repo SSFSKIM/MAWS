@@ -39,8 +39,14 @@
 // and inside, one board with no machine is one part. A task is known by its key (`taskKey`: `<ref>/<id>`, or the id
 // alone on a board of one), which the memory, the chosen card and every row are kept by; a line names the task's own id,
 // and is sent through the host of the part its key names, whichever card is chosen. A part with a door's host acts as
-// one board does. A part with a store's host draws its presses from the part (./press-words.ts) and sends nothing yet:
-// pressing, Cancel and Send again reach its host from H7's M3, and its `seen` with them (S11).
+// one board does. A part with a store's host draws its presses from the part (./press-words.ts), whoever made them.
+//
+// H7's M3: on a store's part a press builds its line as a door's act does and hands it to the host's `press`, the act
+// pending (`sending`) until that settles; recorded, or of unknown arrival, what the line carried leaves the field and the
+// press is drawn from the part's presses from then on; refused at the hub's intake, it is a call refused whole. Take back
+// and Send again are the host's `cancel` and `again`, and change nothing of the memory by themselves. Each answered press
+// is folded once, by its mark, at the first render that finds it answered, whichever card is chosen (memory.ts's `fold`).
+// A `seen` is a press of its own (S11): once a viewing, kept at once whatever the hub answers, and never drawn or folded.
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { checkAttached } from '@shared/attached-files/stage';
 import { copyBehind, type PartCopy, type StoreMachine, type StorePress } from '@shared/store-host/host';
@@ -50,7 +56,7 @@ import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { StoreBoardHost, TaskBoardHost } from './host';
 import { drawnPress } from './press-words';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, hold, opened, press, pressMark, pressQueued, queue, queuedState, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import type { BoardPart, BoardPartsProps, BoardStub, TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
 import { behindOf, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, FLAG_RANK } from './TaskList';
@@ -223,11 +229,12 @@ export function TaskBoard(props: TaskBoardProps) {
   });
 
   // The `seen` for a task the person opened by an act of their own, naming the read the card draws (`card`, which may
-  // be newer than the list's row); kept in the memory once the door applied it, and only by the viewing it went for. A
-  // store's part sends none yet (H7's M3)
+  // be newer than the list's row); kept in the memory once the door applied it, and only by the viewing it went for. On a
+  // store's part (S11) it is kept at once, whatever the hub answers, so it goes once a viewing: it takes no pending slot,
+  // and nothing of it is drawn
   function see(key: string, from: BoardMemory): void {
     const part = partOf(key);
-    if (part === undefined || isStore(part.host)) return;
+    if (part === undefined) return;
     const { host } = part;
     const drawn = part.card(idOf(key));
     if (drawn === null || drawn === 'none' || !('task' in drawn) || seeing.current.has(key)) return;
@@ -235,6 +242,17 @@ export function TaskBoard(props: TaskBoardProps) {
     const lineKey = host.newKey();
     const { line } = opened(from, task, seq, lineKey, key);
     if (line === null) return;
+    if (isStore(host)) {
+      const sent = transact((current) => {
+        const next = opened(current, task, seq, lineKey, key);
+        return { memory: next.memory, found: next.line };
+      });
+      if (!sent) return;
+      seeing.current.add(key);
+      setSeenFrom((current) => ({ ...current, [key]: task.seenSeq }));
+      void host.press(sent).then(() => seeing.current.delete(key));
+      return;
+    }
     const during = viewings.current;
     const pairedAt = epoch(part);
     seeing.current.add(key);
@@ -261,14 +279,15 @@ export function TaskBoard(props: TaskBoardProps) {
   }
 
   // A line this board claimed in the memory under the task's key (its pending line, `sending`), sent through the host
-  // of the part the key names
+  // of the part the key names: a door's act, or a store's press
   async function send(key: string, line: BoardActLine): Promise<void> {
     const part = partOf(key);
-    if (part === undefined || isStore(part.host)) return;
+    if (part === undefined) return;
     const { host } = part;
     const pairedAt = epoch(part);
     // a line with files goes only over a connection that takes them (Y35): held, it waits under its key as it was
     if (carriesFiles(line) && !host.takesFiles) return onMemory((current) => hold(current, line.key, key));
+    if (isStore(host)) return sendPress(key, part, host, line);
     const result = await host.act(line);
     if (epoch(part) !== pairedAt) return; // the memory the line was pressed in is let go
     // not had while the connection stopped taking files: held, never let go as answered
@@ -276,6 +295,18 @@ export function TaskBoard(props: TaskBoardProps) {
     // what the door said, kept with the draft in the surface's memory, whichever board, if any, is mounted by then
     onMemory((current) => actTrouble(answered(current, line.key, result, key), line, result, !result.ok && CANNOT.has(result.why), key));
     if (result.ok) onActed(key);
+  }
+
+  // H7's M3: a line pressed at a store's hub. Recorded, or of unknown arrival, the pending act ends and what the line
+  // carried leaves the field (the press is the part's from then on); refused at the hub's intake (`no`), it is a door's
+  // call refused whole: the pending act ends, the field is as it was, and the hub's words are the task's trouble
+  async function sendPress(key: string, part: Part, host: StoreBoardHost, line: BoardActLine): Promise<void> {
+    const pairedAt = epoch(part);
+    const sent = await host.press(line);
+    if (epoch(part) !== pairedAt) return; // the memory the line was pressed in is let go
+    if (sent.sent !== 'no') return onMemory((current) => recorded(current, line.key, key));
+    const result: BoardActResult = { ok: false, why: 'refused', message: sent.message };
+    onMemory((current) => actTrouble(answered(current, line.key, result, key), line, result, false, key));
   }
 
   function act(key: string, task: BoardTask, kind: TaskAct, deferral?: Deferral): void {
@@ -293,10 +324,9 @@ export function TaskBoard(props: TaskBoardProps) {
   }
 
   // A press's line, built in the memory as it stands under a key minted now, and sent where that press claimed it: a
-  // task with an act out, or one waiting for its files, takes no other. A store's part presses nothing yet (H7's M3)
+  // task with an act out, or one waiting for its files, takes no other. The line is the door's on a store's part too
   function pressed(key: string, part: Part, task: BoardTask, kind: TaskAct, deferral?: Deferral): void {
     const { host } = part;
-    if (isStore(host)) return;
     const lineKey = host.newKey();
     const choice = wakeChoice(task, taskMemory(memory, key), host.wakesMawsSessions);
     // a reopen, an undefer and a dismissal have nobody to wake; a deferral's wake is the menu's own box where the card draws one (L19)
@@ -392,7 +422,7 @@ export function TaskBoard(props: TaskBoardProps) {
     };
     for (const [key, kept] of Object.entries(memory.tasks)) {
       const part = partOf(key);
-      if (part === undefined || isStore(part.host)) continue;
+      if (part === undefined) continue;
       const takesFiles = part.host.takesFiles;
       const ready = queuedState(kept);
       const waiting = kept.queued?.key;
@@ -408,6 +438,21 @@ export function TaskBoard(props: TaskBoardProps) {
       if (pending === null || !carriesFiles(pending.line)) continue;
       if (!takesFiles && pending.state === 'not-sent') onMemory((current) => (taskMemory(current, key).pending?.key === pending.key && taskMemory(current, key).pending?.state === 'not-sent' ? hold(current, pending.key, key) : current));
       if (takesFiles && pending.state === 'held') later(key, claimHeld(key, pending.key));
+    }
+  });
+
+  // Each answered press of a store's part folded once, by its mark, whichever card is chosen, the person's memory as it
+  // stands deciding (S5): a press answered while its card is not mounted is folded here at the next render. Only a press
+  // the render's memory would fold reaches the surface, so one never folded (a `seen`) asks for no change at every render
+  useEffect(() => {
+    for (const part of parts) {
+      if (part.machine === null || !isStore(part.host)) continue;
+      const { ref } = part.machine;
+      for (const entry of part.presses) {
+        const mark = pressMark(ref, entry.key);
+        const at = taskKey(ref, entry.record);
+        if (fold(memory, mark, at, entry) !== memory) onMemory((current) => fold(current, mark, at, entry));
+      }
     }
   });
 
@@ -428,9 +473,17 @@ export function TaskBoard(props: TaskBoardProps) {
     return flags;
   };
   // What the list draws of each part, what the owner already did among it (S6)
+  // A store's part draws a task whose `seen` this viewing pressed as no longer updated on its row (S11: "Updated" clears
+  // at once), its copy saying so only once its Mac has applied the press and synced
+  const seenOff = (part: Part): BoardRead | null => {
+    const { board, machine } = part;
+    if (machine === null || !isStore(part.host) || board === null || !board.ok) return board;
+    const seen = (task: BoardTask) => task.updated && (memory.tasks[taskKey(machine.ref, task.id)]?.seen ?? null) !== null;
+    return board.board.tasks.some(seen) ? { ...board, board: { ...board.board, tasks: board.board.tasks.map((task) => (seen(task) ? { ...task, updated: false } : task)) } } : board;
+  };
   const listParts: ListPart[] = parts.map((part) => ({
     machine: part.machine,
-    board: part.board,
+    board: seenOff(part),
     trouble: part.trouble,
     closed: part.closed,
     closedTrouble: part.closedTrouble,
@@ -493,6 +546,8 @@ export function TaskBoard(props: TaskBoardProps) {
           label={labelOf(part)}
           presses={part.presses.filter((entry) => entry.record === task.id)}
           markOf={(pressKey) => (machineRef === null ? undefined : memory.presses?.[pressMark(machineRef, pressKey)])}
+          onCancelPress={isStore(host) ? (pressKey) => host.cancel(pressKey) : undefined}
+          onAgainPress={isStore(host) ? (pressKey) => host.again(pressKey) : undefined}
           onClosePress={(pressKey) => {
             if (machineRef !== null) onMemory((current) => closePress(current, pressMark(machineRef, pressKey)));
           }}

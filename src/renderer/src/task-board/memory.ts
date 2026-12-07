@@ -37,11 +37,17 @@
 // the key (`at`, the task's id where none is named) and writes the task's own id on the line. A press made at a store's
 // hub is drawn from its part, whoever made it; the memory keeps only what was done with its answer, by its key: that it
 // was folded, and that its note was closed.
+//
+// H7's M3 (S5, S11): a press on a store's host holds the task's pending act while the host's `press` has not settled, as
+// a door's call does. Recorded, or of unknown arrival, what its line carried leaves the field and stays with the press
+// (`recorded`); refused at the hub's intake, it is a door's call refused whole (`answered`, `actTrouble`). Its answer,
+// days later perhaps, is folded once by its mark (`fold`), and never into what the person typed since.
 import type { AttachedStageResult } from '@shared/attached-files/host';
 import { heldName, nameFor } from '@shared/attached-files/names';
 import type { AttachedCheck } from '@shared/attached-files/stage';
 import { extensionOf, type AttachedKind } from '@shared/attached-files/kinds';
-import { refOfKey } from '@shared/task-board/presses';
+import type { StorePress } from '@shared/store-host/host';
+import { refOfKey, resultOfFate } from '@shared/task-board/presses';
 import { commentLine, declineLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine, type LineFile } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardFile, BoardFileMissing, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 
@@ -369,3 +375,48 @@ export const pressMark = (machine: string, press: string): string => `${machine}
 
 /** H7's S4: a store's press's note closed by the person, by its mark (`pressMark`); it stays closed for the page's life. */
 export const closePress = (memory: BoardMemory, mark: string): BoardMemory => ({ ...memory, presses: { ...memory.presses, [mark]: 'closed' } });
+
+/**
+ * H7's M3 (S5): the pending act under `key` at `at`, pressed at a store's hub, was recorded there or its arrival is not
+ * known: it ends, and what its line carried leaves the field and stays with the press: a done's, a decline's and a
+ * comment's note and files, a deferral's, a reopen's and a dismissal's note (B8's L23), a Move to Open nothing. The
+ * task's trouble goes, as an answered call's does. Nothing where the task holds no pending act under the key.
+ */
+export function recorded(memory: BoardMemory, key: string, at: string): BoardMemory {
+  const { pending } = taskMemory(memory, at);
+  if (pending?.key !== key) return memory;
+  const { act } = pending.line;
+  const carried: Partial<TaskMemory> = act === 'undefer' || act === 'seen' ? {} : act === 'defer' || act === 'reopen' || act === 'dismiss' ? { note: '' } : { note: '', files: [] };
+  return withTask(memory, at, { pending: null, verdict: null, trouble: null, ...carried });
+}
+
+// The one verdict a receipt read as a door's call holds (`resultOfFate`)
+const verdictOf = (result: BoardActResult | null) => (result?.ok ? (result.verdicts[0] ?? result.reopened?.[0] ?? result.deferred?.[0] ?? result.dismissed?.[0]) : undefined);
+
+/**
+ * H7's M3 (S5, S7, S11): a store's press of the task at `at`, answered, folded once by its mark (`pressMark`); the
+ * memory as it was where it is marked already, or not answered, or a `seen`, whose answer is never folded. Applied (an
+ * undefer's `open` among it): marked, and nothing else changes. Not applied (any other verdict, a receipt this build
+ * cannot read, a machine's refusal, the hub's end): marked, and the note its line sent goes back into the field where
+ * the field is empty and no act of the task holds it (none pending, sending or held, none queued for its files); where
+ * not, it stays with the press's note on the card. Its files are not given back. A `closed`, and a reopen's `open`, add
+ * K15's note, as a door's do. The hub's `cancelled` is the person's own act: where its note went back, or it carried
+ * none, it is closed at once, and says nothing.
+ */
+export function fold(memory: BoardMemory, mark: string, at: string, press: StorePress<BoardActLine>): BoardMemory {
+  const { standing } = press;
+  if (standing.state !== 'answered' || memory.presses?.[mark] !== undefined) return memory;
+  const line = press.lines?.[0] ?? null;
+  const verdict = verdictOf('receipt' in standing ? resultOfFate(line, standing) : null);
+  if (line?.act === 'seen' || verdict?.act === 'seen') return memory;
+  const marked = (to: 'folded' | 'closed', next: BoardMemory = memory): BoardMemory => ({ ...next, presses: { ...next.presses, [mark]: to } });
+  if (verdict !== undefined && (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open'))) return marked('folded');
+  const text = line !== null && 'text' in line ? line.text : '';
+  const kept = taskMemory(memory, at);
+  const back = text !== '' && kept.note === '' && kept.pending === null && kept.queued === null;
+  let next = back ? withTask(memory, at, { note: text }) : memory;
+  const second = verdict === undefined ? null : verdict.verdict === 'open' ? 'open' : verdict.verdict === 'closed' && (verdict.state === 'done' || verdict.state === 'declined' || verdict.state === 'withdrawn') ? verdict.state : null;
+  if (second !== null) next = { ...next, second: [...next.second.filter((entry) => entry.task !== at), { task: at, state: second }] };
+  const cancelled = 'end' in standing && standing.end === 'cancelled';
+  return marked(cancelled && (back || text === '') ? 'closed' : 'folded', next);
+}

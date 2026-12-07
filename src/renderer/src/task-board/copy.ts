@@ -195,7 +195,7 @@ export const BOARD_WORDS = {
   copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
   noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's tasks
   waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS4, KS5: the owner's F4
-  handedTo: (mac: string) => `Sent · ${mac} has it`, // own (KS4, KS5; ux-wave): a press its Mac has taken and not answered; proposed to the owner in place of F4's words there
+  handedTo: (mac: string) => `Sent · ${mac} has it`, // KS4, KS5: the owner's ruling of 2026-12-07 (ux-wave's proposal): a press its Mac has taken and not answered
   appliedUpdating: (mac: string) => `Applied on ${mac} · updating`, // own (KS4): an applied act the copy does not show yet
   // KS4 on a row, the same words in three parts: where the row has no room, the Mac's part is left out first and whole
   // (ux-wave), and the rest is never cut; the row names its Mac already
