@@ -24,7 +24,7 @@
 // variable has a default (test/support/board-app-live.ts, BoardAppConfig): BOARD_APP_DOPERPOWERS (the git source cloned,
 // the public repository), BOARD_APP_DOPERPOWERS_REF (main), BOARD_APP_OUT (test-results/board-app-live, a new
 // directory), BOARD_APP_CLAUDE (`claude` on PATH, else ~/.local/bin/claude), BOARD_APP_BUDGET (US$1.00), BOARD_APP_UNTIL
-// (39, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
+// (48, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
 // it on its gateway route through a model stand-in of the run's (e2e/support/model-stub.ts, the sheet's C5 run's), the
 // only base URL the engine's wrapper lets a launch carry; in a paid run it forwards every request to ClaudeUsage's relay
 // under Haiku and refuses any whose bound would pass the cap, the relay looked at first, from this process. No file
@@ -54,7 +54,12 @@
 // composite's A16), and `sminos task dismiss` from the shell. The Task Board's B10 (docs/doperpowers/plans/2026-12-06-
 // task-board-b10-delivered.md, M2) adds step 39, the dry run's alone too: a comment pressed in the built app pushed by
 // the installed sminos to an app session MAWS runs, settled at the model request its bridge admits, and its delivery as
-// the reader, `sminos task show` and the card's line say it. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
+// the reader, `sminos task show` and the card's line say it. The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-
+// board-b9-linked-files.md, M3) adds steps 40 to 48, the dry run's alone too: files a task's words link, copied by the
+// installed sminos as an app session writes them, opened in the built app (the file itself in the viewer's tab, K61's
+// control beside its link opening the copy, a placed picture, a recording, a save through main), a writer not here whose
+// link opens the copy, a copy kept when its file has gone, the hourly sweep of a copy nothing names, and the sminos of the
+// commit before B9's M1 over the store, the card kept open. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
 // hosts, sweeps every process that carries the scratch's marks, and removes the scratch only when a scan shows none left.
 // The engine daemon's directory outside the scratch (/tmp/cc-daemon-<uid>) is listed before and after: nothing of this
 // run should start one, so a new entry of the scratch's name is a fault, removed only once the run's last step settled,
@@ -68,6 +73,7 @@ import { basename, dirname, join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AppSessionId } from '@shared/graph/ids';
 import { TASK_MARK } from '../src/shared/task-board/counts';
+import { dateTimeFormat } from '../src/shared/app/date-format';
 import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
@@ -76,18 +82,21 @@ import { bashCallsFrom, cardTimesOf, doneFromCard, commandProblems, daemonEntryC
 import { dayInZone, deferOutcomeProblems, msToZoneMidnight, SET_B8, untilRowOf, runShellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn, type DeferOutcome } from '../test/support/board-live';
 import { deliveredLine, deliveredProblems, SET_B10, showTime } from '../test/support/board-live';
 import { dismissedProblems, doneNoticeProblems, nothingMadeProblems, oneMadeKey, OTHERS_DONE, reopenedHistoryProblems, runShellSteps, sessionActMadeProblems, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer } from '../test/support/board-live';
+import { B9_NOT_COPIED, b9Body, b9Comment, linkedSaid, notCopiedOf, PRE_LINKS_SMINOS, SET_B9 } from '../test/support/board-live';
 import { media, pinStaged } from '../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../test/support/task-board-html';
 import { machineLoad } from '../test/support/latency-budget';
 import { holdsNotice, isNotice, type NoticeWant } from '../test/support/task-notice';
 import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
 import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, filesHeld, gitEnv, hookMember, logControl, logFileEvents, nothingStarted, membersOf, olderSminos, openTasks, readerSetOk, releasedSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeDigest, taskOf, type StoreTask } from '../test/support/board-live-run';
+import { agedSweep, linkedPath, writeB9Files, type B9Files, type LinkRecord } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
 import { haltWaitsWhen, refuseOnceHalted, until } from '../test/support/live-waits';
-import { appConfig, bridgeOf, doorBefore, engineProcessOf, engineWant, holderDeliveries, launchApp, removeDoorRecords, scratchDaemonLock, scratchDaemonWords, setSminosPlugin, startScratchDaemon, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
+import { appConfig, bridgeOf, doorBefore, doorSwitch, engineProcessOf, engineWant, holderDeliveries, launchApp, removeDoorRecords, scratchDaemonLock, scratchDaemonWords, setSminosPlugin, startScratchDaemon, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
 import { httpServer, httpsServer, type RigServer } from '../apps/sheet-page/e2e/sealed-frame';
 import { trustedNameHook } from './support/sealed-frame-app';
 import { invoke, value } from './support/c7-replay';
+import { processesNaming } from './support/processes';
 import type { MawsLaunch } from './support/launch';
 import { holdOne, startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
@@ -136,6 +145,13 @@ const M6_SECOND = '5eed0002-0000-4000-8000-0000000000e2';
 const M6_THIRD = '5eed0003-0000-4000-8000-0000000000e3';
 const M6_TITLES = { blocking: 'Clear the customs form', own: 'Book the harbour pilot', dismissed: 'File the crew list', later: 'Order the fenders' };
 const M6_TYPED = { done: 'Cleared it at the port office.', own: 'Booked for Tuesday.', reopen: 'The form came back unsigned.', dismissed: 'Already filed by the agent.', later: 'Ordered with the last batch.', reopenLater: 'The fenders are the wrong size.', ownReopen: 'The pilot cancelled.' };
+// B9's steps (40 to 48): S2, a member that is no session of the app's (its id's first eight its own), the tasks' titles,
+// S2's body, and the line the rig appends to the report once it is copied
+const B9_SECOND = '5eed000a-0000-4000-8000-0000000000fa';
+const B9_TITLES = { first: 'Read the migration report', away: 'Read the run’s log' };
+const B9_AWAY_BODY = 'The [log](run.log) as the run left it.';
+const B9_APPENDED = 'A line added after the copy.';
+const B9_KEPT_NOTE = 'Seen again once the board came back.'; // the comment made while the card was away (step 47's, the page's 53)
 const DISMISS_TITLE = 'Close it as done. Nobody is told.'; // K53
 // B10's step (39): the task its asker, an app session the rig starts, assigns, and the person's comment
 const B10_TITLE = 'Confirm the pilot boarding time';
@@ -260,13 +276,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     let stepTimeline: (() => unknown) | null = null; // step 6's timeline of the launch, the tells and sminos's reading of the target
     // `b6Step`: one of the Task Board's B6 steps (9 to 14), the dry run's alone (M6's Decisions): the paid run's acceptance is B3's
     // `b7Step`: one of the Task Board's B7 steps (15 to 22), the dry run's alone as B6's are (B7's M8)
-    // `b8Step`: one of the Task Board's B8 steps (23 to 30), the dry run's alone as B6's are (B8's M3)
+    // `b8Step`: one of the Task Board's B8 steps (23 to 38), the dry run's alone as B6's are (B8's M3 and M6)
     // `b10Step`: the Task Board's B10 step (39), the dry run's alone as B6's are (B10's M2): its one model turn is scripted
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, b6Step = false, b7Step = false, b8Step = false, b10Step = false }: { model?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean; b10Step?: boolean } = {}) => {
+    // `b9Step`: one of the Task Board's B9 steps (40 to 48), the dry run's alone as B6's are (B9's M3)
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, b6Step = false, b7Step = false, b8Step = false, b10Step = false, b9Step = false }: { model?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean; b10Step?: boolean; b9Step?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
-      if (!dry && (b6Step || b7Step || b8Step || b10Step)) {
-        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : b8Step ? 'B8' : 'B10'}’s steps are the dry run’s: they need no model, and the paid run’s acceptance is B3’s` });
+      if (!dry && (b6Step || b7Step || b8Step || b10Step || b9Step)) {
+        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : b8Step ? 'B8' : b10Step ? 'B10' : 'B9'}’s steps are the dry run’s: they need no model, and the paid run’s acceptance is B3’s` });
         return false;
       }
       try {
@@ -2402,6 +2419,340 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await picture('39-delivered');
       return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), carried, session: sess.sid, seq: { sent: seq, afterShow: (await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq } };
     }, { b10Step: true });
+
+    // ---- 40 to 48: the Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3's Concrete
+    // Steps in the app, 1 to 9), the dry run's alone: files a task's words link, copied by the installed sminos as S writes
+    // them and opened in the built app, with no model but the stand-in's scripted turns. A link that names a file opens the
+    // file itself, as it is now, in the viewer's tab, and K61's control beside it opens the copy, as it was. S is the app
+    // session M6's steps started and hold (S9), whose working folder is the scratch project, where the rig wrote the files
+    // the words link (writeB9Files); S2 is a member the plugin's own start hooks make, no session of the app's, so its
+    // link's own press opens the copy. Every command is run from the rig's shell under the session's id. The app runs
+    // under B8's second zone.
+    const b9 = { first: '', away: '' };
+    let b9Files: B9Files | null = null;
+    const files9 = () => {
+      if (b9Files === null) throw new SetupFault('B9’s later steps need the files step 40 wrote');
+      return b9Files;
+    };
+    const body9 = (id = b9.first) => taskCard(page(), id).locator('[data-task-markdown]');
+    const comment9 = () => taskCard(page(), b9.first).locator('[data-task-event="agent"]', { hasText: 'of the run' });
+    const chip9 = (holder: Locator, path: string) => holder.locator(`[data-chip="path"][data-path="${path}"]`);
+    const control9 = (holder: Locator, id: string) => holder.locator(`[data-linked-copy="${id}"][data-linked-copy-control]`);
+    const viewer9 = (tail: string) => page().locator(`[data-file-viewer][data-path$="/${tail}"]`);
+    const reader9 = () => page().getByRole('dialog');
+    const close9 = async () => {
+      await page().keyboard.press('Escape');
+      await expect(reader9()).toHaveCount(0);
+    };
+    const links9 = async (id: string): Promise<LinkRecord[]> => (await taskOf(scratch, id)).links ?? [];
+    const recordOf9 = async (id: string, path: string) => (await links9(id)).find((r) => r.path === path);
+    const shape9 = (records: readonly { path: string; id: string; kind: string; bytes: number }[]) => records.map(({ path, id, kind, bytes }) => ({ path, id, kind, bytes }));
+    /**
+     * K62 and K64's "Copied ‹time›" for a record, in the board's words: the record's time as formatDayTime writes it, in
+     * the zone the app was launched under (B8's second, its TZ) or, where its windows keep the system's, in that one.
+     */
+    const copiedAt9 = (record: LinkRecord) =>
+      new RegExp(
+        [undefined, ZONES.ahead.name]
+          .map((timeZone) => BOARD_WORDS.copies.copied(dateTimeFormat({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...(timeZone !== undefined && { timeZone }) }).format(Date.parse(record.at))))
+          .map((words) => words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+          .join('|'),
+      );
+    /** A task's card shown, under Open where its row is not drawn, and chosen where it is not shown. */
+    const show9 = async (id: string) => {
+      await openBoard();
+      if (await taskCard(page(), id).isVisible()) return;
+      if (!(await taskRow(page(), id).isVisible())) await openTab().click();
+      await pick(id);
+    };
+    /** main's downloads, seen and cancelled (lane-a's B9 case): a save reaches main and asks no dialog of the run's. */
+    const watchDownloads9 = () =>
+      made.maws!.app.evaluate(({ session }) => {
+        const seen: string[] = [];
+        (globalThis as unknown as { b9Downloads: string[] }).b9Downloads = seen;
+        session.defaultSession.on('will-download', (_event, item) => {
+          seen.push(item.getFilename());
+          item.cancel();
+        });
+      });
+    const downloads9 = () => made.maws!.app.evaluate(() => (globalThis as unknown as { b9Downloads?: string[] }).b9Downloads ?? []);
+
+    // ---- 40 (B9's 1): the installed reader at the links version or later; as S, one assign copies the report and the
+    // picture and says why each other link was not copied; `task show` prints both copies' paths -----------------------
+    await step(40, 'b9-assigned', async () => {
+      const { set } = await readerSetOk(scratch, SET_B9); // a SetupFault: the run stops here
+      const files = (b9Files = writeB9Files(scratch, 'clip.mp4'));
+      const from = Date.now();
+      const r = await shell(['task', 'assign', '--class', 'needed', '--title', B9_TITLES.first, '--body-file', '-'], asS(), b9Body());
+      const to = Date.now();
+      put('40-assign.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout.trim().split('\n'), 'standard output: the id’s line alone').toEqual([expect.stringMatching(/^t[0-9]+ /)]);
+      b9.first = /^(t[0-9]+) /.exec(r.stdout)![1]!;
+      const said = linkedSaid(r.stderr);
+      expect(said.copied, 'the copied line: the report and the picture').toEqual([files.report.path, files.picture.path]);
+      expect(notCopiedOf(said), 'a line each for the missing file and the folder, and two for the places never copied from').toEqual(B9_NOT_COPIED);
+      expect({ kept: said.kept, other: said.other }).toEqual({ kept: [], other: [] });
+      const task = await taskOf(scratch, b9.first);
+      expect(task.target, 'asked by S, which MAWS runs').toMatchObject({ session: s9().sid, runner: 'maws' });
+      const links = task.links ?? [];
+      expect(shape9(links), 'the task’s two records').toEqual(shape9([files.report, files.picture]));
+      for (const record of links) expect(Date.parse(record.at), `${record.path} copied at the assign`).toBeGreaterThanOrEqual(from - 1_000);
+      for (const record of links) expect(Date.parse(record.at), `${record.path} copied at the assign`).toBeLessThanOrEqual(to + 1_000);
+      const shown = await shell(['task', 'show', b9.first]);
+      expect(shown.status, shown.stderr).toBe(0);
+      put('40-show.txt', shown.stdout);
+      for (const copy of [files.report, files.picture]) {
+        const path = shownFilePath(shown.stdout, scratch.sminosHome, copy.id);
+        expect(path, `task show prints the path of ${copy.path}’s copy`).not.toBeNull();
+        expect(basename(path!), 'a linked copy’s name').toBe(`${copy.id}.linked`);
+        expect(readFileSync(path!).equals(copy.data), `${copy.path}’s copy is its bytes`).toBe(true);
+      }
+      return { set, id: b9.first, session: s9().sid, said, links };
+    }, { b9Step: true });
+
+    // ---- 41 (B9's 2): a line appended to the report; its copy as it was ----------------------------------------------
+    await step(41, 'b9-changed', async () => {
+      const { report } = files9();
+      appendFileSync(join(scratch.work, report.path), `${B9_APPENDED}\n`);
+      expect(readFileSync(linkedPath(scratch, report.id)).equals(report.data), 'the copy as it was').toBe(true);
+      return { appended: B9_APPENDED };
+    }, { b9Step: true });
+
+    // ---- 42 (B9's 3): the picture drawn where its image stands; the report's link opens the file itself in the viewer's
+    // tab, the appended line in it; K61's control opens the reader, the report as it was assigned --------------------
+    await step(42, 'b9-card', async () => {
+      const files = files9();
+      await wide();
+      await show9(b9.first);
+      const placed = body9().locator(`[data-attached-as="placed"][data-attached-file="${files.picture.id}"] img`);
+      await expect(placed, 'the picture drawn where its image stands').toHaveAttribute('src', /^blob:/, { timeout: 30_000 });
+      await picture('42a-placed-picture');
+      await chip9(body9(), files.report.path).click({ timeout: 15_000 });
+      const viewer = viewer9(files.report.path);
+      await expect(viewer, 'the viewer’s tab shows docs/report.md').toBeVisible({ timeout: 20_000 });
+      // at the link's line, 3: a Markdown file opened at a line shows its source, the line flashed (CodeMirror's), for a
+      // moment only, so it is seen first
+      const flash = viewer.locator('.cm-flash-line');
+      await expect(flash, 'the report at its third line, its heading').toHaveText('# The report', { timeout: 20_000 });
+      const line = await flash.textContent();
+      await expect(viewer, 'the file as it is now').toContainText(B9_APPENDED, { timeout: 20_000 });
+      await picture('42b-viewer');
+      await show9(b9.first);
+      const report = await recordOf9(b9.first, files.report.path);
+      const control = control9(body9(), files.report.id);
+      await expect(control, 'K61’s control beside the report’s link').toHaveAttribute('aria-label', /^Open the copy made /, { timeout: 15_000 });
+      await control.click();
+      await expect(reader9().locator('[data-copy-markdown] h1'), 'the report as Markdown, its heading a heading').toHaveText('The report', { timeout: 15_000 });
+      await expect(reader9(), 'the copy as it was assigned').not.toContainText(B9_APPENDED);
+      await expect(reader9()).toContainText(copiedAt9(report!));
+      await picture('42c-reader-from-the-control');
+      await close9();
+      return { placed: files.picture.id, viewer: { path: files.report.path, flashLine: line } };
+    }, { b9Step: true });
+
+    // ---- 43 (B9's 4): as S, a comment linking the recording by its absolute path and the PDF: both copied; each link
+    // opens the file itself; the control beside the recording's plays the copy, and the one beside the PDF's saves it --
+    await step(43, 'b9-comment', async () => {
+      const files = files9();
+      const r = await shell(['task', 'comment', b9.first, b9Comment(files.recording.path)], asS());
+      put('43-comment.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+      expect(r.status, r.stderr).toBe(0);
+      const said = linkedSaid(r.stderr);
+      expect(said.copied, 'the copied line names both copies').toEqual([files.recording.path, files.paper.path]);
+      expect({ notCopied: said.notCopied, kept: said.kept, other: said.other }).toEqual({ notCopied: [], kept: [], other: [] });
+      const comment = ((await taskOf(scratch, b9.first)).comments ?? []).find((c) => c.text?.includes('of the run'));
+      expect(shape9(comment?.links ?? []), 'the comment’s two records').toEqual(shape9([files.recording, files.paper]));
+      for (const copy of [files.recording, files.paper]) expect(readFileSync(linkedPath(scratch, copy.id)).equals(copy.data), `${copy.path}’s copy is its bytes`).toBe(true);
+      await watchDownloads9();
+      for (const copy of [files.recording, files.paper]) {
+        await show9(b9.first);
+        await expect(comment9(), 'the comment on the card').toBeVisible({ timeout: MEASURED });
+        await chip9(comment9(), copy.path).click({ timeout: 15_000 });
+        await expect(viewer9(basename(copy.path)), `${copy.path}: the file itself, in the viewer’s tab`).toBeVisible({ timeout: 20_000 });
+      }
+      await picture('43a-viewer-paper');
+      await show9(b9.first);
+      await comment9().scrollIntoViewIfNeeded();
+      await control9(comment9(), files.recording.id).click({ timeout: 15_000 });
+      const video = reader9().locator('video');
+      await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 30_000 });
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { message: 'the recording’s copy plays', timeout: 15_000 }).toBeGreaterThan(0);
+      await expect(reader9()).toContainText(copiedAt9(comment!.links!.find((x) => x.path === files.recording.path)!));
+      await picture('43b-recording-copy-playing');
+      await close9();
+      await control9(comment9(), files.paper.id).click({ timeout: 15_000 });
+      await expect.poll(downloads9, { message: 'main’s one download, of paper.pdf', timeout: 15_000 }).toEqual(['paper.pdf']);
+      await expect(reader9(), 'no reader').toHaveCount(0);
+      return { said, downloads: await downloads9() };
+    }, { b9Step: true });
+
+    // ---- 44 (B9's 5): the report deleted; as S, a revise with the same body says the report's copy was kept; K61's
+    // control still opens the copy -----------------------------------------------------------------------------------------
+    await step(44, 'b9-kept', async () => {
+      const files = files9();
+      const before = await recordOf9(b9.first, files.report.path);
+      rmSync(join(scratch.work, files.report.path));
+      const r = await shell(['task', 'revise', b9.first, '--body-file', '-'], asS(), b9Body());
+      put('44-revise.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+      expect(r.status, r.stderr).toBe(0);
+      const said = linkedSaid(r.stderr);
+      expect(said.kept, 'the report’s copy kept').toEqual([files.report.path]);
+      expect(said.copied, 'the picture copied again').toEqual([files.picture.path]);
+      expect(notCopiedOf(said)).toEqual(B9_NOT_COPIED);
+      expect(said.other).toEqual([]);
+      expect(await recordOf9(b9.first, files.report.path), 'the report’s record as it was').toEqual(before);
+      await show9(b9.first);
+      await control9(body9(), files.report.id).click({ timeout: 15_000 });
+      await expect(reader9().locator('[data-copy-markdown] h1'), 'the kept copy').toHaveText('The report', { timeout: 15_000 });
+      await expect(reader9()).toContainText(copiedAt9(before!));
+      await picture('44-kept-copy');
+      await close9();
+      return { said };
+    }, { b9Step: true });
+
+    // ---- 45 (B9's 6): as S2, a member that is no session of the app's, a task linking run.log by a relative path: the
+    // link's own press opens the copy in the reader, and no control stands beside it -----------------------------------
+    await step(45, 'b9-writer-away', async () => {
+      const files = files9();
+      const second = await hookMember(scratch, scratch.sminosPlugin, B9_SECOND);
+      expect.soft(await stoppedMemberProblem(scratch, B9_SECOND), 'S2 a stopped member of the scratch project').toBeNull();
+      const r = await shell(['task', 'assign', '--class', 'needed', '--title', B9_TITLES.away, '--body-file', '-'], { CLAUDE_CODE_SESSION_ID: B9_SECOND }, `${B9_AWAY_BODY}\n`);
+      put('45-assign.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+      expect(r.status, r.stderr).toBe(0);
+      b9.away = /^(t[0-9]+) /.exec(r.stdout)![1]!;
+      expect(linkedSaid(r.stderr).copied, 'the log copied').toEqual([files.log.path]);
+      const links = await links9(b9.away);
+      expect(shape9(links), 'the task’s one record').toEqual(shape9([files.log]));
+      await show9(b9.away);
+      const link = body9(b9.away).getByRole('button', { name: 'log', exact: true });
+      await expect(link, 'the link’s own press opens the copy').toHaveAttribute('title', /^Opens a copy made /, { timeout: 15_000 });
+      await expect(body9(b9.away).locator('[data-linked-copy-control]'), 'no control beside it').toHaveCount(0);
+      await link.click();
+      await expect(reader9().locator('pre[data-copy-text]'), 'the log’s copy as its text').toHaveText(files.log.data.toString('utf8'), { timeout: 15_000 });
+      await expect(reader9()).toContainText(copiedAt9(links[0]!));
+      await picture('45-writer-away');
+      await close9();
+      return { id: b9.away, member: second.member, after: second.after };
+    }, { b9Step: true });
+
+    // ---- 46 (B9's 7): as S, the first body revised to one that no longer links the picture; every linked copy two days
+    // old; the hourly duty once, as the daemon runs it: the picture's copy gone, the report's, the recording's, the PDF's
+    // and the log's kept -------------------------------------------------------------------------------------------------
+    await step(46, 'b9-sweep', async () => {
+      const files = files9();
+      const r = await shell(['task', 'revise', b9.first, '--body-file', '-'], asS(), b9Body(false));
+      put('46-revise.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+      expect(r.status, r.stderr).toBe(0);
+      expect(linkedSaid(r.stderr).kept, 'the report’s copy still kept').toEqual([files.report.path]);
+      expect((await links9(b9.first)).map((x) => x.path), 'the picture named by nothing').toEqual([files.report.path]);
+      const sweep = agedSweep(scratch, files.picture, [files.report, files.recording, files.paper, files.log]);
+      put('46-files.txt', `${filesHeld(scratch).join('\n')}\n`);
+      expect(sweep.problems, 'the picture’s copy, named by nothing, removed; every other kept').toEqual([]);
+      return { problems: sweep.said, aged: sweep.aged, held: sweep.held };
+    }, { b9Step: true });
+
+    // The app's daemon for the scratch profile (`mawsd run --private --dir <profile>/mawsd`, main's link to the machine, the
+    // one the board's commands ride), ended as a daemon restarts and started again by main's transports, as lane A's
+    // `daemonRestarted`: its new pid once it runs
+    const profileDaemon = () => {
+      const found = processesNaming(join(scratch.profile, 'mawsd')).filter((entry) => entry.command.includes(' run --private --dir '));
+      return found.length === 1 ? found[0]!.pid : null;
+    };
+    const daemonRestarted = async () => {
+      const pid = profileDaemon();
+      if (pid === null) throw new Error('the profile’s one mawsd was not found');
+      process.kill(pid, 'SIGTERM');
+      return until('the app’s daemon started again', 60_000, async () => {
+        const now = profileDaemon();
+        return now !== null && now !== pid ? now : null;
+      });
+    };
+
+    // ---- 47 (B9's 8): the app launched over a door whose sminos the rig switches as it runs; the first card open, its
+    // links offering copies, its reader open; the door switched to the sminos of the commit before B9's M1 and the app's
+    // daemon restarted, the card kept: its reader closed, and once the board has read again over the older sminos, the
+    // tasks listed, every link drawn as before B9, and no copy read from before the drop -----------------------------
+    await step(47, 'b9-older', async () => {
+      const files = files9();
+      const older = olderSminos({ clone: scratch.clone, into: join(scratch.root, 'older-b9'), home: scratch.home }, PRE_LINKS_SMINOS);
+      const read = await boardSminos({ ...scratch, sminos: older }, ['task', 'list', '--json']);
+      expect(read.status, read.stderr).toBe(0);
+      expect((JSON.parse(read.stdout) as { set?: unknown }).set, 'the older reader’s set').toBe(PRE_LINKS_SMINOS.set);
+      const doorway = doorSwitch(scratch, scratch.sminos, 'door-switch-links');
+      await relaunch(scratch, '1', { env: { TZ: ZONES.ahead.name, MAWS_SMINOS_CLI: doorway.door, SMINOS_REAL: doorway.real } });
+      try {
+        appProcesses(scratch, '1');
+        await boardReady(true);
+        await openBoard();
+        await show9(b9.first);
+        await expect(control9(body9(), files.report.id), 'the card open, its links offering copies').toBeVisible({ timeout: 30_000 });
+        await control9(body9(), files.report.id).click();
+        await expect(reader9().locator('[data-copy-markdown] h1'), 'its reader open').toHaveText('The report', { timeout: 15_000 });
+        // the door's calls: every read of a copy's bytes, a linked one's and the files' road's alike, is one `task file`
+        const calls = () => readFileSync(doorway.calls, 'utf8').split('\n').filter(Boolean);
+        const fileReads = () => calls().filter((line) => line.startsWith('task file '));
+        const before = fileReads().length;
+        // the new daemon's commands held at the door until the task has changed under the card, so the change can reach
+        // the card only by a read made on the new connection, over the older sminos
+        doorway.hold(true);
+        doorway.point(older);
+        try {
+          await daemonRestarted();
+          await expect(reader9(), 'the open reader closed').toHaveCount(0, { timeout: 30_000 });
+          await expect(body9(), 'the card kept through the drop').toBeVisible();
+          const r = await shell(['task', 'comment', b9.first, B9_KEPT_NOTE], asS());
+          put('47-comment.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+          expect(r.status, r.stderr).toBe(0);
+          await expect(taskCard(page(), b9.first), 'the comment not on the card before the new connection reads').not.toContainText(B9_KEPT_NOTE);
+        } finally {
+          doorway.hold(false);
+        }
+        await expect(taskCard(page(), b9.first), 'the comment made while the card was away, on the same card, read on the new connection').toContainText(B9_KEPT_NOTE, { timeout: 60_000 });
+        // the report's link as before B9: a chip where the window holds S's record, else refused as its session's
+        await expect(body9().locator('[data-chip="path"], [data-link-refused]').filter({ hasText: 'the report' }), 'the report’s link as before B9').toHaveCount(1, { timeout: 30_000 });
+        await expect(taskRow(page(), b9.first), 'the task listed').toBeVisible();
+        await expect(boardPage(page()).locator('[data-linked-copy]'), 'no link offers a copy').toHaveCount(0);
+        await expect(body9().locator('[data-attached-as="placed"]'), 'nothing placed from a copy').toHaveCount(0);
+        await expect(comment9().locator('[data-linked-copy]'), 'the comment’s links as before B9').toHaveCount(0);
+        await sleep(1_500); // a copy the card would ask for
+        expect(fileReads().slice(before), 'no copy read from before the drop through the new connection’s reads').toEqual([]);
+        await picture('47a-older-first');
+        await show9(b9.away);
+        await expect(body9(b9.away), 'the other task listed and drawn').toContainText('log', { timeout: 15_000 });
+        await expect(body9(b9.away).locator('[data-linked-copy]'), 'its link as before B9').toHaveCount(0);
+        await picture('47b-older-away');
+        return { set: PRE_LINKS_SMINOS.set, version: PRE_LINKS_SMINOS.version, commit: PRE_LINKS_SMINOS.commit, fileReads: fileReads().length };
+      } finally {
+        // the installed command again, under the zone the app ran in before, whatever the step found
+        await zoneRelaunch(ZONES.ahead.name);
+      }
+    }, { b9Step: true });
+
+    // ---- 48 (B9's 9): the pictures in a narrow window: K61's control beside a link; the reader from it; the comment's
+    // controls; a writer not here, its link opening the copy (the wide pictures are 42's to 47's) -----------------------
+    await step(48, 'b9-pictures', async () => {
+      const files = files9();
+      await made.maws!.app.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows().forEach((window) => window.setSize(960, 900)));
+      try {
+        await show9(b9.first);
+        await expect(control9(body9(), files.report.id)).toBeVisible({ timeout: 30_000 });
+        await picture('48a-narrow-control');
+        await control9(body9(), files.report.id).click();
+        await expect(reader9().locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+        await picture('48b-narrow-reader');
+        await close9();
+        await comment9().scrollIntoViewIfNeeded();
+        await expect(control9(comment9(), files.recording.id)).toBeVisible();
+        await picture('48c-narrow-comment');
+        await show9(b9.away);
+        await expect(body9(b9.away).getByRole('button', { name: 'log', exact: true })).toBeVisible({ timeout: 15_000 });
+        await picture('48d-narrow-writer-away');
+      } finally {
+        await wide();
+      }
+      return { pictures: ['42a-placed-picture', '42b-viewer', '42c-reader-from-the-control', '43a-viewer-paper', '43b-recording-copy-playing', '44-kept-copy', '45-writer-away', '47a-older-first', '47b-older-away', '48a-narrow-control', '48b-narrow-reader', '48c-narrow-comment', '48d-narrow-writer-away'] };
+    }, { b9Step: true });
     // every step ran and passed, each containment check among them held; a partial run's later steps never ran, so it
     // proves nothing and leaves the shared entry
     made.contained = !config.partial;

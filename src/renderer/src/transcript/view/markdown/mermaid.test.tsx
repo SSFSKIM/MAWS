@@ -182,6 +182,24 @@ describe('mermaid fences', () => {
     expect(mermaidCode(container)).toBe(1);
   });
 
+  it('draws every fence as its code where a surface asks for code alone (fences: code): no module loaded, no diagram, even after another has drawn one', async () => {
+    const Markdown = await freshMarkdown();
+    const { container } = render(<Markdown markdown={CLOSED} live={false} fences="code" />);
+    await settle();
+    expect(loaded).not.toHaveBeenCalled();
+    expect(container.querySelectorAll('.transcript-mermaid')).toHaveLength(0);
+    expect(mermaidCode(container)).toBe(1);
+    const drawn = render(<Markdown markdown={CLOSED} live={false} />);
+    await waitFor(() => expect(diagrams(drawn.container)).toBe(1));
+    const laidOut = rendered.length;
+    const after = render(<Markdown markdown={CLOSED} live={false} fences="code" />);
+    await settle();
+    expect(diagrams(after.container)).toBe(0);
+    expect(after.container.querySelectorAll('.transcript-mermaid')).toHaveLength(0);
+    expect(rendered).toHaveLength(laidOut);
+    expect(mermaidCode(after.container)).toBe(1);
+  });
+
   it('draws every fence of a completed answer', async () => {
     const Markdown = await freshMarkdown();
     const { container } = render(<Markdown markdown={`${CLOSED}\n\n${CLOSED.replace('A --> B', 'E --> F')}`} live={false} />);

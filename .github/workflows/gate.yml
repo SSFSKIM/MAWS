@@ -351,7 +351,8 @@ env:
   # Non-e2e jobs admitted to the direct hosted route. Lane: hosted/no-hosted never changes these.
   # packaged (CI-opt): PR #297 records the admission evidence: 3/3 direct hosted greens on one tree, with the
   # same counts as its mini baseline, plus hosted settings/document checks after selecting overlay scrollbars.
-  # Direct runs two bare-suite shards, each building the unsigned app; shard 1 owns the small packaged checks.
+  # Direct runs four bare-suite shards (gate-plan.mjs's PACKAGED_HOSTED_SHARDS), each building the unsigned app; shard 1
+  # owns the small packaged checks.
   # Every job sweeps launchd. Mirror keeps one unsharded build and all checks on the mini.
   # unit:darwin (CI-opt, 2026-11-13): the mini's exclusive desktop was the single lane for every link's unit:darwin, queued
   # 83-95 minutes behind e2e groups for a job of about a minute. Its 22 guarded files read no keychain, launchd or TCC
@@ -766,8 +767,8 @@ jobs:
           renders: 'false' # node --test over recorded fixtures
       - run: .github/scripts/gate-run.sh '^(ℹ|#) (tests|suites|pass|fail|cancelled|skipped|todo) ' pnpm test:probes
 
-  # The unsigned packaged app (Decision Log 35): HOSTED_MAC_JOBS admits two jobs on direct macos-26, each building dist/
-  # and checking its fuses before half the bare suite, and there the default set holds it. Shard 1 alone runs the small
+  # The unsigned packaged app (Decision Log 35): HOSTED_MAC_JOBS admits four jobs on direct macos-26, each building dist/
+  # and checking its fuses before its share of the bare suite, and there the default set holds it. Shard 1 alone runs the small
   # checks (the daemon shape's supervisor, voice and, on a hosted Mac, the packaged unit), in their existing order. Every job
   # sweeps launchd, even after a failed check. Mirror, an unlisted job or a reserved final ref keeps one unsharded build and
   # all checks on the mini, only by `Gates: packaged`.
@@ -776,7 +777,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.packaged == 'true'
     runs-on: ${{ fromJSON(needs.plan.outputs.packaged_runner || '["self-hosted","macOS","ARM64"]') }}
-    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeouts).packaged || 40 }}
+    # A hosted shard's bound is the plan's; a self-hosted route runs the whole suite as one job, which took 39.9 min on the
+    # mini at swap 14 and was cut at 45 min at test 664 of 793 at swap 15 (12-07, d7a92557f, under another project's load).
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeouts).packaged || 80 }}
     strategy:
       fail-fast: false
       matrix:
@@ -807,11 +810,25 @@ jobs:
       # Each check runs whatever the one before it did, over the same build.
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: .github/scripts/gate-run.sh 'RunAsNode|verify:fuses' pnpm verify:fuses
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      # A hosted shard's files, balanced by the tests that will run (packaged-shard.mjs: Playwright's --shard counts the
+      # tests skipped at load too, and they cluster early in the file order). The list loads the specs and runs none.
+      - id: shard
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.shard != '' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/packaged-list.json
+        run: |
+          pnpm e2e:packaged --list --reporter=json > /dev/null
+          node .github/scripts/packaged-shard.mjs "$SHARD" "$PLAYWRIGHT_JSON_OUTPUT_FILE" > "$RUNNER_TEMP/packaged-files"
+      # One argument per listed file, never split or globbed; the unsharded job passes none.
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && (matrix.shard == '' || steps.shard.outcome == 'success') }}
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/packaged
           SHARD: ${{ matrix.shard }}
-        run: .github/scripts/gate-run.sh '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)' pnpm e2e:packaged ${SHARD:+--shard="$SHARD"}
+        run: |
+          files=()
+          if [[ -n $SHARD ]]; then while IFS= read -r file; do files+=("$file"); done < "$RUNNER_TEMP/packaged-files"; fi
+          .github/scripts/gate-run.sh '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)' pnpm e2e:packaged ${files[@]+"${files[@]}"}
       # P5 O2 M7: the daemon shape's packaged check, a private mawsd of a scratch profile (no LaunchAgent: the spec fails if
       # the job creates, removes or rewrites anything of the account's canonical dev.maws.mawsd it could cause, its plist,
       # the default profile's sockets and lock, or that profile's mawsd/ tree; a live canonical mawsd's own logs and

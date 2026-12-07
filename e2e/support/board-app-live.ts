@@ -5,7 +5,7 @@
 // it was handed; the engine MAWS launches, which runs only inside the scratch (test/support/board-app-live.ts); and the
 // app's launch over that scratch, by the e2e launcher, on a profile of the scratch's own. What is decided without
 // running anything is test/support's, held by its unit tests. Nothing here names a machine, an account or a home.
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
@@ -216,17 +216,60 @@ export function launchApp(s: AppScratch, wake: '1' | '0', extra: { env?: Record<
 
 /**
  * A door as the scratch's is (the barrier in a plugin's layout), whose types/ are another sminos's (the Task Board's B7,
- * M8's step 10: the sminos released before B7, run by path): the app's probe reads that command's set as the one the
- * door speaks. Answers the command for MAWS_SMINOS_CLI.
+ * M8's step 10: the sminos released before B7, run by path; B9's step 8: the sminos before B9), each door in a directory
+ * of the scratch's of its own (`name`): the app's probe reads that command's set as the one the door speaks. Answers the
+ * command for MAWS_SMINOS_CLI.
  */
-export function doorBefore(s: AppScratch, sminos: string): string {
-  const dir = join(s.root, 'door-older');
+export function doorBefore(s: AppScratch, sminos: string, name = 'door-older'): string {
+  const dir = join(s.root, name);
   mkdirSync(join(dir, 'bin'), { recursive: true });
   const door = join(dir, 'bin', 'sminos');
   copyFileSync(BARRIER, door);
   chmodSync(door, 0o755);
   symlinkSync(join(dirname(dirname(sminos)), 'types'), join(dir, 'types'));
   return door;
+}
+
+// doorSwitch's script: its files are the ones beside it
+const DOOR_SWITCH = [
+  '#!/bin/sh',
+  'here=$(dirname "$0")',
+  'printf \'%s\\n\' "$*" >> "$here/calls.log"',
+  'while [ -e "$here/hold" ]; do sleep 0.1; done',
+  'exec "$(cat "$here/target")" "$@"',
+  '',
+].join('\n');
+
+/**
+ * A door whose sminos is switched while the app runs (B9's step 8: a card kept across its daemon's restart onto an older
+ * sminos): the barrier in a plugin's layout, as `doorBefore`'s, handed `real` as its `SMINOS_REAL`, a script that finds
+ * its files beside itself (no path is written into its source): it writes each call's arguments as a line of `calls`
+ * before it runs, waits while `hold` is on, then runs the command its `target` file names. `point` names another
+ * command, and links the door's `types` to that command's plugin's, both taken by the next call and the next probe.
+ */
+export function doorSwitch(s: AppScratch, sminos: string, name = 'door-switch'): { door: string; real: string; calls: string; point(sminos: string): void; hold(on: boolean): void } {
+  const dir = join(s.root, name);
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  const door = join(dir, 'bin', 'sminos');
+  copyFileSync(BARRIER, door);
+  chmodSync(door, 0o755);
+  const target = join(dir, 'target');
+  const calls = join(dir, 'calls.log');
+  const held = join(dir, 'hold');
+  const real = join(dir, 'real');
+  writeFileSync(real, DOOR_SWITCH, { mode: 0o755 });
+  const point = (to: string) => {
+    writeFileSync(`${target}.next`, to);
+    renameSync(`${target}.next`, target);
+    const types = join(dir, 'types');
+    rmSync(`${types}.next`, { force: true });
+    symlinkSync(join(dirname(dirname(to)), 'types'), `${types}.next`);
+    renameSync(`${types}.next`, types); // a link replaced whole: rename never follows it
+  };
+  const hold = (on: boolean) => (on ? writeFileSync(held, '') : rmSync(held, { force: true }));
+  point(sminos);
+  writeFileSync(calls, '');
+  return { door, real, calls, point, hold };
 }
 
 // ---- what the door was handed ------------------------------------------------------------------------------------------
