@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
 import type { PressStanding, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
-import { EMPTY_MEMORY, closeStoreNote, editDraft, endPresses, foldVerdicts, reconcile, reconcileStore, startSend, withHeaders, type SheetMemory } from './memory';
+import { EMPTY_MEMORY, closeStoreNote, editDraft, endPresses, foldVerdicts, reconcile, reconcileStore, seenPresses, settle, startSend, withHeaders, type SheetMemory } from './memory';
 import { CLASH, FIXTURE, NOTICES, sheetOf } from './test-support/questions';
 
 const NA = SHEET_WORDS.store.notApplied;
@@ -21,6 +21,22 @@ const sent = (): SheetMemory => {
 };
 const pressOf = (standing: PressStanding, lines: SheetLine[] | null = LINES): StorePress<SheetLine> => ({ key: 'press-1', record: MODEL.session, recorded: AT, lines, standing });
 const ended = (fields: Record<string, unknown>) => ({ key: 'press-1', state: 'answered', at: AT, ...fields }) as PressStanding;
+
+describe('settle’s press and seenPresses', () => {
+  it('names the press on each act the host answered with one, until the presses show it, after which an erased press holds nothing', () => {
+    const drafts = new Map(LINES.map((line) => [line.id!, draft]));
+    const held = startSend({ ...EMPTY_MEMORY, drafts }, LINES, 0, 'a-1', { drafts });
+    const queued = { ok: true as const, results: LINES.map((line) => ({ key: line.key, state: 'queued' as const })) };
+    const settled = settle(held, 'a-1', queued, 'press-1');
+    expect(settled.sending).toBeNull();
+    expect(settled.acts.map((act) => act.press)).toEqual(['press-1', 'press-1', 'press-1']);
+    expect(seenPresses(settled, [])).toBe(settled);
+    const seen = seenPresses(settled, [pressOf({ state: 'waiting' })]);
+    expect(seen.acts.every((act) => !('press' in act) && act.state === 'sending')).toBe(true);
+    expect(seenPresses(seen, [])).toBe(seen);
+    expect(settle(held, 'a-1', queued).acts.every((act) => act.press === undefined)).toBe(true); // a door's put names none
+  });
+});
 
 describe('endPresses', () => {
   it('ends each act of a press refused, its draft kept: one note for the Send, and one of its own where the question is gone', () => {

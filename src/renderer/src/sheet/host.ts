@@ -43,7 +43,9 @@ export interface SheetHost {
 // the two by `'press' in host`. What each member holds to on a store's host is that document's table under "The sheet".
 export interface StoreSheetHost extends Omit<SheetHost, 'send'>, PressHost {
   /** One Send: one press of these lines, which the door appends together. `session` is the record's storage session;
-   *  `shown` is what the sheet drew, and every bound the press signs is read from it (S16). */
+   *  `shown` is what the sheet drew, and every bound the press signs is read from it (S16). It resolves for every
+   *  outcome of a Send that left the page: a Send whose arrival is not known is `unknown` with its key, which only
+   *  `again` sends again (Z2). A rejection says nothing left the page; the sheet keeps the drafts and offers no retry. */
   press(session: string, lines: SheetLine[], shown: SheetShown): Promise<Pressed>;
 }
 

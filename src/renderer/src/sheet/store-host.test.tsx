@@ -146,6 +146,68 @@ describe('a Send on a store’s host (clause 11, S16)', () => {
     expect(sendButton().hasAttribute('disabled')).toBe(false);
   });
 
+  it('keeps the drafts and offers no Send again where the host’s press rejects: nothing is signed again by a retry', async () => {
+    const host = storeSheetHost();
+    const signed = vi.fn(() => Promise.reject(new Error('the page lost its connection')));
+    mount(() => bodyOf(TWO), { host: Object.assign(host, { press: signed }), memory: drafted([[CLASH, pick(CLASH)]]) });
+    await press(document.body, 'Send 1 answer');
+    expect(signed).toHaveBeenCalledTimes(1);
+    expect(notes()).toEqual(['Not sent: the page lost its connection']);
+    expect(screen.queryByRole('button', { name: SHEET_WORDS.sendAgain })).toBeNull();
+    expect((within(cardOf('q4')).getByRole('radio', { name: new RegExp(`^${CLASH.options[0]!.label}`) }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
+    expect(kept.memory.sending).toBeNull();
+    expect(sendButton().textContent).toBe('Send 1 answer');
+  });
+
+  it('keeps a sent question out of Send until the presses show its press, though the memory learns of it first', async () => {
+    const host = mount(() => bodyOf(TWO), { memory: drafted([[CLASH, pick(CLASH)]]) });
+    fireEvent.click(sendButton());
+    await act(async () => {}); // the press recorded and its answer in the memory; the presses not handed again yet
+    expect(host.fixture.presses).toHaveLength(1);
+    expect(kept.memory.sending).toBeNull();
+    expect(within(cardOf('q4')).queryByText(W.waitingFor('studio'))).toBeNull();
+    fireEvent.click(within(cardOf('q5')).getByRole('checkbox', { name: /Tidal restrictions/ }));
+    expect(sendButton().textContent).toBe('Send 1 answer'); // q5's alone
+    fireEvent.click(sendButton());
+    await act(async () => {});
+    expect(host.pressed.map(({ lines }) => lines.map((line) => line.id))).toEqual([['q4'], ['q5']]);
+    await settle();
+    expect(within(cardOf('q4')).getByText(W.waitingFor('studio'))).toBeTruthy();
+    expect(within(cardOf('q5')).getByText(W.waitingFor('studio'))).toBeTruthy();
+  });
+
+  it('keeps two Macs’ Sends on sheets of one session id apart: one made first does not lose its call to the other', async () => {
+    const LOFT = { ref: 'loft-00000000000000b2', name: 'loft' };
+    const studio = storeSheetHost();
+    const loft = storeSheetHost();
+    const copied = sheetOfRecord(readOf(bodyOf(TWO)), []);
+    if (copied?.is !== 'sheet') throw new Error('the record is no sheet');
+    const later: ((memory: SheetMemory) => SheetMemory)[] = [];
+    function Two() {
+      const [studioMemory, setFirst] = useState(drafted([[CLASH, pick(CLASH)]]));
+      const [second, setSecond] = useState(drafted([[CLASH, pick(CLASH)]]));
+      const common = { model: copied!.model, shown: copied!.shown, copy: fresh(), presses: [] } as const;
+      return (
+        <>
+          <button type="button" onClick={() => setFirst((memory) => later.splice(0).reduce((next, update) => update(next), memory))}>
+            apply studio’s updates
+          </button>
+          <SessionSheet {...common} host={studio} machine={STUDIO} memory={studioMemory} onMemory={(update) => later.push(update)} />
+          <SessionSheet {...common} host={loft} machine={LOFT} memory={second} onMemory={setSecond} />
+        </>
+      );
+    }
+    render(<Two />);
+    const [onStudio, onLoft] = screen.getAllByRole('button', { name: /^Send/ });
+    fireEvent.click(onStudio!); // its slot taken by an update not applied yet
+    fireEvent.click(onLoft!);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'apply studio’s updates' }));
+    await act(async () => {});
+    expect(loft.pressed).toHaveLength(1);
+    expect(studio.pressed).toHaveLength(1);
+  });
+
   it('reads an arrival not known so, and Send again sends that press again, never a second', async () => {
     let retry: () => void = () => {};
     const host = storeSheetHost({ outcome: () => ({ unknown: 'press-unknown-01', retry: () => new Promise((resolve) => (retry = () => resolve({ key: 'press-unknown-01' }))) }) });

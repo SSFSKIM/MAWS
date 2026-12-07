@@ -4,7 +4,7 @@
 // stylesheets (R/transcript/view/transcript.css, streamdown/styles.css) and a Tailwind `@source` naming this directory.
 export { QuestionCard, type QuestionCardProps } from './QuestionCard';
 export { OutcomeCard, type OutcomeCardProps } from './OutcomeCard';
-export { SessionSheet, type SessionSheetProps } from './SessionSheet';
+export { SessionSheet, type DoorSessionSheetProps, type SessionSheetProps, type StoreSessionSheetProps } from './SessionSheet';
 export { countsOf, listed, SheetOverview, type SheetOverviewProps } from './SheetOverview';
 export { ReferenceView, type ReferenceViewProps } from './ReferenceView';
 export { SheetStubView, type SheetStubViewProps } from './SheetStubView'; // the hosted store's H7: a sheet too large to send, in the sheet's place
