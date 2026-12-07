@@ -177,3 +177,26 @@ There was no further round.
 
 **Not done here.**
 - M8 was not started, and its README steps were not written.
+
+### The pre-landing pass, 2026-12-07
+
+- `origin/hosted-store-h7` at `457f41311` (master `3287e535f` and H7's M5 round-1 fixes) merged, with no conflicts.
+- **The Markdown-cache residue is closed by a new document.** Where the page has drawn the store, it never leaves its signed-in state in place: at a sign-out, an ended session, another identity, or a member the org no longer holds, it waits for the subscription's retirement first (the drop asked and the badge cleared, FV1's order). It then replaces the document with the page's start (`location.replace('/')`), so every module cache goes with the JS realm.
+  - What the old flows showed crosses as two flags in the tab's session storage (`src/session/leave.ts`): the gate's note that notifications may still arrive, and a sign-out the hub could not take. A start that cannot reach the store's routes then says the session is not ended, and one that reads a session still owed ends it before drawing anything.
+  - The suites give no `leave`, so the controller there still leaves in place.
+  - The tracker row is removed.
+- **Proof:**
+  - `test/push.test.ts`: the document leaves only after the drop was asked and the badge cleared, never drawing the gate, and the next document's gate carries the note. A session already ended at the hub keeps the sign-out's own note.
+  - `test/session.test.ts`: a not-ended sign-out carried and then ended; a sign-out owed with the record unmarked, ended at the next start; an ended session and another identity each leaving and read again.
+  - `src/session/leave.test.ts`: the note and the storage guards.
+  - `e2e/shell.spec.ts`: a window mark gone after sign-out, at `/`.
+- **Review (medium, `b9ebcdfc3` alone):** "incorrect", five findings, all fixed at `a690ba9d5`:
+  - the ending's own 401 took the sign-out over;
+  - a throttled Access reload stranded the replacement;
+  - a sign-out still owed was not made at the next start when the record could not be marked;
+  - the note was dropped by a failed start;
+  - the storage property was reached outside the guard.
+- **The gate:** run 47876473948 on `a690ba9d5` failed one e2e check. The 4403 spec read socket closes off the window, which the new document replaced. They are now told to the test through a binding, and the store is asked only the next document's read of its session (`b3911fe53`). Gate run 47878722276 is green on `static,unit,probes,e2e:fleet-web` at `b3911fe53`.
+- **H7's announced contract changes:**
+  - The sheet host's `press` path was checked against the second one and needed no change. `pressLinesOf` and `questionPress` are pure functions, and `pressing.press` catches everything: `PressUnknown` gives `{ sent: 'unknown', press: key }`, with `again` the only resend, and any other failure gives `{ sent: 'no' }`.
+  - The three contract changes, and the `links` decision, wait for H7's later sha.
