@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { PRESS_ENDS, PRESS_REFUSALS } from 'org-protocol';
 import type { PressStanding, StorePress } from '@shared/store-host/host';
-import { commentLine, deferLine, doneLine, reopenLine, seenLine, undeferLine } from '@shared/task-board/lines';
+import { commentLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardOutcome } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 import { drawnPress, notAppliedWhy, standingWords } from './press-words';
@@ -40,15 +40,30 @@ describe('drawnPress', () => {
 
   it('draws an applied press with its line, in the door’s word, until the copy shows what it did (M3, clause 5)', () => {
     const appliedDone = receipt({ act: 'done', verdict: 'applied', task: 't7', revision: 4, state: 'done', outcome: 't7.2', told: 'now' });
-    expect(drawnPress(press(appliedDone), 'studio', 'folded', { revision: 3, outcomes: [] })).toEqual({ is: 'open', key: 'press-1', line: done, standing: 'applied' });
+    expect(drawnPress(press(appliedDone), 'studio', 'folded', { state: 'open', revision: 3, outcomes: [] })).toEqual({ is: 'open', key: 'press-1', line: done, standing: 'applied' });
     expect(drawnPress(press(appliedDone), 'studio', undefined, null)).toMatchObject({ standing: 'applied' }); // folded or not
-    expect(drawnPress(press(appliedDone), 'studio', 'folded', { revision: 4, outcomes: [{ key: 't7.2' } as BoardOutcome] })).toBeNull();
+    expect(drawnPress(press(appliedDone), 'studio', 'folded', { state: 'done', revision: 4, outcomes: [{ key: 't7.2' } as BoardOutcome] })).toBeNull();
     expect(drawnPress(press(appliedDone, null), 'studio', 'folded', null)).toBeNull(); // no line: the counts say it (S6)
     const reopen = reopenLine({ key: KEY, task: 't7', revision: 3, text: '' });
     const appliedReopen = receipt({ act: 'reopen', verdict: 'applied', task: 't7', revision: 4, state: 'open' });
-    expect(drawnPress(press(appliedReopen, [reopen]), 'studio', 'folded', { revision: 3, outcomes: [] })).toMatchObject({ standing: 'applied' });
-    expect(drawnPress(press(appliedReopen, [reopen]), 'studio', 'folded', { revision: 4, outcomes: [] })).toBeNull();
+    expect(drawnPress(press(appliedReopen, [reopen]), 'studio', 'folded', { state: 'open', revision: 3, outcomes: [] })).toMatchObject({ standing: 'applied' });
+    expect(drawnPress(press(appliedReopen, [reopen]), 'studio', 'folded', { state: 'open', revision: 4, outcomes: [] })).toBeNull();
     expect(standingWords({ is: 'open', key: 'p', line: done, standing: 'applied' }, 'studio')).toBe('Applied on studio · updating');
+  });
+
+  it('draws an applied Move to Open until the copy shows the deferral gone, whose revision it does not move (B8)', () => {
+    const undefer = undeferLine({ key: KEY, task: 't7' });
+    const applied = receipt({ act: 'undefer', verdict: 'applied', task: 't7', revision: 1, state: 'open' }); // as the pin's verdicts.json has it
+    const deferral = { seq: 2, at, until: null, text: '', outcome: 't7.1' };
+    expect(drawnPress(press(applied, [undefer]), 'studio', 'folded', { state: 'open', revision: 1, outcomes: [], deferred: deferral })).toMatchObject({ standing: 'applied' });
+    expect(drawnPress(press(applied, [undefer]), 'studio', 'folded', { state: 'open', revision: 1, outcomes: [], deferred: null })).toBeNull();
+  });
+
+  it('draws an applied dismissal and reopen until the copy shows the state each left', () => {
+    const dismissed = receipt({ act: 'dismiss', verdict: 'applied', task: 't7', revision: 4, state: 'done' });
+    const dismiss = dismissLine({ key: KEY, task: 't7', revision: 3, text: '' });
+    expect(drawnPress(press(dismissed, [dismiss]), 'studio', 'folded', { state: 'open', revision: 4, outcomes: [] })).toMatchObject({ standing: 'applied' });
+    expect(drawnPress(press(dismissed, [dismiss]), 'studio', 'folded', { state: 'done', revision: 4, outcomes: [] })).toBeNull();
   });
 
   it('reads a receipt for another line, act or task as one it cannot read (one reading with the fold and the counts)', () => {

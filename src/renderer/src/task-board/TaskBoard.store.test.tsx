@@ -475,6 +475,23 @@ describe('Later and Defer from a copy (S14; clause 7)', () => {
     expect(card().querySelector('[data-task-event="pressed"]')!.textContent).toContain('after the audit');
   });
 
+  it('says an applied Move to Open on the card until a copy clears the deferral, at the revision the receipt names', async () => {
+    wide();
+    const host = storeBoardHost({ takesDefer: true });
+    let t4 = deferred;
+    mount(() => [copiedPart(STUDIO, [recordOf(T7_STUDIO), recordOf(t4)], host), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't4' } });
+    await pressAct('Move to Open');
+    // the receipt arrives first: the Move to Open leaves the revision as it was, and the copy still has the deferral
+    act(() => host.fixture.fate(receipt(host, 0, { verdict: 'applied', task: 't4', revision: deferred.revision, state: 'open' })));
+    await settle();
+    const entry = () => card().querySelector('[data-task-event="pressed"]');
+    expect(entry()!.textContent).toContain('moved it to Open');
+    expect(entry()!.querySelector('[data-task-press-standing]')!.textContent).toBe('Applied on studio · updating');
+    t4 = { ...deferred, deferred: null }; // the copy catches up, at the same revision
+    await settle();
+    expect(entry()).toBeNull();
+  });
+
   it('offers neither where the host does not take a deferral', async () => {
     wide();
     mount(() => [copiedPart(STUDIO, [recordOf(T7_STUDIO), recordOf(deferred)], storeBoardHost()), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't4' } });

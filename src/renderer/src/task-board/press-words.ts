@@ -11,7 +11,7 @@
 // its receipt reads as a door's verdict, since nothing else of it names its act. A receipt is read once, by
 // `receiptOf`, which the fold and the counts read too.
 import type { StorePress } from '@shared/store-host/host';
-import type { BoardActLine, BoardTask } from '@shared/task-board/model';
+import { isDeferred, type BoardActLine, type BoardTask } from '@shared/task-board/model';
 import { receiptOf } from '@shared/task-board/presses';
 import { BOARD_WORDS as W } from './copy';
 import { shortDayOf } from './words';
@@ -68,17 +68,26 @@ export function notAppliedWhy(press: StorePress<BoardActLine>, mac: string, now:
   }
 }
 
-/** Whether the copy shows what an applied verdict did: the outcome it made where it names one, else the task at the
- *  revision it left. `shown` null: the task as the copy has it is not known, and the act is not shown yet. */
-function inCopy(verdict: NonNullable<ReturnType<typeof receiptOf>>, shown: Pick<BoardTask, 'revision' | 'outcomes'> | null): boolean {
+/** The task as the copy has it, as far as an applied act is judged against it. */
+export type ShownTask = Pick<BoardTask, 'state' | 'revision' | 'outcomes' | 'deferred'>;
+
+/**
+ * Whether the copy shows what an applied verdict did. Where the verdict names the outcome it made (a done, a decline, a
+ * comment, a deferral), that outcome among the task's. Else (a reopen, a dismissal, a Move to Open) the task in the state
+ * the verdict names at its revision or later, and for a Move to Open its deferral gone as well: it clears `deferred`
+ * without moving the revision (B8; the pin's applied undefer), so a copy at the same revision can still show it under
+ * Later. `shown` null: the task as the copy has it is not known, and the act is not shown yet.
+ */
+function inCopy(verdict: NonNullable<ReturnType<typeof receiptOf>>, shown: ShownTask | null): boolean {
   if (shown === null) return false;
   if ('outcome' in verdict) return shown.outcomes.some((outcome) => outcome.key === verdict.outcome);
-  return 'revision' in verdict && shown.revision >= verdict.revision;
+  if (!('revision' in verdict) || !('state' in verdict)) return false;
+  return shown.state === verdict.state && shown.revision >= verdict.revision && (verdict.act !== 'undefer' || !isDeferred(shown));
 }
 
 /** What a card draws of `press`, or null for nothing. `kept`: what the memory keeps of it (S4); `shown`: the task as the
  *  copy has it, which an applied act is drawn until it shows. */
-export function drawnPress(press: StorePress<BoardActLine>, mac: string, kept: 'folded' | 'closed' | undefined, shown: Pick<BoardTask, 'revision' | 'outcomes'> | null, now: number = Date.now()): DrawnPress | null {
+export function drawnPress(press: StorePress<BoardActLine>, mac: string, kept: 'folded' | 'closed' | undefined, shown: ShownTask | null, now: number = Date.now()): DrawnPress | null {
   const line = press.lines?.[0] ?? null;
   if (line?.act === 'seen') return null;
   const { standing } = press;
