@@ -30,7 +30,7 @@ import { expect, test, type Browser, type BrowserContext, type CDPSession, type 
 import { runnerImport } from 'vite';
 import { fixtureSession, SHEET_FIXTURES } from '../../../test/support/sheet-records';
 import { CONTEXT_BLOCK, dashboardQuestion, MARKDOWN_BLOCK, MOCKUPS, settingsQuestion } from '../../../test/support/sheet-html';
-import { PLACED, PATHS, placedFiles, placedQuestion, SHEET_MEDIA } from '../../../test/support/sheet-files';
+import { onDisk, PLACED, PATHS, placedFiles, placedQuestion, SHEET_MEDIA } from '../../../test/support/sheet-files';
 import type { World, WorldOptions } from '../test/local/endpoint';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -234,7 +234,8 @@ test.describe('the sheet on the cards screen', () => {
     questionRecord(home, HTML, [settingsQuestion(1), dashboardQuestion(2)] as unknown as Question[]);
     terminal(world, HTML, 'HTML previews');
     // C9, Track V: a picture and a recording placed in the context, a second recording in the list, their bytes in the record
-    questionRecord(home, VIDEO, [placedQuestion(1, 'run.webm') as unknown as Question]);
+    // its files where the record says they are, so no row reads as changed since asked (C9 M8's picture 14)
+    questionRecord(home, VIDEO, [onDisk(placedQuestion(1, 'run.webm'), join(home, 'c9-work')) as unknown as Question]);
     for (const [path, bytes] of Object.entries(placedFiles())) {
       mkdirSync(join(recordOf(home, VIDEO), path, '..'), { recursive: true });
       writeFileSync(join(recordOf(home, VIDEO), path), bytes);

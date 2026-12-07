@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Page, Request } from '@playwright/test';
-import { PLACED, placedFiles, placedQuestion, SHEET_MEDIA } from '../../../test/support/sheet-files';
+import { onDisk, PLACED, placedFiles, placedQuestion, SHEET_MEDIA } from '../../../test/support/sheet-files';
 import { expect, test } from './fixtures';
 import { questionRecord, type Question } from './records';
 import type { Mawsd } from './rig';
@@ -15,9 +15,11 @@ const S = '5eed0000-0000-4000-8000-0000000000c9';
 const card = (page: Page) => page.locator('[data-sheet-question="q1"]');
 const context = (page: Page) => card(page).locator('[data-sheet-markdown]');
 
-// The record, its question and the files' bytes, written before the page asks for any of it
-function seed(mawsd: Mawsd): void {
-  questionRecord(mawsd.home, S, [placedQuestion(1, 'run.webm') as unknown as Question]);
+// The record, its question and the files' bytes, written before the page asks for any of it; with `fresh`, its files
+// where the record says they are, so no row reads as changed since asked (the owner's picture)
+function seed(mawsd: Mawsd, fresh = false): void {
+  const question = placedQuestion(1, 'run.webm');
+  questionRecord(mawsd.home, S, [(fresh ? onDisk(question, join(mawsd.home, 'c9-look-work')) : question) as unknown as Question]);
   for (const [path, bytes] of Object.entries(placedFiles())) {
     const file = join(mawsd.home, 'sheet', S, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -103,7 +105,7 @@ test('a picture placed in the context is drawn in the text from a blob: address 
 // playing, written beside the run's results (the gate's evidence keeps them). The recording is a second long and would
 // end before the picture is taken, so the second sets its player to loop in the page; nothing in the product does.
 test('the built look: the card with its placed picture and recording, the recording before its press and playing (C9: §I7 13, E19)', async ({ page, mawsd }) => {
-  seed(mawsd);
+  seed(mawsd, true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${mawsd.url}/s/${S}`);
   await mawsd.pair(page);

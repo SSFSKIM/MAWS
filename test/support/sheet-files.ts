@@ -5,6 +5,8 @@
 // picture of 160 by 90 and a recording of a second, each a few kilobytes. The app's Electron plays the MP4; the page's
 // suite runs in Playwright's Chromium, which has no H.264, so its placed recording is the WebM. Every path and word is
 // invented.
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { media, type MediaFile } from './task-board-files';
 
 type Stored = Record<string, unknown>;
@@ -50,3 +52,21 @@ export const placedFiles = (): Record<string, Buffer> => ({
   [`videos/${SHEET_MEDIA.mp4.id}`]: SHEET_MEDIA.mp4.data,
   [`videos/${SHEET_MEDIA.webm.id}`]: SHEET_MEDIA.webm.data,
 });
+
+/**
+ * The question with its files on disk under `dir`, as the reader stats them: each written at its path with the record's
+ * size and time, and its `abs` there, so none reads as changed since it was asked. The pictures for the owner use it, so
+ * a row shows what an agent's fresh question shows; the invented `abs` of `placedQuestion` names nothing on disk, so
+ * every file of it reads as changed.
+ */
+export function onDisk(question: Stored, dir: string): Stored {
+  const bytes = new Map(Object.values(SHEET_MEDIA).map((file) => [file.id, file.data]));
+  const written = (file: Stored): Stored => {
+    const abs = join(dir, String(file.path));
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, bytes.get(String(file.sha256))!);
+    utimesSync(abs, AT / 1000, AT / 1000);
+    return { ...file, abs };
+  };
+  return { ...question, references: (question.references as Stored[]).map(written), videos: (question.videos as Stored[]).map(written) };
+}
