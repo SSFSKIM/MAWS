@@ -13,7 +13,7 @@ import type { AttachedFileLoad } from '@shared/attached-files/host';
 import type { PartCopy } from '@shared/store-host/host';
 import { boardOfCopy } from '@shared/task-board/copied';
 import { commentLine, doneLine } from '@shared/task-board/lines';
-import type { BoardActLine, BoardActResult, BoardFile, BoardRead, BoardTask } from '@shared/task-board/model';
+import { setTakesDefer, setTakesReopen, type BoardActLine, type BoardActResult, type BoardFile, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import { taskKey } from '@shared/task-board/presses';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
@@ -432,8 +432,8 @@ describe('an arrival not known (S5; clause 6)', () => {
 /** A record of a task as a machine sends it (H3's `taskRecord`'s shape): the body the task, the envelope its id. */
 const recordOf = (task: BoardTask, notice = false) => ({ envelope: { v: 1 as const, kind: 'task', id: task.id, whose: { of: 'machine' as const }, lapses: null, bytes: [], ...(notice && { notice: { id: 'a'.repeat(32), line: task.title } }) }, body: { v: 1, task, wakesMaws: false } });
 /** A part read from a copy's records by `boardOfCopy`, as a host makes it. */
-function copiedPart(machine: typeof STUDIO, records: ReturnType<typeof recordOf>[], host: FixtureStoreBoardHost, set = 9): BoardPart {
-  const copied = boardOfCopy(records, { on: true, readOnly: false, set });
+function copiedPart(machine: typeof STUDIO, records: ReturnType<typeof recordOf>[], host: FixtureStoreBoardHost, set = 9, copy: PartCopy = fresh({ set })): BoardPart {
+  const copied = boardOfCopy(records, { on: copy.on, readOnly: copy.readOnly, set });
   return {
     machine,
     board: copied.board,
@@ -445,7 +445,7 @@ function copiedPart(machine: typeof STUDIO, records: ReturnType<typeof recordOf>
     get presses() {
       return host.fixture.presses;
     },
-    copy: fresh({ set }),
+    copy,
   };
 }
 
@@ -784,5 +784,100 @@ describe('what M3 proves beyond the clauses', () => {
     expect(acted.map((line) => [line.act, line.task, 'text' in line ? line.text : null])).toEqual([['done', 't7', 'loft’s']]);
     expect(taskMemory(kept.get(), taskKey(LOFT.ref, 't7')).verdict).toMatchObject({ verdict: 'applied' }); // a door's answer, as before
     expect(kept.get().presses).toBeUndefined();
+  });
+});
+
+// The acceptance's clauses 2, 3 and 9 as written, each whole on parts a host reads from a store's copy (`boardOfCopy`),
+// whose host says what the door takes as Z7's table has it (S14). TaskBoard.parts.test.tsx draws each state from props.
+describe('clauses 2, 3 and 9 whole, on parts read from a copy (M5)', () => {
+  const T4 = pinTask({ id: 't4', class: 'needed', title: 'Renew the domain', updated: false, deferred: { seq: 7, at: ago(60_000), until: null, text: '', outcome: 't4.1' } });
+  const closedTask = (id: string, title: string) => pinTask({ id, class: 'needed', title, state: 'done', updated: false, closed: { how: 'done', seq: 6, at: ago(60_000), text: '' } });
+  const T5 = closedTask('t5', 'File the receipts');
+  const T6 = closedTask('t6', 'Return the router');
+  /** A store's host as Z7's table has it: what the door takes read from the part's set, the kind on and not read-only. */
+  const hostOf = (copy: PartCopy) => {
+    const writable = copy.on && !copy.readOnly && !copy.gone;
+    return storeBoardHost({ takesReopen: writable && setTakesReopen(copy.set ?? undefined), takesDefer: writable && setTakesDefer(copy.set ?? undefined) });
+  };
+  const studio = (copy = fresh(), more: ReturnType<typeof recordOf>[] = []) => copiedPart(STUDIO, [recordOf(T7_STUDIO), recordOf(T3), recordOf(T4), recordOf(T5), ...more], hostOf(copy), copy.set ?? 9, copy);
+  const loft = (copy = fresh()) => copiedPart(LOFT, [recordOf(T7_LOFT), recordOf(T6)], hostOf(copy), copy.set ?? 9, copy);
+  const rowsOf = (group: string) => [...document.querySelectorAll(`[data-task-group="${group}"] [data-task-row]`)].map((row) => `${row.getAttribute('data-task-row')}@${row.getAttribute('data-task-machine')}`);
+  const hidden = () => document.querySelector('[data-task-hidden]')?.textContent ?? null;
+  const tab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name: new RegExp(`^${name}`) }));
+  const filter = () => document.querySelector('[data-task-view="machine"]') as HTMLElement | null;
+  const lines = (kind: string) => [...document.querySelectorAll(`[data-task-part="${kind}"]`)].map((line) => line.textContent);
+
+  it('clause 2: both machines’ tasks in one list under the class headings, each row naming its Mac; the Mac filter narrows every tab and the hidden line counts it; one part has neither', async () => {
+    mount(() => [studio(), loft()]);
+    expect(rowsOf('blocking').sort()).toEqual([`t7@${LOFT.ref}`, `t7@${STUDIO.ref}`]);
+    expect(rowsOf('needed')).toEqual([`t3@${STUDIO.ref}`]);
+    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.querySelector('[data-task-mac]')?.textContent)).toEqual(expect.arrayContaining(['studio · ', 'loft · ']));
+    expect([...document.querySelectorAll('[data-task-row]')].every((row) => row.querySelector('[data-task-mac]') !== null)).toBe(true);
+    await userEvent.click(filter()!);
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'loft' }));
+    expect(rowsOf('blocking')).toEqual([`t7@${LOFT.ref}`]);
+    expect(rowOf('t3', STUDIO)).toBeNull();
+    expect(hidden()).toContain('1 of 3 shown');
+    tab('Later');
+    expect(rowOf('t4', STUDIO)).toBeNull();
+    expect(hidden()).toContain('0 of 1 shown');
+    tab('Closed');
+    expect(rowOf('t5', STUDIO)).toBeNull();
+    expect(rowOf('t6', LOFT)).not.toBeNull();
+    expect(hidden()).toContain('1 of 2 shown');
+    cleanup();
+    mount(() => [studio()]);
+    expect(rowOf('t7', STUDIO)).not.toBeNull();
+    expect(document.querySelector('[data-task-mac]')).toBeNull();
+    expect(filter()).toBeNull();
+  });
+
+  it('clause 3: a part whose machine called an hour ago says its copy’s age once at the list’s head and on its own card, on no row and on no other part’s card; one that called a minute ago says nothing, whatever its copy’s time', () => {
+    wide();
+    mount(() => [studio(fresh({ heard: ago(60 * 60_000), listed: ago(2 * 60 * 60_000) })), loft(fresh({ heard: ago(60_000), listed: ago(5 * 60 * 60_000) }))], { chosen: STUDIO_T7 });
+    expect(lines('behind')).toEqual(['studio · copy from 2h ago']);
+    expect(card().querySelector('[data-task-behind]')!.textContent).toBe('studio · copy from 2h ago');
+    expect(document.querySelector('[data-task-row] [data-task-behind]')).toBeNull();
+    pressRow('t7', LOFT);
+    expect(card().textContent).toContain('Renew the loft’s data key');
+    expect(card().querySelector('[data-task-behind]')).toBeNull();
+  });
+
+  it('clause 9: a read-only part’s cards, open and closed, offer no act and say why', () => {
+    wide();
+    mount(() => [studio(fresh({ readOnly: true })), loft()], { chosen: STUDIO_T7 });
+    const why = 'Nothing can be sent to studio from here: it is set read-only.';
+    expect(card().querySelector('[data-task-cannot]')!.textContent).toBe(why);
+    for (const name of ['Done', 'Decline', 'Defer', 'Comment']) expect(button(name)).toBeNull();
+    expect(within(card()).queryByRole('textbox')).toBeNull();
+    tab('Closed');
+    pressRow('t5', STUDIO);
+    expect(card().querySelector('[data-task-cannot]')!.textContent).toBe(why);
+    expect(button('Reopen')).toBeNull();
+  });
+
+  it('clause 9: an act the part’s door is too old for is not offered, and the next part’s door is not held to it', () => {
+    wide();
+    mount(() => [studio(fresh({ set: 5 })), loft()], { chosen: STUDIO_T7 });
+    expect(button('Done')).not.toBeNull();
+    expect(button('Defer')).toBeNull(); // a deferral from set 8
+    pressRow('t7', LOFT);
+    expect(button('Defer')).not.toBeNull();
+    tab('Closed');
+    pressRow('t5', STUDIO);
+    expect(button('Reopen')).toBeNull(); // a reopen from set 6
+    pressRow('t6', LOFT);
+    expect(button('Reopen')).not.toBeNull();
+  });
+
+  it('clause 9: a part’s private count is one line in the composite’s words; a part the hub dropped says so; a part with a record this build cannot read draws the rest and says how many it left out', () => {
+    const odd = { envelope: { ...recordOf(T3).envelope, id: 't40' }, body: { v: 2, task: { id: 't40' }, wakesMaws: false } } as unknown as ReturnType<typeof recordOf>;
+    mount(() => [studio(fresh({ private: 2 }), [odd]), loft(fresh({ gone: true, heard: ago(31 * 24 * 60 * 60_000) }))]);
+    expect(lines('private')).toEqual(['2 more on studio, from private sessions']);
+    expect(lines('unread')).toEqual(['1 task on studio can’t be shown here. Open it on studio.']);
+    expect(rowOf('t7', STUDIO)).not.toBeNull();
+    expect(rowOf('t3', STUDIO)).not.toBeNull();
+    expect(rowOf('t40', STUDIO)).toBeNull();
+    expect(lines('gone')).toEqual(['loft is not shown: not heard from for 30 days. It is shown again once loft is on and online.']);
   });
 });
