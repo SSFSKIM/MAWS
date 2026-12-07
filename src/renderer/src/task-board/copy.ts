@@ -203,6 +203,7 @@ export const BOARD_WORDS = {
   handedRow: (mac: string) => ({ lead: 'Sent', mac: ` · ${mac} has it`, tail: '' }),
   notAppliedRow: 'Not applied', // own (ux-wave): a row whose press was not applied, its note not closed yet
   notConfirmedRow: 'Not confirmed', // own (ux-wave): a row whose press's arrival is not known
+  answerUnreadRow: 'Answer unread', // own: a row whose press's answer this version cannot read, which may have applied it
   appliedRow: (mac: string) => ({ lead: 'Applied', mac: ` on ${mac}`, tail: ' · updating' }),
   cancel: 'Take back', // own (KS5; ux-wave, the sheet's word for the same act): a press that waits at the hub
   movedToOpen: 'moved it to Open', // own (KS5), after "You": a Move to Open that waits, in the history

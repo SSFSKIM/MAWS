@@ -20,7 +20,7 @@ type Answered = Extract<PressStanding, { state: 'answered' }>;
 export type DrawnPress =
   | { is: 'open'; key: string; line: BoardActLine; cancel: boolean }
   | { is: 'unknown'; key: string; line: BoardActLine }
-  | { is: 'not-applied'; key: string; line: BoardActLine | null; reason: string };
+  | { is: 'not-applied'; key: string; line: BoardActLine | null; reason: string; unread?: true }; // `unread`: an answer this build cannot read, which may have applied it
 
 /** Why an answered press was not applied, in KS7's words for `mac`, each leading with "Not applied:"; `applied` where it
  *  was (an undefer's `open` among them, which says nothing); null where the answer names no act this card can draw it
@@ -73,7 +73,9 @@ export function drawnPress(press: StorePress<BoardActLine>, mac: string, task: s
   if (standing.state === 'unknown') return line === null ? null : { is: 'unknown', key: press.key, line };
   if (kept !== 'folded') return null;
   const reason = notAppliedWhy(standing, line, mac, task, now);
-  return reason === null || reason === 'applied' ? null : { is: 'not-applied', key: press.key, line, reason };
+  if (reason === null || reason === 'applied') return null;
+  const unread = 'receipt' in standing && verdictOfReceipt(standing.receipt) === null;
+  return { is: 'not-applied', key: press.key, line, reason, ...(unread && { unread: true as const }) };
 }
 
 /** A done, a decline or a dismissal that waits holds the card's closing acts (KS5); any other is a line of its history. */

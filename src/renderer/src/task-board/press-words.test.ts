@@ -95,6 +95,8 @@ describe('notAppliedWhy (KS7)', () => {
   it('says a receipt this build cannot read, where the line is held', () => {
     expect(why(receipt({ act: 'done', verdict: 'applied' }))).toBe('studio answered, and this version cannot read the answer. The task below is as studio has it.');
     expect(why(receipt({ act: 'done', verdict: 'applied' }), null)).toBeNull();
+    expect(drawnPress(press(receipt({ act: 'done', verdict: 'applied' })), 'studio', 't7', 'folded')).toMatchObject({ is: 'not-applied', unread: true }); // which the row says apart
+    expect(drawnPress(press({ key: 'press-1', state: 'answered', at, refusal: 'read-only' }), 'studio', 't7', 'folded')).not.toHaveProperty('unread');
   });
 
   it('draws no `seen`’s answer, and reads an applied verdict as applied', () => {

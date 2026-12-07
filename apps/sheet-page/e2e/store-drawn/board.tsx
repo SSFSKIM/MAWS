@@ -29,7 +29,9 @@ const T1_CHANGED: BoardTask = { ...T1, revision: T1.revision + 1, body: 'Open th
 const WORK: StoreMachine = { ref: 'work-macbook-0000000c3', name: 'work-macbook-pro' };
 
 // the keys of the lines the scenes' presses carry: a line's key is a UUID, as the door's verdict names it
-const LINE = { done: '00000000-0000-4000-8000-0000000000d1', defer: '00000000-0000-4000-8000-0000000000d2' };
+const LINE = { done: '00000000-0000-4000-8000-0000000000d1', defer: '00000000-0000-4000-8000-0000000000d2', applied: '00000000-0000-4000-8000-0000000000d3' };
+// the pin's deferred t4 with a due date as well: a Later row of two dates
+const LATER_DUE: BoardTask = pinTask({ due: '2027-01-05' }, 't4');
 const DONE_NOTE = 'Signed in and the dashboard loads.';
 const done = doneLine({ key: LINE.done, task: 't1', revision: T1.revision, text: DONE_NOTE, wake: null });
 const DEFER_NOTE = 'After the printer reopens.';
@@ -127,9 +129,19 @@ const SCENES: Record<string, Scene> = {
   // 3 to 5: a Done with a note, waiting, handed, of unknown arrival
   waiting: { parts: async () => [await studio({ presses: [{ key: 'press-studio-waiting', line: done, standing: 'waiting' }] }), await loft()], chosen: studioT1 },
   handed: { parts: async () => [await studio({ presses: [{ key: 'press-studio-handed', line: done, standing: 'handed' }] }), await loft()], chosen: studioT1 },
-  // 3: a waiting Done on a task with a due date, on a Mac with a long name: the row's words and the date take a line of their own
+  // 3: a waiting Done on a task with a due date, on a Mac with a long name: the row's words and the date have to find
+  // room beside it; and on Later, an applied Done the copy does not show yet, on a deferred task with a due date too
   'waiting-due': {
-    parts: async () => [await storePart(WORK, STUDIO_TASKS, { copy: fresh(SET), presses: [{ key: 'press-work-waiting', line: doneLine({ key: LINE.done, task: 't2', revision: STUDIO_TASKS[1]!.revision, text: 'Rotated.', wake: null }), standing: 'waiting' }] }), await loft()],
+    parts: async () => [
+      await storePart(WORK, [...STUDIO_TASKS, LATER_DUE], {
+        copy: fresh(SET),
+        presses: [
+          { key: 'press-work-waiting', line: doneLine({ key: LINE.done, task: 't2', revision: STUDIO_TASKS[1]!.revision, text: 'Rotated.', wake: null }), standing: 'waiting' },
+          { key: 'press-work-applied', line: doneLine({ key: LINE.applied, task: 't4', revision: LATER_DUE.revision, text: '', wake: null }), standing: answered('press-work-applied', { receipt: { v: 1, key: LINE.applied, act: 'done', verdict: 'applied', task: 't4', revision: LATER_DUE.revision + 1, state: 'done', outcome: 't4.9', told: 'now' } }) },
+        ],
+      }),
+      await loft(),
+    ],
     chosen: null,
   },
   unknown: { parts: async () => [await studio({ presses: [{ key: 'press-studio-unknown', line: done, standing: 'unknown' }] }), await loft()], chosen: studioT1 },

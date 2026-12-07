@@ -53,7 +53,7 @@ import { drawnPress } from './press-words';
 import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, hold, opened, press, pressMark, pressQueued, queue, queuedState, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import type { BoardPart, BoardPartsProps, BoardStub, TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
-import { behindOf, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart } from './TaskList';
+import { behindOf, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, FLAG_RANK } from './TaskList';
 import { cutTo, fullOf } from './words';
 
 export const BOARD_WIDE_PX = 900; // K1: the board's own width at which the card stands beside the list
@@ -413,15 +413,17 @@ export function TaskBoard(props: TaskBoardProps) {
 
   // The Mac a card names on its id line, where the board has more than one part (ux-wave)
   const labelOf = (part: Part) => (parts.length > 1 ? (part.machine?.name ?? null) : null);
-  // A press of the owner's that still needs them, by task, drawn on its row (ux-wave): one whose arrival is not known,
-  // or one not applied whose note stands on its card
-  const flagsOf = (part: Part): ReadonlyMap<string, 'not-applied' | 'not-confirmed'> => {
-    const flags = new Map<string, 'not-applied' | 'not-confirmed'>();
+  // A press of the owner's that still needs them, by task, drawn on its row (ux-wave): one whose arrival is not known
+  // over one not applied whose note stands on its card, and that over one whose answer cannot be read, which may have
+  // applied it
+  const flagsOf = (part: Part): ReadonlyMap<string, RowFlag> => {
+    const flags = new Map<string, RowFlag>();
     if (part.machine === null) return flags;
     for (const entry of part.presses) {
       const drawn = drawnPress(entry, part.machine.name, entry.record, memory.presses?.[pressMark(part.machine.ref, entry.key)], now);
-      if (drawn?.is === 'unknown') flags.set(entry.record, 'not-confirmed');
-      else if (drawn?.is === 'not-applied' && !flags.has(entry.record)) flags.set(entry.record, 'not-applied');
+      const flag: RowFlag | null = drawn?.is === 'unknown' ? 'not-confirmed' : drawn?.is === 'not-applied' ? (drawn.unread ? 'unread' : 'not-applied') : null;
+      const had = flags.get(entry.record);
+      if (flag !== null && (had === undefined || FLAG_RANK[flag] < FLAG_RANK[had])) flags.set(entry.record, flag);
     }
     return flags;
   };

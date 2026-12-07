@@ -52,8 +52,14 @@ export interface ListPart {
   unread: number; // records this build cannot read, left out (KS9)
   copy: PartCopy | null; // what the part's copy says of itself; null: this machine's own board
   awaiting: ReadonlyMap<string, 'waiting' | 'handed' | 'applied'>; // by task id, what the owner already did that keeps a task out of the counts (S6)
-  flags?: ReadonlyMap<string, 'not-applied' | 'not-confirmed'>; // by task id, a press of the owner's that still needs them (ux-wave): drawn on the row, counted as any
+  flags?: ReadonlyMap<string, RowFlag>; // by task id, a press of the owner's that still needs them (ux-wave): drawn on the row, counted as any
 }
+
+/** A press of the owner's that still needs them, as its task's row says it: its arrival not known, not applied, or its
+ *  answer not read. */
+export type RowFlag = 'not-confirmed' | 'not-applied' | 'unread';
+/** Which flag a row says where its task has several, the lowest first. */
+export const FLAG_RANK: Readonly<Record<RowFlag, number>> = { 'not-confirmed': 0, 'not-applied': 1, unread: 2 };
 
 export interface TaskListProps {
   parts: readonly ListPart[];
@@ -194,6 +200,9 @@ function StubItem({ stub, rowKey, machine, mac, chosen, onRow, hrefOf }: { stub:
 const joined = (parts: readonly (string | null)[]) => parts.filter((part): part is string => part !== null).join(' · ');
 
 type WaitingWords = { lead: string; mac: string; tail: string };
+/** What a row says in its age's place, from one status: what the owner already did (`awaiting`, muted) or a press that
+ *  still needs them (`flag`, in the accent). */
+type RowStatus = { is: 'awaiting' | 'flag'; words: WaitingWords };
 
 // The row's second line: who asked, then the times, all one row of parts. Where it is too narrow the age gives way
 // first, wholly, then who asked; the due date and a Later row's day (B8's K47, a day of another year written with its
@@ -204,7 +213,7 @@ type WaitingWords = { lead: string; mac: string; tail: string };
 // them ("Not applied", "Not confirmed") in the accent: who asked gives way to those words, then the words' own Mac part
 // ("for ‹Mac›"), whole, since the row names its Mac already, then, last, the row's Mac name; the rest of the words is
 // never cut.
-function OpenSecond({ task, now, mac = null, waiting = null, flag = null }: { task: BoardTask; now: number; mac?: string | null; waiting?: WaitingWords | null; flag?: string | null }) {
+function OpenSecond({ task, now, mac = null, status = null }: { task: BoardTask; now: number; mac?: string | null; status?: RowStatus | null }) {
   const due = dueOf(task.due, now);
   const from = subagentOf(task);
   const day = laterDay(task, now); // B8's K47: a deferred task's day, after its due date
@@ -229,13 +238,17 @@ function OpenSecond({ task, now, mac = null, waiting = null, flag = null }: { ta
       )}
     </>
   );
-  const words = waiting ?? (flag === null ? null : { lead: flag, mac: '', tail: '' });
-  if (words !== null)
+  if (status !== null) {
+    const { words } = status;
+    const flag = status.is === 'flag';
     return (
-      <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
+      // the line wraps where the words' lead, their tail and the dates cannot stand on one line beside the least of the
+      // row's Mac: the dates go to a line of their own, on its end
+      <span className="flex min-w-0 flex-wrap items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
         {mac !== null && (
-          // not `truncate`, whose nowrap would drop the separator's trailing space: the row's `pre` keeps it
-          <span className="min-w-0 overflow-hidden text-ellipsis" data-task-mac="">
+          // not `truncate`, whose nowrap would drop the separator's trailing space: the row's `pre` keeps it. It claims
+          // six characters to place the line's parts, then grows to its whole name before anything else does
+          <span className="max-w-max min-w-0 shrink grow-[1000] basis-[6ch] overflow-hidden text-ellipsis" data-task-mac="">
             <span className="text-fg">{mac}</span>
             <span aria-hidden="true"> · </span>
           </span>
@@ -247,8 +260,8 @@ function OpenSecond({ task, now, mac = null, waiting = null, flag = null }: { ta
           <span className="w-0 grow truncate" data-task-who="">
             {who}
           </span>
-          <span data-task-age="" data-task-awaiting={waiting === null ? undefined : ''} data-task-flag={flag === null ? undefined : ''} className="contents tabular-nums">
-            <span className={`flex-none pl-2 ${flag === null ? '' : 'text-accent'}`} data-task-awaiting-lead="">
+          <span data-task-age="" data-task-awaiting={flag ? undefined : ''} data-task-flag={flag ? '' : undefined} className="contents tabular-nums">
+            <span className={`flex-none pl-2 ${flag ? 'text-accent' : ''}`} data-task-awaiting-lead="">
               {words.lead}
             </span>
             {words.mac !== '' && (
@@ -263,9 +276,12 @@ function OpenSecond({ task, now, mac = null, waiting = null, flag = null }: { ta
             {words.tail}
           </span>
         )}
-        {dates}
+        <span className="ml-auto flex flex-none items-baseline" data-task-dates="">
+          {dates}
+        </span>
       </span>
     );
+  }
   if (mac !== null)
     return (
       <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
@@ -496,16 +512,18 @@ export function TaskList(props: TaskListProps) {
     );
   };
   const stubRowOf = (row: StubRow) => <StubItem key={row.key} stub={row.stub} rowKey={row.key} machine={parts[row.part]!.machine?.ref ?? null} mac={macOf(row)} chosen={chosen === row.key} onRow={onRow} hrefOf={hrefOf} />;
-  // KS4: a task the owner already closed by a press, in its age's place
-  const waitingWords = (row: TaskRow): WaitingWords | null => {
-    const name = parts[row.part]!.machine?.name;
-    if (row.awaiting === null || name === undefined) return null;
-    return row.awaiting === 'waiting' ? W.waitingRow(name) : row.awaiting === 'handed' ? W.handedRow(name) : W.appliedRow(name);
-  };
-  // a press of the owner's that still needs them, on its row (ux-wave)
-  const flagOf = (row: TaskRow): string | null => {
-    const flag = parts[row.part]!.flags?.get(row.task.id);
-    return flag === undefined ? null : flag === 'not-applied' ? W.notAppliedRow : W.notConfirmedRow;
+  // KS4 and ux-wave: what the row says in its age's place, from one status, so its words and its look agree: a press
+  // whose arrival is not known (the card offers Send again) over what the owner already did, and that over a press not
+  // applied or not read; the counts go by what the owner already did alone
+  const statusOf = (row: TaskRow): RowStatus | null => {
+    const part = parts[row.part]!;
+    const name = part.machine?.name;
+    const flag = part.flags?.get(row.task.id);
+    const flagged = (lead: string): RowStatus => ({ is: 'flag', words: { lead, mac: '', tail: '' } });
+    if (flag === 'not-confirmed') return flagged(W.notConfirmedRow);
+    if (row.awaiting !== null && name !== undefined) return { is: 'awaiting', words: row.awaiting === 'waiting' ? W.waitingRow(name) : row.awaiting === 'handed' ? W.handedRow(name) : W.appliedRow(name) };
+    if (flag === undefined) return null;
+    return flagged(flag === 'not-applied' ? W.notAppliedRow : W.answerUnreadRow);
   };
 
   const headingsOf = (headings: readonly Heading[]) =>
@@ -521,7 +539,7 @@ export function TaskList(props: TaskListProps) {
           <span className="font-normal tracking-normal tabular-nums">{heading.count}</span>
         </h3>
         <ul aria-label={W.classes[heading.class]} className="m-0 flex list-none flex-col gap-px p-0">
-          {heading.rows.map((row) => rowOf(row, <OpenSecond task={row.task} now={now} mac={macOf(row)} waiting={waitingWords(row)} flag={flagOf(row)} />))}
+          {heading.rows.map((row) => rowOf(row, <OpenSecond task={row.task} now={now} mac={macOf(row)} status={statusOf(row)} />))}
           {heading.stubs.map(stubRowOf)}
         </ul>
       </section>

@@ -288,7 +288,7 @@ for (const width of ['wide', 'narrow'] as const) {
       await shot(page, width, 'dark', 3, 'waiting-done-card');
     });
 
-    test('3: a waiting Done on a task with a due date, on a Mac with a long name: the words and the date stand whole in the row', async ({ page }) => {
+    test('3: a waiting Done on a task with a due date, on a Mac with a long name, and an applied one on Later with two dates: the words and the dates stand whole in the row', async ({ page }) => {
       await open(page, width, 'waiting-due', { list: true });
       const waiting = row(page, 't2', 'work-macbook-0000000c3');
       await expect(waiting).toHaveAttribute('data-task-waiting', /.*/);
@@ -298,6 +298,29 @@ for (const width of ['wide', 'narrow'] as const) {
       if (wide) expect(named, 'in the 340 px list the words’ Mac part gives way').toBe(false);
       await wholes(page);
       await shot(page, width, 'light', 3, 'waiting-done-due-long-mac-name');
+
+      // on Later, an applied Done on a deferred task with a due date and a day: the words' lead and tail and both dates
+      // stand whole inside the row, the dates on a line of their own where the line cannot hold them all
+      await page.getByRole('tab', { name: /^Later/ }).click();
+      const applied = row(page, 't4', 'work-macbook-0000000c3');
+      await expect(applied).toHaveAttribute('data-task-waiting', /.*/);
+      await expect(applied.locator('[data-task-age]')).toHaveText(/^Applied( on work-macbook-pro)?$/);
+      await expect(applied.locator('[data-task-awaiting-tail]')).toHaveText(' · updating');
+      await expect(applied.locator('[data-task-due]')).toHaveText(/^due Jan 5/);
+      await expect(applied.locator('[data-task-until]')).toBeVisible();
+      const placed = await applied.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const inside = (selector: string) => {
+          const rect = element.querySelector(selector)!.getBoundingClientRect();
+          return rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5 && rect.bottom <= box.bottom + 0.5;
+        };
+        const top = (selector: string) => element.querySelector(selector)!.getBoundingClientRect().top;
+        return { inside: ['[data-task-awaiting-lead]', '[data-task-awaiting-tail]', '[data-task-due]', '[data-task-until]'].filter((selector) => !inside(selector)), wrapped: top('[data-task-until]') > top('[data-task-awaiting-lead]') + 0.5 };
+      });
+      expect(placed.inside, 'every fixed part stands inside the row').toEqual([]);
+      if (wide) expect(placed.wrapped, 'in the 340 px list the dates take a line of their own').toBe(true);
+      await wholes(page);
+      await shot(page, width, 'light', 3, 'applied-later-two-dates');
     });
 
     test('4: the same Done, handed: its row and counts, its Mac’s words and no Take back', async ({ page }) => {

@@ -334,6 +334,41 @@ describe('a press not applied (KS7)', () => {
   });
 });
 
+describe('a row’s one status (fix round 2)', () => {
+  const t9 = pinTask({ id: 't9', class: 'needed', updated: false });
+  const studio = (presses: StorePress<BoardActLine>[]) => part(STUDIO, [T7_STUDIO, t9], { host: storeBoardHost(), copy: fresh(), presses });
+  const folded = (...presses: StorePress<BoardActLine>[]) => keptMemory({ ...EMPTY_BOARD_MEMORY, presses: Object.fromEntries(presses.map((press) => [pressMark(STUDIO.ref, press.key), 'folded' as const])) });
+  const status = () => {
+    const age = rowOf('t7', STUDIO).querySelector('[data-task-age]')!;
+    return { words: age.textContent, flag: age.hasAttribute('data-task-flag'), awaiting: age.hasAttribute('data-task-awaiting'), accent: age.querySelector('[data-task-awaiting-lead]')!.classList.contains('text-accent') };
+  };
+  const refused = (): PressStanding => ({ key: 'r', state: 'answered', at: ago(1000), refusal: 'read-only' });
+
+  it('says an arrival not known over a waiting Done, in the accent, and keeps the Done out of the counts', () => {
+    render(<Surface parts={[studio([pressOf(done(), { state: 'waiting' }), pressOf(commentLine({ key: KEY, task: 't7', text: 'soon', wake: null }), { state: 'unknown' })]), part(LOFT, [T3_LOFT])]} />);
+    expect(status()).toEqual({ words: 'Not confirmed', flag: true, awaiting: false, accent: true });
+    expect(screen.getByRole('tab', { name: /Open/ }).textContent).toBe('Open2');
+  });
+
+  it('says a newer waiting Done over an older press not applied, muted', () => {
+    const older = pressOf(done('first try'), refused());
+    render(<Surface parts={[studio([older, pressOf(done(), { state: 'waiting' })]), part(LOFT, [T3_LOFT])]} kept={folded(older)} />);
+    expect(status()).toEqual({ words: 'Sent · waiting for studio', flag: false, awaiting: true, accent: false });
+    expect(screen.getByRole('tab', { name: /Open/ }).textContent).toBe('Open2');
+  });
+
+  it('says a known refusal is not applied, and an answer it cannot read is unread, which may have applied it', () => {
+    const refusal = pressOf(done(), refused());
+    render(<Surface parts={[studio([refusal]), part(LOFT, [T3_LOFT])]} kept={folded(refusal)} />);
+    expect(status()).toEqual({ words: 'Not applied', flag: true, awaiting: false, accent: true });
+    cleanup();
+    const unreadable = pressOf(done(), { key: 'u', state: 'answered', at: ago(1000), receipt: { v: 1, key: KEY, act: 'done', verdict: 'applied' }, verdicts: {} });
+    render(<Surface parts={[studio([unreadable]), part(LOFT, [T3_LOFT])]} kept={folded(unreadable)} />);
+    expect(status()).toEqual({ words: 'Answer unread', flag: true, awaiting: false, accent: true });
+    expect(screen.getByRole('tab', { name: /Open/ }).textContent).toBe('Open3'); // counted as any
+  });
+});
+
 describe('the stub (S13; KS8; clause 8)', () => {
   const blocking: BoardStub = { id: 't12', title: 'A very large brief', state: 'open', blocking: true };
   const plain: BoardStub = { id: 't14', title: 'A large note', state: 'open', blocking: false };
