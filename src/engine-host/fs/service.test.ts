@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { chmod, cp, mkdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { AgentId, AppSessionId, SessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import type { JobState } from '@shared/wire/store';
@@ -116,61 +116,147 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
   });
 
   // #1132: the reconcile (each timer tick, and the rescan each nameless or dropped watch event starts) told every run of
-  // every session it had read, changed or not: about two notices a second through every layer on a real day.
-  it.each(['rescan', 'timer'] as const)('a %s reconcile tells only the workflow runs that changed, appeared or went since they were read (#1132)', async (trigger) => {
+  // every session it had read, changed or not: about two notices a second through every layer on a real day. Its watch
+  // reports nothing itself, so each write in these is a missed event that only a pass can find.
+  describe('the sidecar reconcile tells a workflow run only when it changed (#1132)', () => {
     const [A2, A3] = ['app-2', 'app-3'] as AppSessionId[];
     const snapshot = (runId: string, status: string, progress: unknown[] = []) => ({ runId, status, workflowProgress: progress });
     const row = (type: string) => `${JSON.stringify({ type, agentId: 'a1' })}\n`;
-    for (const sessionId of [S1, S2, S3]) {
-      await fixture.addTranscript('/work/a', sessionId, [user('u1', null, '/work/a', 'first')]);
-      await fixture.addSidecar(sessionId, 'workflows/wf-done.json', snapshot('wf-done', 'completed'));
-      await fixture.addSidecar(sessionId, 'subagents/workflows/wf-done/journal.jsonl', row('started'));
-      await fixture.addSidecar(sessionId, 'workflows/wf-live.json', snapshot('wf-live', 'running'));
-    }
-    const listeners = new Map<string, (event: string, filename: string | null) => void>();
+    const folder = (sessionId: SessionId) => fixture.transcriptPath(sessionId).slice(0, -'.jsonl'.length);
+    let listeners: Map<string, (event: string, filename: string | null) => void>;
+    const reconcilable = FsService.prototype as unknown as { reconcileSidecars(): Promise<void> };
+    let reconciles: MockInstance<() => Promise<void>>;
+    beforeEach(() => {
+      listeners = new Map();
+      reconciles = vi.spyOn(reconcilable, 'reconcileSidecars');
+    });
+    afterEach(() => {
+      service?.stop();
+      vi.restoreAllMocks();
+    });
     const watch: WatchFn = (path, _options, listener) => {
       listeners.set(path, listener);
-      return Object.assign(new EventEmitter(), { close: vi.fn() }); // reports nothing itself: each write below is a missed event
+      return Object.assign(new EventEmitter(), { close: vi.fn() });
     };
-    const reconciles = vi.spyOn(FsService.prototype as unknown as { reconcileSidecars(): Promise<void> }, 'reconcileSidecars');
-    const passes = () => new Set(reconciles.mock.results.map((result) => result.value as Promise<void>));
-    // One whole pass begun after this call: the rescan a nameless event starts, or the timer's next tick.
-    const pass = async () => {
+    const passes = () => new Set(reconciles.mock.results.map((result) => result.value));
+    // One whole pass begun after this call: the rescan a nameless event starts, or (`timer`) the timer's next tick.
+    const pass = async (trigger: 'rescan' | 'timer' = 'rescan') => {
       const before = passes().size;
       if (trigger === 'rescan') listeners.get(fixture.paths.projects)!('rename', null);
       await expect.poll(() => passes().size, { timeout: 2_000 }).toBeGreaterThan(before);
       await Promise.all(passes());
     };
     const told = () => events('fs.workflowChanged').map(({ appSessionId, runId }) => `${appSessionId} ${runId}`).sort();
-    try {
+    const progress = (appSessionId: AppSessionId) =>
+      events('session.eventBatch').flatMap((b) => (b.appSessionId === appSessionId ? b.events.flatMap((e) => (e.kind === 'workflow.progress' ? [JSON.stringify(e.progress)] : [])) : []));
+
+    it.each(['rescan', 'timer'] as const)('a %s pass tells only the runs that changed, appeared or went since they were read', async (trigger) => {
+      for (const sessionId of [S1, S2, S3]) {
+        await fixture.addTranscript('/work/a', sessionId, [user('u1', null, '/work/a', 'first')]);
+        await fixture.addSidecar(sessionId, 'workflows/wf-done.json', snapshot('wf-done', 'completed'));
+        await fixture.addSidecar(sessionId, 'subagents/workflows/wf-done/journal.jsonl', row('started'));
+        await fixture.addSidecar(sessionId, 'workflows/wf-live.json', snapshot('wf-live', 'running'));
+      }
       const fs = await start(watch, undefined, trigger === 'timer' ? 50 : 30_000);
       await fs.bind([S1, S2, S3].map((sessionId, i) => ({ sessionId, appSessionId: [A1, A2, A3][i] })));
       expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-done', 'wf-live']); // read, not followed
       await fs.eventsSnapshot(A2, null); // followed: the follow reads its runs
       await fs.subagents(A3); // its agents read, its runs never
       await settled();
-      await pass();
+      await pass(trigger);
       clear();
 
-      for (let n = 0; n < 3; n += 1) await pass();
+      for (let n = 0; n < 3; n += 1) await pass(trigger);
       expect(told()).toEqual([]); // before #1132, six a pass: every run of A1, A2 and A3
 
-      // a snapshot rewritten, a run added, a journal appended to and a run removed, none of them heard
+      // a snapshot rewritten, a run added, a journal appended to and a run removed
       await fixture.addSidecar(S1, 'workflows/wf-live.json', snapshot('wf-live', 'running', [{ type: 'agent', index: 0 }]));
       await fixture.addSidecar(S1, 'workflows/wf-new.json', snapshot('wf-new', 'running'));
       await fixture.addSidecar(S2, 'subagents/workflows/wf-done/journal.jsonl', row('started') + row('result'));
-      await rm(join(fixture.transcriptPath(S2).slice(0, -'.jsonl'.length), 'workflows', 'wf-live.json'));
+      await rm(join(folder(S2), 'workflows', 'wf-live.json'));
       await fixture.addSidecar(S3, 'workflows/wf-new.json', snapshot('wf-new', 'running')); // a session no one read the runs of
-      await pass();
+      await pass(trigger);
       expect(told()).toEqual([`${A1} wf-live`, `${A1} wf-new`, `${A2} wf-done`, `${A2} wf-live`]);
       clear();
-      await pass();
+      await pass(trigger);
       expect(told()).toEqual([]); // each told once
       expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-done', 'wf-live', 'wf-new']);
-    } finally {
-      service?.stop();
-      reconciles.mockRestore();
-    }
+    });
+
+    it('a run a read returned between two passes and removed before the second is told gone, though neither pass saw it', async () => {
+      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
+      await fixture.addSidecar(S1, 'workflows/wf-kept.json', snapshot('wf-kept', 'completed'));
+      const fs = await start(watch);
+      await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
+      await fs.workflows(A1);
+      await settled();
+      await pass();
+      clear();
+      const brief = await fixture.addSidecar(S1, 'workflows/wf-brief.json', snapshot('wf-brief', 'running'));
+      expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-brief', 'wf-kept']); // a reader shows it now
+      await rm(brief);
+      await pass();
+      expect(told()).toEqual([`${A1} wf-brief`]);
+      clear();
+      await pass();
+      expect(told()).toEqual([]);
+    });
+
+    it('a follow whose read of a moved run failed reads it again on the next pass, though nothing moved since', async () => {
+      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
+      await fixture.addSidecar(S1, 'workflows/wf-live.json', snapshot('wf-live', 'running', ['p1']));
+      const fs = await start(watch);
+      await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
+      await fs.eventsSnapshot(A1, null);
+      await expect.poll(() => progress(A1), { timeout: 2_000 }).toEqual(['["p1"]']);
+      await settled();
+      await pass();
+      await fixture.addSidecar(S1, 'workflows/wf-live.json', snapshot('wf-live', 'running', ['p2']));
+      vi.spyOn(WorkflowReader.prototype, 'read').mockRejectedValueOnce(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      await pass();
+      expect(told()).toContain(`${A1} wf-live`);
+      expect(progress(A1)).toEqual(['["p1"]']); // the follow's read failed
+      await pass();
+      await expect.poll(() => progress(A1), { timeout: 2_000 }).toEqual(['["p1"]', '["p2"]']);
+    });
+
+    it('a follow that could not read before its transcript was listed reads its chain\'s runs once it is, though a read took the baseline first', async () => {
+      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
+      await fixture.addSidecar(S1, 'workflows/wf-old.json', snapshot('wf-old', 'running', ['inherited']));
+      const fs = await start(watch);
+      await fs.bind([{ sessionId: S2, appSessionId: A1, earlier: [S1] }]); // S2's transcript not written yet
+      expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-old']);
+      void fs.eventsSnapshot(A1, null).catch(() => {});
+      await expect.poll(() => fs.state().followed.some((f) => f.appSessionId === A1 && f.agentId === null), { timeout: 2_000 }).toBe(true);
+      await settled();
+      expect(progress(A1)).toEqual([]);
+      await fixture.addTranscript('/work/a', S2, [user('u2', null, '/work/a', 'next')]);
+      await pass(); // its rescan lists S2's transcript
+      await pass();
+      await expect.poll(() => progress(A1), { timeout: 2_000 }).toEqual(['["inherited"]']);
+      expect(told()).toEqual([]);
+    });
+
+    it('a run whose snapshot cannot be stat\'ed is still read and compared by its journal, and does not churn', async () => {
+      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
+      const journal = await fixture.addSidecar(S1, 'subagents/workflows/wf-loop/journal.jsonl', row('started'));
+      const loop = join(folder(S1), 'workflows', 'wf-loop.json');
+      await mkdir(join(folder(S1), 'workflows'), { recursive: true });
+      await symlink(loop, loop); // ELOOP on every stat and read
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const fs = await start(watch);
+      await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
+      expect((await fs.workflows(A1)).runs).toEqual([{ runId: 'wf-loop', snapshot: null, journal: [{ type: 'started', agentId: 'a1' }] }]);
+      await settled();
+      await pass();
+      clear();
+      await pass();
+      expect(told()).toEqual([]);
+      await writeFile(journal, row('started') + row('result'));
+      await pass();
+      expect(told()).toEqual([`${A1} wf-loop`]);
+    });
   });
 
   it.each(['rescan', 'timer'] as const)('keeps bound but unopened history lazy during %s sidecar reconciliation', async (trigger) => {

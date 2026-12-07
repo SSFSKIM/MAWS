@@ -42,7 +42,8 @@ export class WorkflowReader {
 
   // #1132: each run `list` names, with its change key, read without opening either file: the stats of its snapshot and
   // of its journal (inode, size, mtime and ctime; `-` for one absent), which a rewrite in place, an append, a replacement
-  // or a removal moves.
+  // or a removal moves. A file whose stat fails is keyed by the failure's code, which holds while the failure does: the
+  // other file is still compared, and the run is told once when the failure clears, not every time it is looked at.
   async stamps(sessionDir: string): Promise<Map<string, string>> {
     const runIds = await runIdsIn(sessionDir);
     const stamped = await Promise.all(
@@ -184,8 +185,7 @@ async function fileStamp(path: string): Promise<string> {
     const { ino, size, mtimeMs, ctimeMs } = await stat(path);
     return `${ino}:${size}:${mtimeMs}:${ctimeMs}`;
   } catch (error) {
-    if (isMissing(error)) return '-';
-    throw error;
+    return isMissing(error) ? '-' : `!${(error as NodeJS.ErrnoException).code ?? 'EUNKNOWN'}`;
   }
 }
 

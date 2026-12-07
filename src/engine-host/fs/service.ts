@@ -144,6 +144,9 @@ interface FollowEntry {
   workflows: Map<string, string>; // per run: the progress key last delivered (session follows)
   workflowIds: Map<string, number>; // deliveries per workflow.progress id in this follow, for the occurrence suffix
   workflowWork: Promise<unknown>; // workflow deliveries run one at a time, in change order
+  // #1132: whole reads of its runs' progress asked for (one at its start, one per reconcile pass that found a run moved)
+  // and the count the last one that read them through covered: the reconcile asks again while one is owed
+  workflowReads: { owed: number; done: number };
   usedAt: number; // its last read, or the last moment it was wanted (its session in interest; a quiet one's, shown)
   quiet: boolean; // perf-under-load M12: it sends nothing (a live session's older pages), so it is held while shown alone
   // P5 O7 M8: an agent's follow, by each client that started it (`fs.agentEvents`), with that client's end's unsubscribe;
@@ -256,6 +259,7 @@ export class FsService {
   private readonly workflowReader = new WorkflowReader();
   // #1132: each session whose workflow runs were read (a client's `fs.workflows`, or its follow), with each run's change
   // key (WorkflowReader.stamps) as the reconcile last saw it: taken before the first read, then moved by the reconcile only
+  // (a run a read returned that the baseline lacked is held at READ_UNSTAMPED until the next pass)
   private readonly workflowRuns = new Map<SessionId, Map<string, string>>();
   private sidecarReconcile: Promise<void> | null = null;
   private readonly taskReader: TaskReader;
@@ -774,7 +778,12 @@ export class FsService {
   async workflows(appSessionId: AppSessionId): Promise<{ runs: WorkflowRun[] }> {
     const sessionId = this.sessionOf(appSessionId);
     await this.baseWorkflows(sessionId);
-    return { runs: await this.workflowList(sessionId) };
+    const runs = await this.workflowList(sessionId);
+    // #1132: a run that appeared since the last pass is now shown, so the next pass tells it gone should it be by then,
+    // though neither that pass's stamps nor the baseline name it
+    const baseline = this.workflowRuns.get(sessionId);
+    for (const { runId } of runs) if (baseline !== undefined && !baseline.has(runId)) baseline.set(runId, READ_UNSTAMPED);
+    return { runs };
   }
 
   // #1132: the reconcile's baseline of a session's runs, taken before their first read, so a write during that read is
@@ -1041,7 +1050,7 @@ export class FsService {
         if (follow.backfillDone) lineEntry('backfills', { session: sessionTag(appSessionId), quiet, at, ms: Math.round(performance.now() - started) });
       });
     }
-    return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), quiet, holds: new Map() };
+    return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), workflowReads: { owed: 1, done: 0 }, usedAt: Date.now(), quiet, holds: new Map() };
   }
 
   // The session's agents from a walk that begins after this call (one asked for and not yet begun is shared). Board 940:
@@ -1195,6 +1204,7 @@ export class FsService {
     entry.workflowWork = entry.workflowWork
       .then(async () => {
         if (this.sessionDir(entry.sessionId) === null || this.follows.get(followKey(entry.follow.appSessionId, null)) !== entry) return;
+        const owed = entry.workflowReads.owed; // what this read covers, once it has read through
         let runs: WorkflowRun[];
         if (runId === null) {
           await this.baseWorkflows(entry.sessionId);
@@ -1218,6 +1228,7 @@ export class FsService {
           events.push(workflowProgressEvent(entry.sessionId, run.snapshot, occurrence));
         }
         entry.follow.deliver(events);
+        if (runId === null) entry.workflowReads.done = Math.max(entry.workflowReads.done, owed);
       })
       .catch((error: unknown) => console.error(`[fs] cannot read the workflows of ${entry.sessionId}:`, error instanceof Error ? error.message : error));
     return entry.workflowWork;
@@ -1394,22 +1405,22 @@ export class FsService {
 
   // #1132: a session's runs are stat'ed, not read, and only those whose change key moved since the baseline (appeared,
   // changed or went) are told, the baseline then moved to what this pass saw: a pass over unchanged runs tells nothing,
-  // where telling every run each pass was two notices a second through every layer on a real day. A follow's progress is
-  // read again only when a run moved. Before any read took the baseline nothing is told (no client read the runs), and a
-  // follow's own read takes it.
+  // where telling every run each pass was two notices a second through every layer on a real day. Before any read took
+  // the baseline nothing is told (no client read the runs). A follow's progress is owed a read when a run moved, apart
+  // from what is told, and asked for on each pass until a read of it has gone through (one that failed, or found the
+  // session's transcript not yet listed, is asked for again).
   private async reconcileWorkflows(sessionId: SessionId, appSessionId: AppSessionId): Promise<void> {
     const before = this.workflowRuns.get(sessionId);
-    if (before === undefined) {
-      const entry = this.follows.get(followKey(appSessionId, null));
-      if (entry) await this.syncWorkflows(entry, null);
-      return;
+    if (before !== undefined) {
+      const now = await this.workflowStamps(sessionId);
+      this.workflowRuns.set(sessionId, now);
+      const changed = [...new Set([...before.keys(), ...now.keys()])].filter((runId) => before.get(runId) !== now.get(runId));
+      for (const runId of changed) this.send('fs.workflowChanged', { appSessionId, runId });
+      const moved = this.follows.get(followKey(appSessionId, null));
+      if (moved && changed.length > 0) moved.workflowReads.owed += 1;
     }
-    const now = await this.workflowStamps(sessionId);
-    this.workflowRuns.set(sessionId, now);
-    const changed = [...new Set([...before.keys(), ...now.keys()])].filter((runId) => before.get(runId) !== now.get(runId));
-    for (const runId of changed) this.send('fs.workflowChanged', { appSessionId, runId });
     const entry = this.follows.get(followKey(appSessionId, null));
-    if (entry && changed.length > 0) await this.syncWorkflows(entry, null);
+    if (entry && entry.workflowReads.owed > entry.workflowReads.done) await this.syncWorkflows(entry, null);
   }
 
   // A session's followers take their location from the discovery listing; one that moved is poked (a renamed file keeps
@@ -1732,6 +1743,8 @@ async function readAppended(path: string, offset: number): Promise<{ records: Re
   }
 }
 
+// #1132: the baseline's key for a run a read returned before any pass stamped it; no stamp equals it
+const READ_UNSTAMPED = 'read';
 // Relative paths under `<sessionId>/` (the watcher's `sidecar` change).
 const WORKFLOW_SNAPSHOT = /^workflows\/([^/]+)\.json$/;
 const WORKFLOW_JOURNAL = /^subagents\/workflows\/([^/]+)\/journal\.jsonl$/;
