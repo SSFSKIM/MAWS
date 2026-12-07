@@ -13,15 +13,17 @@
 // (BoardDeferVerdictSchema), a `defer`'s `until` held to a day the calendar has. B8's M5 (§46) moved it to the set's
 // version 9: a closing's `by` and `dismissed`, an outcome's and a waiting row's `by`, a task's `closings`, and the door's
 // `dismiss`, whose verdicts the model reads apart (BoardDismissVerdictSchema). The Task Board's B10 (M2,
-// docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T11) moved it to the set's version 11, past B10's
-// version 10 (an outcome's `delivery` on every reader, a sent notice's `event`, which MAWS reads none of) and B9's 11
-// (a task's and a comment's `links`, which this pin's model drops as any field it does not know).
+// docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T11) and B9 (M2,
+// docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51) moved it to the set's version 11: B10's version 10
+// (an outcome's `delivery` on every reader, a sent notice's `event`, which MAWS reads none of) and B9's 11 (a task's and
+// an agent's comment's `links`, the records of the linked copies, read as the pin's readers read them, and the table of
+// the writer's reading, `examples/links.json`, which R/task-board/links-table.test.tsx holds MAWS's own reading to).
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { lineText, readLine, readTellLine } from './lines';
-import { BoardActLineSchema, BoardClosingEntrySchema, BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStagedSchema, BoardTaskSchema, BoardTellLineSchema, BoardVerdictSchema, BoardWaitingSchema, isDeferred, SET_DEFERS, SET_DISMISS, SET_FILES, SET_REOPENS, setTakesDefer, setTakesDismiss, setTakesFiles, setTakesReopen } from './model';
+import { BoardActLineSchema, BoardClosingEntrySchema, BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStagedSchema, BoardTaskSchema, BoardTellLineSchema, BoardVerdictSchema, BoardWaitingSchema, isDeferred, readTakesLinks, SET_DEFERS, SET_DISMISS, SET_FILES, SET_LINKS, SET_REOPENS, setTakesDefer, setTakesDismiss, setTakesFiles, setTakesLinks, setTakesReopen } from './model';
 
 const PIN = join(__dirname, '../../../test/fixtures/task-board');
 const SET = join(PIN, 'set');
@@ -113,15 +115,16 @@ describe('the pin’s examples under the model', () => {
     ]);
   });
 
-  it('is the set at version 11, whose readers say so: `set` on list, show and waiting, read as taking a reopen, files, a deferral and a dismissal', () => {
-    expect((readJson('MANIFEST.json') as { version: number }).version).toBe(11);
-    expect([SET_REOPENS < SET_FILES, SET_FILES < SET_DEFERS, SET_DEFERS < SET_DISMISS]).toEqual([true, true, true]);
+  it('is the set at version 11, whose readers say so: `set` on list, show and waiting, read as taking a reopen, files, a deferral, a dismissal and linked copies', () => {
+    expect((readJson('MANIFEST.json') as { version: number }).version).toBe(SET_LINKS);
+    expect([SET_REOPENS < SET_FILES, SET_FILES < SET_DEFERS, SET_DEFERS < SET_DISMISS, SET_DISMISS < SET_LINKS]).toEqual([true, true, true, true]);
     const sets = [BoardSnapshotSchema.parse(readJson('examples/list.json')).set, BoardShownSchema.parse(readJson('examples/show.json')).set, BoardWaitingSchema.parse(readJson('examples/waiting.json')).set];
     expect(sets).toEqual([11, 11, 11]);
     expect(sets.every(setTakesReopen)).toBe(true);
     expect(sets.every(setTakesFiles)).toBe(true);
     expect(sets.every(setTakesDefer)).toBe(true);
     expect(sets.every(setTakesDismiss)).toBe(true);
+    expect(sets.every(setTakesLinks)).toBe(true);
   });
 
   it('reads the example store’s tasks and outcomes under the model’s fields, every value of `send` among them, and its kept verdicts', () => {
@@ -494,6 +497,70 @@ describe('the pin’s closings under the model', () => {
     const shown = BoardShownSchema.parse(JSON.parse(cases.find((candidate) => candidate.name === 'show-closings')!.stdout));
     expect(shown.task.closings).toEqual(list.tasks.find((task) => task.id === 't2')!.closings);
     for (const entry of shown.task.closings ?? []) expect(BoardClosingEntrySchema.parse(entry)).toEqual(entry);
+  });
+});
+
+// B9's §51: the set's version 11 as MAWS reads it
+describe('the pin’s linked copies under the model', () => {
+  type Holder = { links?: unknown; comments: { links?: unknown }[] };
+  const linksOf = (task: Holder) => [task.links, task.comments.map((comment) => comment.links)];
+
+  it('keeps every record of the readers’ examples and of the reader step: a task’s and an agent’s comment’s, a human’s comment `[]`', () => {
+    const shown = readJson('examples/show.json') as { task: Holder };
+    const read = BoardShownSchema.parse(shown);
+    expect(linksOf(read.task)).toEqual(linksOf(shown.task));
+    expect(read.task.links?.map((link) => [link.path, link.kind])).toEqual([['notes.md', 'text/plain']]);
+    expect(read.task.comments.map((comment) => [comment.by === 'human', comment.links?.map((link) => link.path)])).toEqual([
+      [false, ['run.log']],
+      [true, []],
+    ]);
+    const list = readJson('examples/list.json') as { tasks: Holder[] };
+    expect(BoardSnapshotSchema.parse(list).tasks.map(linksOf)).toEqual(list.tasks.map(linksOf));
+    const step = cases.find((candidate) => candidate.name === 'show-links')!;
+    const printed = JSON.parse(step.stdout) as { task: Holder };
+    const fromStep = BoardShownSchema.parse(printed);
+    expect([fromStep.set, ...linksOf(fromStep.task)]).toEqual([11, ...linksOf(printed.task)]);
+    expect(readTakesLinks(fromStep.set, true)).toBe(true);
+  });
+
+  it('reads the example store’s records, a task’s and an agent’s comment’s, the two new kinds among them', () => {
+    const StoredTask = BoardTaskSchema.omit({ target: true, updated: true, project_name: true });
+    const state = readJson('examples/state.json') as { tasks: Record<string, unknown> };
+    const tasks = Object.values(state.tasks).map((stored) => StoredTask.parse(stored));
+    const kinds = tasks.flatMap((task) => [...(task.links ?? []), ...task.comments.flatMap((comment) => comment.links ?? [])].map((link) => link.kind));
+    expect(kinds.sort()).toEqual(['application/octet-stream', 'text/plain']);
+  });
+
+  it('reads every task of the fixtures’ stores that carries a record, each record kept', () => {
+    const StoredTask = BoardTaskSchema.omit({ target: true, updated: true, project_name: true });
+    let records = 0;
+    for (const name of readdirSync(join(SET, 'fixtures')).sort()) {
+      for (const side of ['before', 'after']) {
+        let state: { tasks: Record<string, Holder> };
+        try {
+          state = readJson(`fixtures/${name}/${side}/tasks/state.json`) as { tasks: Record<string, Holder> };
+        } catch {
+          continue; // a side with no store
+        }
+        for (const [id, stored] of Object.entries(state.tasks)) {
+          if (stored.links === undefined && stored.comments.every((comment) => comment.links === undefined)) continue;
+          const read = StoredTask.parse(stored);
+          expect(linksOf(read), `${name} ${side} ${id}`).toEqual(linksOf(stored));
+          records += (read.links?.length ?? 0) + read.comments.reduce((sum, comment) => sum + (comment.links?.length ?? 0), 0);
+        }
+      }
+    }
+    expect(records).toBeGreaterThan(5);
+  });
+
+  it('holds the table of the writer’s reading, one case for each rule, each a text and the links it holds', () => {
+    const table = readJson('examples/links.json') as { text: string; links: { path: string; written: string; image: boolean }[]; why: string }[];
+    expect(table.length).toBeGreaterThan(50);
+    for (const entry of table) {
+      expect(typeof entry.text, entry.why).toBe('string');
+      for (const link of entry.links) expect([typeof link.path, typeof link.written, typeof link.image, link.written.startsWith(link.path)], entry.why).toEqual(['string', 'string', 'boolean', true]);
+    }
+    expect(table.some((entry) => entry.links.length === 0)).toBe(true);
   });
 });
 

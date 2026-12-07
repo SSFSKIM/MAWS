@@ -21,7 +21,7 @@ const tempDir = (): string => {
   return dir;
 };
 
-type Board = Partial<TaskBoardStore & Pick<TaskBoardFiles, 'file'> & { setVersion(): Promise<number | null> }>;
+type Board = Partial<TaskBoardStore & Pick<TaskBoardFiles, 'file' | 'linked'> & { setVersion(): Promise<number | null> }>;
 const HOME = join(tmpdir(), 'maws-task-seam-home.test'); // a home named and never opened: the service's own is a stand-in's
 /** A spine whose board's service is `taskBoard`, run under `home` (`rejects`: a home that could not be found). */
 function spineOf(taskBoard: Board | 'refused' | 'none', home: string | 'rejects' = HOME) {
@@ -130,6 +130,7 @@ describe('taskSource, what it asks of the board’s service', () => {
       setVersion: vi.fn(async () => 7),
       handLine: vi.fn(async (_text: string, stands: () => boolean) => (stands() ? { ran: true as const, code: 0, printed: [{ key: 'k' }] } : { ran: false as const, why: 'moved' })),
       file: vi.fn(async () => ({ ok: true as const, kind: 'image/png' as const, bytes: 3, content: 'AAAA' })),
+      linked: vi.fn(async () => ({ ok: true as const, kind: 'text/plain' as const, bytes: 3, content: 'AAAA' })), // B9 (J11)
     };
     const spine = spineOf(board);
     const source = taskSource(spine, own(HOME));
@@ -140,21 +141,24 @@ describe('taskSource, what it asks of the board’s service', () => {
     expect(await source.file('ab', 0, 3)).toEqual({ ok: true, kind: 'image/png', bytes: 3, content: 'AAAA' });
     expect(board.handLine).toHaveBeenCalledWith('{"v":1}', expect.any(Function));
     expect(board.file).toHaveBeenCalledWith('ab', 0, 3);
-    expect(spine.ensure.mock.calls).toEqual([['event'], ['event'], ['event'], ['event'], ['event']]);
+    expect(await source.linked('cd', 0, 3)).toEqual({ ok: true, kind: 'text/plain', bytes: 3, content: 'AAAA' });
+    expect(board.linked).toHaveBeenCalledWith('cd', 0, 3);
+    expect(spine.ensure.mock.calls).toEqual([['event'], ['event'], ['event'], ['event'], ['event'], ['event']]);
   });
 
   it('reads, presses and fetches nothing through a service under another sminos home than the stamp’s', async () => {
-    const board: Board = { whole: vi.fn(), handLine: vi.fn(), file: vi.fn(), setVersion: vi.fn(async () => 7) };
+    const board: Board = { whole: vi.fn(), handLine: vi.fn(), file: vi.fn(), linked: vi.fn(), setVersion: vi.fn(async () => 7) };
     const elsewhere = join(tmpdir(), 'another-sminos-home.test');
     for (const seam of [own(HOME), own(null)]) {
       const source = taskSource(spineOf(board, elsewhere), seam);
       expect(await source.whole()).toBeNull();
       expect(await source.hand('{"v":1}', () => true)).toMatchObject({ ran: false });
       expect(await source.file('ab', 0, 3)).toEqual({ ok: false, why: 'failed' });
+      expect(await source.linked('ab', 0, 3)).toEqual({ ok: false, why: 'failed' }); // B9 (J11): behind the guard `file` has
     }
     expect(await taskSource(spineOf(board, elsewhere), own(HOME)).hand('{"v":1}', () => true)).toEqual({ ran: false, why: 'moved' });
     expect(await taskSource(spineOf(board, 'rejects'), own(HOME)).hand('{"v":1}', () => true)).toEqual({ ran: false, why: 'moved' }); // a service whose home could not be found
-    expect([board.whole, board.handLine, board.file].map((call) => (call as ReturnType<typeof vi.fn>).mock.calls.length)).toEqual([0, 0, 0]);
+    expect([board.whole, board.handLine, board.file, board.linked].map((call) => (call as ReturnType<typeof vi.fn>).mock.calls.length)).toEqual([0, 0, 0, 0]);
     expect(await taskSource(spineOf(board, elsewhere), own(HOME)).doorSet()).toBe(7); // the installed command's version, which no home changes
   });
 
@@ -162,12 +166,13 @@ describe('taskSource, what it asks of the board’s service', () => {
     const boom = async () => {
       throw new Error('boom');
     };
-    for (const spine of [spineOf('refused'), spineOf('none'), spineOf({ whole: boom, setVersion: boom, handLine: boom, file: boom })]) {
+    for (const spine of [spineOf('refused'), spineOf('none'), spineOf({ whole: boom, setVersion: boom, handLine: boom, file: boom, linked: boom })]) {
       const source = taskSource(spine, own(HOME));
       expect(await source.whole()).toBeNull();
       expect(await source.doorSet()).toBeNull();
       expect(await source.hand('{}', () => true)).toMatchObject({ ran: false, why: expect.any(String) });
       expect(await source.file('ab', 0, 1)).toEqual({ ok: false, why: 'failed' });
+      expect(await source.linked('ab', 0, 1)).toEqual({ ok: false, why: 'failed' });
     }
     const unread = taskSource(spineOf({ whole: async () => ({ ok: false as const, why: 'old-sminos' as const, detail: 'x' }) }), own(HOME));
     expect(await unread.whole()).toBeNull();

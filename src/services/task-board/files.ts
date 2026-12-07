@@ -5,7 +5,11 @@
 // `sminos task file`, and an upload's go to `sminos task stage`, both run by the service.
 //
 // - Held copies (Y19): a file's bytes as the command printed them, its kind read from those bytes (never from a record or
-//   a name), pages answered from the copy. One run of the command a file while it is held; a copy idle `idleMs` (two
+//   a name), pages answered from the copy. The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-
+//   linked-files.md §51, N18, N19): a linked copy is held in the same table, since `sminos task file` prints either by its
+//   id; its kind is one of the nine (@shared/attached-files/linked), text judged from the whole of its bytes, and a copy
+//   past its kind's bound is held by neither. Which kinds a caller is answered is the caller's: a file's read takes the
+//   seven alone. One run of the command a file while it is held; a copy idle `idleMs` (two
 //   minutes) is dropped. The bound is kept while copies fill, not only once they are full: a fill sets aside the most a
 //   file may hold (VIDEO_MAX) before its file is opened, so the copies held and the room set aside are at most
 //   HELD_MAX_BYTES together (at most HELD_MAX_BYTES / VIDEO_MAX fills at once), and a miss with no room waits. The open
@@ -18,8 +22,9 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, open, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ATTACHED_HEAD_BYTES, ATTACHED_PAGE_BYTES, boundOf, kindOfBytes, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
-import type { BoardFileRead, BoardStageRefusal } from '@shared/task-board/model';
+import { ATTACHED_HEAD_BYTES, ATTACHED_PAGE_BYTES, kindOfBytes, VIDEO_MAX } from '@shared/attached-files/kinds';
+import { LINKED_MAX, linkedBoundOf, textJudge, type LinkedKind } from '@shared/attached-files/linked';
+import type { BoardLinkedRead, BoardStageRefusal } from '@shared/task-board/model';
 import { BOARD_TIMING } from './timing';
 
 /**
@@ -85,14 +90,36 @@ async function readFull(handle: Pick<FileHandle, 'read'>, into: Buffer, at: numb
 export type Fetched = { ok: true; bytes: number } | { ok: false; why: 'gone' | 'failed' };
 
 export interface HeldCopies {
-  /** A page of the file `id`, run for once while it is held: `length` bytes from `offset` (fewer at its end). */
-  page(id: string, offset: number, length: number): Promise<BoardFileRead>;
+  /** A page of the file or linked copy `id`, run for once while it is held: `length` bytes from `offset` (fewer at its end). */
+  page(id: string, offset: number, length: number): Promise<BoardLinkedRead>;
   /** The bytes the copies hold and the room set aside for the fills under way, which never passes the bound. */
   usage(): number;
   stop(): void;
 }
 
-type Held = { handle: FileHandle; kind: AttachedKind; bytes: number; used: number; reading: number; idle?: NodeJS.Timeout };
+type Held = { handle: FileHandle; kind: LinkedKind; bytes: number; used: number; reading: number; idle?: NodeJS.Timeout };
+
+/**
+ * The kind of the `bytes` bytes a copy's file holds, read from them as a linked copy's is (§48's `linked_kind`): one of
+ * the seven by the first bytes; else, within LINKED_MAX, text where the whole is UTF-8 with no NUL, read a page at a time;
+ * else other. Null where they pass their kind's bound.
+ */
+async function kindOfCopy(handle: Pick<FileHandle, 'read'>, bytes: number): Promise<LinkedKind | null> {
+  const head = Buffer.alloc(Math.min(ATTACHED_HEAD_BYTES, bytes));
+  await readFull(handle, head, 0);
+  const signed = kindOfBytes(head);
+  if (signed !== null) return bytes > linkedBoundOf(signed) ? null : signed;
+  if (bytes > LINKED_MAX) return null;
+  const judge = textJudge();
+  const page = Buffer.alloc(Math.min(ATTACHED_PAGE_BYTES, bytes));
+  for (let at = 0; at < bytes; ) {
+    const read = await readFull(handle, page, at);
+    if (read === 0) throw new Error('the copy ended before its size');
+    judge.push(page.subarray(0, read));
+    at += read;
+  }
+  return judge.done() ? 'text/plain' : 'application/octet-stream';
+}
 
 export function createHeldCopies(deps: {
   dir: string;
@@ -111,9 +138,9 @@ export function createHeldCopies(deps: {
   const maxBytes = deps.maxBytes ?? HELD_MAX_BYTES;
   const maxHandles = deps.maxHandles ?? HELD_MAX_HANDLES;
   const reserve = deps.reserve ?? VIDEO_MAX;
-  const failed: BoardFileRead = { ok: false, why: 'failed' };
+  const failed: BoardLinkedRead = { ok: false, why: 'failed' };
   const held = new Map<string, Held>();
-  const fetching = new Map<string, Promise<Held | BoardFileRead>>();
+  const fetching = new Map<string, Promise<Held | BoardLinkedRead>>();
   let filling = 0; // fills under way, each with `reserve` bytes set aside
   const waitMs = deps.waitMs ?? FILE_TIMING.fillWaitMs;
   const waiting: { start(started: boolean): void; expiry: NodeJS.Timeout }[] = []; // fills waiting for room, oldest first
@@ -156,7 +183,7 @@ export function createHeldCopies(deps: {
     pump();
   };
 
-  async function fill(id: string): Promise<Held | BoardFileRead> {
+  async function fill(id: string): Promise<Held | BoardLinkedRead> {
     // A fill that waits past `waitMs` is answered `failed` and starts nothing: its caller has stopped waiting for it
     const started = new Promise<boolean>((resolve) => {
       const waiter = {
@@ -179,10 +206,8 @@ export function createHeldCopies(deps: {
       const fetched = await deps.fetch(id, handle);
       if (!fetched.ok) return fetched;
       if (fetched.bytes > reserve) return { ok: false, why: 'gone' }; // more than any kind's bound
-      const head = Buffer.alloc(Math.min(ATTACHED_HEAD_BYTES, fetched.bytes));
-      await readFull(handle, head, 0);
-      const kind = kindOfBytes(head);
-      if (kind === null || fetched.bytes > boundOf(kind)) return { ok: false, why: 'gone' }; // bytes of no kind, or past their bound
+      const kind = await kindOfCopy(handle, fetched.bytes);
+      if (kind === null) return { ok: false, why: 'gone' }; // past its kind's bound
       if (stopped) return failed;
       // Held for the reads that asked for it: each pins it as it resumes, and this pin goes once they all have
       kept = { handle, kind, bytes: fetched.bytes, used: now(), reading: 1 };

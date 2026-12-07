@@ -177,4 +177,6 @@ export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> 
   // stage`, an act's
   'taskBoard.file': BOARD_TIMING.readMs + 5_000,
   'taskBoard.stage': BOARD_TIMING.actMs + 5_000,
+  // B9 (§51): a linked copy's first page runs `sminos task file` once, as a file's does, into the same held copies
+  'taskBoard.linked': BOARD_TIMING.readMs + 5_000,
 };

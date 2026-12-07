@@ -434,9 +434,9 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
 
   it('carries `wakesMaws` on a board read where the spine gives the waker’s answer, and none where it gives none', async () => {
     const at = (wakes: TaskBoardServiceDeps['wakes']) => service(shellStandIn(`echo '${EMPTY_BOARD}'`), { wakes }).board.board();
-    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, wakesMaws: true });
-    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, wakesMaws: false });
-    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true });
+    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, links: true, wakesMaws: true });
+    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, links: true, wakesMaws: false });
+    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, links: true });
   });
 });
 
@@ -1087,5 +1087,105 @@ describe('the board’s service and dismissals', { timeout: 30_000 }, () => {
     if (!closed.ok) throw new Error(JSON.stringify(closed));
     const [t1, t2] = closed.board.tasks;
     expect([t1!.closed?.by, t1!.outcomes[0]!.by, t2!.closings?.length]).toEqual([undefined, null, 2]);
+  });
+});
+
+// The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, N17 to N19): every read says
+// the service hands on linked copies; a linked copy's bytes come from one run of `sminos task file` into the same held
+// copies a file's do, its kind any of the nine read from the bytes; `file` still answers the seven alone.
+describe('the board’s service and linked copies', { timeout: 30_000 }, () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('\0fixture: a linked picture')]);
+  const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  const playing = (version: number): Record<string, string> => {
+    const file = join(tempDir(), 'set');
+    writeFileSync(file, `${version}\n`);
+    return { FAKE_SMINOS_BOARD_SET: file };
+  };
+  // a linked copy the stand-in's store holds, as sminos would have copied it
+  const link = (home: string, bytes: Buffer): string => {
+    const id = sha(bytes);
+    mkdirSync(join(home, 'tasks', 'files'), { recursive: true });
+    writeFileSync(join(home, 'tasks', 'files', `${id}.linked`), bytes);
+    return id;
+  };
+  const fileRuns = (heard: string) => heardCalls(heard).filter((call) => call.argv[1] === 'file');
+  const pagesOf = async (read: (offset: number) => Promise<{ ok: boolean; content?: string; bytes?: number }>, size: number): Promise<Buffer> => {
+    const pages: Buffer[] = [];
+    for (let offset = 0; offset < size; offset += ATTACHED_PAGE_BYTES) {
+      const page = await read(offset);
+      if (!page.ok) throw new Error(JSON.stringify(page));
+      pages.push(Buffer.from(page.content!, 'base64'));
+    }
+    return Buffer.concat(pages);
+  };
+
+  it('says on every board read and task read that it hands on linked copies, and passes a task’s and a comment’s `links` as the model read them', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD);
+    seedStore(home, 'show-links');
+    const read = await board.board();
+    if (!read.ok) throw new Error(JSON.stringify(read));
+    expect(read).toMatchObject({ links: true, board: { set: 11 } });
+    const stored = JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, { links: unknown[]; comments: { links?: unknown[] }[] }> };
+    expect([read.board.tasks[0]!.links, read.board.tasks[0]!.comments.map((comment) => comment.links)]).toEqual([stored.tasks.t1!.links, stored.tasks.t1!.comments.map((comment) => comment.links)]);
+    for (const answer of [await board.closed(), await board.task('t1')]) expect(answer).toMatchObject({ ok: true, links: true });
+    expect(await board.task('t9')).toEqual({ ok: true, task: null }); // no task: nothing to say
+    // over an older sminos too: the word is the service's, and the read's `set` says the rest
+    const older = service(FAKE_SMINOS_BOARD, { shell: playing(10) });
+    seedStore(older.home, 'show-links');
+    const old = await older.board.task('t1');
+    expect(old).toMatchObject({ ok: true, set: 10, links: true });
+    board.stop();
+    older.board.stop();
+  });
+
+  it('answers a text copy’s pages in order from one run of `sminos task file`, its kind read from the whole of its bytes; `file` answers it `gone`, from the same held copy', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    // a log of more than two pages, with a character split across a page's edge, so the judge reads it piece by piece
+    const text = Buffer.concat([Buffer.alloc(ATTACHED_PAGE_BYTES - 1, 'a'), Buffer.from('日本語\n'), Buffer.alloc(ATTACHED_PAGE_BYTES + 5, 'b')]);
+    const id = link(home, text);
+    const whole = await pagesOf((offset) => board.linked(id, offset, ATTACHED_PAGE_BYTES), text.length);
+    expect(whole.equals(text)).toBe(true);
+    expect(await board.linked(id, 0, 4)).toEqual({ ok: true, kind: 'text/plain', bytes: text.length, content: Buffer.from('aaaa').toString('base64') });
+    expect(await board.file(id, 0, 4)).toEqual({ ok: false, why: 'gone' }); // no file's kind
+    expect(fileRuns(heard).map((call) => call.argv)).toEqual([['task', 'file', id]]); // one run, shared by both
+    board.stop();
+  });
+
+  it('reads bytes that are no UTF-8, or hold a NUL, as other; an image’s copy as its kind, which `file` answers too from the one run', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    const other = link(home, Buffer.from([0x41, 0xff, 0xfe, 0x42]));
+    const nul = link(home, Buffer.from('a\0b'));
+    const picture = link(home, PNG);
+    expect(await board.linked(other, 0, 64)).toMatchObject({ ok: true, kind: 'application/octet-stream', bytes: 4 });
+    expect(await board.linked(nul, 0, 64)).toMatchObject({ ok: true, kind: 'application/octet-stream', bytes: 3 });
+    expect(await board.file(picture, 0, 64)).toEqual({ ok: true, kind: 'image/png', bytes: PNG.length, content: PNG.toString('base64') });
+    expect(await board.linked(picture, 0, 64)).toEqual({ ok: true, kind: 'image/png', bytes: PNG.length, content: PNG.toString('base64') });
+    expect(fileRuns(heard).filter((call) => call.argv[2] === picture)).toHaveLength(1);
+    board.stop();
+  });
+
+  it('answers `gone` for a copy the store holds none of, for text past LINKED_MAX and for an id that is not 64 hex, which runs nothing', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    expect(await board.linked('0'.repeat(64), 0, 10)).toEqual({ ok: false, why: 'gone' }); // exit 3
+    for (const id of ['../etc', 'A'.repeat(64), '', `${'0'.repeat(64)} `]) expect(await board.linked(id, 0, 10), id).toEqual({ ok: false, why: 'gone' });
+    expect(fileRuns(heard).map((call) => call.argv[2])).toEqual(['0'.repeat(64)]);
+    expect(await board.linked('0'.repeat(64), 0, ATTACHED_PAGE_BYTES + 1)).toEqual({ ok: false, why: 'failed' }); // a page past the bound is never asked
+    // a command that prints text a byte past 16 MiB, and a GIF a byte past it: each past its kind's bound
+    const odd = shellStandIn(`if [ "$3" = "${'a'.repeat(64)}" ]; then head -c ${16 * 1024 * 1024 + 1} /dev/zero | tr '\\0' 'x'; else head -c ${16 * 1024 * 1024 + 1} /dev/zero | tr '\\0' 'x' | sed '1s/^/GIF89a/'; fi`);
+    const past = service(odd).board;
+    expect(await past.linked('a'.repeat(64), 0, 10)).toEqual({ ok: false, why: 'gone' });
+    expect(await past.linked('b'.repeat(64), 0, 10)).toEqual({ ok: false, why: 'gone' });
+    board.stop();
+    past.stop();
+  });
+
+  it('answers `gone` from a sminos older than the set’s version 11, which prints no linked copy', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing(10) });
+    const id = link(home, Buffer.from('notes'));
+    expect(await board.linked(id, 0, 10)).toEqual({ ok: false, why: 'gone' });
+    board.stop();
   });
 });

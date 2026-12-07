@@ -5,7 +5,7 @@ out/
 build/voice-helper/
 .DS_Store
 *.log
-# the Task Board's pinned set is copied whole: its link fixtures hold a run.log (B9's links, set 11)
+# the Task Board's pinned set is copied whole, its digest over every file (pin.test.ts)
 !test/fixtures/task-board/set/**/*.log
 spikes/**/fixtures/private/
 .env

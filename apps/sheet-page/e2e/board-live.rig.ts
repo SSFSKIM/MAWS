@@ -7,9 +7,11 @@
 //   scripts/ci-gate.sh <head> --live --gates e2e:board-live --runner macos --evidence
 //
 // and skipped unless MAWS_LIVE is 1. Its dry run, under BOARD_LIVE_DRY=1, spends nothing, so a run that is not live takes
-// it (gate.yml's DRY_E2E), on the same Mac, the variable given the job by the launcher (CI-opt's manual gate:
-// `--gates e2e:board-live --e2e-script e2e:board-live --e2e-env 'BOARD_LIVE_DRY=1'`, without --live); a run with neither
-// variable is refused by board-live.config.ts, since it would pass having run nothing.
+// it (gate.yml's DRY_E2E), on the same Mac, the variable given the job by gate.yml for a run that is not live (the plain
+// route, `scripts/ci-gate.sh <sha> --gates e2e:board-live,e2e:board-app-live --runner macos --evidence`) or by the
+// launcher (CI-opt's manual gate: `--gates e2e:board-live --e2e-script e2e:board-live --e2e-env 'BOARD_LIVE_DRY=1'`,
+// without --live); a run with neither variable is refused by board-live.config.ts, since it would pass having run
+// nothing.
 //
 // It does everything here that calls no model, and starts no session: the setup with its checks but the session's own
 // (step 0, where the terminal's launch runs an inert command in the engine's place and shows it ran in the scratch; the
