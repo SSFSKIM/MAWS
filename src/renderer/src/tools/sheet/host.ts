@@ -94,7 +94,10 @@ function bytesOf(content: string): Uint8Array<ArrayBuffer> {
 // The wire's answer to a call, or `ended` as soon as `signal` ends the read: the bridge has no cancel, so a call already
 // made may still be answered, and its answer, arriving late, is let go
 function untilEnded<T>(call: Promise<T>, signal: AbortSignal): Promise<T | 'ended'> {
-  if (signal.aborted) return Promise.resolve('ended');
+  if (signal.aborted) {
+    call.catch(() => undefined); // the call started all the same: its failure is no one's to hear
+    return Promise.resolve('ended');
+  }
   return new Promise((resolve, reject) => {
     const end = () => resolve('ended');
     signal.addEventListener('abort', end, { once: true });
@@ -127,11 +130,13 @@ function urlOf(pages: readonly Uint8Array<ArrayBuffer>[], kind: AttachedKind): A
 
 // C9, Track V: a picture's bytes, as `sheet.body` answers an image reference
 async function readPicture(client: MawsBridge, session: string, sha256: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad> {
+  if (signal.aborted) return FAILED; // a read ended before it began asks nothing
   try {
     const result = await untilEnded(client.invoke('sheet.body', { session, of: { ref: sha256 } }), signal);
     if (result === 'ended' || !result.ok) return FAILED;
     const body = result.value;
     if (body.kind !== 'image') return GONE; // a text, or a body the record no longer holds
+    if (signal.aborted) return FAILED; // ended while the answer was decoded: no URL to release
     return urlOf([bytesOf(body.data)], kind);
   } catch {
     return FAILED;
@@ -149,7 +154,7 @@ async function readVideo(client: MawsBridge, session: string, video: string, kin
       const result = await untilEnded(client.invoke('sheet.file', { session, video, offset, length: ATTACHED_PAGE_BYTES }), signal);
       if (result === 'ended' || !result.ok) return FAILED;
       const page = result.value;
-      if (!page.ok) return { ok: false, why: page.why };
+      if (!page.ok) return size === null ? { ok: false, why: page.why } : FAILED; // §I4: gone is the first page's word; a later refusal is a failed read
       if (size === null) {
         if (page.kind !== kind || page.bytes > boundOf(kind)) return GONE;
         size = page.bytes;

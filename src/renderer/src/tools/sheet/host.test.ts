@@ -97,6 +97,16 @@ describe('the app’s host reads a video through sheet.file', () => {
     expect(made).toEqual([]);
   });
 
+  it('answers failed, and makes no URL, for a later page the service refuses: gone is the first page’s word alone (§I4)', async () => {
+    const whole = bytesOf(40, MP4_HEAD);
+    for (const why of ['gone', 'failed']) {
+      const fake = fakeClient({ 'sheet.file': served(whole, 'video/mp4', ({ offset }) => (offset === 16 ? { ok: false, why } : {}), 16) });
+      expect(await read(appSheetHost(SHOWN, fake.client), VIDEO, 'video/mp4'), why).toEqual({ ok: false, why: 'failed' });
+      expect(fake.invoked('sheet.file')).toHaveLength(2);
+    }
+    expect(made).toEqual([]);
+  });
+
   it('asks for no further page once its signal ends, a page still out on the wire, and lets that page’s answer go: failed, no URL', async () => {
     const whole = bytesOf(40, MP4_HEAD);
     const fake = fakeClient();
@@ -152,6 +162,15 @@ describe('the app’s host reads a picture through sheet.body', () => {
     ended.abort();
     expect(await load).toEqual({ ok: false, why: 'failed' });
     await fake.reply('sheet.body', { kind: 'image', mediaType: 'image/png', data: b64(bytesOf(68, PNG_HEAD)) });
+    expect(made).toEqual([]);
+  });
+
+  it('asks nothing for a read whose signal ended before it began', async () => {
+    const fake = fakeClient({ 'sheet.body': { kind: 'image', mediaType: 'image/png', data: b64(bytesOf(68, PNG_HEAD)) } });
+    const ended = new AbortController();
+    ended.abort();
+    expect(await read(appSheetHost(SHOWN, fake.client), PICTURE, 'image/png', ended.signal)).toEqual({ ok: false, why: 'failed' });
+    expect(fake.invoked('sheet.body')).toEqual([]);
     expect(made).toEqual([]);
   });
 });

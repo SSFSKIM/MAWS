@@ -7,14 +7,18 @@
 // The question sheet's C9, Track V (its MAWS plan's E8, §I5): a video is a row like any reference's, saying `video` where
 // a text says its lines, and opened it holds B7's file part, a tile read and played at its press through the surface's
 // file host; where the surface reads no file, its name and the sentence. No body is ever asked of `body` for a video.
+// Where the surface reads files, a picture's row holds the same part, so a picture the card already read where a preview
+// placed it is read once for the card (E12, the scope's load); where it reads none, its body comes from `body` as before.
+// The part is keyed by the card's generation of files, so a revise draws it afresh.
 import { useEffect, useState } from 'react';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import type { SheetFile, SheetReference } from '@shared/sheet/model';
+import { placedKindOf } from '@shared/sheet/placed';
 import type { RemoteSheetBody } from '@shared/sheet/view';
 import { AttachedFile } from '../attached-files';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
-import { attachedOf } from './files';
+import { attachedOf, useFilesGeneration } from './files';
 import type { SheetHost } from './host';
 import { Chevron, OpenIcon } from './icons';
 
@@ -63,8 +67,11 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
   const [loaded, setLoaded] = useState<{ sha256: string; body: RemoteSheetBody } | null>(null);
   const body = loaded?.sha256 === reference.sha256 ? loaded.body : null; // a body is its capture's alone
   const [asked, setAsked] = useState(false);
+  const generation = useFilesGeneration();
   const video = reference.kind === 'video';
-  if (open && !asked && !video) setAsked(true); // asked once, when first opened; a video's bytes are the file part's
+  // the part draws a video always, and a picture where the surface reads files; null: the row's body is `body`'s
+  const part = video ? reference.mediaType : fileHost === null ? null : placedKindOf(reference);
+  if (open && !asked && part === null) setAsked(true); // asked once, when first opened; the part's bytes are its own
   useEffect(() => {
     if (!asked) return;
     let live = true;
@@ -107,9 +114,9 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
         )}
       </div>
       {open &&
-        (reference.kind === 'video' ? (
-          <div className="pl-[18px]" data-reference-body="video">
-            <AttachedFile file={attachedOf(reference, reference.mediaType)} host={fileHost} as="placed" words={SHEET_WORDS.files} />
+        (part !== null ? (
+          <div className="pl-[18px]" data-reference-body={video ? 'video' : 'image'}>
+            <AttachedFile key={generation} file={attachedOf(reference, part)} host={fileHost} as="placed" {...(!video && { alt: reference.path })} words={SHEET_WORDS.files} />
           </div>
         ) : (
           <Body body={body} reference={reference} />

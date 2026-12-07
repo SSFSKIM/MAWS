@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import type { SheetQuestion, SheetReference, SheetVideo } from '@shared/sheet/model';
+import { turnFileLinks } from '../transcript/view/context';
 import { SHEET_WORDS } from './copy';
 import { QuestionCard, type QuestionCardProps } from './QuestionCard';
 import { ReferenceView } from './ReferenceView';
@@ -99,12 +100,19 @@ describe('a file placed in the context (E7)', () => {
 
   it('never draws a placed file’s row, not even before the context has said what it placed; where there is no context, every file has its row', () => {
     const host = fixtureHost({ file: true });
-    // every row ever added to the document, a row added and taken away again in one drawing among them
+    // every row ever added to the document and every row taken from it, so a row drawn and taken away again in one
+    // drawing is heard both ways
     const added: string[] = [];
+    const removed: string[] = [];
+    const rowsIn = (nodes: NodeList, into: string[]) => {
+      for (const node of nodes)
+        if (node instanceof Element) for (const row of [node, ...node.querySelectorAll('[data-sheet-reference]')]) if (row.hasAttribute('data-sheet-reference')) into.push(row.getAttribute('data-sheet-reference')!);
+    };
     const heard = (records: MutationRecord[]) => {
-      for (const record of records)
-        for (const node of record.addedNodes)
-          if (node instanceof Element) for (const row of [node, ...node.querySelectorAll('[data-sheet-reference]')]) if (row.hasAttribute('data-sheet-reference')) added.push(row.getAttribute('data-sheet-reference')!);
+      for (const record of records) {
+        rowsIn(record.addedNodes, added);
+        rowsIn(record.removedNodes, removed);
+      }
     };
     const watch = new MutationObserver(heard);
     watch.observe(document.body, { childList: true, subtree: true });
@@ -118,6 +126,7 @@ describe('a file placed in the context (E7)', () => {
     expect(added).toContain(NOTES.sha256);
     expect(added).not.toContain(SHOT.sha256);
     expect(added).not.toContain(RUN.sha256);
+    expect(removed).toEqual([]);
     cleanup();
     const bare = Object.fromEntries(Object.entries(LOGIN).filter(([member]) => member !== 'context')) as SheetQuestion;
     card(bare, host);
@@ -135,6 +144,65 @@ describe('a file placed in the context (E7)', () => {
     const preview = document.querySelector<HTMLElement>('[data-sheet-preview]')!;
     await waitFor(() => expect(preview.querySelector('[data-attached-as="placed"] img')?.getAttribute('src')).toBe('blob:fixture/1'));
     expect(rows()).toEqual([NOTES.sha256, RUN.sha256, SHOT.sha256, OTHER.sha256]);
+    // its row, opened, draws the picture the card already read: one read for the card, none of `body`
+    fireEvent.click(document.querySelector(`[data-sheet-reference="${SHOT.sha256}"] button`)!);
+    const row = document.querySelector<HTMLElement>(`[data-sheet-reference="${SHOT.sha256}"]`)!;
+    await waitFor(() => expect(row.querySelector('[data-attached-as="placed"] img')?.getAttribute('src')).toBe('blob:fixture/1'));
+    expect(asked(host, SHOT.sha256)).toHaveLength(1);
+    expect(host.bodies).toEqual([]);
+  });
+
+  it('places only an image, by its destination as written: a `file:` source is no placement (§I5), nor is a link written with the chip’s scheme', async () => {
+    turnFileLinks(true); // the window's reading, which reduces a `file:` source naming this machine to its path
+    try {
+      const host = fixtureHost({ file: true });
+      card({ ...LOGIN, context: `As a file: ![the design](file://${SHOT.abs}); as a link: [the design again](maws-image:docs/login.png).` }, host);
+      expect(context().querySelector('[data-attached-file]')).toBeNull();
+      expect(rows()).toEqual([NOTES.sha256, RUN.sha256, SHOT.sha256, OTHER.sha256]);
+      // each is the chip of the captured picture, which opens its row
+      fireEvent.click(within(context()).getByText('the design again'));
+      expect(document.querySelector(`[data-sheet-reference="${SHOT.sha256}"] button`)!.getAttribute('aria-expanded')).toBe('true');
+      await waitFor(() => expect(asked(host, SHOT.sha256)).toHaveLength(1));
+    } finally {
+      turnFileLinks(false);
+    }
+  });
+
+  it('brings a placed file into view and gives it the focus where a link names it, and opens no row', async () => {
+    const host = fixtureHost({ file: true });
+    const scrolled: { on: Element; how: unknown }[] = [];
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, how?: boolean | ScrollIntoViewOptions) {
+      scrolled.push({ on: this, how });
+    };
+    try {
+      card({ ...LOGIN, context: 'The design: ![the design](docs/login.png)\n\nAs I said, [see the design](docs/login.png).' }, host);
+      const placed = context().querySelector<HTMLElement>(`[data-attached-file="${SHOT.sha256}"]`)!;
+      await waitFor(() => expect(placed.querySelector('img')?.getAttribute('src')).toBe('blob:fixture/1'));
+      fireEvent.click(within(context()).getByText('see the design'));
+      expect(scrolled).toEqual([{ on: placed, how: { block: 'nearest' } }]);
+      expect(placed.contains(document.activeElement)).toBe(true);
+      expect(rows()).toEqual([NOTES.sha256, RUN.sha256, OTHER.sha256]);
+      expect(host.bodies).toEqual([]);
+    } finally {
+      Element.prototype.scrollIntoView = was;
+    }
+  });
+
+  it('keeps its rows, an open one playing, when the question is drawn again from a fresh model of the same revision', async () => {
+    const host = fixtureHost({ file: true });
+    const { redraw } = card(LOGIN, host);
+    fireEvent.click(document.querySelector(`[data-sheet-reference="${OTHER.sha256}"] button`)!);
+    const row = document.querySelector<HTMLElement>(`[data-sheet-reference="${OTHER.sha256}"]`)!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Play other.webm' }));
+    await waitFor(() => expect(row.querySelector('video')).not.toBeNull());
+    const video = row.querySelector('video')!;
+    const fresh: SheetQuestion = { ...LOGIN, references: LOGIN.references.map((reference) => ({ ...reference })), videos: LOGIN.videos!.map((entry) => ({ ...entry })) };
+    redraw({ question: fresh });
+    expect(document.querySelector(`[data-sheet-reference="${OTHER.sha256}"]`)).toBe(row);
+    expect(row.querySelector('video')).toBe(video);
+    expect(rows()).toEqual([NOTES.sha256, OTHER.sha256]);
+    expect(asked(host, OTHER.sha256)).toHaveLength(1);
   });
 });
 
@@ -160,6 +228,22 @@ describe('a card is one scope of files (E12)', () => {
     expect(host.fileUrls[1]!.released).toBe(false);
     expect(asked(host, SHOT.sha256)).toHaveLength(2);
   });
+
+  it('draws a video that played as its tile again once the question is revised, read afresh at its next press', async () => {
+    const host = fixtureHost({ file: true });
+    const { redraw } = card(LOGIN, host);
+    fireEvent.click(within(context()).getByRole('button', { name: 'Play as built' }));
+    await waitFor(() => expect(context().querySelector('video')).not.toBeNull());
+    redraw({ question: { ...LOGIN, revision: 2, handle: 'q1@2' } });
+    const tile = within(context()).getByRole('button', { name: 'Play as built' });
+    expect(tile.textContent).not.toContain(SHEET_WORDS.files.loading);
+    expect(context().querySelector('video')).toBeNull();
+    expect(asked(host, RUN.sha256)).toHaveLength(1);
+    fireEvent.click(tile);
+    await waitFor(() => expect(context().querySelector('video')).not.toBeNull());
+    expect(asked(host, RUN.sha256)).toHaveLength(2);
+    expect(context().querySelector('video')!.getAttribute('src')).toBe(host.fileUrls.filter((entry) => entry.sha256 === RUN.sha256)[1]!.url);
+  });
 });
 
 describe('a surface with no `file` (E8)', () => {
@@ -171,6 +255,16 @@ describe('a surface with no `file` (E8)', () => {
     const chip = within(context()).getByText('the design');
     expect(chip.closest('[data-chip="path"]')).not.toBeNull();
     expect(host.bodies).toEqual([]);
+    fireEvent.click(chip);
+    await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }]));
+    expect(document.querySelector(`[data-sheet-reference="${SHOT.sha256}"] button`)!.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('draws a picture placed by its name alone as the chip of that file, named for it, which opens its row', async () => {
+    const host = fixtureHost({ body: async () => ({ kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }) });
+    card(LOGIN, host);
+    const chip = within(context()).getByText('login.png'); // `![](login.png)`: no alternative text, so its name
+    expect(chip.closest('[data-chip="path"]')).not.toBeNull();
     fireEvent.click(chip);
     await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }]));
     expect(document.querySelector(`[data-sheet-reference="${SHOT.sha256}"] button`)!.getAttribute('aria-expanded')).toBe('true');

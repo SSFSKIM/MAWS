@@ -15,26 +15,27 @@
 // relative path where the window does not hold that session (`sessionHeld`) is refused too, its title saying so: it
 // resolves against that session's folder alone. A link naming a reference opens the captured copy in the card, as before.
 //
-// The question sheet's C9, Track V (its MAWS plan's E7, E8, §I5): a Markdown image (a `maws-image:` link) whose source
-// `placedOf` names among the question's files is that file, drawn where it stands by B7's file part through the
-// surface's file host: a picture in the text, a video as a tile that is read and plays at its press. Where the surface
-// reads no file, a picture is the chip it was, which opens its reference's row, and a video its name and the sentence.
-// An image inside a link's text is drawn just after the link, its alternative text (or its name) the link's words, so a
-// press on it follows nothing. What a pass placed is reported (`onPlaced`) as the drawn files mount and unmount, so the
-// card's list of references is drawn from what the context placed and not from a second reading of its text.
+// The question sheet's C9, Track V (its MAWS plan's E7, E8, §I5): a Markdown image whose destination, as written,
+// `placedOf` names among the question's files is read by the sheet's own pass (./placed-ink.ts) and drawn where it stands
+// by B7's file part through the surface's file host: a picture in the text, a video as a tile that is read and plays at
+// its press. Where the surface reads no file, a picture is the chip it was, which opens its captured row, and a video its
+// name and the sentence. An image inside a link's text is drawn just after the link. What a pass placed is reported
+// (`onPlaced`) as the drawn files mount and unmount, by what decides placement and not by object, so the card's list of
+// references is drawn from what the context placed and not from a second reading of its text.
 import { createContext, useContext, useLayoutEffect, useMemo, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
-import type { Element as HastElement, ElementContent } from 'hast';
 import type { ExtraProps } from 'streamdown';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import type { SheetFile, SheetReference } from '@shared/sheet/model';
-import { nameOf, placedKindOf, placedOf } from '@shared/sheet/placed';
+import { nameOf, placedKindOf } from '@shared/sheet/placed';
 import { AttachedFile } from '../attached-files';
+import { TranscriptImage } from '../transcript/view/markdown/Image';
 import { Markdown } from '../transcript/view/markdown/Markdown';
 import { pathOf as transcriptPathOf, TranscriptLink } from '../transcript/view/markdown/Link';
 import { OwnTranscriptActionsProvider, type TranscriptActions } from '../transcript/view/context';
 import { SHEET_WORDS as W } from './copy';
-import { attachedOf } from './files';
+import { attachedOf, useFilesGeneration } from './files';
 import type { SheetHost } from './host';
+import { fileKeyOf, placedInkFor, SHEET_FILE_PROP } from './placed-ink';
 import { Tip } from '../ui/tip';
 
 export type SheetLinkAction = { kind: 'open'; url: string } | { kind: 'reference'; reference: SheetReference } | null;
@@ -74,25 +75,26 @@ export function sheetLinkAction(url: string, references: readonly SheetReference
   return reference ? { kind: 'reference', reference } : null;
 }
 
-// The files a pass has drawn where they stand, each counted by the places that draw it; told to the one listening as they
-// change, and whole when it starts to listen (after the pass's first drawing, whose places mount first)
+// The files a pass has drawn where they stand, each counted by the places that draw it under what decides its placement
+// (`fileKeyOf`); told to the one listening as they change, and whole when it starts to listen (after the pass's first
+// drawing, whose places mount first)
 class PlacedFiles {
-  private readonly counts = new Map<SheetFile, number>();
-  private listener: ((placed: ReadonlySet<SheetFile>) => void) | null = null;
+  private readonly counts = new Map<string, number>();
+  private listener: ((placed: ReadonlySet<string>) => void) | null = null;
 
-  add(file: SheetFile): void {
-    this.counts.set(file, (this.counts.get(file) ?? 0) + 1);
+  add(key: string): void {
+    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
     this.tell();
   }
 
-  remove(file: SheetFile): void {
-    const left = (this.counts.get(file) ?? 1) - 1;
-    if (left > 0) this.counts.set(file, left);
-    else this.counts.delete(file);
+  remove(key: string): void {
+    const left = (this.counts.get(key) ?? 1) - 1;
+    if (left > 0) this.counts.set(key, left);
+    else this.counts.delete(key);
     this.tell();
   }
 
-  listen(listener: (placed: ReadonlySet<SheetFile>) => void): () => void {
+  listen(listener: (placed: ReadonlySet<string>) => void): () => void {
     this.listener = listener;
     this.tell();
     return () => {
@@ -114,45 +116,39 @@ interface LinkScope {
   onReference(reference: SheetReference): void;
 }
 const LinkScopeContext = createContext<LinkScope | null>(null);
-// Inside a link's text: a file placed there stands after the link, and here is its words alone
-const InLinkContext = createContext(false);
 
-// The file a Markdown image's source places, as this surface draws it: a picture where it reads files, a video always (E8)
-function placedBy(href: string | undefined, scope: LinkScope | null): SheetFile | null {
-  if (scope === null || href === undefined || !href.startsWith(IMAGE)) return null;
-  const file = placedOf(href.slice(IMAGE.length), scope.files);
-  return file !== null && (scope.fileHost !== null || file.kind === 'video') ? file : null;
-}
-
-const textOf = (node: ReactNode): string => (typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(textOf).join('') : '');
-const hastTextOf = (node: ElementContent): string => (node.type === 'text' ? node.value : node.type === 'element' ? node.children.map(hastTextOf).join('') : '');
-
-// The files placed by the images inside a link's text, in order, each with its alternative text
-function placedInside(node: HastElement | undefined, scope: LinkScope | null): { file: SheetFile; alt: string }[] {
-  if (node === undefined || scope === null) return [];
-  const found: { file: SheetFile; alt: string }[] = [];
-  const visit = (child: ElementContent) => {
-    if (child.type !== 'element') return;
-    const href = child.properties.href;
-    const file = child.tagName === 'a' && typeof href === 'string' ? placedBy(href, scope) : null;
-    if (file !== null) found.push({ file, alt: hastTextOf(child) });
-    else child.children.forEach(visit);
-  };
-  node.children.forEach(visit);
-  return found;
-}
-
-// A file drawn where the Markdown placed it, through B7's file part, and counted as placed while it stands
+// A file drawn where the Markdown placed it, through B7's file part, and counted as placed while it stands. Keyed by the
+// card's generation of files, so a revised question's file starts afresh with the scope's new reads (E12)
 function Placed({ file, alt }: { file: SheetFile; alt: string }) {
   const scope = useContext(LinkScopeContext)!;
+  const generation = useFilesGeneration();
   const { placed } = scope;
+  const key = fileKeyOf(file);
   useLayoutEffect(() => {
-    placed.add(file);
-    return () => placed.remove(file);
-  }, [placed, file]);
+    placed.add(key);
+    return () => placed.remove(key);
+  }, [placed, key]);
   const kind = placedKindOf(file)!;
   const record = useMemo(() => attachedOf(file, kind), [file, kind]);
-  return <AttachedFile file={record} host={scope.fileHost} as="placed" alt={alt} words={W.files} />;
+  return <AttachedFile key={generation} file={record} host={scope.fileHost} as="placed" alt={alt} words={W.files} />;
+}
+
+// Every image of the Markdown: one the sheet's pass placed (its index among the files in `data-sheet-file`) is that file,
+// drawn where the surface reads files and a video always (E8); a picture where it reads none is the chip that opens its
+// captured row. Any other image is drawn as the transcript draws one.
+function SheetImage(props: ComponentProps<'img'> & ExtraProps & { [SHEET_FILE_PROP]?: unknown }) {
+  const scope = useContext(LinkScopeContext);
+  const at = props[SHEET_FILE_PROP];
+  if (typeof at !== 'string') return <TranscriptImage {...props} />;
+  const file = scope?.files[Number(at)];
+  if (scope === null || file === undefined) return null;
+  const alt = typeof props.alt === 'string' ? props.alt : '';
+  if (scope.fileHost !== null || file.kind === 'video') return <Placed file={file} alt={alt} />;
+  return (
+    <ReferenceChip reference={file} scope={scope} own>
+      {alt || nameOf(file)}
+    </ReferenceChip>
+  );
 }
 
 // A link refused, with no destination; `title`, why, where a path link is refused (MAWS issue 1073)
@@ -170,30 +166,37 @@ function activateOnKey(event: KeyboardEvent<HTMLElement>, run: () => void): void
   if (!event.repeat) run();
 }
 
-// The sheet's one link: a Markdown image that places a file is that file (C9); any other link is drawn by `LinkOf`, and
-// the files placed inside its text stand just after it
-function SheetLink({ href, children, node }: ComponentProps<'a'> & ExtraProps): ReactNode {
-  const scope = useContext(LinkScopeContext);
-  const inLink = useContext(InLinkContext);
-  const file = placedBy(href, scope);
-  if (file !== null) return inLink ? <>{textOf(children) || nameOf(file)}</> : <Placed file={file} alt={textOf(children)} />;
-  const after = href?.startsWith(IMAGE) === true ? [] : placedInside(node, scope);
-  const link = <LinkOf href={href}>{children}</LinkOf>;
-  if (after.length === 0) return link;
+// A link naming one of the question's references: a chip that opens it in the card. Its address is its tip. `own`: an
+// image's chip, whose press inside a link's text (`[![shot](ref.png)](b.md)`) is the image's alone, as the transcript's
+// image chip's
+function ReferenceChip({ reference, scope, own, children }: { reference: SheetReference; scope: LinkScope; own: boolean; children?: ReactNode }) {
+  const open = () => scope.onReference(reference);
   return (
-    <>
-      <InLinkContext.Provider value={true}>{link}</InLinkContext.Provider>
-      {after.map(({ file: inside, alt }, i) => (
-        <Placed key={`${i}:${inside.sha256}`} file={inside} alt={alt} />
-      ))}
-    </>
+    <Tip content={reference.path} description={reference.path}>
+      <span
+        role="button"
+        tabIndex={0}
+        className="transcript-inline-link"
+        data-chip="path"
+        onClick={(event) => {
+          if (own) event.stopPropagation();
+          open();
+        }}
+        onKeyDown={(event) => {
+          if (own && (event.key === 'Enter' || event.key === ' ')) event.stopPropagation();
+          activateOnKey(event, open);
+        }}
+      >
+        {children}
+      </span>
+    </Tip>
   );
 }
 
-// A link: drawn as the transcript draws a link (transcript.css), with a destination only where the policy allows one to
-// be followed. A link's address and a reference's path are its tip, which the keyboard reaches (board ticket 815), as the
-// transcript's links have theirs.
-function LinkOf({ href, children }: { href: string | undefined; children?: ReactNode }): ReactNode {
+// The sheet's one link: drawn as the transcript draws a link (transcript.css), with a destination only where the policy
+// allows one to be followed. A link's address and a reference's path are its tip, which the keyboard reaches (board ticket
+// 815), as the transcript's links have theirs.
+function SheetLink({ href, children }: ComponentProps<'a'> & ExtraProps): ReactNode {
   const scope = useContext(LinkScopeContext);
   const action = href && scope ? sheetLinkAction(href, scope.references) : null;
   if (action?.kind === 'open') {
@@ -211,29 +214,11 @@ function LinkOf({ href, children }: { href: string | undefined; children?: React
       </Tip>
     );
   }
-  if (action?.kind === 'reference') {
-    const open = () => scope?.onReference(action.reference);
-    // an image inside a link's text (`[![shot](ref.png)](b.md)`): its press is the image's alone, as the transcript's image chip's
-    const own = href?.startsWith(IMAGE) === true;
+  if (action?.kind === 'reference' && scope !== null) {
     return (
-      <Tip content={action.reference.path} description={action.reference.path}>
-        <span
-          role="button"
-          tabIndex={0}
-          className="transcript-inline-link"
-          data-chip="path"
-          onClick={(event) => {
-            if (own) event.stopPropagation();
-            open();
-          }}
-          onKeyDown={(event) => {
-            if (own && (event.key === 'Enter' || event.key === ' ')) event.stopPropagation();
-            activateOnKey(event, open);
-          }}
-        >
-          {children}
-        </span>
-      </Tip>
+      <ReferenceChip reference={action.reference} scope={scope} own={href?.startsWith(IMAGE) === true}>
+        {children}
+      </ReferenceChip>
     );
   }
   // MAWS issue 1073: a path naming no reference, a path link's or an image's, opened as the transcript's own where the host opens paths
@@ -256,7 +241,7 @@ export interface SheetMarkdownProps {
   // C9, Track V: the question's files (`filesOf`), which a Markdown image places; absent: none, and nothing is placed
   files?: readonly SheetFile[];
   fileHost?: AttachedFileHost | null; // the file part's host for the question's session (`useSheetFileHost`); absent or null: the surface reads no file (E8)
-  onPlaced?(placed: ReadonlySet<SheetFile>): void; // the files drawn where they stand: whole once the text is drawn, and again as it changes
+  onPlaced?(placed: ReadonlySet<string>): void; // the files drawn where they stand, by `fileKeyOf`: whole once the text is drawn, and again as it changes
 }
 
 const NO_FILES: readonly SheetFile[] = [];
@@ -266,6 +251,8 @@ export function SheetMarkdown({ markdown, references, host, onReference, agent, 
   // the places mount before this, so the first word heard is the pass's whole reading
   useLayoutEffect(() => (onPlaced === undefined ? undefined : placed.listen(onPlaced)), [placed, onPlaced]);
   const scope = useMemo((): LinkScope => ({ references, files, fileHost, placed, host, onReference }), [references, files, fileHost, placed, host, onReference]);
+  // the sheet's pass where there are files to place: the pair kept for what decides placement, the same one for an equal list
+  const ink = useMemo(() => (files.length === 0 ? null : placedInkFor(files)), [files]);
   const { openPath } = host;
   const actions = useMemo(
     (): Partial<TranscriptActions> | undefined =>
@@ -278,7 +265,12 @@ export function SheetMarkdown({ markdown, references, host, onReference, agent, 
     <div className="min-w-0" data-sheet-markdown="">
       <LinkScopeContext.Provider value={scope}>
         <OwnTranscriptActionsProvider actions={actions}>
-          <Markdown markdown={markdown} live={false} link={SheetLink} />
+          {ink === null ? (
+            <Markdown markdown={markdown} live={false} link={SheetLink} />
+          ) : (
+            // keyed by its pair: a pair made for other files is a pass of its own, which Streamdown would not run again under the same text
+            <Markdown key={ink.name} markdown={markdown} live={false} link={SheetLink} image={SheetImage} decorate={ink.decorate} />
+          )}
         </OwnTranscriptActionsProvider>
       </LinkScopeContext.Provider>
     </div>

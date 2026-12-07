@@ -2,7 +2,7 @@
 // 2026-12-06-question-sheet-c9.md E6, E12, §I4, §I5): a file's record for the part, and the part's host made of the
 // surface's `file` for the session the card is of. The host is the same object while the surface's `file` and the
 // session are the same, so a surface's host made again by a render reads nothing again (the board's `useFileHost`).
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import type { AttachedFile, AttachedKind } from '@shared/attached-files/kinds';
 import type { SheetFile } from '@shared/sheet/model';
@@ -17,3 +17,10 @@ export function useSheetFileHost(host: Pick<SheetHost, 'file'>, session: string)
   const { file } = host;
   return useMemo(() => (file === undefined ? null : { file: (id: string, kind: AttachedKind, signal: AbortSignal) => file(session, { sha256: id, kind }, signal) }), [file, session]);
 }
+
+// The card's generation of files: its scope's grant, which a revise changes. A part drawing a file is keyed by it, so a
+// revised question's file is drawn afresh (its press, its playing, its read) under the scope's new reads, and nothing
+// else of the card is reset (E12).
+const FilesGeneration = createContext('');
+export const FilesGenerationProvider = FilesGeneration.Provider;
+export const useFilesGeneration = (): string => useContext(FilesGeneration);
