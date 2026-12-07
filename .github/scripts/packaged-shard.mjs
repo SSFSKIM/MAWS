@@ -7,11 +7,11 @@
 // computes the same split from the same list. A skip taken while a test runs (testInfo.skip in a beforeEach) is not in
 // the list, so such a file weighs more than it costs.
 // Usage: packaged-shard.mjs <k>/<n> <list.json>, the list as `playwright test --list --reporter=json` writes it under
-// the packaged job's environment. Prints the shard's files as anchored path patterns, one argument each, for
+// the packaged job's environment. Prints the shard's files as path patterns, one per line, each one argument of
 // `pnpm e2e:packaged`. A shard left with no file fails: no arguments would run the whole suite.
 import process from 'node:process';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Each spec file's count of tests the list does not expect skipped, in the list's order.
@@ -39,10 +39,10 @@ export function shardFiles(counts, index, total) {
   return shards[index - 1].files.sort();
 }
 
-// The CLI reads each argument as a case-insensitive pattern over the file's absolute path, and the list names each file
-// from the test directory; escaped and anchored at a separator and the end, a pattern names its file and no other
-// (remote.spec.ts, not remote-latency.spec.ts or a sub-remote.spec.ts).
-export const filePattern = (file) => `/${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+// The CLI reads each argument as a case-insensitive pattern searched in the file's absolute path, and the list names each
+// file from its root directory; that absolute path, escaped and anchored at both ends, names its file and no other
+// (not remote-latency.spec.ts, nor a nested dir/remote.spec.ts).
+export const filePattern = (rootDir, file) => `^${posix.join(rootDir, file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [shard, path] = process.argv.slice(2);
@@ -51,12 +51,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error('usage: packaged-shard.mjs <k>/<n> <list.json>');
     process.exit(2);
   }
-  const counts = runnableByFile(JSON.parse(readFileSync(path, 'utf8')));
+  const list = JSON.parse(readFileSync(path, 'utf8'));
+  const rootDir = list.config?.rootDir;
+  if (typeof rootDir !== 'string' || !rootDir.startsWith('/')) {
+    console.error(`packaged-shard: the list names no absolute config.rootDir (${rootDir}); its files cannot be named exactly`);
+    process.exit(1);
+  }
+  const counts = runnableByFile(list);
   const files = shardFiles(counts, Number(match[1]), Number(match[2]));
   if (files.length === 0) {
     console.error(`packaged-shard: shard ${shard} has no spec file to run (${counts.size} files listed); it would run the whole suite`);
     process.exit(1);
   }
   console.error(`packaged-shard: shard ${shard} runs ${files.length} files, ${files.reduce((sum, file) => sum + counts.get(file), 0)} tests: ${files.join(' ')}`);
-  process.stdout.write(`${files.map(filePattern).join(' ')}\n`);
+  process.stdout.write(`${files.map((file) => filePattern(rootDir, file)).join('\n')}\n`);
 }

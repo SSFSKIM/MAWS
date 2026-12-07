@@ -817,13 +817,16 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/packaged-list.json
         run: |
           pnpm e2e:packaged --list --reporter=json > /dev/null
-          files=$(node .github/scripts/packaged-shard.mjs "$SHARD" "$PLAYWRIGHT_JSON_OUTPUT_FILE")
-          echo "files=$files" >> "$GITHUB_OUTPUT"
+          node .github/scripts/packaged-shard.mjs "$SHARD" "$PLAYWRIGHT_JSON_OUTPUT_FILE" > "$RUNNER_TEMP/packaged-files"
+      # One argument per listed file, never split or globbed; the unsharded job passes none.
       - if: ${{ !cancelled() && steps.build.outcome == 'success' && (matrix.shard == '' || steps.shard.outcome == 'success') }}
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/packaged
-          FILES: ${{ steps.shard.outputs.files }}
-        run: .github/scripts/gate-run.sh '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)' pnpm e2e:packaged $FILES
+          SHARD: ${{ matrix.shard }}
+        run: |
+          files=()
+          if [[ -n $SHARD ]]; then while IFS= read -r file; do files+=("$file"); done < "$RUNNER_TEMP/packaged-files"; fi
+          .github/scripts/gate-run.sh '^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)' pnpm e2e:packaged ${files[@]+"${files[@]}"}
       # P5 O2 M7: the daemon shape's packaged check, a private mawsd of a scratch profile (no LaunchAgent: the spec fails if
       # the job creates, removes or rewrites anything of the account's canonical dev.maws.mawsd it could cause, its plist,
       # the default profile's sockets and lock, or that profile's mawsd/ tree; a live canonical mawsd's own logs and

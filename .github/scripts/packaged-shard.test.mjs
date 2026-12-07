@@ -13,6 +13,7 @@ const script = fileURLToPath(new URL('./packaged-shard.mjs', import.meta.url));
 const spec = (file, ...statuses) => ({ file, tests: statuses.map((expectedStatus) => ({ expectedStatus })) });
 // As `playwright test --list --reporter=json` nests them: a file's suite, its describes, their specs.
 const list = {
+  config: { rootDir: '/w/MAWS/e2e' },
   suites: [
     { file: 'a-live.spec.ts', specs: [spec('a-live.spec.ts', 'skipped'), spec('a-live.spec.ts', 'skipped')] },
     { file: 'big.spec.ts', specs: [spec('big.spec.ts', 'passed')], suites: [{ specs: [spec('big.spec.ts', 'passed'), spec('big.spec.ts', 'passed'), spec('big.spec.ts', 'skipped')] }] },
@@ -37,12 +38,16 @@ test('every runnable file lands in exactly one shard, heaviest first to the ligh
 });
 
 test("a file's pattern names that file and no other under Playwright's case-insensitive search of the absolute path", () => {
-  const re = (file) => new RegExp(filePattern(file), 'gi');
+  const re = (file) => new RegExp(filePattern('/w/MAWS/e2e', file), 'gi');
   assert.ok(re('remote.spec.ts').test('/w/MAWS/e2e/remote.spec.ts'));
-  for (const other of ['/w/MAWS/e2e/remote-latency.spec.ts', '/w/MAWS/e2e/sub-remote.spec.ts', '/w/MAWS/e2e/remoteXspec.ts']) assert.ok(!re('remote.spec.ts').test(other), other);
-  assert.ok(re('dir/x.spec.ts').test('/w/MAWS/e2e/dir/x.spec.ts'));
-  // No `:<digits>` (Playwright would read a line filter) and not a /…/ literal.
-  assert.doesNotMatch(filePattern('lane-a.spec.ts'), /:\d+$|\/[gi]*$/);
+  for (const other of ['/w/MAWS/e2e/remote-latency.spec.ts', '/w/MAWS/e2e/sub-remote.spec.ts', '/w/MAWS/e2e/remoteXspec.ts', '/w/MAWS/e2e/nested/remote.spec.ts', '/x/w/MAWS/e2e/remote.spec.ts']) {
+    assert.ok(!re('remote.spec.ts').test(other), other);
+  }
+  assert.ok(re('nested/remote.spec.ts').test('/w/MAWS/e2e/nested/remote.spec.ts'));
+  assert.ok(!re('nested/remote.spec.ts').test('/w/MAWS/e2e/remote.spec.ts'));
+  assert.ok(re('duo smoke (1).spec.ts').test('/w/MAWS/e2e/duo smoke (1).spec.ts'));
+  // No `:<digits>` at the end (Playwright would read a line filter) and not a /…/ literal.
+  assert.doesNotMatch(filePattern('/w/MAWS/e2e', 'lane-a.spec.ts'), /:\d+$|^\/.*\/[gi]*$/);
 });
 
 test('the command prints the shard as arguments, and refuses an empty shard or a bad one rather than run everything', () => {
@@ -53,13 +58,19 @@ test('the command prints the shard as arguments, and refuses an empty shard or a
     const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
     const first = run('1/3', path);
     assert.equal(first.status, 0, first.stderr);
-    assert.equal(first.stdout, '/big\\.spec\\.ts$\n');
+    assert.equal(first.stdout, '^/w/MAWS/e2e/big\\.spec\\.ts$\n');
+    const all = run('1/1', path);
+    assert.equal(all.stdout.split('\n').filter(Boolean).length, 4);
     assert.match(first.stderr, /shard 1\/3 runs 1 files, 3 tests: big\.spec\.ts/);
     const empty = run('5/5', path);
     assert.equal(empty.status, 1);
     assert.equal(empty.stdout, '');
     assert.match(empty.stderr, /no spec file to run/);
     for (const bad of [['0/3', path], ['4/3', path], ['1/3'], ['x', path]]) assert.equal(run(...bad).status, 2, bad.join(' '));
+    writeFileSync(path, JSON.stringify({ ...list, config: {} }));
+    const rootless = run('1/3', path);
+    assert.equal(rootless.status, 1);
+    assert.match(rootless.stderr, /no absolute config\.rootDir/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
