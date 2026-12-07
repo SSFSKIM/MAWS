@@ -10,7 +10,12 @@
 //
 // A line with a verdict, and a press that ended with nothing appended, draw nothing here: the verdict is the model's and
 // the memory's (M4), and between a verdict and the copy that shows it the card reads `settling` (KS11), which offers
-// neither Take back nor Edit. A later press on a question stands over an earlier one.
+// neither Take back nor Edit. A later press on a question stands over an earlier one. A part's presses are the whole
+// kind's, so only those of this sheet's record are read.
+//
+// A press the copy already shows queued (`edit`) is drawn as the copy's queued answer is, conflict and Edit and all, in
+// its receipt's words. Any other stands over the card's answer: its draft is kept and not drawn, and Send leaves it out
+// (`standsOver`, the one rule the card and the Send plan read).
 import { dateFormats, formatDateTime } from '@shared/app/date-format';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
 import { QUESTION_DOOR_SET } from '@shared/sheet/store-host';
@@ -45,10 +50,13 @@ export function queuedWords(receipt: Record<string, unknown>, mac: string, live:
   return live === false ? SHEET_WORDS.queuedStopped : SHEET_WORDS.queued;
 }
 
+/** Whether a press stands over its card's answer, so that the card draws no draft and Send takes none for it. */
+export const standsOver = (press: CardPress | undefined): press is CardPress => press !== undefined && !press.edit;
+
 const answerOf = (line: SheetLine): CardPress['answer'] => (line.kind === 'dismiss' ? 'dismiss' : { picks: line.picks ?? [], text: line.text ?? '' });
 
 /** What each open question's card draws of the presses, by question id; a question absent draws as the copy has it. */
-export function cardPresses(model: Pick<SheetModel, 'open'>, { presses, settling, mac, live }: SheetPresses): ReadonlyMap<string, CardPress> {
+export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { presses, settling, mac, live }: SheetPresses): ReadonlyMap<string, CardPress> {
   const cards = new Map<string, CardPress>();
   const open = new Map(model.open.map((question) => [question.id, question]));
   for (const [id, verdict] of settling) {
@@ -57,6 +65,7 @@ export function cardPresses(model: Pick<SheetModel, 'open'>, { presses, settling
     cards.set(id, { key: queued.key, answer: { picks: queued.picks, text: queued.text }, words: verdict === 'applied' ? W.appliedUpdating(mac) : W.updatingFrom(mac), takeBack: false, edit: false, again: null });
   }
   for (const press of presses) {
+    if (press.record !== model.session) continue; // another sheet's, whose question ids are its own
     const { standing } = press;
     for (const line of press.lines ?? []) {
       if (line.kind === 'retract' || line.id === undefined || !open.has(line.id)) continue;
@@ -78,10 +87,10 @@ export function hiddenSettling(model: Pick<SheetModel, 'hidden'>, settling: Read
 }
 
 /** KS3: the line a part whose copy is behind draws, at the sheet's head and the overview's, or null. The time it
- *  claims is the copy's (S9); a part the hub dropped says that instead (KS10). */
-export function behindLine(copy: PartCopy, mac: string, now: number): { text: string; title?: string } | null {
+ *  claims is the copy's (S9), its exact time `exact`; a part the hub dropped says that instead (KS10). */
+export function behindLine(copy: PartCopy, mac: string, now: number): { text: string; exact?: string } | null {
   if (copy.gone || !copyBehind(copy, now)) return null;
   if (copy.listed === null) return { text: W.noCopy(mac) };
   const age = now - Date.parse(copy.listed);
-  return { text: age < 60_000 ? W.copyJustNow(mac) : W.copyFrom(mac, dateFormats().age(age)), title: formatDateTime(Date.parse(copy.listed)) };
+  return { text: age < 60_000 ? W.copyJustNow(mac) : W.copyFrom(mac, dateFormats().age(age)), exact: formatDateTime(Date.parse(copy.listed)) };
 }

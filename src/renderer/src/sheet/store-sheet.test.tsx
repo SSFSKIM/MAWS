@@ -11,6 +11,7 @@ import { SessionSheet, type SessionSheetProps } from './SessionSheet';
 import { SheetStubView } from './SheetStubView';
 import { fixtureHost } from './test-support/fixture-host';
 import { pinModel } from './test-support/pin';
+import { CLASH, NOTICES, sheetOf } from './test-support/questions';
 import { storeSheetHost } from './test-support/store-host';
 
 afterEach(cleanup);
@@ -74,6 +75,45 @@ describe('a sheet’s waiting answer (KS11)', () => {
   });
 });
 
+describe('a press and the card’s answer', () => {
+  const TWO = sheetOf([CLASH, NOTICES]); // q4 and q5 (several picks), both open to answer
+  const pick = (label: string) => ({ revision: 1, picks: [label], text: '', images: [] });
+  const drafts: SheetMemory = { ...EMPTY_MEMORY, drafts: new Map([['q4', pick('Keep the longer route')], ['q5', pick('Tidal restrictions')]]) };
+  const otherPage: StorePress<SheetLine> = { key: 'press-3', record: TWO.session, recorded: at, lines: [{ v: 1, key: 'desk-0021', kind: 'answer', id: 'q4', revision: 1, picks: ['Keep the earlier sailing'], by: 'desk' }], standing: { state: 'waiting' } };
+
+  it('reads only the presses of its own record: another sheet’s press on the same question id draws nothing here', () => {
+    sheet(TWO, { presses: [{ ...otherPage, record: '5eed0000-0000-4000-8000-0000000000ff' }] });
+    expect(within(cardOf('q4')).queryByText(W.waitingFor('studio'))).toBeNull();
+    expect(within(cardOf('q4')).getAllByRole('radio').length).toBeGreaterThan(0);
+  });
+
+  it('keeps a draft a press stands over out of Send, drawn as neither the card nor the count, and gives it back when the press is gone', () => {
+    const view = render(<SessionSheet model={TWO} memory={drafts} onMemory={() => {}} host={storeSheetHost()} machine={STUDIO} copy={copy()} presses={[otherPage]} />);
+    expect(within(cardOf('q4')).getByText(W.waitingFor('studio'))).toBeTruthy();
+    expect(within(cardOf('q4')).queryByRole('radio')).toBeNull();
+    expect((within(cardOf('q5')).getByRole('checkbox', { name: /Tidal restrictions/ }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('button', { name: /^Send/ }).textContent).toBe('Send 1 answer'); // q5's alone
+    view.rerender(<SessionSheet model={TWO} memory={drafts} onMemory={() => {}} host={storeSheetHost()} machine={STUDIO} copy={copy()} presses={[]} />);
+    expect((within(cardOf('q4')).getByRole('radio', { name: /Keep the longer route/ }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('button', { name: /^Send/ }).textContent).toBe('Send 2 answers');
+  });
+
+  it('draws a press the copy shows queued as the copy’s queued answer, so a draft written before it was queued is a conflict, not lost to Edit', () => {
+    const appended = press({ key: 'press-1', state: 'answered', at, receipt: { sheet: 'appended', lines: 1, running: true, startSet: 3 }, verdicts: {} }, [{ v: 1, key: 'page-0201a001', kind: 'answer', id: 'q1', revision: 1, picks: ['OAuth'], by: 'desk' }]);
+    const earlier: SheetMemory = { ...EMPTY_MEMORY, drafts: new Map([['q1', { revision: 1, picks: ['Passkeys'], text: '', images: [] }]]) };
+    sheet(MODEL, { presses: [appended] }, earlier);
+    const card = cardOf('q1');
+    expect(within(card).getByText(SHEET_WORDS.conflictQueued)).toBeTruthy();
+    expect(button(card, 'Keep mine')).toBeTruthy();
+    expect(button(card, 'Edit')).toBeNull();
+    cleanup();
+    sheet(MODEL, { presses: [appended] });
+    expect(within(cardOf('q1')).getByText(W.startWait('studio'))).toBeTruthy();
+    expect(button(cardOf('q1'), 'Edit')).toBeTruthy();
+    expect(button(cardOf('q1'), 'Take back')).toBeTruthy();
+  });
+});
+
 describe('an arrival not known (KS6)', () => {
   it('reads Fleet Web’s sentence and offers Send again, and no Take back', () => {
     sheet(MODEL, { presses: [press({ state: 'unknown' })] });
@@ -114,6 +154,18 @@ describe('what a part takes (S14, KS10)', () => {
     }
   });
 
+  it('offers no Send again on a part that takes none', () => {
+    sheet(MODEL, { presses: [press({ state: 'unknown' })], copy: copy({ readOnly: true }) });
+    expect(within(cardOf('q2')).getByText(W.notKnown('studio'))).toBeTruthy();
+    expect(button(cardOf('q2'), 'Send again')).toBeNull();
+  });
+
+  it('keeps the reason in Send’s place on an empty sheet', () => {
+    sheet(pinModel('empty', 'after') ?? sheetOf([]), { copy: copy({ on: false }) });
+    expect(screen.getByText(SHEET_WORDS.empty)).toBeTruthy();
+    expect(document.querySelector('[data-sheet-foot]')!.textContent).toBe(W.takesNone.off('studio'));
+  });
+
   it('offers no paste where the part takes none, where the same host saves one on a part that takes', async () => {
     let saved = 0;
     const host = { ...storeSheetHost(), saveImage: () => ((saved += 1), Promise.resolve({ ok: true as const, path: 'uploads/x.png' })) };
@@ -137,6 +189,16 @@ describe('a copy behind (KS3, S9)', () => {
     const lines = document.querySelectorAll('[data-sheet-behind]');
     expect(lines).toHaveLength(1);
     expect(lines[0]!.textContent).toBe('studio · copy from 2h ago');
+  });
+
+  it('shows the copy’s exact time at a press of the line, which a keyboard and a touch reach', () => {
+    sheet(MODEL, { copy: copy({ heard: minutesAgo(60), listed: minutesAgo(120) }) });
+    const line = screen.getByRole('button', { name: 'studio · copy from 2h ago' });
+    expect(line.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('[data-sheet-behind-exact]')).toBeNull();
+    fireEvent.click(line);
+    expect(line.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('[data-sheet-behind-exact]')!.textContent).toMatch(/\d/);
   });
 
   it('says nothing where its machine called a minute ago, whatever the copy’s own time', () => {

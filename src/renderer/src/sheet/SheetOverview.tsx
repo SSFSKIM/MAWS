@@ -15,6 +15,7 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import { keeperOf, type SheetSummary } from '@shared/sheet/model';
 import { SHEET_WORDS } from './copy';
 import type { SheetPart } from './host';
+import { CopyAge } from './CopyAge';
 import { behindLine } from './press-words';
 
 export interface SheetOverviewProps {
@@ -96,10 +97,10 @@ function Row({ row, now, onOpen, hrefOf }: { row: OverviewRow; now: number; onOp
 
 // H7: the rows of several machines' parts, each part's sheets in their order and then its stubs, and the lines its copy
 // says of itself: at the head, a copy behind (KS3), off or dropped (KS10); at the foot, its private count (KS9)
-function partsOf(parts: readonly SheetPart[], now: number): { rows: OverviewRow[]; head: { key: string; text: string; title?: string }[]; foot: { key: string; text: string }[] } {
+function partsOf(parts: readonly SheetPart[], now: number): { rows: OverviewRow[]; head: { key: string; text: string; exact?: string }[]; foot: { key: string; text: string }[] } {
   const many = parts.length > 1;
   const rows: OverviewRow[] = [];
-  const head: { key: string; text: string; title?: string }[] = [];
+  const head: { key: string; text: string; exact?: string }[] = [];
   const foot: { key: string; text: string }[] = [];
   for (const { machine, sessions, stubs, copy } of parts) {
     const mac = many ? machine.name : null;
@@ -131,12 +132,18 @@ export function SheetOverview({ sessions, onOpen, hrefOf, parts }: SheetOverview
     { name: WORDS.running, rows: shown.filter((row) => row.is === 'stub' || row.summary.live !== false) },
     { name: WORDS.stopped, rows: shown.filter((row) => row.is === 'sheet' && row.summary.live === false) },
   ].filter((group) => group.rows.length > 0);
-  const notes = (lines: { key: string; text: string; title?: string }[], at: 'head' | 'foot') =>
-    lines.map((line) => (
-      <p key={line.key} data-sheet-overview-line={at} title={line.title} className={NOTE}>
-        {line.text}
-      </p>
-    ));
+  const notes = (lines: { key: string; text: string; exact?: string }[], at: 'head' | 'foot') =>
+    lines.map((line) =>
+      line.exact !== undefined ? (
+        <div key={line.key} data-sheet-overview-line={at}>
+          <CopyAge text={line.text} exact={line.exact} className="px-2.5" />
+        </div>
+      ) : (
+        <p key={line.key} data-sheet-overview-line={at} className={NOTE}>
+          {line.text}
+        </p>
+      ),
+    );
   if (groups.length === 0 && head.length === 0 && foot.length === 0) return <p className="m-0 p-6 text-center text-fg-muted">{WORDS.empty}</p>;
   return (
     <div className="flex min-w-0 flex-col gap-4 text-ui text-fg" data-sheet-overview="">

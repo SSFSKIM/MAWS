@@ -12,8 +12,8 @@
 // The question sheet's C6.1 (N16, Y2): a question a remote view sent as too large to show is its header and the sentence
 // that says so, with no option, text field, attachment, Dismiss or queued state; its draft, if any, is the memory's.
 // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS6, KS11 and
-// S14): on a store's host the sheet hands a card what it draws of a press in the place of its queued answer (`press`),
-// and whether the part takes a press at all (`takes`): where it takes none, the card offers no Dismiss, Take back or
+// S14): on a store's host the sheet hands a card what it draws of a press (`press`): over its answer, its draft kept
+// and not drawn, or, for a press the copy shows queued too, as that queued answer in the receipt's words; and whether the part takes a press at all (`takes`): where it takes none, the card offers no Dismiss, Take back or
 // paste. The card reads only what both hosts give, so a store's host is handed to it as it is.
 import { Checkbox, RadioGroup } from 'radix-ui';
 import { useEffect, useRef, useState, type ClipboardEvent, type FocusEvent, type ReactNode } from 'react';
@@ -25,7 +25,7 @@ import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
 import type { SheetHost } from './host';
 import { Chevron, CloseIcon } from './icons';
-import type { CardPress } from './press-words';
+import { standsOver, type CardPress } from './press-words';
 import { ReferenceView } from './ReferenceView';
 import { SheetMarkdown } from './SheetMarkdown';
 
@@ -40,7 +40,7 @@ export interface QuestionCardProps {
   queuedHere?: boolean; // the queued answer on the question is one this surface sent: a compact card mounted over it starts open
   live?: boolean | null; // whether a process holds the session (its summary's `live`); absent or null: not known. A queued answer reads stopped only when false
   tooLarge?: boolean; // a remote view's stub: its header and the sentence, nothing to act on
-  press?: CardPress; // H7: what a store's press draws in the place of the queued answer (KS6, KS11); absent: none
+  press?: CardPress; // H7: what a store's press draws (KS6, KS11): over the answer, or as the copy's queued answer in its words; absent: none
   takes?: boolean; // H7 (S14): false where the part takes no press: no Dismiss, Take back or paste. Absent: takes
   // The person's act, as an update of the draft as it stands when applied (undefined: none; null: none after it): a
   // field's edit changes that field of it, so an image or another edit applied first stays.
@@ -191,7 +191,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   const queued = question.queued;
   const conflict = draft !== undefined && draftConflict(draft, question);
   const editing = queued !== undefined && draft?.replaces === queued.key;
-  const pressed = press !== undefined && !(press.edit && editing) ? press : null; // H7: a press stands in the queued answer's place
+  const pressed = standsOver(press) ? press : null; // H7: a press stands over the answer; one the copy shows queued is drawn as the copy's
   const tooLong = draft !== undefined && isTooLong(draft);
   const carried = draft !== undefined && !isConfirmed(draft, question);
   const picks = draft !== undefined && !carried ? draft.picks : [];
@@ -227,6 +227,8 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     });
   };
   const discardMine = () => !busy && act(() => null);
+  // Edit of the queued answer: a draft that replaces it
+  const editQueued = () => queued !== undefined && act(() => ({ revision: queued.revision, picks: [...queued.picks], text: queued.text, images: [...queued.images], replaces: queued.key }));
 
   const paste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...(event.clipboardData?.files ?? [])].filter((file) => IMAGE_TYPES.includes(file.type));
@@ -317,7 +319,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
           {pressed.answer === 'dismiss' ? <DismissedAnswer /> : <QueuedAnswer picks={pressed.answer.picks} text={pressed.answer.text} />}
           <div className="flex flex-wrap items-center justify-end gap-2" data-sheet-press="">
             <p className="m-0 basis-full text-ui-sm text-fg-muted">{pressed.words}</p>
-            {pressed.again !== null && (
+            {pressed.again !== null && takes && (
               <CardButton tone="primary" disabled={busy} onClick={() => pressed.again !== null && onAgain?.(pressed.again)}>
                 {SHEET_WORDS.sendAgain}
               </CardButton>
@@ -327,24 +329,19 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
                 {SHEET_WORDS.takeBack}
               </CardButton>
             )}
-            {pressed.edit && queued !== undefined && (
-              <CardButton disabled={busy} onClick={() => act(() => ({ revision: queued.revision, picks: [...queued.picks], text: queued.text, images: [...queued.images], replaces: queued.key }))}>
-                {SHEET_WORDS.edit}
-              </CardButton>
-            )}
           </div>
         </>
       ) : queued !== undefined && !editing && !conflict ? (
         <>
           <QueuedAnswer picks={queued.picks} text={queued.text} />
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <p className="m-0 basis-full text-ui-sm text-fg-muted">{live === false ? SHEET_WORDS.queuedStopped : SHEET_WORDS.queued}</p>
+            <p className="m-0 basis-full text-ui-sm text-fg-muted">{press?.edit ? press.words : live === false ? SHEET_WORDS.queuedStopped : SHEET_WORDS.queued}</p>
             {takes && (
               <CardButton disabled={busy} onClick={() => onRetract(queued.key)}>
                 {SHEET_WORDS.takeBack}
               </CardButton>
             )}
-            <CardButton disabled={busy} onClick={() => act(() => ({ revision: queued.revision, picks: [...queued.picks], text: queued.text, images: [...queued.images], replaces: queued.key }))}>
+            <CardButton disabled={busy} onClick={editQueued}>
               {SHEET_WORDS.edit}
             </CardButton>
           </div>

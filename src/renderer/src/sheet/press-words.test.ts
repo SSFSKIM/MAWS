@@ -5,7 +5,7 @@ import { PRESS_ENDS, PRESS_REFUSALS } from 'org-protocol';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
 import type { PartCopy, PressStanding, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
-import { behindLine, cardPresses, hiddenSettling, queuedWords, type CardPress } from './press-words';
+import { behindLine, cardPresses, hiddenSettling, queuedWords, standsOver, type CardPress } from './press-words';
 import { pinModel } from './test-support/pin';
 
 const W = SHEET_WORDS.store;
@@ -14,10 +14,10 @@ const MODEL = pinModel('answer-applied', 'before')!; // q1 queued under page-020
 const answer = (key: string, id: string, picks: string[], text = ''): SheetLine => ({ v: 1, key, kind: 'answer', id, revision: 1, picks, text, by: 'desk' });
 const dismiss = (key: string, id: string): SheetLine => ({ v: 1, key, kind: 'dismiss', id, by: 'desk' });
 const retract = (key: string, target: string): SheetLine => ({ v: 1, key, kind: 'retract', target, by: 'desk' });
-const press = (standing: PressStanding, lines: SheetLine[] | null, key = 'press-1'): StorePress<SheetLine> => ({ key, record: MODEL.session, recorded: at, lines, standing });
+const press = (standing: PressStanding, lines: SheetLine[] | null, key = 'press-1', record = MODEL.session): StorePress<SheetLine> => ({ key, record, recorded: at, lines, standing });
 const receipt = (body: Record<string, unknown>, verdicts: Record<string, Record<string, unknown>> = {}): PressStanding => ({ key: 'press-1', state: 'answered', at, receipt: body, verdicts });
 const NONE = new Map<string, 'applied' | 'other'>();
-const drawn = (presses: StorePress<SheetLine>[], settling = NONE, model: Pick<SheetModel, 'open'> = MODEL) => cardPresses(model, { presses, settling, mac: 'studio', live: null });
+const drawn = (presses: StorePress<SheetLine>[], settling = NONE, model: Pick<SheetModel, 'session' | 'open'> = MODEL) => cardPresses(model, { presses, settling, mac: 'studio', live: null });
 const Q2 = answer('desk-0001', 'q2', ['Yes'], 'and soon');
 
 describe('cardPresses', () => {
@@ -67,6 +67,19 @@ describe('cardPresses', () => {
     for (const end of PRESS_ENDS) expect(drawn([press({ key: 'press-1', state: 'answered', at, end }, [Q2])]).size).toBe(0);
   });
 
+  it('reads only the presses of this sheet’s record: another sheet’s q2 is its own', () => {
+    const other = press({ state: 'waiting' }, [answer('desk-0006', 'q2', ['No'])], 'press-7', '5eed0000-0000-4000-8000-0000000000ff');
+    expect(drawn([other]).size).toBe(0);
+    expect(drawn([press({ state: 'unknown' }, [Q2]), other]).get('q2')).toMatchObject({ key: 'desk-0001', words: W.notKnown('studio') });
+  });
+
+  it('says which presses stand over their card’s answer: every one but a press the copy shows queued', () => {
+    const cards = drawn([press({ state: 'waiting' }, [Q2]), press(receipt({ sheet: 'appended', lines: 1 }), [answer('page-0201a001', 'q1', ['OAuth'])], 'press-2')]);
+    expect(standsOver(cards.get('q2'))).toBe(true);
+    expect(standsOver(cards.get('q1'))).toBe(false);
+    expect(standsOver(undefined)).toBe(false);
+  });
+
   it('lets a later press on a question stand over an earlier one', () => {
     const later = answer('desk-0005', 'q2', ['No']);
     expect(drawn([press({ state: 'unknown' }, [Q2], 'press-1'), press({ state: 'waiting' }, [later], 'press-2')]).get('q2')).toMatchObject({ key: 'desk-0005', words: W.waitingFor('studio') });
@@ -110,7 +123,7 @@ describe('behindLine (KS3, S9)', () => {
   it('says the copy’s time where its machine last called an hour ago, the full time as its title', () => {
     const line = behindLine(copy({ heard: ago(3_600_000), listed: ago(2 * 3_600_000) }), 'studio', now);
     expect(line?.text).toBe('studio · copy from 2h ago');
-    expect(line?.title).toBeTruthy();
+    expect(line?.exact).toBeTruthy();
   });
 
   it('is behind past the bound and not at it', () => {

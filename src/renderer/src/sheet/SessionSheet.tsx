@@ -34,7 +34,8 @@ import { CloseIcon } from './icons';
 import { attach, closeNote, editDraft, reconcile, settle, startSend, type SheetMemory } from './memory';
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
 import { OutcomeCard, WithdrawnCard, movedAway } from './OutcomeCard';
-import { behindLine, cardPresses, hiddenSettling } from './press-words';
+import { CopyAge } from './CopyAge';
+import { behindLine, cardPresses, hiddenSettling, standsOver } from './press-words';
 import { QuestionCard } from './QuestionCard';
 
 export interface SessionSheetProps {
@@ -111,7 +112,9 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   }, [heldAttempt]);
   const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending').map((act) => act.id));
   const sendable = new Map([...memory.drafts].filter(([id]) => !awaiting.has(id)));
-  const plan = sendOf(model.open, sendable, host.by, COUNTING, tooLarge.questions);
+  // A question a press stands over (H7) is left out of Send as a too-large one is: its draft is kept, uncounted, unsent
+  const skip = pressed === null ? tooLarge.questions : new Set([...tooLarge.questions, ...model.open.filter((question) => standsOver(pressed.get(question.id))).map((question) => question.id)]);
+  const plan = sendOf(model.open, sendable, host.by, COUNTING, skip);
 
   // A Send takes the slot through the update (`startSend`), against the memory as it is when applied: a new one only
   // where none is held, one sent again only over the hold it was drawn for (`over`) while that hold failed or will get
@@ -128,7 +131,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
     land((current) => (over !== null && current.sending?.state === 'sending' && isKnown(over) ? current : startSend(current, lines, now, attempt, { drafts, over, targets })));
   };
   const free = held === null;
-  const send = () => free && plan.ids.length > 0 && run(sendOf(model.open, sendable, host.by, () => host.newKey(), tooLarge.questions).lines);
+  const send = () => free && plan.ids.length > 0 && run(sendOf(model.open, sendable, host.by, () => host.newKey(), skip).lines);
   const sendAgain = () => held !== null && (held.state === 'failed' || lost) && run(held.lines, held.attempt);
   const dismiss = (question: SheetQuestion) => free && run([{ v: 1, key: host.newKey(), kind: 'dismiss', id: question.id, by: host.by }]);
   const retract = (target: string) => free && run([{ v: 1, key: host.newKey(), kind: 'retract', target, by: host.by }]);
@@ -185,11 +188,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
 
   const content = (
     <>
-      {behind !== null && (
-        <p data-sheet-behind="" title={behind.title} className={`m-0 text-ui-sm text-fg-muted ${compact ? 'pb-1.5' : 'px-3 pt-3'}`}>
-          {behind.text}
-        </p>
-      )}
+      {behind !== null && <CopyAge text={behind.text} exact={behind.exact} className={compact ? 'pb-1.5' : 'px-3 pt-3'} />}
       {notes.length > 0 && (
         <div className={`flex flex-col gap-1.5 ${compact ? 'pb-1.5' : 'px-3 pt-3'}`}>
           {notes.map((act) => (
@@ -261,14 +260,14 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
     return (
       <section ref={root} data-sheet-session={model.session} data-density="compact" className="flex min-w-0 flex-col text-ui-sm text-fg">
         {content}
-        {!nothing && <div className="flex items-center justify-end gap-2 border-t border-border pt-2">{foot}</div>}
+        {(!nothing || !takes.takes) && <div className="flex items-center justify-end gap-2 border-t border-border pt-2">{foot}</div>}
       </section>
     );
   }
   return (
     <section ref={root} data-sheet-session={model.session} data-density="full" className="flex h-full min-h-0 flex-col bg-bg text-ui text-fg">
       <div data-sheet-scroll="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{content}</div>
-      {!nothing && (
+      {(!nothing || !takes.takes) && (
         <div data-sheet-foot="" className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-bg p-3">
           {foot}
         </div>

@@ -71,6 +71,14 @@ describe('SheetOverview with parts', () => {
     expect(rows().every((row) => !row.textContent?.includes('copy from'))).toBe(true);
   });
 
+  it('shows a part’s exact copy time at a press of its line', () => {
+    render(<SheetOverview sessions={[]} parts={[part('studio-0000000000a1', 'studio', { copy: copy({ heard: minutesAgo(60), listed: minutesAgo(120) }) })]} onOpen={() => {}} />);
+    const line = screen.getByRole('button', { name: 'studio · copy from 2h ago' });
+    fireEvent.click(line);
+    expect(line.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('[data-sheet-behind-exact]')!.textContent).toMatch(/\d/);
+  });
+
   it('says at the head a part is off or dropped, and its private count at the foot', () => {
     render(
       <SheetOverview
