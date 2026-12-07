@@ -46,25 +46,38 @@ import { CopyAge } from './CopyAge';
 import { behindLine, cardPresses, hiddenSettling, retractsOut, standsOver, targetsOf } from './press-words';
 import { QuestionCard } from './QuestionCard';
 
-export interface SessionSheetProps {
+interface SheetProps {
   model: SheetModel;
   memory: SheetMemory;
   onMemory(update: (current: SheetMemory) => SheetMemory): void; // applied to this session's memory as it is at commit; may be called after unmount
-  host: SheetHost | StoreSheetHost;
   focus?: { id: string; request: number } | null; // bring this question's card into view and put the keyboard on it; `request` grows with each ask
   density?: 'full' | 'compact';
   unavailable?: string | null; // why this surface cannot send now; drawn in place of Send
   live?: boolean | null; // whether a process holds the session (the consumer's summary's `live`; the model does not carry it); absent or null: not known
   tooLarge?: SheetTooLarge; // a remote view's stubs; absent: none (every local surface)
-  // H7 (Z7), for a store's host; a door's host gives none of them
-  machine?: StoreMachine; // whose sheet this is: its name in every sentence that names a Mac
-  presses?: readonly StorePress<SheetLine>[]; // the presses the host holds of this record, whoever made them (S4)
-  copy?: PartCopy; // what the part's copy says of itself (KS3, S14)
-  shown?: SheetShown; // what the sheet drew of the body the model was made from, handed back with a Send (S16)
-  settling?: ReadonlyMap<string, 'applied' | 'other'>; // by question id: a verdict the copy does not show yet (KS11)
-  sheetHref?: (session: string) => string; // the address of another sheet of the machine, by its id (S18): a note's link to the session a conversation moved on to; absent: no link
   inView?: boolean; // C9's E11: false while the surface stays mounted unseen, which unmounts each running preview; absent: in view
 }
+
+/** A sheet a door answers: as every mount of before H7. */
+export interface DoorSessionSheetProps extends SheetProps {
+  host: SheetHost;
+}
+
+/** H7 (Z7): a sheet drawn from a machine's copy, given a store's host. `shown` and `copy` are required: a press signs the
+ *  bounds of what was drawn, and a part that is off or read-only takes none. */
+export interface StoreSessionSheetProps extends SheetProps {
+  host: StoreSheetHost;
+  shown: SheetShown; // what the sheet drew of the body the model was made from (`sheetOfRecord`'s), handed back with a Send (S16)
+  copy: PartCopy; // what the part's copy says of itself (KS3, S14)
+  machine?: StoreMachine; // whose sheet this is: its name in every sentence that names a Mac; absent: "this Mac"
+  presses?: readonly StorePress<SheetLine>[]; // the presses the host holds of this record, whoever made them (S4)
+  settling?: ReadonlyMap<string, 'applied' | 'other'>; // by question id: a verdict the copy does not show yet (KS11)
+  sheetHref?: (session: string) => string; // the address of another sheet of the machine, by its id (S18): a note's link to the session a conversation moved on to; absent: no link
+}
+
+export type SessionSheetProps = DoorSessionSheetProps | StoreSessionSheetProps;
+
+const isStoreSheet = (props: SessionSheetProps): props is StoreSessionSheetProps => 'press' in props.host;
 
 const COUNTING = () => 'counting';
 const clock = () => Date.now(); // read when a Send is pressed, never while drawing // `sendOf` asked only for its count makes no key worth keeping
@@ -85,10 +98,17 @@ function useMinute(active: boolean): number {
   return now;
 }
 
-export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, machine, presses = NO_PRESSES, copy, shown, settling = NONE_SETTLING, sheetHref, inView = true }: SessionSheetProps) {
+export function SessionSheet(props: SessionSheetProps) {
+  const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true } = props;
+  const stored = isStoreSheet(props) ? props : null;
+  const machine = stored?.machine;
+  const presses = stored?.presses ?? NO_PRESSES;
+  const copy = stored?.copy;
+  const settling = stored?.settling ?? NONE_SETTLING;
+  const sheetHref = stored?.sheetHref;
   const root = useRef<HTMLElement>(null);
-  const store = 'press' in host ? host : null;
-  const door = 'press' in host ? null : host;
+  const store = stored?.host ?? null;
+  const door = stored === null ? (host as SheetHost) : null;
   const mac = machine?.name ?? S.thisMac;
   const takes = copy === undefined ? ({ takes: true } as const) : sheetTakes(copy);
   const now = useMinute(copy !== undefined);
@@ -98,11 +118,11 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   const retracting = door === null ? retractsOut(model.session, presses) : null;
   // a retract of a hidden dismissal whose arrival is not known: the press Send again sends (KS6), else null
   const retractUnknown = (key: string): string | null => retracting?.get(key) ?? null;
-  const stored = store !== null;
+  const onStore = store !== null;
   useEffect(() => {
-    const fold = (current: SheetMemory) => (stored ? reconcileStore(current, model, presses, mac) : reconcile(current, model));
+    const fold = (current: SheetMemory) => (onStore ? reconcileStore(current, model, presses, mac) : reconcile(current, model));
     if (fold(memory) !== memory) onMemory(fold);
-  }, [memory, model, onMemory, stored, presses, mac]);
+  }, [memory, model, onMemory, onStore, presses, mac]);
 
   // A request to show a card is used once, when its question is in the model.
   const focusId = focus?.id ?? null;
@@ -127,9 +147,11 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
     if (heldAttempt !== null) launchHeld(heldAttempt);
   }, [heldAttempt]);
   // A question an act of this surface is out on, which its card waits for: on a store's host only while the Send holds
-  // the slot, since its press then stands over the card, which offers its own acts
+  // the slot, or its host answered with a press the presses do not show yet, since its press then stands over the card,
+  // which offers its own acts
   const holding = new Set(held?.lines.map((line) => line.key) ?? []);
-  const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending' && (door !== null || holding.has(act.key))).map((act) => act.id));
+  const unseen = (act: SentAct) => act.press !== undefined && !presses.some((entry) => entry.key === act.press);
+  const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending' && (door !== null || holding.has(act.key) || unseen(act))).map((act) => act.id));
   const sendable = new Map([...memory.drafts].filter(([id]) => !awaiting.has(id)));
   // A question a press stands over (H7) is left out of Send as a too-large one is: its draft is kept, uncounted, unsent
   const skip = pressed === null ? tooLarge.questions : new Set([...tooLarge.questions, ...model.open.filter((question) => standsOver(pressed.get(question.id))).map((question) => question.id)]);
@@ -139,10 +161,22 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   // where none is held, one sent again only over the hold it was drawn for (`over`) while that hold failed or will get
   // no answer. Its call is prepared here and made once the memory holds it, so a press that lost the slot calls
   // nothing.
-  // On a store's host, what was drawn when the press is made: the bounds it signs (S16). A sheet handed no `shown` signs
-  // none, and its host refuses every answer and dismissal it is handed.
-  const drawn = shown ?? { keeper: model.keeper ?? model.session, keeperGen: model.keeperGen ?? 0, questions: {} };
-  const put = (lines: SheetLine[]): Promise<SheetPutResult> => ('press' in host ? host.press(model.session, lines, drawn).then((pressed) => putOfPressed(lines, pressed)) : host.send(model.session, lines));
+  // On a store's host, what was drawn when the press is made: the bounds it signs (S16). The press that carries the lines
+  // is kept on their acts (`settle`'s `press`). A press that rejects left nothing at the hub (`StoreSheetHost.press`): a
+  // refused put, its drafts kept, never a failed one offered again, whose retry would sign a new press over what is drawn
+  // then
+  const put = (lines: SheetLine[], carried: { press: string | null }): Promise<SheetPutResult> => {
+    if (stored === null) return door!.send(model.session, lines);
+    return stored.host.press(model.session, lines, stored.shown).then(
+      (pressed) => {
+        if (pressed.sent !== 'no') carried.press = pressed.press;
+        return putOfPressed(lines, pressed);
+      },
+      (error: unknown): SheetPutResult => ({ ok: false, why: 'refused', message: error instanceof Error ? error.message : String(error) }),
+    );
+  };
+  // the Sends of one session's sheet on one machine: two machines' sheets of one session id are two (clause 11)
+  const scope = machine === undefined ? model.session : `${machine.ref}/${model.session}`;
   const run = (lines: readonly SheetLine[], over: string | null = null) => {
     if (!takes.takes) return;
     const attempt = newAttempt();
@@ -150,7 +184,8 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
     const drafts = memory.drafts; // the drafts these lines were built from: what each act records as sent
     const targets = targetsOf(model, door === null ? presses : NO_PRESSES);
     const now = clock();
-    prepare(attempt, model.session, () => put([...lines]), (result) => land((current) => settle(current, attempt, result)));
+    const carried = { press: null as string | null };
+    prepare(attempt, scope, () => put([...lines], carried), (result) => land((current) => settle(current, attempt, result, carried.press)));
     land((current) => (over !== null && current.sending?.state === 'sending' && isKnown(over) ? current : startSend(current, lines, now, attempt, { drafts, over, targets })));
   };
   const free = held === null;

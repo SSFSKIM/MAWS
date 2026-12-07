@@ -11,7 +11,7 @@
 // reads' is the largest of those.
 import { isStoreStub, type StoreRead } from 'org-protocol';
 import type { TaskBody } from '@shared/task-store/body';
-import { BoardTaskSchema, readTakesFiles, setTakesDefer, setTakesDismiss, type BoardRead, type BoardTask } from './model';
+import { BoardTaskSchema, readTakesFiles, readTakesLinks, setTakesDefer, setTakesDismiss, type BoardRead, type BoardTask } from './model';
 import type { BoardStub } from './presses';
 
 /** A part's reads, what the board offers of each task, and what the part says of itself. */
@@ -21,7 +21,7 @@ export type CopiedBoard = {
   stubs: BoardStub[]; // `blocking` where the record's envelope carries a notice (S13)
   unread: number; // records that are neither a task this build reads nor a stub: left out, and counted
   wakesMaws: boolean; // the records' `wakesMaws`, one for the machine as of its sync; false where none says
-  card(task: string): { task: BoardTask; seq: number; set?: number; files: boolean } | { stub: BoardStub } | 'none';
+  card(task: string): { task: BoardTask; seq: number; set?: number; files: boolean; links: boolean } | { stub: BoardStub } | 'none';
 };
 
 const isObj = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -29,7 +29,10 @@ const isObj = (value: unknown): value is Record<string, unknown> => typeof value
 /**
  * M3. A part's reads from the records of kind `task` the copy holds for one machine, and that kind's status. The reads
  * carry `defers` and `dismisses` where the set's reader prints them (B8's `BoardReadSchema`), without which Later never
- * draws; what a card offers stays the host's (S14). A card's `files` is `readTakesFiles(set, true)`.
+ * draws; what a card offers stays the host's (S14). A card's `files` is `readTakesFiles(set, true)`, and its `links`
+ * `readTakesLinks(set, true)`: a machine's record from a reader of SET_LINKS or more names the task's linked copies among
+ * its bytes (H3's `taskRecord`, B9's J11), so the hub holds what a link opens, as a door's read that says it gives
+ * linked copies.
  */
 export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body'>[], status: { on: boolean; readOnly: boolean; set: number | null }): CopiedBoard {
   const tasks: BoardTask[] = [];
@@ -58,6 +61,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
     ...(setTakesDismiss(set) && { dismisses: true as const }),
   });
   const files = readTakesFiles(set, true);
+  const links = readTakesLinks(set, true);
   return {
     board: readOf(tasks.filter((task) => task.state === 'open')),
     closed: readOf(tasks.filter((task) => task.state !== 'open')),
@@ -68,7 +72,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
       const stub = stubs.find((entry) => entry.id === id);
       if (stub !== undefined) return { stub };
       const task = tasks.find((entry) => entry.id === id);
-      return task === undefined ? 'none' : { task, seq: task.agentSeq, ...(set !== undefined && { set }), files };
+      return task === undefined ? 'none' : { task, seq: task.agentSeq, ...(set !== undefined && { set }), files, links };
     },
   };
 }

@@ -4,10 +4,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
+import type { SheetShown } from '@shared/sheet/store-host';
 import type { PartCopy, PressStanding, StoreMachine, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
 import { EMPTY_MEMORY, type SentAct, type SheetMemory } from './memory';
-import { SessionSheet, type SessionSheetProps } from './SessionSheet';
+import { SessionSheet, type StoreSessionSheetProps } from './SessionSheet';
 import { SheetStubView } from './SheetStubView';
 import { fixtureHost } from './test-support/fixture-host';
 import { pinModel } from './test-support/pin';
@@ -25,9 +26,12 @@ const copy = (extra: Partial<PartCopy> = {}): PartCopy => ({ listed: minutesAgo(
 const Q2: SheetLine = { v: 1, key: 'desk-0001', kind: 'answer', id: 'q2', revision: 1, picks: ['Yes'], text: '', by: 'desk' };
 const press = (standing: PressStanding, lines: SheetLine[] | null = [Q2], key = 'press-1'): StorePress<SheetLine> => ({ key, record: MODEL.session, recorded: at, lines, standing });
 
-function sheet(model: SheetModel, props: Partial<SessionSheetProps> = {}, memory: SheetMemory = EMPTY_MEMORY) {
+/** What a sheet drew of a model's body, as `sheetOfRecord` gives it: each open question at its revision, under a digest. */
+const shownOf = (model: SheetModel): SheetShown => ({ keeper: model.keeper ?? model.session, keeperGen: model.keeperGen ?? 0, questions: Object.fromEntries(model.open.map((question) => [question.id, { revision: question.revision, digest: '0'.repeat(64) }])) });
+
+function sheet(model: SheetModel, props: Partial<Omit<StoreSessionSheetProps, 'host'>> = {}, memory: SheetMemory = EMPTY_MEMORY) {
   const host = storeSheetHost();
-  const view = render(<SessionSheet model={model} memory={memory} onMemory={() => {}} host={host} machine={STUDIO} copy={copy()} {...props} />);
+  const view = render(<SessionSheet model={model} memory={memory} onMemory={() => {}} host={host} machine={STUDIO} copy={copy()} shown={shownOf(model)} {...props} />);
   return { ...view, host };
 }
 const cardOf = (id: string) => document.querySelector<HTMLElement>(`[data-sheet-question="${id}"]`)!;
@@ -88,12 +92,12 @@ describe('a press and the card’s answer', () => {
   });
 
   it('keeps a draft a press stands over out of Send, drawn as neither the card nor the count, and gives it back when the press is gone', () => {
-    const view = render(<SessionSheet model={TWO} memory={drafts} onMemory={() => {}} host={storeSheetHost()} machine={STUDIO} copy={copy()} presses={[otherPage]} />);
+    const view = render(<SessionSheet model={TWO} memory={drafts} onMemory={() => {}} host={storeSheetHost()} machine={STUDIO} copy={copy()} shown={shownOf(TWO)} presses={[otherPage]} />);
     expect(within(cardOf('q4')).getByText(W.waitingFor('studio'))).toBeTruthy();
     expect(within(cardOf('q4')).queryByRole('radio')).toBeNull();
     expect((within(cardOf('q5')).getByRole('checkbox', { name: /Tidal restrictions/ }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('button', { name: /^Send/ }).textContent).toBe('Send 1 answer'); // q5's alone
-    view.rerender(<SessionSheet model={TWO} memory={drafts} onMemory={() => {}} host={storeSheetHost()} machine={STUDIO} copy={copy()} presses={[]} />);
+    view.rerender(<SessionSheet model={TWO} memory={drafts} onMemory={() => {}} host={storeSheetHost()} machine={STUDIO} copy={copy()} shown={shownOf(TWO)} presses={[]} />);
     expect((within(cardOf('q4')).getByRole('radio', { name: /Keep the longer route/ }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('button', { name: /^Send/ }).textContent).toBe('Send 2 answers');
   });
@@ -170,7 +174,7 @@ describe('what a part takes (S14, KS10)', () => {
     let saved = 0;
     const host = { ...storeSheetHost(), saveImage: () => ((saved += 1), Promise.resolve({ ok: true as const, path: 'uploads/x.png' })) };
     const paste = (part: PartCopy) => {
-      render(<SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} machine={STUDIO} copy={part} />);
+      render(<SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} machine={STUDIO} copy={part} shown={shownOf(MODEL)} />);
       const image = new File([new Uint8Array([1])], 'a.png', { type: 'image/png' });
       fireEvent.paste(within(cardOf('q2')).getByRole('textbox'), { clipboardData: { files: [image], types: ['Files'] } });
     };
@@ -245,5 +249,21 @@ describe('a sheet too large to send (KS13)', () => {
     expect(stub.textContent).toContain('Winter timetable import');
     expect(stub.textContent).toContain('Too large to show here. Open it on studio.');
     expect(within(stub).queryByRole('button')).toBeNull();
+  });
+});
+
+// A mount of a store's host names what the sheet drew and the part's copy (the typecheck holds it): without `shown` a
+// press would sign no bounds and every answer be refused; without `copy` a part off or read-only would read as taking
+describe('a store’s host and its props', () => {
+  it('takes no store’s host without `shown` and `copy`, and a door’s host without either', () => {
+    const host = storeSheetHost();
+    // @ts-expect-error -- `shown` and `copy` are missing
+    const neither = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} />;
+    // @ts-expect-error -- `shown` is missing
+    const noShown = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} copy={copy()} />;
+    // @ts-expect-error -- `copy` is missing
+    const noCopy = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={host} shown={shownOf(MODEL)} />;
+    const door = <SessionSheet model={MODEL} memory={EMPTY_MEMORY} onMemory={() => {}} host={fixtureHost()} />;
+    expect([neither, noShown, noCopy, door].every((element) => element.type === SessionSheet)).toBe(true);
   });
 });

@@ -85,6 +85,23 @@ describe('sheetOfRecord', () => {
     expect(copied.model.sent.map((entry) => [entry.key, entry.state])).toEqual([['page-1401a001', 'accepted'], ['page-1401a002', 'stale'], ['page-1401d003', 'closed']]);
   });
 
+  it('strikes the line a retract took back, while the lagging body still carries it; one too late strikes nothing', () => {
+    const m = model('batch'); // q1 and q2 queued, q3 hidden
+    const retracts = (verdict: 'retracted' | 'too-late') =>
+      answered('press-0001', {
+        'page-1401r001': { verdict, kind: 'retract', at: AT, target: 'page-1401a001' },
+        'page-1401r003': { verdict, kind: 'retract', at: AT, target: 'page-1401d003' },
+      });
+    const took = sheet(sheetOfRecord(recordOf(m), [pressOf(m.session, retracts('retracted'))]));
+    expect(took.model.open.find((question) => question.id === 'q1')!.queued).toBeUndefined(); // no Take back nor Edit on it
+    expect(took.model.hidden).toEqual([{ id: 'q3', key: 'page-1401d003' }]);
+    expect(took.settling).toEqual(new Map([['q3', 'other']])); // the hidden row is updating, with no Take back
+    expect(took.model.sent.some((entry) => entry.key === 'page-1401a001' || entry.key === 'page-1401d003')).toBe(false);
+    const late = sheet(sheetOfRecord(recordOf(m), [pressOf(m.session, retracts('too-late'))]));
+    expect(late.model.open.find((question) => question.id === 'q1')!.queued?.key).toBe('page-1401a001');
+    expect(late.settling.size).toBe(0);
+  });
+
   it('reads only the presses of its own record', () => {
     const m = model('batch');
     const fate = answered('press-0001', { 'page-1401a002': { verdict: 'stale', kind: 'answer', at: AT, id: 'q2', current: 2 } });

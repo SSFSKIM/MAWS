@@ -20,6 +20,9 @@ export interface SentAct {
   note: string | null; // what the sheet's head says of it: an act that came second, a retract too late
   header?: string; // H7's KS12: its question's header as drawn when sent, which a note names once the question is gone
   successor?: string; // H7's KS12: the session a conversation moved on to, where a press's `fell-back` receipt names it
+  // H7: on a store's host, the press its host answered `recorded` or `unknown` with, until the host's presses show it:
+  // its question waits meanwhile, so it is not sent again under a new key (`seenPresses` lets it go)
+  press?: string;
 }
 
 export interface SheetMemory {
@@ -203,11 +206,16 @@ const RELEASED: readonly string[] = ['refused', 'no-sheet', 'unavailable'];
  * Sent: nothing is held, and what became of each act is the model's to say (S15). Refused, no sheet, or no door:
  * nothing was appended and the same lines would be refused again, so the hold is released, every draft kept (one a late
  * image waits beside joins it again), and the reason stands as a note. Busy, failed: the same lines are held to be sent
- * again, keys and all.
+ * again, keys and all. `press` (H7): on a store's host, the press that carries the lines, which each of their acts names
+ * until the host's presses show it.
  */
-export function settle(memory: SheetMemory, attempt: string, result: SheetPutResult): SheetMemory {
+export function settle(memory: SheetMemory, attempt: string, result: SheetPutResult, press: string | null = null): SheetMemory {
   const held = memory.sending;
   if (held === null || held.attempt !== attempt || held.state !== 'sending') return memory;
+  if (result.ok && press !== null) {
+    const keys = new Set(held.lines.map((line) => line.key));
+    return { ...memory, sending: null, acts: memory.acts.map((act) => (keys.has(act.key) && act.state === 'sending' ? { ...act, press } : act)) };
+  }
   if (result.ok) return { ...memory, sending: null };
   const keys = new Set(held.lines.map((line) => line.key));
   if (!RELEASED.includes(result.why)) {
@@ -363,11 +371,28 @@ export function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: re
   return { ...memory, acts: made.length === 0 ? memory.acts : [...memory.acts, ...made], folded: new Set([...(memory.folded ?? []), ...seen, ...made.map((act) => act.key)]) };
 }
 
-/** A store's sheet's memory against its model and its host's presses: each act's header kept, what ended, what the
- *  verdicts no act holds make, then `reconcile`'s store mode. Answers the same memory when nothing changed. */
+/** Each act whose press the host's presses now show lets that press go: from then on the press stands over its card, or
+ *  its verdict settles the act, and a press the hub later erases holds nothing back. */
+export function seenPresses(memory: SheetMemory, presses: readonly StorePress<SheetLine>[]): SheetMemory {
+  const shown = (act: SentAct) => act.press !== undefined && presses.some((entry) => entry.key === act.press);
+  if (!memory.acts.some(shown)) return memory;
+  return {
+    ...memory,
+    acts: memory.acts.map((act) => {
+      if (!shown(act)) return act;
+      const rest = { ...act };
+      delete rest.press;
+      return rest;
+    }),
+  };
+}
+
+/** A store's sheet's memory against its model and its host's presses: each act's header kept, each press now shown let
+ *  go, what ended, what the verdicts no act holds make, then `reconcile`'s store mode. Answers the same memory when
+ *  nothing changed. */
 export function reconcileStore(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now = Date.now()): SheetMemory {
   // headers kept before `reconcile` drops a question that left, and after it lists one newly drawn
-  return withHeaders(reconcile(foldVerdicts(endPresses(withHeaders(memory), model, presses, mac), model, presses, mac, now), model, { mac }));
+  return withHeaders(reconcile(foldVerdicts(endPresses(seenPresses(withHeaders(memory), presses), model, presses, mac), model, presses, mac, now), model, { mac }));
 }
 
 /** The person closed a note on a store's sheet: as `closeNote`, and its key is not noted again for the page's life. */
