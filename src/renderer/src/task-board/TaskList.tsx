@@ -156,12 +156,12 @@ function Chooser({ rowKey, chosen, onRow, hrefOf, children }: { rowKey: string; 
 
 // H7's KS1: a row's Mac, where the board has more than one part, first among its second line's parts and the last to
 // give way: the age gives way first, then who asked
-function MacName({ name }: { name: string | null }) {
+function MacName({ name, alone = false }: { name: string | null; alone?: boolean }) {
   if (name === null) return null;
   return (
     <span className="flex-none" data-task-mac="">
       <span className="text-fg">{name}</span>
-      <span aria-hidden="true"> · </span>
+      {!alone && <span aria-hidden="true"> · </span>}
     </span>
   );
 }
@@ -177,7 +177,7 @@ function StubItem({ stub, rowKey, machine, mac, chosen, onRow, hrefOf }: { stub:
         </span>
         {mac !== null && (
           <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm text-fg-muted">
-            <MacName name={mac} />
+            <MacName name={mac} alone />
           </span>
         )}
       </Chooser>
@@ -191,7 +191,7 @@ const joined = (parts: readonly (string | null)[]) => parts.filter((part): part 
 // first, wholly, then who asked; the due date and a Later row's day (B8's K47, a day of another year written with its
 // year) never shrink, so they stay whole on the list's edge
 // (H7's KS1, KS4: a row's Mac first, where the board has more than one part; a task the owner already closed by a press
-// says so in its age's place)
+// says so in its age's place, and those words stay whole: who asked gives way to them)
 function OpenSecond({ task, now, mac = null, waiting = null }: { task: BoardTask; now: number; mac?: string | null; waiting?: string | null }) {
   const due = dueOf(task.due, now);
   const from = subagentOf(task);
@@ -202,7 +202,7 @@ function OpenSecond({ task, now, mac = null, waiting = null }: { task: BoardTask
       <span className="mr-2 min-w-0 truncate" data-task-who="">
         {joined([projectOf(task), askerName(task), from === null ? null : W.from(from), W.states[stateWord(task.target)]])}
       </span>
-      <span data-task-age="" data-task-awaiting={waiting === null ? undefined : ''} className="ml-auto min-w-0 shrink-[1000] truncate tabular-nums">
+      <span data-task-age="" data-task-awaiting={waiting === null ? undefined : ''} className={waiting === null ? 'ml-auto min-w-0 shrink-[1000] truncate tabular-nums' : 'ml-auto flex-none tabular-nums'}>
         {waiting ?? W.createdAge(ageOf(task.createdAt, now))}
       </span>
       {due !== null && (
