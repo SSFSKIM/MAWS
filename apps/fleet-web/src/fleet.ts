@@ -15,6 +15,7 @@ import type { SiteInfo } from '../worker/site-info';
 import { readSiteInfo } from './site';
 import { AccessEnded, StoreClient, StoreRefused, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
 import { LiveCopy } from './store/copy';
+import { PlacesState } from './places/state';
 import { pressing, type Pressing } from './store/press';
 import { closeShown, memoryPushMarks, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
 import { memoryGrants, type GrantStore } from './sw/grant';
@@ -26,7 +27,7 @@ export type FleetView =
   | { at: 'failed'; reason: Failure }
   /** `pushNote`: a sign-out could not drop this browser's notifications at the hub, so some may still arrive. */
   | { at: 'gate'; me: Me; pairing: PairingController; signingIn: boolean; refusal: SignInError | null; pushNote: boolean }
-  | { at: 'signed-in'; me: Me; session: FleetSession; copy: LiveCopy; acts: Pressing; push: PushController; signingOut: boolean }
+  | { at: 'signed-in'; me: Me; session: FleetSession; copy: LiveCopy; acts: Pressing; places: PlacesState; push: PushController; signingOut: boolean }
   | { at: 'not-ended'; me: Me; trying: boolean }
   | { at: 'another-identity'; me: Me };
 
@@ -193,6 +194,8 @@ export class FleetController {
       case 'signed-in': {
         const copy = new LiveCopy(ready.client, { ended: () => this.#lost('ended'), log: this.deps.log });
         const acts = pressing({ client: ready.client, session: atStart.session, copy });
+        // Goes with the copy: when it stops, what the places keep is dropped.
+        const places = new PlacesState({ copy, acts, client: ready.client, frameOrigin: ready.site.frames });
         // Registered only under a session, at each start of one (D11).
         const push = new PushController({
           env: this.deps.push,
@@ -204,7 +207,7 @@ export class FleetController {
           before: this.#pushRetired,
           log: this.deps.log,
         });
-        this.#set({ at: 'signed-in', me, session: atStart.session, copy, acts, push, signingOut: false });
+        this.#set({ at: 'signed-in', me, session: atStart.session, copy, acts, places, push, signingOut: false });
         copy.start();
         void push.start();
         return;

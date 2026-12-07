@@ -8,7 +8,7 @@ import { partsOf, unitPresses } from './parts';
 
 const kind = (name: string, status: StoreIndexKind['status'], extra: Partial<StoreIndexKind> = {}): StoreIndexKind =>
   ({ kind: name, form: 'whole', records: [], listed: '2026-12-05T09:00:00.000Z', status, private: 2, ...extra }) as StoreIndexKind;
-const machine = (ref: string, changes: Partial<MachineCopy> = {}): MachineCopy => ({ ref, name: ref.slice(2), store: true, heard: '2026-12-05T10:00:00.000Z', silent: false, kinds: [], presses: [], ...changes });
+const machine = (ref: string, changes: Partial<MachineCopy> = {}): MachineCopy => ({ ref, name: ref.slice(2), store: true, indexed: true, heard: '2026-12-05T10:00:00.000Z', silent: false, kinds: [], presses: [], ...changes });
 
 describe('the parts of a kind', () => {
   it('are the machines that serve the store, each with its copy of the kind: its list’s time, its last call, gone, and its status and private count', () => {

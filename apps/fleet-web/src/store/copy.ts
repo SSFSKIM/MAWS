@@ -36,7 +36,8 @@ import {
 import type { PressStanding } from '@shared/store-host/host';
 import { AccessEnded, StoreRefused, type FeedSocket, type StoreClient } from './client';
 
-export type MachineCopy = { ref: string; name: string; store: boolean; heard: string | null; silent: boolean; kinds: StoreIndexKind[]; presses: StorePressSummary[] };
+/** `indexed`: the machine's index has been read, so `kinds` and `presses` are its, not yet-unknown. */
+export type MachineCopy = { ref: string; name: string; store: boolean; indexed: boolean; heard: string | null; silent: boolean; kinds: StoreIndexKind[]; presses: StorePressSummary[] };
 
 export interface StoreCopy {
   machines(): MachineCopy[];
@@ -530,7 +531,7 @@ export class LiveCopy implements StoreCopy {
       const held = this.#held.get(ref);
       if (held === undefined) return [];
       const { machine, index } = held;
-      return [{ ...machine, heard: index?.heard ?? null, silent: index?.silent ?? false, kinds: index?.kinds ?? [], presses: index?.presses ?? [] }];
+      return [{ ...machine, indexed: index !== null, heard: index?.heard ?? null, silent: index?.silent ?? false, kinds: index?.kinds ?? [], presses: index?.presses ?? [] }];
     });
     for (const listener of [...this.#listeners]) listener();
   }

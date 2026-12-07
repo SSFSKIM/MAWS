@@ -35,7 +35,7 @@ function rig(status: StoreIndexKind['status'] | null = { on: true, readOnly: fal
   const machines = (): MachineCopy[] =>
     state.gone
       ? []
-      : [{ ref: M, name: 'studio', store: true, heard: null, silent: false, presses: [], kinds: state.status ? [{ kind: 'task', form: 'whole', records: [], listed: '2026-12-05T10:00:00.000Z', status: state.status, private: 0 }] : [] }];
+      : [{ ref: M, name: 'studio', store: true, indexed: true, heard: null, silent: false, presses: [], kinds: state.status ? [{ kind: 'task', form: 'whole', records: [], listed: '2026-12-05T10:00:00.000Z', status: state.status, private: 0 }] : [] }];
   const host = storeBoardHost({
     machine: M,
     copy: { machines, records: () => state.records, presses: () => state.presses, bytesUrl: (m, kind, record, sha) => `/api/store/m/${m}/bytes/${sha}?kind=${kind}&record=${record}` },

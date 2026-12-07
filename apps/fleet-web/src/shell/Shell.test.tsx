@@ -1,17 +1,18 @@
 // @vitest-environment happy-dom
-// The shell (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5; ux-wave's answers 1, 2, 4 to 6 and 10),
-// drawn over a stand-in copy: a place lists the Macs serving the store, a sleeping one with the time of its copy and an
-// awake one with none, and no count; one sidebar wide and a foot bar narrow, hidden inside a record, where the bar's way
-// back serves; an address no place claims leads to Tasks; the Band says only that the page is not connected; the
-// notifications' ask is a row shown once; a notification's tap moves the open page to its address. The breakpoint and the
-// touch rules are measured in a browser (e2e/shell.spec.ts).
+// The shell (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5, M7b; ux-wave's answers 1, 2, 4 to 6
+// and 10), drawn over a stand-in copy: Tasks is the Task Board of every Mac serving the store and Questions the sheet's
+// overview, each drawing a Mac behind by H7's rule; one sidebar wide and a foot bar narrow, hidden inside a record,
+// where the bar's way back serves; an address no place claims leads to Tasks; the Band says only that the page is not
+// connected; the notifications' ask is a row shown once; a notification's tap moves the open page to its address. The
+// breakpoint and the touch rules are measured in a browser (e2e/shell.spec.ts), the places with a hub's copy in
+// e2e/places.spec.ts.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PushController, PushState } from '../push/push';
 import type { LiveCopy, MachineCopy } from '../store/copy';
 import { OPEN_MESSAGE } from '../sw/handlers';
+import { PlacesState } from '../places/state';
 import { NOTIFY } from './copy';
-import { ASLEEP_MS } from './places';
 import { Router, type WorkerMessages } from './router';
 import { Shell } from './Shell';
 
@@ -19,17 +20,18 @@ const NOW = Date.now();
 const iso = (ms: number) => new Date(ms).toISOString();
 const kind = (name: string, listed: string) => ({ kind: name, listed, status: { on: true, readOnly: false, set: null }, private: 0, form: 'whole' as const, records: [] });
 
-const AWAKE: MachineCopy = { ref: 'awakeRef0000000000', name: 'studio', store: true, heard: iso(NOW - 60_000), silent: false, kinds: [kind('task', iso(NOW - 60_000))], presses: [] };
+const AWAKE: MachineCopy = { ref: 'awakeRef0000000000', name: 'studio', store: true, indexed: true, heard: iso(NOW - 60_000), silent: false, kinds: [kind('task', iso(NOW - 60_000))], presses: [] };
 const ASLEEP: MachineCopy = {
   ref: 'asleepRef000000000',
   name: 'laptop',
   store: true,
+  indexed: true,
   heard: iso(NOW - 2 * 3_600_000),
   silent: false,
   kinds: [kind('task', iso(NOW - 3 * 3_600_000)), kind('question', iso(NOW - 2 * 3_600_000))],
   presses: [],
 };
-const OFF_STORE: MachineCopy = { ref: 'offRef000000000000', name: 'old-mini', store: false, heard: null, silent: false, kinds: [], presses: [] };
+const OFF_STORE: MachineCopy = { ref: 'offRef000000000000', name: 'old-mini', store: false, indexed: false, heard: null, silent: false, kinds: [], presses: [] };
 
 function fakeCopy(machines: MachineCopy[]) {
   const listeners = new Set<() => void>();
@@ -38,6 +40,8 @@ function fakeCopy(machines: MachineCopy[]) {
     machines: () => machines,
     feedDown: () => down,
     records: () => [],
+    presses: () => [],
+    live: () => true,
     fate: () => null,
     bytesUrl: () => '',
     subscribe: (listener: () => void) => {
@@ -101,7 +105,8 @@ function draw(options: { at?: string; machines?: MachineCopy[]; push?: PushState
   router = new Router(window, worker);
   const copy = fakeCopy(options.machines ?? [AWAKE, ASLEEP, OFF_STORE]);
   const push = fakePush(options.push ?? { kind: 'on', kinds: ['task', 'question'] }, options.outcome);
-  render(<Shell router={router} copy={copy.copy} push={push.push} email="owner@example.com" signingOut={options.signingOut ?? false} onSignOut={options.onSignOut ?? (() => {})} />);
+  const places = new PlacesState({ copy: copy.copy, acts: {} as never, client: {} as never, frameOrigin: 'https://frames.test' });
+  render(<Shell router={router} copy={copy.copy} places={places} push={push.push} email="owner@example.com" signingOut={options.signingOut ?? false} onSignOut={options.onSignOut ?? (() => {})} />);
   return { worker, copy, push };
 }
 
@@ -117,41 +122,33 @@ afterEach(() => {
 });
 
 describe('a place', () => {
-  it('lists each Mac serving the store by its name, a sleeping one with the time of its copy and an awake one with none', () => {
+  it('draws Tasks as the Task Board of every Mac serving the store, a Mac whose copy is behind saying the time of its copy', () => {
     draw({ at: '/tasks' });
-    const rows = within(screen.getByTestId('machines')).getAllByRole('listitem');
-    expect(rows.map((row) => row.getAttribute('data-machine'))).toEqual([AWAKE.ref, ASLEEP.ref]);
-    expect(rows[0].textContent).toBe('studio');
-    expect(rows[1].textContent).toBe('laptopcopy from 3h ago');
-    // exact on a press
-    fireEvent.click(within(rows[1]).getByRole('button'));
-    expect(rows[1].textContent).not.toContain('ago');
-    expect(within(rows[1]).getByRole('button').textContent).toMatch(/^copy from .*\d/);
+    expect(document.querySelector('[data-task-board]')).not.toBeNull();
+    // the hub last heard laptop two hours ago (H7's `copyBehind`); its list of tasks is three hours old
+    expect(document.body.textContent).toContain('laptop · copy from 3');
+    expect(document.body.textContent).not.toContain('studio · copy from');
   });
 
-  it('takes the time of its own kind’s copy, and Questions lists the same Macs', () => {
+  it('draws Questions as the sheet’s overview of the same Macs, each with its own kind’s copy', () => {
     draw({ at: '/questions' });
-    expect(screen.getByText('copy from 2h ago')).toBeTruthy();
+    expect(document.body.textContent).toContain('laptop · copy from 2');
   });
 
-  it('draws a Mac as asleep only once the hub last heard it more than ten minutes ago', () => {
-    const justNow = { ...AWAKE, heard: iso(NOW - ASLEEP_MS + 30_000) };
-    const gone = { ...AWAKE, ref: 'goneRef00000000000', name: 'gone', heard: iso(NOW - ASLEEP_MS - 30_000) };
-    draw({ at: '/tasks', machines: [justNow, gone] });
-    expect(screen.getAllByRole('listitem').map((row) => row.hasAttribute('data-asleep'))).toEqual([false, true]);
-  });
-
-  it('lists the one Mac `?machine=` names, and leads back to all where it names none', () => {
-    draw({ at: `/tasks?machine=${ASLEEP.ref}` });
-    expect(screen.getAllByRole('listitem').map((r) => r.getAttribute('data-machine'))).toEqual([ASLEEP.ref]);
+  it('draws the overview of the one Mac `?machine=` names, and leads back to all where it names none', () => {
+    draw({ at: `/questions?machine=${ASLEEP.ref}` });
+    expect(document.body.textContent).toContain('laptop · copy from 2');
     cleanup();
-    draw({ at: '/tasks?machine=nobodyRef000000000' });
-    fireEvent.click(screen.getByRole('link', { name: 'All Macs' }));
-    expect(location.pathname + location.search).toBe('/tasks');
+    draw({ at: '/questions?machine=nobodyRef000000000' });
+    fireEvent.click(screen.getByRole('link', { name: 'All questions' }));
+    expect(location.pathname + location.search).toBe('/questions');
   });
 
   it('says so where no Mac serves the store', () => {
     draw({ at: '/tasks', machines: [OFF_STORE] });
+    expect(screen.getByText('No Mac shares its tasks and questions with Fleet yet.')).toBeTruthy();
+    cleanup();
+    draw({ at: '/questions', machines: [OFF_STORE] });
     expect(screen.getByText('No Mac shares its tasks and questions with Fleet yet.')).toBeTruthy();
   });
 });
@@ -181,7 +178,6 @@ describe('wide and narrow', () => {
     expect(document.querySelector('[data-fleet-foot]')).toBeNull();
     const where = screen.getByRole('navigation', { name: 'Where you are' });
     expect(where.textContent).toBe('Tasks/laptop');
-    expect(screen.getByTestId('record-pending').textContent).toBe('Fleet cannot show tasks yet. This task will open here when it can.');
     fireEvent.click(within(where).getByRole('link', { name: 'Tasks' }));
     expect(location.pathname).toBe('/tasks');
     expect(document.querySelector('[data-fleet-foot]')).not.toBeNull();
@@ -204,7 +200,7 @@ describe('an address no place claims', () => {
     expect(screen.getByTestId('elsewhere').textContent).toContain('Nothing at this address');
     fireEvent.click(screen.getByRole('link', { name: 'Go to Tasks' }));
     expect(location.pathname).toBe('/tasks');
-    expect(screen.getByTestId('machines')).toBeTruthy();
+    expect(document.querySelector('[data-task-board]')).not.toBeNull();
   });
 
   it('reads `/` as Tasks', () => {
@@ -216,11 +212,13 @@ describe('an address no place claims', () => {
 describe('the Band', () => {
   it('shows only while the page is not connected', () => {
     const { copy } = draw({ at: '/tasks' });
-    expect(screen.queryByRole('status')).toBeNull();
+    const band = () => document.querySelector('[data-fleet-band]');
+    expect(band()).toBeNull();
     act(() => copy.setDown(true));
-    expect(screen.getByRole('status').textContent).toBe('Not connected to the hub. Fleet keeps trying, and shows what it read last.');
+    expect(band()?.getAttribute('role')).toBe('status');
+    expect(band()?.textContent).toBe('Not connected to the hub. Fleet keeps trying, and shows what it read last.');
     act(() => copy.setDown(false));
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(band()).toBeNull();
   });
 });
 

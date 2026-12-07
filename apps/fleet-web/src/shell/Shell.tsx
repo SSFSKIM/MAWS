@@ -9,6 +9,7 @@
 import { AlertDialog, DropdownMenu } from 'radix-ui';
 import { useState, useSyncExternalStore } from 'react';
 import { GLYPH_BUTTON, NamedGlyph } from '../../../../src/renderer/src/ui/glyph';
+import type { PlacesState } from '../places/state';
 import type { PushController, PushState } from '../push/push';
 import type { LiveCopy } from '../store/copy';
 import { ShellContext, type ShellReads } from './context';
@@ -18,7 +19,7 @@ import { PageLink } from './link';
 import { PLACES, placeOf, SHELL_WIDE_PX, type Place, type RecordContext } from './places';
 import type { Router } from './router';
 
-export type ShellProps = { router: Router; copy: LiveCopy; push: PushController; email: string; signingOut: boolean; onSignOut(): void };
+export type ShellProps = { router: Router; copy: LiveCopy; places: PlacesState; push: PushController; email: string; signingOut: boolean; onSignOut(): void };
 
 const WIDE = `(min-width: ${SHELL_WIDE_PX}px)`;
 const subscribeWide = (changed: () => void) => {
@@ -219,7 +220,7 @@ function Elsewhere() {
   );
 }
 
-export function Shell({ router, copy, push, ...menu }: ShellProps) {
+export function Shell({ router, copy, places, push, ...menu }: ShellProps) {
   const route = useSyncExternalStore(router.subscribe, router.route);
   const wide = useSyncExternalStore(subscribeWide, isWide);
   const down = useSyncExternalStore(copy.subscribe, copy.feedDown);
@@ -229,7 +230,7 @@ export function Shell({ router, copy, push, ...menu }: ShellProps) {
   const [askPressed, setAskPressed] = useState(false);
   const place = placeOf(route);
   const record = place?.record(route) ?? null;
-  const reads: ShellReads = { copy, go: router.go };
+  const reads: ShellReads = { copy, places, go: router.go };
   // Gone once a sign-out begins: the notifications it retires are not to be turned on again under it.
   const asking = !menu.signingOut && askOpen && place === PLACES[0] && record === null && (askPressed || pushState.kind === 'off');
   return (

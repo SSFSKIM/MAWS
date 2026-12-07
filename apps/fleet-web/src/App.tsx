@@ -77,6 +77,6 @@ export function App() {
     case 'another-identity':
       return <AnotherIdentity email={view.me.member.email} onTry={() => void fleet.start()} />;
     case 'signed-in':
-      return <Shell router={router} copy={view.copy} push={view.push} email={view.me.member.email} signingOut={view.signingOut} onSignOut={() => void fleet.signOut()} />;
+      return <Shell router={router} copy={view.copy} places={view.places} push={view.push} email={view.me.member.email} signingOut={view.signingOut} onSignOut={() => void fleet.signOut()} />;
   }
 }
