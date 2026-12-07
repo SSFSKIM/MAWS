@@ -18,6 +18,9 @@
 // nothing. Against an endpoint that does not list `rl2.sheet-cards`, the page asks nothing of the sheet and the cards
 // are answered as cards.spec.ts answers them. The question sheet's C9 (its MAWS plan's M3, §8.4, E9; L11): a question whose
 // options' previews are HTML mockups draws each as its text under the sheet's sentence, makes no frame, and is answered.
+// Its Track V (M7, E8; L11, §I6 row 25): a question with a picture and a recording placed in its context and a second
+// recording in its list draws each recording as its name and the sentence, styled as the file part draws it, the picture
+// as the chip whose row asks for its body, asks the machine for no recording's bytes, and is answered.
 //
 // The harness is MAWS's own TypeScript, loaded through Vite's module runner as cards.spec.ts loads it.
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -27,6 +30,7 @@ import { expect, test, type Browser, type BrowserContext, type CDPSession, type 
 import { runnerImport } from 'vite';
 import { fixtureSession, SHEET_FIXTURES } from '../../../test/support/sheet-records';
 import { CONTEXT_BLOCK, dashboardQuestion, MARKDOWN_BLOCK, MOCKUPS, settingsQuestion } from '../../../test/support/sheet-html';
+import { PLACED, PATHS, placedFiles, placedQuestion, SHEET_MEDIA } from '../../../test/support/sheet-files';
 import type { World, WorldOptions } from '../test/local/endpoint';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -47,6 +51,7 @@ const NEVER = '5eed0000-0000-4000-8000-0000000000d8';
 const OF_B = '5eed0000-0000-4000-8000-0000000000d9';
 const STALE = '5eed0000-0000-4000-8000-0000000000da';
 const HTML = '5eed0000-0000-4000-8000-0000000000db';
+const VIDEO = '5eed0000-0000-4000-8000-0000000000dc';
 
 let harness: typeof import('../test/local/endpoint');
 
@@ -228,6 +233,13 @@ test.describe('the sheet on the cards screen', () => {
     // C9: two questions whose options' previews are the mockups, marked HTML, as the record stores them
     questionRecord(home, HTML, [settingsQuestion(1), dashboardQuestion(2)] as unknown as Question[]);
     terminal(world, HTML, 'HTML previews');
+    // C9, Track V: a picture and a recording placed in the context, a second recording in the list, their bytes in the record
+    questionRecord(home, VIDEO, [placedQuestion(1, 'run.webm') as unknown as Question]);
+    for (const [path, bytes] of Object.entries(placedFiles())) {
+      mkdirSync(join(recordOf(home, VIDEO), path, '..'), { recursive: true });
+      writeFileSync(join(recordOf(home, VIDEO), path), bytes);
+    }
+    terminal(world, VIDEO, 'Recordings');
     phone = await phoneOf(browser, world);
     page = phone.page;
   });
@@ -448,6 +460,42 @@ test.describe('the sheet on the cards screen', () => {
       ['answer', 'q2', ['Table first'], 'desk'],
     ]);
     await expect(card(page, 'q1').getByText('Queued. The session has not picked it up yet.')).toBeVisible({ timeout: 20_000 });
+    expect(await gestures(phone)).toBe(before + 1);
+  });
+
+  test('a question with recordings: each is its name and the sentence where it stands, styled as the file part draws it, the picture its chip whose row alone asks for a body, no recording’s bytes asked, and a Send of it reaches the door (C9, Track V)', async () => {
+    const [bodies, files] = [asked(world, 'sheet.cardsBody'), asked(world, 'sheet.file')];
+    await openCards(page, world, VIDEO);
+    const q1 = card(page, 'q1');
+    await expect(q1).toBeVisible({ timeout: 20_000 });
+    const context = q1.locator('[data-sheet-markdown]');
+    // the recording placed in the sentence: its name and the sentence, in the file part's tile as its styles draw it
+    const placed = context.locator(`[data-attached-file="${SHEET_MEDIA.webm.id}"] [data-attached-cannot]`);
+    await expect(placed).toHaveText('run.webmThis file can’t be shown here.');
+    await expect(placed, 'the tile’s width, a class only the file part writes').toHaveCSS('max-width', '360px');
+    // the picture placed above it: the chip of its file, no picture drawn
+    const chip = context.locator('[data-chip="path"]', { hasText: PLACED.picture });
+    await expect(chip).toBeVisible();
+    await expect(q1.locator('img, video, iframe, button[aria-label^="Play"]')).toHaveCount(0);
+    // the recording not placed: its row says video and, opened, its name and the sentence
+    const row = q1.locator(`[data-sheet-reference="${SHEET_MEDIA.mp4.id}"]`);
+    await expect(row.getByRole('button').first()).toHaveText(new RegExp(`^${PATHS.recording('run.mp4').replace('.', '\\.')}\\s*video`));
+    await row.getByRole('button').first().click();
+    await expect(row.locator('[data-attached-cannot]')).toHaveText('run.mp4This file can’t be shown here.');
+    expect(asked(world, 'sheet.cardsBody'), 'no body asked before a picture’s row is opened').toBe(bodies);
+    // the chip opens the picture's row, which asks the machine for its body once and draws it
+    await chip.click();
+    await expect(q1.locator(`[data-sheet-reference="${SHEET_MEDIA.picture.id}"] img[data-reference-body="image"]`)).toBeVisible({ timeout: 20_000 });
+    expect(asked(world, 'sheet.cardsBody')).toBe(bodies + 1);
+    expect(asked(world, 'sheet.file'), 'no page of a recording asked').toBe(files);
+    await expect(q1.locator('video, iframe')).toHaveCount(0);
+
+    const before = await gestures(phone);
+    await q1.getByRole('radio', { name: /^Something is off/ }).click();
+    await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
+    await until(() => inboxOf(world.sheet.home, VIDEO).length === 1, 'the answer');
+    expect(inboxOf(world.sheet.home, VIDEO).map((line) => [line.kind, line.id, line.picks, line.by])).toEqual([['answer', 'q1', ['Something is off'], 'desk']]);
+    await expect(q1.getByText('Queued. The session has not picked it up yet.')).toBeVisible({ timeout: 20_000 });
     expect(await gestures(phone)).toBe(before + 1);
   });
 
