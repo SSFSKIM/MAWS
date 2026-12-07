@@ -1,6 +1,6 @@
 // The question sheet's MAWS-run live check (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, M6 and
 // Concrete Steps' M6 table): every clause of "The gates, by clause" seen in the running system, the app built from this
-// checkout, the pinned engine and the real sminos of a doperpowers checkout, one test per scene. A driver, not a test of
+// checkout, the engine the owner runs and the real sminos of a doperpowers checkout, one test per scene. A driver, not a test of
 // any group: this file is not a *.spec.ts, so no e2e group collects it; its own config (e2e/sheet-maws-live.config.ts)
 // is the whole selection. It runs on demand on a Mac whose console session is logged in (it opens app windows), under
 // the load rule, with tmux and python3 (3.10 or later):
@@ -8,7 +8,7 @@
 //   pnpm install && scripts/e2e-build.sh plain
 //   SHEET_LIVE_DOPERPOWERS=<doperpowers at the commit of main that holds M1> \
 //   SHEET_LIVE_DOPERPOWERS_OLD=<doperpowers before M1 (scene 16's plugin)> \
-//   SHEET_LIVE_ENGINE=<the pinned engine's binary> SHEET_LIVE_OUT=<a new directory outside the repository> \
+//   SHEET_LIVE_ENGINE=<the engine the owner runs> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_FEATURES=<a feature-gate cache for the scratch config>] [SHEET_LIVE_GATEWAY=<the real model's Messages API,
 //   else the relay's loopback address>] SHEET_LIVE_CAP_USD=<the run's budget, at most 0.5> [SHEET_LIVE_KEEP=1] \
 //     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts [-g '\[c9-html\]']
@@ -51,7 +51,7 @@ import { reachMachine } from '../src/mawsd/machine-client';
 import { sheetOfSrc } from '../src/shared/ipc/schema/channel';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
+import { offersTool, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
 import { processesNaming } from './support/processes';
 import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
@@ -231,6 +231,11 @@ function tailParts(r: ModelRequest): { text: string; results: string[] } {
   return { text: blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n'), results: blocks.filter((b) => b.type === 'tool_result').map((b) => b.tool_use_id ?? '') };
 }
 
+/** Whether a scripted answer calls the sheet's tool. */
+function callsSheet(turn: StubAnswer): boolean {
+  return turn !== undefined && !('then' in turn) && 'blocks' in turn && turn.blocks.some((b) => b.type === 'tool_use' && b.name === SHEET_TOOL);
+}
+
 function script(r: ModelRequest): StubAnswer {
   const w = world;
   if (w === null) return undefined;
@@ -246,7 +251,14 @@ function script(r: ModelRequest): StubAnswer {
     return held ?? textTurn('Read the sheet’s answers.');
   }
   // a call's result is matched by its call's id (a result's own text may quote another call's), a prompt by its words
-  for (const [needle, answer] of RULES) if (needle.startsWith('toolu_') ? results.some((id) => id.startsWith(needle)) : text.includes(needle)) return answer(r);
+  for (const [needle, answer] of RULES) {
+    if (!(needle.startsWith('toolu_') ? results.some((id) => id.startsWith(needle)) : text.includes(needle))) continue;
+    const turn = answer(r);
+    // a scripted call of the sheet's tool where the session was not offered it (its plugin's tool did not load): the
+    // scene fails naming the request (scene's check), as the paid scenes' guard refuses such a request
+    if (callsSheet(turn) && !offersTool(r.body, SHEET_TOOL)) r.error = `unoffered: request ${r.n} does not offer ${SHEET_TOOL} to the model, so the scripted call cannot reach it`;
+    return turn;
+  }
   r.error = `unscripted: ${JSON.stringify({ results, text: text.slice(-200) })}`; // kept in requests.jsonl: what the fixed text answered
   return undefined; // the fixed text: a task's notification, "go on", anything unscripted
 }
@@ -345,8 +357,11 @@ function snapshot(w: World, label: string): string {
  * of each window and a snapshot, and thrown. */
 async function scene(w: World, name: string, body: (note: (step: string, evidence?: Record<string, unknown>) => void) => Promise<void>): Promise<void> {
   const note = (step: string, evidence: Record<string, unknown> = {}) => log(`${name}/${step}`, { ok: true, snapshot: snapshot(w, `${name}-${step}`), ...evidence });
+  const from = w.stub.requests.length;
   try {
     await body(note);
+    const unoffered = w.stub.requests.slice(from).find((r) => r.error?.startsWith('unoffered:'));
+    if (unoffered) throw new Error(unoffered.error);
     log(name, { ok: true, spentUsd: w.stub.spentUsd() });
   } catch (error) {
     log(name, { ok: false, snapshot: snapshot(w, `${name}-FAILED`), error: String(error).slice(0, 6_000) });

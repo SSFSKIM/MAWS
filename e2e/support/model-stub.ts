@@ -75,8 +75,9 @@ export interface ModelStubOptions {
   sideText?: string;
   script?: (request: ModelRequest) => StubAnswer;
   // count: bound a request by the upstream's count of its prompt; served: the models the price is for, confirmed by a
-  // preflight before the first forward; inFlightCapUsd: the most the requests in flight together may be reserved at
-  forward?: { url: string; model: string; price: StubPrice; capUsd: number; count?: boolean; served?: RegExp; inFlightCapUsd?: number };
+  // preflight before the first forward; inFlightCapUsd: the most the requests in flight together may be reserved at;
+  // requireTool: a tool every main-loop request must offer (offersTool) to go on, else it is refused and the run halts
+  forward?: { url: string; model: string; price: StubPrice; capUsd: number; count?: boolean; served?: RegExp; inFlightCapUsd?: number; requireTool?: string };
 }
 
 export interface ModelStub {
@@ -188,6 +189,25 @@ const COUNTED = ['messages', 'system', 'tools', 'tool_choice', 'thinking'] as co
 // The fields of a request that carry no prompt; any other the count does not take (an `output_config`'s schema, say) is
 // bounded by its JSON's bytes, a token each
 const NOT_PROMPT = new Set<string>(['model', 'max_tokens', 'stream', 'metadata', 'temperature', 'top_p', 'top_k', 'stop_sequences', 'service_tier']);
+
+/**
+ * Whether an engine's request offers `name` to the model: as a tool of its own, or by name on a line of the engine's
+ * list of deferred tools (the block that says they are "available via ToolSearch"). A name the person's prompt only
+ * mentions is not an offer. Read from the request alone, so a run can check it before anything is paid for.
+ */
+export function offersTool(body: Record<string, unknown>, name: string): boolean {
+  const tools = Array.isArray(body.tools) ? (body.tools as { name?: unknown }[]) : [];
+  if (tools.some((t) => t?.name === name)) return true;
+  const messages = Array.isArray(body.messages) ? (body.messages as { content?: unknown }[]) : [];
+  for (const m of messages) {
+    const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? (m.content as { type?: string; text?: unknown }[]) : [];
+    for (const b of blocks) {
+      if (b.type !== 'text' || typeof b.text !== 'string' || !b.text.includes('available via ToolSearch')) continue;
+      if (b.text.split('\n').some((line) => line.trim() === name)) return true;
+    }
+  }
+  return false;
+}
 
 /** The bytes of a request's fields that neither the count takes nor are free of prompt. */
 export function uncountedBytes(body: Record<string, unknown>): number {
@@ -330,6 +350,11 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
     if (closing) return closed(record, res);
     if (!f) return refuse('the model stub has no real model to forward to');
     if (halted !== null) return refuse(`no request goes on to the real model: ${halted}`);
+    if (f.requireTool !== undefined && record.main && !offersTool(record.body, f.requireTool)) {
+      // the session cannot do what the run pays for (a plugin's tool that did not load): nothing is sent, nor after it
+      halted = `request ${record.n} does not offer ${f.requireTool} to the model (the tool did not load), so nothing paid was sent`;
+      return refuse(halted);
+    }
     const maxTokens = record.body.max_tokens;
     if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens <= 0) return refuse('the request names no max_tokens, so nothing bounds what it would cost');
     const body = JSON.stringify({ ...record.body, model: f.model });
