@@ -3301,7 +3301,7 @@ test.describe('linked copies on a card (B9 M3)', () => {
     const tab = page.waitForEvent('popup');
     await notes.getByRole('link', { name: 'the site' }).click();
     expect((await tab).url()).toBe('https://site.example/page');
-    await expect(notes.locator('[data-link-host]')).toHaveText('(site.example)');
+    expect(await notes.locator('[data-link-host]').allTextContents()).toEqual(['(hostile.example)', '(site.example)']);
     expect(await page.title()).not.toBe('ran');
     expect(await page.locator('iframe').count()).toBe(0);
     expect(hostile).toEqual([]);
