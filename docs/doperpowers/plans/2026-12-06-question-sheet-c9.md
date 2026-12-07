@@ -35,13 +35,18 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
   - (2026-12-06) The first landing's branch review (medium, `ff712a5da..ec7fa1b88`): three P2s, all of test strength, fixed in `5aaabe33b`. The cases now take each reply through its command's production output validator (`sheet.read`, `sheet.view`, `sheet.lookup`, `sheet.cards`, `sheet.put`), compare whole open questions on all four sides of both fixtures, and give the recording door its paths as environment values. Its narrow re-review: correct, one P3 left (the native case's page loop is bounded by the test's timeout and not by the first page's count).
 - [x] (2026-12-06) **Track H.** M2 — the card draws an HTML preview in a frame, with B7's part; the app's host and the page's; the frame's proofs. Built `2922952b2..e5c0a048d`, the task review's fixes at `4b86cc6b3` (the focus hold ends when the frame unmounts; the seal is checked where the page server takes its requests; L8 reads the bodies; all three mockups on both surfaces). Recorded, not fixed: the hold isn't cleared when the whole preview box is detached by a live update; L8 exempts 3xx responses with no body; the token helper is duplicated (E14's intent); B7's refocus guard.
 - [x] (2026-12-06) **Track H.** M3 — desk-web and another Mac; the mixes. Built `4b86cc6b3..48b4dc9d6`, task review clean. Its one Minor, that desk-web's e2e checked only the mockups' titles, went into M4.
-- [ ] **Track H.** M4 — the pictures and the owner's look; the live run; the track's acceptance. Then Track H's second landing (M2 to M4; one pull request).
+- [x] (2026-12-07 03:15Z) **Track H.** M4 — the pictures and the owner's look; the live run; the track's acceptance. Then Track H's second landing (M2 to M4; one pull request).
   - (2026-12-06) The pictures of §I7 1 to 9 were taken, with the figure. The median time from a pick to the frame's first height:
     - the app on hosted CI: 184 ms (Sidebar), 206 (Tabs), 251 (Dashboard);
     - the app on a Mac: 92, 94, 106;
     - the page: about 24.
   - (2026-12-06) The owner answered E15's three questions, each with the recommended option. Mockups stay under the options at the card's full width. One mockup shows at a time. Pointing at an option does nothing in a question with a mockup: you pick it to see the mockup. Nothing built changes (E15, *Answered*).
-  - The live run is pending: on its first window the gateway refused the model with 429.
+  - (2026-12-07) The live run is done: all four cells of Acceptance 21 observed, on the owner's engine 2.1.337 and claude-haiku-5-5.
+    - The terminal scene passed on 2026-12-06 for US$0.004.
+    - The MAWS-run scene passed on 2026-12-07 for US$0.004, the Columns frame wholly on screen in both of its pictures.
+    - Three earlier lines ran nothing paid, each for a rig fault: the guard's bare preflight drew the relay's 429; the go reached the run too late for the MAWS world; the MAWS scene ran on engine 2.1.312, older than the hooks sminos 1.93.0 calls.
+    - Track H spent about US$0.021 of the owner's US$0.50, the sminos side included.
+  - (2026-12-07) The branch review (high) converged in three rounds; the Outcomes say what it changed.
 - [ ] **Track V.** M5 — the pin at version 6; the model, the reader, the service and the wire carry a video; the two sealed entrances refuse it; the page's route. Track V's first landing.
 - [ ] **Track V.** M6 — the card draws a placed file, with B7's part; the app's host and the page's.
 - [ ] **Track V.** M7 — desk-web and another Mac; the mixes.
@@ -653,7 +658,32 @@ Each prints the plugin's commit and the budget it was given before its first req
 
 ## Outcomes & Retrospective
 
-Pending.
+**Track H (2026-12-07).** An option's preview marked as HTML runs in B7's sealed frame on the card. It is drawn under the options at the card's full width, one preview at a time, and pointing at an option shows none. The owner answered E15's three questions on 2026-12-06 with the recommended options, so E10 and E11 stand as written. The same frame serves the app and the paired page. Desk-web's cards, and an earlier build, draw the preview as text. Another Mac's preview runs in this Mac's frame, at this Mac's token.
+- **Switch time:** the median from a pick to the frame's first height is 184/206/251 ms in the app on hosted CI, 92/94/106 ms on a Mac, and about 24 ms on the page.
+- **Live:** the terminal scene passed on 2026-12-06 for US$0.004. The MAWS-run scene passed on 2026-12-07 for US$0.004.
+- **Spend:** Track H spent about US$0.021 of the owner's US$0.50, sminos side included.
+
+What the reviews changed:
+- The task reviews: the focus hold ends with its frame; the seal is checked at the page server's ingress; the bodies of L8's responses are read.
+- The branch review (high), in three rounds:
+  - A preview stops while its surface is hidden or the window is minimized, and a record switch makes it anew.
+  - The live guard:
+    - it holds what is in flight to US$0.02, and E16 states the bound this gives;
+    - it settles every forward from its admission;
+    - it preflights as the engine sends, with Claude Code's identity, because a bare request drew the relay's 429;
+    - it refuses a session that does not offer the sheet tool before anything is paid;
+    - every paid run applies its whole verdict.
+  - Each live picture waits for the frame to be drawn whole.
+
+Left, with reasons:
+- the transcript's in-place sheet row has no visibility signal, so its frame runs while hidden;
+- B7's refocus guard;
+- `sheet-live.ts` keeps growing;
+- C5's scenes 12 and 13 have not been rerun under the sheet-tool guard.
+
+What would be done differently:
+- A live rig's first request should prove the session can do what the run pays for before the run spends anything: two lines went to a bare preflight and to an engine too old for the plugin.
+- A picture that goes to the owner is taken only once its subject is drawn. One was taken the instant a word appeared, and caught a frame mid-repaint.
 
 ## For the composite's writer
 
