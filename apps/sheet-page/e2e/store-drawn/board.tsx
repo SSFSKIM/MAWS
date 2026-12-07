@@ -40,10 +40,12 @@ interface PartState {
   host: FixtureStoreBoardHost;
 }
 
+const retries: (() => void)[] = []; // each Send again's retry, as yet unanswered
+
 /** One machine's store part over `tasks`, with a host that answers. What it says the door takes is read from the part's
  *  copy as S14 has it (the set's own tests, with the kind on and not read-only; Dismiss not until H3 names it), and its
  *  read prints what a reader of that set prints (B8's `defers`), as `boardOfCopy` does. `unknown`: the store layer
- *  throws `PressUnknown` for every press, its retry never answered. */
+ *  throws `PressUnknown` for every press, its retry answered when the scene's step `retry-answers` runs. */
 function storePart(machine: StoreMachine, tasks: BoardTask[], options: { copy: PartCopy; stubs?: BoardStub[]; unread?: number; unknown?: boolean }): PartState {
   const { copy } = options;
   const set = copy.set ?? undefined;
@@ -52,7 +54,12 @@ function storePart(machine: StoreMachine, tasks: BoardTask[], options: { copy: P
     markdown: { diagrams: false }, // the hosted page's host (S19)
     takesReopen: writable && setTakesReopen(set),
     takesDefer: writable && setTakesDefer(set),
-    ...(options.unknown === true && { outcome: () => ({ unknown: `press-${machine.name}-unknown`, retry: () => new Promise<{ key: string }>(() => {}) }) }),
+    ...(options.unknown === true && {
+      outcome: () => {
+        const key = `press-${machine.name}-unknown`;
+        return { unknown: key, retry: () => new Promise<{ key: string }>((answer) => void retries.push(() => answer({ key }))) };
+      },
+    }),
   });
   return { machine, tasks, copy, stubs: options.stubs ?? [], ...(options.unread !== undefined && { unread: options.unread }), host: answering(host) };
 }
@@ -130,7 +137,7 @@ const SCENES: Record<string, Scene> = {
   filter: { parts: () => [studio({ copy: behind(SET) }), storePart(LOFT, LOFT_TASKS, { copy: fresh(SET, { private: 2 }), unread: 1 })], chosen: { machine: LOFT.ref, task: 't1' } },
   // 3 to 5: a Done with a note pressed on studio's t1, which waits; then handed; and one whose arrival is not known
   waiting: { parts: () => [studio(), loft()], chosen: studioT1, steps: handedStep },
-  unknown: { parts: () => [studio({ unknown: true }), loft()], chosen: studioT1 },
+  unknown: { parts: () => [studio({ unknown: true }), loft()], chosen: studioT1, steps: () => ({ 'retry-answers': () => retries.splice(0).forEach((answer) => answer()) }) },
   // 3: a Done pressed on a task with a due date, on a Mac with a long name: the row's words and the date have to find
   // room beside it; and on Later, a Done applied on a deferred task with a due date too that the copy does not show yet
   'waiting-due': {

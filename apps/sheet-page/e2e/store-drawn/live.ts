@@ -65,8 +65,9 @@ window.h7 = {
 
 type Answers = { press: (...args: never[]) => Promise<unknown>; again: (press: string) => void; cancel: (press: string) => void };
 
-/** A host whose every press, Send again and Take back redraws the scene once it settles. */
-export function answering<Host extends Answers>(host: Host): Host {
+/** A host whose every press, Send again and Take back redraws the scene once it settles: a Send again once its retry has
+ *  had its answer, which is when the press's standing moves (unknown to waiting, or unknown still). */
+export function answering<Host extends Answers & { fixture: { settled(): Promise<void> } }>(host: Host): Host {
   const { press, again, cancel } = host; // the fixtures' members are their own, read through no `this`
   const redrawing: Answers = {
     press: async (...args) => {
@@ -76,7 +77,7 @@ export function answering<Host extends Answers>(host: Host): Host {
     },
     again: (key) => {
       again(key);
-      changed();
+      void host.fixture.settled().then(changed);
     },
     cancel: (key) => {
       cancel(key);

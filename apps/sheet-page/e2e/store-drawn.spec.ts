@@ -131,9 +131,18 @@ test.afterEach(() => {
   expect(errors, 'the harness raised no error').toEqual([]);
 });
 
+// The page's clock stands at the moment the owner's approved pictures were taken, so every age a picture draws reads as it
+// did then (the pin's questions, asked Nov 23, are 13d old; its tasks, updated Nov 27, 1w) and a picture taken on another
+// day draws the same pixels. Pinned in UTC, the zone those pictures were drawn in.
+const DRAWN_AT = new Date('2026-12-07T03:00:00Z');
+/** When state 7's Tomorrow is pressed: on Nov 30, so the day it names is Dec 1, the day those pictures name. */
+const DEFER_PRESSED_AT = new Date('2026-11-30T12:00:00Z');
+test.use({ timezoneId: 'UTC' });
+
 /** A scene of the harness at `width` in `look`; `list`: a board's scene on its list, with no card chosen. */
 async function open(page: Page, width: Width, scene: string, { look = 'light', list = false }: { look?: Look; list?: boolean } = {}): Promise<void> {
   await page.setViewportSize(WIDTHS[width]);
+  await page.clock.setFixedTime(DRAWN_AT);
   await page.goto(`${harness!.url}/?scene=${scene}&theme=${look}${list ? '&pane=list' : ''}`);
   await expect(page.locator('#root[data-harness="ready"]')).toBeAttached({ timeout: 20_000 });
   await expect(page.locator('html')).toHaveAttribute('data-theme', look);
@@ -393,7 +402,14 @@ for (const width of ['wide', 'narrow'] as const) {
       if (wide) await expect(openTab(page)).toHaveText('Open5'); // still the owner's to do
       await into(line);
       await shotAtRest(page, width, 'light', 5, wide ? 'arrival-not-known' : 'arrival-not-known-card');
-      if (wide) return;
+      if (wide) {
+        // Send again: the card is drawn anew when the retry's answer moves the press to waiting, not before
+        await line.getByRole('button', { name: 'Send again' }).click();
+        await step(page, 'retry-answers');
+        await expect(card(page).locator('[data-task-press-is="open"]')).toContainText(WAITING);
+        await expect(card(page).locator('[data-task-press-is="unknown"]')).toHaveCount(0);
+        return;
+      }
       await toList(page);
       await flagged(page, 'Not confirmed');
       await shotAtRest(page, width, 'light', 5, 'arrival-not-known-row');
@@ -458,10 +474,12 @@ for (const width of ['wide', 'narrow'] as const) {
 
     test('7: a deferral refused until-past, and Later from a copy', async ({ page }) => {
       await open(page, width, 'answered');
+      await page.clock.setFixedTime(DEFER_PRESSED_AT); // Tomorrow pressed on Nov 30 names Dec 1
       await deferTomorrow(page, 'After the printer reopens.');
+      await page.clock.setFixedTime(DRAWN_AT);
       await step(page, 'until-past'); // the Mac woke after that day
       // the day the Defer named, as the app writes a date; the field holds the note, so the sent line is not drawn
-      await notApplied(page, /^Not applied: \S.* has already come\. Pick a later day\.$/, null, 'After the printer reopens.');
+      await notApplied(page, /^Not applied: Dec 1 has already come\. Pick a later day\.$/, null, 'After the printer reopens.');
       await shotAtRest(page, width, 'light', 7, 'defer-refused-until-past');
 
       await open(page, width, 'later', { list: !wide });
@@ -630,6 +648,7 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(page.locator('li[data-sheet-stub]')).toContainText('Too large to show here');
       await expect(page.locator('li[data-sheet-stub]')).not.toContainText('here.');
       await expect(page.locator('[data-sheet-overview-line="head"]')).toHaveText(['studio · copy from 2h ago']);
+      await expect(page.locator(`li[data-sheet-machine="${STUDIO}"]:not([data-sheet-stub])`)).toContainText(['13d', '13d']); // asked Nov 23
       await expect(page.locator('[data-sheet-overview-line="foot"]')).toHaveText(['2 more on studio, from private sessions']);
       await shot(page, width, 'light', 12, 'overview-two-macs');
     });
