@@ -51,6 +51,11 @@
 // another session's done was told, and a dismissal's note is the person's, with "Nobody was told." under it. The history
 // keeps a closing a reopen undid, and under the comment of another session's reopen what was sent of it.
 //
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §52, N17, N24): where the read the
+// card is drawn from allows linked copies (`links`), the body is handed the task's and an agent's comment its own, and
+// their links and placed pictures open them; elsewhere none, and every link is drawn as before B9. The scope of the
+// card's reads is keyed by both grants, so a read of a copy's picture ends when the read no longer allows copies.
+//
 // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS3, KS5 to KS8,
 // KS10; S4, S7): a card of a machine's part drawn from a store's copy draws its task's presses from the part, whoever made
 // them (./press-words.ts). Under its head, the part's line where its copy is behind. A done, a decline or a dismissal that
@@ -68,7 +73,7 @@ import { useState } from 'react';
 import type { Root } from 'mdast';
 import { readBody, type BodyReading } from '@shared/task-board/body';
 import type { StorePress } from '@shared/store-host/host';
-import { isCalendarDay, isDeferred, setTakesDismiss, setTakesReopen, type BoardActLine, type BoardFile, type BoardTask } from '@shared/task-board/model';
+import { isCalendarDay, isDeferred, setTakesDismiss, setTakesReopen, type BoardActLine, type BoardFile, type BoardLink, type BoardTask } from '@shared/task-board/model';
 import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from '../attached-files';
 import { CopyAge } from '../sheet';
 import { NamedGlyph } from '../ui/glyph';
@@ -107,6 +112,7 @@ export interface TaskCardProps {
   canReopen?: boolean; // B6's W19: the host says the door takes a reopen (`takesReopen`); a closed card then offers one
   canAttach?: boolean; // B7's Y23: the host stages files and says its connection takes them (`takesFiles`); an open card then offers Attach
   files?: boolean; // B7's Y23: the read the task is drawn from allows its files (its `set` 7 or more and the service's `files`)
+  links?: boolean; // B9's N17: the read the task is drawn from allows its linked copies (its `set` 11 or more and the service's `links`)
   canDefer?: boolean; // B8's L16: the host says the connection takes a deferral (`takesDefer`); an open card then offers Defer, a deferred one Move to Open
   canDismiss?: boolean; // B8's L36, L39: the host says the connection takes a dismissal (`takesDismiss`); an open card then offers Dismiss
   now: number;
@@ -223,9 +229,9 @@ function Times({ task, set }: { task: BoardTask; set: number | undefined }) {
   );
 }
 
-function History({ task, since, now, set, files, host, pressed = [], mac = '', onCancelPress }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; host: CardHost; pressed?: readonly OpenPress[]; mac?: string; onCancelPress?(press: string): void }) {
+function History({ task, since, now, set, files, links, host, pressed = [], mac = '', onCancelPress }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; links: boolean; host: CardHost; pressed?: readonly OpenPress[]; mac?: string; onCancelPress?(press: string): void }) {
   const fileHost = useFileHost(host);
-  const entries = historyOf(task, since, set, files);
+  const entries = historyOf(task, since, set, files, links);
   if (entries.length === 0 && pressed.length === 0) return null;
   return (
     <ol className="m-0 flex list-none flex-col gap-3 border-t border-border p-0 pt-3" aria-label={W.history}>
@@ -258,7 +264,7 @@ function History({ task, since, now, set, files, host, pressed = [], mac = '', o
             (entry.kind === 'person' || entry.kind === 'deferred' || (entry.kind === 'closed' && entry.closer.who !== 'session') ? (
               <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{entry.text}</p>
             ) : entry.kind === 'agent' ? (
-              <TaskWords markdown={entry.text} host={host} session={entry.session} files={entry.files} />
+              <TaskWords markdown={entry.text} host={host} session={entry.session} files={entry.files} links={entry.links} />
             ) : entry.kind === 'closed' && entry.closer.who === 'session' ? (
               <TaskWords markdown={entry.text} host={host} session={entry.closer.session} />
             ) : (
@@ -762,6 +768,7 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
 }
 
 const NO_FILES: readonly BoardFile[] = [];
+const NO_LINKS: readonly BoardLink[] = [];
 const NO_BODY: Root = { type: 'root', children: [] };
 
 // A list of files as their records, each once, in no order
@@ -769,14 +776,14 @@ const recordsOf = (files: readonly BoardFile[]) => [...new Set(files.map((file) 
 
 // The body, and the row of the files it does not place (K32). The row is drawn from the reading the body's own pass
 // handed up, once it covers the task's files as they are now; an empty body places none, and its reading is of no body.
-function Body({ task, host, files }: { task: BoardTask; host: CardHost; files: readonly BoardFile[] }) {
+function Body({ task, host, files, links }: { task: BoardTask; host: CardHost; files: readonly BoardFile[]; links: readonly BoardLink[] }) {
   const fileHost = useFileHost(host);
   const [read, setRead] = useState<BodyReading | null>(null);
   const reading = files.length === 0 ? null : task.body === '' ? readBody(NO_BODY, files) : read;
   const covers = reading !== null && recordsOf([...reading.marks.flatMap((mark) => (mark.kind === 'file' ? [mark.file] : [])), ...reading.unplaced]) === recordsOf(files);
   return (
     <>
-      {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} session={task.askers[0]!.session} files={files} onRead={setRead} />}
+      {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} session={task.askers[0]!.session} files={files} links={links} onRead={setRead} />}
       {covers && <AttachedFiles files={reading.unplaced} host={fileHost} label={W.attached} words={W.files} />}
     </>
   );
@@ -784,14 +791,14 @@ function Body({ task, host, files }: { task: BoardTask; host: CardHost; files: r
 
 export function TaskCard(props: TaskCardProps) {
   return (
-    <AttachedFileScope key={props.scope ?? props.task.id} grant={props.files === true}>
+    <AttachedFileScope key={props.scope ?? props.task.id} grant={`${props.files === true}/${props.links === true}`}>
       <Card {...props} />
     </AttachedFileScope>
   );
 }
 
 function Card(props: TaskCardProps) {
-  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, mac = null, behind = null, label = null, presses = [], markOf, onCancelPress, onAgainPress, onClosePress } = props;
+  const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, links = false, mac = null, behind = null, label = null, presses = [], markOf, onCancelPress, onAgainPress, onClosePress } = props;
   // H7: the task's presses as the card draws them, on a machine's part
   const drawn = mac === null ? [] : presses.flatMap((press) => drawnPress(press, mac, markOf?.(press.key), task, now) ?? []);
   const opens = drawn.filter((press): press is OpenPress => press.is === 'open');
@@ -834,8 +841,8 @@ function Card(props: TaskCardProps) {
       {notes.map((press) => (
         <PressNote key={press.key} press={press} memory={memory} fielded={fielded} onNote={props.onNote} onClose={onClosePress} />
       ))}
-      <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} />
-      <History task={task} since={since} now={now} set={set} files={files} host={host} pressed={opens.filter((press) => !closesTask(press.line))} mac={mac ?? ''} onCancelPress={onCancelPress} />
+      <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} links={links ? (task.links ?? NO_LINKS) : NO_LINKS} />
+      <History task={task} since={since} now={now} set={set} files={files} links={links} host={host} pressed={opens.filter((press) => !closesTask(press.line))} mac={mac ?? ''} onCancelPress={onCancelPress} />
       {task.state === 'open' ? (
         <Acts {...props} holding={holding} unknown={unknown} mac={mac ?? ''} fielded={fielded} tells={tells} />
       ) : (

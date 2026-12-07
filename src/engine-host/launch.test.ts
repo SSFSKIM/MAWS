@@ -19,9 +19,11 @@ import {
   QUESTION_SHEET_FORM,
   RELAY_URL,
   setBinaryConfig,
+  sheetBelowFloor, // board ticket 1114
   spawnMeta,
   tellModDir,
 } from './launch';
+import { MOD_FLOOR_ENGINE_VERSION, TESTED_ENGINE_VERSION } from './engine-compat'; // board ticket 1114: the sheet's floor
 
 // W13: the binary probe's answer for a launch (launcher.ts passes it): a real path and its `--version`
 const ENGINE_BIN = '/Users/u/.local/share/claude/versions/2.1.287';
@@ -619,26 +621,27 @@ describe('a sheet launch: MAWS_QUESTION_SHEET (the question sheet’s C5)', () =
   const HOME = '/tmp/maws-launch-test-sminos';
   const DEFAULT: Partial<LaunchSpec> = { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' }, extraSettings: { env: { SMINOS_HOME: HOME } } };
   const capturedWith = { ...CAPTURED, MAWS_QUESTION_SHEET: '2:captured', SMINOS_HOME: '/tmp/captured-sminos' };
+  const SHEET_OPTS = { ...OPTS, engineVersion: TESTED_ENGINE_VERSION }; // an engine at or above the sheet's floor (board ticket 1114)
 
   it('is the form and the session’s id, 2:<id>: the id minted for a spec that pins none (a prestart’s), else the pinned one', () => {
     expect(QUESTION_SHEET_ENV).toBe('MAWS_QUESTION_SHEET');
     expect(QUESTION_SHEET_FORM).toBe(2);
-    const prestarted = buildLaunch(spec({ ...DEFAULT, sessionId: null }), CAPTURED, OPTS);
+    const prestarted = buildLaunch(spec({ ...DEFAULT, sessionId: null }), CAPTURED, SHEET_OPTS);
     expect(prestarted.env.MAWS_QUESTION_SHEET).toBe(`2:${prestarted.sessionId}`);
     expect(prestarted.args[prestarted.args.indexOf('--session-id') + 1]).toBe(prestarted.sessionId);
-    const pinned = buildLaunch(spec({ ...DEFAULT, sessionId: '44444444-4444-4444-8444-444444444444' as LaunchSpec['sessionId'] }), CAPTURED, OPTS);
+    const pinned = buildLaunch(spec({ ...DEFAULT, sessionId: '44444444-4444-4444-8444-444444444444' as LaunchSpec['sessionId'] }), CAPTURED, SHEET_OPTS);
     expect(pinned.env.MAWS_QUESTION_SHEET).toBe('2:44444444-4444-4444-8444-444444444444');
   });
 
   it('names the resumed session on a resume, and a fork’s own pinned id on a fork', () => {
-    const resumed = buildLaunch(spec({ ...DEFAULT, resume: { sessionId: '55555555-5555-4555-8555-555555555555' as LaunchSpec['sessionId'] & string, fork: false } }), CAPTURED, OPTS);
+    const resumed = buildLaunch(spec({ ...DEFAULT, resume: { sessionId: '55555555-5555-4555-8555-555555555555' as LaunchSpec['sessionId'] & string, fork: false } }), CAPTURED, SHEET_OPTS);
     expect(resumed.env.MAWS_QUESTION_SHEET).toBe('2:55555555-5555-4555-8555-555555555555');
-    const forked = buildLaunch(spec({ ...DEFAULT, resume: { sessionId: '55555555-5555-4555-8555-555555555555' as LaunchSpec['sessionId'] & string, fork: true }, sessionId: '66666666-6666-4666-8666-666666666666' as LaunchSpec['sessionId'] }), CAPTURED, OPTS);
+    const forked = buildLaunch(spec({ ...DEFAULT, resume: { sessionId: '55555555-5555-4555-8555-555555555555' as LaunchSpec['sessionId'] & string, fork: true }, sessionId: '66666666-6666-4666-8666-666666666666' as LaunchSpec['sessionId'] }), CAPTURED, SHEET_OPTS);
     expect(forked.env.MAWS_QUESTION_SHEET).toBe('2:66666666-6666-4666-8666-666666666666');
   });
 
   it('a Default launch’s environment and settings: the variable over any captured value, the home in the settings alone, and the spawn row’s keys naming it', () => {
-    const plan = buildLaunch(spec({ ...DEFAULT, sessionId: null }), capturedWith, OPTS);
+    const plan = buildLaunch(spec({ ...DEFAULT, sessionId: null }), capturedWith, SHEET_OPTS);
     expect(plan.env.MAWS_QUESTION_SHEET).toBe(`2:${plan.sessionId}`);
     expect(plan.env).not.toHaveProperty('SMINOS_HOME'); // the home travels in the settings, never through the allowlist
     expect(settingsOf(plan.args)).toEqual({ dialogExpiry: 'never', env: { SMINOS_HOME: HOME } });
@@ -649,21 +652,46 @@ describe('a sheet launch: MAWS_QUESTION_SHEET (the question sheet’s C5)', () =
 
   it('a session set to MAWS has neither variable, whatever the capture holds, and its line is the full set’s', () => {
     for (const mawsTools of [undefined, FULL_MAWS_TOOL_SET, { ...withArtifacts(FULL_MAWS_TOOL_SET, false), question: 'maws' as const }]) {
-      const plan = buildLaunch(spec({ ...(mawsTools && { mawsTools }), sessionId: '33333333-3333-4333-8333-333333333333' as LaunchSpec['sessionId'] }), capturedWith, OPTS);
+      const plan = buildLaunch(spec({ ...(mawsTools && { mawsTools }), sessionId: '33333333-3333-4333-8333-333333333333' as LaunchSpec['sessionId'] }), capturedWith, SHEET_OPTS);
       expect(plan.env).not.toHaveProperty('MAWS_QUESTION_SHEET');
       expect(plan.env).not.toHaveProperty('SMINOS_HOME');
       expect(spawnMeta(plan, { appVersion: 'x' }).envKeys).not.toContain('MAWS_QUESTION_SHEET');
       expect(plan.args.join(' ')).toContain('--disallowedTools AskUserQuestion --allowedTools mcp__maws__ask');
     }
     // and MAWS's ask with a home named anyway (no spine writes it there) is still no sheet launch
-    expect(buildLaunch(spec({ extraSettings: { env: { SMINOS_HOME: HOME } } }), capturedWith, OPTS).env).not.toHaveProperty('MAWS_QUESTION_SHEET');
+    expect(buildLaunch(spec({ extraSettings: { env: { SMINOS_HOME: HOME } } }), capturedWith, SHEET_OPTS).env).not.toHaveProperty('MAWS_QUESTION_SHEET');
   });
 
   it('a Default launch whose spec names no home has no variable: a sheet nobody could answer is not made', () => {
     for (const extraSettings of [null, { env: {} }, { env: { SMINOS_HOME: '' } }, { env: { CUA_BROWSER_BACKENDS: '/tmp/cua.sock' } }]) {
-      const plan = buildLaunch(spec({ mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' }, extraSettings }), capturedWith, OPTS);
+      const plan = buildLaunch(spec({ mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' }, extraSettings }), capturedWith, SHEET_OPTS);
       expect(plan.env, JSON.stringify(extraSettings)).not.toHaveProperty('MAWS_QUESTION_SHEET');
     }
+  });
+
+  // Board ticket 1114: below the sheet's floor (the built-in mods', which covers the mod API sminos's sheet calls) a sheet
+  // launch is made without the sheet; everything else of its line is the sheet launch's
+  it('an engine below the floor gets no variable and the same line otherwise; at the floor and above, or an unparsed version, the sheet', () => {
+    expect(MOD_FLOOR_ENGINE_VERSION).toBe('2.1.328');
+    const sheetSpec = spec({ ...DEFAULT, sessionId: '77777777-7777-4777-8777-777777777777' as LaunchSpec['sessionId'] });
+    const at = (engineVersion: string) => buildLaunch(sheetSpec, capturedWith, { ...OPTS, engineVersion });
+    for (const version of ['2.1.327', '2.1.312']) {
+      const below = at(version);
+      expect(below.env, version).not.toHaveProperty('MAWS_QUESTION_SHEET');
+      expect(spawnMeta(below, { appVersion: 'x' }).envKeys).not.toContain('MAWS_QUESTION_SHEET');
+      expect(below.args).toEqual(at(MOD_FLOOR_ENGINE_VERSION).args); // the engine's own question tool: neither ask flag, the home still named
+      expect(below.args.join(' ')).not.toContain('--disallowedTools');
+      expect(settingsOf(below.args)).toEqual({ dialogExpiry: 'never', env: { SMINOS_HOME: HOME } });
+      expect(below.mawsTools.question).toBe('engine');
+      expect(sheetBelowFloor(sheetSpec, version)).toBe(true);
+    }
+    for (const version of [MOD_FLOOR_ENGINE_VERSION, TESTED_ENGINE_VERSION, '2.2.0', 'dev']) {
+      expect(at(version).env.MAWS_QUESTION_SHEET, version).toBe('2:77777777-7777-4777-8777-777777777777');
+      expect(sheetBelowFloor(sheetSpec, version)).toBe(false);
+    }
+    // a launch that is no sheet launch is never one held below the floor
+    expect(sheetBelowFloor(spec(), '2.1.312')).toBe(false);
+    expect(sheetBelowFloor(spec({ mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }), '2.1.312')).toBe(false);
   });
 });
 
@@ -685,7 +713,7 @@ describe('the sminos home on every launch (MAWS #974)', () => {
 
   it('keeps a sheet launch’s own home, and names none where the launcher gives none', () => {
     const own = '/scratch/sheet-home';
-    const sheet = buildLaunch(spec({ mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' }, extraSettings: { env: { SMINOS_HOME: own } }, sessionId: null }), CAPTURED, { ...OPTS, sminosHome: '/scratch/other' });
+    const sheet = buildLaunch(spec({ mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' }, extraSettings: { env: { SMINOS_HOME: own } }, sessionId: null }), CAPTURED, { ...OPTS, engineVersion: TESTED_ENGINE_VERSION, sminosHome: '/scratch/other' });
     expect(launchSminosHome(sheet.args)).toBe(own);
     expect(sheet.env.MAWS_QUESTION_SHEET).toBeDefined();
     expect(launchSminosHome(buildLaunch(spec({ sessionId: null }), CAPTURED, OPTS).args)).toBeNull();

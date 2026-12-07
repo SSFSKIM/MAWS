@@ -72,6 +72,21 @@ describe('cardOf', () => {
     expect(cardOf(reads({ closed: at7(true), marks: { board: null, closed: mark(1), tasks: {} } }), 't1'), 'a closed task, not current').toMatchObject({ current: false, files: true });
   });
 
+  it('allows linked copies (B9’s N17) only from a read that says set 11 and links, of the open connection’s generation, by the rule files have', () => {
+    const at = (set: number, links?: true): BoardRead => ({ ok: true, board: { v: 1, seq: 3, set, tasks: [T1] }, ...(links && { links }) });
+    const marks = { board: mark(1), closed: null, tasks: {} };
+    const fresh = reads({ board: at(11, true), marks });
+    expect(cardOf(fresh, 't1')).toMatchObject({ links: true });
+    expect(chosenOf({ ...fresh, taskTrouble: {} }, 't1')).toMatchObject({ links: true });
+    expect(cardOf(reads({ board: at(11), marks }), 't1'), 'a daemon of before B9, which passes the set on').not.toHaveProperty('links');
+    expect(cardOf(reads({ board: at(10, true), marks }), 't1'), 'an older sminos').not.toHaveProperty('links');
+    expect(cardOf({ ...fresh, live: 2 }, 't1'), 'a read of a connection gone: a card kept across a reconnection').not.toHaveProperty('links');
+    expect(chosenOf({ ...fresh, live: 2, taskTrouble: {} }, 't1')).not.toHaveProperty('links');
+    expect(cardOf(reads({ board: at(11, true), tasks: { t1: { ok: true, seq: 4, task: T1, set: 11 } }, marks: { board: mark(1), closed: null, tasks: { t1: mark(2) } } }), 't1'), 'the read that won did not say it').not.toHaveProperty('links');
+    expect(cardOf(reads({ tasks: { t1: { ok: true, seq: 4, task: T1, set: 11, links: true } }, marks: { board: null, closed: null, tasks: { t1: mark(2) } } }), 't1')).toMatchObject({ links: true });
+    expect(cardOf(reads({ closed: at(11, true), marks: { board: null, closed: mark(1), tasks: {} } }), 't1'), 'a closed task, not current').toMatchObject({ current: false, links: true });
+  });
+
   it('is null where no read carries the task; a read not had, and a task read that found none, carry nothing', () => {
     expect(cardOf(reads({ board: listed(3, [T1]), marks: { board: mark(1), closed: null, tasks: {} } }), 't404')).toBeNull();
     expect(cardOf(reads({ board: UNREAD, closed: UNREAD, tasks: { t1: { ok: true, task: null } } }), 't1')).toBeNull();

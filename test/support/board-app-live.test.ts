@@ -57,7 +57,7 @@ describe('the run’s variables', () => {
 
   it.each([
     [{ BOARD_APP_BUDGET: '0' }, /positive/],
-    [{ BOARD_APP_UNTIL: '40' }, /from 0 to 39/],
+    [{ BOARD_APP_UNTIL: '49' }, /from 0 to 48/],
     [{ BOARD_APP_UNTIL: '1.5' }, /whole number/],
     [{ BOARD_APP_OUT: '/home/someone/evidence' }, /BOARD_APP_OUT must lie under the checkout’s test-results\//],
     [{ MAWS_E2E_EXECUTABLE: 'dist/mac-arm64/MAWS.app/Contents/MacOS/MAWS' }, /MAWS_E2E_EXECUTABLE names a packaged app: the run is of the app built from this checkout/],

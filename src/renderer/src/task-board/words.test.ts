@@ -173,6 +173,13 @@ describe('the history and what closed the task (K7, K11, K14)', () => {
     expect(historyOf(task, 6).find((entry) => entry.kind === 'agent')).toMatchObject({ isNew: false, who: 'importer' });
   });
 
+  it('gives an agent’s comment its linked copies only where the card draws them (B9’s N17)', () => {
+    const LOG = { path: 'run.log', id: 'a'.repeat(64), kind: 'text/plain' as const, bytes: 12, at: '2026-12-06T14:02:00.000Z' };
+    const task = pinTask({ comments: [{ ...comments[1]!, links: [LOG] }], outcomes: [], state: 'open', closed: null });
+    expect(historyOf(task, 0, 11, false, true).find((entry) => entry.kind === 'agent')).toMatchObject({ links: [LOG] });
+    expect(historyOf(task, 0, 11).find((entry) => entry.kind === 'agent')).toMatchObject({ links: [] });
+  });
+
   it('leaves the act that closed the task to the closing, and reads a withdrawal with its reason', () => {
     const done = pinTask({ state: 'done', outcomes: [outcome()], closed: { how: 'done', seq: 4, at: '2026-11-27T16:15:00.000Z', text: 'logged in' } });
     expect(historyOf(done, 0)).toEqual([]);
@@ -335,7 +342,7 @@ describe('who closed a task (B8, M6; L38, K54 to K56, K59)', () => {
     expect(historyOf(humanReopen(byItself, 40), 0, 9)).toEqual([ownClosed, { kind: 'person', seq: 40, at: at(40), act: 'reopen', text: 'not yet', outcome: null }]);
     expect(historyOf(humanReopen(dismissed, 40), 0, 9)).toEqual([dismissedEntry, { kind: 'person', seq: 40, at: at(40), act: 'reopen', text: 'not yet', outcome: null }]);
     // a session's reopen: the closing, then that session's comment, carrying its outcome where it was told (K59)
-    const gamma = { kind: 'agent', seq: 50, at: at(45), who: 'gamma', session: '5eed0000-0000-4000-8000-0000000000a3', text: 'the migration did not run', isNew: true, files: [] };
+    const gamma = { kind: 'agent', seq: 50, at: at(45), who: 'gamma', session: '5eed0000-0000-4000-8000-0000000000a3', text: 'the migration did not run', isNew: true, files: [], links: [] };
     expect(historyOf(sessionReopen(byRelay, 't1.2'), 0, 9)).toEqual([relayEntry, { ...gamma, outcome: reopenOutcome }]);
     expect(historyOf(sessionReopen(dismissed, 't1.2'), 0, 9)).toEqual([dismissedEntry, { ...gamma, outcome: reopenOutcome }]);
     // a reopen of the session's own task tells nobody: its comment names no outcome, and carries none

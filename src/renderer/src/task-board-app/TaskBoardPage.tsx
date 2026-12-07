@@ -21,6 +21,7 @@ import { sessionOfEngine, windowTaskBoardHost } from './host';
 // new host when any of them moves, so the board draws again for it. The window host's B7 capabilities (a file's bytes,
 // a sealed frame and its links, a staging and its admission) and B7c's path opener are handed on as they are, the same
 // functions each time, so a host made again for a read moves no file and no frame. B7c's `writerHere` is the page's.
+// B9's linked copy's read and its save (§52) are handed on the same way.
 function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean, takesReopen: boolean, takesFiles: boolean, takesDefer: boolean, takesDismiss: boolean, writerHere: (session: string) => boolean): TaskBoardHost {
   return {
     newKey: () => base.newKey(),
@@ -39,6 +40,8 @@ function withRead(base: TaskBoardHost, task: string | null, current: boolean, wa
     open: base.open,
     admit: base.admit,
     stage: base.stage,
+    linked: base.linked,
+    save: base.save,
   };
 }
 

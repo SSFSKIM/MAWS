@@ -71,9 +71,9 @@ export interface OneBoardProps {
   closed: BoardRead | null; // the closed tasks, once their tab has shown
   closedTrouble?: 'unavailable' | 'failed' | null; // the last read of the closed tasks was not had; those as they were stay
   // the task as the surface last read it, with that read's `seq` and, where its reader printed one, its `set`, and
-  // whether that read allows the task's files (B7's Y23); 'none': the store holds no such task; a read's failure: why
+  // whether that read allows the task's files (B7's Y23) and its linked copies (B9's N17); 'none': the store holds no such task; a read's failure: why
   // sminos could not read it, or `trouble`, the surface's request for it not answered; null: not read yet
-  card(task: string): { task: BoardTask; seq: number; set?: number; files?: boolean } | 'none' | BoardUnreadableRead | { trouble: 'unavailable' | 'failed' } | null;
+  card(task: string): { task: BoardTask; seq: number; set?: number; files?: boolean; links?: boolean } | 'none' | BoardUnreadableRead | { trouble: 'unavailable' | 'failed' } | null;
   chosen: string | null; // the chosen task (null: the list)
   onChoose(task: string | null): void;
   view: BoardView; // each tab's filters and sort, as the surface keeps them (B6's W16, W17)
@@ -522,7 +522,7 @@ export function TaskBoard(props: TaskBoardProps) {
       if (board !== null && !board.ok) return <ReadNote read={board} />;
       return board === null && trouble !== null ? <ReadNote trouble={trouble} /> : null;
     }
-    const { task, set, files } = chosenCard;
+    const { task, set, files, links } = chosenCard;
     const key = chosen;
     const kept = taskMemory(memory, key);
     const failed = kept.trouble;
@@ -539,6 +539,7 @@ export function TaskBoard(props: TaskBoardProps) {
           current={host.current(task.id)}
           set={set}
           files={files}
+          links={links}
           updated={task.updated || kept.seen !== null}
           since={kept.seen !== null ? (seenFrom[key] ?? task.seenSeq) : task.seenSeq}
           cannot={cannot}

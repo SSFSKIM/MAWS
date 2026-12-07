@@ -157,6 +157,41 @@ The mod floor: 2.1.328.
   (holder/adopted-session.test.ts). The two engine notices cannot meet in one process: one needs a version below 2.1.328,
   the other one above 2.1.337.
 
+The question sheet's floor (board ticket 1114, 2026-12-07): 2.1.328, the same constant.
+  Question: which releases run the sminos mod far enough to register the sheet's tool in a MAWS sheet launch? A static
+  read, no engine run. sminos 1.95.0's hooks module (hooks/mods/*.tsx, the installed release), parsed as TypeScript (not
+  by regex), against the official darwin-arm64 builds of 2.1.326, 2.1.327 and 2.1.328 from downloads.claude.ai. Each
+  build was matched to its manifest's checksum and size, and each manifest's signature sidecar was verified against the
+  release key 2.1.337 embeds. 2.1.328's build sha256 is e85547190ef8cd983033ba61b17194045a6fea00035da349efeabed86badacc9,
+  at commit e96a84ee7f68e91a62663957e57e2ae3c6cc1e5f. The `__BUN,__bun` section was carved as for the bundles above, and
+  2.1.337's bundle was read the same way. The method reproduces "The mod floor": `"tool.offer"` occurs 0 times in
+  2.1.327 and 18 times in 2.1.328.
+  The module registers 22 events and calls 50 `$` members.
+    - Events: all are in 2.1.328's event set (the array the registration check tests, `"<x>" is not an event`), as
+      literals, through the op-call spread (`state.get`) or through the classic spread (five `classic.*`).
+    - `$` members: each is declared in 2.1.328's CoreEngineInterface and defined in its hooks worker's `$` builder.
+    - Members new since 2.1.325: two, `$.session.info` and `$.process.hookEnv`, both first in 2.1.326. Every other
+      member is declared already in 2.1.312. The rest of the load is the same in 2.1.328 as in 2.1.337: the module
+      scan's refusals, the `tool.register` checks and the registration's `.catch`.
+  The path from the sheet's `session.start` to `$.tool.register`, where a missing member throws and the sheet's tool is
+  never registered:
+    - always: `state.get`/`set`, `session.id`, `session.cwd`, `env.get`, `plugin.root`, `fs.exists` and `ui.log`;
+    - `$.session.info`, under MAWS_PRESTART or in a background spare;
+    - `process.run` and `clock.*`, where a record already exists (a resume);
+    - `$.process.hookEnv` is not on it in 1.95.0, only in a /clear's removal of the old record.
+  So 2.1.312's TypeError was most likely `$.session.info` (inferred; no debug log was read).
+  Verdict: sminos 1.95.0 needs 2.1.326, and 2.1.328 has every API its module uses. The sheet keys on
+  MOD_FLOOR_ENGINE_VERSION, MAWS's one floor for the mods it runs on, so 2.1.326 and 2.1.327 are held below it by choice.
+  Built: a sheet launch on an engine below the floor gets no MAWS_QUESTION_SHEET, so the session asks with the engine's
+  own question tool, and it posts one warning notice at its spawn ("The question sheet needs Claude Code 2.1.328 or later
+  (this session runs …), so this session asks its questions in the conversation; update Claude Code to use the sheet"),
+  whose row opens Settings › Engine (launch.ts `sheetBelowFloor`; session.ts).
+  Not settled statically: the module's whole load on 2.1.328 (that it compiles, each scan predicate passes, and
+  session.start fits its budget). One no-model run would settle it: a sheet launch on 2.1.328 with sminos 1.95.0 and
+  --debug, with and without MAWS_PRESTART=1, whose debug log shows sminos's tool registered and whose init lists
+  mcp__sminos__AskUserQuestion. A later sminos that calls a newer member moves its own floor; this one does not move
+  with it.
+
 Replays (counts and versions only).
   MAWS's own journals: 26 journals recorded on releases newer than 2.1.312, in three of the five profiles, 449,919 rows
   (341,825 from the engine): 2.1.322 (5), 2.1.323 (1), 2.1.329 (1), 2.1.330 (6), 2.1.331 (1), 2.1.332 (1), 2.1.333 (1),
@@ -290,8 +325,7 @@ Residue (rows; the architect writes the tracker at landing):
      the same full disk, the engine sent nothing, so a session that ends any other way loses its writes without a word.
   3. The anonymous transcript records no scan saw (above) would each produce a transcript frame.unknown when written.
   4. Step 7 is built ("The mod floor", above): below 2.1.328 a session says once that messaging a subagent directly needs
-     a newer Claude Code. #1114 is still the question sheet's own part, whose floor the sminos mod sets: 2.1.326 at
-     least, by `$.process.hookEnv`.
+     a newer Claude Code. The question sheet's part is #1114's ("The question sheet's floor", above): the same floor.
   5. Closed: MAWS answers plugin_install_join itself when its own reload already loaded the plugin (#1121, master
      2995b2f62, board ticket 1120), and plugins-live's rerun passed (live-mini.txt, run 2).
   6. A durable scheduled job stays session-only for a session whose organization the engine cannot tell (an API key);

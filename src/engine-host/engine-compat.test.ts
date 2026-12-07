@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { JournalRow } from '@shared/wire/journal';
 import { replayedSession } from './conformance/session-harness';
-import { belowModFloor, compareVersions, ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, engineCompatNotice, EngineCompatWatch, MOD_FLOOR_ENGINE_VERSION, ModFloorWatch, modFloorNotice, newerThanTested, TESTED_ENGINE_VERSION } from './engine-compat';
+import { belowModFloor, compareVersions, ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, engineCompatNotice, EngineCompatWatch, MOD_FLOOR_ENGINE_VERSION, ModFloorWatch, modFloorNotice, newerThanTested, sheetFloorNotice, TESTED_ENGINE_VERSION } from './engine-compat';
 
 const event = (kind: 'frame.unknown' | 'error.raised' | 'turn.started', extra: Record<string, unknown> = {}) => ({ kind, ...extra }) as unknown as SessionEvent;
 
@@ -102,6 +102,8 @@ describe('the built-in mod floor', () => {
 
   it('words the notice with what does not work, the floor, the running version and the fix', () => {
     expect(modFloorNotice('2.1.327')).toBe('Messaging a subagent directly needs Claude Code 2.1.328 or later (this session runs 2.1.327); update Claude Code to turn it on');
+    // board ticket 1114: the question sheet's, whose floor is the same (session-sheet.test.ts raises it)
+    expect(sheetFloorNotice('2.1.312')).toBe('The question sheet needs Claude Code 2.1.328 or later (this session runs 2.1.312), so this session asks its questions in the conversation; update Claude Code to use the sheet');
   });
 
   it('the watch answers once, for an init that lists the built-in mod below the floor, and not after an adoption read its notice', () => {

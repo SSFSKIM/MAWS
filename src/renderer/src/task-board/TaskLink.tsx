@@ -18,27 +18,38 @@
 //   (`linkHost`: a look-alike name in its punycode, a `user@` prefix never taken for the host); a web link the parser
 //   refuses is its text; every other link is `<a aria-disabled data-link-refused>` with no destination a middle click, a
 //   menu or a drag could follow.
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §52, N21, N22, K60, K61, K67):
+// the scope also names the words' linked copies, where the card's read allows them, and the surface's way to read one.
+// A path link, or an image's chip, that names no attached file and whose path (as the click reads it: `linkedPath`) is a
+// record's, exactly (`linkOf`), has a copy. Where the host opens the path (the app; a relative path only where its
+// writer's session is here), the link is the transcript's own path link, opening the file itself as today, with K61's
+// control directly after it, opening the copy (./LinkedCopy.tsx); anywhere else the link's own press opens the copy, its
+// title saying when it was made (K60). A path link with no copy is as above (K67).
 import { createContext, useContext, useMemo, type ComponentProps, type ReactNode } from 'react';
 import type { ExtraProps } from 'streamdown';
-import type { AttachedFileHost } from '@shared/attached-files/host';
-import { linkHost } from '@shared/task-board/link';
-import type { BoardFile } from '@shared/task-board/model';
+import type { AttachedFileHost, LinkedCopyHost } from '@shared/attached-files/host';
+import { linkedPath, linkHost, linkOf } from '@shared/task-board/link';
+import type { BoardFile, BoardLink } from '@shared/task-board/model';
 import { AttachedFileLink } from '../attached-files';
 import { sheetLinkAction } from '../sheet';
 import { OwnTranscriptActionsProvider } from '../transcript/view/context';
 import { TranscriptLink } from '../transcript/view/markdown/Link';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
+import { LinkedCopy } from './LinkedCopy';
 
 interface LinkScope {
   host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'writerHere'>;
   session: string; // the engine session that wrote the words, as the task records it
   files: readonly BoardFile[];
   fileHost: AttachedFileHost | null;
+  links?: readonly BoardLink[]; // B9: the words' linked copies, where the card's read allows them (N17); none otherwise
+  copyHost?: LinkedCopyHost | null; // B9: the surface's way to read a linked copy of text or another kind, or null
 }
 
 const LinkContext = createContext<(LinkScope & { here: boolean }) | null>(null);
 const NO_FILES: readonly BoardFile[] = [];
+const NO_LINKS: readonly BoardLink[] = [];
 const PATH = 'maws-path:';
 const IMAGE = 'maws-image:';
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
@@ -47,11 +58,11 @@ export interface TaskLinksProps extends LinkScope {
   children: ReactNode;
 }
 
-/** The scope of a task's words' links: the surface's host, the session that wrote the words, and the files a link may name (the words' own). */
-export function TaskLinks({ host, session, files, fileHost, children }: TaskLinksProps) {
+/** The scope of a task's words' links: the surface's host, the session that wrote the words, and the files and linked copies a link may name (the words' own). */
+export function TaskLinks({ host, session, files, fileHost, links = NO_LINKS, copyHost = null, children }: TaskLinksProps) {
   const { openLink, openPath, writerHere } = host;
   const here = writerHere?.(session) ?? true;
-  const scope = useMemo(() => ({ host: { openLink, openPath }, session, files, fileHost, here }), [openLink, openPath, session, files, fileHost, here]);
+  const scope = useMemo(() => ({ host: { openLink, openPath }, session, files, fileHost, links, copyHost, here }), [openLink, openPath, session, files, fileHost, links, copyHost, here]);
   const actions = useMemo(
     () => (openPath === undefined ? undefined : { openFile: (path: string, line?: number, _session?: unknown, options?: { main?: boolean }) => openPath(path, line, session, options) }),
     [openPath, session],
@@ -104,8 +115,24 @@ export function TaskLink({ href, children }: ComponentProps<'a'> & ExtraProps): 
   if (href !== undefined && path !== null) {
     const file = fileOfLink(path, files);
     if (file !== null) return fileLink(file);
+    const opens = scope?.host.openPath !== undefined && (scope.here || absolute(path));
+    const copy = scope === null ? null : linkOf(linkedPath(path), scope.links ?? NO_LINKS);
+    if (scope !== null && copy !== null) {
+      const linked = (as: 'link' | 'control') => (
+        <LinkedCopy link={copy} copyHost={scope.copyHost ?? null} fileHost={scope.fileHost} openLink={scope.host.openLink} as={as}>
+          {children}
+        </LinkedCopy>
+      );
+      if (!opens) return linked('link');
+      return (
+        <>
+          <TranscriptLink href={href}>{children}</TranscriptLink>
+          {linked('control')}
+        </>
+      );
+    }
     if (scope?.host.openPath === undefined) return <Refused title={W.opensInApp}>{children}</Refused>;
-    if (!scope.here && !absolute(path)) return <Refused title={W.sessionNotHere}>{children}</Refused>;
+    if (!opens) return <Refused title={W.sessionNotHere}>{children}</Refused>;
     return <TranscriptLink href={href}>{children}</TranscriptLink>;
   }
   const action = href ? sheetLinkAction(href, []) : null;

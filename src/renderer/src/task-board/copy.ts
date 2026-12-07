@@ -250,6 +250,22 @@ export const BOARD_WORDS = {
     unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer. The task below is as ${mac} has it.`, // own: a receipt this build cannot read
     cancelled: 'Not applied: taken back.', // own: the hub's `cancelled`, where the sent note could not go back into the field by itself
   },
+  // The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, "The look", K60 to K66): a
+  // link's copy, its control in the app and the reader, all the plan's own, for the owner to see in its pictures (M3).
+  // `made` is the copy's time as the board writes one with its day (formatDayTime)
+  copies: {
+    opensCopy: (made: string) => `Opens a copy made ${made}`, // own (K60): the title of a link that opens its copy
+    openCopy: (made: string) => `Open the copy made ${made}`, // own (K61): the control beside a link that opens the file itself, its accessible name
+    copied: (made: string) => `Copied ${made}`, // own (K62, K64): the reader's head and a picture's dialog
+    download: 'Download', // own (K62)
+    tooLong: 'This copy is too long to show here.', // own (K62): text past 1 MiB
+    unshown: 'This copy can’t be shown here.', // own (K63): a copy of another kind where the surface cannot save one
+    gone: 'This copy is no longer held.', // own (K65)
+    failed: 'This copy couldn’t be read just now. Open it again to try again.', // own: a read that failed, not a copy gone
+    loading: 'Loading…', // own: the reader while the copy is read
+    close: 'Close', // own: the reader's close button, its accessible name
+    linkInside: 'Links inside a copy don’t open here.', // own (K66): the title of a link inside a copy's Markdown that is no web link
+  },
   // The Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, "The look", K68 to K72): the line
   // under an act once the reader says what became of its notice. "Delivered" is the owner's (R53); the rest is the plan's
   // own, for the owner to see in its pictures (M2). A time is drawn as the history's are, its day where it is not today
