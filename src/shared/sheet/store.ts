@@ -316,7 +316,8 @@ export type CopiedSheet =
 /**
  * A record's body through `QuestionBodySchema`, or `StoreStub` through `isStoreStub`; null: neither. The model is
  * `modelOfView`'s over the body's items, with `known.sent` from `sentOfVerdicts` of the presses of this record. Where a
- * line's key has a verdict there, the copy lags the press, and the key is struck wherever the body still carries it: its
+ * line's key has a verdict there, or a retract's verdict `retracted` names it as its target, the copy lags the press,
+ * and the key is struck wherever the body still carries it: its
  * queued `sent` entry is left out, and its question's `queued` is cleared unless the verdict is `applied`. `settling`
  * names, by question id, each question the body still shows queued or hidden under such a key: `applied`, or any other
  * verdict on a hidden row, whose question the body does not hold to draw; and `applied` each question an applied line
@@ -334,6 +335,9 @@ export function sheetOfRecord(read: Pick<StoreRead, 'envelope' | 'body'>, presse
   if ('unreadable' in record) return { is: 'unreadable', session, keeper, keeperGen: record.keeperGen };
   const sent = sentOfVerdicts(presses.filter((press) => press.record === record.session));
   const decided = new Map(sent.map((entry) => [entry.key, entry.state === 'accepted' ? ('applied' as const) : ('other' as const)]));
+  // a retract that took its line back strikes that line too, which the body still carries until it catches up; one too
+  // late strikes nothing, the line standing
+  for (const entry of sent) if (entry.state === 'retracted' && entry.kind === 'retract' && !decided.has(entry.target)) decided.set(entry.target, 'other');
   const settling = new Map<string, 'applied' | 'other'>();
   const items = record.items.flatMap((item): SheetViewItem[] => {
     if (item.part === 'sent') return decided.has(item.sent.key) ? [] : [item];
