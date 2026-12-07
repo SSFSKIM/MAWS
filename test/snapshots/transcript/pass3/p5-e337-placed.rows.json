@@ -1,0 +1,105 @@
+[
+  {
+    "at": "2026-12-07T02:45:02.556Z",
+    "id": "time:error:replay:journal:6:0",
+    "kind": "time",
+    "label": "Dec 7, 2026 2:45 AM",
+    "turnId": null
+  },
+  {
+    "at": "2026-12-07T02:45:02.556Z",
+    "attempt": null,
+    "id": "error:replay:journal:6:0",
+    "kind": "error",
+    "lostAttentionCount": null,
+    "scope": "plugin",
+    "severity": "notice",
+    "text": "e337-placed: E337_PLACED e337-start {\"isPlaced\":false,\"requestId\":\"97c47885-21a5-4646-b031-1864eda8c197\",\"reason\":\"no-surface: no surface is attached ($.session.surfaces() is empty)\"}",
+    "turnId": null
+  },
+  {
+    "at": "2026-12-07T02:45:02.598Z",
+    "attachments": [],
+    "dropped": false,
+    "editable": true,
+    "id": "user:5e435beb-80ab-49e7-9bb9-306f2e19e26a",
+    "kind": "user",
+    "lines": 1,
+    "messageUuid": "5e435beb-80ab-49e7-9bb9-306f2e19e26a",
+    "placeholders": [],
+    "steer": false,
+    "text": "Reply with exactly E337 OK",
+    "turnId": "turn:5e435beb-80ab-49e7-9bb9-306f2e19e26a"
+  },
+  {
+    "at": "2026-12-07T02:45:02.976Z",
+    "blockIndex": 0,
+    "id": "text:msg_stub_3:0",
+    "kind": "assistant_text",
+    "live": false,
+    "markdown": "E337 OK",
+    "messageUuid": "5c49b284-8e3a-4279-887f-4265d8e0d8b7",
+    "model": "claude-haiku-5-5",
+    "phase": "answer",
+    "turnId": "turn:5e435beb-80ab-49e7-9bb9-306f2e19e26a"
+  },
+  {
+    "at": "2026-12-07T02:45:03.082Z",
+    "attempt": null,
+    "id": "error:replay:journal:29:0",
+    "kind": "error",
+    "lostAttentionCount": null,
+    "scope": "plugin",
+    "severity": "notice",
+    "text": "e337-placed: E337_PLACED e337-turn-1 {\"isPlaced\":false,\"requestId\":\"a0f8dfeb-76ef-499c-9082-b92d97925ca1\",\"reason\":\"no attached surface draws placed rows yet\"}",
+    "turnId": null
+  },
+  {
+    "at": "2026-12-07T02:45:04.535Z",
+    "attachments": [],
+    "dropped": false,
+    "editable": true,
+    "id": "user:249eb71c-c44b-4b20-9f4c-f2cf1ac74e44",
+    "kind": "user",
+    "lines": 1,
+    "messageUuid": "249eb71c-c44b-4b20-9f4c-f2cf1ac74e44",
+    "placeholders": [],
+    "steer": false,
+    "text": "Reply with exactly E337 OK",
+    "turnId": "turn:249eb71c-c44b-4b20-9f4c-f2cf1ac74e44"
+  },
+  {
+    "at": "2026-12-07T02:45:04.611Z",
+    "blockIndex": 0,
+    "id": "text:msg_stub_5:0",
+    "kind": "assistant_text",
+    "live": false,
+    "markdown": "E337 OK",
+    "messageUuid": "e65f337e-08fc-48ef-85d5-db9bcb2aab3d",
+    "model": "claude-haiku-5-5",
+    "phase": "answer",
+    "turnId": "turn:249eb71c-c44b-4b20-9f4c-f2cf1ac74e44"
+  },
+  {
+    "at": "2026-12-07T02:45:04.632Z",
+    "attempt": null,
+    "id": "error:replay:journal:48:0",
+    "kind": "error",
+    "lostAttentionCount": null,
+    "scope": "plugin",
+    "severity": "notice",
+    "text": "e337-placed: E337_PLACED e337-turn-2 {\"isPlaced\":false,\"requestId\":\"e1cdfae4-0ed5-45bb-8d7b-958943ddb42f\",\"reason\":\"no attached surface draws placed rows yet\"}",
+    "turnId": null
+  },
+  {
+    "at": "2026-12-07T02:45:06.497Z",
+    "attempt": null,
+    "id": "error:replay:journal:55:0",
+    "kind": "error",
+    "lostAttentionCount": 0,
+    "scope": "exit",
+    "severity": "notice",
+    "text": "Session process exited (unknown)",
+    "turnId": null
+  }
+]
