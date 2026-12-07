@@ -70,39 +70,38 @@ export function notAppliedWhy(press: StorePress<BoardActLine>, mac: string, now:
 }
 
 /** The task as the copy has it, as far as an applied act is judged against it. */
-export type ShownTask = Pick<BoardTask, 'state' | 'revision' | 'outcomes'> & Partial<Pick<BoardTask, 'deferred' | 'reopens' | 'closed' | 'closings'>>;
+export type ShownTask = Pick<BoardTask, 'state' | 'revision' | 'outcomes'> & Partial<Pick<BoardTask, 'deferred'>>;
 
 /**
- * Whether the copy shows what an applied verdict did, `recorded` being when the hub took its press. Where the verdict
- * names the outcome it made (a done, a decline, a comment, a deferral), that outcome among the task's, which a task keeps.
- * Else (a reopen, a dismissal, a Move to Open), lasting evidence where the copy holds one: a revision past the verdict's;
- * a reopen in the task's `reopens`, or a dismissal as its closing or among its `closings`, made since the press was
- * recorded. Failing that, the copy as it stands: the task in the state the verdict names at its revision, and for a Move
- * to Open its deferral gone too, since it clears `deferred` without moving the revision (B8; the pin's applied undefer).
- * That last can flip back once the task's next act is copied (a Done after a Reopen keeps the revision), which is why the
- * board marks the press `shown` the first time this holds (memory.ts's `settlePress`). `shown` null: not known, not shown.
+ * Whether the copy shows what an applied verdict did, read from the copy alone (no date of the Mac's is held against one
+ * of the hub's: their clocks differ). Where the verdict names the outcome it made (a done, a decline, a comment, a
+ * deferral), that outcome among the task's, which a task keeps. A reopen advances the revision, so the task at its
+ * revision or later, whatever has closed it since. A dismissal and a Move to Open: a revision past the verdict's, or the
+ * task in the state the verdict names at its revision, and for a Move to Open its deferral gone too, since it clears
+ * `deferred` without moving the revision (B8; the pin's applied undefer). That last can flip back once the task's next
+ * act is copied (a deferral after it keeps the revision), which is why the board marks the press `shown` the first time
+ * this holds (memory.ts's `settlePress`). `shown` null: not known, not shown.
  */
-function inCopy(verdict: NonNullable<ReturnType<typeof receiptOf>>, shown: ShownTask | null, recorded: string | null): boolean {
+function inCopy(verdict: NonNullable<ReturnType<typeof receiptOf>>, shown: ShownTask | null): boolean {
   if (shown === null) return false;
   if ('outcome' in verdict) return shown.outcomes.some((outcome) => outcome.key === verdict.outcome);
   if (!('revision' in verdict) || !('state' in verdict)) return false;
-  if (shown.revision > verdict.revision) return true;
-  const since = (at: string) => recorded !== null && Date.parse(at) >= Date.parse(recorded);
-  if (verdict.act === 'reopen' && (shown.reopens ?? []).some((reopen) => since(reopen.at))) return true;
-  if (verdict.act === 'dismiss' && [...(shown.closed?.dismissed === true ? [shown.closed] : []), ...(shown.closings ?? []).filter((entry) => 'dismissed' in entry)].some((entry) => since(entry.at))) return true;
+  if (verdict.act === 'reopen' || shown.revision > verdict.revision) return shown.revision >= verdict.revision;
   return shown.state === verdict.state && shown.revision >= verdict.revision && (verdict.act !== 'undefer' || !isDeferred(shown));
 }
 
-// The verdict of a press its Mac applied, with its line held; null for any other
+// The verdict of a press its Mac applied, with its line held; null for any other, and for every `seen`, which is never
+// kept (S11)
 function appliedOf(press: StorePress<BoardActLine>) {
-  const verdict = (press.lines?.[0] ?? null) === null ? null : receiptOf(press);
-  return verdict !== null && (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open')) ? verdict : null;
+  const line = press.lines?.[0] ?? null;
+  const verdict = line === null || line.act === 'seen' ? null : receiptOf(press);
+  return verdict !== null && verdict.act !== 'seen' && (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open')) ? verdict : null;
 }
 
 /** M3: whether an applied press whose line is held is shown by the copy now, so that its acknowledgment retires. */
 export function appliedInCopy(press: StorePress<BoardActLine>, shown: ShownTask | null): boolean {
   const verdict = appliedOf(press);
-  return verdict !== null && inCopy(verdict, shown, press.recorded);
+  return verdict !== null && inCopy(verdict, shown);
 }
 
 /** What a card draws of `press`, or null for nothing. `kept`: what the memory keeps of it (S4); `shown`: the task as the

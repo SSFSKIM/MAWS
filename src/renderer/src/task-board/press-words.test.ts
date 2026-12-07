@@ -59,24 +59,27 @@ describe('drawnPress', () => {
     expect(drawnPress(press(applied, [undefer]), 'studio', 'folded', { state: 'open', revision: 1, outcomes: [], deferred: null })).toBeNull();
   });
 
-  it('settles an applied press for good: once the memory marks it shown, and on the copy’s lasting evidence', () => {
+  it('settles an applied press for good: once the memory marks it shown, and on its revision where the act advances it', () => {
     const reopen = reopenLine({ key: KEY, task: 't7', revision: 3, text: 'again' });
     const applied = press(receipt({ act: 'reopen', verdict: 'applied', task: 't7', revision: 4, state: 'open' }), [reopen]);
     const doneSince = { state: 'done' as const, revision: 4, outcomes: [] }; // reopened, then done at the same revision
-    expect(drawnPress(applied, 'studio', 'folded', doneSince)).toMatchObject({ standing: 'applied' }); // nothing lasting says so…
-    expect(drawnPress(applied, 'studio', 'shown', doneSince)).toBeNull(); // …but the board saw it converge
+    expect(appliedInCopy(applied, { state: 'done', revision: 3, outcomes: [] })).toBe(false); // a copy from before the reopen
     expect(appliedInCopy(applied, { state: 'open', revision: 4, outcomes: [] })).toBe(true);
-    expect(appliedInCopy(applied, doneSince)).toBe(false);
-    // lasting evidence: a later revision, or the copy's own record of the reopen, made after the press was recorded
-    expect(appliedInCopy(applied, { ...doneSince, revision: 5 })).toBe(true);
-    const was = { how: 'done' as const, seq: 5, at, text: '' };
-    expect(appliedInCopy(applied, { ...doneSince, reopens: [{ seq: 6, at: '2026-12-06T10:00:05.000Z', text: 'again', was }] })).toBe(true);
-    expect(appliedInCopy(applied, { ...doneSince, reopens: [{ seq: 6, at: '2026-12-06T09:00:00.000Z', text: 'before', was }] })).toBe(false); // an earlier reopen
-    const dismiss = dismissLine({ key: KEY, task: 't7', revision: 3, text: '' });
-    const dismissed = press(receipt({ act: 'dismiss', verdict: 'applied', task: 't7', revision: 4, state: 'done' }), [dismiss]);
-    const reopened = { state: 'open' as const, revision: 4, outcomes: [] };
-    expect(appliedInCopy(dismissed, reopened)).toBe(false);
-    expect(appliedInCopy(dismissed, { ...reopened, closings: [{ how: 'done', seq: 7, at: '2026-12-06T10:00:05.000Z', text: '', dismissed: true }] })).toBe(true);
+    expect(appliedInCopy(applied, doneSince)).toBe(true); // a reopen advances the revision: closed since, it is in the copy still
+    expect(drawnPress(applied, 'studio', 'shown', { state: 'done', revision: 3, outcomes: [] })).toBeNull(); // once marked, for good
+    // a Move to Open leaves the revision, so it is read by the deferral, and the mark keeps it settled after a new one
+    const undefer = undeferLine({ key: KEY, task: 't7' });
+    const moved = press(receipt({ act: 'undefer', verdict: 'applied', task: 't7', revision: 1, state: 'open' }), [undefer]);
+    const deferral = { seq: 2, at, until: null, text: '', outcome: 't7.1' };
+    expect(drawnPress(moved, 'studio', 'folded', { state: 'open', revision: 1, outcomes: [], deferred: deferral })).toMatchObject({ standing: 'applied' });
+    expect(drawnPress(moved, 'studio', 'shown', { state: 'open', revision: 1, outcomes: [], deferred: deferral })).toBeNull();
+  });
+
+  it('never settles a `seen`, applied or not: it is never kept (S11)', () => {
+    const seen = seenLine({ key: KEY, task: 't7', seq: 4 });
+    const applied = receipt({ act: 'seen', verdict: 'applied', task: 't7', revision: 3, state: 'open' });
+    expect(appliedInCopy(press(applied, [seen]), { state: 'open', revision: 3, outcomes: [] })).toBe(false);
+    expect(appliedInCopy(press(applied, null), { state: 'open', revision: 3, outcomes: [] })).toBe(false);
   });
 
   it('draws an applied dismissal and reopen until the copy shows the state each left', () => {

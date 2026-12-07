@@ -744,6 +744,20 @@ describe('what M3 proves beyond the clauses', () => {
     expect(rowOf('t7', STUDIO)!.querySelector('.transcript-badge')).not.toBeNull();
   });
 
+  it('keeps no mark of a `seen` its Mac applied (S11)', async () => {
+    wide();
+    const host = storeBoardHost();
+    const updated = { ...T7_STUDIO, updated: true, agentSeq: 8 };
+    const { kept } = mount(() => [part(STUDIO, () => [updated, T3], host), part(LOFT, () => [T3], storeBoardHost())]);
+    pressRow('t7', STUDIO);
+    await settle();
+    expect(host.pressed.map((line) => line.act)).toEqual(['seen']);
+    act(() => host.fixture.fate(receipt(host, 0, { verdict: 'applied', task: 't7', revision: updated.revision, state: 'open' })));
+    await settle();
+    expect(kept.get().presses).toBeUndefined();
+    expect(card().querySelector('[data-task-press]')).toBeNull();
+  });
+
   it('sends a door’s part’s act through its door and a store’s part’s through its hub, side by side', async () => {
     wide();
     const store = storeBoardHost();
