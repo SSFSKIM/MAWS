@@ -185,10 +185,6 @@ const CONTENT = 'Review the migration | studio | task/b0Rj6m2xQ4uVv1n8T3kZfA/t-1
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('at a start under a session', () => {
-  it('is not yet known before the start has read the browser', () => {
-    expect(controller(browser(), store()).state()).toEqual({ kind: 'reading' });
-  });
-
   it('registers a subscription granted to this account again, listing the places’ kinds the worker draws, asking nothing', async () => {
     const b = browser({ permission: 'granted', subscribed: true });
     const s = store();

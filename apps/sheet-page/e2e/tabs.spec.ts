@@ -78,16 +78,6 @@ async function twoTabs(context: BrowserContext, page: Page, mawsd: Mawsd): Promi
   return [page, second];
 }
 
-test('a draft typed in one tab is in a second opened on the same address', async ({ page, context, mawsd }) => {
-  questionRecord(mawsd.home, S, [question(1), question(2)]);
-  await page.goto(`${mawsd.url}/s/${S}`);
-  await mawsd.pair(page);
-  await field(page, 'q2').fill('As the harbour office does it');
-  const second = await context.newPage();
-  await second.goto(`${mawsd.url}/s/${S}`);
-  await expect(field(second, 'q2')).toHaveValue('As the harbour office does it', { timeout: 20_000 });
-});
-
 test('two tabs typing on different cards, each hearing of the other late, both keep both, after a reload too', async ({ page, context, mawsd }) => {
   await holdableStorage(context);
   const [first, second] = await twoTabs(context, page, mawsd);

@@ -8,16 +8,15 @@
 // suggestions; a relaunch keeps all of it, and a profile that is not the active one holds its first page until its
 // extensions are loaded; nothing logs a value; (2) a wrong Safe Storage password; (3) the Keychain denied, then a second
 // profile cancelled during its extensions; (4) extension toggles and removal with a tab open, the storage directory
-// swept at the next boot; (5) the Chrome-running hint and a chosen folder; (6) the consent with many extensions stays
-// usable, and the evidence shots (MAWS_E4B_SHOTS=1).
+// swept at the next boot; (6) the consent with many extensions stays usable, and the evidence shots (MAWS_E4B_SHOTS=1).
+// (5), the Chrome-running hint and a chosen folder, is held by ImportSheet.test.tsx and local-state.test.ts.
 // Runs under `pnpm e2e:browser-import` (a harness build, MAWS_HARNESS=1 for playwright.config.ts's list); each launch
 // passes MAWS_HARNESS=0, so the window is the product app.
-import { existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
 import { profilePartition } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
-import { buildChromeUserData } from '../test/support/chrome-profile';
 import { address, chipsIn, openBrowser, pageAt } from './support/browser-scene';
 import { startBrowserServer } from './support/browser-server';
 import {
@@ -337,46 +336,6 @@ test('extension toggles load and unload at once; Remove closes the profile’s t
       throw error;
     }
     await closeScene(again);
-  } finally {
-    await server.close();
-    rmSync(scratch.root, { recursive: true, force: true });
-  }
-});
-
-// ---- (5) the Chrome-running hint and a chosen folder ------------------------------------------------------------------
-
-test('the picker hints that Chrome is running, lists a chosen folder’s profiles, and says when a folder has no Local State', async () => {
-  const { scratch, chrome } = importScratch(['E4b: picker']);
-  symlinkSync('e4b-host-4242', join(chrome.dir, 'SingletonLock')); // Chrome's lock is a symlink to <host>-<pid>
-  const other = buildChromeUserData(join(scratch.root, 'other-chrome'));
-  const empty = join(scratch.root, 'not-chrome');
-  mkdirSync(empty);
-  const server = await startBrowserServer();
-  const pickNext = (s: ImportScene, path: string) => s.maws.app.evaluate((_electron, p) => void (process.env.MAWS_E2E_PICK_PATHS = p), path);
-  try {
-    const s = await launchImportScene(scratch, server, chrome, { keychain: 'deny' });
-    try {
-      const sheet = await openImportSheet(s);
-      await expect(sheet.locator('legend')).toHaveText(chrome.dir);
-      await expect(sheet).toContainText('Quit Chrome for the most complete copy');
-
-      await pickNext(s, other.dir);
-      await sheet.getByRole('button', { name: 'Choose another Chrome folder…' }).click();
-      await expect(sheet.locator('legend')).toHaveText(other.dir);
-      await expect(sheet.locator('[data-chrome-profile]')).toHaveCount(2);
-      await expect(sheet.locator('[data-chrome-profile="Default"]').getByRole('radio')).toBeChecked();
-      await expect(sheet).not.toContainText('Quit Chrome for the most complete copy');
-
-      await pickNext(s, empty);
-      await sheet.getByRole('button', { name: 'Choose another Chrome folder…' }).click();
-      await expect(sheet).toContainText(`No Chrome folder at ${empty}`);
-      await expect(sheet.getByRole('button', { name: 'Continue' })).toBeDisabled();
-      await closeSheet(s);
-    } catch (error) {
-      await s.maws.cleanup();
-      throw error;
-    }
-    await closeScene(s);
   } finally {
     await server.close();
     rmSync(scratch.root, { recursive: true, force: true });

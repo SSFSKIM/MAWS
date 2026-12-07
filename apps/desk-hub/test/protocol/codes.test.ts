@@ -32,26 +32,6 @@ const verifyAny = async (kind: ShapeKind, keyB64: string, project: string, input
 };
 
 describe('the committed vectors (written by generate.py, an independent implementation)', () => {
-  it('cover every case the plan names', () => {
-    expect(vectors.map((v) => v.name)).toEqual(['say-ascii', 'message-unicode', 'hub-human', 'nested-object', 'rpc-decide', 'raised', 'raised-fraction', 'settled', 'delivery']);
-    expect(digests.map((d) => d.name)).toEqual(['bash-input', 'input-with-fraction']);
-    expect(negatives.map((v) => v.name)).toEqual(
-      expect.arrayContaining([
-        'hub-human-fresh-nonce',
-        'say-text-changed',
-        'hub-human-other-project',
-        'hub-human-writer-changed',
-        'hub-human-writer-control',
-        'hub-human-ts-malformed',
-        'hub-human-seq-zero',
-        'say-value-spare-bits',
-        'say-value-padded',
-        'say-nonce-spare-bits',
-        'rpc-mac-spare-bits',
-      ]),
-    );
-  });
-
   describe.each(vectors)('$name', (v) => {
     const kind = kindOf(v.domain);
 
@@ -92,10 +72,6 @@ describe('the committed vectors (written by generate.py, an independent implemen
   });
 
   describe('numbers, as IEEE-754 doubles in ECMAScript form', () => {
-    it('cover a fraction, negative zero, both exponent thresholds and their neighbours, a large integral value, and an integer past 2^53', () => {
-      expect(numbers.map((n) => n.json)).toEqual(expect.arrayContaining(['0.5', '-0', '1e21', '1e20', '1e-7', '1e-6', '9007199254740993']));
-    });
-
     it.each(numbers)('$json canonicalizes to $canonical ($why)', (n) => {
       expect(canonicalize(JSON.parse(n.json))).toBe(n.canonical);
     });

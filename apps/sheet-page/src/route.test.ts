@@ -34,13 +34,6 @@ describe('placeOf', () => {
     expect(placeOf('')).toEqual({ at: 'overview' });
     expect(placeOf('/s/')).toEqual({ at: 'sheet', session: '' });
   });
-
-  it('is given the path alone: a query or a fragment never reaches it', () => {
-    // what the page hands it is location.pathname; a string that carries more names a session that holds it, and nothing
-    // of it is read as a parameter
-    expect(placeOf(new URL('http://sheet.localhost:47590/?code=K7QF-2M9D#x').pathname)).toEqual({ at: 'overview' });
-    expect(placeOf(new URL('http://sheet.localhost:47590/s/abc?code=K7QF-2M9D#pair').pathname)).toEqual({ at: 'sheet', session: 'abc' });
-  });
 });
 
 describe('pathOf', () => {

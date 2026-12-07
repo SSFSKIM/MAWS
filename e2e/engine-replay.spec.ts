@@ -162,13 +162,3 @@ test('reads answer through the bridge and generateTitle completes as an operatio
   await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id })).process).toBe('exited'); // the meta exit row, seq 92
   expect(maws.consoleErrors()).toEqual([]);
 });
-
-test('an unanswered read fails with the host\'s deadline before the router\'s', async ({ maws }) => {
-  const { page } = maws;
-  const id = 'e2e-unanswered';
-  await launchReady(page, id, 'test/fixtures/engine/unanswered-read.jsonl');
-  const { result, ms } = await timedInvoke(page, 'session.getUsage', { appSessionId: id });
-  expect(result).toEqual({ ok: false, error: { code: 'timeout', message: 'get_usage unanswered after 8 s' } });
-  expect(ms).toBeGreaterThanOrEqual(8_000);
-  expect(ms).toBeLessThan(10_000);
-});

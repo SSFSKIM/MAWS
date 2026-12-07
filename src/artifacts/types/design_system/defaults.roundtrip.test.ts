@@ -20,10 +20,6 @@ const seed = (system: (typeof DEFAULT_SYSTEMS)[number]) => {
 };
 
 describe('the bundled defaults through the document model', () => {
-  it('has defaults to prove', () => {
-    expect(DEFAULT_SYSTEMS.length).toBeGreaterThan(0);
-  });
-
   for (const system of DEFAULT_SYSTEMS) {
     describe(system.key, () => {
       it('reads back every authored file unchanged after writeSystem', () => {

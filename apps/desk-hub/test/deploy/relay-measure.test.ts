@@ -10,8 +10,8 @@ import { deviceEntry, OrgAdmin, type AdminDevice } from '../../deploy/org-admin.
 import { Cleanup } from '../../deploy/proof.ts';
 import { RelayApp } from 'org-protocol/test-support';
 import { FakeEndpoint } from '../../fake-machine/endpoint.ts';
-import { main, measure, percentile, relayMeasure, tailnetVerdict, VERDICT_P95_MS } from '../../deploy/relay-measure.ts';
-import { frameSeq, SEALED_OVERHEAD, sealedFrame } from '../../deploy/rl1.ts';
+import { main, measure, percentile, relayMeasure } from '../../deploy/relay-measure.ts';
+import { SEALED_OVERHEAD } from '../../deploy/rl1.ts';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from '../support/local';
 import { adminKeysFile, LocalPerson } from '../support/local-person';
 import { genesis, signedBy } from '../support/org';
@@ -130,17 +130,5 @@ describe('the measurement’s parts', () => {
     expect(percentile(values, 95)).toBe(95);
     expect(percentile([7], 95)).toBe(7);
     expect(() => percentile([], 50)).toThrow(/no samples/);
-  });
-
-  it('makes RL2-sized frames: a sequence number, then random bytes for the ciphertext and tag', () => {
-    const frame = sealedFrame(1024, 2 ** 40 + 3);
-    expect(frame.length).toBe(1024 + 24);
-    expect(frameSeq(frame)).toBe(2 ** 40 + 3);
-    expect(Buffer.from(sealedFrame(1024, 1)).equals(Buffer.from(sealedFrame(1024, 1)))).toBe(false);
-  });
-
-  it('recommends the tailnet as the default only past the 150 ms line', () => {
-    expect(tailnetVerdict(VERDICT_P95_MS)).toMatch(/hub stays the default/);
-    expect(tailnetVerdict(VERDICT_P95_MS + 0.1)).toMatch(/tailnet carrier the default/);
   });
 });

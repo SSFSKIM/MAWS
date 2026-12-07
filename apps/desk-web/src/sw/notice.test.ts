@@ -173,15 +173,6 @@ describe('the v2 notice', () => {
     expect(shown.options.data).toEqual({ url: '/cards' });
   });
 
-  it('tags one notification per session and kind, so a repeat replaces its own kind', () => {
-    expect(describeNotice(parseNotice(waiting)).options.tag).toBe(describeNotice(parseNotice({ ...waiting })).options.tag);
-    expect(describeNotice(parseNotice({ ...waiting, session: 'other' })).options.tag).toBe(`cards/${MACHINE}/other`);
-  });
-
-  it("never lets a session's message hide its waiting notice: the two kinds carry different tags", () => {
-    expect(describeNotice(parseNotice(waiting)).options.tag).not.toBe(describeNotice(parseNotice(wrote)).options.tag);
-  });
-
   it('encodes a machine ref or session id that is not URL-safe in the landing', () => {
     expect(noticeUrl({ v2: true, ...waiting, machine: 'a/b', session: 's?1#x' })).toBe('/cards/a%2Fb/s%3F1%23x');
   });

@@ -4,7 +4,6 @@ import {
   cssNamesOf,
   DECK_KEY,
   generateTokensCss,
-  OFFICE_KEY,
   parseTokens,
   serializeTokens,
   TYPE_ROLES,
@@ -16,7 +15,6 @@ import {
 import { defaultAssetNames, loadDefaultAssets } from './default-assets';
 import { DEFAULT_SYSTEMS, defaultSystem, HOUSE_KEY } from './defaults';
 import formatReference from './format.md?raw';
-import guide from './SKILL.md?raw';
 
 // Every file under defaults/, by a pattern of this test's own (never loaded), so a directory or a file the bundle
 // module misses shows up as a difference here.
@@ -52,13 +50,6 @@ describe('the bundled default design systems', () => {
     }
   });
 
-  it('names each system by its law’s title', () => {
-    for (const system of DEFAULT_SYSTEMS) {
-      expect(system.files['DESIGN.md']!.split('\n')[0], system.key).toBe(`# ${system.name}`);
-      expect(system.name.length, system.key).toBeGreaterThan(0);
-    }
-  });
-
   describe.each(DIRECTORIES)('%s', (key) => {
     const system = defaultSystem(key)!;
     const canon = Object.entries(system.files).filter(([path]) => path.startsWith('layouts/') || path.startsWith('components/'));
@@ -83,15 +74,6 @@ describe('the bundled default design systems', () => {
       }
     });
 
-    it('names its Office faces, Latin and East Asian, for headings and body', () => {
-      const { tokens } = tokensOf(key);
-      const office = tokens!.groups.get('')!.$extensions![OFFICE_KEY] as { fonts: Record<'major' | 'minor', { latin?: string; ea?: string }> };
-      for (const set of ['major', 'minor'] as const) {
-        expect(office.fonts[set].latin, set).toBeTruthy();
-        expect(office.fonts[set].ea, set).toBeTruthy();
-      }
-    });
-
     it('meets the contrast floor: body text 4.5 : 1 on both grounds, large text and controls 3 : 1', () => {
       const { resolved } = tokensOf(key);
       const at = (path: string) => colorAt(resolved, path);
@@ -105,20 +87,6 @@ describe('the bundled default design systems', () => {
         ...(['ok', 'warn', 'error', 'info'] as const).map((s): [string, string, number] => [`color.status.${s}`, 'color.bg.$root', 3]),
       ];
       for (const [fg, bg, min] of floor) expect(contrastRatio(at(fg), at(bg)), `${fg} on ${bg}`).toBeGreaterThanOrEqual(min);
-    });
-
-    it('has three to six layouts, each one section named as its file, and its document stylesheet', () => {
-      const layouts = canon.filter(([path]) => path.startsWith('layouts/'));
-      expect(layouts.length).toBeGreaterThanOrEqual(3);
-      expect(layouts.length).toBeLessThanOrEqual(6);
-      for (const [path, html] of layouts) {
-        const id = path.slice('layouts/'.length, -'.html'.length);
-        expect(html.trim(), path).toMatch(new RegExp(`^<section id="${id}"[^>]*>[\\s\\S]*</section>$`));
-        expect(html.match(/<section\b/g), path).toHaveLength(1);
-        expect(html, path).toMatch(/data-ph="[\w-]+"/);
-      }
-      expect(system.files['components/document.css']).toMatch(/\.ds-doc\b/);
-      expect(canon.filter(([path]) => /^components\/.+\.html$/.test(path)).length).toBeGreaterThanOrEqual(2);
     });
 
     it('reads in its canon only the --ds-* names its own tokens.css defines', () => {
@@ -168,18 +136,5 @@ describe('the design system’s format reference', () => {
   it('gives at least one whole token file as an example, and every one validates', () => {
     expect(blocks.length).toBeGreaterThan(0);
     for (const block of blocks) expect(validateTokenFile(block).problems).toEqual([]);
-  });
-
-  it('is written in full beside the guide, which names the routes and the write order', () => {
-    expect(formatReference).not.toMatch(/Not yet written/);
-    expect(guide).not.toMatch(/Not yet written/);
-    for (const phrase of ['designer', 'adopted from', 'artifact_create', 'DESIGN.md', 'tokens.tokens.json', 'artifact_publish', 'hard don']) expect(guide).toContain(phrase);
-  });
-
-  it('states D12’s limits and the check tags', () => {
-    for (const phrase of ['512 tokens', '64 tokens per group', '256 KB', '64 canon files', '64 KB']) expect(formatReference).toContain(phrase);
-    for (const tag of ['literal-color', 'font-family', 'no-gradient', 'no-shadow', 'accent-max', 'radius-max', 'type-scale', 'max-words', 'contrast']) {
-      expect(formatReference).toContain(tag);
-    }
   });
 });

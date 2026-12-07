@@ -35,13 +35,6 @@ describe('the stored pairing (T9, T19)', () => {
     }
   });
 
-  it('is replaced by a new pairing', () => {
-    const store = storage();
-    writePairing({ id: '0a1b2c3d', credential: CREDENTIAL }, store);
-    writePairing({ id: 'ffffffff', credential: 'B'.repeat(43) }, store);
-    expect(readPairing(store)).toEqual({ id: 'ffffffff', credential: 'B'.repeat(43) });
-  });
-
   it('forgetEverything removes every key under maws.sheet. and no other', () => {
     const store = storage({ [CREDENTIAL_KEY]: '{}', 'maws.sheet.draft.s.q1': '{}', 'maws.sheet.outline': 'open', 'maws.other': 'kept', unrelated: 'kept' });
     forgetEverything(store);

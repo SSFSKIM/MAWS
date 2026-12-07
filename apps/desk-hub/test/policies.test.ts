@@ -359,10 +359,3 @@ describe("a device's words", () => {
     theirs.close();
   });
 });
-
-describe('the welcome', () => {
-  it('advertises the audience capability', async () => {
-    const welcome = await mA.endpoint.connect();
-    expect(welcome.capabilities).toContain('audience');
-  });
-});

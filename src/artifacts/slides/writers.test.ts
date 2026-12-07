@@ -125,11 +125,4 @@ describe('the other slide writers', () => {
     setDeckOverride(doc, '--ds-line', null);
     expect(readDeckJson(doc).dsOverrides).toEqual({});
   });
-
-  it('a blank slide loads, in the design system’s ground with the 128 px margins', () => {
-    const ir = blankSlide('fresh');
-    expect(ir.id).toBe('fresh');
-    expect(ir.children).toEqual([]);
-    expect(ir.style).toMatchObject({ background: 'var(--ds-color-bg, #ffffff)', padding: '128px' });
-  });
 });

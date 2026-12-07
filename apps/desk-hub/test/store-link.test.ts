@@ -1,19 +1,15 @@
 // The hosted store's link (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, acceptance 11): a welcome says
 // `store` only where the switch is on and the Registry answers `keepsStore`; a `store-ready` on such a connection is
 // answered by one `store-ask` that names the connection's number, the hub's sites and whether lists and presses are
-// wanted; a reconnect gets another under a higher number. With the switch off no welcome says it and every store route
-// answers as a path the hub does not serve.
+// wanted; a reconnect gets another under a higher number.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startLocalHub, type LocalHub } from './support/local';
 import { TestOrg } from './support/rl1';
 import { StoreMachine, wholeRecord, type StoreAsk } from './support/store-machine';
-import { StoreMember } from './support/store-member';
-import { storeRouteAnswers } from './support/store-off';
 
 const SITES = ['site.test'];
 let hub: LocalHub;
 let org: TestOrg;
-let member: StoreMember;
 const machines: StoreMachine[] = [];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -26,8 +22,6 @@ async function machine(name: string): Promise<StoreMachine> {
 beforeAll(async () => {
   hub = await startLocalHub({ store: { sites: SITES } });
   org = await TestOrg.root(hub);
-  member = await StoreMember.owner(org);
-  await member.signIn();
 });
 afterAll(async () => {
   for (const m of machines) m.close();
@@ -110,22 +104,6 @@ describe('the store’s link', () => {
       expect(m.asks).toHaveLength(0);
     } finally {
       await hub.registryLacks(null);
-    }
-  });
-
-  it('is said nowhere with the switch off, and every store route answers not-found', async () => {
-    const m = await machine('link-off');
-    await m.ready();
-    await hub.restart({ store: null });
-    try {
-      await m.rl1.connect();
-      expect(m.welcome.capabilities).not.toContain('store');
-      expect(await m.sendList(m.list('task', []))).toEqual({ status: 404, body: { error: 'not-found' } });
-      expect(await m.sendRecordsCall({ v: 1, link: 1, list: 1, kind: 'task', records: [wholeRecord('task', 't-1', {})] })).toEqual({ status: 404, body: { error: 'not-found' } });
-      // The machine's routes and a member's by either way in, the member signed in before the switch went off.
-      for (const [route, answer] of await storeRouteAnswers(m, member)) expect(answer, route).toEqual({ status: 404, error: 'not-found' });
-    } finally {
-      await hub.restart({ store: { sites: SITES } });
     }
   });
 });

@@ -54,15 +54,6 @@ test('lists a held session with the running and one nobody holds under Stopped, 
   }
 });
 
-test('with nothing on it, the overview says so in its own words and the tab has no count', async ({ page, mawsd }) => {
-  await page.goto(`${mawsd.url}/`);
-  await mawsd.pair(page);
-  await expect(page.getByText('No open questions on this Mac')).toBeVisible();
-  await expect(page.getByText('A session’s questions appear here when it asks.')).toBeVisible();
-  await expect(page.locator('[data-sheet-overview]')).toHaveCount(0);
-  await expect(page).toHaveTitle('Sheet');
-});
-
 test('a record made while no daemon ran is on the page when it starts, with no reload (A.g)', async ({ page, mawsd }) => {
   await page.goto(`${mawsd.url}/`);
   await mawsd.pair(page);

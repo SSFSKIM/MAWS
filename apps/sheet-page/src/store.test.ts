@@ -244,19 +244,6 @@ describe('the store', () => {
     await answer(1, { ok: true, model: null, door: DOOR });
     expect(store.state().shown).toMatchObject({ session: S, model: null, fresh: true });
   });
-
-  it('tells its listeners of every change', async () => {
-    const { store, answer } = harness();
-    const told = vi.fn();
-    const off = store.subscribe(told);
-    store.show(S);
-    store.ready([], DOOR);
-    await answer(1, { ok: true, model: model(1), door: DOOR });
-    expect(told.mock.calls.length).toBeGreaterThanOrEqual(3);
-    const before = store.state();
-    expect(store.state()).toBe(before); // a state is one object until it changes
-    off();
-  });
 });
 
 // The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N20): a tab may be

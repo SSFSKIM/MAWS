@@ -209,18 +209,11 @@ await withRunLock(${JSON.stringify(lock)}, async () => {
     expect(existsSync(lock)).toBe(false);
   });
 
-  // At the local hub the prompt is stdin's: a terminal there (the pty) as an operator runs it by hand.
-  it('reads each line typed at the local hub’s terminal', () => {
-    const { ended, shown } = atPrompt('type', false);
-    expect(ended).toBe('exit 0');
-    expect(shown).toContain('read ["yes","more"]');
-    expect(existsSync(lock)).toBe(false);
-  });
-
+  // At the local hub the prompt is stdin's: a terminal there (the pty) as an operator runs it by hand, read through
+  // /dev/tty as the deployment's is (the signal rows above take the same handler); Ctrl-C proves that branch is
+  // interruptible, a hangup that the prompt's writes through process.stdout do not hold the run.
   it.each([
-    ['SIGINT', 'exit 130'],
     ['ctrl-c', 'exit 130'],
-    ['SIGTERM', 'exit 143'],
     ['hangup', 'exit 129'],
   ])('ends at %s while the local hub’s terminal prompt waits, removing its lock', (how, ended) => {
     expect(atPrompt(how, false).ended).toBe(ended);

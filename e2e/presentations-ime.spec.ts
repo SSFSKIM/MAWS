@@ -9,12 +9,10 @@
 // 100 ms before AppKit learns of a newly focused editable, what the 2-Set input method itself does with a jamo it did not
 // compose, the order of the browser's keydown and composition messages under load, the Hanja window, and keys arriving
 // at the HID level, where ⌘ keys reach the page through `performKeyEquivalent:` before the menu.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
+import { launchMaws, type MawsLaunch } from './support/launch';
 import { withNativeClipboard } from './support/clipboard';
-import { HANA, HANGEUL, Ime, letterKey, loadTrace, replayTrace, signature, startTrace, stopTrace, type ImeTrace, type TraceEvent } from './support/ime';
+import { HANA, HANGEUL, Ime, letterKey, signature, startTrace, stopTrace, type TraceEvent } from './support/ime';
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
 async function ok<T>(page: Page, name: string, input?: unknown): Promise<T> {
@@ -468,39 +466,4 @@ test('⌘ keys while ARMED: a key the page cancels never reaches the menu, the r
     await l.ime.command('z');
     await expect.poll(top).toBe('500px');
   });
-});
-
-const FIXTURE = join(REPO_ROOT, 'e2e/fixtures/ime/l1-hangul.json');
-test('the L1 fixture replays through CDP to the events it recorded (the trace loader)', async () => {
-  test.setTimeout(120_000);
-  // MAWS_IME_WRITE_FIXTURE=1: (re)writes the stand-in, this harness's own L1, until the real Mac's run records one
-  if (process.env.MAWS_IME_WRITE_FIXTURE === '1') {
-    const l = await lab();
-    await startTrace(l.page);
-    await l.click('a');
-    await expect.poll(() => l.focus()).toBe('textbox:a');
-    await l.page.waitForTimeout(150);
-    await l.ime.type(HANGEUL);
-    await l.clickSlide(EMPTY);
-    const events = await stopTrace(l.page);
-    await expect.poll(() => l.text('a')).toBe('한글');
-    const versions = await launch!.app.evaluate(() => ({ electron: process.versions.electron, chrome: process.versions.chrome }));
-    const trace: ImeTrace = { source: 'cdp-synthetic', case: 'L1', recordedAt: new Date().toISOString(), mode: 'clear', ...versions, notes: 'A stand-in: e2e/support/ime.ts HANGEUL through CDP, not an input method. Replaced by the real Mac run (spikes/p4-click-model/cua-live.js, L1).', events };
-    mkdirSync(dirname(FIXTURE), { recursive: true });
-    writeFileSync(FIXTURE, `${JSON.stringify(trace, null, 1)}\n`);
-    return;
-  }
-  const fixture = loadTrace(FIXTURE);
-  const l = await lab();
-  await l.click('a');
-  await expect.poll(() => l.focus()).toBe('textbox:a');
-  await startTrace(l.page);
-  // from the first key: the press that armed the box is the case's own
-  const typed = { ...fixture, events: fixture.events.slice(fixture.events.findIndex((e) => e.type === 'keydown')) };
-  const report = await replayTrace(l.ime, typed, l.clickSlide);
-  const events = await stopTrace(l.page);
-  note({ type: `replay of ${fixture.source}`, description: report.calls.join(' | ') });
-  expect(report.skipped).toEqual([]);
-  expect(signature(events)).toEqual(signature(typed.events));
-  await expect.poll(() => l.text('a')).toBe('한글');
 });

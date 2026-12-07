@@ -5,14 +5,14 @@
 //
 // (1) show_pane, links and window.open, the browser preload once per page and never in a subframe, a main tab and the one
 // owner, a popup closing itself; (2) error pages; (3) refused addresses; (4) the cover; (5) placement under resizes;
-// (6) a relaunch restores tabs suspended; (7) permissions, the clipboard, a download, find, Esc; (8) the chrome in both
-// themes (shots under MAWS_E4A_SHOTS=1); (9) U12a: show_pane on a page already open, device sizes, Copy screenshot.
+// (6) a relaunch restores tabs suspended; (7) permissions, the clipboard, a download, find, Esc; (9) U12a: show_pane on
+// a page already open, device sizes, Copy screenshot.
 // Runs under `pnpm e2e:browser` (a harness build, MAWS_HARNESS=1 for playwright.config.ts's list); each launch passes
 // MAWS_HARNESS=0, so the window is the product app.
 import { hideSurface, openSurface, sideGroup, surfaceRow, usageRing } from './support/shell';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { connectFakeHost } from '../test/support/cua-fake-host';
 import type { AppSessionId } from '@shared/graph/ids';
 import { invoke, value } from './support/c7-replay';
@@ -29,7 +29,7 @@ import { displayScale, zoomLineGone, zoomTo } from './support/zoom'; // UX wave 
 import { CROP_MAX_EDGE } from '@shared/browser/comment'; // UX wave U6b-5b: Mark up's still's cap
 import {
   address, attachShot, browserIn, browserScene, type BrowserScene, chipOf, chipsIn, expectOnPane, hiddenAfter, launchBrowserScene, metrics, noticesIn, offPaneAfterFrames, openBrowser, overflow, pageAt, paneIn, preloadRuns,
-  preloadRunsAt, readsAsBlink, resizeWindow, shootBrowser, showPane, tabAt, tabState, tabsOf, viewOf,
+  preloadRunsAt, readsAsBlink, resizeWindow, showPane, tabAt, tabState, tabsOf, viewOf,
 } from './support/browser-scene';
 
 test.describe.configure({ timeout: 180_000 });
@@ -998,58 +998,6 @@ test('find, one region (acceptance 22), a page of the in-app browser: each trans
     await expect(sessionFindField(sessionFindBar(s.pane))).toBeFocused();
     await sessionFindField(sessionFindBar(s.pane)).press('Escape');
     await expect(message, 'Esc gives the keyboard back to the composer').toBeFocused();
-  });
-});
-
-// ---- (8) G5: the chrome in both themes ------------------------------------------------------------------------------
-
-test('the chrome in both themes: the empty state, a loaded page, the zoom chip at 125%, the find bar, the permission line, the error page (shots under MAWS_E4A_SHOTS=1)', async () => {
-  await browserScene(['E4a: the chrome'], async (s) => {
-    const [id] = s.ids as [AppSessionId];
-    await show(s, id);
-    const panel = await openBrowser(s);
-    const pane = paneIn(panel);
-    await expect(pane.locator('[data-browser-page="empty"]')).toBeVisible();
-    await shootBrowser(s, 'empty');
-
-    const A = s.server.url('/a.html');
-    await address(panel, A);
-    const t = await tabAt(s, id, A);
-    const pageA: Page = await pageAt(s, A);
-    await expectOnPane(s, t, pane, 'panel');
-    await expect(chipOf(panel, t).locator('img')).toHaveAttribute('src', /^data:image\/png/);
-    await shootBrowser(s, 'page', { pane, page: pageA });
-
-    await zoomFromOptions(s, panel, 'Zoom in', 2);
-    // the word cut (T452): no banner under the navigation row; a chip in it reads the level, Page zoom its tooltip
-    const zoom = panel.locator('[data-browser-nav] [data-browser-zoom]');
-    await expect(zoom).toHaveText('125%');
-    await expect(zoom).toHaveAccessibleName('Page zoom: 125%');
-    await expect.poll(async () => (await tabState(s, t)).tab?.zoom).toBe(1.25);
-    await expectOnPane(s, t, pane, 'panel');
-    await shootBrowser(s, 'zoom', { pane, page: pageA });
-    // the chip opens − Reset +; a step keeps its menu open, and once it closes at 100% the chip goes
-    await zoom.click();
-    await s.page.getByRole('menuitem', { name: 'Reset zoom', exact: true }).click();
-    await expect.poll(async () => (await tabState(s, t)).tab?.zoom).toBe(1);
-    await s.page.keyboard.press('Escape');
-    await expect(zoom).toHaveCount(0);
-
-    await overflow(s, panel, 'Find in page');
-    await findBar(panel).getByRole('textbox', { name: 'Find in page' }).fill('needle');
-    await expectFindCount(findBar(panel), '1 / 3', '1 of 3 results');
-    await expectOnPane(s, t, pane, 'panel');
-    await shootBrowser(s, 'find', { pane, page: pageA });
-    await findBar(panel).getByRole('button', { name: 'Close find' }).click();
-
-    await pageA.locator('#notify').click();
-    await expect(noticesIn(panel).filter({ hasText: 'asked to show notifications' })).toBeVisible();
-    await expectOnPane(s, t, pane, 'panel');
-    await shootBrowser(s, 'permission', { pane, page: pageA });
-
-    await address(panel, `http://127.0.0.1:${await closedPort()}/`);
-    await expect(pane.locator('[data-browser-page="error-refused"]')).toBeVisible();
-    await shootBrowser(s, 'error');
   });
 });
 

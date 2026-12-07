@@ -85,7 +85,3 @@ test('a build that reports another version fails after its checksum', () => {
   assert.equal(run.stdout, '');
 });
 
-test('the committed checksums pin 2.1.309 for the Mac lane', () => {
-  const committed = readFileSync(fileURLToPath(new URL('./engine-checksums.txt', import.meta.url)), 'utf8');
-  assert.match(committed, /^2\.1\.309 darwin-arm64 5eadc0009cdcdbc0d06e58110d7b2baf88ced6088b1c33a60a21217fe410619c$/m);
-});

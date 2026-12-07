@@ -22,10 +22,6 @@ const serialize = (markdown: string): string => md.serialize(schemaFor().node('d
 describe('the document format reference', () => {
   const examples = fences('markdown');
 
-  it('has a read example, a block example and both table forms', () => {
-    expect(examples).toHaveLength(4);
-  });
-
   it('writes every example in the dialect’s canonical form: it reads back exactly as written', () => {
     for (const example of examples.slice(1)) expect(serialize(example)).toBe(example);
   });

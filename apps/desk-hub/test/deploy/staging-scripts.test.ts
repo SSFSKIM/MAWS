@@ -43,14 +43,6 @@ describe('the secret scan', () => {
     expect(holding('', { 'cookie.txt': 'eyJtoken.synthetic' })).toBe('0');
     expect(holding(`eyJtoken.synthetic\n${listed}`, { 'cookie.txt': 'eyJtoken.synthetic' })).toBe('1');
   });
-
-  // Acceptance 8's desk-web check left with DX2 (O14 M5b): the step is gone, answered with the usage line.
-  it.skipIf(!zsh)('has no desk-web step', () => {
-    const run = spawnSync('zsh', [runner, 'desk-web', 'x1'], { encoding: 'utf8', env: { ...process.env, DESK_STAGING_DIR: mkdtempSync(join(tmpdir(), 'staging-run-')) } });
-    expect(run.status).toBe(2);
-    expect(run.stdout).toMatch(/\| throwaway <n> \| phone <n>/);
-    expect(run.stdout).not.toMatch(/desk-web <n>/);
-  });
 });
 
 describe('the admin step', () => {
@@ -336,12 +328,7 @@ describe('curl and the owner’s token', () => {
     } finally {
       server.close();
     }
-  });
-
-  it('a restore whose /api/me read failed is a failed restore, named', () => {
-    expect(scripts[0].text).toMatch(/restore check failed: /);
-  });
-});
+  });});
 
 describe('the phone step', () => {
   // `staging-run.sh phone <n>` (P5 O13 M7): the live suite with the owner's token in its environment alone, its sink

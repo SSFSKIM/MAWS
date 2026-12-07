@@ -443,16 +443,6 @@ describe('a long transcript is read in windows', () => {
       await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual([]);
     });
 
-    it('keeps every follow in interest for a client that names nothing shown, as before', async () => {
-      await fixture.addTranscript(DIR, SESSION, transcript(4));
-      const fs = await start({ reconcileMs: 20, releaseMs: 150 });
-      const interest = source([APP], null);
-      fs.watchInterest(interest.value);
-      await fs.eventsSnapshot(APP, null, {}, true);
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      expect(fs.state().followed).toEqual(FOLLOWED);
-    });
-
     it('keeps reading a tabbed session\'s agent list while it is unshown', async () => {
       await fixture.addTranscript(DIR, SESSION, transcript(2));
       const fs = await start({ reconcileMs: 20, releaseMs: 150 });

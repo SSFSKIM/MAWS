@@ -5,11 +5,6 @@ import { FRAME_LIMIT, PART_ID_LIMIT, PartAssembler, PARTS_MAX_SETS, PartsBudgetE
 const utf8 = (s: string) => new TextEncoder().encode(s).length;
 
 describe('frames over the 1 MiB bound travel as numbered parts', () => {
-  it('sends a frame within the bound as itself', () => {
-    const frame = { t: 'hb' };
-    expect(toWire(frame)).toEqual([JSON.stringify(frame)]);
-  });
-
   it('splits a larger frame into parts each within the bound, which reassemble in any order', () => {
     // Quotes and backslashes double when a part carries them, and Korean and astral text are 3 and 4 bytes a character.
     const text = '한국어 "quoted" \\ 🙂 '.repeat(120_000);

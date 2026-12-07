@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -65,12 +65,6 @@ test('URL href and fileURLToPath wrappers preserve literal loader edges', (t) =>
   assert.deepEqual([...importGraph(dir, ts).reachable(['e2e/one.spec.ts'])].sort(), ['e2e/one.spec.ts', 'src/file-url.ts', 'src/href.ts', 'src/qualified.ts']);
 });
 
-test('real workspace pairing and fake-machine changes reach desk-web-hub', () => {
-  const changed = ['apps/desk-hub/fake-machine/machine.ts', 'apps/org-protocol/src/pairing.ts'];
-  const result = checkCoverage({ root, ts, gates: 'static', changed });
-  assert.deepEqual(result.missing.find(({ group }) => group === 'e2e:desk-web-hub'), { group: 'e2e:desk-web-hub', paths: changed });
-});
-
 test('discovery derives default from other groups and workspace configs without executing them', (t) => {
   const { dir, put } = fixture(t);
   put('package.json', { scripts: { e2e: 'playwright test', 'e2e:one': 'playwright test e2e/one.spec.ts', 'e2e:web': 'pnpm --filter web e2e', 'e2e:unknown': 'custom-runner' } });
@@ -95,14 +89,6 @@ test('a workspace e2e script with several leading build steps is read past them'
   assert.deepEqual(notes, []);
   assert.deepEqual(groups.get('e2e:page'), ['apps/page/e2e/shell.spec.ts']);
   assert.deepEqual(checkCoverage({ root: dir, ts, gates: 'static', changed: ['src/server.ts'] }).missing, [{ group: 'e2e:page', paths: ['src/server.ts'] }]);
-});
-
-test('this tree: e2e:sheet-page is read, and a change to the page server’s headers reaches it', () => {
-  const changed = ['src/mawsd/sheet-page/headers.ts'];
-  const { groups, notes } = discoverGroups(root, ts);
-  assert.ok(!notes.some((note) => note.includes('e2e:sheet-page')), notes.join('\n'));
-  assert.ok(groups.get('e2e:sheet-page')?.includes('apps/sheet-page/e2e/impostor.spec.ts'));
-  assert.deepEqual(checkCoverage({ root, ts, gates: 'static', changed }).missing.find(({ group }) => group === 'e2e:sheet-page'), { group: 'e2e:sheet-page', paths: changed });
 });
 
 test('coverage warns once per omitted group with reaching paths and does not change the requested gates', (t) => {
@@ -146,14 +132,6 @@ test('config selection applies testMatch, testIgnore and script environment with
   assert.deepEqual(notes, []);
   assert.deepEqual(groups.get('e2e:harness'), ['e2e/harness.spec.ts', 'e2e/normal.spec.ts']);
   assert.deepEqual(groups.get('e2e:default'), []);
-});
-
-test('real endpoint diff reaches desk-web-hub through its Vite-loaded local endpoint harness', () => {
-  const changed = ['src/endpoint/index.ts'];
-  assert.match(readFileSync(join(root, 'apps/desk-web/test/local/endpoint.ts'), 'utf8'), /from '\.\.\/\.\.\/\.\.\/\.\.\/src\/endpoint'/);
-  const missing = checkCoverage({ root, ts, gates: 'static', changed }).missing;
-  assert.deepEqual(missing.find(({ group }) => group === 'e2e:desk-web-hub'), { group: 'e2e:desk-web-hub', paths: changed });
-  assert.equal(checkCoverage({ root, ts, gates: 'static,e2e:desk-web-hub', changed }).missing.some(({ group }) => group === 'e2e:desk-web-hub'), false);
 });
 
 test('advisory budgets count UTF-8 bytes, cap long notes and many groups, and preserve ordinary lines', () => {

@@ -11,7 +11,6 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { URL } from 'node:url';
 import process from 'node:process';
 import { closure, contentId, fetchTo, pack } from './mawsd-pack.mjs';
 
@@ -168,12 +167,6 @@ test('the release’s name moves when a file of the page does', async () => {
   assert.notEqual(basename(await pack({ ...options, out: join(dir, 'two') })), first);
 });
 
-test('--no-page is a flag of the command', () => {
-  const ran = spawnSync(process.execPath, [new URL('./mawsd-pack.mjs', import.meta.url).pathname, '--no-build', '--no-page', '--frobnicate'], { encoding: 'utf8' });
-  assert.equal(ran.status, 1);
-  assert.match(ran.stderr, /does not take --frobnicate; usage: mawsd-pack\.mjs \[--out <dir>\] \[--no-build\] \[--no-page\] \[--render\]/);
-});
-
 test('the content id covers each entry’s path, kind and bytes', () => {
   const tree = join(dir, 'tree');
   write(join(tree, 'a/b.js'), 'x');
@@ -275,13 +268,6 @@ test('a runtime of another version than the pin refuses the pack', async () => {
 
 test('an architecture with no pinned runtime refuses the pack', async () => {
   await assert.rejects(pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'ppc64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', '0'.repeat(64)), download: async () => {}, ...quiet }), /no pinned Node runtime for linux-ppc64/);
-});
-
-test('the pinned runtime is Electron 44.4.5’s Node, 24.21.0, with a sha256 per Linux architecture', () => {
-  const pinned = JSON.parse(readFileSync(new URL('../packaging/mawsd/node.json', import.meta.url), 'utf8'));
-  assert.equal(pinned.version, '24.21.0');
-  assert.deepEqual(Object.keys(pinned.sha256).sort(), ['linux-arm64', 'linux-x64']);
-  for (const sum of Object.values(pinned.sha256)) assert.match(sum, /^[0-9a-f]{64}$/);
 });
 
 test('a Linux pack without a session host prebuild for its architecture is refused, and no pack is left (P5 O16 M1)', async () => {

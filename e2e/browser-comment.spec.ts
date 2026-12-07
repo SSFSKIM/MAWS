@@ -16,7 +16,7 @@
 // the context menu's pick (through the seam's `pickAt`); (7) a navigation disarms, a stale report is dropped; (7b) a
 // tab whose preload never acknowledges the arm is refused; (7c) a tab adopted from window.open arms and shields; (8) a
 // frame, a shadow host and a top-layer dialog; (9) disk-form replay parity and the chip opening the page; (10) the
-// agent's control gate; (11) both-theme evidence under MAWS_E4D_SHOTS=1.
+// agent's control gate.
 // Runs under `pnpm e2e:browser-comment` (a harness build, MAWS_HARNESS=1 for playwright.config.ts's list); each launch
 // passes MAWS_HARNESS=0, so the window is the product app.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,9 +31,7 @@ import { addressed } from './support/address';
 import { startBrowserServer, type BrowserServer } from './support/browser-server';
 import { address, browserIn, expectOnPane, launchBrowserScene, noticesIn, openBrowser, overflow, pageAt, paneIn, paneRect, resizeWindow, tabAt, tabState, tabsOf, viewOf, type BrowserScene } from './support/browser-scene';
 import { invoke, launchReady, value } from './support/c7-replay';
-import { otherThemeColours } from './support/code-product';
 import { clearToasts, closeScene, scratchProject, show, type Scratch } from './support/maws-tools';
-import { REPO_ROOT } from './support/launch';
 import { latencyBudgets } from './support/latency';
 import { seedTranscript, SideJournal, solidPng, transcript } from './support/side-replay';
 import { hideSurface, sideColumn, sideTab } from './support/shell';
@@ -44,6 +42,7 @@ test.describe.configure({ timeout: 180_000 });
 const COMMENT_PAGE = '/comment.html';
 const INCREMENT_LABEL = 'button “Increment”';
 const INCREMENT_A11Y = 'main > region “A form” > button “Increment”';
+const THEMES = ['light', 'dark'] as const;
 
 // ---- the scene --------------------------------------------------------------------------------------------------------
 
@@ -1505,75 +1504,6 @@ test('10. the control gate: under the agent the toggle is disabled and an arm is
     await expect(toggleOf(t.panel)).toBeEnabled();
     await expect(toggleOf(t.panel)).toHaveAccessibleName('Comment');
     await arm(s, t);
-  });
-});
-
-// ---- (11) evidence in both themes ----------------------------------------------------------------------------------------------
-
-const SHOTS = process.env.MAWS_E4D_SHOTS === '1' ? join(REPO_ROOT, 'docs/doperpowers/evidence') : null;
-const THEMES = ['light', 'dark'] as const;
-
-// `<dir>/<name>-<theme>.png` under the evidence directory in each theme, then back to light (E4a's `shootBrowser`
-// technique): the case names the child whose evidence the shot is (P2-F W-T: the card is P2-E2's, the rest E4d's). With
-// `page`, the view's own screenshot is laid into `pane` for the shot (a view is not in the renderer's screenshot), and
-// removed after. Each theme's window is checked for colours of the other theme (tokens only). The flow runs without
-// MAWS_E4D_SHOTS too; only the files are skipped.
-async function shoot(s: BrowserScene, dir: string, name: string, opts: { pane?: Locator; page?: Page } = {}): Promise<void> {
-  if (SHOTS !== null) mkdirSync(join(SHOTS, dir), { recursive: true });
-  await clearToasts(s.page);
-  for (const theme of THEMES) {
-    value(await invoke(s.page, 'settings.set', { theme }));
-    await expect(s.page.locator('html')).toHaveAttribute('data-theme', theme);
-    expect(await otherThemeColours(s.page), `${theme}: ${name}`).toEqual([]);
-    if (SHOTS === null) continue;
-    if (opts.page && opts.pane) {
-      const picture = `data:image/png;base64,${(await opts.page.screenshot()).toString('base64')}`;
-      await opts.pane.evaluate(
-        (el, src) =>
-          new Promise<void>((resolve) => {
-            const img = document.createElement('img');
-            img.dataset.e4dShot = '';
-            img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:5;pointer-events:none';
-            img.onload = () => resolve();
-            img.src = src;
-            el.appendChild(img);
-          }),
-        picture,
-      );
-    }
-    await s.page.waitForTimeout(250);
-    await s.page.screenshot({ path: join(SHOTS, dir, `${name}-${theme}.png`) });
-    if (opts.pane) await opts.pane.evaluate((el) => el.querySelector('img[data-e4d-shot]')?.remove());
-  }
-  value(await invoke(s.page, 'settings.set', { theme: 'light' }));
-  await expect(s.page.locator('html')).toHaveAttribute('data-theme', 'light');
-}
-
-test('11. both themes: the chrome with the toggle pressed over the outlined page, the card docked with the crop chip, the transcript’s chip (MAWS_E4D_SHOTS=1 writes them)', async () => {
-  await commentScene({ titles: ['E4d: shots'], seed: seedDiskComment }, async (s) => {
-    const [id, disk] = s.ids as [AppSessionId, AppSessionId];
-    const t = await openCommentPage(s, id);
-    await arm(s, t);
-    const button = await rectOf(t.page.locator('#increment'));
-    await t.page.mouse.move(centre(button).x, centre(button).y);
-    await expect(t.page.locator('maws-comment-badge')).toBeVisible();
-    await s.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); // no focus ring from the toggle's click
-    await shoot(s, 'p1-e4d', 'e4d-chrome-armed', { pane: paneIn(t.panel), page: t.page });
-    await expect(toggleOf(t.panel)).toHaveAttribute('aria-pressed', 'true');
-
-    await t.page.mouse.down();
-    await t.page.mouse.up();
-    const card = cardOf(s, INCREMENT_LABEL);
-    await expect(card.locator('[data-comment-screenshot]')).toBeVisible();
-    await card.getByRole('textbox', { name: 'Comment' }).fill(MAIN_COMMENT);
-    await shoot(s, 'p2-e2', 'browser-card', { pane: paneIn(t.panel), page: t.page }); // P2-E2: the page over the docked card
-    await dismiss(s, t, card);
-
-    await show(s, disk);
-    const chip = s.page.locator('[data-region="main"] [data-chip="anchor"][data-anchor-kind="browser-element"]');
-    await expect(chip).toHaveText(INCREMENT_LABEL);
-    await s.page.mouse.move(700, 20);
-    await shoot(s, 'p1-e4d', 'e4d-transcript-chip');
   });
 });
 

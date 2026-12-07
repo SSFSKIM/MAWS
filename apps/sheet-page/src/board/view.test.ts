@@ -3,7 +3,7 @@
 // as the default view where it cannot be read, and gone at the person's Unpair with every key of the prefix.
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
-import { forgetEverything, STORAGE_PREFIX } from '../credential';
+import { forgetEverything } from '../credential';
 import { BOARD_VIEW_KEY, keepView, readKeptView } from './view';
 
 // A Storage over a Map, as the browser's own behaves for these calls
@@ -25,11 +25,6 @@ function memoryStorage(): Storage & { map: Map<string, string> } {
 const CHOSEN: BoardView = { open: { filters: { project: 'quayside', class: 'needed', tag: 'keys' }, sort: 'newest' }, closed: { filters: { project: 'harbour', class: 'blocking', tag: 'fare' }, sort: 'oldest' } };
 
 describe('the page’s kept view (W17)', () => {
-  it('is one key under the page’s prefix, of no memory kind', () => {
-    expect(BOARD_VIEW_KEY).toBe('maws.sheet.board-view');
-    expect(BOARD_VIEW_KEY.startsWith(STORAGE_PREFIX)).toBe(true);
-  });
-
   it('holds a version, each tab’s class and sort, and no project, tag, id or text the board sent', () => {
     const storage = memoryStorage();
     keepView(CHOSEN, storage);

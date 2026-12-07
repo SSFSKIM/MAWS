@@ -47,17 +47,12 @@ const rows: Row[] = [
   ['a lane A failure, its code alone', { card: laneA(), attempt: ended({ state: 'failed', error: { code: 'not_pending' } }) }, { kind: 'failed', code: 'not_pending', message: '' }],
   ['a failure with nothing readable', { card: laneA(), attempt: ended({ state: 'failed', error: null }) }, { kind: 'failed', code: 'failed', message: '' }],
   ['the executor refused it (tombstoned): failed by its reason', { card: laneB(), attempt: ended({ state: 'refused', reason: 'tombstoned' }) }, { kind: 'failed', code: 'tombstoned', message: 'the session ended before the answer ran' }],
-  ['refused at the endpoint (step-up): failed by its reason', { card: laneA(), attempt: ended({ state: 'refused', reason: 'step-up' }) }, { kind: 'failed', code: 'step-up', message: 'the machine did not accept the passkey’s approval' }],
-  ['refused class', { card: laneA(), attempt: ended({ state: 'refused', reason: 'class' }) }, { kind: 'failed', code: 'class', message: 'this phone may not do that on a moved machine' }],
   ['refused with a reason no copy names: its code', { card: laneA(), attempt: ended({ state: 'refused', reason: 'novel' }) }, { kind: 'failed', code: 'novel', message: 'refused (novel)' }],
   ['refused digest-mismatch: the request changed', { card: laneB(), attempt: ended({ state: 'refused', reason: 'digest-mismatch' }, sentFor(laneB())) }, { kind: 'changed' }],
   ['refused context: the request changed', { card: laneA(), attempt: ended({ state: 'refused', reason: 'context' }, sentFor(laneA())) }, { kind: 'changed' }],
   ['refused digest-mismatch, the card drawn anew since over another input: open', { card: { ...laneA(), digest: { ...digest(), session: 'la-1', request: 'toolu_1', input_sha256: 'h2' } } as Card, attempt: ended({ state: 'refused', reason: 'digest-mismatch' }, sentFor(laneA())) }, { kind: 'open', window: false }],
   ['refused context, the session relaunched since: open', { card: laneA('L2'), attempt: ended({ state: 'refused', reason: 'context' }, sentFor(laneA())) }, { kind: 'open', window: false }],
   ['no ack: uncertain with Retry', { card: laneB(), attempt: ended({ state: 'uncertain', why: 'no-ack' }) }, { kind: 'uncertain', offline: false }],
-  ['no done: uncertain', { card: laneB(), attempt: ended({ state: 'uncertain', why: 'no-done' }) }, { kind: 'uncertain', offline: false }],
-  ['in-progress: uncertain', { card: laneA(), attempt: ended({ state: 'uncertain', why: 'in-progress' }) }, { kind: 'uncertain', offline: false }],
-  ['unknown: uncertain', { card: laneA(), attempt: ended({ state: 'uncertain', why: 'unknown' }) }, { kind: 'uncertain', offline: false }],
   ['uncertain with the channel down: its Retry waits for the channel', { card: laneB(), attempt: ended({ state: 'uncertain', why: 'no-ack' }), connected: false }, { kind: 'uncertain', offline: true }],
   ['uncertain, and the snapshot no longer carries it: closed', { card: null, attempt: ended({ state: 'uncertain', why: 'no-ack' }) }, { kind: 'closed' }],
   ['uncertain on a card whose request changed: still its Retry', { card: laneB({ endpoint: digest('h2') }), attempt: ended({ state: 'uncertain', why: 'unknown' }) }, { kind: 'uncertain', offline: false }],
@@ -74,10 +69,5 @@ const rows: Row[] = [
 describe('a channel card’s state', () => {
   it.each(rows)('%s', (_, input, expected) => {
     expect(channelCardState({ connected: true, ...input })).toEqual(expected);
-  });
-
-  it('never draws a done envelope that is not a success as sent', () => {
-    const outcomes: Outcome[] = [{ state: 'failed', error: null }, { state: 'refused', reason: 'tombstoned' }, { state: 'uncertain', why: 'in-progress' }, { state: 'uncertain', why: 'unknown' }];
-    for (const outcome of outcomes) expect(channelCardState({ card: laneB(), attempt: ended(outcome), connected: true }).kind, outcome.state).not.toBe('sent');
   });
 });

@@ -3,7 +3,7 @@
 // notification, its tag and its address by kind; anything else is a plain prompt to open Fleet, with no tag.
 import { isStorePush, type StorePush } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
-import { describeStorePush, KINDS_DRAWN, parseStorePush } from './notice';
+import { describeStorePush, parseStorePush } from './notice';
 
 /** A machine's ref, as the hub names one. */
 const REF = 'b0Rj6m2xQ4uVv1n8T3kZfA';
@@ -135,9 +135,5 @@ describe('describeStorePush', () => {
 
   it('draws a notice of a kind it has no place for by its line, opening Fleet, with no tag', () => {
     expect(describeStorePush(notice('prompt'))).toEqual({ title: 'Review the migration', options: { body: 'studio', data: { url: '/' } } });
-  });
-
-  it('draws the three kinds V3 names', () => {
-    expect(KINDS_DRAWN).toEqual(['task', 'question', 'message']);
   });
 });

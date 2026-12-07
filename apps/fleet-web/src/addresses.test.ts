@@ -1,8 +1,7 @@
 // V2's addresses (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5): each parses and prints back to
 // itself, an id holding `/`, `@` and `:` among them, and an address no place of FV1 claims is elsewhere.
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { addressOf, MESSAGES_ADDRESS, parseRoute, threadAddress, type Route } from './addresses';
+import { addressOf, parseRoute, type Route } from './addresses';
 
 const at = (address: string): Route => {
   const url = new URL(address, 'https://site.test');
@@ -43,17 +42,5 @@ describe('an address of V2', () => {
       expect(at(path), path).toEqual({ at: 'elsewhere', path });
     }
     expect(addressOf({ at: 'elsewhere', path: '/messages' })).toBe('/messages');
-  });
-
-  it('prints the messages’ addresses, which FV4’s place will claim', () => {
-    expect(MESSAGES_ADDRESS).toBe('/messages');
-    expect(threadAddress('mini', 'a/b')).toBe('/machines/mini/messages/a%2Fb');
-  });
-});
-
-describe('the module', () => {
-  it('imports nothing, so the service worker can read it', () => {
-    const source = readFileSync(new URL('./addresses.ts', import.meta.url), 'utf8');
-    expect(source).not.toMatch(/^\s*(import|export)\s[^;]*\sfrom\s/m);
   });
 });

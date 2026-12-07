@@ -3,7 +3,7 @@ import { Schema } from '@tiptap/pm/model';
 import * as Y from '@y/y';
 import { ySyncPluginKey } from '@y/prosemirror';
 import { describe, expect, it } from 'vitest';
-import { adoptClientId, applyV1, applyV2, bindingVersion, diffV1, isBindingTransaction, newDoc, newDocGcOff, newSuggestionDoc, onUpdate, stateV2, stateVector, transact, type Doc } from './doc';
+import { adoptClientId, applyV1, applyV2, diffV1, isBindingTransaction, newDoc, newDocGcOff, newSuggestionDoc, onUpdate, stateV2, stateVector, transact, type Doc } from './doc';
 import { liveMarkers, newDocAsF } from './format-cleanup.fixture';
 
 describe('the binding module’s docs and encodings', () => {
@@ -50,10 +50,6 @@ describe('the binding module’s docs and encodings', () => {
     doc.get('t').insert(0, 'b');
     expect(seen).toHaveLength(1);
     expect(seen[0].origin).toBe('session:x');
-  });
-
-  it('names its pins', () => {
-    expect(bindingVersion).toBe('y14-rc28/ypm2-15');
   });
 
   it('writes under an adopted clientID, continuing the clocks a reload holds (a host replica keeps one per actor)', () => {

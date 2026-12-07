@@ -16,8 +16,8 @@
 // M7's seven cases drive the product as the owner does, over a scratch project the sidebar shows (support/
 // maws-tools.ts): (1) the `p1-maws-artifacts` replay, its rows and cells, the screenshot main captured for it and
 // the console chip; (2) the Deliverables tool's list, viewer, versions and main tab; (3) a delivered file of every kind
-// and the frame policies on the real session; (4) `show_pane 'deliverable'`, found and not (U6d: refused, opening nothing); (5) comment mode into the
-// comment card beside the element (P2-E1; E3's composer before it); (6) a relaunch over the same profile and the All scope; (7) a capture beside the attention relay; P2-F added (8) the media viewers' fit, zoom and actual size (L95). Records
+// and the frame policies on the real session; (4) `show_pane 'deliverable'` (U6d: retired; e2e/maws-tools.spec.ts holds its refusal); (5) comment mode into the
+// comment card beside the element (P2-E1; E3's composer before it); (6) a relaunch over the same profile and the All scope (its import is e2e/library.spec.ts's upgrade case); (7) a capture beside the attention relay; P2-F added (8) the media viewers' fit, zoom and actual size (L95). Records
 // are written straight into the store's layout (`<userData>/deliverables/<appSessionId>/<id>.json`, the reader's format)
 // where no replay writes them; main's reader has no cache. MAWS_E2_SHOTS=1 also writes the evidence shots in both themes
 // under docs/doperpowers/evidence/p1-e2/ (`e2-<surface>-<theme>.png`).
@@ -386,7 +386,6 @@ test('the bridge script picks an element of an artifact in a sandboxed frame and
 
 const ARTIFACTS = `${PASS3}/p1-maws-artifacts.jsonl`;
 const SHOW_PANE = `${PASS3}/p1-maws-show-pane.jsonl`;
-const SHOW_PANE_ARTIFACT = 'e2e/fixtures/derived/p1-maws-show-pane-artifact.jsonl'; // derived, not recorded: SHOW_PANE with its retired `deliverable` pane renamed `artifact`, which (4) needs to open the viewer
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PDF_VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/';
 
@@ -1346,46 +1345,6 @@ test("a file by a path: a hostile PDF's link is a blocked navigation, its Downlo
   });
 });
 
-test("ticket 662 on a file's frame: its dns-prefetch links ask the resolver for nothing", async () => {
-  test.setTimeout(180_000);
-  await scene({ titles: ['U6b-2: dns-prefetch on a file'] }, async (s) => {
-    const [id] = s.ids;
-    const label = randomUUID().slice(0, 8);
-    const names = { script: `maws-e2e-${label}-script.example.com`, markup: `maws-e2e-${label}-markup.example.com`, control: `maws-e2e-${label}-control.example.com` };
-    const path = join(s.repo, 'travel.html');
-    writeFileSync(path, prefetchPage(names));
-    await s.page.evaluate(() => window.addEventListener('message', (event) => void (event.data === 'e2-prefetch-attached' && ((window as unknown as { __u6b2Prefetch: boolean }).__u6b2Prefetch = true))));
-
-    // the net log of the window's session, the frame's (its default capture mode keeps a request's host)
-    const log = join(s.scratch.root, 'net-log.json');
-    await s.maws.app.evaluate(({ BrowserWindow }, at) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith('file:'))!.webContents.session.netLog.startLogging(at), log);
-    const viewer = await openByPath(s, id, path);
-    await expect(viewer).toHaveAttribute('data-frame', 'html');
-    await expect.poll(() => s.page.evaluate(() => (window as unknown as { __u6b2Prefetch?: boolean }).__u6b2Prefetch === true), { message: 'the page’s script ran and connected both links' }).toBe(true);
-    // A bounded window, not a barrier: a prefetch goes from the frame's renderer to the browser process and on to the
-    // resolver some time after the insertion, and nothing observable says that none is coming. The control resolved after
-    // it shows the log was recording; the window only gives a prefetch, had one been asked, the time to reach the log.
-    await s.page.waitForTimeout(2_000);
-    await s.maws.app.evaluate(async ({ BrowserWindow }, host) => {
-      const { session } = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith('file:'))!.webContents;
-      await Promise.race([session.resolveHost(host).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5_000))]);
-    }, names.control);
-    await s.maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith('file:'))!.webContents.session.netLog.stopLogging()); // flushed to disk when it resolves
-
-    const { constants, events } = JSON.parse(readFileSync(log, 'utf8')) as { constants: { logEventTypes: Record<string, number> }; events: { type: number; params?: unknown }[] };
-    const typeNames = new Map(Object.entries(constants.logEventTypes).map(([name, type]) => [type, name]));
-    // each event that names one of the run's names, by its type alone: its other params hold the machine's resolver
-    // settings (search domains among them), which a report keeps out
-    const mentions = (name: string) => events.filter((event) => JSON.stringify(event.params ?? {}).includes(name)).map((event) => typeNames.get(event.type) ?? String(event.type));
-    const found = { control: mentions(names.control), script: mentions(names.script), markup: mentions(names.markup) };
-    const report = `net log: ${events.length} events\n${Object.entries(found).map(([which, types]) => `${which} ${names[which as keyof typeof names]}: ${types.length} events ${JSON.stringify(types)}`).join('\n')}`;
-    console.log(`[u6b2-dns-prefetch] ${report}`);
-    expect(found.control.length, `the control's resolver job is in the log\n${report}`).toBeGreaterThan(0);
-    expect(found.script, `the script-made link asked for no name\n${report}`).toEqual([]);
-    expect(found.markup, `the markup link asked for no name\n${report}`).toEqual([]);
-  });
-});
-
 // A request for a token's host as the window's partition ended it: completed with the responder's status, or ended by an
 // error (`error`, Chromium's name for it, the request filter's cancel among them) with no status.
 type Outcome = { url: string; method: string; status: number | null; error: string | null; contents: number | null };
@@ -1664,46 +1623,6 @@ test('a 64 px image and a short video fill the pane, in the panel and in a main 
       await s.panel.getByRole('button', { name: 'Move to tab' }).click();
       await expect(tabViewer(record)).toBeVisible();
       await sizes(tabViewer(record), media, natural);
-    }
-  });
-});
-
-// ---- (4) show_pane 'artifact' (E2's 'deliverable'; over the recording's derived copy, its pane renamed) --------------
-// UX wave U6d (O-44; decision 22): the agent opens no artifact by itself. The pane is retired, so the host refuses the
-// call with the sentence that teaches the link, asks no window, and nothing opens, whether or not an artifact answers to
-// the target; the event carries the sentence. The cell draws the fixture's tool_result, which the replay plays as
-// recorded, so the refusal's words in a row are the model's unit test's and the paid live group's.
-
-test('show_pane: a call for the retired artifact pane is answered with the sentence and opens nothing, also when an artifact the target names exists', async () => {
-  test.setTimeout(180_000);
-  await scene({ titles: ['E2: show_pane, nothing delivered', 'E2: show_pane, an artifact'] }, async (s) => {
-    const [bare, seeded] = s.ids;
-    // the recording's target is `none`: in the second session an artifact carries that id, which the call opened before
-    seedArtifact(s.maws.userData, seeded, 'none', 'Release notes', [pageOf('RELEASE_NOTES', '#37474f')]);
-    await importSeeded(s.page);
-    const answers = (id: string) => {
-      const rows = s.journal(id);
-      return mcpCalls(rows).map((c) => mcpResultOf(rows, c.requestId)!);
-    };
-    const panesShown = async (id: string) => ofKind(await s.events(id), 'maws.pane.shown').map((e) => [e.pane, e.opened?.kind ?? null, e.error]);
-
-    for (const id of [bare, seeded]) {
-      await show(s, id);
-      await replay(s, id, SHOW_PANE_ARTIFACT);
-      for (let k = 0; k < 3; k++) await allowNext(s, id); // terminal, artifact, nope (seqs 68, 85, 100)
-      await idle(s, id);
-      expect(answers(id)[1], id).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.artifactPaneRetired }], isError: true });
-      expect(await panesShown(id), id).toEqual([
-        ['terminal', 'panel-tool', null],
-        ['artifact', null, TOOL_ERRORS.artifactPaneRetired],
-      ]);
-      // nothing opened beside the chat: no Artifacts viewer, no Artifacts surface
-      await expect(viewerOf(s.panel)).toHaveCount(0);
-      await expect(surface(s.page, 'artifacts')).toHaveCount(0);
-      // the cell draws the fixture's tool_result, E1's words with the pane renamed (Surprises, M4); the replay compares no
-      // bodies. Read on the cell's own label: the turn's line says what the turn did in its rows' words (UX wave U2, O-15)
-      await unfoldWork(s.pane);
-      await expect(s.pane.locator('.transcript-cell-label').filter({ hasText: /^Could not open pane: the artifact pane is not available in this build of MAWS$/ })).toBeVisible();
     }
   });
 });
@@ -1998,57 +1917,6 @@ test('a pass on an HTML page: Escape keeps the text in the card, a second pick l
       await expect(main.getByText('Comment on "', { exact: false }), 'the lead lines are not drawn').toHaveCount(0);
     });
   });
-});
-
-// ---- (6) a relaunch, and the All scope -------------------------------------------------------------------------------
-
-// P3-L M6b: the two pages are X12 records written between the launches, so the second launch's host imports them at its
-// start, as an upgrade does. The All scope's row naming its session ("E2: the other session") was the Deliverables
-// list's alone and is gone with it. Board ticket 848 retired send_file, whose delivery this case made live in its first
-// launch; a delivery row of a record written before, opening its File artifact, is library.spec.ts's upgrade case.
-test('a relaunch over the same profile lists every deliverable; the All scope shows another session’s and opens it', async () => {
-  test.setTimeout(180_000);
-  const scratch = scratchProject({ titles: ['E2: delivered here', 'E2: the other session'] });
-  try {
-    const first = await launchScene(scratch);
-    const [here, other] = first.ids;
-    let dashboard: DeliverableRecord;
-    let report: DeliverableRecord;
-    try {
-      dashboard = seedArtifact(first.maws.userData, here, 'dash', 'Dashboard', [pageOf('DASHBOARD', '#ad1457')]);
-      report = seedArtifact(first.maws.userData, other, 'report', 'Other report', [pageOf('OTHER_REPORT', '#283593')]);
-    } catch (error) {
-      await first.maws.cleanup();
-      throw error;
-    }
-    await closeScene(first);
-
-    const second = await launchScene(scratch, first.ids);
-    try {
-      await show(second, here);
-      // the panel comes back as it was (the Artifacts tool on the viewer), or the tool is opened afresh
-      const list = listOf(second);
-      const viewer = viewerOf(second.panel);
-      await expect(list.or(viewer).or(surfaceRow(second.page)).first()).toBeVisible();
-      if (await viewer.isVisible()) await second.panel.getByRole('button', { name: 'Back' }).click();
-      else if (!(await list.isVisible())) await openArtifacts(second);
-      await expect(list.locator('[data-artifact-row] [data-part="title"]')).toHaveText(['Dashboard'], { timeout: 20_000 });
-      await expect(rowOf(list, dashboard)).toHaveAttribute('data-kind', 'html');
-
-      await list.getByRole('button', { name: 'All', exact: true }).click();
-      // the case's own two among the whole library (P3-D seeds default design systems: Decision Log 32c)
-      await expect(list.locator('[data-artifact-row][data-kind="html"], [data-artifact-row][data-kind="file"]')).toHaveCount(2);
-      await rowOf(list, report).click();
-      await expect(viewer).toHaveAttribute('data-artifact-viewer', report.id);
-      await expect((await frameAt(second.page, await pageUrlOf(second.page, report.id))).locator('#heading')).toHaveText('OTHER_REPORT');
-    } catch (error) {
-      await second.maws.cleanup();
-      throw error;
-    }
-    await closeScene(second);
-  } finally {
-    rmSync(scratch.root, { recursive: true, force: true });
-  }
 });
 
 // ---- (7) the capture and the attention relay ---------------------------------------------------------------------

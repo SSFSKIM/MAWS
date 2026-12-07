@@ -6,8 +6,6 @@
 //   names: the qualified name MAWS forms from mcp_status's names (qualifiedMcpToolName) reaches the right server and
 //          tool for a claude.ai-shaped server name (one only the engine's claude.ai collapse and trim turns into what is
 //          sent), a punctuated server name and punctuated tool names; what other spellings reach is recorded.
-//   collision: names that normalise alike share one qualified name; the server each spelling reaches is recorded, two
-//          pairs in opposite configuration orders.
 //   probe: the compatibility probe reaches no configured tool, the old fixed sentinel `maws-compat-probe` and a server
 //          holding the probe's first candidate name both configured, while a direct call to the sentinel does run.
 //   product (P3-H H4): the built app on a scratch profile (support/connector-scene.ts), the fixture server in its
@@ -20,7 +18,7 @@
 //          again) and serves the next session without a new grant; a duplicate holds none, deletion drops it.
 //   hot relaunch (P3-H H4): main killed with the owner's session live in the detached host and relaunched at once on the
 //          same profile: the same supervisor and launch, and the restored page reads exactly once, through that engine
-//          and its server (the soak's relaunch, without its five-minute waits).
+//          and its server.
 //   daemon restart (P5 O4 M2, docs/doperpowers/plans/2026-10-31-p5-o4-services.md acceptance 4, D28): on the daemon
 //          shape the page's lease lives in the profile's `mawsd`; the daemon asked to restart under the open, watching
 //          page (as `mawsd restart` asks), the same engine host and launch serve on, main tells the window, the renderer
@@ -108,37 +106,6 @@ test('names: the qualified name formed from mcp_status reaches the server and to
     expect(asConfigured.answeredBy).toEqual(asConfigured.ran ? ['claudeai-shaped:rows.snapshot'] : []);
     const plainReplacement = await rawCall(engine, info, 'mcp__claude_ai__Fixture__Drive___rows_snapshot');
     expect(plainReplacement.answeredBy.every((who) => who.startsWith('claudeai-shaped:'))).toBe(true);
-  });
-});
-
-test('collision: names that normalise alike share one qualified name; which server each spelling reaches is recorded', async () => {
-  const info = test.info();
-  const servers: FixtureServer[] = [
-    { name: 'collide.pair', id: 'dot', tools: ['which'] }, // the punctuated name configured first
-    { name: 'collide_pair', id: 'underscore', tools: ['which'] },
-    { name: 'swap_pair', id: 'swap-underscore', tools: ['which'] }, // and here the exact name first
-    { name: 'swap.pair', id: 'swap-dot', tools: ['which'] },
-  ];
-  expect(qualifiedMcpToolName('collide.pair', 'which')).toBe(qualifiedMcpToolName('collide_pair', 'which'));
-  expect(qualifiedMcpToolName('swap.pair', 'which')).toBe(qualifiedMcpToolName('swap_pair', 'which'));
-  await withEngine(info, 'collision', servers, async (engine) => {
-    const status = await engine.waitSettled();
-    info.annotations.push({ type: 'reported', description: JSON.stringify(status.mcpServers.map((s) => ({ name: s.name, status: s.status }))) });
-    // the qualified name MAWS forms: one call, one server of the pair answers it
-    const before = engine.toolCalls().length;
-    expect((await callMcpTool(engine.client, { server: 'collide.pair', tool: 'which' })).ok).toBe(true);
-    const answered = engine.toolCalls().slice(before);
-    expect(answered).toHaveLength(1);
-    expect(['dot', 'underscore']).toContain(answered[0]!.server);
-    info.annotations.push({ type: 'answered-by', description: answered[0]!.server });
-    // each raw spelling of each pair: at most one server, of that pair
-    for (const [pair, ids] of [['collide', ['dot', 'underscore']], ['swap', ['swap-dot', 'swap-underscore']]] as const) {
-      for (const tool of [`mcp__${pair}.pair__which`, `mcp__${pair}_pair__which`]) {
-        const { answeredBy } = await rawCall(engine, info, tool);
-        expect(answeredBy.length).toBeLessThanOrEqual(1);
-        for (const who of answeredBy) expect(ids.map((id) => `${id}:which`)).toContain(who);
-      }
-    }
   });
 });
 

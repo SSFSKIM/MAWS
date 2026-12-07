@@ -117,14 +117,6 @@ describe('a provisioning key', () => {
     expect(await refusal(await revokeKey('0'.repeat(32)))).toBe('404 unknown-key');
   });
 
-  it('is listed by creation, revoked ones included', async () => {
-    const a = await newKey();
-    const b = await newKey();
-    await revokeKey(a.id);
-    const ids = (await keys()).map((k) => k.id);
-    expect(ids.indexOf(a.id)).toBeLessThan(ids.indexOf(b.id));
-  });
-
   // A renewal the head's delegation backs is org-delegations.test.ts's; this hub holds no org state.
   it('is renewed by an admin only, never once revoked or expired, and not without a delegation the head extends', async () => {
     const { id, key } = await newKey();

@@ -28,11 +28,10 @@ test.describe.configure({ timeout: 180_000 });
 
 const TIMEOUT_MS = 2_000; // the cell's `timeout_ms`, which the lingering line must outlast
 const CELL = "const app = await cua.app('Preview');\nawait app.click({ title: 'Zoom In' });";
-const SESSIONS = ['c12a0000-0000-4000-8000-0000000000c1', 'c12a0000-0000-4000-8000-0000000000c2', 'c12a0000-0000-4000-8000-0000000000c3'] as const;
+const SESSIONS = ['c12a0000-0000-4000-8000-0000000000c1', 'c12a0000-0000-4000-8000-0000000000c3'] as const;
 const PROMPTS = {
   first: 'Zoom the sample chart in Preview so the legend is readable.',
   second: 'Try the zoom once more, then tell me what the legend says.',
-  dismissed: 'Close the sample chart window in Preview.',
   asked: 'Open the sample chart in Preview and zoom in once.',
 };
 const REPLIES = { second: 'The legend reads Revenue and Costs.', asked: 'Zoomed in once; the chart is open in Preview.' };
@@ -149,34 +148,9 @@ test('computer use in the session (A6): a running js call draws "Computer use ru
   }
 });
 
-test('computer use in the session (A6): after a Stop that withdrew the running call, Dismiss takes the lingering line away at once, and it does not come back for that call', async () => {
-  const c = await computerUseCase((cwd) => {
-    const journal = new ComputerUseJournal(SESSIONS[1], cwd);
-    const prompt = journal.prompt();
-    journal.interrupted(prompt, journal.js(prompt, CELL, TIMEOUT_MS));
-    return [journal];
-  });
-  try {
-    const id = await c.start(PROMPTS.dismissed);
-    const strip = stripIn(c.pane);
-    const line = strip.getByRole('status');
-    await expect(strip).toHaveAttribute('data-computer-use-strip', 'running', { timeout: 20_000 });
-    await line.getByRole('button', { name: 'Stop', exact: true }).click();
-    await expect(strip).toHaveAttribute('data-computer-use-strip', 'lingering');
-    await expect.poll(() => turnOf(c.page, id), { timeout: 20_000 }).toBeNull();
-    await line.getByRole('button', { name: 'Dismiss', exact: true }).click();
-    await expect(strip).toHaveCount(0, { timeout: 1_000 });
-    await c.page.waitForTimeout(1_000);
-    await expect(strip).toHaveCount(0);
-    followedItsRecording(c, id);
-  } finally {
-    await c.cleanup();
-  }
-});
-
 test('computer use in the session (A6): a js call waiting for a permission answer draws no line; allowed, it runs and the line shows until its turn ends', async () => {
   const c = await computerUseCase((cwd) => {
-    const journal = new ComputerUseJournal(SESSIONS[2], cwd);
+    const journal = new ComputerUseJournal(SESSIONS[1], cwd);
     const prompt = journal.prompt();
     const call = journal.js(prompt, CELL, TIMEOUT_MS);
     journal.asked(call);

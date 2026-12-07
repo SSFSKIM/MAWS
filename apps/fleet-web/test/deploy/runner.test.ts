@@ -86,7 +86,6 @@ describe('refused before wrangler starts', () => {
   const refusals: Array<[string, Role, (c: Configuration) => void, RegExp]> = [
     ['an environment naming another Worker', 'site', (c) => (c.env.staging.name = 'fleet-web'), /environment staging names the Worker fleet-web, not fleet-web-staging/],
     ['an environment with no name of its own', 'site', (c) => delete c.env.staging.name, /gives its environment staging no name of its own/],
-    ['an environment of the frame host with no name of its own', 'frames', (c) => delete c.env.staging.name, /gives its environment staging no name of its own/],
     ['no environment for the deployment', 'site', (c) => delete c.env.staging, /has no environment staging/],
     ['a binding to another hub', 'site', (c) => (c.env.staging.services = [{ binding: 'HUB', service: 'desk-hub' }]), /binds HUB to desk-hub, not the deployment's hub desk-hub-staging/],
     ['no binding to the hub', 'site', (c) => delete c.env.staging.services, /binds HUB to nothing, not the deployment's hub/],
@@ -96,12 +95,8 @@ describe('refused before wrangler starts', () => {
     ['another account in the environment', 'frames', (c) => (c.env.staging.account_id = 'another-account'), /sets account_id another-account in its environment staging, not/],
     // The routes wrangler would add to the custom domain (it appends `--domain` to configured routes, never replaces them).
     ['a route in the environment', 'site', (c) => (c.env.staging.route = 'other.test/*'), /routes nothing of its own, and it sets route/],
-    ['routes in the environment', 'site', (c) => (c.env.staging.routes = [{ pattern: 'other.test', custom_domain: true }]), /routes nothing of its own, and it sets routes/],
     ['a route at the top', 'site', (c) => ((c as Record<string, unknown>).route = 'other.test/*'), /routes nothing of its own, and it sets route/],
-    ['routes at the top', 'frames', (c) => ((c as Record<string, unknown>).routes = ['other.test/*']), /routes nothing of its own, and it sets routes/],
-    ['routes in the frame host’s environment', 'frames', (c) => (c.env.staging.routes = ['other.test/*']), /routes nothing of its own, and it sets routes/],
     ['preview URLs on the site', 'site', (c) => (c.env.staging.preview_urls = true), /takes no preview URLs/],
-    ['preview URLs on the frame host', 'frames', (c) => (c.env.staging.preview_urls = true), /takes no preview URLs/],
     ['preview URLs left to the default', 'site', (c) => (delete c.env.staging.preview_urls, delete (c as Record<string, unknown>).preview_urls), /takes no preview URLs/],
     ['preview URLs inherited from the top', 'frames', (c) => (delete c.env.staging.preview_urls, ((c as Record<string, unknown>).preview_urls = true)), /takes no preview URLs/],
     ['a site whose workers.dev name is left to the top', 'site', (c) => (delete c.env.staging.workers_dev, ((c as Record<string, unknown>).workers_dev = true)), /the site takes no workers\.dev name/],

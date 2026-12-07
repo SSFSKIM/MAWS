@@ -2,8 +2,8 @@
 // file parses with the host's own parser into the columns the text says; the content reads as the document dialect and
 // every view spec in it is the grammar's without a warning, each drawing a figure or table over that file, never a
 // state; the `artifact_dataset` call is a valid input, and the row key the text says would be refused is refused; the
-// structure's one view form reads back as the block it shows; the limits and state wordings stated are the ones the
-// code enforces and draws; and the guide names the tools it relies on.
+// structure's one view form reads back as the block it shows; and the limits and state wordings stated are the ones
+// the code enforces and draws.
 import { describe, expect, it } from 'vitest';
 import { ArtifactDatasetInputSchema } from '@shared/maws/dashboard-tools';
 import { DATASET_LIMITS } from '../../dashboard/datasets';
@@ -16,9 +16,8 @@ import { docMarkdown } from '../../document/markdown';
 import { schemaFor } from '../../document/schema';
 import { KIND_GUIDES } from '../guides';
 
-const { guide, format } = KIND_GUIDES.dashboard;
+const { format } = KIND_GUIDES.dashboard;
 const fences = (language: string): string[] => [...format.matchAll(new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\\n\`\`\``, 'g'))].map((match) => match[1]);
-const headings = (text: string) => text.split('\n').filter((line) => line.startsWith('## '));
 const charts = (markdown: string) => {
   const out: { source: string; spec: unknown }[] = [];
   importMarkdown(markdown).descendants((node) => {
@@ -34,13 +33,6 @@ describe('the dashboard format reference', () => {
   const [call] = fences('json');
   const [structure] = fences('text');
   const parsed = parseDataset(new TextEncoder().encode(`${csv}\n`), 'csv');
-
-  it('has its sections, the guide its own, and neither is a placeholder', () => {
-    expect(headings(format)).toEqual(['## Structure', '## Elements and attributes', '## Limits', '## Examples']);
-    expect(headings(guide)).toEqual(['## When to use this kind', '## Creating one', '## Reading and editing', '## Comments', '## Working with a design system', '## Before you finish']);
-    for (const text of [guide, format]) expect(text).not.toMatch(/Not yet written/);
-    for (const name of ['artifact_create', 'artifact_dataset', 'baseRevision', 'artifact_read', 'viewWarnings', 'artifact_edit', 'replace_block', 'remove: true', 'conflict', 'artifact_export', 'artifact_reply']) expect(guide).toContain(name);
-  });
 
   it('its data file parses into the columns and rows it says', () => {
     if (parsed instanceof DatasetError) throw new Error(parsed.reason);

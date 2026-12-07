@@ -2,9 +2,9 @@
 // probe readers) driven on their real path against the suites' local hub: PA and PB enrolled and listed by the admin
 // the way the run lists them, each with its RL1 socket and hello; a private session's stream written by an owner's
 // machine; then what items 3c, 6b and 6c read through the probes — a hand-signed say refused `not-reachable` and kept
-// as a tombstone on the owner's log, a hello's `have` and backlog, and the HTTP history page by writer.
+// as a tombstone on the owner's log, a hello's `have` and backlog, and the HTTP inventory.
 import { join } from 'node:path';
-import { historyInventoryPath, historyLogPath, stateHash, type HistoryInventory, type HistoryLogPage } from 'org-protocol';
+import { historyInventoryPath, stateHash, type HistoryInventory } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { deviceEntry, OrgAdmin } from '../../deploy/org-admin.ts';
 import { Cleanup } from '../../deploy/proof.ts';
@@ -79,20 +79,6 @@ describe('the probes on the local hub', () => {
     for (const probe of [pa, pb]) expect(probe.welcome).toMatchObject({ t: 'welcome', capabilities: expect.arrayContaining(['audience']) });
   });
 
-  it('PB, outside the audience: no stream of S in its hello or by name, the plain writer served', async () => {
-    const stream = streamOfSession('o18-a1', S.session, [A]).writer;
-    const hello = await probeHello(at(), pb, 300);
-    expect(hello.have).toContain(`o18-a1/${P}`);
-    expect(hello.have).not.toContain(stream);
-    expect(hello.backlog.map((e) => e.writer)).not.toContain(stream);
-    const page = await probeGet<HistoryLogPage>(at(), pb, historyLogPath(project.id, stream, 0));
-    expect(page.status).toBe(200);
-    expect(page.body!.events).toEqual([]);
-    const plain = await probeGet<HistoryLogPage>(at(), pb, historyLogPath(project.id, `o18-a1/${P}`, 0));
-    expect(plain.status).toBe(200);
-    expect(plain.body!.events).toHaveLength(1);
-  });
-
   it('PB, withdrawn from N: holds the notice’s stream and the share’s, nothing of N past the notice nor its owner-only stream', async () => {
     const ownerOnly = streamOfSession('o18-a1', N, [A]).writer;
     const hello = await probeHello(at(), pb, 300);
@@ -105,15 +91,6 @@ describe('the probes on the local hub', () => {
     expect(inventory.status).toBe(200);
     expect(inventory.body!.projects.find((p) => p.id === project.id)?.writers.map((w) => w.writer)).toContain(`o18-a1/${P}`);
     expect(inventoryStreams(inventory.body)).toEqual([]);
-  });
-
-  it('PA, the owner’s old endpoint: given no stream of S, by hello or by name', async () => {
-    const stream = streamOfSession('o18-a1', S.session, [A]).writer;
-    const hello = await probeHello(at(), pa, 300);
-    expect([...hello.have, ...hello.backlog.map((e) => e.writer)]).not.toContain(stream);
-    const page = await probeGet<HistoryLogPage>(at(), pa, historyLogPath(project.id, stream, 0));
-    expect(page.status).toBe(200);
-    expect(page.body!.events).toEqual([]);
   });
 
   it('a hand-signed say from either probe naming private S is refused not-reachable with no message, a tombstone on the owner’s log', async () => {

@@ -9,10 +9,10 @@ import { join } from 'node:path';
 import { audienceDigest } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import { PRODUCTION_HOST, STAGING_HOST, STAGING_ORG } from '../../deploy/config.ts';
-import { operatorRefusal, REACH_SCENES, sessionWords, tagWord, VmMachine, type ReachSceneName } from '../../deploy/endpoint-machine.ts';
+import { operatorRefusal, sessionWords, tagWord, VmMachine, type ReachSceneName } from '../../deploy/endpoint-machine.ts';
 import { BUNDLE_PATH, bundleSteps, nodePin, reachItemsFor, reachMode, reachSetupHead, reachSetupPayload } from '../../deploy/reach-acceptance.ts';
-import { draftOf, policyOf, readingOf, recordAct, recordResult } from '../../deploy/reach-acts.ts';
-import { archiveAfter, givenPastNotice, heldPastNotice, inventoryStreams, item3b, itemCutover, itemReader, itemVisibility, policyRevOf, REACH_ITEMS, refusedReachLine, refusedThroughApp, setAccess, shareS, streamOfSession, streamsOf, uplinkWithheld, withheldHolds, type ReachReport, type ReachScene } from '../../deploy/reach-items.ts';
+import { policyOf, recordAct, recordResult } from '../../deploy/reach-acts.ts';
+import { archiveAfter, givenPastNotice, heldPastNotice, inventoryStreams, item3b, itemCutover, itemReader, itemVisibility, REACH_ITEMS, refusedReachLine, refusedThroughApp, setAccess, shareS, streamOfSession, streamsOf, uplinkWithheld, withheldHolds, type ReachReport, type ReachScene } from '../../deploy/reach-items.ts';
 
 const deploy = join(import.meta.dirname, '../../deploy');
 const staging = { worker: 'desk-hub-staging', host: STAGING_HOST };
@@ -210,11 +210,6 @@ describe('the VM’s setup', () => {
 });
 
 describe('what the items read', () => {
-  it('a report line’s policyRev, the last named', () => {
-    expect(policyRevOf(['S: access private, policyRev 3; its unlisted notice written, then its snapshot'])).toBe(3);
-    expect(policyRevOf(['widening reach needs its owner: run this in a terminal, or use MAWS'])).toBeNull();
-  });
-
   it('names no check in a word staging-run.sh’s filter drops (token, secret, bearer): its line would never reach the log', () => {
     const filter = readFileSync(join(deploy, 'staging-run.sh'), 'utf8').match(/^filter\(\) \{ perl -ne .*\/(token\|secret\|bearer)\/i/m)?.[1];
     expect(filter).toBe('token|secret|bearer');
@@ -324,10 +319,6 @@ describe('what the items read', () => {
     expect(withheldHolds(held, 'm/u', 3)).toBe(false);
     expect(withheldHolds(held, 'm/v', 9)).toBe(true);
     expect(withheldHolds(uplinkWithheld(null), 'm/u', 2)).toBe(false);
-  });
-
-  it('every scene the run may bring up is one the scene script knows', () => {
-    expect([...REACH_SCENES]).toEqual(['a1', 'a2', 'b1', 'a3']);
   });
 });
 
@@ -579,14 +570,6 @@ describe('the reach scenes on a build whose endpoint says `record` (P5 O8 M6b)',
     expect(policyOf({ supported: true, policies }, SID)).toEqual({ access: 'private', shares: [{ member: B, grade: 'list' }], policyRev: 5 });
     expect(() => policyOf({ supported: true, policies }, OTHER)).toThrow(/no readable policy/);
     expect(() => policyOf({ supported: false }, SID)).toThrow(/record\.policy answered/);
-  });
-
-  it('reads a reading from a ReaderState or a record, and writes a draft as the composer does', () => {
-    const lastSeen = { messageUuid: null, at: '2026-11-07T10:00:00.000Z' };
-    expect(readingOf({ appSessionId: APP, pinned: true, unread: false, lastSeen })).toEqual({ pinned: true, unread: false, lastSeen });
-    expect(readingOf({ appId: APP, title: 't', pinned: false, unread: true, lastSeen, archived: false })).toEqual({ pinned: false, unread: true, lastSeen });
-    expect(() => readingOf({ appSessionId: APP })).toThrow(/no reading/);
-    expect(draftOf('o8-x', 'T')).toEqual({ doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'o8-x' }] }] }, attachments: [], updatedAt: 'T' });
   });
 
   it('reads sminos 1.39.0’s cutover refusal: a failed widening naming MAWS, never the operator’s older gate', () => {

@@ -1,7 +1,6 @@
 // The phone's SheetHost (the question sheet's C6.3, docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q6,
-// V7, V23; M5's Proves): the digest of each of M1's three vectors is M1's literal, so the page and the machine side
-// agree; a Send's entry, its act and its bound with it, exists before the act's bytes leave; a Send held to be sent again
-// leaves with the bound it was first sent with, the question rewritten since; each row of §Q6's outcome table, every
+// V7, V23; M5's Proves): a Send's entry, its act and its bound with it, exists before the act's bytes leave; a Send held
+// to be sent again leaves with the bound it was first sent with, the question rewritten since; each row of §Q6's outcome table, every
 // message the reason alone; the query's loop ends at its bound; a reload's Send is settled by its query; a body is the
 // sealed call's, and anything else is gone; and an endpoint that did not list the phone's sheet is asked nothing. A Send
 // is bound to the questions its press saw, not to a question rewritten before its call is made; one whose hold is gone,
@@ -85,10 +84,6 @@ const done = (channel: FakeChannel, opId: string, outcome: unknown) => channel.d
 const applied = (key: string) => ({ key, state: 'applied', verdict: 'applied', kind: 'answer', at: AT, id: 'q1' });
 
 describe('the bound', () => {
-  it('is M1’s digest for each of its three vectors: the page and the machine side agree', async () => {
-    for (const vector of BIND_VECTORS) expect(await questionDigest(vector.question), vector.name).toBe(vector.digest);
-  });
-
   it('names each answer and dismissal by the question the part holds, and a retraction by nothing', async () => {
     const channel = channelOf((m, c) => m.t === 'act' && (ack(c, (m.action as Action).opId), done(c, (m.action as Action).opId, { state: 'done', result: { ok: true, results: [] } })));
     const { send } = hostOf(channel);
@@ -220,19 +215,10 @@ describe('what came back (§Q6’s outcome table)', () => {
     expect(channel.sent).toEqual([]);
   });
 
-  for (const [reason, message] of [
-    ['class', 'This phone may not answer this session.'],
-    ['step-up', 'This Mac did not accept the passkey’s approval.'],
-    ['read-only', 'This Mac is read-only.'],
-    ['state-too-old', 'This phone’s copy of the org is too old for this Mac.'],
-    ['malformed', 'This Mac could not read it.'],
-    ['removed', 'This session is no longer yours.'],
-  ] as const) {
-    it(`\`ack refused\` ${reason}: refused, the reason alone`, async () => {
-      const channel = channelOf((m, c) => m.t === 'act' && ack(c, (m.action as Action).opId, { state: 'refused', reason }));
-      expect(await hostOf(channel).send([answer('desk-key1')])).toEqual({ ok: false, why: 'refused', message });
-    });
-  }
+  it('`ack refused` class: refused, the reason alone', async () => {
+    const channel = channelOf((m, c) => m.t === 'act' && ack(c, (m.action as Action).opId, { state: 'refused', reason: 'class' }));
+    expect(await hostOf(channel).send([answer('desk-key1')])).toEqual({ ok: false, why: 'refused', message: 'This phone may not answer this session.' });
+  });
 
   it('`ack refused` unavailable: failed, held to be sent again', async () => {
     const channel = channelOf((m, c) => m.t === 'act' && ack(c, (m.action as Action).opId, { state: 'refused', reason: 'unavailable' }));

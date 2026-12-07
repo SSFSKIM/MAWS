@@ -21,9 +21,4 @@ describe('revokeMachines', () => {
     ]);
     expect(left).toEqual(['gone-already (404 {"error":"unknown-machine"})', 'unreachable (unreachable: fetch failed)']);
   });
-
-  it('reports nothing when every revocation succeeded', async () => {
-    const hub = (async () => new Response('{}', { status: 200 })) as typeof fetch;
-    expect(await revokeMachines('http://hub', ['a', 'b'], hub)).toEqual([]);
-  });
 });

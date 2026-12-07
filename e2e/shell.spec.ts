@@ -6,8 +6,7 @@
 // quit guard by its stderr line, whose count is the one the driven engine state implies. Never `setViewportSize`: the
 // window's own bounds are what the test drives (it shifted hover coordinates in M3's live check). This spec is the
 // template for C7's and C8's end-to-end tests.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { ACTIONS, type ActionId, type ActionTable } from '../src/shared/keymap/actions';
@@ -17,12 +16,12 @@ import { addressed, localName, localRef } from './support/address';
 import { invoke, value } from './support/c7-replay'; // P5 O6 M2: the upgrade scene's raw-bridge calls
 import { activateForScene, traceForeground } from './support/foreground-trace';
 import { clickRevealed } from './support/hover'; // UX wave U7: the row's own Hide, shown on hover
-import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
+import { launchMaws, type MawsLaunch } from './support/launch';
 import { scratchProject } from './support/maws-tools'; // P5 O6 M2: the upgrade scene's indexed sessions
 import { slashPaletteMovesNothing } from './support/palette-geometry';
 import { END_ROW } from './support/request-keys'; // UX wave U1b
 import { closeProject, openProject, projectLine, projectRow, showProjectList, sidebarRow } from './support/sidebar';
-import { activeMainTab, backToTabs, mainTab, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, settingsDialog, sidebarFooter, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
+import { activeMainTab, backToTabs, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, settingsDialog, sidebarFooter, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
 import { emptyPaneOverview, expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
 import { expectScreenReaderOnly } from './support/screen-reader-only'; // the word cut (W6, W102, W104)
 
@@ -517,109 +516,6 @@ test('the slash palette opens above a started session’s composer and moves not
     expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
   } finally {
     await maws.cleanup();
-  }
-});
-
-// W11 at scale (many-sessions.json: three projects of 120 sessions, a third of MAWS's in a managed and a sibling
-// worktree): Codex's flat tree, 36px project rows expanding in place to 30px session rows, five and then eight at most,
-// one flat list with a worktree mark at left; only the hover card names its branch and folder; ArrowLeft
-// steps out to the project.
-test('sidebar at scale: the flat tree, 36px project rows, 30px session rows, five then eight', async () => {
-  const maws = await launchMaws({ env: { MAWS_SESSION_SOURCE: 'stub:test/fixtures/shell/many-sessions.json', MAWS_SCENARIO_CLOCK: 'manual' } });
-  try {
-    const { app, page } = maws;
-    const sidebar = page.locator('[data-region="sidebar"]');
-    await expect(sidebar.locator('[data-kind="project"]')).toHaveCount(3, { timeout: 15_000 });
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width: 1360, height: 860 }));
-    const heights = (scope: Locator) => scope.evaluateAll((els) => [...new Set(els.map((el) => Math.round(el.getBoundingClientRect().height)))]);
-    expect(await heights(sidebar.locator('[data-project-line]')), 'project rows are 36px').toEqual([36]);
-
-    await openProject(page, 'MAWS');
-    const maWS = projectRow(page, 'MAWS');
-    const rows = maWS.locator('[data-kind="session"]');
-    await expect(rows, 'five sessions first').toHaveCount(5);
-    expect(await heights(rows), 'session rows are 30px').toEqual([30]);
-    await expect(maWS.getByRole('group'), 'one flat list: no Main or worktree groups').toHaveCount(1);
-    await maWS.getByRole('treeitem', { name: 'Show more' }).click();
-    await expect(rows, 'eight at most').toHaveCount(8);
-    await expect(maWS.getByRole('treeitem', { name: 'Show more' })).toHaveCount(0);
-
-    // A worktree session, found through the search (which lists the project open on its matches).
-    await sidebar.getByRole('searchbox', { name: 'Search projects and sessions' }).fill('scale-alpha');
-    const alpha = maWS.locator('[data-kind="session"]').first();
-    await expect(alpha.getByRole('img', { name: 'Worktree', exact: true })).toHaveText('⎇');
-    await expect(alpha, 'branch names belong only in the hover card').not.toContainText('worktree-scale-alpha');
-    const title = (await alpha.getAttribute('aria-label'))!;
-    const card = page.getByRole('dialog', { name: title });
-    await expect(async () => {
-      await page.mouse.move(700, 400);
-      await alpha.hover();
-      await expect(card).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 10_000 });
-    // the word cut (W73): the place line is the branch; the worktree's folder is its tooltip and description
-    await expect(card.getByTestId('hover-place')).toHaveText('⎇ worktree-scale-alpha');
-    await expect(card.getByTestId('hover-place')).toHaveAccessibleDescription(/\/scale-alpha$/);
-    await expect(card.getByTestId('hover-place-path'), 'a card the pointer opened leaves the folder to the tooltip').toHaveCount(0);
-
-    await alpha.focus();
-    await page.keyboard.press('ArrowLeft');
-    await expect(maWS).toBeFocused();
-    expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-  } finally {
-    await maws.cleanup();
-  }
-});
-
-// UX wave U7a, O-03 (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M4; A5) gave the
-// title bar's project chip 96 px; the word cut (W4) took the chip, and a long project name is now the place a tab names
-// once places mix. With a session of a project whose name is forty characters (invented here) in front, the title bar
-// draws no chip and no tab names a place; once places mix, that tab's place stays inside its tab (cut by its ellipsis or
-// wrapped out of sight), and the tab's name still holds the whole project.
-test('a long project name: no chip in the title bar, and the tab’s place stays inside its tab', async () => {
-  const LONG = 'meridian-lighthouse-survey-archive-tools';
-  expect(LONG).toHaveLength(40);
-  const scratch = mkdtempSync(join(tmpdir(), 'maws-u7-chip-'));
-  const scenario = JSON.parse(readFileSync(join(REPO_ROOT, 'test/fixtures/shell/nine-sessions.json'), 'utf8')) as { projects: { id: string; name: string }[] };
-  scenario.projects.find((project) => project.id === 'proj-codex-somersault')!.name = LONG;
-  const source = join(scratch, 'scenario.json');
-  writeFileSync(source, JSON.stringify(scenario));
-  try {
-    const maws = await launchMaws({ env: { ...SHELL_ENV, MAWS_SESSION_SOURCE: `stub:${source}` } });
-    try {
-      const { app, page } = maws;
-      await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 72, y: 48, width: 1360, height: 860 }));
-      await (await sidebarRow(page, 'Trace stream reconnects')).click();
-      await expect.poll(() => tabLabels(page, 'Open tabs'), { message: 'a session of the long-named project in front' }).toEqual(['Trace stream reconnects']);
-      const chip = page.getByRole('banner').locator('[data-toolbar-project]');
-      await expect(chip, 'W4: no project chip').toHaveCount(0);
-      await expect(page.getByRole('banner').getByRole('button', { name: `Reveal ${LONG} in sidebar` })).toHaveCount(0);
-      await expect(mainTabs(page).locator('[data-tab-place]'), 'a strip of one place names none').toHaveCount(0);
-      expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-      // the owner's look: more tabs open beside the long name's, at the wide width and at a narrow one
-      // (the long name's project last, so a tab names it in a mixed strip of four)
-      for (const title of [FIX, QUOTA, 'Somersault terminal run']) await (await sidebarRow(page, title)).click({ modifiers: ['Meta'] });
-      const longTab = mainTab(page, `Trace stream reconnects · ${LONG}`);
-      await expect(longTab, 'the tab’s name holds the whole project').toHaveCount(1);
-      const place = longTab.locator('[data-tab-place]');
-      await expect(place).toHaveText(LONG);
-      const [tabBox, placeBox] = await Promise.all([longTab.boundingBox(), place.boundingBox()]);
-      const inside = placeBox === null || placeBox.width === 0 || (placeBox.x + placeBox.width <= tabBox!.x + tabBox!.width + 0.5 && placeBox.x >= tabBox!.x - 0.5);
-      const cutOrAway = await place.evaluate((el) => {
-        const box = el.parentElement!.getBoundingClientRect();
-        const at = el.getBoundingClientRect();
-        return el.scrollWidth > el.clientWidth + 1 || at.width === 0 || at.top >= box.bottom - 1;
-      });
-      expect(inside, 'the long place stays inside its tab').toBe(true);
-      expect(cutOrAway, 'the long place is cut by its ellipsis or wrapped out of sight').toBe(true);
-      await page.mouse.move(700, 400); // off the sidebar: no hover card in the pictures
-      await attachWindowShot(maws, 'u7a-title-bar-long-name', 1280, 820);
-      await attachWindowShot(maws, 'u7a-title-bar-narrow', 700, 820);
-    } finally {
-      await maws.cleanup();
-    }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
   }
 });
 

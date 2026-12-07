@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 // The shell (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5; ux-wave's answers 1, 2, 4 to 6 and 10),
 // drawn over a stand-in copy: a place lists the Macs serving the store, a sleeping one with the time of its copy and an
-// awake one with none, and no count; one sidebar wide and a foot bar narrow, hidden inside a record, where the bar's way
-// back serves; an address no place claims leads to Tasks; the Band says only that the page is not connected; the
-// notifications' ask is a row shown once; a notification's tap moves the open page to its address. The breakpoint and the
-// touch rules are measured in a browser (e2e/shell.spec.ts).
+// awake one with none, and no count; one sidebar wide; an address no place claims leads to Tasks; the Band says only
+// that the page is not connected; the notifications' ask is a row shown once; a notification's tap moves the open page to
+// its address. The foot bar, the breakpoint and the touch rules are measured in a browser (e2e/shell.spec.ts).
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PushController, PushState } from '../push/push';
@@ -149,11 +148,6 @@ describe('a place', () => {
     fireEvent.click(screen.getByRole('link', { name: 'All Macs' }));
     expect(location.pathname + location.search).toBe('/tasks');
   });
-
-  it('says so where no Mac serves the store', () => {
-    draw({ at: '/tasks', machines: [OFF_STORE] });
-    expect(screen.getByText('No Mac shares its tasks and questions with Fleet yet.')).toBeTruthy();
-  });
 });
 
 describe('wide and narrow', () => {
@@ -166,25 +160,6 @@ describe('wide and narrow', () => {
       ['Questions', '/questions', 'page'],
     ]);
     expect(document.querySelector('[data-fleet-foot]')).toBeNull();
-  });
-
-  it('lists them in a bar at the foot when narrow, hidden inside a record, where the bar’s way back serves', () => {
-    wideness(390);
-    draw({ at: '/tasks' });
-    expect(document.querySelector('[data-fleet-sidebar]')).toBeNull();
-    const foot = screen.getByRole('navigation', { name: 'Places' });
-    fireEvent.click(within(foot).getByRole('link', { name: 'Questions' }));
-    expect(location.pathname).toBe('/questions');
-    expect(screen.getByRole('navigation', { name: 'Where you are' }).textContent).toBe('Questions');
-    act(() => router.go({ at: 'task', machine: ASLEEP.ref, task: 'a/b' }));
-    expect(location.pathname).toBe(`/machines/${ASLEEP.ref}/tasks/a%2Fb`);
-    expect(document.querySelector('[data-fleet-foot]')).toBeNull();
-    const where = screen.getByRole('navigation', { name: 'Where you are' });
-    expect(where.textContent).toBe('Tasks/laptop');
-    expect(screen.getByTestId('record-pending').textContent).toBe('Fleet cannot show tasks yet. This task will open here when it can.');
-    fireEvent.click(within(where).getByRole('link', { name: 'Tasks' }));
-    expect(location.pathname).toBe('/tasks');
-    expect(document.querySelector('[data-fleet-foot]')).not.toBeNull();
   });
 
   it('follows the browser’s back', () => {
@@ -205,11 +180,6 @@ describe('an address no place claims', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Go to Tasks' }));
     expect(location.pathname).toBe('/tasks');
     expect(screen.getByTestId('machines')).toBeTruthy();
-  });
-
-  it('reads `/` as Tasks', () => {
-    draw({ at: '/' });
-    expect(document.querySelector('[data-place]')?.getAttribute('data-place')).toBe('tasks');
   });
 });
 
@@ -261,15 +231,6 @@ describe('the notifications’ ask', () => {
     fireEvent.click(within(ask).getByRole('button', { name: 'Close' }));
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
   });
-
-  it('leaves a lasting entry in the menu that shows the state', () => {
-    expect(NOTIFY.entry({ kind: 'on', kinds: ['task'] }, false)).toEqual({ label: 'Notifications on · Turn off', acts: true });
-    expect(NOTIFY.entry({ kind: 'off' }, false)).toEqual({ label: 'Turn on notifications', acts: true });
-    expect(NOTIFY.entry({ kind: 'denied' }, false).acts).toBe(false);
-    expect(NOTIFY.entry({ kind: 'unsynced', why: 'refused', said: 'a member keeps at most 20 subscriptions; drop one first' }, false).label).toBe(
-      'Notifications: the hub refused (a member keeps at most 20 subscriptions; drop one first) · Try again',
-    );
-  });
 });
 
 describe('a notification’s tap', () => {
@@ -304,14 +265,5 @@ describe('signing out', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Menu' }), { button: 0, pointerType: 'mouse' });
     const entry = await screen.findByRole('menuitem', { name: 'Turn on notifications' });
     expect(entry.getAttribute('data-disabled')).not.toBeNull();
-  });
-});
-
-describe('the shell', () => {
-  it('knows no route’s shape: the place that claims a route says whether it is inside a record, and where back goes', async () => {
-    const { readFileSync } = await import('node:fs');
-    const { join } = await import('node:path');
-    const source = readFileSync(join(import.meta.dirname, 'Shell.tsx'), 'utf8');
-    expect(source).not.toMatch(/['"](task|sheet|tasks|questions)['"]/);
   });
 });

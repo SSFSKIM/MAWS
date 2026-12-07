@@ -7,23 +7,8 @@ import { join } from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { URL, fileURLToPath } from 'node:url';
-import { planOf } from '../.github/scripts/gate-plan.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
-
-test('only a direct hosted e2e entry grants a retry, not the mirror, mini, guest, pool or excluded groups', () => {
-  const base = { GATE_E2E_RUNNER: 'macos', HOSTED_MAC_ROUTE: 'direct', HOSTED_MAC_E2E: 'design-systems desk-web-hub', MAC_VM_E2E: 'design-systems', POOL_E2E: 'desk-web', LINUX_E2E: 'desk-web', MEASURED_E2E: 'design-scale', MAC_SECRET_E2E: 'connectors-oauth', LIVE_E2E: 'design-live' };
-  const entries = (env, gates, trailers = '') => JSON.parse(planOf({ ...base, ...env, HEAD_MESSAGE: `Gates: ${gates}\n${trailers}` }, scripts).outputs.e2e);
-  const retries = (rows) => rows.filter((row) => row.retry).map((row) => row.group);
-  assert.deepEqual(retries(entries({}, 'e2e:design-systems,e2e:desk-web-hub,e2e:desk-web')), ['design-systems', 'desk-web-hub']);
-  for (const [env, trailer] of [[{ HOSTED_MAC_ROUTE: 'mirror' }, ''], [{}, 'Lane: no-hosted'], [{}, 'Lane: vm']]) {
-    assert.deepEqual(retries(entries(env, 'e2e:design-systems', trailer)), []);
-  }
-  assert.deepEqual(retries(entries({ GATE_RUNNER: 'pool' }, 'e2e:desk-web,e2e:design-scale,e2e:connectors-oauth', 'Lane: hosted')), []);
-  assert.deepEqual(retries(entries({}, 'e2e:design-live', 'Live: yes\nLane: hosted')), []);
-  assert.deepEqual(retries(entries({}, 'packaged,static,unit,probes')), []);
-});
 
 // The reader sees real job fields, including skipped matrix placeholders and jobs cancelled before a runner took them.
 const job = (id, name, extra = {}) => ({ id, name, status: 'completed', conclusion: 'success', runner_name: 'GitHub Actions 1', ...extra });

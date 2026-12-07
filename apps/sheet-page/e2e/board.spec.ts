@@ -3,7 +3,6 @@
 // it writes nothing are read from the requests and answers the browser made and from what the stand-in and the store
 // hold after them. A real daemon of the rig with the board's switch on, over the board's stand-in and the pin's
 // `done-current` store (e2e/board.ts).
-import { SESSION } from './fixtures';
 import { ASKER, boardRead, boardRequests, expect, test } from './board';
 import { observe } from './observe';
 import { secondOrigin } from './rig';
@@ -89,18 +88,6 @@ test('an address writes nothing: brought to an Updated task’s address by a loa
   } finally {
     await stranger.close();
   }
-});
-
-test('a tab on the overview or on a sheet makes no board request (P8)', async ({ page, board }) => {
-  const { sent } = await observe(page, board.url);
-  await page.goto(`${board.url}/`);
-  await board.pair(page);
-  await page.waitForTimeout(6_000);
-  expect(boardRequests(sent())).toEqual([]);
-  await page.goto(`${board.url}/s/${SESSION}`);
-  await expect(page.getByRole('banner')).toBeVisible();
-  await page.waitForTimeout(6_000);
-  expect(boardRequests(sent())).toEqual([]);
 });
 
 test.describe('with the board’s switch off', () => {

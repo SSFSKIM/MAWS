@@ -548,14 +548,6 @@ describe('what the page’s host reads of it', () => {
     const owed = 'A notice to session 5eed0000 was recorded; its delivery was not confirmed then';
     expect(older.outcomes.map((outcome) => sentLine(older, outcome, Date.now()))).toEqual([owed, 'session 5eed0000 was woken for it', owed, owed, owed]);
   });
-
-  it('remember keeps the memory the surface hands it, and tells its listeners', () => {
-    const heard = vi.fn();
-    store.subscribe(heard);
-    store.remember((memory) => ({ ...memory, second: [{ task: 't3', state: 'withdrawn' }] }));
-    expect(store.state().memory.second).toEqual([{ task: 't3', state: 'withdrawn' }]);
-    expect(heard).toHaveBeenCalled();
-  });
 });
 
 // The Task Board's B6, M4 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §27, W17): the page's

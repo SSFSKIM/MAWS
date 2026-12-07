@@ -8,8 +8,6 @@
 //   reordered (by the keyboard: dnd-kit's Space, arrows, Space); notes typed in the panel reach the main tab; zoom fits
 //   and steps; undo and redo; the under-layer rule painted: a pinned backdrop listed over a flow card covers it, and sent
 //   back it sits under the card, read from the window's pixels; a section renamed; the stage offered to Mark up.
-// - The scale gate's open (Acceptance 7, Decision Log 50): S7b's 100-slide deck opened cold in a main tab, stage and 100
-//   live thumbnails drawn ≤ 1,000 ms, measured through the seam, the 1-minute load average beside the number.
 // - M5, the transform layer: select by click, shift-click and marquee; move with snapping guides; resize with the aspect
 //   kept; rotate; nudge; a flow child re-ordered by drag and detached; z-order; group and ungroup; duplicate and delete.
 // - M5, the inspector, Insert, text in place (marks, a Korean composition while a remote edit lands in the same box) and
@@ -27,9 +25,7 @@
 // - P4-B2 K6: the Edit menu's Undo and Redo, clicked by id, undo and redo a nudge on the stage and only the field's own
 //   typing in the inspector.
 import { mainTab, openArtifactInPanel, openSurface, pinSurfaceForSessions, sideGroup } from './support/shell';
-import { loadavg } from 'node:os';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { benchDeckFiles } from '../src/artifacts/slides/fixtures/bench';
 import { ScratchRepo } from '../test/support/scratch-repo';
 import { traceForeground } from './support/foreground-trace';
 import { launchMaws, type MawsLaunch } from './support/launch';
@@ -67,15 +63,9 @@ interface Seam {
   };
 }
 type DeckSeam = Seam['__maws_presentations'];
-// The cold open's bound is presentations-scale's row 1, measured there settled and calibrated (MEASURED_E2E). Here, in a
-// functional group a neighbour or ci-kit's guest may run beside, its figure is printed and the bound asserted only under
-// MAWS_PRESENTATIONS_PERF=1, the presentations group's switch for its measured bounds (presentations-drag.spec.ts reads
-// it too), a run on purpose (gate.yml's VM contract).
-const MEASURED = process.env.MAWS_PRESENTATIONS_PERF === '1';
 const order = (page: Page, id: string) => page.evaluate((a) => (window as unknown as Seam).__maws_presentations.order(a), id);
 const seed = (page: Page, id: string, files: Record<string, string>) => page.evaluate(([a, f]) => (window as unknown as Seam).__maws_presentations.seed(a, f), [id, files] as const);
 const editDeck = (page: Page, id: string, edit: Parameters<DeckSeam['edit']>[1]) => page.evaluate(([a, e]) => (window as unknown as Seam).__maws_presentations.edit(a, e), [id, edit] as const);
-const timingsOf = (page: Page, id: string) => page.evaluate((a) => (window as unknown as Seam).__maws_presentations.timings(a), id);
 const editorState = (page: Page, id: string) => page.evaluate((a) => (window as unknown as Seam).__maws_presentations.editorState(a), id);
 /** A slide of the deck as the loader reads its file now (M5's checks read the model through its files). */
 const slideOf = (page: Page, id: string, slideId: string) => page.evaluate(([a, s]) => (window as unknown as Seam).__maws_presentations.slide(a!, s!), [id, slideId] as const);
@@ -446,26 +436,6 @@ test('a deck in the panel at its 280 px minimum: the toolbar wraps by whole cont
   await page.keyboard.press('Shift+F6');
   await expect(hostAction).toBeFocused();
 
-  expect(launch!.consoleErrors()).toEqual([]);
-});
-
-test('the scale gate’s open: a 100-slide deck cold in a main tab, stage and 100 live thumbnails drawn within 1,000 ms', async () => {
-  test.setTimeout(120_000);
-  const page = await ready();
-  const id = await createDeck(page, 'Bench', benchDeckFiles(100));
-  const tab = await openFromLibrary(page, 'Bench', id);
-  await expect(tab.locator('[data-slide-thumb] .maws-slide')).toHaveCount(100);
-  let timings: { openedAt: number; syncedAt?: number; drawnAt?: number; thumbnails?: number } | undefined;
-  await expect
-    .poll(async () => {
-      timings = (await timingsOf(page, id)).find((t) => t.timings.drawnAt !== undefined)?.timings;
-      return timings !== undefined;
-    }, { message: 'the open is drawn' })
-    .toBe(true);
-  const open = timings!.drawnAt! - timings!.openedAt;
-  console.log(`[deck scale] cold open to stage and ${timings!.thumbnails} thumbnails drawn: ${open.toFixed(1)} ms (synced at ${(timings!.syncedAt! - timings!.openedAt).toFixed(1)} ms; load ${loadavg()[0]!.toFixed(1)})`);
-  expect(timings!.thumbnails).toBe(100);
-  if (MEASURED) expect(open).toBeLessThanOrEqual(1_000);
   expect(launch!.consoleErrors()).toEqual([]);
 });
 

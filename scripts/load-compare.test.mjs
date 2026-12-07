@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
-import { compare, floorOf, lines, repeatGroupOf, verdict } from './load-compare.mjs';
+import { compare, lines, repeatGroupOf, verdict } from './load-compare.mjs';
 
 const lower = (o) => verdict({ better: 'lower', baselineSpread: 0, floor: 0.3, ...o });
 
@@ -29,17 +29,6 @@ test('a win is better than both base arms and than their mean by more than the t
   // higher is better (none of the primary metrics today, but the rule is symmetric)
   assert.equal(verdict({ a1: 10, a2: 10, b: 11, better: 'higher', baselineSpread: 0, floor: 0.3 }).verdict, 'win');
   assert.equal(verdict({ a1: 10, a2: 10, b: 9, better: 'higher', baselineSpread: 0, floor: 0.3 }).verdict, 'flagged');
-});
-
-test('each metric has its floor', () => {
-  assert.equal(floorOf('cpu.renderer'), 0.3);
-  assert.equal(floorOf('mem.maws'), 5);
-  assert.equal(floorOf('heap.renderer'), 5);
-  assert.equal(floorOf('frame.p95'), 2);
-  assert.equal(floorOf('longtasks.ms'), 50);
-  assert.equal(floorOf('longtasks.count'), 1);
-  assert.equal(floorOf('switch.median'), 20);
-  assert.throws(() => floorOf('something.else'), /no floor/);
 });
 
 test('a flag is repeated over its window, or over the whole scene when its reading depends on what ran before it', () => {

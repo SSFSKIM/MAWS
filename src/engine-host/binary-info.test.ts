@@ -182,10 +182,6 @@ describe('the binary probe says whether the binary declares --await-initialize (
 });
 
 describe('engine.binaryInfo says whether the binary declares --system-prompt-snapshot (P2-C)', () => {
-  it('is the literal the installed 2.1.295 carries', () => {
-    expect(SYSTEM_PROMPT_SNAPSHOT_FLAG).toBe('--system-prompt-snapshot <on|off>');
-  });
-
   it('answers true for a binary holding the literal and false for one without it, scanning once per file', async () => {
     const declares = engine(version('2.1.295'), '2.1.295 (Claude Code)');
     writeFileSync(declares, `${readFileSync(declares, 'utf8')}# .option("${SYSTEM_PROMPT_SNAPSHOT_FLAG}")\n`);

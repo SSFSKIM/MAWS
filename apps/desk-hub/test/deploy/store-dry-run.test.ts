@@ -1,6 +1,7 @@
 // What wrangler itself makes of the configuration the deploy tool writes (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md,
 // M5): store-deploy.test.ts reads that file with a fake wrangler; here the package's own wrangler reads it, as a deploy
-// hands it over, in a dry run, for each of the three stores a deployment can have. `deployHub` runs whole against a fake
+// hands it over, in a dry run, with the store on (the most the file binds; store-deploy.test.ts holds the off and
+// absent stores' files to what they leave out). `deployHub` runs whole against a fake
 // account; its `deploy` call goes to the real wrangler with `--dry-run --outdir` added, and its secret calls are answered
 // here. A dry run resolves no account (wrangler 4.151's `mergeSharedConfigArgs`), and the child is sealed besides: a fake
 // account id, no token (`wranglerEnv`), an empty home with no login, and every request it would make sent to a proxy on
@@ -121,18 +122,5 @@ describe('wrangler, given the configuration a deploy writes', () => {
     expect(run.stdout).toMatch(binding('STORE_BYTES', 'hub-dry-on-store', 'R2 Bucket'));
     expect(run.stdout).toMatch(binding('STORE_ON', '"on"', 'Environment Variable'));
     expect(run.stdout).toMatch(binding('STORE_SITES', '"site.test,other.site.test"', 'Environment Variable'));
-  }, 120_000);
-
-  it('with the store off, binds the bucket and sets no switch', async () => {
-    const run = await dryRun(deployment('hub-dry-off', 'off'));
-    expectRead(run, 'hub-dry-off');
-    expect(run.stdout).toMatch(binding('STORE_BYTES', 'hub-dry-off-store', 'R2 Bucket'));
-    expect(run.stdout).not.toMatch(/env\.STORE_(ON|SITES)\b/);
-  }, 120_000);
-
-  it('with no store, binds no bucket and sets no switch', async () => {
-    const run = await dryRun(deployment('hub-dry-none'));
-    expectRead(run, 'hub-dry-none');
-    expect(run.stdout).not.toMatch(/env\.STORE_(BYTES|ON|SITES)\b/);
   }, 120_000);
 });

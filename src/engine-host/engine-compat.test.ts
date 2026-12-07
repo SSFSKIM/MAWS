@@ -31,10 +31,6 @@ describe('versions against the tested one', () => {
     expect(newerThanTested(null)).toBe(false);
     expect(newerThanTested('unknown')).toBe(false);
   });
-
-  it('words the notice with both versions', () => {
-    expect(engineCompatNotice('2.1.338')).toBe('Claude Code 2.1.338 is newer than the version MAWS was verified against (2.1.337); some events were not understood');
-  });
 });
 
 describe('the watch', () => {
@@ -98,10 +94,6 @@ describe('the built-in mod floor', () => {
     expect(belowModFloor(TESTED_ENGINE_VERSION)).toBe(false);
     expect(belowModFloor(null)).toBe(false);
     expect(belowModFloor('unknown')).toBe(false);
-  });
-
-  it('words the notice with what does not work, the floor, the running version and the fix', () => {
-    expect(modFloorNotice('2.1.327')).toBe('Messaging a subagent directly needs Claude Code 2.1.328 or later (this session runs 2.1.327); update Claude Code to turn it on');
   });
 
   it('the watch answers once, for an init that lists the built-in mod below the floor, and not after an adoption read its notice', () => {

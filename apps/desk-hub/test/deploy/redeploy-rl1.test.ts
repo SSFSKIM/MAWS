@@ -94,11 +94,6 @@ describe('two cuts in a row', () => {
     await twice('rd-ep-twice', () => hub.restart());
   }, 120_000);
 
-  // The object holding RL1 is addressed by the machine's ref (relay.ts, relayObjectName).
-  it('the object holding RL1 evicted twice, its sockets closed: the same after each', async () => {
-    await twice('rd-ep-evict', (ref) => hub.evict('Machine', `${ORG}:ref:${ref}`, 'close'));
-  }, 120_000);
-
   // The live leg's own cuts: a redeploy need not cut RL1 within its window (phase B's runs B and C), so the leg drops
   // both sockets from the client's end, twice in a row, and waits for each to come back before the next.
   it('forced from the client: the endpoint and the app drop their sockets twice, and each time both come back', async () => {

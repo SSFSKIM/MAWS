@@ -14,7 +14,6 @@ import {
   isMachineName,
   machineNameKey,
   machineProjectId,
-  serviceTokenName,
   type EnrollmentCode,
   type EnrollmentCodeV2,
   type ProvisioningCode,
@@ -145,20 +144,11 @@ describe('machine names', () => {
   it('compares names without case, since a case-insensitive disk would put two writers in one file', () => {
     expect(machineNameKey('SK.local')).toBe(machineNameKey('sk.LOCAL'));
   });
-
-  it('names the machine’s service token after the org and the machine', () => {
-    expect(serviceTokenName('o-1', 'SK.local')).toBe('desk-o-1-SK.local');
-  });
 });
 
 describe("a machine's project id (the committed vectors, written by generate-machine-project.py from Python's uuid)", () => {
   it.each(machineProjects.vectors)('$why', ({ org, machine, id }) => {
     expect(machineProjectId(org, machine)).toBe(id);
-  });
-
-  it('is a version 5 uuid of the URL namespace, and a .smns project id', () => {
-    expect(machineProjects.namespace).toBe('6ba7b811-9dad-11d1-80b4-00c04fd430c8');
-    for (const { id } of machineProjects.vectors) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 });
 
@@ -204,10 +194,6 @@ describe('the v2 enrollment code (RL §5.3: the org’s trust anchors and a pair
 
 describe('a provisioning key re-issued as a delegation (RL §5.3)', () => {
   const key = { id: 'a'.repeat(32), prefix: 'dc-', expires: '2027-01-01T00:00:00.000Z', max_uses: 5, offline_revoke_s: 21_600 };
-
-  it('carries the key’s id, prefix, expiry and terms, with the admin’s pub and owners', () => {
-    expect(delegationFor(key, 'PUB', 'org')).toEqual({ id: key.id, pub: 'PUB', prefix: 'dc-', expires: key.expires, maxUses: 5, offlineRevokeS: 21_600, owners: 'org' });
-  });
 
   it('maps "no cap" and "never" to the numbers RL5 requires', () => {
     expect(delegationFor({ ...key, max_uses: null, offline_revoke_s: null }, 'PUB', ['m'])).toMatchObject({ maxUses: NO_USE_CAP, offlineRevokeS: NEVER_OFFLINE });

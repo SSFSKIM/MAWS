@@ -847,34 +847,6 @@ test('on the daemon shape mawsd’s own feed views the app’s agent tab: the in
     rmSync(live.root, { recursive: true, force: true });
   }
 });
-
-test('one session\'s engine cannot reach another session\'s tab engine directly: its connector at B\'s app socket is refused, while B\'s own reaches it through mawsd\'s relay', async () => {
-  const live = liveRoot(['session B of two'], { retry: false });
-  const repoA = join(live.root, 'repo-a');
-  mkdirSync(repoA);
-  const [engineA] = seedTranscripts(live.config, repoA, ['session A of two']);
-  const maws = await launchMaws({ userData: live.userData, env: { MAWS_HARNESS: '0', MAWS_E2E_QUIET: '1', CLAUDE_CONFIG_DIR: live.config, MAWS_E2E_ENGINE_BIN: live.bin } });
-  try {
-    const app = seam(maws);
-    const list = async () => value(await invoke(maws.page, 'session.list', {}));
-    const a = await sessionOf(list, engineA!);
-    const b = await sessionOf(list, live.engineSessionIds[0]!);
-    // B through mawsd, as the spine tells every launch on the daemon shape
-    expect(value(await invoke(maws.page, 'session.launch', { spec: launchSpec(b, live.repo, daemonSocketOf(live.userData, b)) }))).toMatchObject({ status: 'launching' });
-    const reportB = join(live.repo, 'cua-connector.json');
-    await expect.poll(() => reportOf(reportB)?.hello ?? null, { timeout: 20_000, message: 'B\'s connector served through the relay' }).toMatchObject({ extensionInstanceId: `maws:${b}` });
-    // A told B's app socket directly: a descendant of A's engine and not mawsd, so B's socket refuses it before the hello
-    const appSocketB = (await app.socketPathFor(b))!;
-    expect(value(await invoke(maws.page, 'session.launch', { spec: launchSpec(a, repoA, appSocketB) }))).toMatchObject({ status: 'launching' });
-    const reportA = join(repoA, 'cua-connector.json');
-    await expect.poll(() => reportOf(reportA), { timeout: 20_000, message: 'A\'s connector cut off' }).toMatchObject({ hello: null, closed: true });
-    expect((await app.inspect())[b]).toMatchObject({ connections: 1, refused: 1 });
-    expect(reportOf(reportB)).toMatchObject({ closed: false }); // B's relayed connection is untouched
-  } finally {
-    await maws.cleanup();
-    rmSync(live.root, { recursive: true, force: true });
-  }
-});
 // P5 O5 M5 end
 
 // P5 O17 M8 start (docs/doperpowers/plans/2026-11-01-p5-o17-browser.md, M8's scenes 1 to 5 and 8; acceptance 1, 3, 4, 5

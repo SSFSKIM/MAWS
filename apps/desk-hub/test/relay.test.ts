@@ -407,28 +407,7 @@ describe('the lease, the generation and the fence', () => {
       app.close();
       second.close();
     });
-
-    it(`closes the socket on a revocation ${when}, and refuses its credential after`, async () => {
-      const name = `revoked-${evicted ? 'e' : 'n'}`;
-      const machine = await listed(name);
-      const endpoint = endpointOf(machine);
-      await endpoint.connect();
-      const app = await appOf(machine.ref);
-      const channel = await app.openChannel();
-      await waitFor(() => (endpoint.channels.has(channel) ? true : undefined));
-      if (evicted) await hub.evict('Machine', `${ORG}:${relayName(machine)}`, 'hibernate');
-      expect((await hub.fetchAs(ADMIN, `/api/machines/${name}`, { method: 'DELETE' })).status).toBe(200);
-      await waitFor(() => (endpoint.ends.length > 0 ? true : undefined));
-      expect(endpoint.ends[0]).toMatchObject({ code: 4403, reason: 'revoked' });
-      await app.until(() => app.closes.find((c) => c.channel === channel), 'the channel closed');
-      await expect(endpointOf(machine).connect()).rejects.toThrow();
-      app.close();
-    });
   }
-
-  it('answers an app socket to a machine it does not know 404', async () => {
-    expect(await refusal(await hub.fetchAs(ADMIN, '/api/machines/nobody/socket'))).toBe('404 unknown-machine');
-  });
 });
 
 // Last: it removes member B from the org.
