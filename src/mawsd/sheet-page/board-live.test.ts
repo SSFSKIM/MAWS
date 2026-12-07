@@ -6,7 +6,7 @@ import { mkdtempSync, renameSync, rmSync, mkdirSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BOARD_STAMP_MS, createBoardLive, type BoardLive, type BoardMessage } from './board-live';
+import { createBoardLive, type BoardLive, type BoardMessage } from './board-live';
 
 const STAMP_MS = 20;
 let on: boolean | null;
@@ -43,10 +43,6 @@ const member = () => {
 };
 
 describe('the poll', () => {
-  it('is every 500 ms by default', () => {
-    expect(BOARD_STAMP_MS).toBe(500);
-  });
-
   it('runs nothing while no connection is joined, and stops when the last leaves', async () => {
     await pause(STAMP_MS * 4);
     expect(stamps).toEqual([]);

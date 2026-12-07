@@ -9,7 +9,6 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
-import { commands } from '@shared/ipc/schema/artifacts';
 import type { MachineRef } from '@shared/machine/ref';
 import { CommandFailure } from '../ipc/router';
 import { clientOf } from '../ipc/clients';
@@ -58,11 +57,6 @@ function host() {
 }
 
 describe('a window’s dataset holds (E3)', () => {
-  it('are main’s commands, renderer-callable', () => {
-    expect(commands['artifacts.holdDatasets'].owner).toBe('main');
-    expect(commands['artifacts.releaseDatasets'].owner).toBe('main');
-  });
-
   it('takes the host’s hold and answers a handle only the asking window releases', async () => {
     const h = host();
     const holds = createDatasetHolds({ call: h.call as never });

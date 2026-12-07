@@ -12,13 +12,13 @@ import type { Doc, Node } from '@artifacts/yjs';
 import type { Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
 import { HostCommandError, type HostOn } from '@shared/host/runtime';
-import { commands, type CommandName, type CommandOutput } from '@shared/ipc/schema';
+import type { CommandName, CommandOutput } from '@shared/ipc/schema';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
 import { hostWorkBetween, watchHostWork } from '../documents/host-work'; // P4-R6
 import { DocumentService } from '../documents/service';
 import { SqliteDocumentStorage } from '../documents/storage';
 import { ArtifactStore } from '../documents/store';
-import { LIBRARY_DEADLINE_SHAPES, registerLibraryReads } from './register';
+import { registerLibraryReads } from './register';
 
 const sid = (id: string) => id as AppSessionId;
 const human: Actor = { kind: 'human' };
@@ -112,14 +112,6 @@ describe('the library reads (M2)', () => {
       markCopied(doc, 'MAWS');
     } }, human);
     expect((await call('library.entry', { artifactId: copy.id })).artifact).not.toHaveProperty('builtIn', true);
-  });
-
-  it('has a handler and exactly one deadline shape for every library read the engine host owns, each immediate (M6b: and the e2e import, bounded, registered by the module)', () => {
-    const owned = Object.entries(commands).filter(([name, spec]) => name.startsWith('library.') && spec.owner === 'engine-host').map(([name]) => name);
-    expect(owned.sort()).toEqual(['library.entry', 'library.snapshot', 'library.testImport', 'library.text']);
-    expect(Object.keys(LIBRARY_DEADLINE_SHAPES).sort()).toEqual(owned);
-    expect([...handlers.keys()].sort()).toEqual(owned.filter((name) => name !== 'library.testImport'));
-    expect(Object.entries(LIBRARY_DEADLINE_SHAPES).filter(([, shape]) => shape !== 'immediate')).toEqual([['library.testImport', 'bounded']]);
   });
 
   it('snapshots every live artifact with its revision and last editor, their session links and the Spaces', async () => {

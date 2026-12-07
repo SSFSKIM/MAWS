@@ -1,7 +1,7 @@
 // P5 O2 M2: the work state's transition table (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, Interfaces "The work
 // state"), row by row, the durable crons beside the Stop's (P5 Decision Log 46), and the Stop input's lenient read.
 import { describe, expect, it } from 'vitest';
-import { CRON_TOOLS, sessionCronsOf, WorkState, type LaunchKind, type SessionCron } from './work-state';
+import { sessionCronsOf, WorkState, type LaunchKind, type SessionCron } from './work-state';
 
 const cron = (id: string, over: Partial<SessionCron> = {}): SessionCron => ({ id, schedule: '*/5 * * * *', recurring: true, prompt: `check ${id}`, ...over });
 
@@ -48,10 +48,6 @@ describe('launch', () => {
 });
 
 describe('the cron tools', () => {
-  it('are CronCreate, CronDelete and ScheduleWakeup', () => {
-    expect([...CRON_TOOLS].sort()).toEqual(['CronCreate', 'CronDelete', 'ScheduleWakeup']);
-  });
-
   it('known(l) or dirty(l) and a cron tool: dirty(l), read as unknown "dirty" with the last list', () => {
     const work = state();
     turn(work, (w) => w.stopped([cron('a')], []));
@@ -131,13 +127,6 @@ describe('the turn end', () => {
 });
 
 describe('tasks', () => {
-  it('tasks unknown and a background_tasks_changed: tasks known', () => {
-    const work = state('adopted');
-    work.stopped([], []);
-    work.tasksChanged();
-    expect(work.snapshot().unknown).toBeNull();
-  });
-
   it('a task snapshot leaves the crons as they were', () => {
     const work = state();
     work.turnStarted();

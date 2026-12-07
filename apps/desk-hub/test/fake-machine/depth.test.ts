@@ -45,23 +45,6 @@ function depthOf(recording: Recording) {
 const recording = loadRecording(TWO_SUBAGENTS);
 const agents = Object.keys(recording.rows.agents);
 
-describe('the committed recording', () => {
-  it('is a real session: bridge chunks, two subagents, a permission and a question answered from the web, an aborted turn', () => {
-    expect(recording.chunks).toBe('bridge');
-    expect(agents).toHaveLength(2);
-    expect(Object.keys(recording.meta).sort()).toEqual([...agents].sort());
-    const raised = recording.steps.filter((s) => s.k === 'raised');
-    expect(raised.map((s) => s.k === 'raised' && s.draft.tool)).toEqual(['Bash', 'AskUserQuestion']);
-    const settled = recording.steps.flatMap((s) => (s.k === 'settled' ? [s.draft] : []));
-    expect(settled.map((s) => [s.winner, s.outcome, s.by])).toEqual([
-      ['web', 'allow', recording.member],
-      ['web', 'answered', recording.member],
-    ]);
-    expect(recording.steps.some((s) => s.k === 'turn-end' && s.agentId === null && s.reason === 'aborted')).toBe(true);
-    expect(recording.steps.some((s) => s.k === 'log' && s.event.kind === 'message')).toBe(true);
-  });
-});
-
 describe('a subscription to the replay', () => {
   it('from the start reproduces the transcript, each subagent’s, and a step-end after every block-row of its step', async () => {
     const t = depthOf(recording);

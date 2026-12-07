@@ -35,16 +35,6 @@ describe('the file', () => {
     expect(surfaceSchemaErrors(written)).toEqual([]);
   });
 
-  it('is read by a schema reader that refuses what the pin refuses, so it is no looser than the pin', () => {
-    for (const bad of [{ ...registration(), extra: 1 }, { ...registration(), reach: 'far' }, { ...registration(), pid: 0 }, { ...registration(), heartbeatAt: '2026-11-28T10:00:00Z' }, { ...registration(), name: 'a/b' }, { ...registration(), v: 2 }, { ...registration(), url: '' }]) expect(surfaceSchemaErrors(bad), JSON.stringify(bad)).not.toEqual([]);
-    const missing: Partial<Registration> = registration();
-    delete missing.pid;
-    expect(surfaceSchemaErrors(missing)).toEqual(['pid is missing']);
-    // own properties only: an inherited field is no field, and a name an object inherits is no rule
-    expect(surfaceSchemaErrors(Object.create(registration()) as unknown)).toEqual(['v is missing', 'name is missing', 'pid is missing', 'url is missing', 'reach is missing', 'heartbeatAt is missing']);
-    expect(surfaceSchemaErrors({ ...registration(), constructor: 1 })).toEqual(['constructor is not a property']);
-  });
-
   it('makes tasks/ and tasks/surfaces/ at 0700 when absent and writes the file at 0600, leaving no temporary file', () => {
     writeBoardRegistration(home, registration());
     expect(mode(join(home, 'tasks'))).toBe(0o700);

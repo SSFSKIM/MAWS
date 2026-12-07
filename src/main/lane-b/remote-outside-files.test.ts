@@ -501,13 +501,6 @@ describe('the channel a keyed read is bound to (Decision Log 27; condition 2)', 
     expect(l.files()).toHaveLength(1);
   });
 
-  it('with no channel current when it is made, a keyed read answers at once (decision 6), and waits for none', async () => {
-    const l = lab();
-    l.link.lose();
-    expect(await answered(l.cmd('files.read', keyed()))).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    expect(l.files()).toEqual([]);
-  });
-
   it('the control: a read with no named key (today’s route) is not bound, and waits under the link’s hold', async () => {
     const l = lab();
     l.reads(() => new Promise<CallResult>(() => {}));

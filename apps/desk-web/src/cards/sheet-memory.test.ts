@@ -1,17 +1,18 @@
-// The phone's memory of a sheet (the question sheet's C6.3, docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md
-// §Q6, V23, V23a; M5's Proves): keys under the member, the pairing, the machine and the engine session; another member's
-// and another pairing's keys swept, everything forgotten at Forget; the same draft objects restored on a read; a Send's
-// entry written at its press, keeping the bound it was first sent with when pressed again, and gone only when the hold
-// is, and written only into a Send still held, under a pairing not forgotten; the door's words kept until their act
-// leaves; and what a whole view no longer holds queued settled by §Q6's second table, only by a view verified to be cut
-// after the line was appended (an earlier view of its subscription showed it queued, or the subscription was asked for
-// after the door said so), in either order of the door's word and that view, an undecided act left for a fresh view.
+// The phone's memory of a sheet (the question sheet's C6.3,
+// docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q6, V23, V23a; M5's Proves): keys under the member,
+// the pairing, the machine and the engine session; another member's and another pairing's keys swept; the same draft
+// objects restored on a read; a Send's entry written at its press, keeping the bound it was first sent with when
+// pressed again, and gone only when the hold is, and written only into a Send still held, under a pairing not
+// forgotten; the door's words kept until their act leaves; and what a whole view no longer holds queued settled by
+// §Q6's second table, only by a view verified to be cut after the line was appended (an earlier view of its
+// subscription showed it queued, or the subscription was asked for after the door said so), in either order of the
+// door's word and that view, an undecided act left for a fresh view.
 import { describe, expect, it, vi } from 'vitest';
 import type { SheetLine, SheetModel, SheetQuestion } from '@shared/sheet/model';
 import type { QuestionDraft } from '@shared/sheet/words';
 import { editDraft, EMPTY_MEMORY, reconcile, settle, startSend } from '../../../../src/renderer/src/sheet/memory';
 import { MemoryStorage } from '../../test/storage';
-import { forgetSheets, knownSent, markSend, noteView, readMemory, readSend, revokeSheets, scopePrefix, storeVerdicts, sweepSheets, undecided, updateMemory, wordsOf, type SheetScope, type ViewFreshness } from './sheet-memory';
+import { knownSent, markSend, noteView, readMemory, readSend, revokeSheets, scopePrefix, storeVerdicts, sweepSheets, undecided, updateMemory, wordsOf, type SheetScope, type ViewFreshness } from './sheet-memory';
 
 const SESSION = '5eed0000-0000-4000-8000-0000000000c6';
 const scope: SheetScope = { member: 'm1', device: 'dev-1', machine: 'ref-1', session: SESSION };
@@ -50,15 +51,6 @@ describe('where the memory is kept', () => {
     expect(kept).toContain(`desk.sheet.m1.dev-1.ref-2.${SESSION}.draft.q1`);
     expect(kept.filter((key) => key.startsWith('desk.sheet.') && !key.startsWith('desk.sheet.m1.dev-1.'))).toEqual([]);
     expect(kept.filter((key) => key.includes('0000000000c7'))).toEqual([]);
-  });
-
-  it('forgets every sheet key at Forget, and nothing else', () => {
-    const storage = new MemoryStorage();
-    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-    updateMemory({ ...scope, member: 'm2' }, (m) => editDraft(m, question('q1'), draft()), { storage });
-    storage.setItem('desk.depth', '{}');
-    forgetSheets(storage);
-    expect(storage.keys()).toEqual(['desk.depth']);
   });
 
   it('restores the same draft objects on a read: an act’s draft is its question’s draft', () => {

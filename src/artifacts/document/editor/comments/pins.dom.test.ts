@@ -81,7 +81,6 @@ const ROWS: Row[] = [
   { name: 'Backspace joining p1 into the heading', edit: (w) => key(A(w), findPos(A(w), 'The plan'), 'Backspace'), want: BASE_COVER },
   { name: 'type change: paragraph → heading', edit: (w) => A(w).chain().setTextSelection(findPos(A(w), 'ships')).setNode('heading', { level: 2 }).run(), want: BASE_COVER },
   { name: 'type change: paragraph → bullet list item', edit: (w) => A(w).chain().setTextSelection(findPos(A(w), 'ships')).toggleBulletList().run(), want: BASE_COVER },
-  { name: 'type change: paragraph → quote', edit: (w) => A(w).chain().setTextSelection(findPos(A(w), 'ships')).toggleBlockquote().run(), want: BASE_COVER },
   // S5 orphaned t1 and t2 here (its codeBlock admitted only the attribution marks); this schema allows the comment on code
   { name: 'type change: paragraph → code block (the comment kept)', edit: (w) => A(w).chain().setTextSelection(findPos(A(w), 'ships')).setNode('codeBlock').run(), want: BASE_COVER },
   {

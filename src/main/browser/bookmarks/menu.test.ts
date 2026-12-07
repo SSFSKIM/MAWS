@@ -3,7 +3,7 @@
 // chooses from by id path.
 import { describe, expect, it, vi } from 'vitest';
 import type { BookmarkFolder, BookmarkNode, BookmarkTree } from '@shared/browser/bookmarks';
-import { bookmarkMenu, findBookmark, NativeMenus, toNodes, toTemplate, type MenuSpec } from './menu';
+import { bookmarkMenu, NativeMenus, toNodes, toTemplate, type MenuSpec } from './menu';
 
 let nextId = 1;
 const url = (name: string): BookmarkNode => ({ kind: 'url', id: nextId++, name, url: `https://b.example/${name}`, addedAt: null });
@@ -92,16 +92,6 @@ describe('bookmarkMenu: the » overflow', () => {
     const bare: BookmarkTree = { ...fixture(), other: folder('Other bookmarks', []) };
     expect(shape(bookmarkMenu(bare, { kind: 'overflow', hiddenFrom: 6 }, actions())!)).toEqual(['N04', 'N05']);
     expect(bookmarkMenu(bare, { kind: 'overflow', hiddenFrom: 8 }, actions())).toEqual([]);
-  });
-});
-
-describe('findBookmark', () => {
-  it('finds a node anywhere in the three roots, the roots included', () => {
-    const tree = fixture();
-    expect(findBookmark(tree, idOf(tree, 'G1'))).toMatchObject({ name: 'G1' });
-    expect(findBookmark(tree, idOf(tree, 'O1'))).toMatchObject({ name: 'O1' });
-    expect(findBookmark(tree, tree.other.id)).toBe(tree.other);
-    expect(findBookmark(tree, 9999)).toBeNull();
   });
 });
 

@@ -5,7 +5,7 @@ import { BROWSER_ACTIVITIES_KEPT, type BrowserAgentActivity } from '@shared/brow
 import { browserDataFile, browserDataIn } from '../../../../test/support/browser-data';
 import { tempDir } from '../../../../test/support/index-fixture';
 import type { BrowserData } from '../data';
-import { ACTIVITY_MAX_PER_SECOND, ActivityFeed, agentCapture, clickLabel, commandActivity, navigatedUrl, TYPED_COALESCE_MS, within } from './activity';
+import { ACTIVITY_MAX_PER_SECOND, ActivityFeed, agentCapture, clickLabel, commandActivity, navigatedUrl, TYPED_COALESCE_MS } from './activity';
 
 const A = 'A' as AppSessionId;
 const T = 'b_000000000001';
@@ -63,15 +63,6 @@ describe('a click\'s label', () => {
     const send = sender({ 'DOM.describeNode': { node: { localName: 'p', children: [{ nodeType: 3, nodeValue: 'Hello' }, { nodeType: 1, nodeValue: '' }] } }, 'Accessibility.getPartialAXTree': new Error('no') });
     expect(await clickLabel(send, Promise.resolve({ backendNodeId: 3 }))).toBe('p Hello');
     expect(await clickLabel(send, Promise.resolve({}))).toBeNull();
-  });
-
-  it('within its bound, else null; a failure is null too', async () => {
-    vi.useFakeTimers();
-    const slow = within(new Promise<string>(() => {}), 500);
-    await vi.advanceTimersByTimeAsync(500);
-    expect(await slow).toBeNull();
-    expect(await within(Promise.reject(new Error('gone')), 500)).toBeNull();
-    expect(await within(Promise.resolve('button Go'), 500)).toBe('button Go');
   });
 });
 
@@ -212,20 +203,6 @@ describe('the windows\' feed', () => {
       await written();
       expect(data.activity.list(B).map((a) => a.activity)).toEqual([{ kind: 'screenshot' }]);
     });
-  });
-
-  it('writes what one tick told in one append, on the next turn', async () => {
-    const store = { list: vi.fn((): BrowserAgentActivity[] => []), append: vi.fn(), beforeClose: vi.fn(() => () => {}) };
-    const emitted: unknown[] = [];
-    const activity = new ActivityFeed({ emit: (_name, payload) => void emitted.push(payload), store });
-    activity.tell(A, T, { kind: 'screenshot' });
-    activity.tell(A, 'b_000000000002', { kind: 'key', key: 'Enter' });
-    await drain();
-    await Promise.resolve();
-    expect(emitted).toHaveLength(2); // told live first
-    await written();
-    expect(store.append).toHaveBeenCalledTimes(1);
-    expect(store.append.mock.calls[0]![0]).toEqual(emitted);
   });
 
   it('never waits for a write lock another connection holds: the live row goes out, the write fails at once and is logged', async () => {

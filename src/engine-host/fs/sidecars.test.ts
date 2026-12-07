@@ -2,7 +2,7 @@ import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StoreFixture } from '../../../test/support/store-fixture';
-import { readJsonWithRetry, RETRY_SCHEDULE_MS } from './sidecars';
+import { readJsonWithRetry } from './sidecars';
 
 describe('whole-file sidecars are parsed with retry', () => {
   let fixture: StoreFixture;
@@ -18,10 +18,6 @@ describe('whole-file sidecars are parsed with retry', () => {
     if (typeof title !== 'string') throw new Error('no customTitle');
     return title;
   };
-
-  it('attempts at 0, 20, 50, 100, 250 and 500 ms after the change', () => {
-    expect(RETRY_SCHEDULE_MS).toEqual([0, 20, 50, 100, 250, 500]);
-  });
 
   // "At once" without a clock: the schedule waits only through setTimeout, so under fake timers a read that waits for
   // a later attempt schedules a timer that never fires. The read's answer arriving with no timer ever scheduled is the

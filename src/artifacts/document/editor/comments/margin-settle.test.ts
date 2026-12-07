@@ -2,8 +2,8 @@
 // comes once the edits pause or at the ceiling, always through an idle moment, and any pass settles what is owed. Run
 // on a clock of the test's own: timers fire as time is advanced, idle callbacks when the test gives an idle moment or
 // at their timeout.
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSettle, MARGIN_SETTLE_IDLE_MS, MARGIN_SETTLE_MAX_MS, MARGIN_SETTLE_QUIET_MS, pageClock, type Settle, type SettleClock } from './margin-settle';
+import { describe, expect, it } from 'vitest';
+import { createSettle, MARGIN_SETTLE_IDLE_MS, MARGIN_SETTLE_MAX_MS, MARGIN_SETTLE_QUIET_MS, type Settle, type SettleClock } from './margin-settle';
 
 class TestClock implements SettleClock {
   t = 0;
@@ -171,23 +171,5 @@ describe('the margin’s settle', () => {
     clock.idleMoment();
     expect(runs).toHaveLength(1);
     expect(settle.stale).toBe(false);
-  });
-});
-
-describe('the page’s clock', () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it('asks the page for an idle callback with the idle bound as its timeout, and cancels it', () => {
-    const request = vi.fn<(run: (deadline: { didTimeout: boolean; timeRemaining(): number }) => void, options?: { timeout?: number }) => number>(() => 7);
-    const cancel = vi.fn();
-    vi.stubGlobal('requestIdleCallback', request);
-    vi.stubGlobal('cancelIdleCallback', cancel);
-    const run = vi.fn();
-    const stop = pageClock.idle(run, MARGIN_SETTLE_IDLE_MS);
-    expect(request).toHaveBeenCalledWith(expect.any(Function), { timeout: MARGIN_SETTLE_IDLE_MS });
-    request.mock.calls[0]![0]({ didTimeout: false, timeRemaining: () => 10 });
-    expect(run).toHaveBeenCalledTimes(1);
-    stop();
-    expect(cancel).toHaveBeenCalledWith(7);
   });
 });

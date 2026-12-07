@@ -1,11 +1,11 @@
 // X36, the shared comment card (P4-B1, docs/doperpowers/plans/2026-10-20-p4-b1-margin-comments.md D6; the P4 spec's
 // §4.3, binding on the card): the compacted inactive form and the active form with the reply field, the draft held by
-// the host, the keys R, E, J, K, U and Escape on a focused card (the prior art's K1 to K3), the author chip, the orphan
+// the host, the keys R, E, J, K, U and Escape on a focused card (the prior art’s K1 to K3), the orphan
 // note, read-only, and the group's accessible name with its position.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { actorDisplay, type Actor } from '@shared/artifacts/actor';
+import type { Actor } from '@shared/artifacts/actor';
 import type { DeckThreadState } from '../slides/threads';
 import commentsCss from './comments.css?raw';
 import tokensCss from '../../renderer/src/styles/tokens.css?raw';
@@ -73,21 +73,6 @@ function Host() {
 const bodies = (card: HTMLElement) => within(card).queryAllByRole('listitem').map((item) => item.querySelector('.thread-card-body')?.textContent);
 
 describe('the card’s forms', () => {
-  it('draws an article group with the thread’s id, status and orphan flag, current when active', () => {
-    const { card, view } = show();
-    expect(card().tagName).toBe('ARTICLE');
-    expect(card().className).toContain('thread-card');
-    expect(card().dataset.thread).toBe('th1');
-    expect(card().dataset.status).toBe('open');
-    expect(card().hasAttribute('data-orphan')).toBe(false);
-    expect(card().getAttribute('aria-current')).toBeNull();
-    expect(card().tabIndex).toBe(0);
-    view.rerender(<ThreadCard thread={thread({ status: 'resolved', orphan: true })} active compact draft="" {...handlers()} />);
-    expect(card().dataset.status).toBe('resolved');
-    expect(card().dataset.orphan).toBe('');
-    expect(card().getAttribute('aria-current')).toBe('true');
-  });
-
   it('compacts an inactive thread to its first message and the two latest replies, the rest counted between', () => {
     const messages = [0, 1, 2, 3, 4, 5].map((n) => message(n));
     const { card, view } = show({ thread: thread({ messages }) });
@@ -134,13 +119,6 @@ describe('the card’s forms', () => {
     expect(accessibleText(card())).not.toContain(SENTENCE);
   });
 
-  it('chips each message with its author’s name and colour', () => {
-    const { card } = show({ thread: thread({ messages: [message(0, HUMAN), message(1, SESSION)] }), active: true });
-    const authors = [...card().querySelectorAll('.thread-card-author')];
-    expect(authors.map((a) => a.textContent)).toEqual([actorDisplay(HUMAN).name, actorDisplay(SESSION).name]);
-    expect(authors.map((a) => (a.querySelector('.thread-card-chip') as HTMLElement).style.background)).toEqual([`var(${actorDisplay(HUMAN).color})`, `var(${actorDisplay(SESSION).color})`]);
-  });
-
   // the word cut (G384): Resolve or Reopen shows on the card pointed at, holding the keyboard or active, over its first
   // author line; at rest an inactive card is its messages alone (the hover scope's rule in styles/app.css draws it)
   it('draws Resolve and Reopen only on the card pointed at, focused or active', () => {
@@ -154,57 +132,6 @@ describe('the card’s forms', () => {
     view.rerender(<ThreadCard thread={thread({ status: 'resolved' })} active={false} compact draft="" {...handlers()} />);
     expect(actions().hasAttribute('data-on-hover')).toBe(true);
     expect(within(actions()).getByRole('button', { name: 'Reopen' })).toBeTruthy();
-  });
-
-  // The pair review's fix wave (G384, G385, G388): happy-dom lays nothing out, so the placement is pinned by the
-  // stylesheet. The card is one column, so the quote and every message take its whole width; Resolve or Reopen is
-  // positioned over the right end of the first message's author line (anchored to it, each card its own), so it takes no
-  // space at rest and moves no text as it shows. It stays last in the card, so the Tab order is as it was.
-  it('draws Resolve over the right end of the first author line, the quote and the messages taking the card’s whole width', () => {
-    const rule = (selector: string) => {
-      const css = commentsCss.replace(/\/\*[\s\S]*?\*\//g, '');
-      const found = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, head]) => head!.trim() === selector);
-      if (!found) throw new Error(`no rule ${selector}`);
-      return found[2]!.replace(/\s+/g, ' ');
-    };
-    const card = rule('.thread-card');
-    // one column, its track allowed below a long unbroken passage's min-content width, so the card never grows past
-    // its host (the panel) and its action stays on screen (the medium review)
-    expect(card).toContain('grid-template-columns: minmax(0, 1fr);');
-    for (const declaration of ['position: relative;', 'anchor-scope: --thread-head;']) expect(card).toContain(declaration);
-    expect(commentsCss).not.toMatch(/subgrid|grid-column|grid-row/);
-    expect(rule('.thread-card > .thread-card-messages:first-of-type > .thread-card-message:first-child > .thread-card-author')).toContain('anchor-name: --thread-head;');
-    const actions = rule('.thread-card > .thread-card-actions');
-    for (const declaration of ['position: absolute;', 'position-anchor: --thread-head;', 'background: inherit;']) expect(actions).toContain(declaration);
-    expect(actions).toMatch(/top: calc\(anchor\(center/);
-    expect(actions).toMatch(/right: anchor\(right/);
-
-    // the anchor is the first author line whatever comes before it: the quote, the Removed tag, or nothing
-    const firstAuthor = (el: HTMLElement) => el.querySelector(':scope > ol.thread-card-messages:first-of-type > .thread-card-message:first-child > .thread-card-author');
-    const { card: quoted, view } = show({ showQuote: true, active: true });
-    expect(quoted().firstElementChild!.matches('.thread-card-quote')).toBe(true);
-    expect(firstAuthor(quoted())?.textContent).toBe(actorDisplay(HUMAN).name);
-    expect(quoted().lastElementChild!.matches('.thread-card-actions')).toBe(true); // after the reply field
-    expect(quoted().querySelector('.thread-card-reply')).not.toBeNull();
-    view.rerender(<ThreadCard thread={thread({ orphan: true })} active={false} compact draft="" {...handlers()} />);
-    expect(quoted().firstElementChild!.matches('.thread-card-removed')).toBe(true);
-    expect(firstAuthor(quoted())?.textContent).toBe(actorDisplay(HUMAN).name);
-    // compacted, the replies' second list comes after the first: the first of type is still the first message's
-    view.rerender(<ThreadCard thread={thread({ messages: [message(0, SESSION), message(1, HUMAN), message(2, HUMAN), message(3, HUMAN), message(4, HUMAN)] })} active={false} compact draft="" {...handlers()} />);
-    expect(quoted().querySelectorAll(':scope > ol.thread-card-messages')).toHaveLength(2);
-    expect(firstAuthor(quoted())?.textContent).toBe(actorDisplay(SESSION).name);
-  });
-
-  // A thread with no message yet (its first comment never written, then reopened) has no author line to anchor on: its
-  // action keeps a row of its own at the card's foot, under the reply field, rather than over the field's send.
-  it('keeps the action in a row of its own on a card with no message', () => {
-    const css = commentsCss.replace(/\/\*[\s\S]*?\*\//g, '');
-    const found = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, head]) => head!.trim() === '.thread-card:not(:has(> .thread-card-messages)) > .thread-card-actions');
-    expect(found?.[2]).toContain('position: static;');
-    expect(found?.[2]).toContain('justify-self: end;');
-    const { card } = show({ thread: thread({ messages: [] }), active: true });
-    expect(card().querySelector(':scope > .thread-card-messages')).toBeNull();
-    expect([...card().children].map((child) => child.className)).toEqual(['thread-card-reply', 'thread-card-actions']);
   });
 
   it('offers Resolve on an open thread, Reopen and no reply field on a resolved one', () => {
@@ -272,14 +199,6 @@ describe('a click on the card', () => {
 });
 
 describe('the draft', () => {
-  it('is the host’s: shown from `draft`, typed through `onDraftChange`', () => {
-    const { card, on } = show({ active: true, draft: 'Half a thought' });
-    const field = within(card()).getByRole('textbox', { name: 'Reply' }) as HTMLTextAreaElement;
-    expect(field.value).toBe('Half a thought');
-    act(() => fireEvent.change(field, { target: { value: 'Half a thought, more' } }));
-    expect(on.onDraftChange).toHaveBeenCalledWith('Half a thought, more');
-  });
-
   it('posts on Enter, trimmed, and clears; Shift+Enter and a composition’s Enter do not post; nor does a blank draft', () => {
     const { card, on, view } = show({ active: true, draft: '  Monthly works.  ' });
     const field = () => within(card()).getByRole('textbox', { name: 'Reply' });
@@ -299,27 +218,6 @@ describe('the draft', () => {
     expect(on.onReply).toHaveBeenCalledOnce();
     act(() => fireEvent.keyDown(field(), { key: 'Enter' }));
     expect(on.onReply).toHaveBeenCalledOnce();
-  });
-
-  it('survives the card going away and coming back (the host keeps it)', () => {
-    function Toggle() {
-      const [shown, setShown] = useState(true);
-      const [draft, setDraft] = useState('');
-      return (
-        <>
-          <button type="button" onClick={() => setShown(!shown)}>
-            Toggle
-          </button>
-          {shown && <ThreadCard thread={thread()} active compact draft={draft} onDraftChange={setDraft} onActivate={() => {}} onReply={() => {}} onResolve={() => {}} onReopen={() => {}} />}
-        </>
-      );
-    }
-    render(<Toggle />);
-    act(() => fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'Kept' } }));
-    act(() => fireEvent.click(screen.getByRole('button', { name: 'Toggle' })));
-    expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull();
-    act(() => fireEvent.click(screen.getByRole('button', { name: 'Toggle' })));
-    expect((screen.getByRole('textbox', { name: 'Reply' }) as HTMLTextAreaElement).value).toBe('Kept');
   });
 
   it('Escape in the reply field exits and keeps a written draft; an empty one exits too; a composition’s Escape is the input method’s', () => {

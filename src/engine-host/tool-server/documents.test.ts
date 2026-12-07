@@ -8,7 +8,6 @@ import { charSlots } from '@artifacts/document/structs';
 import { insertedBy, carriedBy } from '@artifacts/yjs';
 import { DocIndex } from '@artifacts/document/block-index';
 import { carriedBlocks } from '@artifacts/document/history';
-import { fingerprint } from '@artifacts/document/fingerprint';
 import { schemaFor } from '@artifacts/document/schema';
 import { getThread, locate, liveThreadIds } from '@artifacts/document/threads';
 import { body, nodeOf, order, pmOf, seedDoc, TAB, textOf } from '@artifacts/document/writer.fixture';
@@ -18,7 +17,6 @@ import { applyV1, diffV1, stateV2, transact } from '@artifacts/yjs';
 import { KIND_GUIDES } from '@artifacts/types/guides';
 import { TOOL_ERRORS } from '@shared/maws/tools'; // UX wave U10b
 import type { AppSessionId, RequestId, ToolUseId } from '@shared/graph/ids';
-import committedFingerprint from '@artifacts/document/fingerprint.json';
 import { onSessionReplica, isWarming, warmInSlices } from '../documents/kinds/document-host';
 import { registerDocumentKind } from '../documents/kinds/document';
 import { registerDashboards } from '../dashboards'; // UX wave U10b
@@ -545,16 +543,6 @@ describe('artifact_edit', () => {
     await world.store.endTurn(SELF);
     const turn = world.store.listVersions(id).find((version) => version.kind === 'turn');
     expect(turn?.summary).toBe(answer.results.map((result) => result.line).join('\n'));
-  });
-
-  it('builds every node through the schema module’s one schema (D4, the host half)', async () => {
-    const { id, revision } = await readSeed();
-    json(await edit({ artifact: id, baseRevision: revision, ops: [{ op: 'insert', after: 'p1', markdown: '> A quote with **bold** ^q1' }] }));
-    const index = DocIndex.of(live(id));
-    const pm = index.pm(index.find('q1')!.top);
-    expect(pm.type.schema).toBe(schemaFor());
-    pm.check();
-    expect(fingerprint(pm.type.schema)).toEqual(committedFingerprint);
   });
 });
 

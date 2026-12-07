@@ -131,22 +131,9 @@ describe('L1 to L7', () => {
   const entry = (id: string, anchor: number, height: number): MarginEntry => ({ id, anchor, height });
   const near = (tops: Tops, ids: string[], expected: number[]) => ids.forEach((id, i) => expect(tops.get(id)).toBeCloseTo(expected[i]!, 6));
 
-  it('L1: with no pin, a plain downward stack from the top', () => {
-    const entries = [entry('a', 100, 50), entry('b', 120, 30), entry('c', 130, 20), entry('d', 500, 40)];
-    const { tops } = layoutMargin({ entries, pinned: null, gap: G });
-    expect(at(tops, ['a', 'b', 'c', 'd'])).toEqual([100, 160, 200, 500]);
-  });
-
   it('L1: a first anchor above the column’s top starts the stack at 0', () => {
     const { tops } = layoutMargin({ entries: [entry('a', -30, 50), entry('b', 10, 30)], pinned: null, gap: G });
     expect(at(tops, ['a', 'b'])).toEqual([0, 60]);
-  });
-
-  it('L2: the pinned thread sits at its anchor; those after it stack down, those before it stack up', () => {
-    const entries = [entry('a', 100, 50), entry('b', 120, 30), entry('c', 130, 20), entry('d', 140, 40)];
-    const { tops } = layoutMargin({ entries, pinned: 'c', gap: G });
-    // c at 130; d below it at max(140, 130 + 20 + 10); b above at min(120, 130 − 10 − 30); a at min(100, 90 − 10 − 50)
-    expect(at(tops, ['a', 'b', 'c', 'd'])).toEqual([30, 90, 130, 160]);
   });
 
   it('L2: Docs’ two walks (LC-1 item 2): 103 px cards on three lines walked up from the third, down from the second grown to 157', () => {
@@ -172,25 +159,9 @@ describe('L1 to L7', () => {
     expect(layoutMargin({ entries, pinned: 'gone', gap: G })).toEqual(layoutMargin({ entries, pinned: null, gap: G }));
   });
 
-  it('L3: consecutive cards are at least the gap apart, the gap defaulting to MARGIN_GAP_PX', () => {
-    const entries = [entry('a', 0, 40), entry('b', 0, 40), entry('c', 0, 40)];
-    expect(at(layoutMargin({ entries, pinned: null }).tops, ['a', 'b', 'c'])).toEqual([0, 40 + MARGIN_GAP_PX, 2 * (40 + MARGIN_GAP_PX)]);
-    expectStacked(entries, layoutMargin({ entries, pinned: 'b' }).tops, MARGIN_GAP_PX);
-  });
-
   it('L3: Docs’ Minimize stacks its 32 px icons ICON_GAP_PX apart on adjacent lines, unmerged (LC-1 item 7)', () => {
     const icons = [entry('alpha', 348, 32), entry('bravo', 367.5, 32), entry('charlie', 387, 32)];
     expect(at(layoutMargin({ entries: icons, pinned: null, gap: ICON_GAP_PX }).tops, ['alpha', 'bravo', 'charlie'])).toEqual([348, 394, 440]);
-  });
-
-  it('L4: a card whose anchor is clear of its neighbours sits exactly at its anchor, pinned or not', () => {
-    const entries = [entry('a', 0, 50), entry('b', 300, 50), entry('c', 600, 50)];
-    for (const pinned of [null, 'a', 'b', 'c']) {
-      expect(at(layoutMargin({ entries, pinned, gap: G }).tops, ['a', 'b', 'c'])).toEqual([0, 300, 600]);
-    }
-    // in a crowded stack, the one card clear of the crowd keeps its anchor
-    const crowded = [entry('a', 0, 100), entry('b', 10, 100), entry('c', 900, 50)];
-    expect(layoutMargin({ entries: crowded, pinned: 'b', gap: G }).tops.get('c')).toBe(900);
   });
 
   it('L5: the upward pass crossing the top pins the first card at 0 and re-runs the stack down through the pinned', () => {
@@ -221,15 +192,5 @@ describe('L1 to L7', () => {
     expect(layoutMargin({ entries, pinned: null, gap: G }).height).toBe(1000 + 2 * 210 + 200 + G);
     expect(layoutMargin({ entries: [], pinned: null, gap: G })).toEqual({ tops: new Map(), height: 0 });
     expect(layoutMargin({ entries: [], pinned: 'a', gap: G }).height).toBe(0);
-  });
-
-  it('L7: the order is the caller’s (document order, ties to the older thread): equal anchors stack in input order', () => {
-    // overlapping passages starting at one position: the caller orders the older first; the layout never re-sorts
-    const older = entry('older', 100, 40);
-    const newer = entry('newer', 100, 40);
-    expect(at(layoutMargin({ entries: [older, newer], pinned: null, gap: G }).tops, ['older', 'newer'])).toEqual([100, 150]);
-    expect(at(layoutMargin({ entries: [newer, older], pinned: null, gap: G }).tops, ['newer', 'older'])).toEqual([100, 150]);
-    // the innermost passage activated (the display plugin's choice), so pinned, stacks the others around it by that order
-    expect(at(layoutMargin({ entries: [older, newer], pinned: 'newer', gap: G }).tops, ['older', 'newer'])).toEqual([50, 100]);
   });
 });

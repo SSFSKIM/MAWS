@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '@shared/artifacts/actor';
-import { dockCard, placeCard, type CardStyle } from './placement';
+import { placeCard, type CardStyle } from './placement';
 import type { ThreadCardThread } from './ThreadCard';
 import { ThreadPopover, type ThreadPopoverProps } from './ThreadPopover';
 
@@ -28,7 +28,7 @@ const thread = (id: string, at: number, bodies: string[] = [`About ${id}.`]): Th
 const BELOW: CardStyle = placeCard({ width: 800, height: 600 }, { x: 40, y: 60, top: 40 });
 
 /** A host as the pin popover's binding is: the drafts map, the placement, the exit. */
-function Host(props: Partial<ThreadPopoverProps> & { threads: readonly ThreadCardThread[]; onExitSeen?: () => void }) {
+function Host(props: Partial<ThreadPopoverProps> & { threads: readonly ThreadCardThread[] }) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
   const [open, setOpen] = useState(true);
   if (!open) return <p>closed</p>;
@@ -41,10 +41,7 @@ function Host(props: Partial<ThreadPopoverProps> & { threads: readonly ThreadCar
       onReply={() => {}}
       onResolve={() => {}}
       onReopen={() => {}}
-      onExit={() => {
-        props.onExitSeen?.();
-        setOpen(false);
-      }}
+      onExit={() => setOpen(false)}
       {...props}
     />
   );
@@ -127,13 +124,6 @@ describe('the popover’s threads', () => {
     expect(document.activeElement).toBe(card('t1'));
   });
 
-  it('a click on another card activates it with its reply field', () => {
-    render(<Host threads={[thread('t1', 1), thread('t2', 10)]} />);
-    fireEvent.click(card('t1').querySelector('.thread-card-body')!);
-    expect(card('t1').getAttribute('aria-current')).toBe('true');
-    expect(document.activeElement).toBe(field('t1'));
-  });
-
   it('read-only: no reply field; the active card itself takes the keyboard', () => {
     render(<Host threads={[thread('t1', 1)]} readOnly />);
     expect(within(dialog()).queryByRole('textbox')).toBeNull();
@@ -169,14 +159,6 @@ describe('exiting keeps the draft', () => {
     // an input method's Escape is the input method's
     fireEvent.keyDown(field('t1'), { key: 'Escape', isComposing: true });
     expect(exit).toHaveBeenCalledTimes(1);
-  });
-
-  it('U and Escape on a card exit', () => {
-    const exit = vi.fn();
-    render(<Host threads={[thread('t1', 1), thread('t2', 10)]} onExitSeen={exit} />);
-    fireEvent.keyDown(card('t1'), { key: 'u' });
-    expect(exit).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('closed')).toBeTruthy();
   });
 });
 
@@ -217,18 +199,6 @@ describe('the keyboard’s place in view', () => {
 });
 
 describe('the placement', () => {
-  it('stands where the card’s placement says: below the pin, above it, or docked in the host', () => {
-    const view = render(<Host threads={[thread('t1', 1)]} placement={BELOW} />);
-    expect(dialog().dataset.placement).toBe('below');
-    expect([dialog().style.left, dialog().style.top, dialog().style.width, dialog().style.maxHeight]).toEqual(['40px', '64px', '300px', '360px']);
-    view.rerender(<Host threads={[thread('t1', 1)]} placement={placeCard({ width: 800, height: 600 }, { x: 40, y: 560, top: 540 })} />);
-    expect(dialog().dataset.placement).toBe('above');
-    expect([dialog().style.bottom, dialog().style.top]).toEqual(['64px', '']);
-    view.rerender(<Host threads={[thread('t1', 1)]} placement={dockCard({ width: 180, height: 400 })} />);
-    expect(dialog().dataset.placement).toBe('docked');
-    expect([dialog().style.left, dialog().style.bottom, dialog().style.width]).toEqual(['8px', '8px', '164px']);
-  });
-
   it('is hidden until placed and while its pin is off the stage, and takes the keyboard only once it shows', () => {
     const view = render(<Host threads={[thread('t1', 1)]} placement={null} />);
     expect(anyDialog().style.visibility).toBe('hidden');

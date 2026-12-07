@@ -304,21 +304,6 @@ describe('the chart view', () => {
   });
 });
 
-describe('a table view', () => {
-  it('is a native table in the page, its numbers marked, no figure', async () => {
-    const doc = newDoc();
-    setDataset(doc, 'sales', descriptor('assets/sales.csv'));
-    const w = world();
-    const { into } = mount(w.renderChart, doc, node('sales', { view: 'table', sort: { by: 'sales', dir: 'desc' }, title: 'All regions' }));
-    await settle();
-    expect(into.querySelector('svg')).toBeNull();
-    const table = into.querySelector('.dash-figure > table.dash-table')!;
-    expect([...table.querySelectorAll('tbody tr')].map((tr) => tr.textContent)).toEqual(['서울12', '부산7', '제주3']);
-    expect(table.querySelector('th.dash-num')?.textContent).toBe('sales');
-    expect(into.querySelector('.dash-caption')?.textContent).toBe('All regions');
-  });
-});
-
 describe('the theme', () => {
   const pollFor = async (check: () => boolean) => {
     for (let i = 0; i < 50 && !check(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));

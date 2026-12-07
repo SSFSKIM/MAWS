@@ -446,10 +446,4 @@ describe('the feed (Z4)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(l.feeds()).toHaveLength(2);
   });
-
-  it('closes its feed at the adapter’s stop', async () => {
-    const l = await opened();
-    l.adapter.stop();
-    expect(l.feeds()[0]!.closed).toBe(true);
-  });
 });

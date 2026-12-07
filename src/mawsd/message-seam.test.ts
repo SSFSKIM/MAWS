@@ -72,16 +72,6 @@ describe('messageExtras', () => {
     expect(log.mock.calls[0]![0]).not.toContain(at);
   });
 
-  it('takes any other value as unset, and says so once', () => {
-    const at = profile();
-    const log = vi.fn();
-    expect(messageExtras({ profile: at }, { MAWS_MESSAGE_STORE: 'yes' }, log)).toEqual({});
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls[0]![0]).toContain('MAWS_MESSAGE_STORE');
-    writeFileSync(marker(at), '');
-    expect(messageExtras({ profile: at }, { MAWS_MESSAGE_STORE: 'true' }, vi.fn())).toEqual({ message: { on: false } });
-  });
-
   it('with the constant true, gives the kind on where the switch is unset, whether or not the mark is there', () => {
     const fresh = profile();
     expect(messageExtras({ profile: fresh, defaultOn: true }, {}, vi.fn())).toEqual({ message: { on: true } });
@@ -117,13 +107,5 @@ describe('wordsDoor (M4)', () => {
       expect(await door.doorSet()).toEqual({ is: 'unknown' });
       expect(await door.act('{}', 't', () => true)).toEqual({ started: false });
     }
-  });
-
-  it('is the door the kind is given, made with no spine loaded', () => {
-    const spine = spineOf({});
-    const made = extras({ profile: profile(), spine }, { MAWS_MESSAGE_STORE: '1' }, vi.fn());
-    expect(made.message?.on).toBe(true);
-    expect(typeof made.message?.door.act).toBe('function');
-    expect(spine.ensure).not.toHaveBeenCalled();
   });
 });

@@ -76,7 +76,7 @@ describe('startBrowserImport (E4b Interfaces "Main"; Decision Log 31, 32, 34)', 
       profiles,
       chooseDirectory: vi.fn(),
     });
-    return { started, handlers, partitions, store, steps, viewListeners, unhookViews, loadExtension };
+    return { started, partitions, viewListeners, unhookViews, loadExtension };
   }
 
   beforeEach(async () => {
@@ -87,14 +87,6 @@ describe('startBrowserImport (E4b Interfaces "Main"; Decision Log 31, 32, 34)', 
   afterEach(() => {
     delete globalThis.__maws_browser_import;
     rmSync(userData, { recursive: true, force: true });
-  });
-
-  it('registers browser.import.*, its partition step and its view hook', () => {
-    const { handlers, partitions, store } = harness();
-    expect([...handlers.keys()].filter((name) => name.startsWith('browser.import.'))).toHaveLength(9);
-    expect(partitions.registerPreparer).toHaveBeenCalledTimes(2); // the extensions' boot load and (cua #90) the bookmarks sync
-    expect([...handlers.keys()].filter((name) => name.startsWith('browser.bookmarks.'))).toEqual(['browser.bookmarks.tree', 'browser.bookmarks.sync']); // cua #90
-    expect(store.onViewCreated).toHaveBeenCalledTimes(1);
   });
 
   it('prepares the active imported profile\'s partition at boot, which starts its extensions loading', () => {

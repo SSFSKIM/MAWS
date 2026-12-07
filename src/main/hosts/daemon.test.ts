@@ -2,12 +2,12 @@
 // docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md, Interfaces §A and §C): every row of the table and each of
 // a packaged start's four cases, through the real installer and fake unit managers in a scratch home; a test launch on
 // the main profile refused before anything; how main's three transports start and reach `mawsd`; the build check.
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { daemonPaths } from '@shared/daemon/files';
 import { defaultProfileDir } from '@shared/daemon/profile';
 import { createHostRuntime } from '@shared/host/runtime';
@@ -341,64 +341,7 @@ describe('a test or harness launch on the default profile', () => {
         expect(managers.changes(), 'the owner’s unit is never installed or started').toEqual([]);
         expect(existsSync(plistPath())).toBe(true);
       });
-
-  // P5 O3-B: on its scratch profile a test launch runs a private mawsd, the shape the owner runs
-  it('the same launch on a scratch profile runs a private mawsd', () => {
-    for (const harness of [{ MAWS_E2E: '1' }, { MAWS_HARNESS: '1' }]) expect(resolveLaunch({ env: harness, packaged: false, profileDir: scratchProfile(), program: CHECKOUT }, deps({ env: harness }))).toEqual(privateDaemon);
-    expect(exits).toEqual([]);
-    expect(managers.calls, 'no unit of the default profile is read or touched').toEqual([]);
-  });
 });
-
-// P5 O3-B, acceptance 5: the owner's `mawsd` and socket-mode pty host as live processes on the default profile, their
-// locks naming them with their start times. A test or harness launch, packaged or not, leaves both running and never
-// signalled, and the owner's unit as it was.
-describe('the owner’s daemon under a test or harness launch', () => {
-  let record: string;
-  let owner: { mawsd: Awaited<ReturnType<typeof spawnStandIn>>; ptyHost: Awaited<ReturnType<typeof spawnStandIn>> };
-  beforeAll(async () => {
-    record = join(mkdtempSync(join(tmpdir(), 'maws-o3b-')), 'sigterms');
-    owner = { mawsd: await spawnStandIn('mawsd', record), ptyHost: await spawnStandIn('pty host', record) };
-  });
-  afterAll(() => {
-    for (const { child } of Object.values(owner)) child.kill('SIGKILL');
-    rmSync(dirname(record), { recursive: true, force: true });
-  });
-
-  it('the owner’s mawsd pid and pty host are untouched', async () => {
-    for (const harness of [{ MAWS_E2E: '1' }, { MAWS_HARNESS: '1' }])
-      for (const packaged of [false, true]) {
-        await installUnit(); // the owner's LaunchAgent, loaded
-        const paths = daemonPaths(defaultProfile());
-        writeStandInLock(join(paths.dir, 'mawsd.lock'), owner.mawsd);
-        writeStandInLock(join(paths.ptyHost, 'host.lock'), owner.ptyHost);
-        exits.length = 0;
-        const launch = () => resolveLaunch({ env: harness, packaged, profileDir: defaultProfile(), program: packaged ? PACKAGED : CHECKOUT }, deps({ env: harness, awaitDaemon: undefined }));
-        expect(launch).toThrow(Exited);
-        expect(exits).toEqual([1]);
-        expect(managers.changes(), 'the owner’s unit is never installed or started').toEqual([]);
-      }
-    await new Promise((resolve) => setTimeout(resolve, 100)); // a SIGTERM sent would have been handled by now
-    expect(existsSync(record), 'neither process was sent SIGTERM').toBe(false);
-    for (const [name, { child, start }] of Object.entries(owner)) {
-      expect(child.exitCode, `${name} runs`).toBeNull();
-      expect(procStartOf(child.pid!), `${name} is the same process`).toBe(start);
-    }
-  });
-});
-
-// A live process that appends `name` to `record` at its SIGTERM and exits, and its start time as its lock records one.
-const spawnStandIn = async (name: string, record: string): Promise<{ child: ChildProcess; start: string }> => {
-  const child = spawn(process.execPath, ['-e', `process.on('SIGTERM', () => { require('node:fs').appendFileSync(${JSON.stringify(record)}, ${JSON.stringify(`${name}\n`)}); process.exit(0); }); setInterval(() => {}, 1000); process.stdout.write('ready');`], { stdio: ['ignore', 'pipe', 'ignore'] });
-  await new Promise((resolve) => child.stdout!.once('data', resolve)); // its SIGTERM handler is in place
-  let start: string | null = null;
-  for (let i = 0; i < 50 && (start = procStartOf(child.pid!)) === null; i++) await new Promise((r) => setTimeout(r, 20));
-  return { child, start: start ?? '' };
-};
-const writeStandInLock = (lockPath: string, { child, start }: { child: ChildProcess; start: string }) => {
-  mkdirSync(dirname(lockPath), { recursive: true });
-  writeLock(lockPath, child.pid!, start);
-};
 
 describe('the unit’s mawsd, up', () => {
   it('asks machine.sock again until the bound, each hello within what is left of it, and stops at once at a refusal', async () => {

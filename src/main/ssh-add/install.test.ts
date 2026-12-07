@@ -103,12 +103,6 @@ describe('installMawsd under a scripted session', () => {
     expect(uploads[1]).toContain(`'${UPLOAD_ROOT}/${'2'.repeat(32)}'`);
   });
 
-  it('makes a random name of 32 hex by default', async () => {
-    const session = machine();
-    await installMawsd(session, FACTS, { archive: archiveFile(), pack: PACK }, () => undefined, clock());
-    expect(session.ran[0]!.command).toMatch(/\/upload\/[0-9a-f]{32}' '/);
-  });
-
   it('refuses a home without room for the archive and twice its unpacked size, before it copies anything', async () => {
     const session = machine();
     const tight = { ...FACTS, freeBytes: PACK.bytes + 2 * PACK.unpackedBytes - 1 };

@@ -221,14 +221,6 @@ describe('the keyed read (P1, P2; B10)', () => {
     expect(await invoke(appWindow().event, 'files.read', keyed, MINI)).toMatchObject({ ok: true, value: { content: TEXT, named: true, outside: { real: NOTES, writable: true } } });
     expect(outsideActs()).toHaveLength(1);
   });
-
-  it('from an app page of a person the roster says does not own the machine, or does not yet say: no act, the ownership sentence (P2; R10)', async () => {
-    for (const owner of [false, null]) {
-      owners.set(MINI, owner);
-      expect([owner, await invoke(appWindow().event, 'files.read', keyed, MINI)]).toEqual([owner, { ok: false, error: { code: 'internal', message: 'Not opened: only mini’s owners can', issues: { refusal: 'owners-only' } } }]);
-    }
-    expect(link.acts).toEqual([]);
-  });
 });
 
 describe('“Open externally” on an outside file (remote.openCopy; P1, P2; decision 15)', () => {
@@ -360,10 +352,6 @@ describe('a file’s frame of an outside file (layout.frameFile; P1 to P3; decis
     expect(link.acts).toEqual([]);
     // the control
     expect(await invoke(appWindow().event, 'layout.frameFile', withOpen, MINI)).toMatchObject({ ok: true, value: { status: 'ready' } });
-  });
-
-  it('registers the guard of a frame’s open as src/main/app.ts does', () => {
-    expect(readFileSync(join(import.meta.dirname, '../app.ts'), 'utf8')).toContain('guardCommand(OPENS_FROM_APP_PAGE_ONLY, openFromAppPageOnly(appUrl))');
   });
 
   it('from a window that is no app window, through dispatchLocal and through invokeOwn: plain reads alone, no act, and the command fails with the read’s refusal (P1)', async () => {

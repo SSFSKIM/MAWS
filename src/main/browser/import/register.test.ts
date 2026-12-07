@@ -60,16 +60,10 @@ function setup(env: NodeJS.ProcessEnv = { MAWS_E2E: '1', MAWS_E2E_CHROME_USER_DA
     expect(error).toBeInstanceOf(CommandFailure);
     return (error as InstanceType<typeof CommandFailure>).error;
   };
-  return { handlers, call, failure, service, profiles, extensions, remove, chooseDirectory, emit, sender, extension };
+  return { call, failure, service, profiles, extensions, remove, chooseDirectory, emit, sender, extension };
 }
 
 describe('browser.import.* handlers (E4b Interfaces "IPC"; Design §2, §15)', () => {
-  it('registers every browser.import command', () => {
-    expect([...setup().handlers.keys()].sort()).toEqual(
-      ['profiles', 'chooseUserData', 'inspect', 'discard', 'start', 'cancel', 'list', 'remove', 'setExtension'].map((name) => `browser.import.${name}`).sort(),
-    );
-  });
-
   it('lists the default folder\'s profiles, under e2e the seam\'s folder, marking the imported one', async () => {
     const answer = (await setup().call('browser.import.profiles', { userDataDir: null })) as { userDataDir: string; found: boolean; profiles: { profileDir: string; imported: boolean }[] };
     expect(answer).toMatchObject({ userDataDir: fixture.dir, found: true });

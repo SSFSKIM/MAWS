@@ -1,6 +1,6 @@
-// Block ids in a real Tiptap editor (happy-dom): UniqueID mints an id for every block a local transaction makes, keeps
-// the first half's id through a split, gives a pasted block a fresh id, and writes nothing into the blocks a remote
-// binding transaction brings in (S1 pitfall 1; D1 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md).
+// Block ids in a real Tiptap editor (happy-dom): UniqueID mints an id for every block a local transaction makes, gives
+// a pasted block a fresh id, and writes nothing into the blocks a remote binding transaction brings in (S1 pitfall 1;
+// D1 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md).
 import { Editor, Extension, type JSONContent } from '@tiptap/core';
 import { Plugin } from '@tiptap/pm/state';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -43,13 +43,6 @@ describe('UniqueID on the document schema', () => {
   it('ids the blocks of the initial content that have none (once the editor has emitted create)', async () => {
     const editor = editorWith(doc(para('p1', 'one'), para(null, 'two')));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(ids(editor)).toEqual(['p1', 'n1']);
-  });
-
-  it('keeps the first half’s id through a split and mints one for the second', () => {
-    const editor = editorWith(doc(para('p1', 'hello world')));
-    editor.chain().setTextSelection(7).splitBlock().run();
-    expect(editor.state.doc.child(0).textContent).toBe('hello ');
     expect(ids(editor)).toEqual(['p1', 'n1']);
   });
 

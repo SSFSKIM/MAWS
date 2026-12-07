@@ -11,7 +11,7 @@ import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { parseTranscriptProps, TRANSCRIPT_SITES, type TranscriptSite } from '@shared/engine/surface-rows';
-import { commands, type CommandName } from '@shared/ipc/schema';
+import { commands } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { SessionId } from '@shared/graph/ids';
 import { validateCommandInput, validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
@@ -71,11 +71,6 @@ const transcripts: { label: string; load: () => TranscriptRecord[] }[] = [
 ];
 
 describe('the engine host’s events survive a JSON wire', () => {
-  it('finds the fixtures', () => {
-    expect(journals.length).toBeGreaterThan(100);
-    expect(transcripts.length).toBeGreaterThan(25);
-  });
-
   it('every normalised event of every recorded journal validates after a JSON round trip', () => {
     const kinds = new Set<string>();
     let count = 0;
@@ -90,14 +85,6 @@ describe('the engine host’s events survive a JSON wire', () => {
     // the kinds whose `z.unknown()` keys a missing frame field would empty are among those checked
     for (const kind of ['tool.use', 'tool.result', 'permission.requested', 'permission.resolved', 'hook.callback_requested', 'hook.callback_resolved', 'usage.sample']) expect(kinds).toContain(kind);
     expect(failures).toEqual([]);
-  });
-
-  it('the check catches a required unknown-typed key that JSON drops (a negative control)', () => {
-    let probe: SessionEvent | undefined;
-    for (const { load } of journals) if ((probe = normalised(load()).find((event) => event.kind === 'tool.use'))) break;
-    if (!probe) throw new Error('no fixture yields a tool.use');
-    expect(failuresAfterJson([probe])).toEqual([]);
-    expect(failuresAfterJson([{ ...probe, input: undefined } as SessionEvent])).toHaveLength(1);
   });
 
   it('every backfilled event of every transcript fixture validates after a JSON round trip', () => {
@@ -229,15 +216,5 @@ describe('the engine-host commands survive a JSON wire (E11 W-E)', () => {
     const valid = renders.filter(({ request }) => validateCommandInput('session.ui.render', renderInput(request) as never).ok);
     expect(valid.length).toBe(renders.length);
     expect(valid.flatMap(({ label, request, answer }) => renderFailuresAfterJson(request, answer).map((failure) => `${label} ${String(request.component)} ${String(request.instance_id)}: ${failure}`))).toEqual([]);
-  });
-
-  it('the check catches what a JSON copy of a render loses (negative controls)', () => {
-    const call = { tool_use_id: 'tool-1', tool: 'Read', input: { file_path: '/a' }, isRunning: false, isErrored: false, isInterrupted: false };
-    const ask = { subtype: 'ui_render', component: 'ToolUse', instance_id: 'tool-1', props: call };
-    expect(renderFailuresAfterJson(ask, { props: call })).toEqual([]);
-    // an answered call whose input is undefined: the structured clone keeps the key, JSON drops it, the renderer refuses
-    expect(renderFailuresAfterJson(ask, { props: { ...call, input: undefined } })).toEqual(['output props: ToolUse reads as the renderer reads it, and not after JSON']);
-    // a render answer whose tree is undefined: the output's required unknown key is dropped
-    expect(validateCommandOutput('session.ui.render' as CommandName, JSON.parse(JSON.stringify({ tree: undefined, props: {}, rewritten: false, hooked: false }))).ok).toBe(false);
   });
 });

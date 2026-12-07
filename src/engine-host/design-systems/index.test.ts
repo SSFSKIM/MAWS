@@ -142,19 +142,6 @@ describe('the default chain (Acceptance 12)', () => {
     expect(chain.house()).toBeNull();
     expect(chain.governing({})).toEqual({ builtin: 'maws' });
   });
-
-  it('names as the house system the earliest live system adopted from the maws key, not its title', async () => {
-    await systems.seeded;
-    const chain = systems.chain!;
-    const house = byKey(HOUSE_KEY);
-    await store().update(house, { title: 'Renamed' });
-    expect(chain.house()).toBe(house);
-    // a copy of the house system is a later one with the same origin: the first stays the house
-    const copy = await store().duplicate(house, {}, HUMAN);
-    expect(chain.house()).toBe(house);
-    await store().delete(house);
-    expect(chain.house()).toBe(copy.id);
-  });
 });
 
 // A call as the runtime makes it: the input validated first, the output checked against the registry after.

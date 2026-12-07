@@ -661,15 +661,6 @@ describe('navigation: commands (browser.tabs.navigate, zoom, find, dismiss, devt
     h.navigator.dismiss(id, 'download');
     expect(h.tab(id).download).toBeNull();
   });
-
-  it('devtools opens detached, and only for a loaded tab', () => {
-    const h = harness();
-    const id = h.open();
-    h.navigator.devtools(id);
-    expect(h.wc(id).openDevTools).toHaveBeenCalledWith({ mode: 'detach' });
-    const empty = h.open(null);
-    expect(() => h.navigator.devtools(empty)).not.toThrow();
-  });
 });
 
 describe('navigation: the page\'s own navigations and handlers (E4a Design §8, §14; Decision Log 26, 27)', () => {

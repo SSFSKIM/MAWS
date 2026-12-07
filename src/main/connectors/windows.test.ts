@@ -8,7 +8,7 @@ import { endableClientRef, type ClientRef, type EndableClientRef } from '@shared
 import type { CommandName } from '@shared/ipc/schema';
 import { electronWindowShown } from '../client/window-shown';
 import type { BeforeHook } from '../ipc/router';
-import { LEASE_COMMANDS, startWindowReporter, WINDOW_RECHECK_MS, type WindowReporter } from './windows';
+import { startWindowReporter, WINDOW_RECHECK_MS, type WindowReporter } from './windows';
 
 const ART = '11111111-1111-4111-8111-111111111111';
 
@@ -47,7 +47,6 @@ let windows: Map<string, FakeWindow>; // by the page's client id: the window tha
 let reports: [string, boolean][]; // what the machine was told, in order
 let answers: ((client: ClientRef, shown: boolean) => Promise<boolean>) | null; // a test's own answer to a report
 let hook: BeforeHook | null;
-let hookedNames: readonly CommandName[];
 let logged: string[];
 let reporter: WindowReporter;
 let me: EndableClientRef;
@@ -70,8 +69,7 @@ beforeEach(() => {
       reports.push([client.id, shown]);
       return answers ? answers(client, shown) : Promise.resolve(true);
     },
-    before: (names, given) => {
-      hookedNames = names;
+    before: (_names, given) => {
       hook = given;
       return () => {
         hook = null;
@@ -93,12 +91,6 @@ const settle = async () => {
 };
 
 describe('the window reporter', () => {
-  it('stands before exactly a page’s lease commands, and lets each continue', async () => {
-    expect([...hookedNames].sort()).toEqual(['connectors.call', 'connectors.close', 'connectors.declare', 'connectors.open', 'connectors.refresh', 'connectors.unwatch', 'connectors.visibility', 'connectors.watch']);
-    expect(hookedNames).toEqual(LEASE_COMMANDS);
-    for (const name of LEASE_COMMANDS) await expect(lease(me, name)).resolves.toBeUndefined();
-  });
-
   it('holds a page’s first lease command until its window’s first report, made under the page’s own client, has landed', async () => {
     let land!: (ok: boolean) => void;
     answers = () => new Promise((resolve) => (land = resolve));

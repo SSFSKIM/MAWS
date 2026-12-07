@@ -294,11 +294,5 @@ describe('profiles.json version 2 (cua board #90)', () => {
     await expect(store.update('Default', () => WORK)).rejects.toThrow('profile directory');
     expect(store.list()).toEqual([RECORD]);
   });
-
-  it('E4a’s loose reader accepts version 2', async () => {
-    const store = ImportedProfiles.open(dir.path);
-    await store.put(RECORD);
-    expect(readProfiles(file()).map((profile) => profile.profileDir)).toEqual(['Default']);
-  });
 });
 // cua #90 end

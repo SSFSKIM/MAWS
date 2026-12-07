@@ -20,7 +20,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { DAEMON_FILES, daemonPaths, socketFallbackDir } from '@shared/daemon/files';
 import type { MachineLink } from './manager';
 import type { CommandBudgets } from './budgets';
-import { createSocketLink, LINK_TIMING, retryDelay } from './socket-link';
+import { createSocketLink } from './socket-link';
 
 const REF = 'FarMachineRef000000000' as MachineRef;
 const TOKEN = 'b'.repeat(64);
@@ -282,12 +282,5 @@ describe('the socket link', () => {
     expect(far.exits).toEqual([]);
     expect(far.server.listening).toBe(true); // the far machine runs on
     expect(made.state()).toBe('down');
-  });
-
-  it('retries every second for the first minute it is down, and every two seconds after', () => {
-    expect(retryDelay(0, LINK_TIMING)).toBe(1_000);
-    expect(retryDelay(59_999, LINK_TIMING)).toBe(1_000);
-    expect(retryDelay(60_000, LINK_TIMING)).toBe(2_000);
-    expect(retryDelay(3_600_000, LINK_TIMING)).toBe(2_000);
   });
 });

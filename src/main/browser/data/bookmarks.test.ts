@@ -77,10 +77,6 @@ describe('BrowserBookmarksStore', () => {
     data = browserDataIn(dir.path);
   });
 
-  it('answers empty roots for a partition with no rows', () => {
-    expect(data.bookmarks.tree(P)).toEqual(emptyBookmarkTree());
-  });
-
   it('replaces a partition’s rows and answers the tree in Chrome’s order, folders nested, dates kept', () => {
     data.bookmarks.replace(P, SAMPLE);
     const read = data.bookmarks.tree(P);

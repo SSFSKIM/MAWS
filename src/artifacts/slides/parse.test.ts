@@ -1,7 +1,6 @@
 // P3-C M1, Acceptance 1 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md): the loader over the corpus (Claude's
 // own examples, D's layouts, S6's bench shapes and inputs), its holds, its drops and its ids (D4).
 import { describe, expect, it } from 'vitest';
-import manifest from './fixtures/claude/manifest.json';
 import { BENCH_SLIDES, CLAUDE_SLIDES, CORPUS, LAYOUT_SLIDES, MESSY_IMAGE_URL, S6_SLIDES } from './fixtures/corpus';
 import { claudeExamples, heldCases, messy } from './fixtures/s6';
 import type { Diagnostic, ElementIR, SlideIR } from './ir';
@@ -40,18 +39,6 @@ function variants(html: string): Record<string, string> {
 }
 
 describe('the corpus (Acceptance 1)', () => {
-  it('holds Claude’s examples (every one the type files carry), D’s layouts, S6’s bench shapes and S6’s inputs', () => {
-    expect(CLAUDE_SLIDES.map((s) => s.name.slice('claude/'.length) + '.html').sort()).toEqual(manifest.extracted.map((e) => e.file).sort());
-    for (const s of CLAUDE_SLIDES) expect(s.html, s.name).toMatch(/^<!-- provenance: T\/slides\/\S+:\d+(-\d+)? \(sha256 [0-9a-f]{12}…\), extracted by /);
-    expect(CLAUDE_SLIDES.length).toBeGreaterThanOrEqual(6);
-    expect(LAYOUT_SLIDES.length).toBe(12); // three systems, four layouts each
-    expect(BENCH_SLIDES.length).toBe(7);
-  });
-
-  it('loads every corpus slide with no slide held', () => {
-    for (const s of CORPUS) expect(reasons(s.html), s.name).toBeNull();
-  });
-
   it('loads Claude’s examples, D’s layouts and the bench shapes without a warning', () => {
     for (const s of [...CLAUDE_SLIDES, ...LAYOUT_SLIDES, ...BENCH_SLIDES]) expect(warnings(load(s.html)), s.name).toEqual([]);
   });

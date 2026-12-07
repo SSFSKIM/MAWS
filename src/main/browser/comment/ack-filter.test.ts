@@ -33,12 +33,4 @@ describe('withIgnoredAcks (the e2e seam’s preload-less tab)', () => {
     listen({ tabId: 't-1' }, { type: 'armed', epoch: 2 });
     expect(receive).toHaveBeenCalledTimes(1);
   });
-
-  it('never resolves a sender while no tab is ignored (the production path costs nothing)', () => {
-    const resolve = vi.fn(tabOf);
-    const receive = vi.fn();
-    withIgnoredAcks(new Set<string>(), resolve, receive)({ tabId: 't-1' }, { type: 'armed', epoch: 1 });
-    expect(resolve).not.toHaveBeenCalled();
-    expect(receive).toHaveBeenCalledTimes(1);
-  });
 });

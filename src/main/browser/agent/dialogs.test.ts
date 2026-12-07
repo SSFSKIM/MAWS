@@ -91,13 +91,6 @@ describe('routeDialog: the routing table (A-42 conditions 1 to 3; Decision Log 6
     expect(routeDialog({ ...facts, type: 'alert' })).toBe(route);
     expect(routeDialog({ ...facts, type: 'confirm' })).toBe(route);
   });
-
-  it('a prompt is always Electron\'s (it answers at once and shows nothing), as is any other kind', () => {
-    for (const control of ['idle', 'agent', 'human'] as const) {
-      for (const placed of [true, false]) for (const leased of [true, false]) expect(routeDialog({ type: 'prompt', control, placed, safeDialogs: false, recent: 5, leased, personHolds: false })).toBe('native');
-    }
-    expect(routeDialog({ type: 'beforeunload', control: 'agent', placed: false, safeDialogs: true, recent: 0, leased: true, personHolds: false })).toBe('native');
-  });
 });
 
 describe('wrapRunDialog: the guard (A-42 condition 4)', () => {

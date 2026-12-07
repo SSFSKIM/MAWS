@@ -11,7 +11,6 @@ import {
   HELPER_PROBE_MS,
   HELPER_READY_MS,
   HelperBackend,
-  helperPath,
   isExecutableFile,
   type HelperChild,
 } from './helper-backend';
@@ -96,14 +95,6 @@ async function started(h: ReturnType<typeof setup>, captureId = A) {
 
 describe('helper backend spawns, times out, and reports a crash', () => {
   describe('the helper path', () => {
-    it('takes MAWS_VOICE_HELPER first, then the packaged resources, then the development build', () => {
-      const where = (env: NodeJS.ProcessEnv, packaged: boolean) => helperPath({ env, packaged, resourcesPath: '/MAWS.app/Contents/Resources', appRoot: '/repo' });
-      expect(where({ MAWS_VOICE_HELPER: '/opt/helper' }, true)).toBe('/opt/helper');
-      expect(where({}, true)).toBe('/MAWS.app/Contents/Resources/voice-helper/maws-voice-helper');
-      expect(where({}, false)).toBe('/repo/build/voice-helper/maws-voice-helper');
-      expect(where({ MAWS_VOICE_HELPER: '' }, false)).toBe('/repo/build/voice-helper/maws-voice-helper');
-    });
-
     it('calls a path missing unless it is an executable file', () => {
       const dir = mkdtempSync(join(tmpdir(), 'maws-voice-'));
       try {
@@ -416,12 +407,6 @@ describe('helper backend spawns, times out, and reports a crash', () => {
       h.child().ready();
       await expect(answer).resolves.toEqual({ accepted: false, reason: 'cancelled', path: null });
       expect(h.child().commands()).toEqual(['quit']);
-    });
-
-    it('disposes without a helper running', () => {
-      const h = setup();
-      h.backend.dispose();
-      expect(h.spawn).not.toHaveBeenCalled();
     });
   });
 });

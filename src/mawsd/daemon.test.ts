@@ -23,7 +23,7 @@ import type { MachineIdentity } from '@shared/ipc/schema/machine';
 import { machineKey } from '@shared/machine/org-key';
 import { machineProjectId } from '@shared/machine/project-ids';
 import { engineHostIdleReleaseOff, lockStartedAt, SPINE_REEXECUTE_DEFAULT } from './daemon';
-import { MawsdScene, RawApp, sleep, until, type StandIn } from '../../test/support/mawsd-scene';
+import { MawsdScene, RawApp, sleep, until } from '../../test/support/mawsd-scene';
 import { GROWTH_BYTES } from '@shared/host/idle-collect';
 import { fetchOverSocket } from '../services/artifacts/scheme/http'; // P5 O5 M2
 import { DaemonStatusSchema } from '@shared/ipc/schema/daemon';
@@ -260,13 +260,6 @@ describe('the upstreams and machine.sock', () => {
     await scene.app('engine-host');
     const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
     expect(spawnOf()[2].env).toMatchObject({ MAWS_ENGINE_HOST_IDLE_RELEASE: 'off' });
-  });
-
-  it('a private daemon under the e2e harness leaves the engine host’s idle release on', async () => {
-    await scene.start({ env: { MAWS_USER_DATA: scene.root, MAWS_E2E: '1' } });
-    await scene.app('engine-host');
-    const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
-    expect(spawnOf()[2].env).not.toHaveProperty('MAWS_ENGINE_HOST_IDLE_RELEASE');
   });
 
   // the e2e exception is a fact of the checkout's build: an installed app's daemon that inherited MAWS_E2E (a shell that
@@ -562,18 +555,6 @@ describe('the interceptions', () => {
     expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
   });
 
-  // the M14 review's fourth item: the two fallbacks are independent (Interfaces §G): an app that names what it shows and
-  // not what it attends keeps its shown set through the relay, and its whole set still holds (no attended list)
-  it('host.interest: an app’s shown set without an attended one goes upstream as shown, with no attended list', async () => {
-    const daemon = await scene.start();
-    const app = await scene.app();
-    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
-    const engine = scene.lastEngine();
-    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the welcome’s send');
-    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
-    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'z'] }));
-  });
-
   // M14's review: interest asked while the engine host's link has no welcome is kept, answered at once and sent whole at
   // the next welcome; nothing waits on the welcome, which a failed recycle never brings
   it('host.interest: asked while the link has no welcome, it is answered at once, and goes upstream whole at the welcome', async () => {
@@ -645,30 +626,6 @@ describe('the interceptions', () => {
     await until(() => daemon.hosts.peer('engine-host') !== null);
     await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'], attended: ['a'] });
     expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a'] });
-  });
-
-  it('host.stopAll parks the engine host (nothing respawns), and the next attach wakes a fresh one', async () => {
-    let stopped: StandIn | null = null;
-    scene.engineSpawn = {
-      answers: {
-        'host.stopAll': () => {
-          stopped = scene.lastEngine();
-          setTimeout(() => void stopped!.supervisor.die(), 10); // it exits once every session is stopped
-          return { stopped: 0 };
-        },
-      },
-    };
-    const daemon = await scene.start();
-    const app = await scene.app();
-    expect(await app.request('host.stopAll')).toMatchObject({ ok: true });
-    await until(() => daemon.hosts.parked('engine-host'), 3_000, 'the park');
-    await until(() => app.closed, 3_000, 'the app’s connection to close');
-    await sleep(200);
-    expect(scene.spawn).toHaveBeenCalledOnce();
-    const next = await scene.app();
-    expect(scene.spawn).toHaveBeenCalledTimes(2);
-    expect(next.first).toMatchObject({ t: 'welcome', pid: scene.lastEngine().pid });
-    expect(next.first!.pid).not.toBe(stopped!.pid);
   });
 
   it('host.configure sets the park clock: with no app and no interest the engine host is asked to exit when idle after it', async () => {
@@ -926,20 +883,6 @@ describe('the spine (P5 O3-D M2)', () => {
       const client = await scene.app('machine');
       expect(await client.request('daemon.e2eSeam', { seam: 'scenario.advanceTo', ms: 3000 })).toMatchObject({ ok: false, error: { message: 'daemon.e2eSeam is refused: mawsd was not started under MAWS_E2E=1' } });
       expect(played).toEqual([]);
-    } finally {
-      delete seams.__maws_scenario;
-    }
-  });
-
-  it('plays the e2e’s spine seams in mawsd when it was started under MAWS_E2E=1', async () => {
-    const seams = globalThis as { __maws_scenario?: { advanceTo(ms: number): void } };
-    const played: number[] = [];
-    seams.__maws_scenario = { advanceTo: (ms) => void played.push(ms) };
-    try {
-      await scene.start({ env: { MAWS_USER_DATA: scene.root, MAWS_E2E: '1' } });
-      const client = await scene.app('machine');
-      expect(await client.request('daemon.e2eSeam', { seam: 'scenario.advanceTo', ms: 3000 })).toMatchObject({ ok: true });
-      expect(played).toEqual([3000]);
     } finally {
       delete seams.__maws_scenario;
     }

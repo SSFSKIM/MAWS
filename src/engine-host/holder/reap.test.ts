@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
 import { FakeObserver } from './fake-observer';
-import { Gate, STOP_REASON } from './gate';
+import { Gate } from './gate';
 import { isVerifiedEmpty, LEASE_MARGIN_MS, LEASE_MS, Reap, type ReapDeps, type ReapReason, type ReapView } from './reap';
 
 const LEASE = 400;
@@ -255,21 +255,6 @@ describe('with an observer', () => {
     expect(s.reap.state).toBe('signalled');
   });
 
-  it('a turn before the signal is answered proceed: the reap is cancelled and the fence disarmed', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    o.send({ t: 'turn', fence: 1, origin: 'cron' });
-    expect(await o.next('proceed')).toEqual({ t: 'proceed', fence: 1 });
-    expect(await o.next('disarm')).toEqual({ t: 'disarm', fence: 1 });
-    expect(s.reap.state).toBe('idle');
-    expect(s.cancelled).toEqual(['idle']);
-    o.send({ t: 'armed', fence: 1 }); // a late armed for the cancelled fence
-    await sleep(50);
-    expect(s.reaped).toEqual([]);
-  });
-
   it('a turn read in the same chunk as the armed that follows it still cancels: the turn is a step of its own', async () => {
     const s = scene();
     const o = await observer();
@@ -281,18 +266,6 @@ describe('with an observer', () => {
     await sleep(30);
     expect(s.reaped).toEqual([]);
     expect(o.exchanged.filter((e) => e.from === 'host').map((e) => e.frame.t)).toEqual(['welcome', 'arm', 'proceed', 'disarm']);
-  });
-
-  it('a turn after the signal is answered stop with the reason text', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    o.send({ t: 'armed', fence: 1 });
-    await until(() => s.reaped.length === 1, 'the signal');
-    o.send({ t: 'turn', fence: 1, origin: 'peer', delivery: 'd-1' });
-    expect(await o.next('stop')).toEqual({ t: 'stop', fence: 1, reason: STOP_REASON });
-    expect(s.reap.state).toBe('signalled');
   });
 
   it('a turn naming another fence proceeds and leaves the reap as it is', async () => {

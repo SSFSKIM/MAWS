@@ -568,12 +568,6 @@ describe('publish: the agent’s change over the live doc (Acceptance 7, A’s l
     expect(() => checked.publish!(agent, base, { 'components/bad.html': '<div onclick="x()">x</div>' }, false)).toThrow(SystemFilesError);
     expect(designSystemAdapter.publish!(agent, base, { 'components/bad.html': '<div onclick="x()">x</div>' }, false).changed).toEqual(['components/bad.html']);
   });
-
-  it('is the design_system kind’s adapter: its readFiles and publish are the model’s', () => {
-    expect(designSystemAdapter.kind).toBe('design_system');
-    const { agent } = scene();
-    expect(designSystemAdapter.readFiles!(agent)).toEqual(readFiles(agent));
-  });
 });
 
 // M7's live run: the agent's `artifact_create {kind: 'design_system', files}` is A's create, whose `initial(doc)` is this

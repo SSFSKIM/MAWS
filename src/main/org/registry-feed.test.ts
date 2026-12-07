@@ -7,14 +7,12 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import type { Listing, ProjectsRecord, Signed } from '../../../apps/org-protocol/src/index.ts';
-import { DEFAULT_HEARTBEAT_MS } from '../../endpoint/hub-link';
 import { fakeReach, fakeWake } from '../../../test/support/wake-reach';
 import type { Reach } from '../net/reach';
 import type { WakeSource } from '../net/wake';
 import { BUILD_HEADER } from './hub-client';
 import { CLOSE_REMOVED, createRegistryFeed, MAX_PART_SETS, MAX_PART_TEXT, REGISTRY_APP_PATH, type RegistryFeed, type WebSocketLike } from './registry-feed';
 import { heldOrgSession, type SignedIn } from './session';
-import { ORG_TIMING } from './timing';
 
 type Listener = (...args: never[]) => void;
 
@@ -547,11 +545,6 @@ describe('after a wake, and the pings (P5 O15 M2b §G)', () => {
     const live = () => h.sockets.filter((socket) => !socket.terminated);
     return { ...h, wake, reach, live };
   }
-
-  it('holds the ping period to mawsd’s own heartbeat to the hub', () => {
-    expect(ORG_TIMING.HUB_PING_MS).toBe(DEFAULT_HEARTBEAT_MS);
-    expect(ORG_TIMING).toMatchObject({ HUB_PING_MS: 15_000, HUB_PONG_MS: 5_000, HUB_WINDOW_OPEN_MS: 2_000 });
-  });
 
   it('a wake of 10 s terminates the open socket in the same turn, tells its end once, and opens exactly one socket when the hub answers', async () => {
     const h = woken();

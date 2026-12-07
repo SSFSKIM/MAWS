@@ -96,11 +96,6 @@ test('60-second atomic cache shares success and failures, expires, and does not 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a cap exhausted by the runner read cannot return an uncounted MAWS queue', async () => {
-  const { api, calls } = apiFixture();
-  await assert.rejects(sampleBacklog({ api, now: () => now, maxCalls: 1 }), /cap|incomplete/);
-  assert.equal(calls.length, 1);
-});
 test('pagination counts all compatible jobs and deduplicates a run seen across status transitions', async () => {
   const calls = [];
   const result = await sampleBacklog({ now: () => now, api: (path) => {

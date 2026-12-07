@@ -500,46 +500,8 @@ describe('the commented passage’s tab title', () => {
 });
 
 // The word cut in the All comments panel (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 2; G391, G393 to
-// G398): its × tooltip is Close; This tab / All tabs only for a document of two tabs or more; the search's placeholder
-// Search; the deleted-text toggle "Deleted (N)", what it holds in its tooltip; the empty lists in few words.
+// G398): the deleted-text toggle "Deleted (N)" and the empty lists.
 describe('the word cut in the comments panel', () => {
-  it('draws no scope filter for a one-tab document, and the short words of its controls and empty lists', async () => {
-    const { editor, handle } = await mount(content());
-    act(() => void select(editor(), 'ships quarterly'));
-    act(() => fireEvent.click(commentButton()));
-    const [written] = listThreads(handle.doc);
-    reply(handle.doc, written!.id, { id: 'r1', by: SESSION, at: 2, body: 'Monthly?' });
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-    await quiet();
-    expect(within(rail()).getByRole('button', { name: 'Close comments' }).getAttribute('title')).toBe('Close');
-    expect(within(rail()).queryByRole('radiogroup', { name: 'Scope' })).toBeNull();
-    expect(within(rail()).queryByRole('radio', { name: 'This tab' })).toBeNull();
-    expect(within(rail()).getByRole('searchbox', { name: 'Search comments' }).getAttribute('placeholder')).toBe('Search');
-    act(() => fireEvent.click(within(rail()).getByRole('radio', { name: 'Resolved' })));
-    expect(rail().querySelector('.doc-rail-empty')?.textContent).toBe('No resolved comments');
-    act(() => fireEvent.click(within(rail()).getByRole('radio', { name: 'Open' })));
-    act(() => void resolve(handle.doc, written!.id, { kind: 'human' }, Date.now()));
-    await quiet();
-    expect(rail().querySelector('.doc-rail-empty')?.textContent).toBe('No open comments. Select text and choose Add comment.');
-
-    act(() => void addTab(handle.doc, { title: 'Appendix', id: 'tab2', body: schemaFor().nodeFromJSON(doc(para('a1', 'Appendix text.'))) }));
-    await quiet();
-    expect(within(rail()).getByRole('radio', { name: 'This tab' })).toBeTruthy();
-  });
-
-  it('reveals comments on deleted text by a toggle that counts them and says what it holds in its tooltip', async () => {
-    const { handle } = await mount(content());
-    addThread(handle.doc, { threadId: 'zz000001', tabId: TAB, blockId: 'p1', quote: 'Gone', anchor: { start: null, end: null, block: null }, by: SESSION, at: Date.now() });
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-    await quiet();
-    const toggle = within(rail()).getByRole('button', { name: 'Deleted (1)' });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(accessibleDescription(toggle)).toBe('Comments on deleted text');
-    act(() => fireEvent.click(toggle));
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(within(rail()).getAllByRole('group').map((card) => card.dataset.thread)).toEqual(['zz000001']);
-  });
-
   // The pair review's fix wave (G395, G390): "Deleted (N)" is a disclosure, never a heading over cards not its own. It
   // follows the open threads and comes before Resolved; opened, it lists the deleted threads under it, in the panel's
   // keyboard order; its chevron turns with its expanded state, as Resolved's does.

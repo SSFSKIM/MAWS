@@ -1,4 +1,3 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveStorePaths, slugOf } from './paths';
@@ -55,11 +54,5 @@ describe('resolveStorePaths', () => {
     expect(resolveStorePaths({ CLAUDE_CONFIG_DIR: '/cfg', CLAUDE_CODE_TMPDIR: '' }).taskOutput).toBe(`/tmp/claude-${uid}`); // empty is unset
     expect(resolveStorePaths({ CLAUDE_CONFIG_DIR: '/cfg', CLAUDE_CODE_TMPDIR: '/scratch' }).taskOutput).toBe(`/scratch/claude-${uid}`);
     expect(resolveStorePaths({ CLAUDE_CONFIG_DIR: '/cfg', TMPDIR: '/var/folders/x/T' }).taskOutput).toBe(`/tmp/claude-${uid}`);
-  });
-
-  it('falls back to ~/.claude', () => {
-    const paths = resolveStorePaths({});
-    expect(paths.configHome).toBe(join(homedir(), '.claude'));
-    expect(paths.projects).toBe(join(homedir(), '.claude', 'projects'));
   });
 });

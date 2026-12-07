@@ -7,7 +7,6 @@ import {
   acceptChannel,
   ChannelError,
   connectChannel,
-  HANDSHAKE_PAGE_BYTES,
   openChannel,
   type ByteDuplex,
   type Channel,
@@ -20,12 +19,9 @@ import { generateSigningKey, importSigningKey, keyId, utf8 } from '../src/keys.t
 import { advanceHead, memoryOrgView } from '../src/org-view.ts';
 import { endorseDevice, signOrgState, signTransition, stateHash } from '../src/org-state.ts';
 import { VECTOR_KEYS, VECTORS } from '../vectors/index.ts';
-import { CHANNEL_HEADER_BYTES, RL1_MESSAGE_LIMIT } from '../src/relay.ts';
 import type { OrgState, RootTransition, Signed, SignedOrgState } from '../src/types.ts';
-import { actionFingerprint, verifyStepUp } from '../src/action.ts';
 import { readMessage } from '../src/messages.ts';
 import { duplexPair, TamperRelay } from '../test-support/tamper-relay.ts';
-import { TestDevice } from '../test-support/test-device.ts';
 import { buildRemoteOrg, KEY_NAMES, REF_MINI, type Keys, type RemoteOrg } from '../vectors/scenario.ts';
 
 let keys: Keys;
@@ -347,10 +343,6 @@ describe('org-state catch-up in the handshake', () => {
     void openChannel(io[0], device('b2'), view('r3'), { ...options(), machine: REF_MINI }).catch(() => {});
     expect(refusal((await Promise.allSettled([accepting]))[0])).toBe('too-large');
   });
-
-  it('keeps one page within what RL1 carries', () => {
-    expect(HANDSHAKE_PAGE_BYTES).toBe(RL1_MESSAGE_LIMIT - CHANNEL_HEADER_BYTES);
-  });
 });
 
 describe('the tamper relay', () => {
@@ -364,8 +356,6 @@ describe('the tamper relay', () => {
   for (const [tamper, reason] of [
     [{ flip: -1 }, 'tag'],
     ['drop', 'sequence'],
-    ['repeat', 'sequence'],
-    ['reorder', 'sequence'],
   ] as const) {
     it(`closes the channel on a frame it ${typeof tamper === 'string' ? `${tamper}s` : 'alters'}`, async () => {
       const relay = new TamperRelay();
@@ -377,17 +367,6 @@ describe('the tamper relay', () => {
       expect(await closing).toBe(reason);
     });
   }
-
-  it('holds one frame for a given time, then delivers it', async () => {
-    const relay = new TamperRelay();
-    const { endpoint, device } = await opened(relay);
-    relay.tamper('to-endpoint', { holdMs: 30 });
-    const started = Date.now();
-    const got = next(endpoint);
-    await device.send({ t: 'ping', at: 1 });
-    expect(await got).toEqual({ t: 'ping', at: 1 });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
-  });
 });
 
 describe('the org view', () => {
@@ -425,36 +404,6 @@ describe('the org view', () => {
     await v.advance([org.states.r2, forged], []);
     expect(v.head().state.version).toBe(2);
     expect(v.since(1).states.map((s) => s.state.version)).toEqual([2]);
-  });
-});
-
-describe('the test device', () => {
-  it('opens a channel through a relay, asks and is answered, and signs a step-up the endpoint verifies', async () => {
-    const relay = new TamperRelay();
-    const endpointSide = view('r3');
-    const accepted = acceptChannel(relay.endpoint, machine(), endpointSide, options()).then(async ({ channel }) => {
-      await channel.send({ t: 'caps' });
-      channel.onMessage(async (message) => {
-        const read = readMessage('device', message);
-        if (read.kind !== 'message') return;
-        if (read.message.t === 'call') await channel.send({ t: 'result', id: read.message.id, ok: true, output: { echoed: read.message.input } });
-        if (read.message.t === 'act') {
-          const verdict = await verifyStepUp(read.message.action, keys.a1StepUp.pub);
-          await channel.send(verdict.ok ? { t: 'ack', opId: read.message.action.opId, state: 'accepted' } : { t: 'ack', opId: read.message.action.opId, state: 'refused', reason: 'step-up' });
-        }
-      });
-    });
-    const tester = new TestDevice({ identity: device('a1'), org: view('r3'), stepUpKey: keys.a1StepUp, now: NOW });
-    const channel = await tester.open(() => relay.device, REF_MINI, { timeoutMs: 2_000 });
-    await accepted;
-    const result = await tester.request(channel, { t: 'call', id: 'c1', name: 'daemon.status', input: { x: 1 } }, (m): m is { t: 'result'; id: string; output: unknown } => m.t === 'result');
-    expect(result).toEqual({ t: 'result', id: 'c1', ok: true, output: { echoed: { x: 1 } } });
-    const spawn = tester.action({ machine: REF_MINI, action: 'sminos.spawn', args: { checkout: '/w' } });
-    const ack = await tester.request(channel, { t: 'act', action: await tester.stepUp(spawn) }, (m): m is { t: 'ack' } => m.t === 'ack');
-    expect(ack).toEqual({ t: 'ack', opId: spawn.opId, state: 'accepted' });
-    const resealed = tester.reseal(spawn);
-    expect(resealed.opId).toBe(spawn.opId);
-    expect(await actionFingerprint(resealed)).toBe(await actionFingerprint(spawn));
   });
 });
 

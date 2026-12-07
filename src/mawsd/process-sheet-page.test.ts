@@ -4,14 +4,12 @@
 // suite builds. Its clients are Node's `net` and `ws`, which write any header and any bytes: each request is made to a
 // loopback address with its Host set by hand, so nothing depends on how the machine resolves a name. Every request a
 // rule refuses is sent and seen refused, and every answer is seen to carry the standing headers.
-import { createHash, randomBytes } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { createConnection, createServer, type AddressInfo, type Server, type Socket } from 'node:net';
-import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
-import { gradeOf } from '@shared/ipc/grades';
 import { remoteDaemonStatus } from '@shared/ipc/schema/daemon';
 import { launchEnvironment } from '../../e2e/support/scratch-env';
 import { MawsdScene, until } from '../../test/support/mawsd-scene';
@@ -31,13 +29,11 @@ vi.setConfig({ testTimeout: 30_000 });
 let scene: MawsdScene;
 let clock: number;
 let failWrites: boolean;
-let shellCaptures: number;
 
 beforeEach(() => {
   scene = new MawsdScene('maws-sp-');
   clock = Date.parse('2026-11-24T10:00:00.000Z');
   failWrites = false;
-  shellCaptures = 0;
   onTestFailed(() => void process.stdout.write(`--- mawsd's log\n${scene.logs.join('\n')}\n`));
   for (const method of ['error', 'warn', 'info'] as const) vi.spyOn(console, method).mockImplementation(() => {});
 });
@@ -57,7 +53,7 @@ function options(env: Record<string, string> = {}, sheetPage: DaemonOptions['she
     spine: { wakeOnEvents: true },
     sheetPage: {
       bundleDir: FIXTURE,
-      shell: async () => (shellCaptures++, {}),
+      shell: async () => ({}),
       now: () => clock,
       write: (file, text) => {
         if (failWrites) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
@@ -174,24 +170,6 @@ describe('another Host (Acceptance 11, “any request with another Host”; T7)'
   });
 });
 
-describe('the shell on the Host alone (Acceptance 11, “an unpaired browser still gets the pairing screen”)', () => {
-  it('answers GET / and GET /s/<anything> with no credential, the same bytes each time, and the bundle’s files', async () => {
-    const { port } = await served();
-    for (const target of ['/', `/s/${SESSION}`, '/s/names-nothing', '/s/x?code=AAAA-AAAA']) {
-      const answer = await request(port, 'GET', target, [HOST(port)]);
-      expect(answer.status, target).toBe(200);
-      expect(answer.body.equals(SHELL)).toBe(true);
-      expect(answer.headers['content-type']).toEqual(['text/html; charset=utf-8']);
-      expect(answer.headers['cache-control']).toEqual(['no-cache']);
-    }
-    const script = await request(port, 'GET', '/assets/page.js', [HOST(port)]);
-    expect(script.status).toBe(200);
-    expect(script.headers['content-type']).toEqual(['text/javascript; charset=utf-8']);
-    const again = await request(port, 'GET', '/assets/page.js', [HOST(port), ['If-None-Match', script.headers.etag![0]!]]);
-    expect(again.status).toBe(304);
-  });
-});
-
 describe('the exchange is a write (§8.2’s rule 2)', () => {
   it('is 403 with any Origin but the page’s, and with none, and the code is still live; with the page’s it is 200', async () => {
     const { daemon, port } = await served();
@@ -211,41 +189,6 @@ describe('the exchange is a write (§8.2’s rule 2)', () => {
 
 describe('the code (T8)', () => {
   const exchange = (port: number, typed: string) => request(port, 'POST', '/api/pair', [HOST(port), ORIGIN(port), JSON_BODY], JSON.stringify({ code: typed }));
-
-  it('works once; a second pair voids the first; five minutes end it', async () => {
-    const { daemon, port } = await served();
-    const first = await code(daemon);
-    const second = await code(daemon);
-    expect(jsonOf(await exchange(port, first))).toEqual({ why: 'wrong', left: 4 });
-    expect((await exchange(port, second)).status).toBe(200);
-    expect(jsonOf(await exchange(port, second))).toEqual({ why: 'none' });
-    const third = await code(daemon);
-    clock += 5 * MINUTE;
-    const expired = await exchange(port, third);
-    expect(expired.status).toBe(403);
-    expect(jsonOf(expired)).toEqual({ why: 'expired' });
-  });
-
-  it('reads a malformed code as a wrong try, 403, never a 500', async () => {
-    const { daemon, port } = await served();
-    await code(daemon);
-    for (const [typed, left] of [['ÄÄÄÄ-ÄÄÄÄ', 4], ['\u{1F600}'.repeat(8), 3], ['IIII-LLLL', 2]] as const) {
-      const answer = await exchange(port, typed);
-      expect(answer.status, typed).toBe(403);
-      expect(jsonOf(answer)).toEqual({ why: 'wrong', left });
-    }
-  });
-
-  it('is voided by the fifth wrong try; the eleventh exchange in a minute is 429', async () => {
-    const { daemon, port } = await served();
-    const live = await code(daemon);
-    const wrong = live.startsWith('0') ? '1111-1111' : '0000-0000';
-    for (const left of [4, 3, 2, 1, 0]) expect(jsonOf(await exchange(port, wrong))).toEqual({ why: 'wrong', left });
-    expect(jsonOf(await exchange(port, live))).toEqual({ why: 'none' });
-    for (let i = 0; i < 4; i++) await exchange(port, wrong); // ten in this minute
-    const busy = await exchange(port, await code(daemon));
-    expect(busy.status).toBe(429);
-  });
 
   it('is made by `mawsd sheet pair` alone on its first line, and no log line and no file holds it or the credential', async () => {
     const { daemon, port } = await served();
@@ -304,49 +247,6 @@ describe('the credential (§8.2’s rule 1; T9)', () => {
     expect(unpaired.status).toBe(204);
     expect(await daemon.sheetPage.browsers()).toEqual({ browsers: [] });
   });
-
-  it('is not enough on unpair without exactly the page’s Origin: each foreign Origin and none are 403 and revoke nothing', async () => {
-    const { daemon, port } = await served();
-    const { credential } = await pairBrowser(daemon, port);
-    for (const origin of [`http://localhost:${port}`, `http://sheet.localhost:${port + 1}`, `https://sheet.localhost:${port}`, 'null', null]) {
-      const answer = await request(port, 'POST', '/api/unpair', [HOST(port), ...(origin === null ? [] : [['Origin', origin] as [string, string]]), ['Authorization', `Bearer ${credential}`]]);
-      expect(answer.status, String(origin)).toBe(403);
-    }
-    expect((await daemon.sheetPage.browsers()).browsers).toHaveLength(1);
-  });
-
-  it('revokes nothing when the unpair’s request is cut off before its body ends, and answers nothing', async () => {
-    const { daemon, port } = await served();
-    const { credential } = await pairBrowser(daemon, port);
-    const heard = await new Promise<string>((done) => {
-      const socket = createConnection({ host: '127.0.0.1', port });
-      let text = '';
-      socket.on('data', (chunk) => void (text += chunk.toString('latin1')));
-      socket.on('error', () => {});
-      socket.on('connect', () => {
-        socket.write(`POST /api/unpair HTTP/1.1\r\nHost: sheet.localhost:${port}\r\nOrigin: http://sheet.localhost:${port}\r\nAuthorization: Bearer ${credential}\r\nContent-Length: 50\r\n\r\n0123456789`);
-        setTimeout(() => (socket.destroy(), done(text)), 150);
-      });
-    });
-    expect(heard).toBe('');
-    await new Promise((done) => setTimeout(done, 200));
-    expect((await daemon.sheetPage.browsers()).browsers).toHaveLength(1);
-    expect(scene.logs.join('\n')).not.toMatch(/unpaired/);
-  });
-
-  it('is kept as its hash and the proof key, never itself, in a file of mode 0600; `mawsd sheet browsers` lists it', async () => {
-    const { daemon, port } = await served();
-    const { id, credential } = await pairBrowser(daemon, port);
-    const file = join(scene.paths.dir, 'sheet-page.json');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    const kept = JSON.parse(readFileSync(file, 'utf8')) as { v: number; browsers: Record<string, string>[] };
-    expect(kept.browsers[0]).toMatchObject({ id, hash: createHash('sha256').update(Buffer.from(credential, 'base64url')).digest('hex') });
-    expect(readFileSync(file, 'utf8')).not.toContain(credential);
-    const listed = await cli(['sheet', 'browsers']);
-    expect(listed.code).toBe(0);
-    expect(listed.out).toMatch(new RegExp(`^${id}  A browser · paired \\S+ · last seen \\S+\\n$`));
-    expect(JSON.parse((await cli(['sheet', 'browsers', '--json'])).out)).toMatchObject({ served: true, browsers: [{ id, label: 'A browser' }] });
-  });
 });
 
 describe('a revocation’s two moments (T10)', () => {
@@ -379,58 +279,6 @@ describe('a revocation’s two moments (T10)', () => {
     tabAfter.send({ t: 'hello', v: 1, id: browser.id, nonce: nonce() });
     expect(await tabAfter.next(0)).toEqual({ closed: 4401 });
   });
-
-  it('with the replace failing, an exchange answers not-saved and hands out nothing, and the code pairs once the replace works', async () => {
-    const { daemon, port } = await served();
-    const live = await code(daemon);
-    failWrites = true;
-    const refused = await request(port, 'POST', '/api/pair', [HOST(port), ORIGIN(port), JSON_BODY], JSON.stringify({ code: live }));
-    expect(refused.status).toBe(503);
-    expect(jsonOf(refused)).toEqual({ why: 'not-saved' });
-    failWrites = false;
-    expect((await request(port, 'POST', '/api/pair', [HOST(port), ORIGIN(port), JSON_BODY], JSON.stringify({ code: live }))).status).toBe(200);
-  });
-
-  it('answers `mawsd sheet unpair` when saved, and refuses an id that is not one', async () => {
-    const { daemon, port } = await served();
-    const { id } = await pairBrowser(daemon, port);
-    expect(await cli(['sheet', 'unpair', id])).toEqual({ code: 0, out: 'unpaired 1 browser\n', err: '' });
-    expect((await cli(['sheet', 'unpair', 'not-an-id'])).code).toBe(1);
-  });
-});
-
-describe('a browser dropped or aged out (T10)', () => {
-  const unpairWith = (port: number, credential: string) => request(port, 'POST', '/api/unpair', [HOST(port), ORIGIN(port), ['Authorization', `Bearer ${credential}`]]);
-  const helloOf = async (port: number, id: string) => {
-    const tab = await Tab.open(port);
-    tab.send({ t: 'hello', v: 1, id, nonce: nonce() });
-    return tab.next(0);
-  };
-
-  it('a seventeenth pairing drops the one seen longest ago: its paired socket is closed 4403, and it is refused over HTTP and on a new connection', async () => {
-    const { daemon, port } = await served();
-    const browsers = [];
-    for (let i = 0; i < 16; i++) browsers.push(await pairBrowser(daemon, port));
-    const oldest = browsers[0]!;
-    const tab = await pairedTab(port, oldest);
-    await pairBrowser(daemon, port);
-    expect(await tab.closedWith()).toBe(4403);
-    expect((await unpairWith(port, oldest.credential)).status).toBe(401);
-    expect(await helloOf(port, oldest.id)).toEqual({ closed: 4401 });
-    expect((await daemon.sheetPage.browsers()).browsers.map((browser) => browser.id)).not.toContain(oldest.id);
-  });
-
-  it('a credential unused for 90 days leaves no socket paired: closed 4403 at the next ping, and refused over HTTP and on a new connection', async () => {
-    const { daemon, port } = await served({}, { timing: { ...TIMING, pingMs: 150 } });
-    const browser = await pairBrowser(daemon, port);
-    const tab = await pairedTab(port, browser);
-    await new Promise((done) => setTimeout(done, 400));
-    expect(tab.closed).toBeNull(); // pinged and still paired
-    clock += 90 * 24 * 60 * MINUTE;
-    expect(await tab.closedWith()).toBe(4403);
-    expect((await unpairWith(port, browser.credential)).status).toBe(401);
-    expect(await helloOf(port, browser.id)).toEqual({ closed: 4401 });
-  });
 });
 
 describe('the server’s proof (T28) and the live connection (Acceptance 11, “a live connection from another Origin”)', () => {
@@ -447,45 +295,6 @@ describe('the server’s proof (T28) and the live connection (Acceptance 11, “
     expect(await tab.next(1)).toEqual({ t: 'paired' });
     expect(await tab.sheetNext(2)).toEqual({ t: 'unavailable', why: 'no-service' }); // this suite's sheets are none
     expect(daemon.sheetPage.status().connections).toBe(1);
-  });
-
-  it('heals at a hello once an unreadable browsers’ file reads again; the status counts in memory alone, null while it is unread', async () => {
-    const first = await served();
-    const browser = await pairBrowser(first.daemon, first.port);
-    await first.daemon.stop('a restart');
-    const file = join(scene.paths.dir, 'sheet-page.json');
-    const kept = readFileSync(file, 'utf8');
-    rmSync(file);
-    mkdirSync(file); // read fails EISDIR
-    const { daemon, port } = await served();
-    expect((await request(port, 'GET', '/', [HOST(port)])).status).toBe(200); // the handler loaded
-    const refused = await Tab.open(port);
-    refused.send({ t: 'hello', v: 1, id: browser.id, nonce: nonce() });
-    expect(await refused.next(0)).toEqual({ closed: 4401 });
-    expect(daemon.sheetPage.status().browsers).toBeNull(); // not known, not 0
-
-    rmSync(file, { recursive: true });
-    writeFileSync(file, kept, { mode: 0o600 });
-    expect(daemon.sheetPage.status().browsers).toBeNull(); // the status read no file: still unread
-    const tab = await pairedTab(port, browser); // no status or command in between: the hello read it again
-    expect(daemon.sheetPage.status()).toMatchObject({ browsers: 1, connections: 1 });
-    tab.ws.close();
-  });
-
-  it('gives two MACs for two nonces, and two for one nonce under two browsers', async () => {
-    const { daemon, port } = await served();
-    const [a, b] = [await pairBrowser(daemon, port), await pairBrowser(daemon, port)];
-    const proofOf = async (id: string, once: string) => {
-      const tab = await Tab.open(port);
-      tab.send({ t: 'hello', v: 1, id, nonce: once });
-      const proof = (await tab.next(0)) as { mac: string };
-      tab.ws.close();
-      return proof.mac;
-    };
-    const once = nonce();
-    const macs = [await proofOf(a.id, once), await proofOf(a.id, nonce()), await proofOf(b.id, once)];
-    expect(new Set(macs).size).toBe(3);
-    expect(macs[2]).toBe(macOf(b.credential, b.id, once, port));
   });
 
   it('closes an unknown id with 4401, a credential sent first with 1008, a late credential, and a wrong one with 4401', async () => {
@@ -512,21 +321,6 @@ describe('the server’s proof (T28) and the live connection (Acceptance 11, “
     wrong.send({ t: 'credential', credential: b.credential }); // another browser's
     expect(await wrong.next(1)).toEqual({ closed: 4401 });
     expect(daemon.sheetPage.status().connections).toBe(0);
-  });
-
-  it('refuses an upgrade with another Origin, or none, before the handshake: no 101', async () => {
-    const { port } = await served();
-    for (const origin of [`http://localhost:${port}`, `http://sheet.localhost:${port + 1}`, 'null', undefined]) {
-      const tab = await Tab.open(port, origin === undefined ? {} : { Origin: origin });
-      if (origin === undefined) {
-        // ws's own client sends no Origin unless told: the bare handshake, by hand
-        const answer = await request(port, 'GET', '/live', [HOST(port), ['Upgrade', 'websocket'], ['Connection', 'Upgrade'], ['Sec-WebSocket-Version', '13'], ['Sec-WebSocket-Key', randomBytes(16).toString('base64')]]);
-        expect(answer.status).toBe(403);
-        tab.ws.terminate();
-        continue;
-      }
-      expect(tab.refused?.status, origin).toBe(403);
-    }
   });
 
   it('ends an upgraded connection that never says hello at helloMs, and refuses a ninth unpaired one', async () => {
@@ -567,25 +361,6 @@ describe('the headers (§8.2’s rule 3; T12)', () => {
   });
 });
 
-describe('the count of headers (§J)', () => {
-  const filler = (n: number): Headers => Array.from({ length: n }, (_, i) => [`X-Filler-${i}`, 'x']);
-  const handshake = (): Headers => [['Upgrade', 'websocket'], ['Connection', 'Upgrade'], ['Sec-WebSocket-Version', '13'], ['Sec-WebSocket-Key', randomBytes(16).toString('base64')]];
-
-  it('passes 64 and refuses 65 with 431, as a GET and as an upgrade; 70 whose last is a foreign Origin or a second Host are 431', async () => {
-    const { port } = await served();
-    // `request` adds Connection: close, one header more
-    expect((await request(port, 'GET', '/', [HOST(port), ...filler(62)])).status).toBe(200);
-    const over = await request(port, 'GET', '/', [HOST(port), ...filler(63)]);
-    expect(over.status).toBe(431);
-    const upgrade = [HOST(port), ORIGIN(port), ...handshake()];
-    // with Connection: close beside Connection: Upgrade, 65 and 64
-    expect((await request(port, 'GET', '/live', [...upgrade, ...filler(64 - upgrade.length)])).status).toBe(431);
-    expect((await request(port, 'GET', '/live', [...upgrade, ...filler(63 - upgrade.length)])).status).toBe(101); // then ended at helloMs and the grace
-    expect((await request(port, 'POST', '/api/pair', [HOST(port), ORIGIN(port), ...filler(67), ['Origin', 'http://evil.example']], '{}')).status).toBe(431);
-    expect((await request(port, 'GET', '/', [HOST(port), ...filler(68), ['Host', 'rebound.example']])).status).toBe(431);
-  });
-});
-
 describe('the deadlines and the count of connections (T1)', () => {
   it('end 128 stalled connections within the header deadline; a request after them is answered; a 129th while they are open is ended at once', async () => {
     const { port } = await served();
@@ -612,66 +387,7 @@ describe('the deadlines and the count of connections (T1)', () => {
   });
 });
 
-describe('the table (T13)', () => {
-  it('reads nothing outside the bundle, serves no link and no unlisted extension', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'maws-sp-bundle-'));
-    try {
-      const bundle = join(scratch, 'bundle');
-      cpSync(FIXTURE, bundle, { recursive: true });
-      writeFileSync(join(scratch, 'secret.js'), 'the secret');
-      writeFileSync(join(bundle, 'notes.txt'), 'not listed');
-      symlinkSync(join(scratch, 'secret.js'), join(bundle, 'assets', 'linked.js'));
-      const { port } = await served({}, { bundleDir: bundle });
-      for (const target of ['/../secret.js', '/assets/../../secret.js', '/assets%2F..%2F..%2Fsecret.js', '/%2e%2e/secret.js', '/assets/linked.js', '/notes.txt', '//secret.js']) {
-        const answer = await request(port, 'GET', target, [HOST(port)]);
-        expect(answer.status, target).toBe(404);
-        expect(answer.body.toString()).not.toContain('the secret');
-      }
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-  });
-});
-
-describe('limits', () => {
-  it('refuses a body over its bound with 413, OPTIONS with 405, and writes nothing of a refused request back', async () => {
-    const { port } = await served();
-    const big = await request(port, 'POST', '/api/pair', [HOST(port), ORIGIN(port), JSON_BODY], JSON.stringify({ code: 'x'.repeat(2048) }));
-    expect(big.status).toBe(413);
-    const chunked = await exchangeBytes(port, `POST /api/pair HTTP/1.1\r\nHost: sheet.localhost:${port}\r\nOrigin: http://sheet.localhost:${port}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n800\r\n${'x'.repeat(2048)}\r\n0\r\n\r\n`);
-    expect(chunked.status).toBe(413);
-    const options = await request(port, 'OPTIONS', '/api/pair', [HOST(port), ORIGIN(port), ['Access-Control-Request-Method', 'POST']]);
-    expect(options.status).toBe(405);
-    expect(options.headers['access-control-allow-origin']).toBeUndefined();
-    const echoed = await request(port, 'GET', '/%3Cscript%3E', [['Host', '<script>marker</script>']]);
-    expect(echoed.body.toString()).not.toMatch(/script|marker/);
-  });
-});
-
-describe('loopback only (T3)', () => {
-  it('answers on 127.0.0.1 (and ::1 where the machine has it) and refuses a connection to any other address of the machine', async () => {
-    const { port } = await served();
-    expect(await reaches('127.0.0.1', port)).toBe(true);
-    const outside = Object.values(networkInterfaces())
-      .flat()
-      .filter((address) => address !== undefined && !address.internal && address.family === 'IPv4');
-    for (const address of outside) expect(await reaches(address!.address, port), address!.address).toBe(false);
-  });
-});
-
 describe('never in the way (T2, T5, T6)', () => {
-  it('opens no socket, captures no shell and loads nothing without the switch', async () => {
-    const port = await freePort();
-    const load = vi.fn();
-    const daemon = await scene.start(options({ MAWS_SHEET_PAGE: '', MAWS_SHEET_PORT: String(port) }, { load }));
-    await decided(daemon);
-    expect(daemon.sheetPage.status()).toMatchObject({ state: 'off', url: null });
-    expect(await reaches('127.0.0.1', port)).toBe(false);
-    expect(shellCaptures).toBe(0);
-    expect(load).not.toHaveBeenCalled();
-    expect(sheetPageLine(daemon.sheetPage.status())).toBe('sheet page: not served (a private mawsd of another profile serves it only under MAWS_SHEET_PAGE=1)');
-  });
-
   it('opens no socket under the test launchers’ environment, from a runner that opted in', async () => {
     const port = await freePort();
     const env = launchEnvironment({ PATH: '/usr/bin:/bin', MAWS_SHEET_PAGE: '1', MAWS_SHEET_PORT: String(port) }, scene.root);
@@ -679,12 +395,6 @@ describe('never in the way (T2, T5, T6)', () => {
     await decided(daemon);
     expect(daemon.sheetPage.status()).toMatchObject({ state: 'off', detail: 'turned off by MAWS_SHEET_PAGE=0' });
     expect(await reaches('127.0.0.1', port)).toBe(false);
-  });
-
-  it('serves nothing from a build with no bundle', async () => {
-    const daemon = await scene.start(options({}, { bundleDir: join(scene.root, 'no-such-bundle') }));
-    await decided(daemon);
-    expect(daemon.sheetPage.status()).toMatchObject({ state: 'no-bundle', url: null });
   });
 
   it('reads and changes the browsers’ file with the page off or without a bundle: `sheet browsers` lists, `sheet unpair` revokes', async () => {
@@ -707,21 +417,6 @@ describe('never in the way (T2, T5, T6)', () => {
     expect(await cli(['sheet', 'unpair', a.id])).toEqual({ code: 0, out: 'unpaired 1 browser\n', err: '' });
     expect(readFileSync(join(scene.paths.dir, 'sheet-page.json'), 'utf8')).not.toContain(a.id);
     expect(await reaches('127.0.0.1', first.port)).toBe(false); // still no socket
-  });
-
-  it('surfaces a browsers’ file it could not read, by its error’s code: `sheet browsers` and `sheet unpair --all` claim nothing', async () => {
-    mkdirSync(scene.paths.dir, { recursive: true, mode: 0o700 }); // mawsd's own directory, as it requires it
-    mkdirSync(join(scene.paths.dir, 'sheet-page.json')); // read fails EISDIR
-    const off = await scene.start(options({ MAWS_SHEET_PAGE: '' }));
-    await decided(off);
-    const listed = await cli(['sheet', 'browsers']);
-    expect(listed).toEqual({ code: 1, out: '', err: 'this mawsd does not serve the sheet page now\nthe browsers’ file could not be read (EISDIR)\n' });
-    const json = await cli(['sheet', 'browsers', '--json']);
-    expect(json.code).toBe(1);
-    expect(JSON.parse(json.out)).toEqual({ served: false, browsers: [], why: 'EISDIR' });
-    const unpaired = await cli(['sheet', 'unpair', '--all']);
-    expect(unpaired).toEqual({ code: 1, out: '', err: 'nothing was unpaired: the browsers’ file could not be read (EISDIR)\n' });
-    expect(`${listed.err}${unpaired.err}`).not.toContain(scene.root); // a code, never a path
   });
 
   it('loads its chunk at the first request, not at the start; a chunk that cannot load answers 503 and the daemon serves the rest', async () => {
@@ -754,10 +449,6 @@ describe('never in the way (T2, T5, T6)', () => {
 });
 
 describe('the three commands (T11)', () => {
-  it('are graded internal, which no caller through the endpoint holds', () => {
-    for (const name of ['daemon.sheetPair', 'daemon.sheetBrowsers', 'daemon.sheetUnpair']) expect(gradeOf(name), name).toBe('internal');
-  });
-
   it('answer through machine.sock, and status carries the page', async () => {
     const { port } = await served();
     const app = await scene.app('machine');

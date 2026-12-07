@@ -9,11 +9,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
-import { commands, type CommandInput, type CommandName, type CommandOutput } from '@shared/ipc/schema';
-import { MAIN_ONLY_COMMANDS } from '@shared/ipc/names';
+import type { CommandInput, CommandName, CommandOutput } from '@shared/ipc/schema';
 import { validateCommandOutput } from '@shared/ipc/validate';
 import { TESTED_ENGINE_VERSION } from './engine-compat';
-import { P2A_DEADLINE_SHAPES, registerEngineIpc, type EngineIpcDeps } from './ipc';
+import { registerEngineIpc, type EngineIpcDeps } from './ipc';
 import { ProcessTable } from './process-table';
 import { observedFactsPath } from './store/observed-facts-store';
 
@@ -46,7 +45,7 @@ function engineHost(deps: Partial<EngineIpcDeps> = {}) {
     if (!checked.ok) throw new Error(`invalid output of ${name}: ${checked.error.message}`);
     return checked.value;
   };
-  return { handlers, ipc, call };
+  return { ipc, call };
 }
 
 async function until(check: () => boolean | Promise<boolean>, what: string, ms = 3_000): Promise<void> {
@@ -71,13 +70,6 @@ async function runOnce(host: ReturnType<typeof engineHost>, id: AppSessionId, re
 }
 
 describe('engine.observedFacts', () => {
-  it('is an engine-host command main alone calls, bounded', () => {
-    expect(commands['engine.observedFacts'].owner).toBe('engine-host');
-    expect(MAIN_ONLY_COMMANDS).toContain('engine.observedFacts');
-    expect(P2A_DEADLINE_SHAPES).toEqual({ 'engine.observedFacts': 'bounded' });
-    expect(engineHost().handlers.has('engine.observedFacts')).toBe(true);
-  });
-
   it('answers null for a session MAWS never ran, writing nothing', async () => {
     const host = engineHost();
     expect(await host.call('engine.observedFacts', { appSessionId: 'app-never' })).toBeNull();

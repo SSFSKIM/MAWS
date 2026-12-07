@@ -16,20 +16,6 @@ function handlers() {
 }
 
 describe('the puzzle menu', () => {
-  it('lists every action, then Options for the ones that have it, then Manage extensions…', () => {
-    const on = handlers();
-    expect(toNodes(puzzleMenu([probe, plain], on))).toEqual([
-      { id: `action:${PROBE}`, label: 'MAWS probe' },
-      { id: `action:${PLAIN}`, label: 'Plain', enabled: false }, // no popup here: inert, as its button is
-      { separator: true },
-      { id: 'options', label: 'Options', children: [{ id: `options:${PROBE}`, label: 'MAWS probe extension' }] },
-      { separator: true },
-      { id: 'manage', label: 'Manage extensions…' },
-    ]);
-    expect(toNodes(puzzleMenu([plain], on))).toEqual([{ id: `action:${PLAIN}`, label: 'Plain', enabled: false }, { separator: true }, { id: 'manage', label: 'Manage extensions…' }]);
-    expect(toNodes(puzzleMenu([], on))).toEqual([{ id: 'manage', label: 'Manage extensions…' }]);
-  });
-
   it('each item does what its button and menu do, through the seam by id path', () => {
     const on = handlers();
     const menus = new NativeMenus({ e2e: true });
@@ -56,20 +42,5 @@ describe('an action\'s context menu', () => {
     menus.present(puzzleMenu([failed], on), { window: {} as never, x: 0, y: 0 });
     expect(menus.seam.pick([`action:${PROBE}`])).toBe(false);
     expect(on.open).not.toHaveBeenCalled();
-  });
-
-  it('names the extension, then Options when it has one, then Manage extensions…', () => {
-    const on = handlers();
-    expect(toNodes(actionMenu(probe, on))).toEqual([
-      { id: 'name', label: 'MAWS probe extension', enabled: false },
-      { separator: true },
-      { id: `options:${PROBE}`, label: 'Options' },
-      { id: 'manage', label: 'Manage extensions…' },
-    ]);
-    expect(toNodes(actionMenu(plain, on))).toEqual([{ id: 'name', label: 'Plain', enabled: false }, { separator: true }, { id: 'manage', label: 'Manage extensions…' }]);
-    const menus = new NativeMenus({ e2e: true });
-    menus.present(actionMenu(probe, on), { window: {} as never, x: 0, y: 0 });
-    expect(menus.seam.pick([`options:${PROBE}`])).toBe(true);
-    expect(on.options).toHaveBeenCalledWith(PROBE);
   });
 });

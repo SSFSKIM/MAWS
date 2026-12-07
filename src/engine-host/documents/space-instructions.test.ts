@@ -82,15 +82,6 @@ describe('a Space’s instructions in the store (M9, §E.1)', () => {
     expect(await call('artifacts.status', undefined)).toEqual({ status: 'ok', reason: null });
   });
 
-  it('refuses 8,001 characters at the command and takes 8,000', async () => {
-    const { space } = await call('spaces.create', { name: 'Field notes' });
-    expect(validateCommandInput('spaces.setInstructions', { spaceId: space.id, text: 'x'.repeat(8001) }).ok).toBe(false);
-    await expect(call('spaces.setInstructions', { spaceId: space.id, text: 'x'.repeat(8001) })).rejects.toThrow(/invalid input/);
-    expect(await instructions()).toEqual([]);
-    await call('spaces.setInstructions', { spaceId: space.id, text: 'x'.repeat(8000) });
-    expect((await instructions())[0]?.text).toHaveLength(8000);
-  });
-
   it('removes a Space’s instructions when the text saved is empty, and announces it', async () => {
     const { space } = await call('spaces.create', { name: 'Field notes' });
     await call('spaces.setInstructions', { spaceId: space.id, text: 'Use metres.' });

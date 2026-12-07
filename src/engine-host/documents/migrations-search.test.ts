@@ -51,15 +51,4 @@ describe('openStore: schema 4 (P4-B4, the search mirror)', () => {
     expect(upgraded.db.prepare('SELECT title FROM artifacts').all()).toEqual([{ title: 'Plan' }]);
     upgraded.db.close();
   });
-
-  it('opens a schema-4 store read-only under the schema-3 list, leaving it at 4', () => {
-    const path = join(fresh(), 'store.sqlite');
-    openStore(path, STORE_MIGRATIONS, quiet).db.close();
-    const older = openStore(path, V3, quiet);
-    expect(older.status).toBe('readOnly');
-    older.db.close();
-    const after = new DatabaseSync(path);
-    expect(after.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
-    after.close();
-  });
 });

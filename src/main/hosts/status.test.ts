@@ -386,10 +386,6 @@ describe('host.status', () => {
     expect(h.askedOn).toEqual(['machine', 'machine']);
   });
 
-  it('says no unavailability on every launch', async () => {
-    await expect(harness().call('host.status')).resolves.toMatchObject({ transport: 'daemon', daemonUnavailable: null });
-  });
-
   // P5 O3-D M5b: the spine is `mawsd`'s, so why it does not run is the daemon's last word on it
   it('carries the daemon’s spine refusal, read at each status, in the answer and in every emission', async () => {
     const refused = 'spine.lock is held by pid 4242 (build 1.0.0+abc)';

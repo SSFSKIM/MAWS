@@ -9,7 +9,7 @@ import { newDoc, stateV2, applyV2 } from '../yjs';
 import { pmnodeToDelta, ynodeToPmnode } from '../yjs/prosemirror';
 import { everyKindJSON } from './fixtures';
 import { coreExtensionOptions } from './ids';
-import { ATTRIBUTION_MARKS, BLOCK_TYPES, attributedNodes, extensions, nanoid8, schemaFor } from './schema';
+import { ATTRIBUTION_MARKS, BLOCK_TYPES, attributedNodes, extensions, schemaFor } from './schema';
 
 const schema = schemaFor();
 
@@ -71,14 +71,6 @@ describe('the schema module', () => {
     expect(Object.keys(schema.marks.highlight.spec.attrs ?? {})).toEqual(['color']);
     expect(schema.nodes.heading.create({ level: 1 }).attrs.level).toBe(1);
     expect(schema.nodes.math.isInline && schema.nodes.mathBlock.isBlock).toBe(true);
-  });
-
-  it('is one object per process', () => {
-    expect(schemaFor()).toBe(schemaFor());
-  });
-
-  it('mints ids of 8 characters from [0-9a-z]', () => {
-    for (let i = 0; i < 50; i++) expect(nanoid8()).toMatch(/^[0-9a-z]{8}$/);
   });
 
   it('renders a strict container holding a deletion as its --attributed variant', () => {

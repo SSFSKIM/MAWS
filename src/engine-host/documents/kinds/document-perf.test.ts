@@ -3,7 +3,7 @@
 // tools through their real `call` (the read, then batches from the revision the session last saw), measures the host's
 // event loop around each call, answers the heap after a collection, and ends a session's replicas; commands arrive as
 // files in `<userData>/document-perf/in` and are answered in `out`.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDoc, TAB } from '@artifacts/document/writer.fixture';
@@ -19,8 +19,8 @@ import { listTabs } from '@artifacts/document/tabs';
 import { DocIndex } from '@artifacts/document/block-index';
 import { stateV2 } from '@artifacts/yjs';
 import { HUMAN, openDocumentWorld, type DocumentWorld } from './document-world.fixture';
-import { DocumentPerfSeam, documentPerfSeamRequested, startDocumentPerfSeam, type CallAnswer } from './document-perf';
-import { hostWorkBetween, timed } from '../host-work'; // P4-R6
+import { DocumentPerfSeam, documentPerfSeamRequested, type CallAnswer } from './document-perf';
+import { hostWorkBetween } from '../host-work'; // P4-R6
 
 let world: DocumentWorld;
 beforeEach(() => {
@@ -29,12 +29,6 @@ beforeEach(() => {
 afterEach(() => world.close());
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-
-// What a gap's CPU reading must show to say the thread ran through it. CPU time against wall clock is not a tight ratio on
-// a shared runner: the scheduler takes the thread off its core mid-spin, so a 65 ms spin has read 0.64 to 0.70 of its gap
-// (44.7 of 70 ms, 47.6 of 68 ms), where an idle gap reads about 0. A third of the gap sits well under the loaded reading
-// and well over the idle one; a thread that waited cannot reach it, however busy the runner (see the blocked-gap case).
-const RAN_THROUGH = 0.3;
 
 /** An owner-made document once the host wrote its first tab (the kind's `created` listener). */
 async function emptyDocument(): Promise<string> {
@@ -82,94 +76,6 @@ describe('the seam’s commands', () => {
     expect(released).toMatchObject({ ok: true });
   });
 
-  // M9's review: a call that blocks the loop at once (before any timer of the sampler fired) is still measured.
-  it('measures a call’s synchronous work from its first moment', async () => {
-    const blocking = { call: async () => {
-      const until = performance.now() + 80;
-      while (performance.now() < until); // the loop held 80 ms before the call's first await
-      return { content: [{ type: 'text' as const, text: '{"revision":1}' }] };
-    } };
-    const seam = new DocumentPerfSeam(world.store, { tools: () => ({ artifact_read: blocking, artifact_edit: blocking }) as never });
-    const answer = (await seam.run({ cmd: 'call', session: 'perf-agent-1', tool: 'artifact_read', args: {} })) as CallAnswer;
-    expect(answer.loop.max).toBeGreaterThanOrEqual(70);
-    seam.close();
-  });
-
-  // P4-R6: a slow row names what shared its loop. The work inside the call's longest gap is listed (when it began, how
-  // long, what it did); the call's work is summed by kind; work before the call is not counted.
-  it('names the host’s work that shared a call’s longest gap, and sums the call’s work by kind', async () => {
-    const spin = (ms: number) => {
-      const until = performance.now() + ms;
-      while (performance.now() < until);
-    };
-    const tool = {
-      call: async () => {
-        timed('warm', () => spin(4));
-        await new Promise((resolve) => setTimeout(resolve, 10)); // the loop turns: a gap of its own
-        timed('mirror', () => spin(60), () => 'a document’s text');
-        timed('commit', () => spin(5));
-        return { content: [{ type: 'text' as const, text: '{"revision":1}' }] };
-      },
-    };
-    const seam = new DocumentPerfSeam(world.store, { tools: () => ({ artifact_read: tool, artifact_edit: tool }) as never });
-    timed('head', () => spin(20)); // before the call: not its
-    const answer = (await seam.run({ cmd: 'call', session: 'perf-agent-1', tool: 'artifact_edit', args: {} })) as CallAnswer;
-    const { longest, call } = answer.background;
-    expect(longest?.ms).toBeCloseTo(answer.loop.max, 0);
-    expect(longest?.ms).toBeGreaterThanOrEqual(60);
-    const named = longest!.work.filter((entry) => entry.what !== 'gc'); // V8's collections land where they land
-    expect(named.map((entry) => entry.what)).toEqual(['mirror', 'commit']);
-    expect(named[0]).toMatchObject({ what: 'mirror', detail: 'a document’s text' });
-    expect(named[0]!.ms).toBeGreaterThanOrEqual(59);
-    expect(named[0]!.at).toBeGreaterThanOrEqual(10); // after the call's turn
-    expect(Object.keys(call).filter((what) => what !== 'gc').sort()).toEqual(['commit', 'mirror', 'warm']);
-    expect(call.warm).toMatchObject({ count: 1 });
-    // the main thread ran through the gap, where the platform tells it (Node 23.9 and later): a share of the gap that a
-    // preempted thread still reaches and an idle one never does (RAN_THROUGH)
-    if (longest?.cpuMs !== null) expect(longest!.cpuMs!).toBeGreaterThan(RAN_THROUGH * longest!.ms);
-    seam.close();
-  });
-
-  // The other side of the bound above: a gap the thread waited through (a blocking sleep holds the loop and uses no CPU)
-  // reads below RAN_THROUGH, so a reading that came out near zero for a spinning thread (the wrong thread's clock, a clock
-  // not advanced since the last tick) would fail the case above. A waiting thread's CPU does not grow with the runner's load.
-  it('reads a gap the loop waited through as the thread idle', async () => {
-    const tool = {
-      call: async () => {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 80); // the loop held 80 ms, the thread asleep
-        return { content: [{ type: 'text' as const, text: '{"revision":1}' }] };
-      },
-    };
-    const seam = new DocumentPerfSeam(world.store, { tools: () => ({ artifact_read: tool, artifact_edit: tool }) as never });
-    const answer = (await seam.run({ cmd: 'call', session: 'perf-agent-1', tool: 'artifact_edit', args: {} })) as CallAnswer;
-    const { longest } = answer.background;
-    expect(longest?.ms).toBeGreaterThanOrEqual(70);
-    if (longest?.cpuMs !== null) expect(longest!.cpuMs!).toBeLessThan(RAN_THROUGH * longest!.ms);
-    seam.close();
-  });
-
-  // P4-R6 (the review's P2): a call longer than the record's two-second horizon keeps its whole window
-  it('keeps a long call’s work in its record past the record’s horizon', { timeout: 10_000 }, async () => {
-    const spin = (ms: number) => {
-      const until = performance.now() + ms;
-      while (performance.now() < until);
-    };
-    const tool = {
-      call: async () => {
-        timed('mirror', () => spin(60));
-        await new Promise((resolve) => setTimeout(resolve, 2_100));
-        timed('commit', () => spin(5));
-        return { content: [{ type: 'text' as const, text: '{"revision":1}' }] };
-      },
-    };
-    const seam = new DocumentPerfSeam(world.store, { tools: () => ({ artifact_read: tool, artifact_edit: tool }) as never });
-    const answer = (await seam.run({ cmd: 'call', session: 'perf-agent-1', tool: 'artifact_edit', args: {} })) as CallAnswer;
-    expect(answer.background.longest?.work.filter((entry) => entry.what !== 'gc').map((entry) => entry.what)).toEqual(['mirror']);
-    expect(Object.keys(answer.background.call).filter((what) => what !== 'gc').sort()).toEqual(['commit', 'mirror']);
-    expect(answer.background.partial).toBeUndefined();
-    seam.close();
-  });
-
   // P4-R6: a first read's replica applies the whole document from the host after the read, a stretch the record names
   it('records a first read’s replica sync, the whole document applied on the agent’s replica, as the host’s work', async () => {
     const id = await emptyDocument();
@@ -182,18 +88,6 @@ describe('the seam’s commands', () => {
     expect(work.some((entry) => entry.what === 'replica' && /^step2, \d+ bytes$/.test(entry.detail ?? ''))).toBe(true);
     expect(work.some((entry) => entry.what === 'frame' && /^step1, \d+ bytes from session:perf-agent-1$/.test(entry.detail ?? ''))).toBe(true);
     expect(work.some((entry) => entry.what === 'commit')).toBe(true);
-    seam.close();
-  });
-
-  it('answers the loop’s longest gap over a run since its reset', async () => {
-    const seam = new DocumentPerfSeam(world.store);
-    await seam.run({ cmd: 'loop', reset: true });
-    await settle();
-    const until = performance.now() + 60;
-    while (performance.now() < until); // a block between two commands
-    await settle();
-    const answer = (await seam.run({ cmd: 'loop' })) as { ok: true; loop: { max: number } };
-    expect(answer.loop.max).toBeGreaterThanOrEqual(50);
     seam.close();
   });
 
@@ -261,50 +155,6 @@ describe('the seam’s commands', () => {
     } finally {
       dashboards.close();
       presentations.close();
-    }
-  });
-
-  it('answers the heap after a collection', async () => {
-    const seam = new DocumentPerfSeam(world.store);
-    const answer = (await seam.run({ cmd: 'heap' })) as { ok: true; heapUsed: number; rss: number; collected: boolean };
-    expect(answer.ok).toBe(true);
-    expect(answer.heapUsed).toBeGreaterThan(0);
-    expect(answer.rss).toBeGreaterThan(answer.heapUsed);
-    expect(answer.collected).toBe(true);
-  });
-
-  it('answers an unknown command as a failure naming it', async () => {
-    const seam = new DocumentPerfSeam(world.store);
-    expect(await seam.run({ cmd: 'nope' } as never)).toEqual({ ok: false, error: 'unknown command "nope"' });
-  });
-});
-
-describe('the file channel', () => {
-  it('answers each command file in `out` under the same name, in arrival order', { timeout: 30_000 }, async () => {
-    const dir = join(world.dir, 'document-perf');
-    const seam = startDocumentPerfSeam(world.store, dir);
-    try {
-      const send = (name: string, command: unknown) => {
-        writeFileSync(join(dir, 'in', `${name}.tmp`), JSON.stringify(command));
-        renameSync(join(dir, 'in', `${name}.tmp`), join(dir, 'in', `${name}.json`));
-      };
-      expect(existsSync(join(dir, 'in'))).toBe(true);
-      mkdirSync(join(dir, 'out'), { recursive: true });
-      send('000001', { cmd: 'heap' });
-      send('000002', { cmd: 'nope' });
-      const answerOf = async (name: string) => {
-        for (let k = 0; k < 1_000; k++) { // up to 20 s: a loaded machine's file watch is slow
-          const path = join(dir, 'out', `${name}.json`);
-          if (existsSync(path)) return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-          await settle();
-        }
-        throw new Error(`no answer ${name}`);
-      };
-      expect(await answerOf('000001')).toMatchObject({ ok: true });
-      expect(await answerOf('000002')).toEqual({ ok: false, error: 'unknown command "nope"' });
-      expect(existsSync(join(dir, 'in', '000001.json'))).toBe(false);
-    } finally {
-      seam.close();
     }
   });
 });

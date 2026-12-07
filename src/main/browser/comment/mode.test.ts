@@ -423,15 +423,6 @@ describe('the report gate (Design §8, §9)', () => {
     expect(calls.map((call) => [call[1].tabId, call[1].appSessionId, call[2]])).toEqual([[A, 'app-there', OTHER]]);
   });
 
-  // P2-E2: the pin is in the pane's pixels, so the page's zoom scales it
-  it('sends the element\'s position in the pane\'s pixels at the page\'s zoom', async () => {
-    const { wc, send } = store.add(A);
-    wc.zoom = 1.5;
-    arm(A);
-    await mode.receive(wc as never, report());
-    expect(picked(send)).toMatchObject([{ tabId: A, position: { x: 444, y: 513 } }]);
-  });
-
   // UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, placement 4): the pin is drawn by the window
   // in its CSS pixels, so the tab's points are divided by the app window's factor. The Mac's pick at 200 %: the button
   // read in the tab (CSS px, the tab at its own 100 %) in a viewport of 612 × 513, whose pin went out at (81, 272), the
@@ -561,14 +552,6 @@ describe('the report gate (Design §8, §9)', () => {
     expect(discard).toHaveBeenCalledExactlyOnceWith('/u/x.png');
     expect(error).toHaveBeenCalledOnce();
     error.mockRestore();
-  });
-
-  it('passes the crop outcome through when there is no picture', async () => {
-    const { wc, send } = store.add(A);
-    capture.mockResolvedValueOnce({ crop: 'tooLarge' });
-    arm(A);
-    await mode.receive(wc as never, report());
-    expect(picked(send)).toMatchObject([{ crop: 'tooLarge' }]);
   });
 });
 

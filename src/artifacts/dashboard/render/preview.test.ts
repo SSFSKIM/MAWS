@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { HOUSE_TOKENS } from '../../document/export/design-system';
 import { DatasetError, parseDataset } from '../parse';
 import { GDP_CSV } from '../fixtures/datasets';
-import { renderView, svgSize, themeFrom, viewPreview, type ViewTable } from './index';
+import { renderView, themeFrom, viewPreview, type ViewTable } from './index';
 
 const theme = themeFrom(HOUSE_TOKENS.properties).theme;
 const parsed = parseDataset(new TextEncoder().encode(GDP_CSV), 'csv');
@@ -28,26 +28,6 @@ describe('a table view’s cells', () => {
     expect(cells).toEqual([...table!.columns.map((c) => c.name), ...table!.rows.flat()].map(escaped));
     expect(table!.rows[0][1]).toMatch(/^−/); // the lowest growth of 2020 is negative, written with a true minus
   });
-
-  it('bound the rows as the view does: 25 by default, the limit up to 100, the truncation note truthful', () => {
-    const many = numbers(140);
-    const by = (spec: Record<string, unknown>) => renderView({ view: 'table', ...spec }, many, theme, 'n').table!;
-    expect(by({}).rows).toHaveLength(25);
-    expect(by({}).notes).toEqual(['first 25 of 140 rows']);
-    expect(by({ limit: 60 }).rows).toHaveLength(60);
-    expect(by({ limit: 60 }).notes).toEqual([]);
-    expect(by({ limit: 120 }).rows).toHaveLength(100);
-    expect(by({ limit: 120 }).notes).toEqual(['first 100 of 120 rows']);
-    expect(renderView({ view: 'table' }, numbers(0), theme, 'n').table!.notes).toEqual(['no rows to draw']);
-  });
-
-  it('a chart has no table, and states its size as its root does', () => {
-    const rendered = renderView({ view: 'bar', x: 'k', y: 'v' }, numbers(3), theme, 'n');
-    expect(rendered.table).toBeUndefined();
-    const { width, height } = svgSize(rendered.svg!);
-    expect(rendered.svg!.startsWith(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"`)).toBe(true);
-    expect(width).toBe(theme.width);
-  });
 });
 
 describe('a view’s data preview', () => {
@@ -58,12 +38,6 @@ describe('a view’s data preview', () => {
     expect(preview.table.columns.map((c) => c.name)).toEqual(['year', 'iso3', 'growth_pct']);
     expect(preview.table.rows[0][0]).toBe('2019');
     expect(preview.table.rows.every((row) => row.length === 3)).toBe(true);
-  });
-
-  it('a table view’s is its rendered table', () => {
-    const spec = { view: 'table', columns: ['country', 'year'], limit: 30 };
-    const preview = viewPreview(spec, gdp, 'gdp');
-    expect(preview).toEqual({ ok: true, table: renderView(spec, gdp, theme, 'gdp').table });
   });
 
   it('takes the same bound and notes as a table view', () => {

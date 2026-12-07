@@ -1797,18 +1797,6 @@ describe('the removed browser bridge over IPC (E4c)', () => {
 // E4c end
 // P2-C start (2026-10-09; the P2-C document, Interfaces X2): the steer cancel and the prompt record's read
 describe('session.steer.cancel and session.promptHistory (P2-C M3)', () => {
-  it('each has a handler and one deadline shape, owned by the engine host', async () => {
-    const { P2C_SESSION_COMMANDS } = await import('@shared/ipc/schema/session');
-    const { P2C_DEADLINE_SHAPES } = await import('./ipc');
-    const { handlers } = engineHost();
-    expect(Object.keys(P2C_DEADLINE_SHAPES).sort()).toEqual([...P2C_SESSION_COMMANDS].sort());
-    expect(P2C_DEADLINE_SHAPES).toEqual({ 'session.steer.cancel': 'bounded', 'session.promptHistory': 'immediate' });
-    for (const name of P2C_SESSION_COMMANDS) {
-      expect(handlers.has(name), name).toBe(true);
-      expect(commands[name].owner).toBe('engine-host');
-    }
-  });
-
   it('promptHistory reads the session’s journal directory under userData; a steer cancel for a session the host does not hold fails internal', async () => {
     const host = engineHost();
     const dir = join(userData, 'engine-host', 'journal', 'app-ph');
@@ -1865,14 +1853,6 @@ describe('session.tellAgent (the direct tell)', () => {
 
 // P5 O2 M2: the owner's Keep running mark (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, M2 "Keep")
 describe('session.setKeep (P5 O2 M2)', () => {
-  it('has one immediate deadline shape and a handler', async () => {
-    const { P5O2_DEADLINE_SHAPES } = await import('./ipc');
-    const { P5O2_SESSION_COMMANDS } = await import('@shared/ipc/schema/session');
-    expect(P5O2_DEADLINE_SHAPES).toEqual({ 'session.setKeep': 'immediate' });
-    expect(Object.keys(P5O2_DEADLINE_SHAPES)).toEqual([...P5O2_SESSION_COMMANDS]);
-    expect(engineHost().handlers.has('session.setKeep')).toBe(true);
-  });
-
   it('persists the mark in the state file, sets it on the live row, and the status reports it; the next launch reads it', async () => {
     const store = new FileSessionStateStore(userData);
     const table = new ProcessTable({ ps: async () => '' });

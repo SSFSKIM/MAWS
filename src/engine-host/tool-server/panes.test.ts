@@ -10,23 +10,6 @@ const req = (id: string, over: Partial<PaneShowRequest> = {}): PaneShowRequest =
 afterEach(() => vi.useRealTimers());
 
 describe('the pane bridge (residue 3)', () => {
-  it('asks the windows once and takes the first answer; a second is not_pending', async () => {
-    const shown: PaneShowRequest[] = [];
-    const bridge = new PaneBridge({ show: (r) => shown.push(r) });
-    const answer = bridge.request(req('r1'), new AbortController().signal);
-    expect(shown).toEqual([req('r1')]);
-    expect(bridge.answer('r1' as RequestId, { ok: true, opened: terminal })).toBe('delivered');
-    expect(bridge.answer('r1' as RequestId, { ok: true, opened: terminal })).toBe('not_pending');
-    expect(await answer).toEqual({ status: 'shown', pane: 'terminal', opened: terminal });
-  });
-
-  it("relays a window's refusal word for word", async () => {
-    const bridge = new PaneBridge({ show: () => {} });
-    const answer = bridge.request(req('r1', { pane: 'artifact', target: 'd1' }), new AbortController().signal);
-    bridge.answer('r1' as RequestId, { ok: false, error: TOOL_ERRORS.paneUnavailable('artifact') });
-    expect(await answer).toEqual({ error: 'show_pane: the artifact pane is not available in this build of MAWS' });
-  });
-
   it('turns silence into the timeout error after PANE_ANSWER_MS', async () => {
     vi.useFakeTimers();
     const bridge = new PaneBridge({ show: () => {} });

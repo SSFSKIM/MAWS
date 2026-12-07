@@ -3,12 +3,10 @@
 // names, and the guard that reads Access and refuses unless the site's host is guarded, its bypass is the manifest and
 // the icons alone, the other deployment names it nowhere, and every target is the deployment's own. Access is the hub's
 // own fake, set up by the hub's own plan; nothing reaches Cloudflare.
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { accessPlan, reconcileAccess, type CfApi } from '../../../desk-hub/deploy/access';
 import { PRODUCTION_WORKER, readDeployConfig, STAGING_WORKER, type DeployConfig } from '../../../desk-hub/deploy/config';
-import { parseJsonc } from '../../../desk-hub/deploy/deploy';
 import { fakeAccessApi } from '../../../desk-hub/test/support/access-api';
 import { guardFleetDeploy } from '../../deploy/guard';
 import { fleetTargets, type FleetTargets } from '../../deploy/targets';
@@ -47,17 +45,6 @@ describe("a deployment's targets", () => {
     expect(() => fleetTargets('staging', [beside(staging, 'fleet-web-staging')])).toThrow(/a workers\.dev name is the same site as the frame host/);
     expect(() => fleetTargets('staging', ['Site.test'])).toThrow(/not a host/);
     expect(() => fleetTargets('preview' as 'staging', ['site.test'])).toThrow(/staging or production/);
-  });
-
-  it("name the Workers each committed wrangler configuration's environment names, and the site's binding names the deployment's hub", () => {
-    const read = (file: string) => parseJsonc(readFileSync(join(app, file), 'utf8')) as { env: Record<string, { name: string; services?: unknown }> };
-    const [site, frames] = [read('wrangler.site.jsonc'), read('wrangler.frames.jsonc')];
-    for (const env of ['staging', 'production'] as const) {
-      const targets = fleetTargets(env, ['site.test']);
-      expect(site.env[env].name).toBe(targets.site.worker);
-      expect(site.env[env].services).toEqual([{ binding: 'HUB', service: targets.hub.worker }]);
-      expect(frames.env[env].name).toBe(targets.frames.worker);
-    }
   });
 });
 

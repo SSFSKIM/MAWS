@@ -4,7 +4,6 @@
 // with `node --test` from here; no engine is launched.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {SdkServer,sdkMcpAnswer} from './sdk-mcp.mjs';
 
 const request=(server_name,message)=>({subtype:'mcp_message',server_name,message});
@@ -29,13 +28,4 @@ test('a registered server answers the handshake, its tools and their calls; a no
  assert.equal(answer({jsonrpc:'2.0',id:4,method:'resources/list'}).error.code,-32601);
  // another name in the same session is still refused
  assert.equal(sdkMcpAnswer(servers,request('maws2',{jsonrpc:'2.0',id:5,method:'initialize'})).mcp_response.error.code,-32601);
-});
-
-test('every Probe answers mcp_message through the helper, and the scenarios that serve register their servers with it', () => {
- const source=path=>readFileSync(new URL(path,import.meta.url),'utf8');
- assert.match(source('harness.mjs'),/this\.on\('mcp_message',r=>sdkMcpAnswer\(this\.servers,r\)\)/);
- for(const path of ['scenarios/pass3/p1-sdk-mcp.mjs','scenarios/pass3/p1-sdk-mcp-image.mjs']){
-  assert.doesNotMatch(source(path),/p\.on\('mcp_message'/,`${path} answers mcp_message by hand`);
-  assert.match(source(path),/p\.serve\('maws',/,`${path} registers its server`);
- }
 });

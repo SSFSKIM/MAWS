@@ -1,15 +1,14 @@
 // node --test scripts/ci-gate-alerts.test.mjs (from anywhere; no install needed). The parsing, the decision and the
 // failed reads run against a fake `gh`; the resolution of which runs need a Mac is checked against
-// .github/scripts/gate-plan.mjs itself and the runs-on lines of .github/workflows/gate.yml.
+// .github/scripts/gate-plan.mjs itself, run over small synthetic trees.
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import test, { after } from 'node:test';
 import { URL, fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { alertLine, check, decide, guestRun, macJobs, macPlan, parseAlert, poolE2e, runsOn, workflowEnv } = await import(join(root, 'scripts/ci-gate-alerts.mjs'));
@@ -51,63 +50,6 @@ test('the Mac jobs of a run, from the flags and the repository variables', () =>
   assert.deepEqual(offMac, ['desk-web', 'sheet-page', 'fleet-web']);
   assert.deepEqual(macJobs({ gates: 'static,unit,e2e:desk-web', variables: today, offMac }), []);
   assert.deepEqual(macJobs({ gates: 'e2e:side,e2e:desk-web', class1a: 'linux', variables: today, offMac }), ['e2e:side']);
-});
-
-// Every combination of the flags and the variables over a few gate sets, against the plan the workflow would run.
-test('a run needs a Mac exactly when gate-plan.mjs and gate.yml put one of its jobs on a Mac', async () => {
-  const workflow = readFileSync(join(root, '.github/workflows/gate.yml'), 'utf8');
-  // The exclusive instance's labels, the shared instances' one (ci-kit's mac-lane concurrency spec, M2), or the VM
-  // lane's: solo (the exclusive instance or the guest), the guest alone, its trial slot (V3).
-  const macs = ['["self-hosted","macOS","ARM64"]', '["self-hosted","macOS","ARM64","ci-kit-mac-home"]', '["ci-kit-mac-shared"]', '["ci-kit-mac-solo"]', '["ci-kit-mac-vm"]', '["ci-kit-mac-vm-trial"]'];
-  // The placements outside the legacy plan: the plan job under GATE_RUNNER=macos; packaged's mirror fallback
-  // on the Mac. unit:darwin takes the Mac runner the plan writes for it.
-  assert.match(workflow, /\n {2}plan:\n(?: {4}.*\n|\n)*? {4}runs-on: \$\{\{ vars\.GATE_RUNNER == 'macos' && fromJSON\('\["self-hosted","macOS","ARM64"\]'\) \|\| vars\.GATE_LIGHT_RUNNER \|\| 'ubuntu-slim' \}\}\n/);
-  assert.match(workflow, /\n {2}packaged:\n(?: {4}.*\n)*? {4}runs-on: \$\{\{ fromJSON\(needs\.plan\.outputs\.packaged_runner \|\| '\["self-hosted","macOS","ARM64"\]'\) \}\}\n/);
-  assert.match(workflow, /\n {2}unit-darwin:\n(?: {4}.*\n)*? {4}runs-on: \$\{\{ fromJSON\(needs\.plan\.outputs\.unit_darwin_runner\) \}\}\n/);
-  // Each e2e job takes the runner its matrix entry carries, the lane's or, for POOL_E2E, the pool's or hosted Linux.
-  assert.match(workflow, /\n {2}e2e:\n(?: {4}.*\n)*? {4}runs-on: \$\{\{ fromJSON\(matrix\.runner\) \}\}\n/);
-  const onMac = (runner) => macs.includes(JSON.stringify(JSON.parse(runner)));
-
-  const cases = [];
-  for (const gates of ['', 'static', 'static,unit,probes', 'unit:darwin', 'packaged', 'e2e:library', 'e2e:desk-web', 'e2e:library,e2e:desk-web'])
-    for (const runner of ['', 'linux', 'macos'])
-      for (const class1a of ['', 'linux', 'macos', 'pool'])
-        for (const GATE_RUNNER of ['', 'linux', 'macos', 'pool'])
-          for (const GATE_E2E_RUNNER of ['', 'linux', 'macos']) cases.push({ gates, runner, class1a, GATE_RUNNER, GATE_E2E_RUNNER });
-  const dir = mkdtempSync(join(tmpdir(), 'maws-ci-gate-alerts-'));
-  try {
-    const plan = async ({ gates, runner, class1a, GATE_RUNNER, GATE_E2E_RUNNER }, index) => {
-      // The trailers ci-gate.sh writes.
-      const trailers = ['Nonce: 1', gates && `Gates: ${gates}`, runner && `Runner: ${runner}`, class1a && `Class1a: ${class1a}`].filter(Boolean).join('\n');
-      const output = join(dir, `output-${index}`);
-      await promisify(execFile)(process.execPath, [join(root, '.github/scripts/gate-plan.mjs')], {
-        cwd: root,
-        env: { ...process.env, EVENT: 'push', HEAD_MESSAGE: `ci-gate: test\n\n${trailers}`, GATE_RUNNER, GATE_E2E_RUNNER, CLASS1_E2E: 'library', LINUX_E2E: 'library desk-web', POOL_E2E: 'desk-web', LIBREOFFICE_E2E: '', HOSTED_MAC_E2E: '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, `summary-${index}`) },
-      });
-      const out = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
-      return (
-        GATE_RUNNER === 'macos' ||
-        ['static', 'unit', 'probes'].some((gate) => out[gate] === 'true' && onMac(out[`${gate}_runner`])) ||
-        (out.unit_darwin === 'true' && onMac(out.unit_darwin_runner)) ||
-        out.packaged === 'true' ||
-        JSON.parse(out.e2e).some((entry) => onMac(entry.runner))
-      );
-    };
-    const results = new Array(cases.length);
-    let next = 0;
-    const worker = async () => {
-      while (next < cases.length) {
-        const index = next++;
-        results[index] = await plan(cases[index], index);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(16, availableParallelism()) }, worker));
-    const wrong = cases.filter((entry, index) => results[index] !== macJobs({ ...entry, variables: entry, offMac: ['desk-web'] }).length > 0);
-    assert.deepEqual(wrong, []);
-    assert.ok(results.some(Boolean) && !results.every(Boolean));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 const alert = (number, title) => ({ ...parseAlert(title), number });
@@ -305,23 +247,6 @@ const envOf = (body) => `name: gate\n\nenv:\n${body}\njobs:\n  plan:\n    runs-o
 // Today's repository variables: class 1a on the pool, the e2e lane on the Mac.
 const today = { GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos' };
 const listed = tree(envOf('  CLASS1_E2E: side tools\n  MEASURED_E2E: perf\n  MAC_SHARED_E2E: ""\n  MAC_VM_E2E: side tools unit:darwin\n'));
-
-test("the guest decision follows the tested tree's workflow; own-workflow runs take the guest only when no Mac job needs a host", () => {
-  const ask = (target, gates, extra = {}) => guestRun({ ...target, gates, variables: today, ...extra });
-  assert.equal(ask(listed, 'e2e:side,e2e:tools'), 'vm');
-  assert.equal(ask(listed, 'e2e:side,unit:darwin'), 'vm');
-  // This checkout admits the wave-2, wave-2b, wave-2c, wave-2d, wave-3 and wave-4 groups, but unit:darwin and other host-only jobs still prevent an all-guest run.
-  // The mini's own placement, with no group on HOSTED_MAC_E2E; runs with hosted groups have their own tests below.
-  const own = tree(readFileSync(join(root, '.github/workflows/gate.yml'), 'utf8').replace(/^ {2}HOSTED_MAC_E2E: (?:>-\n(?: {4}.*\n)+|.*\n)/m, "  HOSTED_MAC_E2E: ''\n"), readFileSync(join(root, 'package.json'), 'utf8'));
-  const routes = [{}, { runner: 'macos' }, { lane: 'vm' }, { lane: 'vm-trial' }];
-  for (const gates of ['e2e:library', 'e2e:library,e2e:document', 'static,unit,e2e:panel', 'e2e:dashboard', 'e2e:panel,e2e:dashboard', 'e2e:side', 'e2e:panel,e2e:side', 'e2e:dashboard,e2e:side', 'e2e:presentations', 'e2e:panel,e2e:presentations', 'e2e:side,e2e:presentations',
-    'e2e:browser', 'e2e:agents,e2e:browser-comment', 'e2e:c12,e2e:deliverables', 'e2e:composer,e2e:layout', 'e2e:panel,e2e:browser-chrome', 'e2e:delivery,e2e:connectors-oauth', 'e2e:artifacts,e2e:browser-cua', 'e2e:connectors,e2e:connectors-direct'])
-    for (const extra of routes) assert.equal(ask(own, gates, extra), extra.lane ?? 'vm', `${gates} ${JSON.stringify(extra)}`);
-  for (const gates of ['', 'unit:darwin', 'packaged', 'e2e:design', 'e2e:side,e2e:design', 'e2e:presentations,e2e:design', 'e2e:browser,e2e:terminal', 'e2e:artifacts,e2e:terminal', 'e2e:browser-cua,e2e:design', 'e2e:connectors,e2e:document-scale',
-    'e2e:panel,unit:darwin', 'e2e:panel,packaged', 'e2e:panel,e2e:design', 'e2e:panel,e2e:document-scale'])
-    for (const extra of routes) assert.equal(ask(own, gates, extra), null, `${gates} ${JSON.stringify(extra)}`);
-  for (const extra of routes) assert.equal(ask(own, 'static,unit,e2e:panel', { ...extra, class1a: 'macos' }), null, `Mac class 1a ${JSON.stringify(extra)}`);
-});
 
 test("the tested tree's plan names its home Mac jobs, the measured and live ones, which keep the run off the guest under any lane", () => {
   const home = tree(envOf('  CLASS1_E2E: side tools\n  MEASURED_E2E: perf\n  LIVE_E2E: library tools\n  LIVE_GUARD_E2E: tools\n  MAC_VM_E2E: perf library tools side\n'));

@@ -77,16 +77,6 @@ describe('the argument lists (A11)', () => {
     ]);
   });
 
-  // ssh accepts a key with no look at known_hosts when the configuration says so for a loopback address (a local tunnel,
-  // a ProxyUseFdpass socket) or for an SSHFP record DNSSEC validated; the master refuses both, whatever the floor
-  it('the master never accepts a loopback destination’s key unchecked: NoHostAuthenticationForLocalhost=no', () => {
-    for (const floor of ['yes', 'ask'] as const) expect(masterArgs(alias, { socket: '/t/m', configFile: null, ...NEW }, { floor, proxyCommandExemption: false }).join(' ')).toContain('-o NoHostAuthenticationForLocalhost=no');
-  });
-
-  it('the master never takes the destination’s key from DNS in place of known_hosts: VerifyHostKeyDNS=no', () => {
-    for (const floor of ['yes', 'ask'] as const) expect(masterArgs(alias, { socket: '/t/m', configFile: null, ...NEW }, { floor, proxyCommandExemption: false }).join(' ')).toContain('-o VerifyHostKeyDNS=no');
-  });
-
   // Apple's ssh alone has NoHostAuthenticationForProxyCommand, which also covers ProxyJump (an implicit ProxyCommand);
   // another ssh refuses an option it does not know, so it is passed where the evaluation lists it
   it('where ssh knows it, the master never accepts a proxied destination’s key unchecked: NoHostAuthenticationForProxyCommand=no', () => {

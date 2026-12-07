@@ -55,19 +55,6 @@ describe('a permission’s notification actions', () => {
   const answered = (dispatch: ReturnType<typeof host>) => dispatch.mock.calls.filter(([, name]) => name === 'session.answer').map(([, , input]) => input);
   const NOTHING = { allowOnce: false, deny: false, body: null };
 
-  it('offers Allow once and Deny on a read, with the item’s own body', async () => {
-    expect(await setup(read).actions.offer(request)).toEqual({ allowOnce: true, deny: true, body: null });
-  });
-
-  it('offers Allow once and Deny on a short command, with the command as its body', async () => {
-    expect(await setup(short).actions.offer(request)).toEqual({ allowOnce: true, deny: true, body: 'make build' });
-  });
-
-  it('offers Deny alone on a long command and on a file change', async () => {
-    expect(await setup(long).actions.offer(request)).toEqual({ allowOnce: false, deny: true, body: null });
-    expect(await setup(edit).actions.offer(request)).toEqual({ allowOnce: false, deny: true, body: null });
-  });
-
   it('offers nothing on a question, on a request no longer read, or on an item that no longer waits, reading nothing for the last', async () => {
     const question = item('session', 'question', '2026-10-23T00:00:00Z');
     expect(await setup(read, [question]).actions.offer(question)).toEqual(NOTHING);

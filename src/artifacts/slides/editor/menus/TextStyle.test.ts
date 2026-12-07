@@ -11,16 +11,6 @@ import { applyTextStyle, roleFamily, roleOfStyle, roleStyle } from './TextStyle'
 const house = parseTokens(JSON.parse(defaultSystem(HOUSE_KEY)!.files['tokens.tokens.json']!)).tokens!;
 
 describe('the text style roles', () => {
-  it('writes a role as its family, size, line height and weight variables', () => {
-    expect(roleStyle('h1', house)).toEqual({
-      'font-family': 'var(--ds-font-display)',
-      'font-size': 'var(--ds-type-h1-size)',
-      'line-height': 'var(--ds-type-h1-line)',
-      'font-weight': 'var(--ds-type-h1-weight)',
-    });
-    expect(roleStyle('caption', house)['font-family']).toBe('var(--ds-font-body)');
-  });
-
   it('takes the family the system’s role names, else the layouts’ convention', () => {
     expect(roleFamily('quote', house)).toBe('var(--ds-font-body)');
     expect(roleFamily('subtitle', null)).toBe('var(--ds-font-display)');

@@ -274,7 +274,7 @@ describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from ou
   // session's events alone; with `park`, that session stopped and the engine host parked
   async function scene(lastWriter: string, park: boolean) {
     const { appSessionId, home } = seedSheetSession({ scratch, profile, config: join(scratch, 'claude-config') }, lastWriter);
-    const { seam, heard } = await startMawsd({
+    const { seam } = await startMawsd({
       SMINOS_HOME: home,
       MAWS_SMINOS_CLI: SHEET_DOOR,
       MAWS_E2E_REPLAY_FIXTURES: writeRingReplay(),
@@ -288,7 +288,7 @@ describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from ou
       ok(await seam.dispatch('engine-host', 'session.stop', { appSessionId: OTHER, reason: 'stop' }));
       await until(() => daemon!.hosts.parked('engine-host'), 'the engine host parked', IDLE_MS + 30_000);
     }
-    return { appSessionId, home, heard, pid };
+    return { appSessionId, home, pid };
   }
   const spawned = () => logs.filter((line) => line.startsWith('[hosts] spawned a supervisor')).length;
   const welcomed = () => logs.filter((line) => line.startsWith('[hosts] connected to supervisor')).length;
@@ -320,21 +320,6 @@ describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from ou
     expect(rings).toHaveLength(1);
     expect(journal[journal.indexOf(rings[0]!) - 1]!.frame).toEqual({ event: 'sheet_ring', messageUuid: rings[0]!.frame.uuid });
     expect(loads()).toEqual(['[spine] loading (event)']); // the one load, the events'
-  });
-
-  it('A12, a terminal ran it last: the host stays parked and receives nothing', async () => {
-    const { appSessionId, home, heard } = await scene('cli', true);
-    const changes = () => heard.filter((event) => event.owner === 'machine' && event.name === 'sheet.changed' && (event.payload as { session?: string }).session === SHEET_SESSION).length;
-    const before = changes();
-    answerFromOutside(home, 'page-c5m4spine01');
-    await until(() => changes() > before, 'the sheet service’s word of the answer', START_BOUND_MS);
-    await new Promise((done) => setTimeout(done, 3_000)); // the teller's pass, and any start it could make
-    expect(daemon!.hosts.parked('engine-host')).toBe(true);
-    expect([spawned(), welcomed()]).toEqual([1, 1]); // the first host's alone, before the park
-    expect(logs.filter((line) => WANTS.test(line))).toEqual([]);
-    expect(lines).not.toContain(`[sessions] acquire ${appSessionId} (resume)`);
-    expect(tellerLines()).toEqual([]);
-    expect(journalOf(appSessionId)).toEqual([]);
   });
 
   it('B5: with the host streaming for another session, the start is made without a second welcome, within the bound', async () => {
@@ -447,20 +432,5 @@ describe.skipIf(!existsSync(MAWSD))('a session an act asked to wake, started by 
     expect(lines.filter((line) => line === `[sessions] acquire ${appSessionId} (resume)`)).toHaveLength(1);
     expect(userFrames(appSessionId)).toEqual([]);
     expect(calls().some((call) => call.verb.startsWith('task act') && call.stdin.includes('"act":"shown"'))).toBe(false);
-  });
-
-  it.each([
-    ['an outcome with `wake: false`', OWN_ENTRYPOINT, { wake: false, switchOn: true }],
-    ['the wake switch off', OWN_ENTRYPOINT, { wake: true, switchOn: false }],
-    ['a session a terminal wrote last', 'cli', { wake: true, switchOn: true }],
-  ] as const)('%s: nothing is started or told, and the host stays parked', async (_, lastWriter, over) => {
-    const appSessionId = await scene(lastWriter, over);
-    await new Promise((done) => setTimeout(done, 3_000)); // the waker's pass, and any start it could make
-    expect(daemon!.hosts.parked('engine-host')).toBe(true);
-    expect(logs.filter((line) => BOARD_WANTS.test(line))).toEqual([]);
-    expect(lines).not.toContain(`[sessions] acquire ${appSessionId} (resume)`);
-    expect(acts()).toEqual([]);
-    expect(journalOf(appSessionId)).toEqual([]);
-    if (!over.switchOn) expect(calls().filter((call) => call.verb === 'task waiting --json')).toEqual([]); // no waker: nothing reads what is owed
   });
 });

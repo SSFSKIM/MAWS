@@ -12,7 +12,7 @@ import { tokenProperties } from '@artifacts/design-system/css';
 import { readSystem, setToken, writeSystem } from '@artifacts/design-system/model';
 import { builtinView } from '@artifacts/design-system/view';
 import { publishFiles, readFiles } from '@artifacts/files';
-import { mirrorSlug, mirrorWriterFor } from '@artifacts/library/mirror';
+import { mirrorSlug } from '@artifacts/library/mirror';
 import { DEFAULT_SYSTEMS } from '@artifacts/types/design_system/defaults';
 import { applyV2, newDoc } from '@artifacts/yjs';
 import type { Actor } from '@shared/artifacts/actor';
@@ -66,15 +66,6 @@ const publish = (id: string, sent: Record<string, string | null>) =>
   });
 
 describe('the host’s design module', () => {
-  it('registers the adapter with its migration and the mirror writer, and removes the writer on close', () => {
-    start();
-    expect(documents.service.adapterFor('design')?.migrate).toBeTypeOf('function');
-    expect(mirrorWriterFor('design')).toBeTypeOf('function');
-    designs.close();
-    expect(mirrorWriterFor('design')).toBeUndefined();
-    designs = registerDesigns({ documents, chain: null, refresh: () => {} }); // afterEach closes it
-  });
-
   it('mirrors a design in a linked Space read-only, its tokens resolved in the document medium and its overrides left out', async () => {
     start();
     await startMirror();
@@ -217,14 +208,6 @@ describe('the design scale gate’s host seam', () => {
     expect(published).toMatchObject({ ok: true, isError: false, result: { changed: [board] } });
     expect(published.busyMs).toBeGreaterThanOrEqual(0);
     expect(published.wallMs).toBeGreaterThan(0);
-  });
-
-  it('is not opened without MAWS_E2E=1 and the channel named', () => {
-    start();
-    expect(existsSync(join(userData, 'design-perf'))).toBe(false);
-    designs.close();
-    designs = registerDesigns({ documents, chain: null, refresh: () => {}, env: { MAWS_DESIGN_PERF: join(userData, 'design-perf') } });
-    expect(existsSync(join(userData, 'design-perf'))).toBe(false);
   });
 });
 

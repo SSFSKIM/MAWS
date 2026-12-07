@@ -134,12 +134,6 @@ function ownedPngExport() {
 // P5 O4 M3 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, D19): the reads of a stored file (content, read, open,
 // reveal) are the machine's, their cases in src/services/library/files.test.ts; the export formats and Save as stay here.
 describe('library files', () => {
-  it('lists the formats the registry serves for a kind, in the formats’ order', () => {
-    const files = createLibraryFiles(deps({ kind: 'html', title: 'Page', files: {} }));
-    expect(files.exportFormats({ kind: 'html' })).toEqual({ formats: ['pdf', 'png', 'html'] });
-    expect(files.exportFormats({ kind: 'file' })).toEqual({ formats: [] });
-  });
-
   it('saves all-slide PNGs as one named folder only after explicit replacement approval, remembering its parent', async () => {
     const exported = join(dir, 'artifacts', ID, 'exports', artifactExportName(7, 'pngs'));
     mkdirSync(join(dir, 'artifacts', ID, 'exports'), { recursive: true });

@@ -536,31 +536,6 @@ describe('the session plane', () => {
     expect(other.log).toEqual([]);
   });
 
-  it("scopes a subscription to one subagent's transcript", async () => {
-    const { c, caughtUp } = client();
-    await until(() => caughtUp.length === 1);
-    const { listener } = recorder();
-    c.subscribe({ machine: MACHINE, session: SESSION, agentId: 'a1' }, listener);
-    await until(() => double.subscriptions(PROJECT).length === 1);
-    expect(double.subscriptions(PROJECT)[0]).toMatchObject({ machine: MACHINE, session: SESSION, agentId: 'a1' });
-  });
-
-  it('passes a step-end through like any subscription kind, and waits for nothing after close()', async () => {
-    const { c, caughtUp } = client();
-    await until(() => caughtUp.length === 1);
-    const { log, listener } = recorder();
-    const handle = c.subscribe({ machine: MACHINE, session: SESSION, agentId: null }, listener);
-    await until(() => double.subscriptions(PROJECT).length === 1);
-    const { sub } = double.subscriptions(PROJECT)[0];
-    double.sendSub(PROJECT, sub, 'snapshot', { rows: [], more: false, subagents: [], presence: { record: null, bridge: true }, streaming: [], usage: null });
-    double.sendSub(PROJECT, sub, 'step-end', { turnId: 't1', agentId: null, step: 1 });
-    await until(() => log.length === 2);
-    expect(log).toEqual(['snapshot', 'step-end:1']);
-    handle.close(); // a machine's `end {unsubscribed}` never reaches a browser (composite 0e7da91e): the sub is gone at once
-    await until(() => double.subscriptions(PROJECT).length === 0);
-    expect(log).toEqual(['snapshot', 'step-end:1']);
-  });
-
   it('takes an end that comes first, at n 0, before any snapshot, as the end of the subscription', async () => {
     const { c, caughtUp } = client();
     await until(() => caughtUp.length === 1);

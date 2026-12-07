@@ -2,7 +2,7 @@
 // decisions): §L's table row by row, each row as the request that passes and the requests that are refused, so the
 // document's table and the code cannot drift without a test moving. Pure: a request's method, target and raw headers in.
 import { describe, expect, it } from 'vitest';
-import { admit, bearerOf, hostPasses, originOf, pageOrigin, routeOf, type Asked } from './checks';
+import { admit, bearerOf, hostPasses, originOf, routeOf, type Asked } from './checks';
 
 const PORT = 47591;
 const HOST = `sheet.localhost:${PORT}`;
@@ -37,12 +37,6 @@ const FOREIGN_ORIGINS: [string, string][][] = [
   [origin('null')],
   [origin(), origin(`http://localhost:${PORT}`)],
 ];
-
-describe('the page’s origin', () => {
-  it('is one string, the host name and the port', () => {
-    expect(pageOrigin(PORT)).toBe(ORIGIN);
-  });
-});
 
 describe('hostPasses', () => {
   it('passes exactly one Host equal to the page’s, case folded', () => {

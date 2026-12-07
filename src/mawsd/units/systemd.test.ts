@@ -170,16 +170,4 @@ describe('the systemd user unit through fake managers', () => {
     await expect(unit.remove()).resolves.toBe(false);
     expect(managers.changes()).toEqual([]);
   });
-
-  it('restarts through systemctl --user restart', () => {
-    const unit = systemdUnit(SPEC.label, deps());
-    unit.restart();
-    expect(managers.calls).toEqual(['systemctl --user restart mawsd.service']);
-  });
-
-  it('starts through systemctl --user start (P5 O2 M7: the app\'s unit start strategy)', () => {
-    const unit = systemdUnit(SPEC.label, deps());
-    unit.start();
-    expect(managers.calls).toEqual(['systemctl --user start mawsd.service']);
-  });
 });

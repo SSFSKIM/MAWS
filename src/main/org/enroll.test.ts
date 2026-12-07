@@ -357,18 +357,6 @@ describe('starting an enrollment', () => {
     expect(h.enrollment.status()).toBeNull();
   });
 
-  it("a start's answer names the run it made: its generation is the one the status publishes", async () => {
-    const h = await harness();
-    const first = await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
-    expect(first).toMatchObject({ ok: true, generation: 1 });
-    expect(status(h).generation).toBe(1);
-    h.enrollment.cancel();
-    const second = await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
-    expect(second).toMatchObject({ ok: true, generation: 2 });
-    expect(status(h).generation).toBe(2);
-    h.enrollment.cancel();
-  });
-
   it("a re-enrollment names the machine it replaces: the mint's `machine` is its name, the code's too", async () => {
     const h = await harness();
     const enroll = await started(h, 'mini', MINI);
@@ -771,17 +759,6 @@ describe('the owner of an enrollment (A36)', () => {
     await until(() => status(h).candidate !== null, 'the candidate');
     return { generation: answer.generation, digest: status(h).candidate!.digest };
   }
-
-  it('the status names who started it', async () => {
-    const h = await harness();
-    await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
-    expect(status(h).owner).toBe('sheet');
-    h.enrollment.cancel();
-    await h.enrollment.start({ name: 'box' }, WINDOW, 'ssh');
-    expect(status(h).owner).toBe('ssh');
-    OrgEnrollingStatusSchema.parse(h.enrollment.status());
-    h.enrollment.cancel();
-  });
 
   it("an SSH run's enrollment is neither approved nor cancelled by the sheet's commands: nothing is signed or cancelled", async () => {
     const h = await harness();

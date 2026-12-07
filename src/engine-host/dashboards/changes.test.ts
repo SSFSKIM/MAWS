@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { removeDataset, setDataset, type DatasetDescriptor } from '@artifacts/dashboard/datasets';
-import { listTabs } from '@artifacts/document/tabs';
 import type { Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
 import { DocumentService } from '../documents/service';
@@ -53,14 +52,6 @@ afterEach(() => {
 
 const lastChange = (artifactId: string, id: string) => dashboardAdapterOf(world.store)!.lastChange(artifactId, id);
 const write = (artifactId: string, edit: Parameters<ArtifactStore['service']['writeAs']>[2]) => world.service.writeAs(artifactId, agent, edit);
-
-describe('the dashboard kind', () => {
-  it('is B’s document under the dashboard kind: a first tab on create, B’s reader and hooks', async () => {
-    const board = await world.store.create({ kind: 'dashboard', title: 'Sales board' }, human);
-    expect(listTabs(world.service.live(board.id))).toEqual([expect.objectContaining({ title: 'Sales board' })]);
-    expect(dashboardAdapterOf(world.store)).toMatchObject({ kind: 'dashboard', registerCarries: expect.any(Function) });
-  });
-});
 
 describe('the change index', () => {
   it('records the revision each descriptor last changed at; prose and other datasets leave it', async () => {

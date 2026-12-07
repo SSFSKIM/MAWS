@@ -1,7 +1,6 @@
 // The word cut in the document editor (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 2; editors.md):
-// the toolbar's comment, comments, history and find controls are named glyphs (G332, G333, G335, G336), the table's
-// eight commands are one Table menu (G331), a menu from the keyboard, a button whose words show draws no tooltip repeating them (G337), and the
-// page's opening wait is the quiet spinner (G345). Happy-dom over the in-memory host, as the toolbar's own suite.
+// the comments glyph keeps its open count (G333), Add comment greys with its reason, and the table's eight commands are
+// one Table menu (G331), a menu from the keyboard. Happy-dom over the in-memory host, as the toolbar's own suite.
 import type { Editor, JSONContent } from '@tiptap/core';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -10,35 +9,27 @@ import { accessibleDescription, accessibleText } from '../../../renderer/src/tes
 import { listThreads, reply } from '../threads';
 import { DocumentEditor } from './DocumentEditor';
 import type { DocumentHandle } from './host-types';
-import { MemoryDocumentHost, memoryEditorHost, openMemoryHandle, whenSynced } from './memory-host';
-import { MemoryHistory } from './history/memory-history';
+import { memoryEditorHost, openMemoryHandle, whenSynced } from './memory-host';
 import { tableJSON } from './nodes/table';
 import { World, doc, para, until } from './test-world';
 
 let world: World | null = null;
 let handle: DocumentHandle | null = null;
-let history: MemoryHistory | null = null;
-let bare: MemoryDocumentHost | null = null;
 afterEach(() => {
   cleanup();
   handle?.close();
   handle = null;
-  history?.destroy();
-  history = null;
   world?.destroy();
   world = null;
-  bare?.destroy();
-  bare = null;
 });
 
-async function mount(content: JSONContent, withHistory = false): Promise<Editor> {
+async function mount(content: JSONContent): Promise<Editor> {
   world = new World(content);
   handle = openMemoryHandle(world.host, { log: () => {} });
   await whenSynced(handle);
-  if (withHistory) history = new MemoryHistory(world.host);
   let editor: Editor | null = null;
   const host = memoryEditorHost({ actor: { kind: 'human' }, name: 'Owner', color: '--author-1' });
-  render(<DocumentEditor artifactId="doc1" handle={handle} host={host} history={history ?? undefined} comments={{ opened: () => {}, overlay: () => null }} onEditor={(e) => (editor = e)} />);
+  render(<DocumentEditor artifactId="doc1" handle={handle} host={host} comments={{ opened: () => {}, overlay: () => null }} onEditor={(e) => (editor = e)} />);
   await until(() => editor !== null && editor.getText().length > 0, 'the editor to bind');
   return editor!;
 }
@@ -46,22 +37,6 @@ const toolbar = () => screen.getByRole('toolbar', { name: 'Formatting' });
 const button = (name: string | RegExp) => within(toolbar()).getByRole('button', { name });
 
 describe('the toolbar’s glyphs (G332, G333, G335, G336)', () => {
-  it('draws comment, comments, history and find as glyphs named by their words, each with its shortcut', async () => {
-    await mount(doc(para('p1', 'Some text to comment on.')), true);
-    for (const [name, shortcut] of [
-      ['Add comment', '⌘⌥M'],
-      ['Comments (0 open)', null],
-      ['Version history', '⌘⌥⇧H'],
-      ['Find', '⌘F'],
-    ] as const) {
-      const glyph = button(name);
-      expect(accessibleText(glyph).trim(), `${name} draws no word`).toBe('');
-      expect(glyph.querySelector('svg'), `${name} is a glyph`).not.toBeNull();
-      expect(glyph.getAttribute('title'), `${name}’s tooltip is the keyboard’s too`).toBeNull();
-      if (shortcut) expect(accessibleDescription(glyph), `${name}’s shortcut`).toContain(shortcut);
-    }
-  });
-
   it('keeps the open count beside the comments glyph, and the count in its name', async () => {
     const editor = await mount(doc(para('p1', 'Some text to comment on.')));
     act(() => void editor.chain().focus().setTextSelection({ from: 1, to: 5 }).run());
@@ -136,24 +111,5 @@ describe('the table’s commands (G331) and the worded buttons (G337)', () => {
     await until(() => menu() === null, 'the menu closed');
     await until(() => focused() === button('Table'), 'the focus back on Table ▾'); // Radix returns it as the menu unmounts
     expect(editor.state.doc.firstChild!.childCount).toBe(3);
-  });
-
-  it('draws no tooltip on Insert, whose word shows', async () => {
-    await mount(doc(para('p1', 'Text.')));
-    expect(button('Insert').getAttribute('title')).toBeNull();
-    expect(button('Bold').getAttribute('title')).toBe('Bold'); // a glyph keeps its word as its tooltip
-  });
-});
-
-describe('the page while it opens (G345)', () => {
-  it('shows the quiet spinner named by the wait, and no words', async () => {
-    bare = new MemoryDocumentHost(); // a replica with no tab yet
-    handle = openMemoryHandle(bare, { log: () => {} });
-    await whenSynced(handle);
-    const { container } = render(<DocumentEditor artifactId="doc1" handle={handle} host={memoryEditorHost({ actor: { kind: 'human' }, name: 'Owner', color: '--author-1' })} />);
-    const wait = container.querySelector<HTMLElement>('.doc-editor-loading')!;
-    expect(wait.textContent).toBe('');
-    await until(() => screen.queryByRole('progressbar', { name: 'Loading…' }) !== null, 'the spinner after its quiet half second');
-    expect(wait.textContent).toBe('');
   });
 });

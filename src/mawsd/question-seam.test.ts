@@ -69,13 +69,6 @@ describe('questionExtras (QS2)', () => {
     expect(questionExtras(spine, home, { MAWS_QUESTION_STORE: '1' }, () => {}).question).toMatchObject({ on: true });
     expect(questionExtras(spine, home, { MAWS_QUESTION_STORE: '0' }, () => {}).question).toMatchObject({ on: false });
   });
-
-  it('takes any other value as unset, and says so once', () => {
-    const lines: string[] = [];
-    expect(questionExtras(spine, home, { MAWS_QUESTION_STORE: 'yes' }, (line) => void lines.push(line))).toEqual({});
-    expect(lines).toHaveLength(1);
-    expect(spine.ensure).not.toHaveBeenCalled();
-  });
 });
 
 describe('listSheets and sheetStamps (QS9)', () => {

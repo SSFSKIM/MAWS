@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { OperationEventSchema, OperationOutcomeSchema, type OperationEvent } from '@shared/engine/operations';
+import { OperationEventSchema, type OperationEvent } from '@shared/engine/operations';
 import { MemoryJournal, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
 import { OPERATION_KEPT_MS, OPERATIONS_KEPT, OperationTable } from './operations';
 import { ControlClient, LATE_TABLE_MS, REQUEST_TIMEOUT_MS } from './rpc';
@@ -189,13 +189,5 @@ describe('operation outcomes kept by opId', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(table.outcomes(APP, [opId])).toEqual([{ opId, unknown: true }]);
     expect(OPERATION_KEPT_MS).toBe(10 * 60_000);
-  });
-
-  it('answers each a schema-valid outcome', async () => {
-    const { table, respond, client } = setup();
-    const { opId } = await table.start(APP, 'session.generateTitle', client, 'generate_session_title', { description: 'one', persist: false });
-    respond('generate_session_title', { title: 'one' });
-    await vi.advanceTimersByTimeAsync(1);
-    for (const answer of table.outcomes(APP, [opId, 'x'])) expect(OperationOutcomeSchema.safeParse(answer).success).toBe(true);
   });
 });

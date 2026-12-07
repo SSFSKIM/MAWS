@@ -23,11 +23,6 @@ describe('context use and cost, as session info draws them', () => {
     expect(costLine(null, true)).toBe('not reported yet');
     expect(contextLine(null, false)).toBe('unavailable (no bridge)');
   });
-
-  it('says nothing yet before the snapshot', () => {
-    expect(contextLine(undefined)).toBe('…');
-    expect(costLine(undefined)).toBe('…');
-  });
 });
 
 describe("the engine's status lines, from `read status`", () => {

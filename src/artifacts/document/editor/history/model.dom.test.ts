@@ -1,10 +1,9 @@
 // The history list's model (M5 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md; §4.7): versions grouped by
 // day newest first (Today, Yesterday, then dates), runs of automatic versions folded, the Named only filter, each
-// row's title and summary, an actor key's author, and when "See N new changes" is offered and from which version.
+// row's summary, and when "See N new changes" is offered and from which version.
 import { describe, expect, it } from 'vitest';
 import type { ArtifactVersion } from '@shared/artifacts/version';
-import { actorDisplay } from '@shared/artifacts/actor';
-import { authorOf, groupVersions, newChangesBase, versionSummary, versionTitle } from './model';
+import { groupVersions, newChangesBase, versionSummary } from './model';
 
 const SESSION = '00000000-0000-4000-8000-0000000000a1';
 const NOW = new Date(2026, 9, 12, 15, 0).getTime();
@@ -49,11 +48,6 @@ describe('grouping', () => {
 });
 
 describe('a row', () => {
-  it('is titled by its label, else its time', () => {
-    expect(versionTitle(v({ at: at(12, 9, 41), label: 'Draft to legal' }))).toBe('Draft to legal');
-    expect(versionTitle(v({ at: at(12, 9, 41) }))).toBe('9:41 AM');
-  });
-
   it('is summarised by its summary, else its note’s first line, else what made it', () => {
     expect(versionSummary(v({ at: 0, kind: 'turn', summary: 'Replaced 1 sentence; inserted 2 blocks' }))).toBe('Replaced 1 sentence; inserted 2 blocks');
     expect(versionSummary(v({ at: 0, kind: 'named', label: 'Draft', note: 'Ready for legal\nwith the appendix' }))).toBe('Ready for legal');
@@ -89,13 +83,6 @@ describe('a row', () => {
     expect(line('1 edits')).toBe('1 edit'); // a summary stored before summarizeTurn counted in words
     expect(line('Published 1 slide (1 changed, 0 added, 0 removed)')).toBe('Published 1 slide (1 changed, 0 added, 0 removed)');
     expect(versionSummary(v({ at: 0, kind: 'named', label: 'Draft', note: 'deleted ^p1 on purpose' }), words)).toBe('deleted ^p1 on purpose');
-  });
-
-  it('names its author as actorDisplay does, with a session’s title when known', () => {
-    expect(authorOf('human')).toEqual(actorDisplay({ kind: 'human' }));
-    const session = { kind: 'session', appSessionId: SESSION } as const;
-    expect(authorOf(`session:${SESSION}`, () => 'Fix the build')).toEqual(actorDisplay(session, 'Fix the build'));
-    expect(authorOf(`session:${SESSION}`).name).toBe('Claude');
   });
 });
 

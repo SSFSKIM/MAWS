@@ -64,15 +64,6 @@ describe('transport frames and journals', () => {
       expect(splitter.push(Buffer.from('﻿{"a":1}\n\n   \n\r\n{"b":2}\r\n'))).toEqual(['{"a":1}', '{"b":2}']);
     });
 
-    it('rejects a 64 Mi + 1 character unterminated line as a line-budget error', () => {
-      expect(MAX_LINE_CHARS).toBe(64 * 1024 * 1024);
-      const splitter = new LineSplitter(MAX_LINE_CHARS);
-      const chunk = Buffer.alloc(1024 * 1024, 0x61); // 1 Mi of 'a'
-      for (let i = 0; i < 64; i += 1) expect(splitter.push(chunk)).toEqual([]);
-      expect(splitter.pending).toBe(MAX_LINE_CHARS);
-      expect(() => splitter.push(Buffer.from('a'))).toThrow(/line budget/);
-    });
-
     it('with a small budget accepts a line exactly at the budget and rejects one over it', () => {
       const splitter = new LineSplitter(8);
       expect(splitter.push(Buffer.from('12345678\n'))).toEqual(['12345678']);

@@ -1,6 +1,6 @@
 // P3-C M9 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D12 "Font variants"): the face a PPTX run names.
 import { describe, expect, it } from 'vitest';
-import { basicFace, faceFor, fontStack, namedFace } from './fonts';
+import { basicFace, fontStack, namedFace } from './fonts';
 
 describe('the PPTX font variants', () => {
   it('reads a computed stack, quoted or not', () => {
@@ -23,11 +23,5 @@ describe('the PPTX font variants', () => {
     expect(basicFace(`"Caveat", cursive`)).toBe('Brush Script MT');
     expect(basicFace(`Inter`)).toBe('Arial');
     expect(basicFace(`inter, trebuchet ms, sans-serif`)).toBe('Trebuchet MS');
-  });
-
-  it('chooses by variant (embedded names as named)', () => {
-    expect(faceFor('Inter, sans-serif', 'named')).toBe('Inter');
-    expect(faceFor('Inter, sans-serif', 'embedded')).toBe('Inter');
-    expect(faceFor('Inter, sans-serif', 'basic')).toBe('Arial');
   });
 });

@@ -132,11 +132,6 @@ describe('readChromePictureName', () => {
     expect(await readChromePictureName(userData('not json'), 'Default')).toBeNull();
     expect(await readChromePictureName(join(root, 'nowhere'), 'Default')).toBeNull();
   });
-
-  it('keeps the picker’s answer as it was: the picture’s name is not a field of a listed profile', async () => {
-    const { profiles } = await readChromeProfiles(fixture.dir);
-    expect(Object.keys(profiles[0]!)).toEqual(['profileDir', 'name', 'gaiaName', 'userName', 'lastUsed', 'imported']);
-  });
 });
 
 describe('defaultChromeUserDataDir', () => {

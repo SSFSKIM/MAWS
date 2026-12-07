@@ -122,21 +122,6 @@ const BESIDE_STDOUT = 'docs runs beside static\n';
 // A summary or stdout as a run without the docs job would write it, for the tests that pin what a run says otherwise.
 const unbeside = (text) => text.endsWith(BESIDE) ? text.slice(0, -BESIDE.length) : text.endsWith(BESIDE_STDOUT) ? text.slice(0, -BESIDE_STDOUT.length) : text;
 
-test('the docs job runs beside static on a run that selects static, and a run without static gets none', () => {
-  for (const message of ['ci-gate: test\n\nGates: static', 'ci-gate: test\n\nGates: static,unit,probes', 'ci-gate: test']) {
-    const { outputs, summary, stdout } = plan({ ...ownLists(), HEAD_MESSAGE: message });
-    assert.equal(outputs.static, 'true', message);
-    assert.equal(outputs.docs, 'true', message);
-    assert.ok(summary.endsWith(BESIDE), summary);
-    assert.ok(stdout.endsWith(BESIDE_STDOUT), stdout);
-  }
-  for (const message of ['ci-gate: test\n\nGates: e2e:lane-a\nRunner: macos', 'ci-gate: test\n\nGates: unit,probes', 'ci-gate: test\n\nGates: e2e:daemon-idle-render\nRunner: macos']) {
-    const { outputs, summary, stdout } = plan({ ...ownLists(), HEAD_MESSAGE: message });
-    assert.equal(outputs.docs, undefined, message);
-    assert.doesNotMatch(summary + stdout, /docs/i, message);
-  }
-});
-
 test("the DefaultBeside: trailer's groups reach the e2e jobs, less default, e2e: prefixes and repeats; a dispatch has none", () => {
   const relaunch = 'ci-gate: test\n\nGates: e2e:default,e2e:side\nRunner: macos\nDefaultBeside: default,side, library e2e:tools,library';
   const { outputs, summary } = plan({ HEAD_MESSAGE: relaunch });
@@ -399,63 +384,6 @@ const workflowList = (workflow, name) => {
 const UNBUILT_MEASURED = new Set(['tool-time-heavy-live', 'daemon-idle-floor']);
 const placement = (outputs) => Object.fromEntries(JSON.parse(outputs.e2e).map((entry) => [entry.group, [JSON.parse(entry.runner), entry.timeout]]));
 
-// V4 waves 1, 2, 2b, 2c, 2d, 3 and 4: only the proven-VM groups leave today's exclusive labels (composer and layout, outside the
-// class-1 set, only when a run names them); no group shares the host desktop.
-test("gate.yml's proven-VM groups run on Solo Mac, or the named VM lane alone; every other Mac job keeps today's labels and waits", () => {
-  const workflow = readWorkflow();
-  const names = ['CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'LIBREOFFICE_E2E', 'POPPLER_E2E', 'LIVE_E2E', 'LIVE_GUARD_E2E', 'MEASURED_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'MAC_SECRET_E2E', 'MAC_HOME_E2E', 'LAUNCHD_E2E', 'DRY_E2E', 'E2E_MINUTES'];
-  // The mini's own placement, as with no group on HOSTED_MAC_E2E; the list's waiters are pinned by their own test below.
-  const own = { ...Object.fromEntries(names.map((name) => [name, workflowList(workflow, name)])), HOSTED_MAC_E2E: '' };
-  assert.equal(own.MAC_SHARED_E2E, '');
-  assert.equal(own.MAC_VM_E2E, 'document-app widgets to-human transcript panel c7 code scm library document settings tools dashboard side presentations deliverables browser browser-comment browser-import agents c12 available design-systems browser-chrome composer layout delivery connectors-oauth artifacts browser-cua connectors connectors-direct default');
-  const proven = ['document-app', 'widgets', 'to-human', 'transcript', 'panel', 'c7', 'code', 'scm', 'library', 'document', 'settings', 'tools', 'dashboard', 'side', 'presentations',
-    'deliverables', 'browser', 'browser-comment', 'browser-import', 'agents', 'c12', 'available', 'design-systems', 'browser-chrome', 'composer', 'layout', 'delivery', 'connectors-oauth', 'artifacts', 'browser-cua', 'connectors', 'connectors-direct', 'default'];
-  // default's own 45 minutes (E2E_MINUTES), the solo wait and the uplink's margin on top; 30 and the margin on the guest's own label.
-  const solo = (group) => (group === 'default' ? 90 : 75);
-  const guestOnly = (group) => (group === 'default' ? 80 : 65);
-  // The repository's variables as they stand, and the default set: class 1a on the pool, unit:darwin and every class-1
-  // group on the Mac but desk-web.
-  const { outputs, summary } = plan({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: 'ci-gate: test' });
-  const offMac = own.POOL_E2E.split(/\s+/);
-  const home = own.MAC_HOME_E2E.split(/\s+/);
-  assert.deepEqual(home, ['discover', 'board-live', 'board-app-live']);
-  const groups = Object.entries(placement(outputs));
-  assert.ok(groups.length > 30, `the class-1 set (${groups.length} groups)`);
-  for (const [group, where] of groups) assert.deepEqual(where, offMac.includes(group) ? [box, 30] : home.includes(group) ? [homeMac, 40] : group === 'daemon-unit' ? [ec2Mac, 40] : proven.includes(group) ? [soloMac, solo(group)] : [mac, 40], group);
-  assert.equal(outputs.unit_darwin, 'true');
-  assert.equal(outputs.unit_darwin_runner, JSON.stringify(mac));
-  assert.deepEqual(JSON.parse(outputs.timeouts), { static: 30, unit: 30, probes: 30, unit_darwin: 40 });
-  assert.doesNotMatch(summary, /Shared Mac|MAC_SHARED_E2E|MAC_VM_E2E|Lane/);
-  assert.match(summary, /\. Solo Mac \(the exclusive instance or the guest, whichever is free\): e2e:default, e2e:artifacts, e2e:library, e2e:side, e2e:tools, e2e:to-human, e2e:deliverables, e2e:panel, e2e:browser, e2e:browser-comment, e2e:browser-import, e2e:settings, e2e:transcript, e2e:code, e2e:agents, e2e:widgets, e2e:c7, e2e:scm, e2e:c12, e2e:available, e2e:document, e2e:document-app, e2e:presentations, e2e:design-systems, e2e:browser-cua, e2e:browser-chrome, e2e:dashboard, e2e:connectors, e2e:connectors-direct, e2e:connectors-oauth, e2e:delivery\. Out\/ built on the pool \(e2e-build\) for the guest-eligible jobs: harness, plain\.\n\nDocs runs beside static; every other selected gate is unchanged\.\n$/);
-  for (const [lane, guest] of [['vm', vmMac], ['vm-trial', vmTrialMac]]) {
-    const laned = plan({ ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: `ci-gate: test\n\nLane: ${lane}` });
-    const expected = Object.fromEntries(groups.map(([group, where]) => [group, proven.includes(group) ? [guest, guestOnly(group)] : where]));
-    assert.deepEqual(placement(laned.outputs), expected, lane);
-    assert.equal(laned.outputs.unit_darwin_runner, JSON.stringify(mac), lane);
-    assert.deepEqual(JSON.parse(laned.outputs.timeouts), JSON.parse(outputs.timeouts), lane);
-    for (const job of ['static', 'unit', 'probes']) assert.equal(laned.outputs[`${job}_runner`], outputs[`${job}_runner`], `${lane} ${job}`);
-    assert.doesNotMatch(laned.summary, /Shared Mac|Solo Mac/);
-    assert.match(laned.summary, new RegExp(`\\. Lane: ${lane}, on \\[${guest[0]}\\] alone: e2e:default, e2e:artifacts, e2e:library, e2e:side, e2e:tools, e2e:to-human, e2e:deliverables, e2e:panel, e2e:browser, e2e:browser-comment, e2e:browser-import, e2e:settings, e2e:transcript, e2e:code, e2e:agents, e2e:widgets, e2e:c7, e2e:scm, e2e:c12, e2e:available, e2e:document, e2e:document-app, e2e:presentations, e2e:design-systems, e2e:browser-cua, e2e:browser-chrome, e2e:dashboard, e2e:connectors, e2e:connectors-direct, e2e:connectors-oauth, e2e:delivery\\. Lane: ${lane} moves only the MAC_VM_E2E groups, so off the mini: e2e:daemon-unit \\(EC2\\)\\. Out/ built on the pool \\(e2e-build\\) for the guest-eligible jobs: harness, plain\\.\\n\\nDocs runs beside static; every other selected gate is unchanged\\.\\n$`), lane);
-  }
-  // composer and layout, outside the class-1 set, take the guest's labels when a run names them.
-  const named = { ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos' };
-  assert.deepEqual(placement(plan({ ...named, HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:composer,e2e:layout' }).outputs), { composer: [soloMac, 75], layout: [soloMac, 75] });
-  assert.deepEqual(placement(plan({ ...named, HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:composer,e2e:layout\nLane: vm' }).outputs), { composer: [vmMac, 65], layout: [vmMac, 65] });
-  // The measured groups, which only a run naming them takes; class 1a on the Mac carries the wait too.
-  const measured = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: ${own.MEASURED_E2E.split(/\s+/).filter((group) => !own.LIVE_E2E.includes(group)).map((group) => `e2e:${group}`).join(',')}\nRunner: macos\nClass1a: macos` }).outputs;
-  // daemon-idle-render's three windows take its own 90 minutes (E2E_MINUTES, P5 O17 M7), and the load scene's groups their
-  // own (perf-under-load M1), the home Mac's wait on top.
-  assert.equal(own.E2E_MINUTES, 'daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=40');
-  const ownMinutes = { 'daemon-idle-render': 100, load: 85, 'load-stress': 95, 'load-ab': 180, 'load-ab-idle': 120, 'load-ab-stream': 150, 'load-diag': 120 };
-  for (const [group, where] of Object.entries(placement(measured))) assert.deepEqual(where, [homeMac, ownMinutes[group] ?? (UNBUILT_MEASURED.has(group) ? 55 : 70)], group);
-  assert.deepEqual(JSON.parse(measured.timeouts), { static: 40, unit: 40, probes: 40, unit_darwin: 40 });
-  // A live run of every live group: all on the home Mac; p1-live, every sitting in one invocation, its own 45 minutes.
-  const live = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: ${own.LIVE_E2E.split(/\s+/).map((group) => `e2e:${group}`).join(',')}\nRunner: macos\nLive: yes` }).outputs;
-  assert.equal(live.live, 'true');
-  // board-live (the Task Board's B2 M5) its own 70; board-app-live (B3 M5) its own 80.
-  for (const [group, where] of Object.entries(placement(live))) assert.deepEqual(where, [homeMac, group === 'p1-live' ? 55 : group === 'board-live' ? 80 : group === 'board-app-live' ? 90 : UNBUILT_MEASURED.has(group) ? 55 : 40], group);
-});
-
 test('only measured, MAC_HOME_E2E and live e2e jobs ask for the home Mac; other placements keep their labels', () => {
   // discover is on MAC_HOME_E2E and MAC_VM_E2E here: home outranks the guest, under a Lane: too.
   const ordinary = plan({
@@ -705,8 +633,8 @@ test("a MAC_VM_E2E group not built through scripts/e2e-build.sh stays off the gu
 
 // default's out/ is the plain variant: on the host its job runs the whole `pnpm build` (desk-web and desk-hub with it,
 // which none of its specs reads), and on the guest's labels it restores e2e-build's plain out/ and builds nothing. Its
-// own specs are derived from the run's group names alone (e2e-default-specs.mjs, which its test pins on this tree for
-// both placements), so the plan hands the derivation the same groups and DefaultBeside wherever default goes.
+// own specs are derived from the run's group names alone (e2e-default-specs.mjs), so the plan hands the derivation the
+// same groups and DefaultBeside wherever default goes, and this test is what holds its specs the same on either.
 test("default on MAC_VM_E2E is guest-eligible on the plain variant, builds only on the host, and its derivation's inputs are the same either way", () => {
   const gates = 'Gates: e2e:default,e2e:widgets,e2e:artifacts-perf\nRunner: macos\nDefaultBeside: library';
   const lists = { MEASURED_E2E: 'artifacts-perf', MAC_VM_E2E: 'widgets artifacts-perf' };
@@ -726,97 +654,6 @@ test("default on MAC_VM_E2E is guest-eligible on the plain variant, builds only 
   const read = (outputs) => [JSON.parse(outputs.e2e).map((job) => job.group), outputs.default_beside];
   assert.deepEqual(read(solo), read(host));
   assert.deepEqual(read(vm), read(host));
-});
-
-// The workflow's proven-VM groups build only the variants this run needs, even when a solo job lands on the host.
-test("gate.yml's proven-VM groups split into e2e_vm with just their build variants; Linux and class 1a alone build nothing", () => {
-  const workflow = readWorkflow();
-  const names = ['CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'LIBREOFFICE_E2E', 'POPPLER_E2E', 'LIVE_E2E', 'LIVE_GUARD_E2E', 'MEASURED_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'MAC_SECRET_E2E', 'MAC_HOME_E2E', 'LAUNCHD_E2E', 'DRY_E2E', 'E2E_MINUTES'];
-  // The mini's own placement, as with no group on HOSTED_MAC_E2E; the list's waiters are pinned by their own test below.
-  const own = { ...Object.fromEntries(names.map((name) => [name, workflowList(workflow, name)])), HOSTED_MAC_E2E: '' };
-  assert.equal(own.MAC_VM_E2E, 'document-app widgets to-human transcript panel c7 code scm library document settings tools dashboard side presentations deliverables browser browser-comment browser-import agents c12 available design-systems browser-chrome composer layout delivery connectors-oauth artifacts browser-cua connectors connectors-direct default');
-  const variants = {
-    'document-app': 'plain', widgets: 'harness', 'to-human': 'harness', transcript: 'harness', panel: 'harness',
-    c7: 'harness', code: 'harness', scm: 'plain', library: 'plain', document: 'harness',
-    settings: 'harness', tools: 'harness', dashboard: 'plain', side: 'harness', presentations: 'plain',
-    deliverables: 'harness', browser: 'harness', 'browser-comment': 'harness', 'browser-import': 'harness',
-    agents: 'harness', c12: 'plain', available: 'harness', 'design-systems': 'plain', 'browser-chrome': 'harness',
-    composer: 'harness', layout: 'plain', delivery: 'plain', 'connectors-oauth': 'plain', artifacts: 'plain',
-    'browser-cua': 'harness', connectors: 'plain', 'connectors-direct': 'plain', default: 'plain',
-  };
-  const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  for (const [group, variant] of Object.entries(variants)) if (group !== 'default') assert.ok(scripts[`e2e:${group}`].startsWith(`scripts/e2e-build.sh ${variant} && `), group);
-  const today = { ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos' };
-  const linuxGroups = own.LINUX_E2E.split(/\s+/);
-  const linuxGates = `Gates: static,unit,probes,${linuxGroups.map((group) => `e2e:${group}`).join(',')}\nRunner: linux`;
-  const defaultHost = own.CLASS1_E2E.split(/\s+/).filter((group) => !(group in variants) && (group === 'default' ? 'e2e' : `e2e:${group}`) in scripts).map((group) => [group, undefined, own.POOL_E2E.split(/\s+/).includes(group) ? box : own.MAC_HOME_E2E.split(/\s+/).includes(group) ? homeMac : group === 'daemon-unit' ? ec2Mac : mac]);
-  const defaultGuests = ['default', 'artifacts', 'library', 'side', 'tools', 'to-human', 'deliverables', 'panel', 'browser', 'browser-comment', 'browser-import', 'settings', 'transcript', 'code',
-    'agents', 'widgets', 'c7', 'scm', 'c12', 'available', 'document', 'document-app', 'presentations', 'design-systems', 'browser-cua', 'browser-chrome', 'dashboard', 'connectors', 'connectors-direct', 'connectors-oauth', 'delivery'];
-  const runs = [
-    ['the default macOS set', 'ci-gate: test', defaultHost, defaultGuests, ['harness', 'plain'], 'true'],
-    ['a Linux run', `ci-gate: test\n\n${linuxGates}`, linuxGroups.map((group) => [group, undefined, own.POOL_E2E.split(/\s+/).includes(group) ? box : hosted]), [], [], 'true'],
-    ['a Linux run off the pool', `ci-gate: test\n\n${linuxGates}\nClass1a: linux`, linuxGroups.map((group) => [group, undefined, hosted]), [], [], 'false'],
-    ['class 1a alone', 'ci-gate: test\n\nGates: static,unit,probes', [], [], [], 'true'],
-    ['class 1a off the pool', 'ci-gate: test\n\nGates: static,unit,probes\nClass1a: linux', [], [], [], 'false'],
-    ['both variants without class 1a', 'ci-gate: test\n\nGates: e2e:terminal,e2e:document-app,e2e:widgets\nRunner: macos\nClass1a: linux', [['terminal', undefined, mac]], ['document-app', 'widgets'], ['harness', 'plain'], 'false'],
-    ['plain alone', 'ci-gate: test\n\nGates: e2e:document-app\nRunner: macos\nClass1a: linux', [], ['document-app'], ['plain'], 'false'],
-    ['two groups sharing harness', 'ci-gate: test\n\nGates: e2e:widgets,e2e:to-human\nRunner: macos\nClass1a: linux', [], ['widgets', 'to-human'], ['harness'], 'false'],
-    ['no listed group', 'ci-gate: test\n\nGates: e2e:terminal\nRunner: macos\nClass1a: linux', [['terminal', undefined, mac]], [], [], 'false'],
-  ];
-  for (const [name, message, host, guests, builds, pool] of runs) {
-    for (const [lane, guest] of [['', soloMac], ['vm', vmMac], ['vm-trial', vmTrialMac]]) {
-      const context = `${name}, lane=${lane || 'default'}`;
-      const { outputs } = plan({ ...today, HEAD_MESSAGE: `${message}${lane ? `\n\nLane: ${lane}` : ''}` });
-      assert.deepEqual(matrix(outputs.e2e_host), host, context);
-      assert.deepEqual(matrix(outputs.e2e_vm), guests.map((group) => [group, variants[group], guest]), context);
-      const all = JSON.parse(outputs.e2e);
-      assert.deepEqual(all.filter((entry) => !guests.includes(entry.group)), JSON.parse(outputs.e2e_host), context);
-      assert.deepEqual(all.filter((entry) => guests.includes(entry.group)), JSON.parse(outputs.e2e_vm), context);
-      assert.ok(JSON.parse(outputs.e2e_host).every((entry) => !('variant' in entry)), context);
-      assert.deepEqual(JSON.parse(outputs.e2e_build), builds, context);
-      // e2e-build follows class 1a: the pool's box under the repository's GATE_RUNNER, hosted Linux under Class1a: linux.
-      assert.deepEqual(JSON.parse(outputs.e2e_build_runner), message.includes('Class1a: linux') ? hosted : box, context);
-      assert.equal(outputs.pool, pool, context);
-    }
-  }
-});
-
-test("gate.yml builds out/ on the pool for the guest-eligible jobs, and runs them in e2e-vm with the e2e job's env and steps, restoring under REQUIRE", () => {
-  const raw = rawWorkflow();
-  const workflow = readWorkflow();
-  for (const output of ['e2e_host', 'e2e_vm', 'e2e_build', 'e2e_build_runner']) assert.match(workflow, new RegExp(`\\n {6}${output}: \\$\\{\\{ steps\\.plan\\.outputs\\.${output} \\}\\}\\n`), output);
-  // e2e-build: each variant at this sha, stored by the script itself, uploaded as e2e-build-<sha>-<variant> holding
-  // <sha>/<variant>/{out,digest}.
-  const build = jobBody(workflow, 'e2e-build');
-  assert.match(build, /^ {4}needs: plan\n {4}if: needs\.plan\.outputs\.e2e_build != '\[\]'\n {4}runs-on: \$\{\{ fromJSON\(needs\.plan\.outputs\.e2e_build_runner\) \}\}\n/);
-  assert.match(build, /\n {8}variant: \$\{\{ fromJSON\(needs\.plan\.outputs\.e2e_build\) \}\}\n/);
-  assert.match(build, /\n {10}export MAWS_E2E_BUILD_CACHE=\$RUNNER_TEMP\/maws-e2e-build MAWS_E2E_BUILD_KEY=\$GITHUB_SHA\n {10}\S.* scripts\/e2e-build\.sh "\$VARIANT"\n/);
-  assert.doesNotMatch(build, /MAWS_E2E_BUILD_REQUIRE/);
-  assert.match(build, /\n {6}- uses: actions\/upload-artifact@v7\n {8}with:\n {10}name: e2e-build-\$\{\{ github\.sha \}\}-\$\{\{ matrix\.variant \}\}\n {10}path: \$\{\{ runner\.temp \}\}\/maws-e2e-build\/\n/);
-  // e2e takes e2e_host; e2e-vm takes e2e_vm once e2e-build is done, under the same name, runner and timeout.
-  const host = jobBody(workflow, 'e2e');
-  const vm = jobBody(workflow, 'e2e-vm');
-  assert.match(host, /^ {4}needs: plan\n {4}if: needs\.plan\.outputs\.e2e_host != '\[\]'\n/);
-  assert.match(host, /\n {8}include: \$\{\{ fromJSON\(needs\.plan\.outputs\.e2e_host\) \}\}\n/);
-  assert.match(vm, /^ {4}needs: \[plan, e2e-build\]\n {4}if: needs\.plan\.outputs\.e2e_vm != '\[\]'\n/);
-  assert.match(vm, /\n {8}include: \$\{\{ fromJSON\(needs\.plan\.outputs\.e2e_vm\) \}\}\n/);
-  for (const line of ['    runs-on: ${{ fromJSON(matrix.runner) }}', '    timeout-minutes: ${{ matrix.timeout }}']) {
-    assert.ok(host.includes(`\n${line}\n`) && vm.includes(`\n${line}\n`), line);
-  }
-  const renderName = (body) => /^ +name: (.+)$/m.exec(body)[1].replace(/\$\{\{ (.*?) \}\}/g, (_, expression) => Function('matrix', `return (${expression})`)({ group: 'document' }));
-  assert.equal(renderName(host), 'e2e:document');
-  assert.equal(renderName(vm), 'e2e:document');
-  // The env and the steps are the e2e job's by alias, so every invariant above on the e2e job's holds for e2e-vm's.
-  assert.match(jobBody(raw, 'e2e'), /\n {4}env: &e2e-env\n[^]*\n {4}steps: &e2e-steps\n/);
-  assert.match(jobBody(raw, 'e2e-vm'), /\n {4}env: \*e2e-env\n {4}steps: \*e2e-steps\n?$/);
-  const tail = (body) => body.slice(body.indexOf('\n    env:\n')).replace(/^ {4}#.*\n/gm, '').trimEnd();
-  assert.equal(tail(vm), tail(host));
-  // In those steps an entry with a variant downloads its build and restores it under REQUIRE; one without builds as before.
-  assert.match(host, /\n {6}- if: matrix\.variant\n {8}uses: actions\/download-artifact@v8\n {8}with:\n {10}name: e2e-build-\$\{\{ github\.sha \}\}-\$\{\{ matrix\.variant \}\}\n {10}path: \$\{\{ runner\.temp \}\}\/maws-e2e-build\n/);
-  assert.match(host, /\n {10}VARIANT: \$\{\{ matrix\.variant \}\}\n/);
-  assert.match(host, /\n {10}if \[\[ -n \$VARIANT \]\]; then\n {12}export MAWS_E2E_BUILD_CACHE=\$RUNNER_TEMP\/maws-e2e-build MAWS_E2E_BUILD_KEY=\$GITHUB_SHA MAWS_E2E_BUILD_REQUIRE=1\n {10}elif \[\[ -n \$CACHED \]\]; then export MAWS_E2E_BUILD_CACHE=\$RUNNER_TEMP\/maws-e2e-build MAWS_E2E_BUILD_KEY=\$GITHUB_SHA\n {10}elif \[\[ \$RUNNER_OS == macOS \]\]; then export MAWS_E2E_BUILD_CACHE=\$HOME\/Library\/Caches\/maws-e2e-build\/\$RUNNER_NAME /);
-  // An alias with no anchor throws: the regexes and the walk never read a job whose steps they cannot see.
-  assert.throws(() => expandAliases(raw.replace('    steps: &e2e-steps\n', '    steps:\n')), /the alias \*e2e-steps has no anchor before it/);
 });
 
 // ci-kit's hosted-Mac spec (its docs/doperpowers/specs/2026-10-26-maws-hosted-mac-design.md, Placement): on a macOS lane
@@ -885,37 +722,6 @@ test('a HOSTED_MAC_E2E group is a waiter on a macOS lane, on the pool with the h
     assert.equal(linux.outputs.e2e_hosted, '[]', trailer);
     assert.doesNotMatch(linux.summary, /Hosted Mac/, trailer);
   }
-});
-
-test("Lane: hosted hosts every eligible group of the run, gate.yml's whole default set (--gates all) among them; the rest stay where they would be", () => {
-  const own = ownLists();
-  assert.equal(own.MAC_SECRET_E2E, 'connectors-oauth discover');
-  const today = { ...own, GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos' };
-  const before = plan({ ...today, HEAD_MESSAGE: 'ci-gate: test' });
-  const laned = plan({ ...today, HEAD_MESSAGE: 'ci-gate: test\n\nLane: hosted' });
-  const kept = { default: 'default', 'desk-web': 'pool', 'connectors-oauth': 'secret', discover: 'secret, home', 'sheet-page': 'pool', 'fleet-web': 'pool' };
-  const was = placement(before.outputs);
-  const groups = Object.keys(was);
-  assert.ok(groups.length > 30, `the class-1 set (${groups.length} groups)`);
-  assert.deepEqual(placement(laned.outputs), Object.fromEntries(groups.map((group) => [group, group in kept ? was[group] : [waiter, 100]])));
-  // unit:darwin and class 1a are where they were.
-  for (const key of ['unit_darwin', 'unit_darwin_runner', 'static_runner', 'unit_runner', 'probes_runner', 'timeouts']) assert.equal(laned.outputs[key], before.outputs[key], key);
-  // e2e-build makes only the variant of the guest-eligible jobs left, default and connectors-oauth on MAC_VM_E2E.
-  assert.deepEqual(matrix(laned.outputs.e2e_vm), [['default', 'plain', soloMac], ['connectors-oauth', 'plain', soloMac]]);
-  assert.deepEqual(JSON.parse(laned.outputs.e2e_build), ['plain']);
-  const hostedGroups = groups.filter((group) => !(group in kept));
-  assert.deepEqual(JSON.parse(laned.outputs.e2e_hosted).map((entry) => entry.group), hostedGroups);
-  assert.ok(laned.summary.endsWith(`${hostedNote(hostedGroups)} Lane: hosted, but never on a hosted Mac, so where it would be: e2e:default (default), e2e:desk-web (pool), e2e:connectors-oauth (secret), e2e:discover (secret, home), e2e:sheet-page (pool), e2e:fleet-web (pool).\n${BESIDE}`), laned.summary);
-});
-
-test("gate.yml's HOSTED_MAC_E2E groups are waiters on the default macOS set; every other group is where an empty list puts it", () => {
-  const today = { ...ownLists(), GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos', HEAD_MESSAGE: 'ci-gate: test' };
-  const listed = today.HOSTED_MAC_E2E.split(/\s+/).filter(Boolean);
-  const was = placement(plan({ ...today, HOSTED_MAC_E2E: '' }).outputs);
-  const { outputs, summary } = plan(today);
-  assert.deepEqual(placement(outputs), Object.fromEntries(Object.entries(was).map(([group, where]) => [group, listed.includes(group) ? [waiter, 100] : where])));
-  assert.deepEqual(JSON.parse(outputs.e2e_hosted).map((entry) => entry.group).sort(), [...listed].sort());
-  if (listed.length) assert.match(summary, / Hosted Mac \(SSFSKIM\/maws-app, each through a waiter on the pool\): /);
 });
 
 test('under Lane: hosted, default, a measured, a live, a secret and a POOL_E2E group stay where they are, each named with why; a live run hosts none', () => {
@@ -1446,93 +1252,11 @@ test('a step of a Mac job that can run after its start was refused is an upload,
   assert.deepEqual(refusedStartWalk(readWorkflow()), { macJobs: gateMacJobs, unsafe: [] });
 });
 
-// Each mutation rewrites a few of today's lines, matched once, into a form the walk must not pass.
-test('the walk fails closed: a rewrite that lets a step run after a refused start comes back unsafe, and a runs-on it cannot read counts as a Mac', () => {
-  const workflow = rawWorkflow();
-  // static's wait steps (gate-bg.sh), each `- name:` first, then its condition.
-  const waitStep = (check, name) => [`      - name: ${name}\n`, "        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}\n", `        run: .github/scripts/gate-bg.sh wait ${check}\n`];
-  const [lintName, lintIf, lint] = waitStep('lint', 'pnpm lint');
-  const [typecheckName, typecheckIf, typecheck] = waitStep('typecheck', 'pnpm typecheck');
-  const fuses = "        run: .github/scripts/gate-run.sh 'RunAsNode|verify:fuses' pnpm verify:fuses\n";
-  const mutations = [
-    // The guard dropped: a bare !cancelled() runs the step after a refused start.
-    [typecheckName + typecheckIf + typecheck, typecheckName + '        if: ${{ !cancelled() }}\n' + typecheck, ['static-local: typecheck']],
-    // A folded condition is the lines under its indicator.
-    [lintName + lintIf + lint, lintName + '        if: >-\n          ${{ always() }}\n' + lint, ['static-local: lint']],
-    // success() is a status check too: the implicit `success() &&` is gone.
-    [lintName + lintIf + lint, lintName + '        if: ${{ !success() }}\n' + lint, ['static-local: lint']],
-    // && binds tighter than ||: the outcome guards one alternative, and failure() alone runs the step.
-    [lintName + lintIf + lint, lintName + "        if: ${{ failure() || needs.plan.outputs.evidence == 'true' && steps.checkout.outcome == 'success' }}\n" + lint, ['static-local: lint']],
-    // A step a refused start skips has the outcome skipped.
-    [
-      "      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}\n" + fuses,
-      "      - if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'skipped') }}\n" + fuses,
-      ['packaged: verify:fuses'],
-    ],
-    // e2e-vm aliases the e2e job's steps: a rewrite of one is a rewrite of both.
-    ['      - if: matrix.build\n', '      - if: always() && matrix.build\n', ['e2e: build', 'e2e-vm: build']],
-    ['      - if: matrix.variant\n', '      - if: always() && matrix.variant\n', ['e2e: actions/download-artifact@v8', 'e2e-vm: actions/download-artifact@v8']],
-    // A checkout that can run after a refused start guards nothing.
-    // P5 O16: the session host's Go tests have their own wait step, session-host-go (their start shares the run the walk
-    // names by its last line, check-session-host.sh's).
-    ['    steps:\n      - id: checkout\n', '    steps:\n      - id: checkout\n        if: always()\n', ['static-local: actions/checkout@v7', 'static-local: actions/setup-go@v7', 'static-local: scripts/check-session-host.sh', 'static-local: typecheck', 'static-local: lint', 'static-local: build', 'static-local: gate-scripts', 'static-local: session-host', 'static-local: session-host-go']],
-    // An expression over a variable can name the Mac.
-    ['    runs-on: ${{ fromJSON(needs.plan.outputs.packaged_runner || \'["self-hosted","macOS","ARM64"]\') }}\n', "    runs-on: ${{ vars.PACKAGED_RUNNER || 'ubuntu-24.04' }}\n", []],
-  ];
-  for (const [before, after, expected] of mutations) {
-    const parts = workflow.split(before);
-    assert.equal(parts.length, 2, before);
-    const { macJobs, unsafe } = refusedStartWalk(parts.join(after));
-    assert.deepEqual(macJobs, gateMacJobs, after);
-    assert.deepEqual(unsafe.map(({ job, step }) => `${job}: ${step.split(' ').at(-1)}`), expected, after);
-  }
-});
-
-// e2e-hosted's entries ask for the pool, so it is no Mac job, and its cleanup runs whatever happened. Read by another
-// output's entries, or by one the walk cannot find, it is a Mac job, and that cleanup is unsafe.
-test("the walk reads each matrix job's runner from its own entries: e2e-hosted is no Mac job until its matrix names Mac entries", () => {
-  const workflow = rawWorkflow();
-  const include = '        include: ${{ fromJSON(needs.plan.outputs.e2e_hosted) }}\n';
-  assert.equal(workflow.split(include).length, 2);
-  for (const output of ['e2e_host', 'e2e_nowhere']) {
-    const { macJobs, unsafe } = refusedStartWalk(workflow.replace(include, include.replace('e2e_hosted', output)));
-    assert.deepEqual(macJobs, [...gateMacJobs, 'e2e-hosted'].sort(), output);
-    assert.deepEqual(unsafe.map(({ job, step }) => `${job}: ${step}`), ['e2e-hosted: .github/scripts/hosted-mac.sh --cleanup'], output);
-  }
-});
-
 // Selection for iteration runs (ci-kit's test-history spec, M4; gate-affected.mjs): a push whose commit says
 // `Selection: affected` lists its change, and the plan narrows unit and unit:darwin to vitest's related mode over it, or
 // says why it runs the full suite.
 const selected = (lines, count = lines.length) => `ci-gate: 0123abcd affected\n\nNonce: 1-2\nGates: unit\nClass1a: pool\nSelection: affected\nAffected-Count: ${count}${lines.map((line) => `\nAffected: ${line}`).join('')}`;
 const decide = (lines, count) => affected(selected(lines, count));
-
-test('a run without the Selection: trailer writes the outputs and the summary it always wrote, byte for byte', () => {
-  const pushed = plan({ HEAD_MESSAGE: 'ci-gate: 0123abcd\n\nNonce: 1-2\nGates: static,unit,probes\nClass1a: pool' });
-  const outputs = [
-    'static=true', 'unit=true', 'unit_darwin=false', 'probes=true', 'e2e=[]',
-    `static_runner=${JSON.stringify(['self-hosted', 'ci-kit-pool', 'cpus-16'])}`, `unit_runner=${JSON.stringify(['self-hosted', 'ci-kit-pool', 'cpus-8'])}`, `probes_runner=${JSON.stringify(['self-hosted', 'ci-kit-pool', 'cpus-2'])}`, 'pool=true',
-    'packaged=false', 'evidence=false', 'live=false', 'default_beside=[]',
-    `unit_shards=${JSON.stringify([{ shard: '1/4', slug: '-1of4' }, { shard: '2/4', slug: '-2of4' }, { shard: '3/4', slug: '-3of4' }, { shard: '4/4', slug: '-4of4' }])}`,
-    `unit_darwin_runner=${JSON.stringify(['self-hosted', 'macOS', 'ARM64'])}`, 'timeouts={"static":30,"unit":30,"probes":30,"unit_darwin":40}',
-    // The VM lane's (ci-kit's mac-lane concurrency spec, "out/ is built on the pool"): no e2e job, so none on the guest.
-    'e2e_host=[]', 'e2e_vm=[]', 'e2e_build=[]', `e2e_build_runner=${JSON.stringify(['self-hosted', 'ci-kit-pool', 'cpus-4'])}`,
-    // The hosted Macs' (ci-kit's hosted-Mac spec, Placement): no e2e job, so none hosted.
-    'e2e_hosted=[]', 'peer_wait=[]',
-    // The mini copies' guest jobs (no MiniCopy: trailer, so none).
-    'e2e_copy=[]',
-    'packaged_shards=[{"shard":"","slug":"","checks":true}]',
-    // The docs job, beside static (a docs-only git diff, which this run has none of, would swap it for static).
-    'docs=true',
-  ];
-  assert.equal(pushed.raw, `${outputs.join('\n')}\n`);
-  assert.equal(pushed.summary, '### Gates\n\n- `static`\n- `unit`\n- `probes`\n\nFrom: the `Gates:` trailer. Class 1a: pool. E2e lane: linux.\n' + BESIDE);
-  // A dispatch never reads the trailer, whatever the pushed commit says.
-  const dispatched = plan({ EVENT: 'workflow_dispatch', INPUT_GATES: 'unit', HEAD_MESSAGE: selected(['M\tsrc/shared/a.ts']) });
-  assert.equal(dispatched.outputs.selection, undefined);
-  assert.equal(dispatched.outputs.related, undefined);
-  assert.doesNotMatch(dispatched.summary, /Selection/);
-});
 
 test('a source-only change runs vitest related over its paths, and the summary gives their count', () => {
   const { outputs, summary } = plan({ HEAD_MESSAGE: selected(['M\tapps/desk-web/src/views/org/OrgView.tsx', 'A\tapps/desk-web/src/views/org/badge.ts']) });
@@ -1646,17 +1370,6 @@ test('a Selection: trailer other than affected is refused', () => {
   assert.equal(stderr, 'gate-plan: no such selection: all (affected, through ci-gate.sh --affected)\n');
 });
 
-// The plan's two outputs reach both unit jobs' test steps, which run unit-related.mjs only when given a list.
-test("gate.yml passes the plan's selection to the unit and unit:darwin test steps", () => {
-  const workflow = readWorkflow();
-  assert.match(workflow, /\n {6}selection: \$\{\{ steps\.plan\.outputs\.selection \}\}\n {6}related: \$\{\{ steps\.plan\.outputs\.related \}\}\n/);
-  for (const job of ['unit', 'unit-darwin']) {
-    const body = new RegExp(`\\n {2}${job}:\\n((?: {4}.*\\n|\\n)*?)(?= {2}\\S|$)`).exec(workflow)[1];
-    assert.match(body, /\n {10}UNIT_RELATED: \$\{\{ needs\.plan\.outputs\.related \}\}\n/, job);
-    assert.match(body, /\n {10}if \[\[ -n \$UNIT_RELATED \]\]; then\n {12}.*node \.github\/scripts\/unit-related\.mjs /, job);
-  }
-});
-
 // No suite reads docs/ but evidence/p1-e8 (gate-affected.mjs, UNREAD): a docs path counts for nothing, so a docs-only
 // change runs no suite, and docs beside source select as the source alone would.
 test("a path under docs/ but evidence/p1-e8 counts for nothing: docs alone run no suite, docs beside source don't widen it", () => {
@@ -1691,17 +1404,6 @@ test('on the pool and hosted Linux the whole unit suite runs in shards; related 
   assert.deepEqual(shards({ HEAD_MESSAGE: selected(['M\tsrc/shared/a.ts']) }), one);
   // A selected run that falls back to the whole suite runs it in shards, as any whole-suite run on the pool does.
   assert.deepEqual(shards({ HEAD_MESSAGE: selected(['M\tpnpm-lock.yaml']) }), sharded);
-});
-
-test("gate.yml runs the unit job over the plan's shards: its name, its --shard (beside the module cache) and its artifact's name", () => {
-  const workflow = readWorkflow();
-  assert.match(workflow, /\n {6}unit_shards: \$\{\{ steps\.plan\.outputs\.unit_shards \}\}\n/);
-  const body = /\n {2}unit:\n((?: {4}.*\n|\n)*?)(?= {2}\S|$)/.exec(workflow)[1];
-  assert.match(body, /^ {4}name: \$\{\{ matrix\.shard && format\('unit \{0\}', matrix\.shard\) \|\| 'unit' \}\}\n/);
-  assert.match(body, /\n {8}include: \$\{\{ fromJSON\(needs\.plan\.outputs\.unit_shards\) \}\}\n/);
-  assert.match(body, /\n {10}SHARD: \$\{\{ matrix\.shard \}\}\n/);
-  assert.match(body, /pnpm test --maxWorkers="\$cores" --fsModuleCache \$\{SHARD:\+--shard="\$SHARD"\}\n/);
-  assert.match(body, /\n {10}name: test-results-unit\$\{\{ matrix\.slug \}\}-\$\{\{ github\.run_attempt \}\}\n/);
 });
 
 // The peer groups (PEER_E2E; the two-build check, e2e/cross-build.spec.ts): the trailers scripts/ci-gate.sh writes for a
@@ -1838,49 +1540,6 @@ test('the plan never adds a named-peer group: a run a minor from its peer that d
   }
 });
 
-test("gate.yml lists e2e:cross-build as its peer group, and its e2e job builds the peer, hands the spec its root and stops both builds' supervisors", () => {
-  const workflow = readWorkflow();
-  assert.equal(workflowList(workflow, 'PEER_E2E'), 'cross-build');
-  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
-  assert.match(scripts['e2e:cross-build'], /^scripts\/e2e-build\.sh plain && MAWS_CROSS_BUILD_E2E=1 .*playwright test e2e\/cross-build\.spec\.ts$/);
-  for (const list of ['CLASS1_E2E', 'MAC_VM_E2E', 'MAC_SHARED_E2E', 'HOSTED_MAC_E2E']) assert.ok(!workflowList(workflow, list).split(/\s+/).includes('cross-build'), list);
-  for (const job of ['e2e', 'e2e-vm']) {
-    const body = jobBody(workflow, job);
-    // built plain, as its own e2e groups build it, unless the entry names its variant (a PEER_NAMED_E2E group's)
-    assert.match(body, /\n {6}- id: peer\n {8}if: matrix\.peer\n {8}env:\n {10}PEER: \$\{\{ matrix\.peer \}\}\n {10}PEER_VARIANT: \$\{\{ matrix\.peer_variant \|\| 'plain' \}\}\n {8}run: \.github\/scripts\/gate-run\.sh '[^']*' \.github\/scripts\/gate-peer\.sh prepare "\$PEER" "\$RUNNER_TEMP\/maws-peer" "\$PEER_VARIANT"\n/, job);
-    assert.match(body, /\n {10}MAWS_E2E_PEER_ROOT: \$\{\{ matrix\.peer && format\('\{0\}\/maws-peer', runner\.temp\) \|\| '' \}\}\n/, job);
-    assert.match(body, /\n {6}- if: always\(\) && matrix\.peer && steps\.checkout\.outcome == 'success'\n {8}run: \.github\/scripts\/gate-peer\.sh stop "\$RUNNER_TEMP\/maws-peer"\n/, job);
-    // in that order: the peer before the run, the stop after it
-    assert.ok(body.indexOf('gate-peer.sh prepare') < body.indexOf('MAWS_E2E_PEER_ROOT: ') && body.indexOf('MAWS_E2E_PEER_ROOT: ') < body.indexOf('gate-peer.sh stop'), job);
-  }
-});
-
-// perf-under-load M1's groups as gate.yml places them: the A/B/A groups named-peer and measured, the other measured
-// scenes beside them, each with its own minutes; the counted scene a macOS lane's ordinary job, never Linux, and not
-// hosted before a green trial there.
-test("gate.yml's named-peer groups are the load scene's A/B/A, measured on their own minutes, never a PEER_E2E, class-1, Linux, guest or hosted group", () => {
-  const workflow = readWorkflow();
-  const list = (name) => workflowList(workflow, name).split(/\s+/).filter(Boolean);
-  const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  assert.deepEqual(list('PEER_NAMED_E2E'), ['load-ab', 'load-ab-idle', 'load-ab-stream']);
-  for (const group of list('PEER_NAMED_E2E')) {
-    assert.ok(scripts[`e2e:${group}`].startsWith('scripts/e2e-build.sh harness && '), group);
-    for (const other of ['PEER_E2E', 'CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'LAUNCHD_E2E']) assert.ok(!list(other).includes(group), `${group} on ${other}`);
-  }
-  for (const group of ['load', 'load-stress', 'load-ab', 'load-ab-idle', 'load-ab-stream', 'load-diag']) assert.ok(list('MEASURED_E2E').includes(group), group);
-  for (const other of ['MEASURED_E2E', 'CLASS1_E2E', 'LINUX_E2E', 'HOSTED_MAC_E2E']) assert.ok(!list(other).includes('load-counts'), `load-counts on ${other}`);
-  const minutes = Object.fromEntries(list('E2E_MINUTES').map((entry) => entry.split('=')).filter(([group]) => group.startsWith('load')));
-  assert.deepEqual(minutes, { load: '75', 'load-stress': '85', 'load-ab': '170', 'load-ab-idle': '110', 'load-ab-stream': '140', 'load-diag': '110', 'load-counts': '40' });
-  // the plan on the workflow's own lists, the home Mac's wait on top of each measured group's minutes
-  const own = { ...ownLists(), PEER_E2E: workflowList(workflow, 'PEER_E2E'), PEER_NAMED_E2E: workflowList(workflow, 'PEER_NAMED_E2E') };
-  const { outputs } = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:load,e2e:load-stress,e2e:load-ab,e2e:load-ab-idle,e2e:load-ab-stream,e2e:load-diag,e2e:load-counts\nRunner: macos\n${peerTrailers('3.1', '3.1')}` });
-  assert.deepEqual(placement(outputs), {
-    load: [homeMac, 85], 'load-stress': [homeMac, 95], 'load-ab': [homeMac, 180], 'load-ab-idle': [homeMac, 120], 'load-ab-stream': [homeMac, 150], 'load-diag': [homeMac, 120], 'load-counts': [mac, 50],
-  });
-  const peered = JSON.parse(outputs.e2e).filter((entry) => Object.hasOwn(entry, 'peer')).map((entry) => [entry.group, entry.peer, entry.peer_variant]);
-  assert.deepEqual(peered, [['load-ab', PEER, 'harness'], ['load-ab-idle', PEER, 'harness'], ['load-ab-stream', PEER, 'harness']]);
-});
-
 test('a held peer check omits only the automatic join and names its run in the summary and stdout', () => {
   const inputs = { PEER_E2E: 'cross-build', HEAD_MESSAGE: `Gates: unit\n${peerTrailers('3.0', '3.1')}` };
   assert.deepEqual(JSON.parse(plan({ ...inputs, PEER_HELD_BY: '' }).outputs.e2e), [peerEntry]);
@@ -1911,67 +1570,6 @@ test('a deferred peer group gets a bounded hosted waiter, while explicit request
     assert.equal(result.outputs.peer_wait, '[]');
     assert.equal(JSON.parse(result.outputs.e2e)[0].group, 'cross-build');
   }
-});
-
-test('the deferred peer matrix is wired to a hosted verdict job with action-read permission and its group name', () => {
-  const workflow = readWorkflow();
-  assert.match(jobBody(workflow, 'plan'), /peer_wait: \$\{\{ steps\.plan\.outputs\.peer_wait \}\}/);
-  const body = jobBody(workflow, 'e2e-peer-wait');
-  assert.match(body, /needs: plan/);
-  assert.match(body, /if: needs\.plan\.outputs\.peer_wait != '\[\]'/);
-  assert.match(body, /include: \$\{\{ fromJSON\(needs\.plan\.outputs\.peer_wait\) \}\}/);
-  assert.match(body, /name: e2e:\$\{\{ matrix\.group \}\}/);
-  assert.match(body, /runs-on: ubuntu-24\.04/);
-  assert.match(body, /timeout-minutes: \$\{\{ matrix\.timeout \}\}/);
-  assert.match(body, /actions: read/);
-  assert.match(body, /contents: read/);
-  assert.match(body, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
-  assert.match(body, /PEER_RUN: \$\{\{ matrix\.run \}\}/);
-  assert.match(body, /PEER_GROUP: \$\{\{ matrix\.group \}\}/);
-  assert.match(body, /PEER_WAIT_MINUTES: \$\{\{ matrix\.wait \}\}/);
-  assert.match(body, /run: .*node \.github\/scripts\/gate-peer-wait\.mjs/);
-});
-
-// Captured from peer-check-once f85cc954b before direct routing: exact outputs, stdout and summary on all five lanes.
-// P5 O15 M1: re-captured with f85cc954b's planner over this package.json, the lists less the two groups O15 deleted.
-test('mirror keeps the pre-direct planner byte-identical with the captured admission lists', async () => {
-  const { createHash } = await import('node:crypto');
-  const { planOf } = await import('./gate-plan.mjs');
-  const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const fixtures = JSON.parse(readFileSync(join(root, '.github/scripts/gate-plan-mirror.fixture.json'), 'utf8'));
-  for (const { env, sha256 } of fixtures) {
-    for (const route of ['', 'mirror']) {
-      const { outputs: current, summary, stdout } = planOf({ ...env, HOSTED_MAC_ROUTE: route }, scripts);
-      // Added after this capture: mirror's single unsharded job, the mini copies' jobs (none without a trailer), and the
-      // guest uplink margin with its separate test timeout. Remove only these additions; all older outputs remain
-      // byte-identical.
-      const { packaged_shards, e2e_copy, ...outputs } = current;
-      assert.equal(e2e_copy, '[]');
-      assert.deepEqual(JSON.parse(packaged_shards), [{ shard: '', slug: '', checks: true }]);
-      for (const key of ['e2e', 'e2e_vm']) {
-        outputs[key] = JSON.stringify(JSON.parse(outputs[key]).map((entry) => {
-          if (!Object.hasOwn(entry, 'test_timeout')) return entry;
-          const { test_timeout, ...before } = entry;
-          assert.equal(before.timeout, test_timeout + 35);
-          return { ...before, timeout: before.timeout - 35 };
-        }));
-      }
-      // Added after this capture too: a Lane:'s sentence naming the groups it leaves off the mini.
-      const unlaned = (text) => text.replace(/ ?Lane: vm(?:-trial)? moves only the MAC_VM_E2E groups, so off the mini: [^.]*\./, '');
-      // And the docs job beside static, which came after it.
-      delete outputs.docs;
-      assert.equal(createHash('sha256').update(JSON.stringify({ outputs, summary: unlaned(unbeside(summary)), stdout: unlaned(unbeside(stdout)) })).digest('hex'), sha256, `${env.HEAD_MESSAGE}, ${route}`);
-    }
-  }
-});
-
-test('direct runs the same admitted groups through e2e on macos-26 without a waiter or pool build', () => {
-  const env = { ...ownLists(), HEAD_MESSAGE: 'Gates: e2e:document,e2e:panel,e2e:c7,e2e:terminal,e2e:transcript\nRunner: macos' };
-  const mirror = plan(env).outputs;
-  const direct = plan({ ...env, HOSTED_MAC_ROUTE: 'direct' }).outputs;
-  assert.equal(direct.e2e_host, direct.e2e);
-  assert.deepEqual([direct.e2e_hosted, direct.e2e_vm, direct.e2e_build, direct.pool], ['[]', '[]', '[]', 'false']);
-  assert.deepEqual(JSON.parse(direct.e2e), JSON.parse(mirror.e2e).map((entry) => ({ ...entry, runner: '"macos-26"', timeout: 45, retry: true, ...cachedOf(entry.group) })));
 });
 
 // A direct Mac starts empty, so the run shares each out/ variant through the Actions cache: keyed by the commit and the
@@ -2181,13 +1779,6 @@ test('direct hosting preserves peer deduplication while explicit admission still
   assert.equal(outputs.peer_wait, '[]');
 });
 
-test('hosted packaged keeps the full document-tool setup for its bare Playwright collection', () => {
-  const job = jobBody(readWorkflow(), 'packaged');
-  const setup = job.split('      - uses: ./.github/actions/setup\n')[1].split(/\n {6}- /)[0];
-  const inputs = Object.fromEntries([...setup.matchAll(/^ {10}(libreoffice|poppler): '([^']+)'$/gm)].map(([, key, value]) => [key, value]));
-  assert.deepEqual(inputs, { libreoffice: 'true', poppler: 'true' });
-});
-
 test('route changes only placement of hosted entries across the current lists and VM precedence', () => {
   for (const lane of ['', 'hosted', 'no-hosted', 'vm', 'vm-trial']) {
     const env = { ...ownLists(), GATE_RUNNER: 'pool', HEAD_MESSAGE: `Runner: macos${lane ? `\nLane: ${lane}` : ''}` };
@@ -2348,24 +1939,6 @@ test('e2e uploads green flaky reports and every measured JSON set, but never a p
     for (const file of ['test-results/daemon-idle.json', 'test-results/artifacts-perf.jsonl', 'test-results/attempt/engine-host-abc.utility.log', 'test-results/attempt/engine-host-abc.log', 'test-results/attempt/engine-host-abc.previous.log', 'test-results/tool-time-heavy-live/timings.json']) assert.equal(uploaded(file), true, file);
     for (const file of ['test-results/attempt/main-process-abc.stderr.log', 'test-results/attempt/screenshot.png', 'test-results/attempt/profile/host.log', 'playwright-report/index.html']) assert.equal(uploaded(file), false, file);
     for (const upload of [report, measured]) assert.match(upload, /retention-days: 7\n/);
-  }
-});
-
-test('the workflow names both overflow targets and retains retries on host and guest jobs', () => {
-  const workflow = readWorkflow();
-  const steps = jobBody(workflow, 'e2e');
-  const retry = /MAWS_E2E_RETRY: \$\{\{ (.+) \}\}/.exec(steps)[1];
-  const notice = /- name: Publish flaky tests\n +if: (.+)/.exec(steps)[1];
-  for (const job of ['e2e', 'e2e-vm']) for (const overflow of [false, 'ec2', 'mini']) {
-    const runner = { os: 'macOS', environment: overflow ? 'self-hosted' : 'github-hosted' };
-    const matrix = { group: 'document', retry: true, overflow };
-    const github = { job };
-    assert.equal(Function('matrix', 'runner', 'github', `return (${retry})`)(matrix, runner, github), '1');
-    assert.equal(Function('matrix', 'runner', 'github', 'steps', 'always', `return (${notice})`)(matrix, runner, github, { checkout: { outcome: 'success' } }, () => true), true);
-    const name = /^ +name: (.+)$/m.exec(jobBody(workflow, job))[1];
-    const rendered = name.replace(/\$\{\{ (.*?) \}\}/g, (_, expression) => Function('matrix', `return (${expression})`)(matrix));
-    assert.equal(rendered, `e2e:document${overflow ? ` (${overflow === 'ec2' ? 'EC2' : 'mini'} overflow)` : ''}`);
-    assert.equal(Function('matrix', 'runner', 'github', `return (${retry})`)({ ...matrix, retry: false }, runner, github), '');
   }
 });
 

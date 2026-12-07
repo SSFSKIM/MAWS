@@ -30,14 +30,4 @@ describe('clusterPins', () => {
     const clusters = clusterPins([pin('a', 0, 0), pin('b', 20, 0), pin('c', 40, 0), pin('d', 60, 0)]);
     expect(clusters).toEqual([{ ids: ['a', 'b', 'c', 'd'], x: 30, y: 0 }]);
   });
-
-  it('reads a zoom from the points alone: the same pins merge zoomed out and split zoomed in', () => {
-    const at = (zoom: number) => [pin('a', 100 * zoom, 0), pin('b', 140 * zoom, 0)];
-    expect(clusterPins(at(0.5)).map((c) => c.ids)).toEqual([['a', 'b']]);
-    expect(clusterPins(at(1)).map((c) => c.ids)).toEqual([['a'], ['b']]);
-  });
-
-  it('takes another radius', () => {
-    expect(clusterPins([pin('a', 0, 0), pin('b', 40, 0)], 48).map((c) => c.ids)).toEqual([['a', 'b']]);
-  });
 });

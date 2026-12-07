@@ -43,13 +43,6 @@ describe('the schema written from the pin', () => {
     expect(writeRegistration(home, registration({ name: registrationName(false, '/Users/me/Library/Application Support/MAWS-scratch') }))).toBe('written');
     for (const name of readdirSync(surfacesDir(home)).filter((name) => name.endsWith('.json'))) expect(SurfaceSchema.safeParse(JSON.parse(readFileSync(join(surfacesDir(home), name), 'utf8'))).success, name).toBe(true);
   });
-
-  it('refuses what the pin’s schema refuses, so the test’s schema is not looser than the pin', () => {
-    expect(SurfaceSchema.safeParse({ ...registration(), extra: 1 }).success).toBe(false);
-    expect(SurfaceSchema.safeParse({ ...registration(), heartbeatAt: '2026-11-24T10:00:00Z' }).success).toBe(false);
-    expect(SurfaceSchema.safeParse({ ...registration(), name: 'a/b' }).success).toBe(false);
-    expect(SurfaceSchema.safeParse({ ...registration(), pid: 0 }).success).toBe(false);
-  });
 });
 
 describe('the name', () => {

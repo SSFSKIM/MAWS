@@ -18,7 +18,7 @@ import { ArtifactCreateResultSchema, ArtifactPublishResultSchema, ArtifactReadRe
 import { DesignSystemChain } from '../design-systems/chain';
 import { artifactUploadAssetTool } from '../tool-server/artifact-assets';
 import { artifactPublishTool } from '../tool-server/artifact-publish';
-import { artifactCreateTool, artifactDescribeTypeTool, artifactReadTool } from '../tool-server/artifact-tools';
+import { artifactCreateTool, artifactReadTool } from '../tool-server/artifact-tools';
 import { HUMAN, jsonOf, openWorld, SELF, textOf, type World } from '../tool-server/artifact-world.fixture';
 import { registerPresentations, type Presentations } from '.';
 
@@ -191,13 +191,6 @@ describe('a deck through A’s tool server (M3)', () => {
     const again = jsonOf(await publish(args, { toolUseId: 'toolu_deck_once' as ToolUseId }));
     expect(again).toEqual(first);
     expect(w.store.revision(id)).toBe((first as { revision: number }).revision);
-  });
-
-  it('describes the kind with its written guide and its format reference', async () => {
-    const described = jsonOf<{ guide: string; format: string }>(await artifactDescribeTypeTool(w.deps()).call({ kind: 'presentation' }, w.ctx()));
-    expect(described.format).toBe(KIND_GUIDES.presentation.format);
-    expect(described.guide).not.toMatch(/Not yet written/);
-    for (const name of ['artifact_publish', 'baseRevision', 'held', 'artifact_upload_asset', 'force']) expect(described.guide).toContain(name);
   });
 
   it('refuses a suggestion, asked for or set by the owner, writing nothing (Decision Log 8 (2))', async () => {

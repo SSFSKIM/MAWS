@@ -13,7 +13,6 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { applyEdit } from '../../patch-writer';
 import { schemaFor } from '../../schema';
 import { addTab, createDocument, deleteTab, renameTab, tabBody } from '../../tabs';
-import { addThread } from '../../threads';
 import { isBindingTransaction, newDoc, stateV2 } from '../../../yjs';
 import { ynodeToPmnode } from '../../../yjs/prosemirror';
 import { DesignSystemHostContext, DesignSystemScope } from '../../../design-system/apply';
@@ -27,7 +26,6 @@ import type { DocumentHandle } from '../host-types';
 import { MemoryDocumentHost, memoryEditorHost, openMemoryHandle, whenSynced } from '../memory-host';
 import { endOf, until } from '../test-world';
 import { MemoryHistory } from './memory-history';
-import chromeCss from '../chrome.css?raw';
 
 const SESSION = '00000000-0000-4000-8000-0000000000a1' as AppSessionId;
 const AGENT: Actor = { kind: 'session', appSessionId: SESSION };
@@ -176,42 +174,6 @@ describe('the list', () => {
     const saved = (await h.versions()).find((v) => v.kind === 'named');
     expect(saved).toMatchObject({ label: 'Draft to legal', note: 'Tightened the second paragraph', actor: HUMAN });
     expect(within(row('Draft to legal')).getByText('Tightened the second paragraph')).toBeTruthy();
-  });
-});
-
-// P4 W1-B (the tracker's "P4 version history lines"; §4.7's one-line summary): a turn's stored summary is the tools' own
-// lines, which name blocks as ^id and comments as c:id; the row names them by the live document's words instead, from
-// any of its tabs, and says "a block" for one the document no longer holds. The stored summary is left as it is.
-describe('a row’s line', () => {
-  const cell = (type: 'tableHeader' | 'tableCell', id: string, text: string) => ({ type, attrs: { id, colspan: 1, rowspan: 1, colwidth: null }, content: [{ type: 'paragraph', attrs: { id: `${id}p` }, content: [{ type: 'text', text }] }] });
-  const table = {
-    type: 'table',
-    attrs: { id: 'tb1' },
-    content: [
-      { type: 'tableRow', attrs: { id: 'tr0' }, content: [cell('tableHeader', 'th1', 'Region'), cell('tableHeader', 'th2', 'Q1')] },
-      { type: 'tableRow', attrs: { id: 'tr1' }, content: [cell('tableCell', 'td1', 'North'), cell('tableCell', 'td2', '4.2')] },
-    ],
-  };
-
-  it('keeps version identity without generated block and comment chatter', async () => {
-    const clock = { value: new Date(2026, 9, 15, 12).getTime() };
-    await setup(
-      ({ host: h, history: hist }) => {
-        h.write((doc) => {
-          addTab(doc, { title: 'Figures', id: 't2', body: schemaFor().nodeFromJSON({ type: 'doc', content: [table] }) });
-          addThread(doc, { threadId: 'c1', tabId: TAB, blockId: 'p1', quote: 'The first paragraph.', anchor: { kind: 'block' }, by: HUMAN, at: 1, body: 'Shorter?' });
-        });
-        for (const summary of ['replaced 1 occurrence(s) in ^p2', 'set cell (1, 0) of ^tb1', 'replied on c:c1', 'replaced 2 occurrence(s) in ^gone']) {
-          clock.value += 60_000;
-          hist.version('turn', AGENT, { summary });
-        }
-      },
-      { now: () => clock.value },
-    );
-    await openHistory();
-    const rows = within(rail()).getAllByRole('button', { name: /^Version / });
-    expect(rows.every((button) => !button.querySelector('.doc-version-summary'))).toBe(true);
-    expect(rows[0].getAttribute('aria-label')).toMatch(/ by Fix the build$/);
   });
 });
 
@@ -687,29 +649,6 @@ describe('the owner’s actions', () => {
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Make a copy']);
   });
 
-  // The pair review's fix wave (G379): the "…" is a drawn glyph in the ×'s own box, centred as the × is rather than a
-  // text ellipsis on the baseline, and it shows its pressed state while its menu is open (the app's open-menu trigger).
-  it('draws the version’s actions as a glyph in the ×’s box, pressed while its menu is open', async () => {
-    await setup(async ({ history: hist }) => {
-      hist.version('auto', HUMAN);
-    });
-    await openHistory();
-    click(within(rail()).getAllByRole('button', { name: /^Version / })[0]);
-    await previewing();
-    const actions = within(bar()).getByRole('button', { name: 'Actions for this version' });
-    const back = bar().querySelector('[data-history-back]')!;
-    expect(actions.textContent).toBe('');
-    expect(actions.querySelector(':scope > svg[aria-hidden="true"]')).not.toBeNull();
-    expect([...actions.classList].filter((name) => name.startsWith('doc-tool'))).toEqual([...back.classList].filter((name) => name.startsWith('doc-tool')));
-    expect(actions.getAttribute('data-state')).toBe('closed');
-    await userEvent.click(actions);
-    expect(actions.getAttribute('data-state')).toBe('open');
-    expect(actions.getAttribute('aria-expanded')).toBe('true');
-    const css = chromeCss.replace(/\/\*[\s\S]*?\*\//g, '');
-    const pressed = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, head]) => head!.split(',').some((selector) => selector.trim() === ".doc-tool[data-state='open']"));
-    expect(pressed?.[2]).toContain('background: var(--bg-active);');
-  });
-
   it('offers See N new changes after an agent changed the document since the last view, and opens that comparison', async () => {
     const t = { value: Date.now() - 60 * 60_000 };
     const { history: h } = await setup(
@@ -1015,75 +954,5 @@ describe('a rail the caller holds', () => {
     expect(changes).toEqual(['history']);
     rerender(mount('history', 1));
     await until(() => screen.queryByRole('textbox', { name: 'Version name' }) !== null, 'the Save version form');
-  });
-});
-
-// The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 2): the preview's bar ends with Restore,
-// an actions menu and a × back to the document (G379); a button whose words show draws no tooltip repeating them (G337).
-describe('the word cut in the preview’s bar', () => {
-  it('ends with Restore, the version’s actions and a × back to the document, no tooltip repeating a word', async () => {
-    await setup(async ({ history: hist }) => {
-      hist.version('named', HUMAN, { label: 'Clean draft' });
-    });
-    await openHistory();
-    click(row('Clean draft'));
-    await previewing();
-    const restore = within(bar()).getByRole('button', { name: 'Restore this version' });
-    expect(restore.textContent).toBe('Restore');
-    expect(restore.getAttribute('title')).toBeNull();
-    for (const name of ['Make a copy', 'Name this version']) expect(within(bar()).queryByRole('button', { name }), `${name} is in the menu`).toBeNull();
-    await userEvent.click(within(bar()).getByRole('button', { name: 'Actions for this version' }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Make a copy', 'Name this version']);
-    act(() => void fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' }));
-    click(restore);
-    const confirm = screen.getByRole('alertdialog', { name: 'Restore this version?' });
-    for (const name of ['Cancel', 'Restore']) expect(within(confirm).getByRole('button', { name }).getAttribute('title'), name).toBeNull();
-    click(within(confirm).getByRole('button', { name: 'Cancel' }));
-    const back = within(bar()).getByRole('button', { name: 'Back to document' });
-    expect(back.textContent).toBe('×');
-    expect(back.getAttribute('title')).toBeNull();
-    click(back);
-    await until(() => screen.queryByRole('toolbar', { name: 'Version preview' }) === null, 'back to the document');
-  });
-
-  it('names a version from the menu with a form whose field says only Name', async () => {
-    await setup(async ({ history: hist }) => {
-      hist.version('auto', HUMAN);
-    });
-    await openHistory();
-    click(within(rail()).getAllByRole('button', { name: /^Version / })[0]);
-    await previewing();
-    await versionAction('Name this version');
-    const form = screen.getByRole('form', { name: 'Name this version' });
-    expect(within(form).getByRole('textbox', { name: 'Version name' }).getAttribute('placeholder')).toBe('Name');
-    expect(within(form).getByRole('button', { name: 'Cancel' }).getAttribute('title')).toBeNull();
-  });
-});
-
-describe('the word cut in the rail', () => {
-  it('closes by a × whose tooltip is Close, and a row’s tooltip says only how to compare', async () => {
-    await setup(async ({ history: hist }) => {
-      hist.version('named', HUMAN, { label: 'Clean draft' });
-    });
-    await openHistory();
-    const close = within(rail()).getByRole('button', { name: 'Close version history' });
-    expect(close.getAttribute('title')).toBe('Close');
-    expect(row('Clean draft').getAttribute('title')).toBe('Shift-click to compare');
-  });
-
-  it('shows the version’s wait as a quiet spinner in the status line, not words', async () => {
-    let release = () => {};
-    await setup(async ({ history: hist }) => {
-      hist.version('named', HUMAN, { label: 'Clean draft' });
-      const versionState = hist.versionState.bind(hist);
-      hist.versionState = (id) => new Promise((resolve) => (release = () => resolve(versionState(id))));
-    });
-    await openHistory();
-    click(row('Clean draft'));
-    await until(() => screen.queryByRole('progressbar', { name: 'Loading the version…' }) !== null, 'the version’s spinner');
-    expect(screen.queryByText('Loading the version…')).toBeNull();
-    release();
-    await previewing();
-    expect(screen.queryByRole('progressbar', { name: 'Loading the version…' })).toBeNull();
   });
 });

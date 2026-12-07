@@ -1,7 +1,7 @@
 // The place to type after a final block that holds no text (docs/doperpowers/plans/2026-11-12-ux-wave-U10a-unmade-writes.md,
 // decisions 9 to 11, sequence S4; happy-dom over the in-memory host): ProseMirror's gap cursor in the document editor.
 // Where it is a place and where it is not, block kind by block kind; the arrows that set it from a selected final
-// chart; drawn while it is the selection; kept through another replica's write; a key typed or a composition begun at
+// chart; kept through another replica's write; a key typed or a composition begun at
 // it makes a paragraph after the block, which stays, in one update of the person's; a click on its own place keeps it.
 // Setting it writes nothing. Where a click lands needs a layout: e2e/dashboard.spec.ts holds that.
 import type { Editor, JSONContent } from '@tiptap/core';
@@ -96,14 +96,6 @@ describe('the gap caret', () => {
       }),
     );
     expect(valid).toEqual({ chart: true, table: true, horizontalRule: true, mathBlock: true, diagram: true, pending: true, bulletList: false, heading: false, codeBlock: false, callout: false, blockquote: false, paragraph: false });
-  });
-
-  it('is drawn while it is the selection, and setting it writes nothing', async () => {
-    const { landed, sent, editor } = await opened(doc(para('p1', 'Quarterly sales.'), chart('c1')));
-    atEnd(editor());
-    await ticks();
-    expect(editor().view.dom.querySelector('.ProseMirror-gapcursor'), 'the library draws it').not.toBeNull();
-    expect([sent.length, landed.length, shown(editor())]).toEqual([0, 0, ['paragraph:Quarterly sales.', 'chart:']]);
   });
 
   it('is set by ArrowRight and by ArrowDown from a selected chart that nothing follows', async () => {

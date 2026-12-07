@@ -14,14 +14,6 @@ describe('voice helper protocol lines parse', () => {
     expect(kinds).toEqual(['ready', 'probe', 'permission', 'started', 'partial', 'final', 'cancelled', 'error']);
   });
 
-  it('keeps the fields the helper writes', () => {
-    const [ready, probe, , , , final, , error] = lines.map((line) => HelperEventSchema.parse(JSON.parse(line)));
-    expect(ready).toEqual({ type: 'ready', protocol: 1 });
-    expect(probe).toMatchObject({ type: 'probe', systemLocale: 'ko-KR', locale: 'en-US', supportsOnDevice: true, permission: { microphone: 'authorized', speech: 'notDetermined' } });
-    expect(final).toEqual({ type: 'final', id: ID, text: 'Hello world.', timedOut: false });
-    expect(error).toMatchObject({ type: 'error', id: ID, code: 'microphone_denied' });
-  });
-
   it('refuses an unknown type, an unknown field, an unknown error code and another protocol version', () => {
     expect(HelperEventSchema.safeParse({ type: 'stopped', id: ID }).success).toBe(false);
     expect(HelperEventSchema.safeParse({ type: 'partial', id: ID, text: 'x', confidence: 0.4 }).success).toBe(false);

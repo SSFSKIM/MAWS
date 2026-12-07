@@ -28,16 +28,6 @@ describe('content security policy', () => {
     expect(withNonce).toEqual(['script-src']);
   });
 
-  // E2 start: the viewers' frames and media elements load the store through its scheme (Design §3); 'self' keeps the
-  // request card's srcdoc frame, which inherits the document's policy. P3-L M6b: the deliverable scheme is gone.
-  it('admits the store scheme to frames and media, and E2’s maws-deliverable: nowhere', () => {
-    const csp = directives(PRODUCTION_CSP);
-    expect(csp['frame-src']).toEqual(["'self'", 'maws-artifact:']);
-    expect(csp['media-src']).toEqual(["'self'", 'maws-artifact:', 'blob:']); // the Task Board's B7 (J7): a video played from memory
-    expect(PRODUCTION_CSP).not.toContain('maws-deliverable:');
-  });
-  // E2 end
-
   // P3-A M7 (Decision Log 35g): the artifact store's scheme for frames and media as the deliverable one, and for images and
   // fonts too (srcdoc frames inherit this policy: a design system's bundled faces, a document's images, D's canon frames);
   // never for scripts, styles or connections

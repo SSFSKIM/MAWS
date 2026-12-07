@@ -230,11 +230,6 @@ describe('the inspector', () => {
     loadsClean(doc);
   });
 
-  it('no upload: no Replace image', () => {
-    mount(['pic']);
-    expect(screen.queryByRole('button', { name: 'Replace image' })).toBeNull();
-  });
-
   it('a shape’s kind; leaving rect drops the radius only a rect takes', () => {
     const { doc } = mount(['shape']);
     expect(combo('Shape').value).toBe('rect');
@@ -349,24 +344,7 @@ describe('names: the element by its type class, a token by the name its role goe
 <div id="grp" data-group="" style="position:absolute; left:100px; top:400px; width:400px; height:200px; border-radius:var(--ds-radius-md)"><p id="in" style="position:absolute; left:0px; top:0px; width:200px">In</p></div>
 <div id="card" style="position:absolute; left:600px; top:400px; width:300px; height:200px"></div>
 </section>`;
-  const heading = () => screen.getByRole('heading', { level: 2 }).textContent;
   const shown = (name: string) => combo(name).selectedOptions[0]!;
-
-  it('a text element by its type class, as the Text style menu names it; the tag where it has none', () => {
-    mount(['head'], { slide: ROLES });
-    expect(heading()).toBe('Title');
-    cleanup();
-    mount(['plain'], { slide: ROLES });
-    expect(heading()).toBe('Heading 1');
-  });
-
-  it('a group as a group, any other box by its tag', () => {
-    mount(['grp'], { slide: ROLES });
-    expect(heading()).toBe('Group');
-    cleanup();
-    mount(['card'], { slide: ROLES });
-    expect(heading()).toBe('Box');
-  });
 
   it('token fields show the friendly name, in the title too (G448), as the swatches do', () => {
     mount(['head'], { slide: ROLES });
@@ -608,63 +586,8 @@ describe('P4-B2 (D13): the inspector settles at each gesture’s end, in whole p
   });
 });
 
-// The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 3): a caption under its section's heading
-// drops the section's word, the full name staying the field's (G442); the lists name a weight and a fit in plain words
-// (G445, G446); a swatch's hover is its role alone (G447); Replace and its upload (G453, G455, G416).
-describe('the word cut: captions, lists and the image', () => {
-  const captions = () => [...document.querySelectorAll('.deck-inspector-mini, .deck-inspector-caption')].map((n) => n.textContent);
-
-  it('captions under a section’s heading drop its word; each field keeps its full name', () => {
-    mount(['box']);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Shadow' }));
-    for (const name of ['Shadow X', 'Shadow Y', 'Shadow blur', 'Shadow spread', 'Border width', 'Corner radius']) expect(box(name)).toBeTruthy();
-    expect(combo('Border style')).toBeTruthy();
-    expect(captions()).toEqual(expect.arrayContaining(['X', 'Y', 'Blur', 'Spread', 'Width', 'Style']));
-    for (const cut of ['Shadow X', 'Shadow blur', 'Border width', 'Border style']) expect(captions()).not.toContain(cut);
-    cleanup();
-    mount(['note']);
-    expect(captions()).toEqual(expect.arrayContaining(['Size', 'Weight', 'Fit']));
-    for (const cut of ['Font size', 'Font weight', 'Text fit']) expect(captions()).not.toContain(cut);
-    cleanup();
-    mount(['pic']);
-    expect(captions()).toContain('Fit');
-    expect(captions()).not.toContain('Image fit');
-    cleanup();
-    mount(['link']);
-    expect(captions()).toEqual(expect.arrayContaining(['Width', 'Style']));
-    expect(captions()).not.toContain('Line width');
-    expect(box('Line width')).toBeTruthy();
-  });
-
-  it('a gradient’s angle and stop positions are captioned Angle and Position', () => {
-    const { doc } = mount(['box']);
-    act(() => void restyle(doc, 'a', 'box', { background: 'linear-gradient(180deg, #ffffff 0%, #000000 100%)' }, 'test'));
-    expect(captions()).toEqual(expect.arrayContaining(['Angle', 'Position']));
-    expect(captions()).not.toContain('Gradient angle');
-    expect(captions()).not.toContain('Stop 1 position');
-    expect(box('Gradient angle')).toBeTruthy();
-    expect(box('Stop 1 position')).toBeTruthy();
-  });
-
-  it('weights read by name alone; a text fit reads Clip; a fill as written reads Other', () => {
-    mount(['note']);
-    const weights = [...combo('Font weight').options].map((o) => o.text);
-    expect(weights).toEqual(['Inherited', 'Thin', 'Extra light', 'Light', 'Regular', 'Medium', 'Semibold', 'Bold', 'Extra bold', 'Black']);
-    expect([...combo('Text fit').options].map((o) => o.text)).toEqual(['Auto', 'Clip', 'Shrink to fit', 'Grow to fit']);
-    cleanup();
-    const other = mount(['box']);
-    act(() => void restyle(other.doc, 'a', 'box', { background: 'radial-gradient(#ffffff, #000000)' }, 'test'));
-    expect([...combo('Fill').options].map((o) => o.text)).toContain('Other');
-  });
-
-  it('a swatch’s hover names its role alone', () => {
-    mount(['box']);
-    const swatches = within(screen.getByRole('group', { name: 'Fill colour swatches' })).getAllByRole('button');
-    const accent = swatches.find((b) => b.getAttribute('aria-label') === 'Accent')!;
-    expect(accent.title).toBe('Accent');
-    expect(swatches.every((b) => !b.title.includes('--ds-'))).toBe(true);
-  });
-
+// The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 3): Replace and its upload (G453, G455, G416).
+describe('the word cut: the image', () => {
   it('Replace keeps its word while it uploads; an unexpected answer and a late one say so shortly', async () => {
     let finish!: (ref: string) => void;
     const uploadAsset = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));

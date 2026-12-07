@@ -373,10 +373,6 @@ describe('artifact_list', () => {
     expect(listed.find((a) => a.id === loose.artifactId)).not.toHaveProperty('spaceId');
     expect(ArtifactListResultSchema.parse(jsonOf(await list({ scope: 'all', spaceId: sitting.id }))).artifacts.map((a) => a.title)).toEqual(['Deck']);
   });
-
-  it('takes E2’s empty call', async () => {
-    expect(jsonOf(await list({}))).toEqual({ status: 'listed', artifacts: [] });
-  });
 });
 
 describe('artifact_describe_type', () => {

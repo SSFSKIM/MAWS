@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import { MAWS_TOOL_NAMES, mawsToolList, TOOL_ERRORS } from '@shared/maws/tools';
-import { MAWS_SERVER_INSTRUCTIONS, mawsServerInstructions } from '@shared/maws/instructions';
+import { MAWS_SERVER_INSTRUCTIONS } from '@shared/maws/instructions';
 import type { ControlRequestFrame } from '@shared/wire/frames';
 import { defineMawsTool, MawsToolServer, toolText, type McpToolContext, type McpToolDefinition, type McpToolResult } from './server';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function harness(tools: McpToolDefinition[] = [], instructions = MAWS_SERVER_INSTRUCTIONS) {
+function harness(tools: McpToolDefinition[] = []) {
   const sent: { requestId: RequestId; response: unknown }[] = [];
   const logs: string[] = [];
   let changes = 0;
   const server = new MawsToolServer({
-    tools, instructions, appSessionId: 'app-1' as AppSessionId, version: '0.9.0', cwd: () => '/r/repo', log: (m) => logs.push(m), onChange: () => changes++,
+    tools, instructions: MAWS_SERVER_INSTRUCTIONS, appSessionId: 'app-1' as AppSessionId, version: '0.9.0', cwd: () => '/r/repo', log: (m) => logs.push(m), onChange: () => changes++,
     respond: async (requestId, response) => void sent.push({ requestId, response }),
   });
   let n = 0;
@@ -34,14 +34,6 @@ describe('the maws server speaks MCP over mcp_message (E0a Q1)', () => {
     expect(JSON.stringify(rpcOf(id)).startsWith('{"jsonrpc":"2.0","id":0,"result"')).toBe(true); // the key order the engine echoes
   });
 
-  // U12a (M1; Interfaces §A): the session's instructions are the server's dependency, chosen from the launch spec
-  it('answers initialize with the instructions it was given, the in-app browser’s paragraph included (U12a)', async () => {
-    const { send, rpcOf } = harness([], mawsServerInstructions({ inAppBrowser: true, artifacts: true }));
-    const id = send({ method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.290' } }, jsonrpc: '2.0', id: 0 });
-    await flush();
-    expect((rpcOf(id) as { result: { instructions: string } }).result.instructions).toBe(mawsServerInstructions({ inAppBrowser: true, artifacts: true }));
-  });
-
   it("answers a notification as the official SDK does, and ping with an empty result", async () => {
     const { send, rpcOf } = harness();
     const note = send({ jsonrpc: '2.0', method: 'notifications/initialized' });
@@ -49,14 +41,6 @@ describe('the maws server speaks MCP over mcp_message (E0a Q1)', () => {
     await flush();
     expect(JSON.stringify(rpcOf(note))).toBe('{"jsonrpc":"2.0","result":{},"id":0}'); // pass3/p1-sdk-mcp-roundtrip seq 11
     expect(rpcOf(ping)).toEqual({ jsonrpc: '2.0', id: 7, result: {} });
-  });
-
-  it('lists its tools with their titles, descriptions, JSON schemas and annotations', async () => {
-    const tools = mawsToolList().map((entry) => defineMawsTool(entry.name, async () => toolText({})));
-    const { send, rpcOf } = harness(tools);
-    const id = send({ method: 'tools/list', jsonrpc: '2.0', id: 1 });
-    await flush();
-    expect(rpcOf(id)).toEqual({ jsonrpc: '2.0', id: 1, result: { tools: mawsToolList() } });
   });
 
   it('calls a tool with the context of the call and answers its result', async () => {

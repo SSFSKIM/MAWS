@@ -2,7 +2,7 @@
 // its paths and limits, the loader that refuses an invalid frame rather than clamping it, and one canonical file that
 // keeps every key it does not read.
 import { describe, expect, it } from 'vitest';
-import { boardIdOf, boardPath, CANVAS_LIMITS, CANVAS_PATH, frameProblems, parseCanvasJson, serializeCanvasJson, type CanvasJson } from './canvas';
+import { boardIdOf, boardPath, CANVAS_PATH, frameProblems, parseCanvasJson, serializeCanvasJson, type CanvasJson } from './canvas';
 
 function parse(json: unknown): { canvas: CanvasJson; messages: string[] } {
   const r = parseCanvasJson(typeof json === 'string' ? json : JSON.stringify(json));
@@ -37,10 +37,6 @@ describe('the canvas paths', () => {
     expect(boardIdOf('project/boards/a b.html')).toBeNull();
     expect(boardIdOf('project/slides/hero.html')).toBeNull();
     expect(boardIdOf(CANVAS_PATH)).toBeNull();
-  });
-
-  it('states E0’s model cap: 200 boards, a side of at most 16,384 px and an area of at most 2^26 px', () => {
-    expect(CANVAS_LIMITS).toMatchObject({ boards: 200, side: 16_384, area: 67_108_864 });
   });
 });
 

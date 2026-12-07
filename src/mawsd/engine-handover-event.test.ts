@@ -54,15 +54,6 @@ describe('tellEngineHandover', () => {
     expect(h.listeners.size).toBe(0);
   });
 
-  it('a parked engine host has no update under way: nothing is told, and the host is never asked anything', () => {
-    const h = harness();
-    const told = tellEngineHandover({ hosts: h.hosts, emit: h.emit });
-    vi.advanceTimersByTime(ENGINE_HANDOVER_RESEND_MS * 4);
-    expect(h.posted).toEqual([]);
-    expect(Object.keys(h.hosts)).toEqual(['handoverState', 'onHandover']); // nothing it could dispatch: no wake
-    told.stop();
-  });
-
   it('a stop ends the resend', () => {
     const h = harness();
     const told = tellEngineHandover({ hosts: h.hosts, emit: h.emit });

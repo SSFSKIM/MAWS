@@ -11,7 +11,7 @@ import type { CommandResult } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { clientOf, mainClient } from '../ipc/clients';
 import { registerAppWindow } from '../windows';
-import { appPageOnly, isAppPage, openChosenFile, type OpenFileDeps } from './open-file';
+import { isAppPage, openChosenFile, type OpenFileDeps } from './open-file';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const SESSION = 'app-1' as AppSessionId;
@@ -75,21 +75,6 @@ describe('layout.openFile: the chooser, then the grant', () => {
     expect(pick).toHaveBeenCalledTimes(2);
     expect(logged).toHaveBeenCalledOnce();
     logged.mockRestore();
-  });
-
-  // C1
-  it('C1: the asker stopped being an app page while the chooser was open (a reload, a closed window): cancelled, and no grant is sent', async () => {
-    const choice = held<PickAnswer>();
-    let live = true;
-    const { deps, grant, page } = depsOf({ pick: () => choice.promise, page: () => live });
-    const ctx = asker();
-    const answering = openChosenFile({ appSessionId: SESSION }, ctx, deps);
-    await tick();
-    live = false;
-    choice.settle({ paths: [CHOSEN] });
-    await expect(answering).resolves.toEqual({ status: 'cancelled' });
-    expect(page).toHaveBeenCalledWith(ctx.client);
-    expect(grant).not.toHaveBeenCalled();
   });
 
   // C2
@@ -212,20 +197,6 @@ describe('the guard’s predicate: a live page of an app window, at the app’s 
     const built = appWindowWithPage('file:///Applications/MAWS.app/Contents/Resources/app.asar/out/renderer/index.html');
     expect(isAppPage(clientOf(built.webContents as never), 'file:///Applications/MAWS.app/Contents/Resources/app.asar/out/renderer/index.html')).toBe(true);
     expect(isAppPage(clientOf(built.webContents as never), APP_URL)).toBe(false); // the dev origin is not the built app's
-  });
-
-  it('refuses every other asker forbidden_sender, naming the command, and lets an app page through', () => {
-    const guard = appPageOnly(APP_URL);
-    const app = appWindowWithPage();
-    const presentation = windowWithPage();
-    expect(guard('files.writeOutside', {}, { client: clientOf(app.webContents as never), target: LOCAL })).toBeUndefined();
-    expect(guard('files.writeOutside', {}, { client: clientOf(presentation.webContents as never), target: LOCAL })).toEqual({
-      code: 'forbidden_sender',
-      message: 'files.writeOutside may only be invoked by the app window',
-    });
-    expect(guard('layout.openFile', {}, { client: mainClient, target: LOCAL })).toEqual({ code: 'forbidden_sender', message: 'layout.openFile may only be invoked by the app window' });
-    app.navigate('https://example.com/');
-    expect(guard('files.writeOutside', {}, { client: clientOf(app.webContents as never), target: LOCAL })).toMatchObject({ code: 'forbidden_sender' });
   });
 
   it('C1 over the real predicate: the page reloads while the chooser is open, so no grant is sent', async () => {

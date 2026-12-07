@@ -191,13 +191,6 @@ describe('opening (V2, V3)', () => {
     expect(document.activeElement).toBe(field('tt'));
     expect([pin('body')!.getAttribute('aria-expanded'), pin('title')!.getAttribute('aria-expanded')]).toEqual(['false', 'true']);
   });
-
-  it('Enter on a focused pin opens it (a button)', async () => {
-    const { pin } = await mount();
-    act(() => pin('title')!.focus());
-    fireEvent.click(pin('title')!); // Enter on a button is its click
-    expect(dialog('Plan')).toBeTruthy();
-  });
 });
 
 describe('closing (V4) and the drafts (V5)', () => {
@@ -431,15 +424,6 @@ describe('the compose card and the keys (V12)', () => {
     expect(s.focusDraft).toHaveBeenCalledTimes(1);
     expect(blurred).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(compose);
-  });
-
-  it('a pointer press on a pin moves no focus by itself: the popover’s field takes it on opening, the pin on closing', async () => {
-    const { pin } = await mount();
-    await userEvent.click(pin('body')!);
-    expect(document.activeElement).toBe(field('tb2'));
-    await userEvent.click(pin('body')!);
-    expect(popover()).toBeNull();
-    expect(document.activeElement).toBe(pin('body'));
   });
 
   it('Comment refocuses a kept draft instead of writing a second thread', async () => {

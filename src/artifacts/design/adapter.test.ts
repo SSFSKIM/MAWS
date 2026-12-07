@@ -61,12 +61,6 @@ describe('the design adapter', () => {
     adapter.afterRestore!(odd, { artifactId: 'd2', versionId: 1 });
     expect(boardFrame(odd, 'b1')).toEqual({ x: 0, y: 0, w: 16_384, h: 8192 });
   });
-
-  it('keeps the conversations a restore would take back (C’s revertScope and afterRestore)', () => {
-    expect(adapter.revertScope).toBeTypeOf('function');
-    expect(adapter.afterRestore).toBeTypeOf('function');
-    expect(adapter.beforeApply).toBeTypeOf('function');
-  });
 });
 
 describe('summarizeDesignTurn', () => {

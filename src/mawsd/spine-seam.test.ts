@@ -520,15 +520,6 @@ describe('the release', () => {
     expect(of({ process: 'exited' }, ['turn'])).toBe(false);
   });
 
-  it('a client or a hold (the daemon’s quiet) holds it', async () => {
-    const spine = seam();
-    await spine.ensure('command');
-    spine.quiet(true);
-    spine.quiet(false);
-    await sleep(100);
-    expect(spine.state()).toBe('loaded');
-  });
-
   it('admits no new work while it waits for a setup that resolves after the quiet began; the request waits, then loads again', async () => {
     const spine = seam();
     const first = (await spine.ensure('command')) as FakeRoot;

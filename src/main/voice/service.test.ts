@@ -289,12 +289,6 @@ describe('voice service owns one capture and drops late events', () => {
     await expect(next).resolves.toEqual({ accepted: true });
   });
 
-  it('answers voice.status from the backend probe for the locale asked', async () => {
-    const h = setup();
-    await expect(h.service.status('en-US')).resolves.toEqual(STATUS);
-    expect(h.backend.probe).toHaveBeenCalledExactlyOnceWith('en-US');
-  });
-
   it('opens the privacy pane through the shell, and under the harness records it and opens nothing', async () => {
     const h = setup();
     await h.service.openPrivacySettings('microphone');

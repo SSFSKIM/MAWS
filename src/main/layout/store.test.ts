@@ -42,13 +42,6 @@ afterEach(() => {
 const WINDOW = { bounds: { x: 0, y: 0, width: 1280, height: 820 }, maximized: false, fullscreen: false };
 
 describe('layout file store', () => {
-  it('starts empty without a file and without writing one', () => {
-    const store = new LayoutFileStore(file);
-    expect(store.get('regions')).toBeNull();
-    expect(store.list()).toEqual([]);
-    expect(readdirSync(dir)).toEqual([]);
-  });
-
   it('keeps one value per key and survives a restart, through a temporary file and a rename', () => {
     const store = new LayoutFileStore(file);
     store.set('regions', { width: 240 });

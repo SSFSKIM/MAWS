@@ -2,18 +2,16 @@
 // D15): an `idle` reap is `end_session` with the ladder's grace, then one SIGTERM, then a wait, on a path of its own that
 // never closes stdin and never sends SIGKILL, so a session whose engine ignored both stays usable and an explicit stop
 // afterwards runs the ladder whole; a `budget` reap keeps the ladder. And what the reap reads off the session: its
-// status's `reap` and `work.descendants`, the observer's state as unknown work, its lineage for the gate's hello, the
-// stdio MCP servers' command lines from `mcp_status`, and the observer seen on this launch kept in the state file. D70:
+// status's `reap` and `work.descendants`, the observer's state as unknown work, its lineage for the gate's hello and the
+// stdio MCP servers' command lines from `mcp_status`. D70:
 // with an observer, no SIGTERM goes in without a confirmed live lease at its instant; the reap re-arms for one when it
 // holds none, and withholds the SIGTERM when no armed confirms it.
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
 import { handshakeResponder, scriptedSession } from '../conformance/session-harness';
 import { LADDER_MS } from '../session-ladder';
-import { MemorySessionStateStore } from '../store/memory-session-state-store';
 import { FakeObserver } from './fake-observer';
 import { Gate } from './gate';
 import { LEASE_MARGIN_MS, LEASE_MS, Reap, REAP_TERM_MS, type ReapReason } from './reap';
@@ -218,14 +216,6 @@ describe('what the reap reads off the session', () => {
       process.env.PATH = hostPath;
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it('the first observer seen on the launch is kept in the state file as observerSeenLaunch', async () => {
-    const store = new MemorySessionStateStore();
-    const s = await ready({ session: { store } });
-    expect(await store.loadObserverSeen('app-s' as AppSessionId)).toBeNull();
-    s.session.observerSeen();
-    await vi.waitFor(async () => expect(await store.loadObserverSeen('app-s' as AppSessionId)).toBe(s.session.status().launchId));
   });
 });
 

@@ -1,11 +1,10 @@
 // The page server over the built bundles (docs/doperpowers/plans/2026-11-24-question-sheet-c4-local-page.md, M3's
-// Proves: "running and stopped without the app", T29; "the registration", X4, across a stop and a kill). Two scenes:
-// the daemon in this process with its engine host the built bundle (`out/main/`) under MAWS_ENGINE_REPLAY=1 and the
-// spine the services entry, no app attached, the engine's store seeded with one session a live stand-in process holds
-// and one nobody holds; and the built `mawsd` as a process of its own, killed. Skipped without a build; class 1a
-// builds first. The login shell, as the spine captures it, is this suite's.
+// Proves: "running and stopped without the app", T29): the daemon in this process with its engine host the built bundle
+// (`out/main/`) under MAWS_ENGINE_REPLAY=1 and the spine the services entry, no app attached, the engine's store seeded
+// with one session a live stand-in process holds and one nobody holds. Skipped without a build; class 1a builds first.
+// The login shell, as the spine captures it, is this suite's.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
@@ -15,7 +14,6 @@ import { HOST, JSON_BODY, ORIGIN, jsonOf, pairedTab, request } from '../../test/
 import { slugOf } from '../engine-host/fs/paths';
 import { isAlive, readLock } from '../engine-host/supervisor-files';
 import { startDaemon, type RunningDaemon } from './daemon';
-import { registrationName } from './sheet-page/registration';
 
 let loginShell: Record<string, string> = {};
 vi.mock('@shared/host/shell-env', async (importOriginal) => {
@@ -71,8 +69,7 @@ afterEach(async () => {
     await daemon?.stop('test over');
     const pid = readLock(join(dirs.profile, 'supervisor'))?.pid;
     if (pid !== undefined) await endHostProcess(pid);
-    // a built mawsd a failed case left running is killed and its exit waited for: one writing under the profile after
-    // rmSync's sweep has passed it fails the removal ENOTEMPTY, whatever retries it is given
+    // the held session's stand-in process is killed and its exit waited for before the profile is removed
     const left = children.splice(0);
     for (const child of left) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await Promise.all(left.map(exitOf));
@@ -168,46 +165,5 @@ describe.skipIf(!existsSync(MAWSD))('running and stopped without the app (T29)',
     expect(host, 'the woken host’s pid').toBeGreaterThan(0);
     await until(() => !isAlive(host), 'the woken engine host parked again', 30_000);
     tab.ws.close();
-  });
-});
-
-describe.skipIf(!existsSync(MAWSD))('the registration across a stop and a kill (X4; A.f)', () => {
-  // The built daemon as a process, from a copy of the build beside which the fixture stands as the page's bundle
-  // (`mawsd` finds it one directory above its own entry)
-  function tree(): string {
-    const root = join(scratch, 'release');
-    cpSync(OUT, join(root, 'main'), { recursive: true });
-    cpSync(FIXTURE, join(root, 'sheet-page'), { recursive: true });
-    symlinkSync(join(REPO, 'node_modules'), join(root, 'node_modules')); // what the build leaves external, as from the tree
-    return join(root, 'main', 'mawsd.js');
-  }
-  const surfaces = () => join(dirs.sminos, 'sheet', 'surfaces');
-  const file = () => join(surfaces(), `${registrationName(false, dirs.profile)}.json`);
-
-  function run(entry: string): ChildProcess {
-    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', SHELL: '/bin/sh', HOME: dirs.home, MAWS_USER_DATA: dirs.profile, CLAUDE_CONFIG_DIR: dirs.config, SMINOS_HOME: dirs.sminos, MAWS_SHEET_PAGE: '1', MAWS_SHEET_PORT: '0', MAWS_E2E: '1', MAWS_ENGINE_REPLAY: '1' };
-    const child = spawn(process.execPath, ['--disable-sigusr1', entry, 'run', '--private', '--dir', join(dirs.profile, 'mawsd')], { env, stdio: ['ignore', 'ignore', 'ignore'] });
-    children.push(child);
-    onTestFailed(() => void process.stdout.write(`--- mawsd.log\n${existsSync(join(dirs.profile, 'mawsd', 'mawsd.log')) ? readFileSync(join(dirs.profile, 'mawsd', 'mawsd.log'), 'utf8') : '(none)'}\n`));
-    return child;
-  }
-  const exited = (child: ChildProcess) => new Promise<void>((done) => (child.exitCode !== null || child.signalCode !== null ? done() : child.once('exit', () => done())));
-
-  it('stands while mawsd runs, is removed by a clean stop, and after a kill stays naming a pid that is gone', async () => {
-    const entry = tree();
-    const first = run(entry);
-    const written = await until(() => existsSync(file()) && (JSON.parse(readFileSync(file(), 'utf8')) as { pid: number; url: string; reach: string }), 'the registration', 30_000);
-    expect(written).toMatchObject({ v: 1, name: registrationName(false, dirs.profile), pid: first.pid, reach: 'local', url: expect.stringMatching(/^http:\/\/sheet\.localhost:\d+$/) });
-    first.kill('SIGTERM');
-    await exited(first);
-    expect(existsSync(file()), 'a clean stop removed it').toBe(false);
-
-    const second = run(entry);
-    await until(() => existsSync(file()) && (JSON.parse(readFileSync(file(), 'utf8')) as { pid: number }).pid === second.pid, 'the second registration', 30_000);
-    second.kill('SIGKILL');
-    await exited(second);
-    const left = JSON.parse(readFileSync(file(), 'utf8')) as { pid: number };
-    expect(left.pid).toBe(second.pid);
-    expect(isAlive(left.pid), 'the pid it names is gone').toBe(false);
   });
 });

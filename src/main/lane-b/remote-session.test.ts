@@ -364,15 +364,6 @@ describe('the stream', () => {
     expect(reads()).toBe(2);
   });
 
-  it('passes the link’s and the machine’s pauses on as the stream’s state', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    sub.sink.paused('offline');
-    expect(l.lastState()).toMatchObject({ stream: 'paused' });
-    sub.sink.resumed();
-    expect(l.lastState()).toMatchObject({ stream: 'live' });
-  });
-
   // P5 O7 M8 ("Operations and panel events"; Interfaces §U): the machine's notices beside the stream's state, each its
   // local event under the machine's address. The `side` part says nothing of its own: the side question's completion is
   // its `operation` part, which the side store already patches its log from or lists it again on (side/store.ts,

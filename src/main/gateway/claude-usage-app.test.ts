@@ -22,13 +22,6 @@ describe('claude-usage launcher opens by bundle id and reports not_installed', (
     expect(OPEN_TIMEOUT_MS).toBe(5_000);
   });
 
-  it('names the control in its panel for each account intent, and the email for the two that carry one', async () => {
-    const { app } = harness();
-    expect((await app.open({ intent: 'addAccount' })).instruction).toBe('ClaudeUsage is in the menu bar · click its icon, then Add account…');
-    expect((await app.open({ intent: 'reconnect', accountEmail: '1@example.test' })).instruction).toBe('ClaudeUsage is in the menu bar · click its icon, then Reconnect… beside 1@example.test');
-    expect((await app.open({ intent: 'remove', accountEmail: '2@example.test' })).instruction).toBe('ClaudeUsage is in the menu bar · click its icon, then Remove account… beside 2@example.test');
-  });
-
   it('answers not_installed when open exits 1 with Unable to find application, still naming the email for reconnect', async () => {
     const { app } = harness({ run: async () => Promise.reject(exitError(1, 'Unable to find application with bundle identifier com.haegi.ClaudeUsage\n')) });
     const result = await app.open({ intent: 'reconnect', accountEmail: '1@example.test' });

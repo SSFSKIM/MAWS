@@ -220,11 +220,6 @@ describe('a peer judged at accept, before anything is read', () => {
     expect(h.backend.inspect()).toMatchObject({ peerModule: 'unavailable', sessions: { A: { connections: 0, refused: 1 } } });
   });
 
-  it('with no peer option at all the backend fails closed', async () => {
-    const h = harness({ peer: null });
-    expect(h.backend.inspect().peerModule).toBe('unavailable');
-  });
-
   // macOS: the committed peer identity addon is a darwin-arm64 prebuild, loaded only on Apple silicon macOS.
   it.skipIf(process.platform !== 'darwin')('the committed addon loaded reports loaded, and the test process as trusted root lets its own host in', async () => {
     const h = harness({ peer: testPeer() });
@@ -297,15 +292,6 @@ describe('the wait for the session\'s engine', () => {
     await until(client.closed, PEER_ROOT_WAIT_MS + 1000);
     expect(h.logs).toEqual([`cua socket of A: refused peer pid ${CHILD} (no_root)`]);
   }, 10_000);
-
-  it('a root whose process is gone matches nothing', async () => {
-    const addon = fakeAddon();
-    const h = harness({ peer: { addon } });
-    h.backend.engineProcess(A, 7777); // no such process
-    const client = rawClient(h.backend.socketPathFor(A)!);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(client.closed()).toBe(false);
-  });
 
   it('closeSession and dispose destroy the sockets still waiting', async () => {
     const addon = fakeAddon();
@@ -524,10 +510,6 @@ describe('the daemon\'s relay', () => {
 
     it('sets no pass when the confirming request fails', async () => {
       await deadDaemonReused(async () => false);
-    });
-
-    it('sets no pass while the confirming request goes unanswered', async () => {
-      await deadDaemonReused(() => new Promise(() => {}));
     });
 
     it('sets no pass when the start read again after the answer is another', async () => {

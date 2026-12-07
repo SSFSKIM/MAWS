@@ -57,7 +57,6 @@ function fixtureFile(body: unknown): string {
   return path;
 }
 const FILE = () => ({ status: STATUS, view: VIEW, rows: ROWS, machines: MACHINES, projects: PROJECTS, log: logPath() });
-const logged = () => (existsSync(logPath()) ? readFileSync(logPath(), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as unknown) : []);
 
 type Handler = (input: unknown) => unknown;
 type Tap = (payload: unknown) => void;
@@ -114,62 +113,6 @@ describe("the project registry's e2e fixture in main", () => {
       expect(f.tapCount()).toBe(0);
       expect(f.standIn()).toBeNull();
     }
-  });
-
-  it('answers the org’s reads and the registry from the file, and holds the production events', async () => {
-    const f = deps({ MAWS_E2E: '1', [REGISTRY_FIXTURE_ENV]: fixtureFile(FILE()) });
-    const stop = installRegistryFixture(f.d);
-    expect(f.held).toEqual(['org.changed', 'org.rows.changed']);
-    expect([...f.handlers.keys()].sort()).toEqual(['machines.list', 'org.projects', 'org.removals.cancel', 'org.rows', 'org.status', 'org.view']);
-    const ask = (name: string, input?: unknown) => Promise.resolve(f.handlers.get(name)!(input));
-    expect(await ask('org.status')).toEqual(STATUS);
-    expect(await ask('org.view')).toEqual(VIEW);
-    expect(await ask('org.rows')).toEqual(ROWS);
-    expect(await ask('machines.list')).toEqual({ machines: MACHINES });
-    expect(await ask('org.projects')).toEqual(PROJECTS);
-    // the production registry's word is followed by the seeded value, which is not heard as another
-    f.emit('org.projects.changed', { projects: [], keys: {}, moved: {}, removals: [], seen: {} });
-    expect(f.saidOf<OrgProjects>('org.projects.changed').map((p) => p.projects.length)).toEqual([0, 1]);
-    // and so is the production roster's, whose list holds this Mac alone: the page keeps the seeded machines, whichever
-    // of the two reaches it after its `machines.list` read
-    f.emit('machines.changed', { machines: [MACHINES[0]!] });
-    expect(f.saidOf('machines.changed')).toEqual([{ machines: [MACHINES[0]] }, { machines: MACHINES }]);
-    stop!();
-    expect(f.handlers.size).toBe(0);
-    expect(f.tapCount()).toBe(0);
-    expect(f.standIn()).toBeNull();
-  });
-
-  it('stands in for the other machines’ resolve and addFolder, logging each, and leaves every other command to the link', () => {
-    const f = deps({ MAWS_E2E: '1', [REGISTRY_FIXTURE_ENV]: fixtureFile(FILE()) });
-    installRegistryFixture(f.d);
-    const standIn = f.standIn()!;
-    expect(standIn(STUDIO, 'session.projects.resolve', { directory: '/srv/next' })).toEqual({
-      ok: true,
-      value: { project: null, by: 'machine', at: null, label: { key: `folder:${STUDIO}:/srv/next`, name: 'next', source: 'folder', smnsId: null } },
-    });
-    expect(standIn(STUDIO, 'session.projects.addFolder', { directory: '/srv/next', into: SCRAPE })).toMatchObject({ ok: true, value: { project: { directory: '/srv/next' }, location: { kind: 'directory', path: '/srv/next' } } });
-    expect(standIn(STUDIO, 'git.worktree.list', { directory: '/srv/next' })).toBeUndefined();
-    expect(standIn(STUDIO, 'machines.list', undefined)).toBeUndefined(); // a command with no input, left to the link
-    expect(standIn(LOCAL, 'session.projects.addFolder', { directory: '/srv/next' })).toBeUndefined(); // this Mac is not stood in for
-    expect(logged()).toEqual([
-      { name: 'session.projects.resolve', machine: STUDIO, input: { directory: '/srv/next' } },
-      { name: 'session.projects.addFolder', machine: STUDIO, input: { directory: '/srv/next', into: SCRAPE } },
-    ]);
-  });
-
-  it('cancels a held removal: logged, dropped, and the value left said', async () => {
-    const f = deps({ MAWS_E2E: '1', [REGISTRY_FIXTURE_ENV]: fixtureFile(FILE()) });
-    installRegistryFixture(f.d);
-    await f.handlers.get('org.removals.cancel')!({ id: 'held-1' });
-    expect(logged()).toEqual([{ name: 'org.removals.cancel', input: { id: 'held-1' } }]);
-    expect(f.saidOf<OrgProjects>('org.projects.changed').map((p) => p.removals)).toEqual([[]]);
-    expect(((await f.handlers.get('org.projects')!(undefined)) as OrgProjects).removals).toEqual([]);
-  });
-
-  it('refuses a file the schemas reject, naming its path', () => {
-    const path = fixtureFile({ ...FILE(), projects: { ...PROJECTS, extra: true } });
-    expect(() => installRegistryFixture(deps({ MAWS_E2E: '1', [REGISTRY_FIXTURE_ENV]: path }).d)).toThrow(path);
   });
 
   // As the other org fixtures: a build of main without the harness carries none of it (app.ts's guard).

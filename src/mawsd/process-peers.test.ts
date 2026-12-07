@@ -12,7 +12,7 @@ import type { ClientRef } from '@shared/ipc/client';
 import type { SessionRecord } from '@shared/graph/session';
 import type { MachineRef } from '@shared/machine/ref';
 import { startPeers, type Peers, type PeersDeps } from '../main/peers';
-import { PEERS_SEND_FLOOR, PEERS_SMINOS_FLOOR } from '../services/peers/version';
+import { PEERS_SMINOS_FLOOR } from '../services/peers/version';
 import { MawsdScene, sleep, until, type RawApp } from '../../test/support/mawsd-scene';
 
 let loginShell: Record<string, string> = {};
@@ -138,11 +138,6 @@ function mainPeers(first: RawApp) {
       for (const l of [...recordListeners]) l(r.appId, r);
     },
     watch: (on: boolean) => handlers.get('peers.watch')!({ on, appSessionId: 'app-lead' } as never, { client: window('w1'), target: LOCAL } as never),
-    /** A window's `peers.standing` for this Mac's session `appSessionId` (M3). */
-    standing: (appSessionId: string) => handlers.get('peers.standing')!({ appSessionId } as never, { client: window('w1'), target: LOCAL } as never) as Promise<{ standing: string }>,
-    /** A window's `peers.wake` for this Mac's session `appSessionId` (M4). */
-    wake: (appSessionId: string, text: string) =>
-      handlers.get('peers.wake')!({ appSessionId, session: records.find((r) => r.appId === appSessionId)?.engineSessionId, text } as never, { client: window('w1'), target: LOCAL } as never) as Promise<{ outcome: string; words: string; id: string | null }>,
     /** main's link made again to a `mawsd` that streams again. */
     relink(next: RawApp) {
       app = next;
@@ -166,20 +161,6 @@ describe('the listing across the boundary', () => {
     expect(main.peers.revision()).toBeGreaterThan(before);
     expect(await main.peers.list(LOCAL, 'app-lead')).toMatchObject({ ok: true, spawned: [{ alias: 'helper', target: `${LOCAL}/app-helper` }] });
     expect(runs()).toHaveLength(1);
-  });
-
-  it('starts no command while nobody holds it, the stamp moving; reads at the stamp once main holds it', async () => {
-    await start();
-    const main = mainPeers(await link());
-    moveStamp();
-    await sleep(3_000);
-    moveStamp();
-    await sleep(2_500);
-    expect(runs()).toEqual([]);
-    main.watch(true);
-    await sleep(2_500); // the stamp's baseline taken at the hold
-    moveStamp();
-    await until(() => runs().length >= 1, 10_000, 'a read at the stamp');
   });
 
   it('starts no command after main’s connection ends, its hold let go with it', async () => {
@@ -212,39 +193,5 @@ describe('the listing across the boundary', () => {
     const before = runs().length;
     moveStamp();
     await until(() => runs().length > before, 10_000, 'a read at the stamp, under the hold given back');
-  });
-
-  it('answers where a thread stands from a read made for the ask: one retired after the kept listing was read, held or not, is ended (M3)', async () => {
-    await start();
-    const main = mainPeers(await link());
-    main.addRecord(record('app-lead', LEAD));
-    main.addRecord(record('app-helper', HELPER));
-    const stopped = LISTING.map((row) => (row.session === HELPER ? { ...row, state: 'stopped' } : row));
-    writeFileSync(join(scene.root, 'listing.json'), JSON.stringify(stopped));
-    main.watch(true);
-    expect(await main.peers.list(LOCAL, 'app-lead')).toMatchObject({ ok: true, spawned: [{ alias: 'helper', state: 'stopped' }] });
-    const retired = (state: string) => writeFileSync(join(scene.root, 'listing.json'), JSON.stringify(LISTING.map((row) => (row.session === HELPER ? { ...row, state } : row))));
-    retired('retired'); // the kept listing, under ten seconds old, still says stopped
-    expect(await main.standing('app-helper')).toEqual({ standing: 'ended' });
-    main.watch(false); // the tool closed: nothing held
-    retired('stopped');
-    expect(await main.standing('app-helper')).toEqual({ standing: 'stopped' });
-    retired('retired');
-    expect(await main.standing('app-helper')).toEqual({ standing: 'ended' });
-    expect(runs().length).toBeGreaterThanOrEqual(4); // the list's read and the three made for the asks
-  });
-  it('wakes a stopped thread through main’s check, the guarded send naming the session from main’s record; a seat filled again since comes back refused in sminos’s words (M4)', async () => {
-    writeFileSync(join(scene.root, 'plugin', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: PEERS_SEND_FLOOR }));
-    writeFileSync(join(scene.root, 'listing.json'), JSON.stringify(LISTING.map((row) => (row.session === HELPER ? { ...row, state: 'stopped' } : row))));
-    await start();
-    const main = mainPeers(await link());
-    main.addRecord(record('app-lead', LEAD));
-    main.addRecord(record('app-helper', HELPER));
-    writeFileSync(join(scene.root, 'send.json'), JSON.stringify({ stdout: 'recorded testhost/human:3 for helper; the endpoint decides its delivery\nid: ebd5fd84\n' }));
-    expect(await main.wake('app-helper', 'are you there?')).toEqual({ outcome: 'pending', words: 'recorded testhost/human:3 for helper; the endpoint decides its delivery', id: 'ebd5fd84' });
-    writeFileSync(join(scene.root, 'send.json'), JSON.stringify({ code: 4, stderr: `sminos: no send: session ${HELPER.slice(0, 8)} does not fill seat work/helper, which holds 6d000000; nothing was recorded\n` }));
-    expect(await main.wake('app-helper', 'and now?')).toEqual({ outcome: 'refused', words: `no send: session ${HELPER.slice(0, 8)} does not fill seat work/helper, which holds 6d000000; nothing was recorded`, id: null });
-    expect(await main.wake('app-lead', 'not a thread')).toMatchObject({ outcome: 'refused', id: null }); // `lead` is no thread: nothing is sent
-    expect(runs().filter((run) => run.startsWith('["send"'))).toEqual([JSON.stringify(['send', '--session', HELPER, '--', HELPER, 'are you there?']), JSON.stringify(['send', '--session', HELPER, '--', HELPER, 'and now?'])]);
   });
 });

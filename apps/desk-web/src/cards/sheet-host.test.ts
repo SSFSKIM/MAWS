@@ -1,11 +1,11 @@
 // The phone's SheetHost (the question sheet's C6.3, docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q6,
-// V7, V23; M5's Proves): a Send's entry, its act and its bound with it, exists before the act's bytes leave; a Send held
-// to be sent again leaves with the bound it was first sent with, the question rewritten since; each row of §Q6's outcome table, every
-// message the reason alone; the query's loop ends at its bound; a reload's Send is settled by its query; a body is the
-// sealed call's, and anything else is gone; and an endpoint that did not list the phone's sheet is asked nothing. A Send
-// is bound to the questions its press saw, not to a question rewritten before its call is made; one whose hold is gone,
-// or whose pairing was forgotten while it was in flight, sends nothing and writes nothing; and only a captured
-// reference's body is asked for, in one shape.
+// V7, V23; M5's Proves): a Send's entry, its act and its bound with it, exists before the act's bytes leave; a Send
+// held to be sent again leaves with the bound it was first sent with, the question rewritten since; each row of §Q6's
+// outcome table, every message the reason alone; the query's loop ends at its bound; a reload's Send is settled by its
+// query; a body is the sealed call's, and anything else is gone; and an endpoint that did not list the phone's sheet is
+// asked nothing. A Send is bound to the questions its press saw, not to a question rewritten before its call is made;
+// one whose hold is gone, or whose pairing was forgotten while it was in flight, sends nothing and writes nothing; and
+// only a captured reference's body is asked for, in one shape.
 import type { Action, ChannelMessage, DeviceIdentity, WebAuthnAssertion } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import { questionDigest } from '@shared/sheet/bind';

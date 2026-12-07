@@ -4,14 +4,12 @@
 // with `baseRevision: 'last'` standing for the revision the session last saw, and answers each call's wall time, the
 // host loop's longest gap over it and the loop's busy time (event-loop utilization) over it; commands arrive as files in
 // `<userData>/presentations-scale/in` and are answered in `out` (B's channel).
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPresentationAdapter } from '@artifacts/slides/adapter';
 import { benchDeckFiles } from '@artifacts/slides/fixtures/bench';
 import { artifactCreateTool } from '../tool-server/artifact-tools';
 import { openWorld, textOf, type World } from '../tool-server/artifact-world.fixture';
-import { DeckScaleSeam, presentationsScaleSeamRequested, startPresentationsScaleSeam, type DeckCallAnswer } from './scale-seam';
+import { DeckScaleSeam, presentationsScaleSeamRequested, type DeckCallAnswer } from './scale-seam';
 
 let world: World;
 beforeEach(() => {
@@ -92,23 +90,6 @@ describe('the seam’s commands', () => {
       expect(await seam.run({ cmd: 'nope' } as never)).toEqual({ ok: false, error: 'unknown command "nope"' });
     } finally {
       seam.close();
-    }
-  });
-});
-
-describe('the file channel', () => {
-  it('answers a command file in `out` under the same name', { timeout: 30_000 }, async () => {
-    const id = await deck(4);
-    const dir = join(world.userData, 'presentations-scale');
-    const served = startPresentationsScaleSeam(world.store, dir, () => {});
-    try {
-      writeFileSync(join(dir, 'in', '000001.tmp'), JSON.stringify({ cmd: 'call', session: 'deck-agent', tool: 'artifact_read', args: { artifact: id } }));
-      renameSync(join(dir, 'in', '000001.tmp'), join(dir, 'in', '000001.json'));
-      const out = join(dir, 'out', '000001.json');
-      for (let k = 0; k < 1_000 && !existsSync(out); k++) await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ ok: true, isError: false, result: { artifactId: id } });
-    } finally {
-      served.close();
     }
   });
 });

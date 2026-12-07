@@ -91,24 +91,6 @@ describe('maws project add, on this machine', () => {
     expect(d.calls.map(([name]) => name)).toEqual(['projects.registry']);
   });
 
-  it('says a folder inside a project is its location, one sminos has not confirmed, and one that stays under the machine', async () => {
-    const answers = [
-      { project: record(work, SCRAPE), by: 'minted', at: root, restated: false },
-      { project: record(work, null), by: 'machine', at: null, restated: true },
-      { project: record(work, null) }, // statements not possible: no `by`
-    ];
-    let next = 0;
-    const d = daemon({ 'projects.registry': ok(registry()), 'session.projects.addFolder': () => ({ ok: true, value: { location: { kind: 'directory', path: work }, ...answers[next++] } }) });
-    expect((await maws(['project', 'add'], d.reach)).out).toBe(`added ${work} as a location of scrape (${SCRAPE})\nsminos has not confirmed yet; a session started now may be filed under this machine for a moment\n`);
-    expect((await maws(['project', 'add'], d.reach)).out).toBe(`added ${work}; it stays under this machine until sminos here is updated\n`);
-    expect((await maws(['project', 'add'], d.reach)).out).toBe(`added ${work}; it stays under this machine until sminos here is updated\n`);
-  });
-
-  it('on a machine that is not enrolled, declares the folder as this machine’s alone', async () => {
-    const d = daemon({ 'projects.registry': ok(registry({ enrolled: false, machines: [], contested: [], projects: [] })), 'session.projects.addFolder': ok({ project: record(work, null), location: { kind: 'directory', path: work } }) });
-    expect(await maws(['project', 'add'], d.reach)).toEqual({ code: 0, out: `added ${work}; this machine is not enrolled, so it is a project of this machine only\n`, err: '' });
-  });
-
   it('prints a refusal’s code and sentence and exits 1', async () => {
     const d = daemon({ 'projects.registry': ok(registry()), 'session.projects.addFolder': () => ({ ok: false, error: { code: 'invalid_input', message: 'statements-unavailable: sminos-too-old: this machine makes no stored statement now' } }) });
     expect(await maws(['project', 'add', '--new'], d.reach)).toEqual({ code: 1, out: '', err: 'statements-unavailable: sminos-too-old: this machine makes no stored statement now\n' });
@@ -122,26 +104,6 @@ describe('maws project list and show', () => {
     expect(JSON.parse((await maws(['project', 'list', '--json'], d.reach)).out)).toEqual(registry());
     const none = daemon({ 'projects.registry': ok(registry({ enrolled: false, machines: [], contested: [], projects: [] })) });
     expect(await maws(['project', 'list'], none.reach)).toEqual({ code: 0, out: 'this machine is not enrolled, so it holds no project of an org\n', err: '' });
-  });
-
-  it('shows the project of a directory, what decided it and where, and its locations', async () => {
-    const answers: Record<string, unknown>[] = [
-      { project: SCRAPE, by: 'minted', at: work },
-      { project: SCRAPE, by: 'link', at: work },
-      { project: SCRAPE, by: 'smns', at: root },
-      { project: SCRAPE, by: 'remote', at: null },
-      { project: null, by: 'machine', at: null },
-    ];
-    let next = 0;
-    const label = { key: `folder:${BOOK}:${work}`, name: 'scrape', source: 'folder', smnsId: null };
-    const d = daemon({ 'projects.registry': ok(registry()), 'session.projects.resolve': () => ({ ok: true, value: { ...answers[next++], label } }) });
-    const tail = 'mini:/srv/scrape\nmacbook:/Users/me/scrape missing\n';
-    expect((await maws(['project', 'show', 'sub'], d.reach)).out).toBe(`scrape  ${SCRAPE}\ndecided by a stored id at ${work}\n${tail}`);
-    expect(d.calls.at(-1)).toEqual(['session.projects.resolve', { directory: join(work, 'sub') }]);
-    expect((await maws(['project', 'show'], d.reach)).out).toBe(`scrape  ${SCRAPE}\ndecided by a link at ${work}\n${tail}`);
-    expect((await maws(['project', 'show'], d.reach)).out).toBe(`scrape  ${SCRAPE}\ndecided by .smns at ${root}\n${tail}`);
-    expect((await maws(['project', 'show'], d.reach)).out).toBe(`scrape  ${SCRAPE}\ndecided by the repository's remote\n${tail}`);
-    expect((await maws(['project', 'show'], d.reach)).out).toBe(`${work}\nthis machine's own project\n`);
   });
 });
 

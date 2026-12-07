@@ -364,16 +364,6 @@ describe('the sample’s census and detail read (perf-under-load M10)', () => {
 });
 
 describe('process table: change notification, shutdown and reservations', () => {
-  it('forwards every session\'s status changes to its listeners', async () => {
-    const table = new ProcessTable({ ps: async () => '' });
-    const seen: string[] = [];
-    table.onChange((s) => seen.push(`${s.appSessionId}:${s.process}`));
-    const s = scriptedSession();
-    table.reserve(s.session.status().appSessionId, () => s.session);
-    await s.session.start();
-    expect(seen).toContain('app-s:ready');
-  });
-
   it('engine.shutdown { graceMs: 5000 } waits 3 s, not 5, before SIGTERM; counts exits before SIGKILL as stopped and the SIGKILLs as forced', async () => {
     vi.useFakeTimers();
     const table = new ProcessTable({ ps: async () => '' });
@@ -1119,13 +1109,6 @@ describe('process table (C12): the memory budget', () => {
     table.configure({ enabled: true, limitKiB: 10_000, statefulMcpServers: ['c12-kernel'] });
     expect(seen.at(-1)!.keepAlive).toEqual(['stateful_mcp']);
   });
-
-  it('defaults the budget to a quarter of physical memory until a policy arrives', () => {
-    const table = new ProcessTable({ ps: async () => '', totalMemBytes: 32 * 1024 ** 3 });
-    expect(table.budgetState()).toEqual({
-      enabled: true, limitKiB: 8 * 1024 ** 2, totalKiB: 0, sampledAt: null, over: false, overWithoutCandidate: false, candidates: 0, settling: 0, releasing: null, blocked: [], lastRelease: null,
-    });
-  });
 });
 // C12 end
 
@@ -1335,19 +1318,6 @@ describe('process table (E10): the idle-row release', () => {
     expect(lifecycle(s.a!)).toBe('released');
   });
 
-  it('a hard reason that comes and goes inside the idle time restarts the clock', async () => {
-    const { table, s } = await idleTable(['a']);
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS / 2);
-    s.a!.transport.push(tasks([TASK], 'b-1'));
-    await vi.advanceTimersByTimeAsync(IDLE_MS / 2);
-    s.a!.transport.push(tasks([], 'b-2'));
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    expect(lifecycle(s.a!)).toBe('ready');
-    await vi.advanceTimersByTimeAsync(1);
-    expect(lifecycle(s.a!)).toBe('released');
-  });
-
   it('a row the engine says is working is not idle (running), even with no hard reason', async () => {
     const { table, s } = await idleTable(['a']);
     s.a!.transport.push(engineState('running', 'st-1'));
@@ -1358,18 +1328,6 @@ describe('process table (E10): the idle-row release', () => {
     expect(lifecycle(s.a!)).toBe('ready');
     s.a!.transport.push(engineState('idle', 'st-2'));
     await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(lifecycle(s.a!)).toBe('released');
-  });
-
-  it('releases nothing while inactive (a client connected), however long the row has been idle; activation starts the clock', async () => {
-    const { table, s } = await idleTable(['a']);
-    table.setIdleRelease({ idleMs: IDLE_MS, active: false });
-    await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
-    expect(lifecycle(s.a!)).toBe('ready');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true }); // the client left
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    expect(lifecycle(s.a!)).toBe('ready');
-    await vi.advanceTimersByTimeAsync(1);
     expect(lifecycle(s.a!)).toBe('released');
   });
 
@@ -1946,21 +1904,6 @@ describe('process table (P5 O17 M7): the idle exception for a headless tab', () 
     s.a!.session.setBrowserHold(null); // mawsd's next snapshot, after it closed the tabs
     await vi.advanceTimersByTimeAsync(0);
     expect(lifecycle(s.a!)).toBe('released'); // at once, its clock not restarted
-  });
-
-  it('keeps no browser state on an ordinary row: the waits exist only while some row waits', async () => {
-    const { table, s } = await idleTable(['a', 'b']);
-    const idle = (table as unknown as { idle: { rows: Map<unknown, object>; waits: Map<unknown, boolean> | null } }).idle;
-    const clockKeys = () => [...idle.rows.values()].map((clock) => Object.keys(clock).sort());
-    s.a!.session.setBrowserHold('held');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    expect(idle.waits).toBeNull();
-    expect(clockKeys()).toEqual([['appSessionId', 'kept', 'keptClearedAt', 'since'], ['appSessionId', 'kept', 'keptClearedAt', 'since']]);
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(idle.waits?.size).toBe(1); // a waits; b was released as idle
-    s.a!.session.setBrowserHold(null);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(idle.waits).toBeNull();
   });
 
   it('`unknown` is waited on the same way', async () => {

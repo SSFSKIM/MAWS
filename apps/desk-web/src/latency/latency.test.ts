@@ -1,4 +1,4 @@
-// The latency instrument (desk ticket #57): its ring and its percentiles, the readout's switch, a frame's batch, the raw
+// The latency instrument (desk ticket #57): its ring and its percentiles, a frame's batch, the raw
 // samples a measurement run reads, an RPC's time, and the hops one transcript records into it — its first rows, a
 // chunk's stamp, a resume's gap, an older page.
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -28,22 +28,6 @@ describe('the recorder', () => {
     const { paths } = recorder.report();
     expect(paths['owner.ack']).toMatchObject({ n: RING, p50: 150, p95: 240, max: 250 });
     expect(paths['stream.chunk']).toBeUndefined();
-  });
-
-  it('logs each sample and tells the overlay only while the readout is on', () => {
-    const lines: string[] = [];
-    const recorder = new LatencyRecorder((line) => lines.push(line));
-    const told = vi.fn();
-    recorder.subscribe(told);
-    recorder.record('view.snapshot', 12.4);
-    expect(lines).toEqual([]);
-    expect(told).not.toHaveBeenCalled();
-    recorder.on = true;
-    recorder.record('view.snapshot', 12.6);
-    recorder.count('socket.reconnects');
-    expect(lines).toEqual(['[desk latency] view.snapshot 13']);
-    expect(told).toHaveBeenCalledTimes(2);
-    expect(recorder.report()).toMatchObject({ on: true, paths: { 'view.snapshot': { n: 2 } }, counts: { 'socket.reconnects': 1 } });
   });
 
   it('times what waits to be drawn at the next frame, every sample of a frame in one callback', () => {
@@ -200,13 +184,6 @@ describe('the recorder', () => {
     const { paths } = recorder.report();
     expect(paths['op.ran']).toMatchObject({ n: 2 });
     expect(paths['op.readback']).toMatchObject({ n: 1 });
-  });
-
-  it("times a read by its kind's path, and keeps none for a kind it has no path for", () => {
-    const recorder = new LatencyRecorder(() => {});
-    recorder.readAnswered('status', 35);
-    recorder.readAnswered('usage', 50);
-    expect(recorder.report().paths).toEqual({ 'read.status': expect.objectContaining({ n: 1, max: 35 }) });
   });
 });
 

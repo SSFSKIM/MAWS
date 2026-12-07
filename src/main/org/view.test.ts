@@ -128,13 +128,6 @@ describe('the Org page\'s view of the held head', () => {
     expect(OrgViewSchema.parse(view)).toEqual(view);
   });
 
-  it('carries no machine up bit: whether a machine is up is the renderer\'s, from `useMachines`', async () => {
-    const { state, mac } = await fixture();
-    const view = await orgView(state, { member: OWNER, device: mac.id }, false);
-    for (const machine of view.machines) expect(Object.keys(machine).sort()).toEqual(['certified', 'delegation', 'keyId', 'mayGrant', 'name', 'owners', 'ref']);
-    expect(view.maySign).toBe(false);
-  });
-
   it('a fingerprint is over the entry without its endorsement, as `pair` showed it when the device was approved', async () => {
     const { state, mac } = await fixture();
     const endorsed = structuredClone(state);

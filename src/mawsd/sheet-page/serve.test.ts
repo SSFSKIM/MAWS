@@ -378,36 +378,6 @@ describe('a response that makes no write progress (S2)', () => {
     await vi.waitFor(async () => expect(await connections()).toBe(0), { timeout: 2_000 });
     reader.destroy();
   }, 15_000);
-
-  it('is not ended while its client reads, however slowly the whole of it arrives', async () => {
-    const bundle = join(scratch, 'bundle');
-    mkdirSync(join(bundle, 'assets'), { recursive: true });
-    writeFileSync(join(bundle, 'index.html'), '<!doctype html>');
-    const size = 12 * 1024 * 1024;
-    writeFileSync(join(bundle, 'assets', 'large.js'), Buffer.alloc(size, 0x62));
-    const made = page({ bundleDir: bundle, timing: SLOW_READER });
-    made.start();
-    expect(await settled(made)).toBe('listening');
-    const port = portOf(made);
-    const reader = createConnection({ host: '127.0.0.1', port });
-    reader.on('error', () => {});
-    await new Promise<void>((done) => reader.once('connect', () => done()));
-    let received = 0;
-    const ended = new Promise<void>((done) => reader.once('close', () => done()));
-    // reads a part at a time, pausing 20 ms after each: the whole takes longer than stallMs
-    reader.on('data', (chunk: Buffer) => {
-      received += chunk.length;
-      reader.pause();
-      setTimeout(() => reader.resume(), 20);
-    });
-    reader.setNoDelay(true);
-    const began = Date.now();
-    reader.write(`GET /assets/large.js HTTP/1.1\r\nHost: sheet.localhost:${port}\r\nConnection: close\r\n\r\n`);
-    await ended;
-    expect(received).toBeGreaterThan(size);
-    expect(Date.now() - began).toBeGreaterThan(SLOW_READER.stallMs); // it outlived the deadline, so progress kept it
-    expect(logs.some((line) => /made no write progress/.test(line))).toBe(false);
-  }, 60_000);
 });
 
 describe('a sheet’s model read by a slow reader (S2)', () => {

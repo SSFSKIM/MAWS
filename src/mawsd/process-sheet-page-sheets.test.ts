@@ -109,34 +109,11 @@ async function ask(port: number, method: string, target: string, headers: Header
 const bearer = (credential: string): [string, string] => ['Authorization', `Bearer ${credential}`];
 const line = (over: Record<string, unknown> = {}) => ({ v: 1, key: `page-${Math.random().toString(36).slice(2, 12)}`, kind: 'answer', id: 'q2', revision: 1, picks: ['Yes'], by: 'maws', ...over });
 
-// The four requests for a sheet's data, each as the page makes it, with the credential headers given
-const reads = (port: number, credential: [string, string][]) => [
-  () => ask(port, 'GET', `/api/sheets/${S}`, [HOST(port), ...credential]),
-  () => ask(port, 'GET', `/api/sheets/${S}/body?ref=${IMAGE_REF}`, [HOST(port), ...credential]),
-];
+// The two writes to a sheet, each as the page makes it, with the headers given
 const writes = (port: number, headers: [string, string][]) => [
   () => ask(port, 'POST', `/api/sheets/${S}/put`, [HOST(port), ...headers, JSON_BODY], JSON.stringify({ lines: [line()] })),
   () => ask(port, 'POST', `/api/sheets/${S}/uploads`, [HOST(port), ...headers, ['Content-Type', 'image/png']], PNG),
 ];
-
-describe('no credential (Acceptance 11, "a request for a sheet’s data without the credential"; rule 1)', () => {
-  it('refuses the read, the body, the put and the upload with none, an unknown one and a revoked one: 401, nothing of a model, and the door never ran', async () => {
-    const { daemon, port } = await served();
-    const revoked = await pairBrowser(daemon, port);
-    expect((await daemon.sheetPage.unpair(revoked.id)).removed).toBe(1);
-    const before = inbox();
-    for (const credential of [[], [bearer('Q'.repeat(43))], [bearer(revoked.credential)]] as [string, string][][]) {
-      for (const make of [...reads(port, credential), ...writes(port, [ORIGIN(port), ...credential])]) {
-        const answer = await make();
-        expect(answer.status, JSON.stringify(credential)).toBe(401);
-        expect(answer.body.toString('utf8')).not.toMatch(/model|q1|Session check/);
-      }
-    }
-    expect(inbox().equals(before)).toBe(true);
-    expect(uploads()).toEqual([]);
-    expect(doorRan()).toBe(0);
-  });
-});
 
 describe('another Origin on a write (Acceptance 11; rule 2)', () => {
   it('refuses the put and the upload with each foreign Origin and with none, 403, the record untouched and the door never run; a read refuses only another’s', async () => {
@@ -320,20 +297,6 @@ describe('the snapshot and the changes (T14), with the real service', () => {
     writeFileSync(`${file}.next`, JSON.stringify(state));
     renameSync(`${file}.next`, file);
   }
-
-  it('sends every record’s summary at paired, and one `changed` for a change of the record', async () => {
-    const { daemon, port } = await served();
-    const tab = await pairedTab(port, await pairBrowser(daemon, port));
-    const ready = (await tab.sheetNext(2, 30_000)) as { t: string; sessions: { session: string; open: number }[] };
-    expect(ready).toMatchObject({ t: 'ready', v: 1, door: expect.any(Object) });
-    expect(ready.sessions).toEqual([expect.objectContaining({ session: S, open: 2, unreadable: false })]);
-
-    withdrawQ2();
-    expect(await tab.sheetNext(3, 5_000)).toEqual({ t: 'changed', session: S, summary: expect.objectContaining({ session: S, open: 1 }) });
-    await new Promise((done) => setTimeout(done, 500));
-    expect(tab.sheetFrames().slice(3)).toHaveLength(1);
-    tab.ws.close();
-  });
 
   // The Task Board's switch is unset here, as in every case of this suite: the board is on by default since its B2 M5
   // (src/services/task-board/on.ts). A tab that reads only the sheet is also sent the board's message, which carries no

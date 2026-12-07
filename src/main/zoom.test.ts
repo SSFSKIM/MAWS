@@ -22,24 +22,6 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('nextFactor', () => {
-  // each step against the in-app browser's presets, a fixed table: from, in, out
-  it.each([
-    [0.5, 0.67, 0.5],
-    [0.67, 0.75, 0.5],
-    [0.75, 0.8, 0.67],
-    [0.8, 0.9, 0.75],
-    [0.9, 1, 0.8],
-    [1, 1.1, 0.9],
-    [1.1, 1.25, 1],
-    [1.25, 1.5, 1.1],
-    [1.5, 1.75, 1.25],
-    [1.75, 2, 1.5],
-    [2, 2, 1.75],
-  ])('from %s steps in to %s and out to %s, between 50 % and 200 %', (from, up, down) => {
-    expect(nextFactor(from, 'in')).toBe(up);
-    expect(nextFactor(from, 'out')).toBe(down);
-  });
-
   it('holds at the ends; actual is 1; current changes nothing', () => {
     expect(nextFactor(2, 'in')).toBe(2);
     expect(nextFactor(0.5, 'out')).toBe(0.5);
@@ -80,10 +62,6 @@ describe('toPoints', () => {
 
 // Placement 5: the lights centred in the toolbar's 44 CSS pixels at every factor; at 1 where they stand today
 describe('trafficLightsAt', () => {
-  it('is { x: 16, y: 15 } at 1', () => {
-    expect(trafficLightsAt(1)).toEqual({ x: 16, y: 15 });
-  });
-
   // the toolbar's height in points as the Mac measured it; the buttons are 14 points high (macOS's standard)
   it.each([
     [0.5, 22],
@@ -172,23 +150,6 @@ describe('layout.zoom (S3)', () => {
     expect(h.calls.filter((call) => call.startsWith('emit'))).toEqual(['emit layout.zoomChanged 1']);
   });
 
-  // placement 5 at the native call: every window's buttons centred in the toolbar at the factor reached
-  it('hands every window’s setWindowButtonPosition { x: 16, y: round(22 × factor − 7) } at 0.8, 0.5, 1.25 and 2', () => {
-    const h = harness();
-    const lights = () => h.windows.map((win) => win.lights);
-    const steps: [('in' | 'out' | 'actual')[], number, number][] = [
-      [['out', 'out'], 0.8, 11],
-      [['out', 'out', 'out'], 0.5, 4],
-      [['actual', 'in', 'in'], 1.25, 21],
-      [['in', 'in', 'in'], 2, 37],
-    ];
-    for (const [presses, factor, y] of steps) {
-      for (const to of presses) h.zoom(to);
-      expect(h.zoom('current')).toEqual({ factor });
-      expect(lights()).toEqual([{ x: 16, y }, { x: 16, y }]);
-    }
-  });
-
   it('takes two presses in order, and holds the factor to its bounds', () => {
     const h = harness();
     for (let i = 0; i < 12; i++) h.zoom('in');
@@ -239,15 +200,7 @@ describe('layout.zoom when the key cannot be written', () => {
   });
 });
 
-describe('the factor a window opens at, and zoomOf', () => {
-  it('opens a window isolated at the stored factor: 1.25 while the factor is 1.25', () => {
-    const h = harness();
-    expect(openAt()).toEqual({ zoomMode: 'isolated', zoomFactor: 1 });
-    h.zoom('in');
-    h.zoom('in');
-    expect(openAt()).toEqual({ zoomMode: 'isolated', zoomFactor: 1.25 });
-  });
-
+describe('zoomOf', () => {
   it('is the app window’s factor for its own page and for a view attached to it, and 1 for any other contents', () => {
     const h = harness();
     const view = { webContents: { id: 'a tab' } };

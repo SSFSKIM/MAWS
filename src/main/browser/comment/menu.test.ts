@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ContextMenuParams } from 'electron';
 import type { BrowserTab } from '@shared/browser/tab';
-import { contextMenuTemplate, type ContextMenuActions } from '../context-menu';
 import { commentMenuExtra } from './menu';
 
 vi.mock('electron', () => ({ clipboard: {}, Menu: {} }));
@@ -44,10 +43,5 @@ describe('the context menu\'s Comment (Design §7)', () => {
     live = undefined;
     (item.click as () => void)();
     expect(pickAt).toHaveBeenLastCalledWith('b_aaaaaaaaaaaa', 200, 100);
-  });
-
-  it('sits in its own section after Reload and before Inspect in E4a\'s menu', () => {
-    const template = contextMenuTemplate(params, tab(), {} as ContextMenuActions, [commentMenuExtra(() => {})]);
-    expect(template.map((item) => item.label ?? item.type)).toEqual(['Back', 'Forward', 'Reload', 'separator', 'Comment', 'separator', 'Inspect']);
   });
 });

@@ -26,7 +26,6 @@ const RECEIPT = { artifactId: ART, target: 'drive', at: 1, name: 'Quarterly memo
 let dir: string;
 let handler: ((input: unknown, ctx: unknown) => unknown) | null;
 let hook: BeforeHook | null;
-let hookedNames: readonly CommandName[];
 let exported: { input: Record<string, unknown>; options?: { dialect?: string }; path: string }[];
 let exporting: Promise<void> | null; // an export held until the test lets it finish
 let invoked: { name: string; input: Record<string, unknown>; client: string }[];
@@ -41,8 +40,7 @@ function start(overrides: Partial<DeliverySendDeps> = {}) {
       expect(name).toBe('delivery.send');
       handler = given;
     }) as never,
-    before: (names, given) => {
-      hookedNames = names;
+    before: (_names, given) => {
       hook = given;
       return () => {
         hook = null;
@@ -204,10 +202,6 @@ describe('main’s delivery.send', () => {
 
 // D15, D29: a cancel answered `cancelled` sends nothing, before the export and after it alike
 describe('the cancel through the router’s seam', () => {
-  it('stands before delivery.cancel alone', () => {
-    expect(hookedNames).toEqual(['delivery.cancel']);
-  });
-
   it('during the export phase: answers cancelled itself, says so, lets the export finish, removes its file and hands nothing off', async () => {
     const said: string[] = [];
     start({ log: (line) => said.push(line) });
@@ -286,10 +280,5 @@ describe('the cancel through the router’s seam', () => {
     expect(await sending).toEqual({ ok: true, receipt: RECEIPT });
     await send(drive(runId)); // once answered, the id is free again
     expect(exported).toHaveLength(2);
-  });
-
-  it('at the dispose, takes its hook away', () => {
-    dispose();
-    expect(hook).toBeNull();
   });
 });

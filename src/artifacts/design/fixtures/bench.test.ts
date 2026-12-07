@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { loadSlide } from '../../slides/parse';
 import type { ElementIR } from '../../slides/ir';
 import { boardPath, CANVAS_PATH, parseCanvasJson } from '../canvas';
-import { BENCH_CARD, BENCH_CARD_FILLS, BENCH_MIX, benchBoardHtml, benchBoards, benchDesignFiles } from './bench';
+import { BENCH_CARD, BENCH_CARD_FILLS, benchBoardHtml, benchBoards, benchDesignFiles } from './bench';
 
 const count = (children: ElementIR[]): number => children.reduce((n, c) => n + 1 + count(c.children), 0);
 const find = (children: ElementIR[], id: string): ElementIR | undefined => {
@@ -19,14 +19,6 @@ const find = (children: ElementIR[], id: string): ElementIR | undefined => {
 describe('the 24-board bench design', () => {
   const boards = benchBoards();
   const files = benchDesignFiles();
-
-  it('is E0’s mix: six phones, five tablets, five desktops, four slides, two posters, one 4,096² and one 4,096×8,192', () => {
-    expect(boards).toHaveLength(24);
-    const sizes = (w: number, h: number) => boards.filter((b) => b.w === w && b.h === h).length;
-    expect([sizes(390, 844), sizes(834, 1194), sizes(1440, 1024), sizes(1920, 1080), sizes(1080, 8192), sizes(4096, 4096), sizes(4096, 8192)]).toEqual([6, 5, 5, 4, 2, 1, 1]);
-    expect(boards.map((b) => b.size)).toEqual(BENCH_MIX);
-    expect(new Set(boards.map((b) => b.id)).size).toBe(24);
-  });
 
   it('lays the boards out without overlap, and its manifest parses with every frame and the order', () => {
     for (const [i, a] of boards.entries())

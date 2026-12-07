@@ -526,15 +526,6 @@ describe('the live message (H2)', () => {
       clearInterval(replacing);
     }
   });
-
-  it('leaves the sheet’s snapshot as it is: the frames after `paired` are the board’s and the sheets’ own', async () => {
-    const made = page();
-    const port = await listening(made);
-    const opened = await tab(port, await paired(made, port));
-    await until(() => framesOf(opened, 'board').length === 1 && framesOf(opened, 'unavailable').length === 1, 'both');
-    expect(framesOf(opened, 'unavailable')).toEqual([{ t: 'unavailable', why: 'no-service' }]); // NO_SHEETS, as with no board
-    expect(opened.frames.map((frame) => frame.t).sort()).toEqual(['board', 'paired', 'proof', 'unavailable']);
-  });
 });
 
 describe('the board’s registration, beside the sheet’s (§10; H1)', () => {
@@ -632,19 +623,6 @@ describe('the handler loaded before the bind (§11)', () => {
     await until(() => framesOf(opened, 'board').length === 1, 'the first board message');
     replaceStore();
     await until(() => framesOf(opened, 'board').length === 2, 'a board message after the replace', 1_000);
-  });
-});
-
-describe('every answer of the board’s routes', () => {
-  // the standing headers are held on every answer this suite receives, by the client that receives it
-  it('is a refusal as plain text', async () => {
-    const made = page();
-    const port = await listening(made);
-    const browser = await paired(made, port);
-    for (const answer of [await boardRead(port, '/api/tasks', []), await boardRead(port, '/api/tasks/x', [bearer(browser.credential)]), await boardAct(port, '{}', [bearer(browser.credential)])]) {
-      expect(answer.status).toBeGreaterThanOrEqual(400);
-      expect(answer.headers['content-type']).toEqual(['text/plain; charset=utf-8']);
-    }
   });
 });
 

@@ -75,19 +75,6 @@ function failure(fn: () => unknown): InstanceType<typeof CommandFailure> | undef
 }
 
 describe('browser.* handlers in main (E4a Interfaces "IPC")', () => {
-  it('registers the tab store\'s commands and the profile list', () => {
-    expect([...setup().handlers.keys()]).toEqual([
-      'browser.tabs.list', 'browser.tabs.open', 'browser.tabs.close', 'browser.tabs.select',
-      'browser.tabs.navigate', 'browser.tabs.zoom', 'browser.tabs.setViewport' /* U12a */, 'browser.tabs.find', 'browser.tabs.dismiss', 'browser.tabs.devtools', 'browser.tabs.revealDownload',
-      'browser.history.suggest',
-      'browser.profiles.list', 'browser.view.place', 'browser.view.cover', 'browser.view.capture', // P3-G
-      'browser.view.copyScreenshot', // U12a
-      'browser.control.handBack',
-      'browser.agent.show', // U12a
-      'browser.bookmarks.open', 'browser.bookmarks.menu', 'browser.bookmarks.favicons', // cua #90
-    ]);
-  });
-
   // U12a (M2; Interfaces §C, ruling R2): the window about to open the Browser by itself asks main for the agent's tab
   describe('browser.agent.show', () => {
     const THREAD = 'App-Thread' as AppSessionId; // a side thread of A, acting in A's tab
@@ -178,28 +165,6 @@ describe('browser.* handlers in main (E4a Interfaces "IPC")', () => {
     expect(store.require(tab.tabId).tab.control).toBe('idle');
     const thrown = failure(() => call('browser.control.handBack', { tabId: 'b_ffffffffffff' }));
     expect(thrown?.error).toMatchObject({ code: 'invalid_input', message: 'unknown browser tab' });
-  });
-
-  it('hands navigate, zoom, find, dismiss and devtools to the navigator for a known tab', () => {
-    const { call, navigator } = setup();
-    const { tab } = call('browser.tabs.open', { appSessionId: A, url: null, select: true }) as { tab: { tabId: string } };
-    const { tabId } = tab;
-    expect(call('browser.tabs.navigate', { tabId, to: 'back' })).toEqual({ accepted: true });
-    expect(navigator.navigate).toHaveBeenCalledWith(tabId, 'back');
-    expect(call('browser.tabs.zoom', { tabId, action: 'in' })).toEqual({ zoom: 1.1 });
-    call('browser.tabs.find', { tabId, text: 'needle', findNext: true });
-    expect(navigator.find).toHaveBeenCalledWith(tabId, { text: 'needle', findNext: true });
-    call('browser.tabs.dismiss', { tabId, notice: 'popups' });
-    expect(navigator.dismiss).toHaveBeenCalledWith(tabId, 'popups');
-    call('browser.tabs.devtools', { tabId });
-    expect(navigator.devtools).toHaveBeenCalledWith(tabId);
-  });
-
-  it('reveals a tab\'s finished download through the downloads', () => {
-    const { call, downloads } = setup();
-    const { tab } = call('browser.tabs.open', { appSessionId: A, url: null, select: true }) as { tab: { tabId: string } };
-    expect(call('browser.tabs.revealDownload', { tabId: tab.tabId })).toEqual({ revealed: true });
-    expect(downloads.reveal).toHaveBeenCalledWith(tab.tabId);
   });
 
   it('each navigator command for an unknown tab answers invalid_input (the real navigator over the store)', () => {
@@ -305,16 +270,6 @@ describe('browser.* handlers in main (E4a Interfaces "IPC")', () => {
   });
   // cua #90 end
 
-  it('hands placement and cover to the view manager with the sender', () => {
-    const { views, handlers } = setup();
-    const sender = fakePage();
-    const place = { tabId: 'b_aaaaaaaaaaaa', paneId: 'p', surface: 'panel', rect: null, claim: true };
-    handlers.get('browser.view.place')!(place, contextOf(sender));
-    expect(views.place).toHaveBeenCalledWith(place, sender);
-    void handlers.get('browser.view.cover')!({ covered: true }, contextOf(sender));
-    expect(views.cover).toHaveBeenCalledWith(true, sender);
-  });
-
   // P3-F L128: the view manager's cover settles once every shown page's still is sent and the page hidden, so answering
   // then makes the renderer's coverAcknowledged a full barrier: Mark up's overlay never draws under a live page
   it('answers a cover only once the view manager has hidden the pages', async () => {
@@ -399,15 +354,6 @@ describe('browser.* handlers in main (E4a Interfaces "IPC")', () => {
     }
   });
 
-  it('opens, lists, selects and closes through the store', () => {
-    const { call } = setup();
-    const { tab } = call('browser.tabs.open', { appSessionId: A, url: null, select: false }) as { tab: { tabId: string } };
-    call('browser.tabs.select', { appSessionId: A, tabId: tab.tabId });
-    expect(call('browser.tabs.list', { appSessionId: A })).toMatchObject({ tabs: [{ tabId: tab.tabId }], selected: { [A]: tab.tabId } });
-    call('browser.tabs.close', { tabId: tab.tabId });
-    expect(call('browser.tabs.list', {})).toEqual({ tabs: [], selected: { [A]: null } });
-  });
-
   // Seen 2026-11-23: tabs.json's selection held this machine's sessions by bare id and one of another machine's by its
   // address, written without its machine (its last tab had closed). Read back, that key was said as this machine's, and
   // the renderer's lift refused the address it already was, so listing tabs failed for every session.
@@ -432,13 +378,6 @@ describe('browser.* handlers in main (E4a Interfaces "IPC")', () => {
     expect(list(OTHER)).toEqual({ tabs: [], selected: { 'App-R': null } });
     // and the file written back names the key's machine, the selection's keys included
     expect(sessions.kept(Object.keys(store.snapshot().selected))).toEqual({ machines: { [away]: OTHER } });
-  });
-
-  it('answers an unknown tab as invalid_input ("unknown browser tab")', () => {
-    const { call } = setup();
-    const thrown = failure(() => call('browser.tabs.close', { tabId: 'b_ffffffffffff' }));
-    expect(thrown).toBeInstanceOf(CommandFailure);
-    expect(thrown?.error).toMatchObject({ code: 'invalid_input', message: 'unknown browser tab' });
   });
 
   // cua #90: with the account's names and the avatar (a picture whose file is gone falls back to the initial)

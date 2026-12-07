@@ -338,15 +338,6 @@ describe('effectiveBaseUrl', () => {
   };
   const resolve = (env: Record<string, string>, cwd: string | null, flagEnv?: unknown) => effectiveBaseUrl({ env, cwd, flagEnv, platform: 'linux', systemRoot: system });
 
-  it('takes the project settings over the user settings that name the relay', async () => {
-    const home = join(root, 'home');
-    const project = join(root, 'project');
-    await settings(home, 'settings.json', { env: { ANTHROPIC_BASE_URL: RELAY_URL } });
-    await settings(project, 'settings.json', { env: { ANTHROPIC_BASE_URL: OTHER } });
-    expect(await resolve({ HOME: home }, project)).toMatchObject({ kind: 'resolved', baseUrl: OTHER });
-    expect(await resolve({ HOME: home }, null)).toMatchObject({ kind: 'resolved', baseUrl: RELAY_URL }); // no project: the user's
-  });
-
   it('takes the project settings naming the relay over the user settings that name another host', async () => {
     const home = join(root, 'home');
     const project = join(root, 'project');

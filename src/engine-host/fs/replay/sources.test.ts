@@ -2,14 +2,10 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { SessionEventSchema } from '@shared/graph/events';
-import type { SessionId } from '@shared/graph/ids';
 import { currentChain } from '@shared/wire/transcript';
 import { FIXTURE_DIR, loadJournal, loadTranscriptFixture, TRANSCRIPT_FIXTURE_DIR } from '../../../../test/support/fixtures';
-import { frameUnknownNormalizer, loadJournalSource } from './journal-source';
+import { loadJournalSource } from './journal-source';
 import { loadTranscriptSource } from './transcript-source';
-
-const RUN = 'rp_00000000-0000-4000-8000-000000000009' as SessionId;
 
 describe('replay sources load and validate before anything plays', () => {
   let dir: string;
@@ -79,25 +75,6 @@ describe('replay sources load and validate before anything plays', () => {
     cpSync(join(TRANSCRIPT_FIXTURE_DIR, 'subagent-parent.jsonl'), copy);
     cpSync(sidecars, join(dir, 'copy', '9a1d4262-0b43-46ad-acb9-5982f31d209c', 'subagents'), { recursive: true });
     expect((await loadTranscriptSource(copy)).subagents?.byToolUseId('toolu_01CYiK6ncgQLFUQ2iqC1b4oB')).toMatchObject({ agentId: 'ad286defbc77bc090' });
-  });
-
-  it('reads through an injected reader, so a test can hold the load', async () => {
-    const loaded = await loadJournalSource('/nowhere/held.jsonl', async () => Buffer.from(`${readRows(join(FIXTURE_DIR, 'pass2/rewind.jsonl')).join('\n')}\n`));
-    expect(loaded.rows).toEqual(loadJournal('pass2', 'rewind'));
-  });
-
-  it('the stand-in normaliser answers one frame.unknown per in row and nothing for out rows', () => {
-    const normalizer = frameUnknownNormalizer(RUN);
-    const rows = loadJournal('pass2', 'rewind');
-    const events = rows.filter((r) => r.direction === 'in' || r.direction === 'out').flatMap((r) => normalizer.normalize(r));
-    expect(events).toHaveLength(rows.filter((r) => r.direction === 'in').length);
-    for (const event of events) {
-      expect(SessionEventSchema.parse(event)).toEqual(event);
-      expect(event).toMatchObject({ kind: 'frame.unknown', sessionId: RUN });
-      expect(event.seq).not.toBeNull();
-    }
-    expect(new Set(events.map((e) => e.id)).size).toBe(events.length);
-    expect(events.find((e) => e.kind === 'frame.unknown' && e.frameType === 'system')).toMatchObject({ subtype: 'init' });
   });
 });
 

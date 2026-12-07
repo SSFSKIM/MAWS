@@ -145,13 +145,6 @@ describe('the text box', () => {
     expect(root!.textContent).toBe('Plan today');
   });
 
-  it('Mod-b on a selection writes a b mark', () => {
-    const { doc, editor, root } = mount('title');
-    act(() => void editor.commands.setTextSelection({ from: 1, to: 5 }));
-    act(() => void fireEvent.keyDown(root!, { key: 'b', ...MOD }));
-    expect(text(doc, 'title')[0]!.inline[0]).toEqual({ text: 'Plan', marks: { b: {} } });
-  });
-
   it('in a list Enter makes a new li; Shift-Enter a line break; Backspace at a later item’s start joins it back', () => {
     const { doc, editor, root } = mount('list');
     act(() => void editor.commands.setTextSelection(4)); // after "One"

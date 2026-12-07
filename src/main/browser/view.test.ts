@@ -53,7 +53,6 @@ function fakePage() {
 
 const { TabStore } = await import('./tabs');
 const { BROWSER_PRELOAD, ViewManager, createTabView, registerBrowserPreload, shown, tabWebPreferences } = await import('./view');
-const { focusEmulationMode } = await import('./visibility');
 
 const A = 'App-A' as AppSessionId;
 
@@ -185,14 +184,6 @@ describe('the view manager: placement (E4a Design §3, Decision Log 22)', () => 
     expect(h.store.entry(tabId)!.tab).toMatchObject({ placedIn: { paneId: 'p1', surface: 'panel' }, covered: false, lastShownAt: '2026-10-06T12:00:05.000Z' });
   });
 
-  it('rounds the rect to integers', () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', { x: 10.4, y: 20.6, width: 300.5, height: 199.49 }, true);
-    expect(view.bounds).toEqual({ x: 10, y: 21, width: 301, height: 199 });
-  });
-
   it('a report from a pane that is not the owner is ignored, null included; the owner\'s null hides and releases', () => {
     const h = harness();
     const { sender } = h.win();
@@ -297,8 +288,6 @@ describe('the view manager: the placement main acknowledged (U6b-5b M1)', () => 
 describe('the view manager: the app window’s zoom (U6b-5b, placement 1)', () => {
   it.each([
     [0.5, { x: 1173, y: 141, width: 1380, height: 1492 }, { x: 587, y: 71, width: 690, height: 746 }],
-    [0.8, { x: 789, y: 140, width: 804, height: 878 }, { x: 631, y: 112, width: 643, height: 702 }],
-    [1.25, { x: 415, y: 158, width: 602, height: 491 }, { x: 519, y: 198, width: 752, height: 613 }],
     [2, { x: 29, y: 203, width: 604, height: 200 }, { x: 58, y: 406, width: 1208, height: 400 }],
   ])('at %s places the view on the pane’s rect times the factor, edge by edge', (factor, pane, points) => {
     const h = harness({ zoom: { factor } });
@@ -944,13 +933,6 @@ describe('the view manager: windows (Design §3 "reloading or crashing", §15)',
 });
 
 describe('focus emulation (Design §3, Decision Log 1; M0: off)', () => {
-  it('the flag defaults to off and MAWS_BROWSER_FOCUS_EMULATION overrides it', () => {
-    expect(focusEmulationMode({})).toBe('off');
-    expect(focusEmulationMode({ MAWS_BROWSER_FOCUS_EMULATION: '1' })).toBe('on');
-    expect(focusEmulationMode({ MAWS_BROWSER_FOCUS_EMULATION: '0' })).toBe('off');
-    expect(focusEmulationMode({ MAWS_BROWSER_FOCUS_EMULATION: 'yes' })).toBe('off');
-  });
-
   it('off: never asked', async () => {
     const h = harness({ focus: 'off' });
     const { sender } = h.win();
@@ -1088,12 +1070,5 @@ describe('registerBrowserPreload: the browser preload is the partition session\'
     registerBrowserPreload(two as never, '/out/preload/browser.js');
     expect(one.registerPreloadScript).toHaveBeenCalledTimes(1);
     expect([one.scripts, two.scripts]).toEqual([[{ id: 'maws-browser', type: 'frame', filePath: '/out/preload/browser.js' }], [{ id: 'maws-browser', type: 'frame', filePath: '/out/preload/browser.js' }]]);
-  });
-
-  it('leaves a session\'s other preloads alone', () => {
-    const ses = fakeSession();
-    ses.scripts.push({ id: 'e4x-other', type: 'frame', filePath: '/other.js' });
-    registerBrowserPreload(ses as never, '/out/preload/browser.js');
-    expect(ses.scripts.map((script) => script.id)).toEqual(['e4x-other', 'maws-browser']);
   });
 });

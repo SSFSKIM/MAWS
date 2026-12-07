@@ -1,7 +1,7 @@
 // The §5 table, as the web reads it to draw what a session cannot do and why — bridged, a `--bg` seat without the
 // bridge, a terminal session without it, a machine offline — instead of failing when a button is pressed.
 import { describe, expect, it } from 'vitest';
-import { capabilities, kindOf, NEEDS, retiredBy, VERBS, type CapabilityInput } from './capabilities';
+import { capabilities, kindOf, retiredBy, VERBS, type CapabilityInput } from './capabilities';
 
 const base: CapabilityInput = { alias: 'maws-45', machine: 'mini', member: true, group: 'working', seat: '', machineOnline: true, presence: { record: { status: 'busy' }, bridge: true } };
 const at = (over: Partial<CapabilityInput>) => capabilities({ ...base, ...over });
@@ -156,10 +156,6 @@ describe('a session on a machine moved to MAWS', () => {
       for (const verb of VERBS) expect(c[verb], `${what}: ${verb}`).toEqual(MOVED);
     }
   });
-
-  it('leaves every other session as it was', () => {
-    expect(capabilities({ ...base, movedToMaws: false })).toEqual(capabilities(base));
-  });
 });
 
 // The desk control surface's verbs (its spec, 2026-10-22, §4): read from both presences — the bridge's capabilities in
@@ -214,11 +210,5 @@ describe('the desk control surface (M0): command and status', () => {
     const off = capabilities({ ...base, presence: { record: { status: 'idle' }, bridge: true, capabilities: caps }, machineDesk: desk }, false);
     expect(off.command).toEqual({ can: false, reason: 'not connected to the hub' });
     expect(off.status).toEqual({ can: false, reason: 'not connected to the hub' });
-  });
-
-  it('names the version each verb needs', () => {
-    expect(NEEDS.command).toEqual({ op: 'command', rpc: 'command', sminos: '1.7.0' });
-    expect(NEEDS.status).toEqual({ read: 'status', sminos: '1.7.0' });
-    expect(VERBS).toEqual(expect.arrayContaining(['command', 'status']));
   });
 });

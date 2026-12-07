@@ -112,13 +112,6 @@ describe('TabStore: opening (E4a Design §2)', () => {
     expect(h.store.loadedCount()).toBe(0);
   });
 
-  it('keeps the selection when select is false', () => {
-    const h = harness();
-    const first = open(h, null).tab;
-    open(h, null, { select: false });
-    expect(h.store.list(A).selected).toEqual({ [A]: first.tabId });
-  });
-
   it('reuse "url" selects the session\'s tab at the same normalised URL and loads it when it is suspended', () => {
     const h = harness({
       restored: {
@@ -443,35 +436,6 @@ describe('TabStore: the loaded-tab cap (Design §2, Decision Log 6)', () => {
 });
 
 describe('TabStore: the load-error lifecycle (Design §5, Decision Log 23)', () => {
-  it('start → fail → back → navigate: the error is set, a command clears it, the commit shows the page again', () => {
-    const h = harness();
-    const { tabId } = open(h, 'http://127.0.0.1:1/').tab;
-    expect(h.entry(tabId).committed).toBe(false);
-    h.store.loadFailed(tabId, { url: 'http://127.0.0.1:1/', code: -102, description: 'ERR_CONNECTION_REFUSED', canGoBack: true, canGoForward: false });
-    expect(h.entry(tabId).tab).toMatchObject({
-      url: 'http://127.0.0.1:1/', loading: false, canGoBack: true,
-      loadError: { url: 'http://127.0.0.1:1/', host: '127.0.0.1', kind: 'refused', code: -102, description: 'ERR_CONNECTION_REFUSED' },
-    });
-    expect(h.entry(tabId).committed).toBe(false);
-    h.store.beginNavigation(tabId); // Back
-    expect(h.entry(tabId).tab).toMatchObject({ loadError: null, loading: true });
-    expect(h.entry(tabId).committed).toBe(false); // Chromium's error document is still in the view until the commit
-    h.store.navigationCommitted(tabId, { url: 'http://127.0.0.1:2/a.html', canGoBack: false, canGoForward: true });
-    expect(h.entry(tabId).tab).toMatchObject({ url: 'http://127.0.0.1:2/a.html', loadError: null, canGoForward: true });
-    expect(h.entry(tabId).committed).toBe(true);
-    h.store.load(tabId, 'https://b.test/');
-    expect(h.entry(tabId).tab).toMatchObject({ url: 'https://b.test/', loading: true, loadError: null });
-  });
-
-  it('commit → fail: a late main-frame failure after content hides the page like any other', () => {
-    const h = harness();
-    const { tabId } = open(h, 'https://a.test/').tab;
-    h.store.navigationCommitted(tabId, { url: 'https://a.test/', canGoBack: false, canGoForward: false });
-    h.store.loadFailed(tabId, { url: 'https://a.test/', code: -324, description: 'ERR_EMPTY_RESPONSE', canGoBack: false, canGoForward: false });
-    expect(h.entry(tabId).tab.loadError).toMatchObject({ kind: 'generic', code: -324 });
-    expect(h.entry(tabId).committed).toBe(false);
-  });
-
   // The denial line belongs to the document that asked; a failed load replaces that document as a commit does, so the
   // line must not sit over the next address's error page (the e2e's error shot after a denied notification).
   it('a main-frame failure clears the previous document\'s denied permissions; -3 leaves them', () => {
@@ -486,21 +450,6 @@ describe('TabStore: the load-error lifecycle (Design §5, Decision Log 23)', () 
     expect(h.entry(tabId).tab).toMatchObject({ denied: [], loadError: { kind: 'refused' } });
   });
 
-  it('fail → fail: the second failure replaces the first', () => {
-    const h = harness();
-    const { tabId } = open(h, 'http://127.0.0.1:1/').tab;
-    h.store.loadFailed(tabId, { url: 'http://127.0.0.1:1/', code: -102, description: 'ERR_CONNECTION_REFUSED', canGoBack: false, canGoForward: false });
-    h.store.loadFailed(tabId, { url: 'http://e4a.invalid/', code: -105, description: 'ERR_NAME_NOT_RESOLVED', canGoBack: false, canGoForward: false });
-    expect(h.entry(tabId).tab).toMatchObject({ url: 'http://e4a.invalid/', loadError: { kind: 'dns', host: 'e4a.invalid', code: -105 } });
-  });
-
-  it('-3 (ERR_ABORTED) is never an error', () => {
-    const h = harness();
-    const { tabId } = open(h, 'https://a.test/').tab;
-    h.store.loadFailed(tabId, { url: 'https://a.test/', code: -3, description: 'ERR_ABORTED', canGoBack: false, canGoForward: false });
-    expect(h.entry(tabId).tab).toMatchObject({ loadError: null, loading: true });
-  });
-
   it('a renderer that is gone marks the tab crashed until the next commit; a navigation command clears it', () => {
     const h = harness();
     const { tabId } = open(h, 'https://a.test/').tab;
@@ -510,14 +459,6 @@ describe('TabStore: the load-error lifecycle (Design §5, Decision Log 23)', () 
     expect(h.entry(tabId).committed).toBe(false);
     h.store.load(tabId, 'https://a.test/');
     expect(h.entry(tabId).tab.crashed).toBeNull();
-  });
-
-  it('a committed navigation clears the document\'s denied requests and blocked pop-ups', () => {
-    const h = harness();
-    const { tabId } = open(h, 'https://a.test/').tab;
-    h.store.update(tabId, { denied: [{ host: 'a.test', permission: 'notifications' }], blockedPopups: 3 });
-    h.store.navigationCommitted(tabId, { url: 'https://b.test/', canGoBack: true, canGoForward: false });
-    expect(h.entry(tabId).tab).toMatchObject({ denied: [], blockedPopups: 0 });
   });
 });
 

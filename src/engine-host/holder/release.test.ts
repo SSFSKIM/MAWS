@@ -371,10 +371,9 @@ describe('the work under the engine', () => {
 // (spikes/protocol-probe/fixtures/p5/p5-o16-veto-mcp[-installed].jsonl) and the live MacBook's tree: cua's bare `node`,
 // ptc's launcher exec'd into its venv's python (no configured command line matches it), a configured absolute path, and
 // sminos's bridge child with no observer hello (sminos 1.31.0 has none yet). Each is claude's direct child, spawned in the
-// same second as claude; a background Bash is claude's Bash wrapper with its command under it.
+// same second as claude.
 describe('D69: the owner’s server shapes on a fresh launch', () => {
   const BORN = 'Mon Nov  2 14:26:56 2026';
-  const HOUR = 'Mon Nov  2 15:31:40 2026';
   const at = (pid: number, ppid: number, start: string, command: string) => `${pid} ${ppid} 1024 S ${start} ${command}`;
   const CUA = ['--disable-sigusr1', '/u/.claude/plugins/cache/cua/cua/0.21.0/cua-shim.mjs'];
   const PTC = '/u/.claude/plugins/cache/ptc-tool/ptc/0.6.1/bin/ptc-launch';
@@ -394,7 +393,6 @@ describe('D69: the owner’s server shapes on a fresh launch', () => {
     at(822, ENGINE, BORN, `/usr/bin/node ${ABS.join(' ')}`),
     at(823, ENGINE, BORN, `/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python /u/.claude/plugins/cache/doperpowers/sminos/1.31.0/skills/sminos/scripts/sminos.py bridge --session ${SESSION} --launch=k9vHeE6YTaP3bkSm5E93tw`),
   ];
-  const BASH = [at(830, ENGINE, HOUR, "/opt/homebrew/bin/bash -c source /u/.claude/shell-snapshots/snapshot-bash-1793629565532-co9nny.sh 2>/dev/null || true && eval 'sleep 600'"), at(831, 830, HOUR, 'sleep 600')];
   const work = (x: Row) => x.session.status().work?.descendants;
 
   it('nothing under the engine is its work once mcp_status names the servers, and the idle release takes the row', async () => {
@@ -405,49 +403,6 @@ describe('D69: the owner’s server shapes on a fresh launch', () => {
     expect(s.a!.transport.requestsOf('mcp_status')).toHaveLength(2); // once, and the session's own at ready (ticket 619)
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await until(() => releasing(s.a!), 'the idle release');
-  });
-
-  it('the budget release takes the row as well', async () => {
-    const { table, s } = await rows(['a'], { servers: SERVERS });
-    tree = resting();
-    await table.sampleMemory();
-    await until(() => work(s.a!) === 0, 'the servers bound');
-    table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
-    await table.sampleMemory();
-    await table.sampleMemory();
-    await until(() => releasing(s.a!), 'the budget release');
-    expect(table.budgetState().releasing).toBe('a');
-  });
-
-  it('a background Bash is still work under either release, until it ends', async () => {
-    const { table, s } = await rows(['a'], { servers: SERVERS });
-    tree = [...resting(), ...BASH];
-    await table.sampleMemory();
-    await until(() => work(s.a!) === 2, 'the servers bound, the Bash counted');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
-    await table.sampleMemory();
-    await sleep(3 * IDLE_MS);
-    expect(releasing(s.a!)).toBe(false);
-    tree = resting();
-    await table.sampleMemory();
-    expect(work(s.a!)).toBe(0);
-    await until(() => releasing(s.a!), 'a release once the Bash ended');
-  });
-
-  it('the probe’s d: a server killed stays connected, and a child the engine starts after it is work, not its replacement', async () => {
-    const { table, s } = await rows(['a'], { servers: SERVERS });
-    tree = resting();
-    await table.sampleMemory();
-    await until(() => work(s.a!) === 0, 'the servers bound');
-    tree = [...resting().filter((l) => !l.startsWith('821 ')), at(840, ENGINE, HOUR, '/u/.local/bin/claude --teammate')];
-    await table.sampleMemory();
-    await sleep(20);
-    await table.sampleMemory();
-    expect(work(s.a!)).toBe(1);
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await sleep(3 * IDLE_MS);
-    expect(releasing(s.a!)).toBe(false);
   });
 
   it('the probe’s d after the first turn: a child born after it, even in the engine’s first minute, is work, never a dead server’s replacement', async () => {

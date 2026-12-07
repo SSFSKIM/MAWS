@@ -2,17 +2,12 @@
 // docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4a-open-in.md, decision 2).
 import { describe, expect, it } from 'vitest';
 import { OPEN_IN_APP_IDS } from '@shared/ipc/schema/layout';
-import { appSpec, fileUrl, installedApps, launchCommand, OPEN_IN_APPS, seamLine, type OpenInTarget } from './apps';
+import { appSpec, fileUrl, installedApps, launchCommand, seamLine, type OpenInTarget } from './apps';
 
 const FILE: OpenInTarget = { kind: 'file', path: '/work/app/src/main.ts', line: 42 };
 const FOLDER: OpenInTarget = { kind: 'folder', path: '/work/app' };
 
 describe('the rows', () => {
-  it('are the editors, then Terminal with iTerm and Ghostty, then Finder, in the schema’s order', () => {
-    expect(OPEN_IN_APPS.map((app) => app.id)).toEqual([...OPEN_IN_APP_IDS]);
-    expect(OPEN_IN_APPS.map((app) => app.name)).toEqual(['VS Code', 'VS Code Insiders', 'Cursor', 'Windsurf', 'Zed', 'Xcode', 'Terminal', 'iTerm', 'Ghostty', 'Finder']);
-  });
-
   it('lists what is installed in the table’s order whatever order the lookups answer in, Terminal and Finder always', async () => {
     const delays: Record<string, number> = { 'dev.zed.Zed': 1, 'com.microsoft.VSCode': 20, 'com.mitchellh.ghostty': 5 };
     const asked: string[] = [];

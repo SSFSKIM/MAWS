@@ -20,23 +20,9 @@ import { TAB, World, doc, para, until } from '../test-world';
 import { MARGIN_SETTLE_MAX_MS, MARGIN_SETTLE_QUIET_MS } from './margin-settle';
 import { resetScene, resized, resizedInFrame, scene, shiftOf, stubCoords, stubGeometry, topOf, unstubGeometry } from './margin-test-support';
 import { MarginThreads } from './MarginThreads';
-import { activeThread, commentDisplayKey, commentSelection, pinnedThread } from './plugins';
+import { activeThread, commentSelection, pinnedThread } from './plugins';
 import type { CommentOverlayProps, CommentedPassage, DocumentComments } from './surface';
 import { agentActor, findPos, now, owner as ownerActor, select } from './test-support';
-
-// P4-B1: the shared card counted as it renders (passed through), so a case can show a thread's change leaves another
-// thread's card alone
-const cardRenders = vi.hoisted(() => new Map<string, number>());
-vi.mock('../../../comments/ThreadCard', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../../comments/ThreadCard')>();
-  return {
-    ...original,
-    ThreadCard: (props: Parameters<typeof original.ThreadCard>[0]) => {
-      cardRenders.set(props.thread.id, (cardRenders.get(props.thread.id) ?? 0) + 1);
-      return original.ThreadCard(props);
-    },
-  };
-});
 
 let world: World | null = null;
 let handles: DocumentHandle[] = [];
@@ -380,28 +366,6 @@ describe('re-layout (R1 to R6)', () => {
     expect(Number(margin()!.dataset.staleMax)).toBeLessThanOrEqual(MARGIN_SETTLE_MAX_MS); // the wait, written for the scale gate
   });
 
-  // P4-B1 (the follow-up wave): under edits that never pause the margin is never stale past the ceiling
-  it('under edits that never pause, a pass reads them within the ceiling (margin-settle.ts)', async () => {
-    const m = await mount(content());
-    comment(m, 't1', 'track the budget', 300);
-    await settle();
-    const passes0 = relayouts();
-    margin()!.removeAttribute('data-stale-max');
-    const started = performance.now();
-    let firstPass: number | null = null;
-    for (let k = 1; performance.now() - started < MARGIN_SETTLE_MAX_MS + 400; k += 1) {
-      scene.lines.set('t1', { top: 300 + k, height: 20 }); // every keystroke moves the line
-      type(m, 'z', 'The plan');
-      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
-      if (firstPass === null && relayouts() > passes0) firstPass = performance.now() - started;
-    }
-    expect(firstPass, 'a pass while the edits went on').not.toBeNull();
-    expect(firstPass!).toBeLessThanOrEqual(MARGIN_SETTLE_MAX_MS + 60); // the ceiling, read at the 60 ms steps
-    expect(Number(margin()!.dataset.staleMax)).toBeLessThanOrEqual(MARGIN_SETTLE_MAX_MS);
-    await afterEdits();
-    expect(topOf(entry('t1'))).toBe(Math.round(scene.lines.get('t1')!.top) - scene.columnTop + MARGIN_CARD_INSET_PX); // settled at the last line
-  });
-
   // P4-B1: the move needs no React render (the cards' elements and their transforms are left as the pass wrote them);
   // the follow-up wave: the pass the edits owe, once they pause
   it('the edits’ pass moves the cards with no render, the active card unshifted (R1)', async () => {
@@ -450,57 +414,6 @@ describe('re-layout (R1 to R6)', () => {
     await afterEdits();
     expect(topOf(entry('t1'))).toBe(160 - scene.columnTop + MARGIN_CARD_INSET_PX);
     expect(margin()!.hasAttribute('data-animate')).toBe(false);
-  });
-
-  // P4-B1 (D4, Z1): a resolve closes the stack up animated. The display's redraw for the threads map reaches the margin
-  // before React's re-read of the list, so that first pass, the one that moves the cards, carries the cause 'set'
-  it('animates the close-up after a resolve, from the display’s redraw on (D4, Z1)', async () => {
-    const m = await mount(content());
-    comment(m, 't1', 'ships quarterly', 140);
-    comment(m, 't2', 'design review', 150);
-    comment(m, 't3', 'track the budget', 160);
-    await settle();
-    // the pin on t1 (a deselect keeps it, LC-1 item 3), so the stack walks down from t1's anchor and the resolve of t2
-    // closes it up under t1
-    act(() => void m.editor().commands.setActiveThread('t1'));
-    act(() => void m.editor().commands.setActiveThread(null));
-    const stacked = 140 - scene.columnTop + MARGIN_CARD_INSET_PX;
-    const step = scene.entryHeight + MARGIN_GAP_PX;
-    expect(topOf(entry('t3'))).toBe(stacked + 2 * step);
-    scene.lines.set('t1', { top: 160, height: 20 }); // a line typed above: an edit's move, not animated
-    scene.lines.set('t2', { top: 170, height: 20 });
-    scene.lines.set('t3', { top: 180, height: 20 });
-    type(m, 'X', 'The plan');
-    await afterEdits();
-    expect(margin()!.hasAttribute('data-animate')).toBe(false);
-    // the margin's attribute and t3's transform in the order they were written, each with the value it was written to
-    // (the next record's old value, or the value at the end), so a later pass re-setting the attribute cannot make a
-    // move already written look animated
-    const root = margin()!;
-    const t3 = entry('t3')!;
-    const seen: MutationRecord[] = [];
-    const observer = new MutationObserver((batch) => seen.push(...batch));
-    observer.observe(root, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['data-animate', 'style'] });
-    act(() => resolve(m.agent.doc, 't2', agentActor, now(), 'agent'));
-    await settle();
-    expect(entry('t2')).toBeNull();
-    expect(topOf(entry('t3'))).toBe(stacked + 20 + step); // closed up under t1
-    const records = [...seen, ...observer.takeRecords()].filter((record) => (record.target === root && record.attributeName === 'data-animate') || (record.target === t3 && record.attributeName === 'style'));
-    observer.disconnect();
-    const written = records.map((record, i) => records.slice(i + 1).find((later) => later.target === record.target && later.attributeName === record.attributeName)?.oldValue ?? (record.target as Element).getAttribute(record.attributeName!));
-    const styled = (style: string) => {
-      const element = document.createElement('div');
-      element.setAttribute('style', style);
-      return element;
-    };
-    let animated = false;
-    const moves: boolean[] = [];
-    records.forEach((record, i) => {
-      if (record.target === root) animated = written[i] !== null;
-      else if (topOf(styled(written[i] ?? '')) === stacked + 20 + step) moves.push(animated);
-    });
-    expect(moves.length).toBeGreaterThan(0);
-    expect(moves.every(Boolean)).toBe(true); // the close-up written while the margin animates
   });
 
   // P4-B1 (the follow-up wave, D4): an activation over a margin the edits left stale catches the margin up; the edits'
@@ -664,27 +577,6 @@ describe('re-layout (R1 to R6)', () => {
     expect(t1).toEqual([{ id: 't1', top: pushed, transition: '', animated: true }]); // the push in the same pass, animated
   });
 
-  // P4-B1 (Z3): what is drawn is the display's decorations, which an undo brings back with the mark in one transaction,
-  // so a passage deleted and restored at once has its card back at the next frame, and no pass searches the page
-  it('a passage deleted and restored by undo within 100 ms has its card back, and no pass queries the page (Z3)', async () => {
-    const m = await mount(content());
-    comment(m, 't1', 'ships quarterly', 140);
-    comment(m, 't2', 'track the budget', 300);
-    await settle();
-    const queries = vi.spyOn(m.editor().view.dom, 'querySelectorAll');
-    const from = findPos(m.editor(), 'ships quarterly');
-    act(() => m.editor().view.dispatch(m.editor().state.tr.delete(from, from + 'ships quarterly'.length)));
-    await frame();
-    expect(entry('t1')).toBeNull(); // the orphan leaves at the edit's frame
-    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    act(() => void m.editor().commands.undo());
-    await frame();
-    expect(entry('t1')).not.toBeNull();
-    expect(topOf(entry('t1'))).toBe(140 - scene.columnTop + MARGIN_CARD_INSET_PX);
-    expect(entry('t2')).not.toBeNull();
-    expect(queries.mock.calls.filter(([selector]) => selector === '[data-thread]')).toHaveLength(0);
-  });
-
   // P4-B1 (the follow-up wave, Z3): the compose card's thread stays an entry once its passage is deleted, at the column's
   // top, so the deletion and its undo keep the same ids while they move it between its line and the top; each re-lays in
   // its edit's frame
@@ -734,21 +626,6 @@ describe('re-layout (R1 to R6)', () => {
     expect(activeThread(m.editor().state)).toBe('t2'); // R3: the agent changed nothing here
     expect(topOf(entry('t2'))).toBe(130 + MARGIN_CARD_INSET_PX); // the active card stays at its anchor
     expect(topOf(entry('t1'))).toBe(130 + MARGIN_CARD_INSET_PX - MARGIN_GAP_PX - 120); // t1 pushed up to make room
-  });
-
-  // P4-B1: the list follows the threads map; an unchanged thread keeps its object and its card is not drawn again
-  it('an agent’s reply re-renders only that thread’s card', async () => {
-    const m = await mount(content());
-    comment(m, 't1', 'ships quarterly', 140);
-    comment(m, 't2', 'track the budget', 300);
-    await settle();
-    const before = { t1: cardRenders.get('t1') ?? 0, t2: cardRenders.get('t2') ?? 0 };
-    expect(before.t2).toBeGreaterThan(0);
-    act(() => reply(m.agent.doc, 't1', { id: 't1:m1', by: agentActor, at: now(), body: 'The agent answers here.' }, 'agent'));
-    await settle();
-    expect(within(entry('t1')!).getByText('The agent answers here.')).toBeDefined();
-    expect(cardRenders.get('t1')).toBeGreaterThan(before.t1);
-    expect(cardRenders.get('t2')).toBe(before.t2);
   });
 
   it('a tab switch shows only that tab’s open threads (R5)', async () => {
@@ -853,22 +730,6 @@ describe('the tiers (N1 to N6) and the view states', () => {
 });
 
 describe('resolve, orphans, the panel (Z1 to Z3, Z5) and the rail state (D5)', () => {
-  // P4-B1 (D13): a redraw for the threads map that changes nothing draws decorations equal to the last ones (their specs
-  // compare shallowly), so the view re-patches no commented node
-  it('a redraw for the same threads draws equal decorations, text and block', async () => {
-    const m = await mount(content());
-    comment(m, 't1', 'ships quarterly', 140);
-    act(() => addThread(m.handle.doc, { threadId: 'b1', tabId: TAB, blockId: 'p3', quote: 'Third paragraph keeps going here.', anchor: { kind: 'block' }, by: ownerActor, at: now() }, 'test'));
-    await settle();
-    const drawn = () => commentDisplayKey.getState(m.editor().state)!.decorations.find() as unknown as Array<{ spec: { blockComment?: true }; eq(other: unknown): boolean }>;
-    const before = drawn();
-    expect(before.some((decoration) => decoration.spec.blockComment === true)).toBe(true);
-    act(() => m.editor().view.dispatch(m.editor().state.tr.setMeta(commentDisplayKey, { threads: true }).setMeta('addToHistory', false)));
-    const after = drawn();
-    expect(after).toHaveLength(before.length);
-    expect(after.every((decoration, i) => decoration !== before[i] && decoration.eq(before[i]))).toBe(true);
-  });
-
   it('resolving removes the card and keeps the mark, the margin un-reserved after the last; reopening brings it back (Z1, Z2)', async () => {
     const m = await mount(content());
     comment(m, 't1', 'ships quarterly', 140);

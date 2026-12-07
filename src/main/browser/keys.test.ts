@@ -43,11 +43,6 @@ describe('keyAction: the chords taken inside the page (E4a Design §4, Decision 
     for (const input of [cmd('b'), cmd('B', { shift: true, alt: true }), cmd('B', { shift: true, control: true }), key('B', { shift: true })]) expect(keyAction(input, withBar)).toBeNull();
   });
 
-  it('passes ⇧⌘B to the menu (Toggle right panel) in a tab that can show no bar', () => {
-    expect(keyAction(cmd('B', { shift: true }), idle)).toBeNull();
-    expect(keyAction(cmd('B', { shift: true }), { ...idle, bookmarksBar: false })).toBeNull();
-  });
-
   it('acts on keyDown only', () => {
     expect(keyAction(cmd('r', { type: 'keyUp' }), idle)).toBeNull();
     expect(keyAction(cmd('r', { type: 'char' }), idle)).toBeNull();

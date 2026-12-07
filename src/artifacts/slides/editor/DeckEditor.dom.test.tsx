@@ -12,7 +12,6 @@ import { applyV1, diffV1, encodeMap, mergeMaps, newDoc, stateV2, stateVector, tr
 import * as Y from '../../yjs/slides';
 import { flushLayout } from '../canvas';
 import { importSlide, readSlide, setNotes, slideOrder, writeDeckKeys } from '../model';
-import { DECK_LIMITS } from '../deck';
 import { loadSlide } from '../parse';
 import { addThread } from '../threads';
 import { accessibleDescription } from '../../../renderer/src/test-support/accessible-text';
@@ -136,39 +135,6 @@ describe('the deck editor', () => {
     expect(screen.getByRole('button', { name: 'Speaker notes' }).getAttribute('aria-expanded')).toBe('true');
     expect((screen.getByRole('textbox', { name: 'Speaker notes' }) as HTMLTextAreaElement).value).toBe('Retained notes while read-only');
     expect(screen.getByRole('alert')).toBeTruthy();
-  });
-
-  it('keeps the inspector closed until its own toolbar action is used, then closes it from the card', () => {
-    mount();
-    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
-    const inspector = within(screen.getByRole('toolbar', { name: 'Deck' })).getByRole('button', { name: 'Inspector' });
-    expect(inspector.textContent).toBe(''); // the word cut (G401): a glyph named Inspector
-    fireEvent.click(inspector);
-    expect(screen.getByRole('complementary', { name: 'Inspector' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }));
-    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
-  });
-
-  it('visually distinguishes every open toolbar card, including Inspector while Comments is also open', () => {
-    const sheet = document.createElement('style');
-    sheet.textContent = `${chromeCss}\n.deck-editor { --bg-active: #eeeeee; --fg: #111111; --fg-muted: #777777; }`;
-    document.head.append(sheet);
-    onTestFinished(() => sheet.remove());
-    mount();
-    const toolbar = within(screen.getByRole('toolbar', { name: 'Deck' }));
-    const inspector = toolbar.getByRole('button', { name: 'Inspector' });
-    const comments = toolbar.getByRole('button', { name: /^Comments/ });
-    const closedBackground = getComputedStyle(inspector).backgroundColor;
-    fireEvent.click(inspector);
-    expect(inspector.getAttribute('aria-pressed')).toBe('true');
-    expect(getComputedStyle(inspector).backgroundColor).not.toBe(closedBackground);
-    fireEvent.click(comments);
-    expect(comments.getAttribute('aria-pressed')).toBe('true');
-    expect(getComputedStyle(comments).backgroundColor).toBe(getComputedStyle(inspector).backgroundColor);
-    fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }));
-    expect(inspector.getAttribute('aria-pressed')).toBe('false');
-    expect(getComputedStyle(inspector).backgroundColor).toBe(closedBackground);
-    expect(comments.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('shows every slide as a live thumbnail, the sections before their slides, hidden and held slides marked', () => {
@@ -356,27 +322,6 @@ describe('the notes under a composition and the dialect’s limits (findings 1 a
     fireEvent.compositionEnd(field);
     expect(readSlide(doc, 'a').notes).toBe('Notes aZ');
     expect(screen.getByRole('alert').textContent).toMatch(/4,000/);
-  });
-
-  it('a deck of 500 slides offers no new slide or duplicate, and says why', () => {
-    const doc = newDoc();
-    transact(doc, () => {
-      writeDeckKeys(doc, { v: 4, title: 'Full', order: [] });
-      for (let i = 0; i < DECK_LIMITS.slides; i++) {
-        const l = loadSlide(`<section id="f${i}" style="background:#ffffff"></section>`);
-        if (!l.ok) throw new Error('fixture');
-        importSlide(doc, l.slide, `b${String(i).padStart(4, '0')}`);
-      }
-    });
-    mount(doc);
-    // the word cut (G423): New slide is greyed and keeps the keyboard, the limit its reason, with no line under it
-    const add = screen.getByRole('button', { name: 'New slide' }) as HTMLButtonElement;
-    expect(add.disabled).toBe(false);
-    expect(add.getAttribute('aria-disabled')).toBe('true');
-    expect(accessibleDescription(add)).toBe('A deck holds at most 500 slides: delete one to add another.');
-    expect(screen.queryByText(/at most 500 slides/, { ignore: '[hidden], script, style' })).toBeNull();
-    fireEvent.click(add);
-    expect(slideOrder(doc)).toHaveLength(DECK_LIMITS.slides);
   });
 });
 

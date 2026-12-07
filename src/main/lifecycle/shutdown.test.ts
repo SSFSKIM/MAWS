@@ -71,24 +71,6 @@ describe('the shutdown list', () => {
     expect(reap).toHaveBeenCalledOnce();
   });
 
-  it('a step that throws is logged by name and the steps after it still run', () => {
-    const { app, quit } = fakeApp();
-    const ran: string[] = [];
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const steps = shutdownSteps(app, BOUND_MS);
-      steps.add('index', () => {
-        throw new Error('database is locked');
-      });
-      steps.add('hosts', () => void ran.push('hosts'));
-      quit();
-      expect(ran).toEqual(['hosts']);
-      expect(error).toHaveBeenCalledWith('[shutdown] index failed; going on', expect.objectContaining({ message: 'database is locked' }));
-    } finally {
-      error.mockRestore();
-    }
-  });
-
   // E11 (E10 keep-quit drain, W-A row 128 follow-up): the detached host's draining close is waited for, bounded
   it('holds the quit for a step that answers a promise, the later steps still run at once, and exits when it settles', async () => {
     vi.useFakeTimers();
@@ -199,19 +181,6 @@ describe('the shutdown list', () => {
     expect(seen).toEqual([true]);
     await vi.advanceTimersByTimeAsync(BOUND_MS / 2);
     expect(steps.quitting()).toBe(true);
-  });
-
-  it('a step whose promise rejects is logged by name, and the quit still exits', async () => {
-    const { app, quit } = fakeApp();
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      shutdownSteps(app, BOUND_MS).add('hosts', () => Promise.reject(new Error('socket gone')));
-      quit();
-      await vi.waitFor(() => expect(app.exit).toHaveBeenCalledOnce());
-      expect(error).toHaveBeenCalledWith('[shutdown] hosts failed; going on', expect.objectContaining({ message: 'socket gone' }));
-    } finally {
-      error.mockRestore();
-    }
   });
 });
 

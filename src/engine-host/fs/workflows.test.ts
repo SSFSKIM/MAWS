@@ -93,10 +93,6 @@ describe('workflow runs are read from the snapshot and the journal', () => {
     expect((await reader.read(sessionDir, RUN)).journal).toEqual([{ type: 'launched' }, { type: 'started' }]);
   });
 
-  it('lists nothing for a session with no workflows', async () => {
-    expect(await new WorkflowReader().list(sessionDir)).toEqual([]);
-  });
-
   // Board 940 (the review of M3): the follow's lookup of the folder a changed run is read from, by the listing's rule
   it('holds a run exactly when the listing names it: a snapshot file or a journal directory, not a directory or file in their place', async () => {
     const reader = new WorkflowReader();

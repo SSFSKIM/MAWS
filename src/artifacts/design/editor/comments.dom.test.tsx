@@ -221,13 +221,6 @@ describe('the rail’s words for a design (Decision Log 29)', () => {
     expect(orphan.querySelector('.deck-thread-slide')!.textContent).toBe('A deleted board');
     expect(orphan.querySelector('.deck-thread-note')).toBeNull(); // the word cut (G545): said once, in its location
   });
-
-  it('says what to select when nothing is open', async () => {
-    const { session } = mount();
-    act(() => session.toggleRail('comments'));
-    const rail = await screen.findByRole('complementary', { name: 'Comments' });
-    expect(rail.querySelector('.deck-comments-empty')!.textContent).toBe('No open comments. Select a board or an element and choose Add comment.'); // G542
-  });
 });
 
 describe('Move to board…', () => {

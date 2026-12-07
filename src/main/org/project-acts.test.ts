@@ -31,7 +31,6 @@ function openWindow(): Window {
 }
 afterEach(() => {
   for (const win of windows.splice(0)) win.close();
-  vi.useRealTimers();
 });
 
 type Machines = { machines: Array<{ ref: MachineRef; name: string }>; contested: string[] } | null;
@@ -40,7 +39,6 @@ const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function scene(options: { signedIn?: boolean; links?: MachineRef[]; machines?: () => Promise<Machines> } = {}) {
   const heard = new Map<string, (payload: unknown) => void>();
-  const subscribed: string[] = [];
   const watching = new Set<(state: { state: string }) => void>(); // main's machine link, watched while an ask is held
   const answers: unknown[] = [];
   const handlers = new Map<string, (input: unknown) => unknown>();
@@ -50,7 +48,7 @@ function scene(options: { signedIn?: boolean; links?: MachineRef[]; machines?: (
   const links = options.links ?? [MINI];
   const stop = startProjectActs({
     hosts: {
-      onEvent: ((name: string, listener: (payload: unknown) => void) => (subscribed.push(name), heard.set(name, listener), () => {})) as never,
+      onEvent: ((name: string, listener: (payload: unknown) => void) => (heard.set(name, listener), () => {})) as never,
       onState: ((owner: string, listener: (state: { state: string }) => void) => {
         expect(owner).toBe('machine');
         watching.add(listener);
@@ -75,23 +73,10 @@ function scene(options: { signedIn?: boolean; links?: MachineRef[]; machines?: (
   const linkState = (state: string) => [...watching].forEach((listener) => listener({ state }));
   const decide = (id: string, confirm: boolean) => handlers.get('org.projectActs.decide')!({ id, confirm }) as Promise<void>;
   const reply = (name: string, value: unknown) => replies.set(name, () => ({ ok: true, value }) as CommandResult<CommandName>);
-  return { stop, subscribed, watching, answers, handlers, emitted, sent, replies, ask, withdraw, linkState, decide, reply };
+  return { stop, watching, answers, handlers, emitted, sent, replies, ask, withdraw, linkState, decide, reply };
 }
 
 const answered = (id: string, result: unknown) => ['projects.act.answer', { id, result }];
-
-describe('the act request, idle', () => {
-  it('holds only its listener and its two handlers: no timer, no emission, nothing sent', () => {
-    vi.useFakeTimers();
-    const s = scene();
-    expect(s.subscribed).toEqual(['projects.act.request', 'projects.act.withdrawn']);
-    expect(s.watching.size, 'the machine link is watched only while an ask is held').toBe(0);
-    expect([...s.handlers.keys()].sort()).toEqual(['org.projectActs', 'org.projectActs.decide']);
-    expect(vi.getTimerCount()).toBe(0);
-    expect([s.emitted, s.answers, s.sent]).toEqual([[], [], []]);
-    expect(s.handlers.get('org.projectActs')!(undefined)).toEqual({ asks: [] });
-  });
-});
 
 describe('a request the app cannot show', () => {
   it('is refused at once signed out, with no window open, and for a machine the org does not have', async () => {

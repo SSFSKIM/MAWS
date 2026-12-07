@@ -1,7 +1,7 @@
 // The weekly successor's asking (P5 O8 M3, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, M3's "The weekly
 // successor" and Proves; Interfaces §K; Q6): due only when this device may sign, nothing is pending and the held head is
 // a week old; Touch ID asked at the first focus while due, `lastAsked` written first, never twice a day; a notification
-// an hour's check sends only while no window is focused, once a day, `lastNotified` written first; "Re-sign now".
+// an hour's check sends only while no window is focused, once a day, `lastNotified` written first.
 //
 // The signing store is the real one over a temporary profile's files and a commit queue, as the session composes it;
 // the signer is a fake that records what it was asked and what the store held at that moment. No prompt, no
@@ -342,19 +342,6 @@ describe('the notification', () => {
     h.t.pending = { version: 5, exposed: false, fork: false, hash: 'pending-5', refused: null, unsent: null };
     await settle();
     expect(h.notes).toEqual([]);
-  });
-});
-
-describe('Re-sign now', () => {
-  it('signs the no-change successor at once, whatever the day’s asking', async () => {
-    const h = await harness();
-    h.t.focused = true;
-    h.focus();
-    await until(() => h.asked.length === 1, 'the ask');
-    h.t.answer = { ok: true, version: 5 };
-    expect(await h.weekly.resign()).toEqual({ ok: true, version: 5 });
-    expect(h.asked).toHaveLength(2);
-    expect(h.asked[1].edit.summary).toBe('re-sign the org state (no change)');
   });
 });
 

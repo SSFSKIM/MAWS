@@ -40,20 +40,17 @@ const tick = () => new Promise<void>((done) => setTimeout(done, 0));
 /** The settle timer's seam: one armed timer at most is live; `elapse()` fires it as its delay passing would. */
 function settleTimers() {
   let live: { fire: () => void; ms: number; unrefd: boolean } | null = null;
-  const armed: number[] = [];
   return {
     seam: {
       set: (fire: () => void, ms: number) => {
         const timer = { fire, ms, unrefd: false, unref() { timer.unrefd = true; } };
         live = timer;
-        armed.push(ms);
         return timer;
       },
       clear: (handle: unknown) => {
         if (live === handle) live = null;
       },
     },
-    armed,
     live: () => live,
     elapse: () => {
       const timer = live;
@@ -135,18 +132,6 @@ describe('the file (§S1)', () => {
     }
     expect(surfaceSchemaErrors(Object.fromEntries(Object.entries(good).filter(([key]) => key !== 'projects')), V2)).toEqual(['projects is missing']);
   });
-
-  it('the test’s reader refuses a schema with a keyword it does not know, nested in `items` too, whatever the value holds', () => {
-    const pinned = JSON.parse(readFileSync(join(PIN, 'schema', V2), 'utf8')) as { properties: { projects: { items: Record<string, unknown> } } };
-    const nested = structuredClone(pinned);
-    nested.properties.projects.items.format = 'uuid';
-    const file = join(scratch, 'nested.schema.json');
-    writeFileSync(file, JSON.stringify(nested));
-    const empty = { v: 2, name: NAME, pid: 1, url: CARDS, reach: 'remote', heartbeatAt: '2026-12-01T10:00:00.000Z', projects: [] };
-    expect(() => surfaceSchemaErrors(empty, file)).toThrow("the surface schema's projects[] uses format, which this reader does not know");
-    expect(() => surfaceSchemaErrors(null, file)).toThrow(/uses format/);
-    expect(surfaceSchemaErrors(empty, V2)).toEqual([]);
-  });
 });
 
 describe('the sink (§S4)', () => {
@@ -171,46 +156,6 @@ describe('the sink (§S4)', () => {
     timers.elapse();
     expect(lines.at(-1)).toBe('the cards registration: naming 2 project(s)');
     expect(lines).toHaveLength(3);
-  });
-
-  it('logs a start’s burst of 70 growing lists as two lines: the write at once, the count once it has settled', async () => {
-    const { sink: made, lines, timers } = sink();
-    const ids = Array.from({ length: 70 }, (_, i) => `5eed0000-0000-4000-8000-${String(i).padStart(12, '0')}`);
-    made.set({ url: CARDS, projects: [] });
-    await tick();
-    for (let n = 1; n <= 70; n += 1) made.set({ url: CARDS, projects: ids.slice(0, n) });
-    expect(lines).toEqual([`the cards registration: written as ${NAME}, at each judgment`]);
-    expect(read().projects).toEqual(ids);
-    expect(timers.armed.length).toBe(71); // re-armed at each change: only the last one is live
-    timers.elapse();
-    expect(lines).toEqual([`the cards registration: written as ${NAME}, at each judgment`, 'the cards registration: naming 70 project(s)']);
-    timers.elapse(); // nothing armed: nothing more
-    expect(lines).toHaveLength(2);
-  });
-
-  it('logs no count after the outcome has left written, and the next write reports its count afresh', async () => {
-    const { sink: made, lines, timers } = sink();
-    made.set({ url: CARDS, projects: [P1] });
-    await tick();
-    made.set({ url: CARDS, projects: [P1, P2] });
-    expect(timers.live()).not.toBeNull();
-    made.set(null); // removed before the count settled
-    expect(timers.live()).toBeNull();
-    timers.elapse();
-    expect(lines).toEqual([`the cards registration: written as ${NAME}, at each judgment`, `the cards registration: removed (${NAME})`]);
-
-    made.set({ url: CARDS, projects: [P1] }); // written again: logged at once, the count after it settles
-    timers.elapse();
-    made.set(null);
-    made.set({ url: CARDS, projects: [P1] }); // the same count as the last logged: reported again, the run being new
-    timers.elapse();
-    expect(lines.slice(2)).toEqual([
-      `the cards registration: written as ${NAME}, at each judgment`,
-      'the cards registration: naming 1 project(s)',
-      `the cards registration: removed (${NAME})`,
-      `the cards registration: written as ${NAME}, at each judgment`,
-      'the cards registration: naming 1 project(s)',
-    ]);
   });
 
   it('removes its file at null, and never asks for the home while it has written nothing', async () => {

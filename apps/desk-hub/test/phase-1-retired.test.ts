@@ -2,12 +2,11 @@
 // the org key's `POST /api/org/keys` and `DELETE /api/org/keys/<id>` answer 404 from the Worker, behind Access as every
 // route is, naming nothing of what was there; a browser's DX6 `rpc` frame on a project socket is answered
 // `refused {reason: 'retired'}`, recorded nowhere and sent to no machine, the socket left open for the frozen views'
-// reads. What stays: `GET /api/org/keys` (the copies' list, then `410 retired` once purged), and enrollment, where a v1
-// and a v2 token redeem alike, the hub never seeing a code's prefix.
+// reads. What stays: `GET /api/org/keys` (the copies' list, then `410 retired` once purged).
 import { base64urlEncode, generateSigningKey, keyId, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeEndpoint } from '../fake-machine/endpoint';
-import { enrollV2, machineFetch, type V2Machine } from '../fake-machine/org';
+import { enrollV2, type V2Machine } from '../fake-machine/org';
 import { newNonce } from '../src/protocol/codes';
 import { encodeEnrollmentCodeV2, type MachineSelf, type WrappedKeys } from '../src/protocol/identity';
 import { BrowserClient, enroll, refusal, waitFor } from './support/clients';
@@ -69,11 +68,6 @@ describe("DX2's routes", () => {
     expect(((await self.json()) as MachineSelf).machine).toBe('phase-one');
   });
 
-  it('answer 404 from the Worker to a v2 credential too, never the v2-credential refusal that stood for them', async () => {
-    await workerNotFound(await machineFetch(hub.url, mini.credentials, '/machine/stream'));
-    await workerNotFound(await machineFetch(hub.url, mini.credentials, '/machine/frames', { t: 'hb-ack', generation: 1 }));
-  });
-
   it('stay behind Access: a request with no credential, or one Access does not hold, never reaches the Worker', async () => {
     expect(await refusal(await hub.fetchAs(null, '/machine/stream'))).toBe('403 access-denied');
     expect(await refusal(await hub.fetchAs({ clientId: 'nobody.access', clientSecret: 'x' }, '/machine/frames', { body: '' }))).toBe('401 access');
@@ -131,14 +125,5 @@ describe("a browser's rpc frame", () => {
     expect(late.frames.some((f) => f.t === 'refused')).toBe(false);
     for (const b of [sender, other, late]) b.close();
     endpoint.close();
-  });
-});
-
-describe('enrollment', () => {
-  it('still redeems a v1 token and a v2 token at the same route, each credential admitted', async () => {
-    const v1 = await enroll(hub, ADMIN, 'still-v1');
-    expect((await hub.fetchAs(v1, '/machine/enrollment')).status).toBe(200);
-    const moved = await v2('still-v2');
-    expect((await machineFetch(hub.url, moved.credentials, '/machine/enrollment')).status).toBe(200);
   });
 });

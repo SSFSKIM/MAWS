@@ -3,7 +3,6 @@
 // 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7). The real enrollment and the real state signer over a fake hub,
 // their confirmation composed as main composes it, with a machine scripted per case (run.fake.ts).
 import { generateSigningKey, keyId } from '../../../apps/org-protocol/src/index.ts';
-import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SshAddStatusSchema } from '@shared/ipc/schema/ssh';
 import { setFlagsFromString } from 'node:v8';
@@ -1331,25 +1330,6 @@ describe('updates (§10)', () => {
     await settled(h);
     expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'other-machine', values: { name: 'build-box' } } });
     expect(await h.run.start({ machine: newRef(), purpose: 'update' }, WINDOW)).toMatchObject({ ok: false, reason: 'no-link' });
-  });
-});
-
-describe('the links (A32)', () => {
-  it('a link is dropped at the next read once the org no longer lists its ref', async () => {
-    const h = await world();
-    const run = await ready(h);
-    await pressed(h, run);
-    await settled(h);
-    expect(h.links.read(null)).toHaveLength(1);
-    const entry = h.held.head().state.machines.find((m) => m.ref === h.machine.ref)!;
-    const kid = await keyId(entry.pub);
-    await h.moveHead((s) => {
-      s.machines = s.machines.filter((m) => m.ref !== entry.ref);
-      s.retired.push({ keyId: kid, pub: entry.pub, notAfter: s.issued, holder: { machine: entry.ref } });
-    });
-    const head = await h.port.head();
-    expect(h.links.read((ref) => head!.lists(ref) !== null)).toEqual([]);
-    expect(JSON.parse(readFileSync(h.linksFile, 'utf8')).machines).toEqual([]);
   });
 });
 

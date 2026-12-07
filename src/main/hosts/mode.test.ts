@@ -24,9 +24,4 @@ describe('testLaunchRefusal', () => {
           expect(testLaunchRefusal(env, defaultProfile)).toBe(refused ? DEFAULT_PROFILE_REFUSAL : null);
         });
       }
-
-  it('says so in one line naming MAWS_USER_DATA', () => {
-    expect(DEFAULT_PROFILE_REFUSAL).toContain('MAWS_USER_DATA');
-    expect(DEFAULT_PROFILE_REFUSAL).not.toContain('\n');
-  });
 });

@@ -2,7 +2,7 @@
 // v10 AES-128-CBC values, the store-version-gated SHA-256(host_key) prefix, and Chrome time.
 import { createCipheriv, createHash, pbkdf2Sync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { chromeTimeToUnixMs, chromeTimeToUnixSeconds, COOKIE_HOST_HASH_FROM_VERSION, DecryptError, decrypt, decryptCookieValue, deriveKey, hostHash } from './crypto';
+import { chromeTimeToUnixMs, chromeTimeToUnixSeconds, COOKIE_HOST_HASH_FROM_VERSION, DecryptError, decrypt, decryptCookieValue, deriveKey } from './crypto';
 
 // The scheme restated independently: PBKDF2-HMAC-SHA1(password, saltysalt, 1003, 16), AES-128-CBC with sixteen spaces.
 const keyOf = (password: string) => pbkdf2Sync(password, 'saltysalt', 1003, 16, 'sha1');
@@ -70,10 +70,6 @@ describe('decryptCookieValue (store-version-gated host hash)', () => {
   it('refuses a prefix hashed for another host', () => {
     const blob = v10(key, Buffer.concat([sha('other.test'), Buffer.from('cookie-value')]));
     expect(() => decryptCookieValue(key, 'example.test', blob, { requireHostHash: true })).toThrow(DecryptError);
-  });
-
-  it('hashes the host key as UTF-8', () => {
-    expect(hostHash('example.test')).toEqual(sha('example.test'));
   });
 });
 

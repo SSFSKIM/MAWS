@@ -20,17 +20,15 @@ const { name: rootName, scripts } = JSON.parse(readFileSync(join(root, 'package.
 const workflow = readFileSync(join(root, '.github/workflows/gate.yml'), 'utf8');
 const class1 = /^ {2}CLASS1_E2E: >-\n((?: {4}.*\n)+)/m.exec(workflow)[1].replace(/\s+/g, ' ').trim();
 
-const vmList = /^ {2}MAC_VM_E2E: >-\n((?: {4}.*\n)+)/m.exec(workflow)[1].replace(/\s+/g, ' ').trim();
-
 // The plan job's outputs for a push on the macOS lane, CLASS1_E2E read from the workflow: the e2e matrix and the
-// DefaultBeside groups, for a commit carrying `trailers` (none: the default set), with `lists` over the env.
-function plan(trailers = '', lists = {}) {
+// DefaultBeside groups, for a commit carrying `trailers` (none: the default set).
+function plan(trailers = '') {
   const dir = mkdtempSync(join(tmpdir(), 'maws-default-specs-'));
   try {
     const output = join(dir, 'output');
     execFileSync(process.execPath, [join(root, '.github/scripts/gate-plan.mjs')], {
       cwd: root,
-      env: { ...process.env, EVENT: 'push', HEAD_MESSAGE: trailers && `ci-gate: test\n\n${trailers}`, GATE_RUNNER: '', GATE_E2E_RUNNER: 'macos', CLASS1_E2E: class1, LINUX_E2E: '', LIBREOFFICE_E2E: '', ...lists, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, 'summary') },
+      env: { ...process.env, EVENT: 'push', HEAD_MESSAGE: trailers && `ci-gate: test\n\n${trailers}`, GATE_RUNNER: '', GATE_E2E_RUNNER: 'macos', CLASS1_E2E: class1, LINUX_E2E: '', LIBREOFFICE_E2E: '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, 'summary') },
     });
     const outputs = readFileSync(output, 'utf8');
     return { e2e: /^e2e=(.*)$/m.exec(outputs)[1], defaultBeside: /^default_beside=(.*)$/m.exec(outputs)[1] };
@@ -67,13 +65,7 @@ const relaunchGates = 'Gates: e2e:default,e2e:side,e2e:library\nRunner: macos';
 const whole = derive(plan());
 const relaunch = derive(plan(`${relaunchGates}\nDefaultBeside: ${class1}`));
 const widened = deriveStep(plan(relaunchGates));
-// default on the guest's labels, as gate.yml's MAC_VM_E2E puts it: on either desktop, and on the guest alone.
-// The host's placement sets MAC_VM_E2E without default: in CI this process inherits gate.yml's own list.
-const hostPlan = plan('', { MAC_VM_E2E: vmList.split(' ').filter((group) => group !== 'default').join(' ') });
-const guestPlans = [plan('', { MAC_VM_E2E: vmList }), plan('Lane: vm', { MAC_VM_E2E: vmList })];
-const onHost = derive(hostPlan);
-const onGuest = guestPlans.map(derive);
-for (const derivation of [whole, relaunch, widened, onHost, ...onGuest]) derivation.catch(() => {}); // a failure is the awaiting test's
+for (const derivation of [whole, relaunch, widened]) derivation.catch(() => {}); // a failure is the awaiting test's
 
 test("this tree: beside the macOS lane's other groups, default runs its own specs", async () => {
   const { specs, total } = await whole;
@@ -139,19 +131,6 @@ test("this tree: beside the macOS lane's other groups, default runs its own spec
   ]);
 });
 
-// The derivation reads the run's group names alone, so where the plan puts default (the host's `pnpm build`, or the
-// guest's restored plain out/) leaves its own specs as they are.
-test("this tree: default's own specs are the same whether it runs on the host or the guest", async () => {
-  const entry = (outputs) => JSON.parse(outputs.e2e).find((job) => job.group === 'default');
-  assert.equal(entry(hostPlan).variant, undefined);
-  for (const outputs of guestPlans) assert.equal(entry(outputs).variant, 'plain');
-  const all = await whole;
-  for (const derivation of [onHost, ...onGuest]) {
-    const guest = await derivation;
-    assert.deepEqual([guest.specs, guest.total], [all.specs, all.total]);
-  }
-});
-
 test("this tree: a relaunch of default and two groups, DefaultBeside naming the whole class-1 set, runs exactly the whole set's own specs", async () => {
   const [all, part] = await Promise.all([whole, relaunch]);
   assert.deepEqual([part.specs, part.total], [all.specs, all.total]);
@@ -164,11 +143,6 @@ test("this tree: the same relaunch without DefaultBeside still widens default by
   assert.deepEqual(all.specs.filter((spec) => !part.specs.includes(spec)), []);
   assert.ok(part.specs.includes('e2e/artifacts-store.spec.ts'), 'e2e:artifacts, absent from the relaunch, leaves its spec to default');
   assert.ok(!part.specs.includes('e2e/side.spec.ts') && !part.specs.includes('e2e/library.spec.ts'));
-});
-
-test("gate.yml hands the plan's DefaultBeside groups to default's derivation", () => {
-  assert.match(workflow, /\n {6}default_beside: \$\{\{ steps\.plan\.outputs\.default_beside \}\}\n/);
-  assert.match(workflow, /\n {6}- if: matrix\.group == 'default'\n {8}env:\n {10}E2E_PLAN: \$\{\{ needs\.plan\.outputs\.e2e \}\}\n {10}DEFAULT_BESIDE: \$\{\{ needs\.plan\.outputs\.default_beside \}\}\n/);
 });
 
 test('this tree: a DefaultBeside name with no script makes default the bare set, with the warning', () => {

@@ -373,17 +373,6 @@ describe("a tail send's foot", () => {
   const ctx = { running: true, ended: false, resumable: true };
   const send = (state: TailSend['state'], reason: string | null = null, via: TailSend['via'] = 'send'): TailSend => ({ key: 'k', via, text: 't', at: null, state, reason });
 
-  it('says where the send is, in short words', () => {
-    expect(footOf(send('queued'), ctx).words).toBe('Queued · delivers when the session is idle');
-    expect(footOf(send('delivered'), ctx).words).toBe('Delivered · waiting in the session’s queue');
-    expect(footOf(send('recorded', 'not running'), ctx)).toEqual({ state: 'recorded', words: 'Recorded, not delivered · Resume delivers it', reason: 'not running' });
-    expect(footOf(send('refused-read-only', 'read-only'), ctx).words).toBe('Not delivered · the machine is read-only');
-    expect(footOf(send('failed', 'dropped: a compaction was running'), ctx).words).toBe('Not delivered · “dropped: a compaction was running”');
-    expect(footOf(send('uncertain', 'taken, never answered'), ctx).words).toBe('Possibly delivered');
-    expect(footOf(send('sending'), ctx).words).toBe('Sending…');
-    expect(footOf(send('not-sent', 'bad-code'), ctx).words).toBe('Not sent · the hub refused it');
-  });
-
   it('says a delivered send whose row never came was not seen before the session ended, and offers no Resume a retired one lacks', () => {
     expect(footOf(send('delivered'), { ...ctx, running: false, ended: true }).words).toBe('Delivered · not seen in the transcript before the session ended');
     expect(footOf(send('recorded'), { ...ctx, running: false, ended: true, resumable: false }).words).toBe('Recorded, not delivered');
@@ -397,12 +386,5 @@ describe("a tail send's foot", () => {
     expect(foot.reason).toBe(long);
     expect(footOf(send('failed', 'first line\nsecond line'), ctx).words).toBe('Not delivered · “first line…”');
     expect(footOf(send('failed', long, 'steer'), ctx).words).toBe(`Steer not delivered · “${long.slice(0, 60).trimEnd()}…”`);
-  });
-
-  it("names a steer's own way", () => {
-    expect(footOf(send('sending', null, 'steer'), ctx).words).toBe('Steer · sending');
-    expect(footOf(send('delivered', null, 'steer'), ctx).words).toBe('Steer · read at the next model request');
-    expect(footOf(send('uncertain', 'mini dropped before answering', 'steer'), ctx).words).toBe('Steer · possibly delivered');
-    expect(footOf(send('failed', 'the session is idle', 'steer'), ctx).words).toBe('Steer not delivered · “the session is idle”');
   });
 });

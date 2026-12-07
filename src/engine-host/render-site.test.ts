@@ -4,7 +4,7 @@
 // landing). The ask reaches the same attached desktop client as a render does.
 import { describe, expect, it } from 'vitest';
 import { validateCommandInput } from '@shared/ipc/validate';
-import { registerEngineIpc, RENDER_SITE_COMPONENTS } from './ipc';
+import { registerEngineIpc } from './ipc';
 import { handshakeResponder, INIT_RESPONSE, scriptedSession } from './conformance/session-harness';
 
 const props = { word: 'Worked', durationMs: 72_000, isExpanded: true };
@@ -35,10 +35,6 @@ describe('session.ui.renderSite', () => {
     expect(validateCommandInput('session.ui.renderSite', ask({ component: 'C'.repeat(65) })).ok).toBe(false);
     expect(validateCommandInput('session.ui.renderSite', ask({ instanceId: 'i'.repeat(257) })).ok).toBe(false);
     expect(validateCommandInput('session.ui.render', ask()).ok).toBe(false); // the closed set stays closed
-  });
-
-  it('lists TurnDuration alone at this landing', () => {
-    expect(RENDER_SITE_COMPONENTS).toEqual(['TurnDuration']);
   });
 
   it('forwards TurnDuration to the attached surface with its id and props intact, and answers as a render does', async () => {

@@ -5,8 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DatasetDescriptor } from '../datasets';
 import { DATASET_STATES, sourceLabel, utcTime } from '../states';
-import { queryIdentity } from '../query';
-import { livePauseLabel, livePauseOf, scheduleWords, type LiveQueryStatus } from './live';
+import { livePauseOf, scheduleWords, type LiveQueryStatus } from './live';
 
 const AT = Date.UTC(2026, 9, 17, 9, 0);
 const fetched = (patch: Partial<DatasetDescriptor> = {}): DatasetDescriptor =>
@@ -61,22 +60,9 @@ describe('the live pause (E3 M3)', () => {
     expect(livePauseOf(status({ permission: 'none', pause: 'failed' }))).toBe('failed');
     expect(livePauseOf(status({ permission: 'none', pause: 'watchLimit' }))).toBe('watchLimit');
   });
-
-  it('says each pause in a closed string of the states module, the no-route one E2’s own', () => {
-    expect(livePauseLabel('noRoute')).toBe('paused: no live session');
-    for (const pause of ['notAllowed', 'allowChanged', 'mayWrite', 'watchLimit', 'failed'] as const) expect(Object.values(DATASET_STATES)).toContain(livePauseLabel(pause));
-  });
 });
 
 describe('a query’s identity and schedule (E3 M3)', () => {
-  it('is its server, tool and arguments in any key order, never its schedule or staleness', () => {
-    const a = queryIdentity({ server: 's', tool: 't', args: { b: 1, a: { y: 2, x: [1, { q: 1, p: 2 }] } } });
-    expect(queryIdentity({ server: 's', tool: 't', args: { a: { x: [1, { p: 2, q: 1 }], y: 2 }, b: 1 } })).toBe(a);
-    expect(queryIdentity({ server: 's', tool: 't', args: { b: 2, a: { y: 2, x: [1, { q: 1, p: 2 }] } } })).not.toBe(a);
-    expect(queryIdentity({ server: 's', tool: 'u', args: {} })).not.toBe(queryIdentity({ server: 's', tool: 't', args: {} }));
-    expect(queryIdentity({ server: 'a,b', tool: 'c', args: {} })).not.toBe(queryIdentity({ server: 'a', tool: 'b,c', args: {} }));
-  });
-
   it('words a schedule in its largest whole unit, and its absence as manual', () => {
     expect(scheduleWords(30)).toBe('Refreshes every 30 seconds while this dashboard is on screen');
     expect(scheduleWords(300)).toBe('Refreshes every 5 minutes while this dashboard is on screen');

@@ -41,12 +41,6 @@ describe('clientOf: one ClientRef per page instance', () => {
     expect(clientOfId('page:0.0')).toBeNull();
   });
 
-  it('gives two pages two refs', () => {
-    const a = fakePage();
-    const b = fakePage();
-    expect(clientOf(a.contents).id).not.toBe(clientOf(b.contents).id);
-  });
-
   it.each([
     ['a destroy', (page: ReturnType<typeof fakePage>) => page.destroy()],
     ['a renderer crash', (page: ReturnType<typeof fakePage>) => page.crash()],

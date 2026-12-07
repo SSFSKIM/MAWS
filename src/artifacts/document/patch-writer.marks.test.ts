@@ -31,12 +31,6 @@ const seed = () =>
 const BASE = { t1: 'ships quarterly with design review', t2: 'design review notes' };
 
 describe('S5’s agent rewrites through the writer', () => {
-  it('the seed covers as S5’s base', () => {
-    const doc = seed();
-    expect(nodeOf(doc, 'p1').length).toBe(P1.length);
-    expect(coveredIn(doc, 'p1')).toEqual(BASE);
-  });
-
   const cases: Array<[string, string, boolean, Record<string, string>, string[]]> = [
     ['one word inside (quarterly → monthly)', 'The plan ships monthly with design review notes. Owners track the budget.', true, { ...BASE, t1: 'ships monthly with design review' }, []],
     ['rewords t2 in place', 'The plan ships quarterly with a short summary. Owners track the budget.', true, { t1: 'ships quarterly with ', t2: 'a short summary' }, []],

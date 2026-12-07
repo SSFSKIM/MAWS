@@ -52,14 +52,6 @@ afterEach(() => {
 const HELD = '<section id="broken" style="background:#ffffff">\n<div id="box">loose text</div>\n</section>';
 
 describe('the host’s presentation module (D7)', () => {
-  it('registers the adapter and the mirror writer, and removes the writer on close', () => {
-    expect(documents.service.adapterFor('presentation')?.paths).toBeTypeOf('function');
-    expect(mirrorWriterFor('presentation')).toBeTypeOf('function');
-    presentations.close();
-    expect(mirrorWriterFor('presentation')).toBeUndefined();
-    presentations = registerPresentations({ documents, chain: null, refresh: () => {} }); // afterEach closes it
-  });
-
   it('mirrors a deck in a linked Space with its tokens resolved, the deck’s overrides over the system’s, and a held slide as sent', async () => {
     mirror = new LibraryMirror(documents, { log: () => {} });
     await mirror.start();

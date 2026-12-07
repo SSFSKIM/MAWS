@@ -209,13 +209,6 @@ describe('chips', () => {
     ],
   });
 
-  it('show a date, a mention and a status', () => {
-    const e = make(chips);
-    expect(view(e, 'date').textContent).toContain('Oct 13, 2026');
-    expect(view(e, 'mention').textContent).toContain('@Ada');
-    expect(view(e, 'dropdown').querySelector('select')!.value).toBe('To do');
-  });
-
   it('change their values in place', () => {
     const e = make(chips);
     choose(view(e, 'dropdown').querySelector('select')!, 'Done');

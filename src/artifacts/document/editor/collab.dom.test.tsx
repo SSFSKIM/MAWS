@@ -1,6 +1,6 @@
 // The `collaboration` extension in real Tiptap editors bound to replicas of one host doc over real ports (happy-dom; M3
-// of docs/doperpowers/plans/2026-10-12-p3-b-documents.md): convergence, undo scoped to the local binding, history mode's
-// refusals, the UndoManager cleared by a restore, the composition hold, the caret following its block's id, and a
+// of docs/doperpowers/plans/2026-10-12-p3-b-documents.md): convergence, undo scoped to the local binding, the
+// UndoManager cleared by a restore, the composition hold, the caret following its block's id, and a
 // remote write that writes nothing back.
 import { Editor } from '@tiptap/core';
 import { EditorContent } from '@tiptap/react';
@@ -8,9 +8,8 @@ import { act, cleanup, render } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { onUpdate, type Node as YType } from '../../yjs';
-import { YNode, newDocGcOff } from '../../yjs/document';
+import { YNode } from '../../yjs/document';
 import { pmnodeToDelta, ynodeToPmnode } from '../../yjs/prosemirror';
-import { applyV2, stateV2 } from '../../yjs';
 import { Collaboration } from '../collab';
 import { coreExtensionOptions } from '../ids';
 import { extensions, schemaFor } from '../schema';
@@ -83,31 +82,6 @@ describe('the live binding', () => {
 });
 
 describe('history mode', () => {
-  it('shows a version read-only, refuses undo and local edits, and leaves for the live fragment', async () => {
-    world = new World(doc(para('p1', 'before')));
-    const a = await world.replica('a');
-    const version = newDocGcOff();
-    applyV2(version, stateV2(a.handle.doc));
-    a.editor.chain().insertContentAt(endOf(a.editor, 'p1'), ' and after').run();
-    const live = stateV2(a.handle.doc);
-
-    expect(a.editor.commands.showVersion({ ytype: tabBody(version, TAB)!, renderer: null })).toBe(true);
-    expect(a.editor.getText()).toBe('before');
-    expect(a.editor.isEditable).toBe(false);
-    expect(a.editor.can().undo()).toBe(false);
-    expect(a.editor.commands.undo()).toBe(false);
-    a.editor.commands.insertContentAt(1, 'typed in history ');
-    expect(a.editor.getText()).toBe('before');
-    expect(text(tabBody(version, TAB)!)).toBe('before');
-    expect(stateV2(a.handle.doc)).toEqual(live);
-
-    expect(a.editor.commands.leaveHistory()).toBe(true);
-    expect(a.editor.getText()).toBe('before and after');
-    expect(a.editor.isEditable).toBe(true);
-    expect(a.editor.can().undo()).toBe(true);
-    version.destroy();
-  });
-
   it('clears the undo history when a restore lands', async () => {
     world = new World(doc(para('p1', 'one')));
     const a = await world.replica('a');

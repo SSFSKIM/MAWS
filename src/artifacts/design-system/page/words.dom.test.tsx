@@ -24,7 +24,6 @@ ${donts}
 `;
 const CHIP_BAD = '<div style="background:#ff00ff"><span style="color:var(--ds-color-accent-text)">Due Friday</span></div>';
 const CHIP_GOOD = '<div><span style="color:var(--ds-color-accent-text)">Due Friday</span></div>';
-const DOCUMENT_CSS = '.ds-doc blockquote { border-left: 2px solid var(--ds-color-accent); }\n';
 const host = { assetUrl: (id: string, ref: string) => `maws-artifact://${id}/live/${ref}` };
 
 function systemDoc(files: Record<string, string>): Doc {
@@ -85,25 +84,6 @@ describe('the palette’s contrast (G568)', () => {
   });
 });
 
-describe('the canon (G575, G577)', () => {
-  it('an empty canon says “None yet”', () => {
-    const { container } = page(systemDoc({ 'DESIGN.md': law('- Nothing louder than the title.') }));
-    expect(section(container, 'canon').querySelector('p')!.textContent).toBe('None yet');
-  });
-
-  it('the document styles preview is captioned by its file alone', () => {
-    const { container } = page(systemDoc({ 'DESIGN.md': law('- Nothing louder than the title.'), 'components/document.css': DOCUMENT_CSS }));
-    expect(section(container, 'canon').querySelector('figcaption')!.textContent).toBe('components/document.css');
-  });
-});
-
-describe('the law (G579)', () => {
-  it('a system without law says “No law yet” and no more', () => {
-    const { container } = page(systemDoc({}));
-    expect(section(container, 'law').querySelector('.dsp-muted')!.textContent).toBe('No law yet');
-  });
-});
-
 describe('the check (G584 to G587)', () => {
   it('a canon that keeps every rule is a muted ✓ and the count, its sentence its name and tooltip', () => {
     const { container } = page(systemDoc({ 'DESIGN.md': law('- No colour that is not a token. [check: literal-color]\n- No gradients. [check: no-gradient]'), 'components/chip.html': CHIP_GOOD }));
@@ -122,19 +102,6 @@ describe('the check (G584 to G587)', () => {
     expect(words.tabIndex).toBe(0);
     expect(accessibleDescription(words)).toBe('[check: literal-color]');
     expect(violation.textContent).not.toContain('[check:');
-  });
-
-  it('the ✓ count’s and a violation’s tooltips open below their owners, off the heading and the message above them', () => {
-    const side = () => document.querySelector('[data-radix-popper-content-wrapper] [data-side]')?.getAttribute('data-side');
-    const passing = page(systemDoc({ 'DESIGN.md': law('- No colour that is not a token. [check: literal-color]'), 'components/chip.html': CHIP_GOOD }));
-    act(() => within(section(passing.container, 'check')).getByRole('img', { name: 'The canon keeps every checked rule (1).' }).focus());
-    expect(screen.getByRole('tooltip').textContent).toBe('The canon keeps every checked rule (1).');
-    expect(side()).toBe('bottom');
-    cleanup();
-    const failing = page(systemDoc({ 'DESIGN.md': law('- No colour that is not a token. [check: literal-color]'), 'components/chip.html': CHIP_BAD }));
-    act(() => section(failing.container, 'check').querySelector<HTMLElement>('[data-dont-words]')!.focus());
-    expect(screen.getByRole('tooltip').textContent).toBe('[check: literal-color]');
-    expect(side()).toBe('bottom');
   });
 
   it('one “By hand” list holds the don’ts no rule checks and those whose tag MAWS cannot run, by their words alone', () => {

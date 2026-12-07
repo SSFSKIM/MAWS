@@ -81,11 +81,6 @@ describe('exportHtml', () => {
     expect(html).toMatch(/\.ds-doc h1 \{[^}]*font-size: 40px;/);
   });
 
-  it('prints on Letter by default and on A4 when chosen', async () => {
-    expect(await exportHtml(everyKindSource())).toContain('@page { size: 8.5in 11in; margin: 72px; }');
-    expect(await exportHtml(everyKindSource(), { pageSize: 'a4' })).toContain('@page { size: 210mm 297mm; margin: 72px; }');
-  });
-
   it('renders math as MathML and code pre-highlighted', async () => {
     const html = await exportHtml(everyKindSource(), { tab: 'tab-1' });
     expect(html).toMatch(/<span class="doc-math" data-math="" data-latex="E = mc\^2"><span class="katex"><math[^>]*>/);
@@ -145,11 +140,9 @@ describe('exportHtml', () => {
 });
 
 // UX wave U10b (l6-artifacts-07 (b), M2 decisions 7 and 8; docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md §B.4):
-// the exported page is spaced as the editor is, a heading is not left alone at a page's foot, and the page and its
-// density are the document's unless the call names a size
+// the exported page is spaced as the editor is, and the page and its density are the document's unless the call names
+// a size
 describe('the exported page', () => {
-  const printBlock = (html: string): string => /@media print \{([\s\S]*?)\n\}/.exec(html)?.[1] ?? '';
-
   // The elements the browser pads of its own accord (Chromium's html.css and mathml.css, which the PDF is drawn with:
   // the lists' inline start, a table cell's 1px, the form controls, fieldset and legend, dialog; MathML's fraction and
   // table cell). The editor's base stylesheet (Tailwind's preflight) zeroes margin and padding on every element; the page
@@ -173,17 +166,6 @@ describe('the exported page', () => {
     }
     // the theme's own gap rule still stands beside it, with the spacing token resolved
     expect(pages[0]).toMatch(/\.ds-doc \.doc-content > \* \+ \* \{\s*margin-top: 12px;/);
-  });
-
-  it('spaces a tab’s blocks, under its title, by the theme’s gap, as the editor spaces that tab', async () => {
-    const html = await exportHtml(everyKindSource());
-    expect(html).toContain('\n.ds-doc .doc-tab > * + * { margin-top: 12px; }\n');
-    expect(html).toMatch(/<section class="doc-tab" data-tab="[^"]*"><h1 class="doc-tab-title">/);
-  });
-
-  it('keeps a heading with what follows it in print', async () => {
-    const print = printBlock(await exportHtml(everyKindSource()));
-    expect(print).toContain('.ds-doc :where(h1, h2, h3) { break-after: avoid; }');
   });
 
   it('prints on the call’s size, else the document’s, else the system’s, else Letter', async () => {

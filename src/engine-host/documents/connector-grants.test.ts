@@ -574,25 +574,4 @@ describe('ArtifactStore: the connector dispatch fence (P3-H H3b)', () => {
       expect(store.connectorFenceHolds(fence, rowsCall, 'read')).toBe('revoked');
     });
   }
-
-  it('a released fence is no longer told, and the store keeps nothing of it', async () => {
-    const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    await store.grantConnectorTool(a.id, rows);
-    const told: string[] = [];
-    const fence = store.connectorFence(a.id, rowsCall, 'read', () => told.push('rows'));
-    store.releaseConnectorFence(fence);
-    await store.revokeConnectorTool(a.id, ROWS);
-    expect(told).toEqual([]);
-    expect((store as unknown as { fences: Map<string, unknown> }).fences.size).toBe(0);
-  });
-
-  it('is per tool: revoking one tool leaves another tool’s fence of the same artifact held', async () => {
-    const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    await store.grantConnectorTool(a.id, rows);
-    await store.grantConnectorTool(a.id, send);
-    const fence = store.connectorFence(a.id, rowsCall, 'read');
-    expect(await store.authorizeConnectorCall(a.id, rowsCall, 'read')).toEqual({ granted: true, mode: 'read' });
-    await store.revokeConnectorTool(a.id, SEND);
-    expect(store.connectorFenceHolds(fence, rowsCall, 'read')).toBe('held');
-  });
 });

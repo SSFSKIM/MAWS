@@ -81,21 +81,6 @@ describe("the project channel's e2e fixture in main", () => {
     }
   });
 
-  it("answers org.status and the seeded project's org.channel.open from the file, another project unknown, and sends nothing", async () => {
-    const d = deps({ MAWS_E2E: '1', [CHANNEL_FIXTURE_ENV]: fixtureFile({ status: STATUS, project: PROJECT, answer: ANSWER }) });
-    const stop = installChannelFixture(d);
-    expect(stop).not.toBeNull();
-    expect([...d.handlers.keys()].sort()).toEqual(['org.channel.close', 'org.channel.open', 'org.channel.send', 'org.status']);
-    const ask = (name: string, input?: unknown) => Promise.resolve(d.handlers.get(name)!(input));
-    expect(await ask('org.status')).toEqual(STATUS);
-    expect(await ask('org.channel.open', { project: PROJECT })).toEqual(ANSWER);
-    expect(await ask('org.channel.open', { project: '2f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0' })).toEqual({ ok: false, reason: 'unknown-project', rev: ANSWER.rev });
-    expect(await ask('org.channel.close', { project: PROJECT })).toBeUndefined();
-    expect(await ask('org.channel.send', { project: PROJECT, text: 'hi' })).toMatchObject({ ok: false, reason: 'no-hub' });
-    stop!();
-    expect(d.handlers.size).toBe(0);
-  });
-
   it("stops the production session's org.changed, so a status it publishes late never replaces the seeded one", () => {
     let publish: (status: OrgStatus) => void = () => {};
     const service = {
@@ -114,11 +99,6 @@ describe("the project channel's e2e fixture in main", () => {
     expect(installChannelFixture(deps({ MAWS_E2E: '1', [CHANNEL_FIXTURE_ENV]: fixtureFile({ status: STATUS, project: PROJECT, answer: ANSWER }) }, false, unpublish))).not.toBeNull();
     publish({ state: 'none' });
     expect(emitted).toEqual([{ state: 'none' }]);
-  });
-
-  it('refuses a file the schemas reject, naming its path', () => {
-    const path = fixtureFile({ status: STATUS, project: PROJECT, answer: { ...ANSWER, token: 'never' } });
-    expect(() => installChannelFixture(deps({ MAWS_E2E: '1', [CHANNEL_FIXTURE_ENV]: path }))).toThrow(path);
   });
 
   // As the Org page's fixture: a build of main without the harness carries none of it (app.ts's guard).

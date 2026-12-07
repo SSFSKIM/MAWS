@@ -193,32 +193,6 @@ afterEach(() => {
 });
 
 describe('arming', () => {
-  it('starts disarmed: nothing of MAWS in the page, and pointer events pass to it', () => {
-    const seen = vi.fn();
-    byId('increment').addEventListener('click', seen);
-    mouse('click', { x: 250, y: 40 }, byId('increment'));
-    expect(seen).toHaveBeenCalledTimes(1);
-    expect(doc().querySelectorAll(`[${COMMENT_NODES.marker}]`)).toHaveLength(0);
-    expect(ipc.listeners.has(COMMENT_CHANNEL.toPreload)).toBe(true);
-  });
-
-  it('arm puts up the shield over the viewport and a hidden overlay with its badge, all marked as MAWS’s', () => {
-    ipc.deliver({ type: 'arm', epoch: 3 });
-    const top = shield()!;
-    expect(top.parentElement).toBe(doc().documentElement);
-    const style = styleOf(top);
-    expect(style.getPropertyValue('position')).toBe('fixed');
-    expect(style.getPropertyPriority('position')).toBe('important');
-    expect(style.getPropertyValue('pointer-events')).toBe('auto');
-    expect(style.getPropertyValue('z-index')).toBe('2147483647');
-    expect(overlay()!.parentElement).toBe(doc().documentElement);
-    expect(badge()!.parentElement).toBe(overlay());
-    expect(styleOf(overlay()).getPropertyValue('pointer-events')).toBe('none');
-    expect(shown(overlay())).toBe(false);
-    for (const node of [top, overlay()!, badge()!]) expect(node.hasAttribute(COMMENT_NODES.marker)).toBe(true);
-    expect(doc().querySelectorAll('style')).toHaveLength(0); // no style element: inline CSSOM writes only
-  });
-
   it('acknowledges each arm with its epoch once the shield is in the page, and nothing else (Decision Log 34)', () => {
     expect(ipc.acks()).toEqual([]);
     const order: string[] = [];

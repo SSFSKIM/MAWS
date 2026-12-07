@@ -275,15 +275,6 @@ describe('the formatting toolbar in a narrow body', () => {
   const strip = () => toolbar().querySelector<HTMLElement>('.doc-toolbar-tools')!;
   const popoverLeft = () => toolbar().style.getPropertyValue('--doc-popover-left');
 
-  it('keeps the formatting tools in one strip and the comment, history and find controls after it', async () => {
-    await mount();
-    const tools = strip();
-    for (const name of ['Undo', 'Bold', 'Link', 'Insert', 'Code block']) expect(within(tools).getByRole('button', { name })).toBeTruthy();
-    const end = toolbar().querySelector<HTMLElement>('.doc-toolbar-end')!;
-    for (const name of [/^Comments/, 'Find']) expect(within(end).getByRole('button', { name })).toBeTruthy();
-    expect(tools.contains(end)).toBe(false);
-  });
-
   it('opens Insert’s menu under its button wherever the strip is scrolled, and the menu’s items insert', async () => {
     width = 600;
     await mount();

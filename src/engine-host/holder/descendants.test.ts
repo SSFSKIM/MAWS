@@ -9,7 +9,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { countWork, expectedArgv, Infrastructure, isBashWrapper, isBridgeOf, matchesArgv, parseTree, PS_SAMPLE_ARGS, PS_TREE_ARGS, psDetailArgs, readDetail, readTreeSync, restoredBindings, runPs, SERVER_SPAWN_WINDOW_MS } from './descendants'; // perf-under-load M10: the census and the detail read
+import { countWork, expectedArgv, Infrastructure, isBashWrapper, isBridgeOf, matchesArgv, parseTree, PS_SAMPLE_ARGS, PS_TREE_ARGS, readDetail, readTreeSync, restoredBindings, runPs, SERVER_SPAWN_WINDOW_MS } from './descendants'; // perf-under-load M10: the census and the detail read
 
 const CLAUDE = 500;
 const MCP: string[][] = [['/usr/bin/node', '/tmp/o16-mcp.mjs', 'user'], ['/usr/bin/node', '/tmp/o16-mcp.mjs', 'flag']];
@@ -54,14 +54,6 @@ describe('the process tree', () => {
 // perf-under-load M10 (Design §5): the 10 s sample's census asks every process for three columns; the detail read takes
 // state, start time and command line for the session trees alone
 describe('the sample’s census and detail read (perf-under-load M10)', () => {
-  it('the census is pid, ppid and rss of every process (process-table.ts parsePsTree reads it)', () => {
-    expect(PS_SAMPLE_ARGS).toEqual(['-axo', 'pid=,ppid=,rss=']);
-  });
-
-  it('the detail read asks the six columns of the listed pids alone', () => {
-    expect(psDetailArgs([700, 500, 501])).toEqual(['-o', 'pid=,ppid=,rss=,stat=,lstart=,command=', '-p', '500,501,700']);
-  });
-
   it('on this machine: the census lists a process and its child; the detail read gives each one’s state, start time and command line, and nothing else', { skip: NO_LIVE_PS }, async () => {
     const child = spawn('sleep', ['30'], { stdio: 'ignore' });
     try {

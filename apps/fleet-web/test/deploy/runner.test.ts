@@ -95,6 +95,7 @@ describe('refused before wrangler starts', () => {
     ['another account in the environment', 'frames', (c) => (c.env.staging.account_id = 'another-account'), /sets account_id another-account in its environment staging, not/],
     // The routes wrangler would add to the custom domain (it appends `--domain` to configured routes, never replaces them).
     ['a route in the environment', 'site', (c) => (c.env.staging.route = 'other.test/*'), /routes nothing of its own, and it sets route/],
+    ['routes in the environment', 'site', (c) => (c.env.staging.routes = [{ pattern: 'other.test', custom_domain: true }]), /routes nothing of its own, and it sets routes/],
     ['a route at the top', 'site', (c) => ((c as Record<string, unknown>).route = 'other.test/*'), /routes nothing of its own, and it sets route/],
     ['preview URLs on the site', 'site', (c) => (c.env.staging.preview_urls = true), /takes no preview URLs/],
     ['preview URLs left to the default', 'site', (c) => (delete c.env.staging.preview_urls, delete (c as Record<string, unknown>).preview_urls), /takes no preview URLs/],

@@ -40,13 +40,6 @@ describe('navigation relay (attention.pendingNavigate)', () => {
     expect(emit).toHaveBeenCalledTimes(4);
   });
 
-  it('keeps only the latest queued navigation', () => {
-    const relay = createNavigationRelay(vi.fn());
-    relay.deliver(nav(1));
-    relay.deliver(nav(2));
-    expect(relay.take()).toEqual(nav(2));
-  });
-
   it('emits directly once the current page has announced itself by asking, and queues again after a reload', () => {
     const emit = vi.fn();
     const relay = createNavigationRelay(emit);

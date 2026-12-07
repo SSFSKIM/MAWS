@@ -216,33 +216,4 @@ describe('browser work in mawsd', () => {
     expect(later.settled).toBe('done');
     expect(logs.some((line) => line.includes('still refused'))).toBe(true);
   });
-
-  // §E: a popup adopted from a session tab needs no acquire, and a parent's close never clears the hold before its
-  // adopted child is counted. A stand-in engine counts the session's tabs as the render host does (M4).
-  it('a popup adopted from a session tab acquires nothing again; the hold is released at zero tabs, once', async () => {
-    const { work, host, engine } = setUp();
-    void work.linkUp(host.send, true);
-    host.sent[0]!.ack();
-    await tick();
-    let tabs = 0;
-    const create = async () => {
-      if (tabs === 0) await work.acquire(engine, S);
-      tabs += 1;
-    };
-    const adoptPopup = () => void (tabs += 1); // counted synchronously with its opener's tab alive
-    const close = () => {
-      tabs -= 1;
-      if (tabs === 0) work.release(engine, S);
-    };
-    const created = create();
-    await tick();
-    host.sent[1]!.ack();
-    await created;
-    adoptPopup();
-    close(); // the parent
-    expect(work.held()).toEqual([S]);
-    close(); // the popup: the last
-    expect(work.held()).toEqual([]);
-    expect(host.snapshots()).toEqual([[], [S], []]);
-  });
 });

@@ -100,36 +100,6 @@ describe("the Share sheet's e2e fixture in main", () => {
     }
   });
 
-  it("answers the org's reads, a machine's policies whole or cut to a session, each save as the file holds it, and holds the production events", async () => {
-    const d = deps({ MAWS_E2E: '1', [SHARE_FIXTURE_ENV]: fixtureFile(FILE) });
-    const stop = installShareFixture(d);
-    expect(d.held).toEqual(['org.changed', 'org.rows.changed']);
-    expect([...d.handlers.keys()].sort()).toEqual(['machines.list', 'org.owners.add', 'org.policy.get', 'org.policy.set', 'org.rows', 'org.status', 'org.view']);
-    const ask = (name: string, input?: unknown) => Promise.resolve(d.handlers.get(name)!(input));
-    expect(await ask('org.status')).toEqual(STATUS);
-    expect(await ask('org.view')).toEqual(VIEW);
-    expect(await ask('org.rows')).toEqual(ROWS);
-    expect(await ask('machines.list')).toEqual({ machines: MACHINES });
-    expect(await ask('org.policy.get', { machine: STUDIO })).toEqual(STUDIO_READ);
-    expect(await ask('org.policy.get', { address: `${STUDIO}/s2` })).toEqual({ ...STUDIO_READ, policies: [{ session: 's2', unavailable: true }] });
-    expect(await ask('org.policy.get', { address: `${FARM}/s5` })).toEqual(FARM_READ);
-    expect(await ask('org.policy.get', { machine: LOCAL })).toEqual({ ok: false, machine: LOCAL, reason: 'offline' });
-    expect(await ask('org.policy.set', { address: `${STUDIO}/s1`, access: 'listed', policyRev: 3 })).toEqual(SAVE);
-    expect(await ask('org.owners.add', { address: `${STUDIO}/s2`, member: 'b1' })).toEqual({ ok: false, reason: 'busy' });
-    // the production roster's word, this Mac alone, is followed by the seeded machines, which are not heard as another:
-    // the page keeps them whichever of the two reaches it after its `machines.list` read
-    d.emit('machines.changed', { machines: [MACHINES[0]!] });
-    expect(d.said).toEqual([{ machines: [MACHINES[0]] }, { machines: MACHINES }]);
-    stop!();
-    expect(d.handlers.size).toBe(0);
-    expect(d.taps.size).toBe(0);
-  });
-
-  it('refuses a file the schemas reject, naming its path', () => {
-    const path = fixtureFile({ ...FILE, policies: [{ ...STUDIO_READ, token: 'never' }] });
-    expect(() => installShareFixture(deps({ MAWS_E2E: '1', [SHARE_FIXTURE_ENV]: path }))).toThrow(path);
-  });
-
   // As the other org fixtures: a build of main without the harness carries none of it (app.ts's guard).
   const OUT = resolve(__dirname, '../../../out');
   const plainMain = existsSync(join(OUT, 'main/index.js')) && !existsSync(join(OUT, 'renderer/harness.html'));

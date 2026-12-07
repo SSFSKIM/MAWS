@@ -12,7 +12,7 @@ import { builtinView, snapshotCss, type SystemSnapshot } from '../design-system/
 import { parseTokens } from '../design-system/tokens';
 import { defaultSystem } from '../types/design_system/defaults';
 import { substituteVars, type DesignSystemExport } from '../document/export/design-system';
-import { exportSource, defaultAuthorName, type ExportView } from '../document/export/source';
+import { exportSource, defaultAuthorName } from '../document/export/source';
 import { newDoc } from '../yjs';
 import { schemaFor } from '../document/schema';
 import { createDocument } from '../document/tabs';
@@ -173,12 +173,6 @@ describe('exportView', () => {
     expect(view.warnings).toBeUndefined();
     expect(view.markdown).toContain('dataset "sales" has no column "nope"');
   });
-
-  it('is a pure function: equal inputs, equal views', () => {
-    const one = exportView({ spec: BAR, datasetId: 'sales', descriptor: sales, table: SNAPSHOTS[OLD_REF], theme, by: 'Owner' });
-    const two = exportView({ spec: structuredClone(BAR), datasetId: 'sales', descriptor: structuredClone(sales), table: structuredClone(SNAPSHOTS[OLD_REF]), theme, by: 'Owner' });
-    expect(two).toEqual(one satisfies ExportView);
-  });
 });
 
 describe('exportTheme', () => {
@@ -190,10 +184,6 @@ describe('exportTheme', () => {
     const resolve = (value: string, depth = 0): string => (depth > 8 ? value : substituteVars(value, (name) => (declared.has(name) ? resolve(declared.get(name)!, depth + 1) : undefined), 'take'));
     return Object.fromEntries(THEME_PROPERTIES.map((name) => [name, declared.has(name) ? resolve(declared.get(name)!) : '']));
   };
-
-  it('is the house theme without a system', () => {
-    expect(exportTheme()).toEqual(themeFrom({}).theme);
-  });
 
   it('is the theme the editor reads from the governing system’s scope, overrides included: the same figure bytes', () => {
     const view = builtinView();

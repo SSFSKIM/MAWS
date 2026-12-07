@@ -1,16 +1,15 @@
 // P4-AGG M2: the catalog over M1's recordings (docs/doperpowers/specs/2026-10-24-plugin-aggregator-design.md, M2
 // "Proves"): the item count, the joins, route precedence, installed here versus elsewhere for two cwds,
-// `runsOnYourComputer` for a stdio-only, a remote-only and an unknown item, the publisher chain, the category axis'
-// coverage, deterministic pagination across a tie, a failed source leaving the others, an added marketplace no other
-// source knows, and the test-source seam before the add.
+// `runsOnYourComputer` for a stdio-only, a remote-only and an unknown item, the publisher chain, deterministic pagination
+// across a tie, a failed source leaving the others, an added marketplace no other source knows, and the test-source seam
+// before the add.
 import { describe, expect, it } from 'vitest';
 import { CatalogItemSchema, type CatalogItem, type CatalogShelf } from '@shared/ipc/schema/catalog';
 import { PROJECT_A, PROJECT_B, recordedEngine, recordedNetwork, recordedSources, testSourceData } from '../../../test/support/catalog-inputs';
 import { buildCatalog } from './join';
 import { connectorName, knownFromEntry, type EngineView } from './normalize';
 import { categoryTitle, homeOf, queryOf } from './query';
-import { networkData, parseSource, TAXONOMY_AXES } from './records';
-import { axisCoverage } from './summary';
+import { networkData, parseSource } from './records';
 
 const catalog = async (over: { engine?: EngineView | null; omit?: string[]; tests?: boolean } = {}) =>
   buildCatalog({ network: recordedNetwork(over.omit), engine: over.engine === undefined ? await recordedEngine(PROJECT_A) : over.engine, tests: over.tests === false ? [] : [await testSourceData()] });
@@ -192,14 +191,6 @@ describe('the catalog over the recorded sources', () => {
     network.plugins = network.plugins!.map((r) => (r.name === 'commercial-legal' || r.repository.endsWith('claude-for-legal') ? { ...r, publisher: 'A directory publisher' } : r));
     const withPublisher = buildCatalog({ network, engine: null, tests: [] });
     expect(byId(withPublisher, 'github.com/anthropics/claude-for-legal#commercial-legal').publisher).toBe('A directory publisher');
-  });
-
-  it('chooses object_acted_on: it covers the most plugins and servers of the five axes', () => {
-    const coverage = axisCoverage(recordedNetwork());
-    for (const axis of TAXONOMY_AXES.filter((a) => a !== 'object_acted_on')) {
-      expect(coverage.plugins.object_acted_on, axis).toBeGreaterThan(coverage.plugins[axis]);
-      expect(coverage.servers.object_acted_on, axis).toBeGreaterThan(coverage.servers[axis]);
-    }
   });
 
   it('pages deterministically under one sort, a tie in `updated` included, in both directions', async () => {

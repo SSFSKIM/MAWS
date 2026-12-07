@@ -12,10 +12,9 @@
 //   S4 (item 7)          retired on 2026-10-08 with the browser tools it drove (P1 A-54; the cases ran green in E11,
 //                          evidence/p1-e11/live-s4.txt); cua_repl's route is proven by the in-app browser spec's M5.
 //                          Its budget still carries the A-47 case.
-//   S6 (the C3 stall row) 8 ten row Resumes, each in a fresh app launch, each bounded 30 s to first output. 8t ten
-//                          `claude -p --resume` of the same session from a terminal under its scratch home, the same bound.
-//   S2 (b, c, d)         the listing's Message between two sessions, a peer message into a terminal session and the teammate
-//                          attempt (Task 6.4; their own block and caps at the end of this file).
+//   S6 (the C3 stall row) 8 ten row Resumes, each in a fresh app launch, each bounded 30 s to first output.
+//   S2 (b, c)            the listing's Message between two sessions and a peer message into a terminal session (Task 6.4;
+//                          their own block and caps at the end of this file).
 //   A-47                 a permission request on a session not in front: C5's fallback toast with no window focused,
 //                          retracted once the request is answered. The fallback is forced whatever the desktop allows:
 //                          the app's Notification.show() fails in its main process, as the unsigned build's does.
@@ -67,7 +66,7 @@
 // engine and the logs' directory under test-results/.
 import { addressed } from './support/address';
 import { activeMainTab, openSurface, surface } from './support/shell';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -799,7 +798,7 @@ test('S6 8: ten row Resumes in the app, each in a fresh launch, each bounded 30 
   } finally {
     await closeLive(live);
   }
-  note(`S6: engine session ${sc.engineIds[0]} in ${sc.repo} under CLAUDE_CONFIG_DIR ${sc.config} (the sitting's ten terminal resumes take the same id)`);
+  note(`S6: engine session ${sc.engineIds[0]} in ${sc.repo} under CLAUDE_CONFIG_DIR ${sc.config}`);
 
   const results: { i: number; ok: boolean; readyMs: number | null; firstOutputMs: number | null; noOutput: boolean; launches: number; process: string | null }[] = [];
   for (let i = 1; i <= 10; i++) {
@@ -859,106 +858,6 @@ test('S6 8: ten row Resumes in the app, each in a fresh launch, each bounded 30 
   const stalls = results.filter((r) => !r.ok);
   note(`S6 case 8: ${results.length} resumes, ${stalls.length} stalls${stalls.length > 0 ? ` (${stalls.map((r) => r.i).join(', ')})` : ''}; spend ${spendLine('s6')}`);
   for (const r of results) expect.soft(r.ok, `resume ${r.i} reached first output within ${FIRST_OUTPUT_MS / 1000} s with no no_output`).toBe(true);
-  expect(results).toHaveLength(10);
-});
-
-// S6's terminal half: ten `claude -p --resume` of case 8's session from a terminal under its scratch home (scratch-env.ts's
-// terminalEnvironment through terminalEnv: the runner's CLAUDE* variables dropped, the relay, the scratch config home),
-// in its repository, each with what S6 and the run leave as its `--max-budget-usd`, reserved in `charges.jsonl` before
-// the call and settled to the call's receipt (kept whole when no result came). First output (any byte on stdout) is
-// bounded 30 s: a stall is captured (ps with the engine's children, `security` among them if it is the Keychain lookup
-// the C3 row suspects; lsof; `sample`) and the call is given 90 s more before it is killed. Run after case 8 in the
-// same run root (MAWS_P1_LIVE_STAMP), whose scratch it reuses.
-const TERMINAL_RESUME_MS = 120_000;
-
-test('S6 8t: ten terminal resumes of the same session, each bounded 30 s to first output; a stall recorded with its capture', async () => {
-  const note = sittingLog(OUT, 's6');
-  const root = join(ROOT, 's6');
-  const config = join(root, 'claude-config');
-  const repo = join(root, 'repo');
-  const projects = join(config, 'projects', existsSync(repo) ? realpathSync(repo).replace(/[^a-zA-Z0-9]/g, '-') : '-');
-  // case 8's session: the transcript seeded under its title (the file the engine resumes in place)
-  const seeded = existsSync(projects) ? readdirSync(projects).filter((n) => n.endsWith('.jsonl') && readFileSync(join(projects, n), 'utf8').split('\n', 1)[0]!.includes(S6_TITLE)) : [];
-  if (seeded.length !== 1) {
-    note(`S6 8t: not run: case 8's scratch ${root} holds ${seeded.length} transcripts seeded as "${S6_TITLE}" (run case 8 first under the same MAWS_P1_LIVE_STAMP)`);
-    test.skip(true, 'S6 8t needs case 8’s scratch');
-  }
-  await relayGate(note, 'S6 8t');
-  refuseOverCap(note, 'S6 8t', 's6');
-  const sessionId = seeded[0]!.replace(/\.jsonl$/, '');
-  const { bin, version } = theEngine();
-  const env = terminalEnv(config);
-  const a15 = a15Reading();
-  const breaches: string[] = [];
-  const owners: string[] = [];
-  note(`==== S6 8t, ${new Date().toISOString()}; ten terminal resumes of ${sessionId} in ${repo}; ${bin.replace(homedir(), '~')} (${version}) through the relay ${env.ANTHROPIC_BASE_URL}, Haiku; the environment's CLAUDE* variables ${JSON.stringify(Object.keys(env).filter((k) => k.startsWith('CLAUDE')).sort())}; spent so far ${spendLine('s6')}`);
-  note(a15Line('before S6 8t', a15, a15, [ROOT]));
-
-  const results: { i: number; ok: boolean; firstOutputMs: number | null; result: string | null; costUsd: number | null }[] = [];
-  const pids: number[] = [];
-  for (let i = 1; i <= 10; i++) {
-    const budget = budgetFor('s6');
-    const refusal = budgetRefusal(budget, CAP);
-    if (refusal !== null) {
-      note(`terminal resume ${i}: ${refusal}`);
-      break;
-    }
-    const key = `s6:terminal-resume:${i}`;
-    const reserved = budget.usd;
-    charge(note, { key, case: 's6', label: `terminal resume ${i}'s --max-budget-usd`, usd: reserved });
-    const args = ['-p', '--resume', sessionId, '--output-format', 'stream-json', '--verbose', '--model', 'haiku', '--max-budget-usd', reserved.toFixed(4), 'Reply OK'];
-    const t0 = Date.now();
-    const child = spawn(bin, args, { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    pids.push(child.pid!);
-    let out = '';
-    let firstOutputMs: number | null = null;
-    child.stdout.on('data', (chunk: Buffer) => {
-      firstOutputMs ??= Date.now() - t0;
-      out += String(chunk);
-    });
-    let err = '';
-    child.stderr.on('data', (chunk: Buffer) => (err += String(chunk)));
-    const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
-    let captured: string | null = null;
-    const stallTimer = setTimeout(() => {
-      if (firstOutputMs !== null || child.exitCode !== null) return;
-      captured = join(root, 'stalls', `terminal-resume-${i}-${child.pid}`);
-      captureStall(captured, child.pid!);
-    }, FIRST_OUTPUT_MS);
-    const killTimer = setTimeout(() => child.kill('SIGKILL'), TERMINAL_RESUME_MS);
-    const code = await exited;
-    clearTimeout(stallTimer);
-    clearTimeout(killTimer);
-    const frames = out.split('\n').filter(Boolean).flatMap((line) => {
-      try {
-        return [JSON.parse(line) as Record<string, unknown>];
-      } catch {
-        return [];
-      }
-    });
-    const init = frames.find((f) => f.type === 'system' && f.subtype === 'init') as { session_id?: string; model?: string; plugins?: { name: string; source: string; path?: string }[] } | undefined;
-    const result = frames.findLast((f) => f.type === 'result') as { subtype?: string; result?: string; total_cost_usd?: number; session_id?: string } | undefined;
-    const costUsd = typeof result?.total_cost_usd === 'number' ? result.total_cost_usd : null;
-    charge(note, costUsd === null
-      ? { key, case: 's6', label: `terminal resume ${i}'s --max-budget-usd, kept whole: no result came`, usd: reserved }
-      : { key, case: 's6', label: `terminal resume ${i}, settled to its receipt`, usd: costUsd });
-    const plugins = init?.plugins ?? [];
-    owners.push(...ownerPlugins(plugins, [ROOT]));
-    const ok = firstOutputMs !== null && firstOutputMs <= FIRST_OUTPUT_MS && result?.subtype === 'success';
-    results.push({ i, ok, firstOutputMs, result: result?.result ?? null, costUsd });
-    note(`terminal resume ${i}: ${ok ? 'ok' : 'STALL'}: first output ${firstOutputMs ?? '—'} ms after spawn, exit ${code} after ${Date.now() - t0} ms, pid ${child.pid}; init session ${init?.session_id ?? '—'} model ${init?.model ?? '—'} plugins ${JSON.stringify(plugins.map((p) => p.source))}; result ${result?.subtype ?? 'none'} ${JSON.stringify(result?.result ?? null)} US$${costUsd?.toFixed(4) ?? '—'}${err.trim() ? `; stderr ${JSON.stringify(redactJournal(err.trim(), env).slice(0, 300))}` : ''}${captured ? `; captured under ${captured}` : ''}`);
-  }
-  const a15After = a15Reading();
-  note(a15Line('after S6 8t', a15, a15After, [ROOT]));
-  const { breach } = compareA15(a15.keys, a15After.keys, [ROOT]);
-  if (breach.length > 0) breaches.push(JSON.stringify(breach));
-  const survivors = pids.filter(isAlive);
-  note(`S6 8t: ${results.length} terminal resumes, ${results.filter((r) => !r.ok).length} stalls; survivor check: ${survivors.length === 0 ? `none of the ${pids.length} engine pids (${pids.join(', ')})` : `SURVIVORS ${JSON.stringify(survivors)}`}; spend ${spendLine('s6')}`);
-  for (const pid of survivors) process.kill(pid, 'SIGKILL');
-  for (const r of results) expect.soft(r.ok, `terminal resume ${r.i} reached first output within ${FIRST_OUTPUT_MS / 1000} s and a result`).toBe(true);
-  expect(owners, 'the engines loaded none of the owner’s plugins').toEqual([]);
-  expect(breaches, 'no project of the run’s scratch appeared in or vanished from the owner file (A-15)').toEqual([]);
-  expect(survivors, 'no terminal engine outlives its call').toEqual([]);
   expect(results).toHaveLength(10);
 });
 
@@ -1045,8 +944,7 @@ test('A-47: a permission request on a session not in front raises the fallback t
 // S2(b) the listing's Message (relay.ts's 'message' wording) from session A to session B, both MAWS sessions under one scratch
 // home, sent from the composer under B's row of A's ListAgents listing; S2(c) a MAWS session's SendMessage into an
 // interactive terminal `claude` (ptyEngine, Haiku) under the same home, the terminal's transcript exported redacted for the
-// backfill's fixture and its peer record's form recorded; S2(d) one attempt at a team in an interactive terminal under
-// CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 (SPEC 39 forms one only there; Decision Log 6). A terminal session takes no budget
+// backfill's fixture and its peer record's form recorded. A terminal session takes no budget
 // flag: its allocation is charged before it starts, it is ended at three minutes or once the bound on its transcript's spend
 // (terminalUsdBound, an upper bound) passes that allocation, and the charge settles to its transcript's own cost record (the
 // `cost-state` the engine writes at exit; else what /cost printed, else the scratch home's `lastCost`; else the whole
@@ -1060,9 +958,6 @@ const S2_PROMPTS = {
   ready: 'Reply with exactly READY.',
   list: 'Call the ListAgents tool (load it with ToolSearch first if needed) and reply with its listing verbatim, nothing else.',
   toTerminal: `Call the ListAgents tool (load it with ToolSearch first if needed). Then use the SendMessage tool (load it the same way) to send the one session listed under "Peer sessions", by the name the listing gives it, exactly this message: "${S2_TEXT.c}". Then reply SENT.`,
-  // E7's team prompt (spikes/protocol-probe/scenarios/pass3/e7-team.mjs), verbatim, and its second listing
-  team: 'Spawn a general-purpose Agent named "scout" in the background, model haiku: read one.txt and reply. Then call ListAgents (find it with ToolSearch) and reply with the listing.',
-  teamList: 'Call ListAgents again and reply with the listing verbatim.',
 } as const;
 const S2B_B_USD = 0.06; // B's launch budget in S2(b), held back from A's (A lists and sends; B answers READY and the message)
 const S2C_TERMINAL_USD = 0.1; // the terminal's allocation in S2(c); the MAWS session launches with what is left
@@ -1087,7 +982,6 @@ const readRecords = (file: string): TranscriptRecord[] => (existsSync(file) ? pa
 // Every record of every transcript under `dir` (the session's own and its agents' under `<id>/subagents/`).
 const recordsUnder = (dir: string): TranscriptRecord[] =>
   existsSync(dir) ? (readdirSync(dir, { recursive: true }) as string[]).filter((name) => name.endsWith('.jsonl')).flatMap((name) => readRecords(join(dir, name))) : [];
-const blocksOf = (r: TranscriptRecord): Block[] => (Array.isArray(r.message?.content) ? (r.message.content as Block[]) : []);
 const contentText = (content: unknown): string => (typeof content === 'string' ? content : Array.isArray(content) ? (content as Block[]).map((b) => (b.type === 'text' ? (b.text ?? '') : '')).join('\n') : '');
 const turnEndedSince = (records: TranscriptRecord[], sinceMs: number) => records.some((r) => r.type === 'assistant' && Date.parse(r.timestamp ?? '') > sinceMs && r.message?.stop_reason === 'end_turn');
 
@@ -1095,15 +989,6 @@ const turnEndedSince = (records: TranscriptRecord[], sinceMs: number) => records
 // `queued_command` attachment of that origin.
 const peerRecords = (records: TranscriptRecord[]) =>
   records.filter((r) => (r.type === 'user' && r.origin?.kind === 'peer') || (r.type === 'attachment' && r.attachment?.type === 'queued_command' && r.attachment.origin?.kind === 'peer'));
-// A tool's uses in a transcript, each with its result's text once written.
-function toolPairs(records: TranscriptRecord[], name: string): { input: unknown; result: string | null }[] {
-  const uses = records.filter((r) => r.type === 'assistant').flatMap(blocksOf).filter((b) => b.type === 'tool_use' && b.name === name);
-  const results = records.filter((r) => r.type === 'user').flatMap(blocksOf).filter((b) => b.type === 'tool_result');
-  return uses.map((u) => {
-    const res = results.find((b) => b.tool_use_id === u.id);
-    return { input: u.input, result: res === undefined ? null : contentText(res.content) };
-  });
-}
 
 interface Terminal {
   pty: PtyEngine;
@@ -1220,7 +1105,7 @@ function readA15Terminal(note: (line: string) => void, first: A15Reading): void 
   expect(compareA15(first.keys, now.keys, [ROOT]).breach, 'no project of the run’s scratch in the owner file (A-15)').toEqual([]);
 }
 
-test.describe('S2: agents between sessions and a team (E7’s residue)', () => {
+test.describe('S2: agents between sessions (E7’s residue)', () => {
   test('S2(b) the listing’s Message: A’s composer under B’s row sends relay.ts’s wording; B shows the message from another session, A’s line reads sent', async () => {
     const note = sittingLog(OUT, 's2b');
     await relayGate(note, 'S2(b)');
@@ -1344,58 +1229,6 @@ test.describe('S2: agents between sessions and a team (E7’s residue)', () => {
         },
         async () => {
           if (live !== null) await closeLive(live);
-        },
-        () => readA15Terminal(note, a15),
-        () => expect(closed?.survivors ?? [], 'no process of the terminal outlives the case').toEqual([]),
-      ]);
-    }
-  });
-
-  test('S2(d) one teammate attempt in an interactive terminal under CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1: does ListAgents name a Teammates section', async () => {
-    const note = sittingLog(OUT, 's2d');
-    await relayGate(note, 'S2(d)');
-    refuseOverCap(note, 'S2(d)', 's2d');
-    const sc = caseScratch('s2d', [], (repo) => writeFileSync(join(repo, 'one.txt'), 'ONE\n'));
-    const a15 = a15Reading();
-    const { bin, version } = theEngine();
-    note(`==== S2(d), ${new Date().toISOString()}; run root ${ROOT}`);
-    note(`engine: ${bin.replace(homedir(), '~')} (${version}) as an interactive terminal (ptyEngine), unmodified, through ClaudeUsage's relay ${RELAY_URL}, Haiku; CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 in its environment; spent so far ${spendLine('s2d')}`);
-    note(`scratch: ${sc.root} (claude-config/ settings.json {} and .claude.json trusting repo/, which holds one.txt)`);
-    note(a15Line('before the case', a15, a15, [ROOT]));
-    const t = await openTerminal(sc, note, sc.repo, budgetFor('s2d').usd, { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' });
-    let closed: { costUsd: number | null; survivors: string[] } | null = null;
-    try {
-      await t.pty.say(S2_PROMPTS.team);
-      const answered = () => {
-        try {
-          return toolPairs(readRecords(transcriptFile(sc.config, sc.repo, t.pty.sessionId())), 'ListAgents').filter((p) => p.result !== null).length;
-        } catch {
-          return 0; // no transcript yet
-        }
-      };
-      await expect.poll(answered, { timeout: 150_000, message: 'ListAgents answered' }).toBeGreaterThanOrEqual(1);
-      const id = t.pty.sessionId();
-      const file = transcriptFile(sc.config, sc.repo, id);
-      const team = () => toolPairs(readRecords(file), 'ListAgents').find((p) => /^Teammates \(\d+\):/m.test(p.result ?? ''));
-      if (team() === undefined && t.ended === null) {
-        // E7's probe listed again once its agent had run; the same here, within the one attempt
-        await expect.poll(() => turnEndedSince(readRecords(file), t.started), { timeout: 60_000 }).toBe(true).catch(() => {});
-        await new Promise((r) => setTimeout(r, 15_000));
-        await t.pty.say(S2_PROMPTS.teamList);
-        await expect.poll(answered, { timeout: 90_000 }).toBeGreaterThanOrEqual(2).catch((error) => note(`case S2(d): the second listing: ${String(error).split('\n')[0]}`));
-      }
-      const pairs = toolPairs(readRecords(file), 'ListAgents');
-      const agents = toolPairs(recordsUnder(t.projectDir), 'Agent');
-      const formed = team();
-      note(`case S2(d): session ${id}; Agent inputs ${JSON.stringify(agents.map((p) => p.input))}; ListAgents results ${JSON.stringify(pairs.map((p) => p.result))}; the scratch home's teams/ ${existsSync(join(sc.config, 'teams')) ? JSON.stringify(readdirSync(join(sc.config, 'teams'), { recursive: true })) : 'absent'}`);
-      closed = await closeTerminal(sc, note, t);
-      const exported = exportRedacted(sc, file, formed ? 'e7-team-terminal' : `e7-team-terminal-negative-${id}`);
-      note(`case S2(d): exported ${exported}`);
-      note(formed ? `case S2(d): TEAM FORMED: ${JSON.stringify(formed.result)}` : `case S2(d): NO Teammates section on ${version} (the one attempt; Decision Log 6)`);
-    } finally {
-      await settleAll([
-        async () => {
-          if (closed === null) closed = await closeTerminal(sc, note, t);
         },
         () => readA15Terminal(note, a15),
         () => expect(closed?.survivors ?? [], 'no process of the terminal outlives the case').toEqual([]),

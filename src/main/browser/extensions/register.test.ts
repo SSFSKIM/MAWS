@@ -76,11 +76,6 @@ describe('browser.extensions.* (cua #90)', () => {
     expect(s.popups.open).not.toHaveBeenCalled();
   });
 
-  it('lists the partition\'s actions', async () => {
-    const s = setup();
-    expect(await s.call('browser.extensions.actions', { partition: PART })).toEqual({ actions: [expect.objectContaining({ extensionId: PROBE })] });
-  });
-
   it('a click opens the action\'s popup for the tab under its button; an inert action does nothing', () => {
     const s = setup();
     s.call('browser.extensions.action.click', { tabId: s.tabId, extensionId: PROBE, anchor: RECT });

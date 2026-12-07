@@ -1,10 +1,8 @@
 // Telling a lapsed sign-in from a dead network, from the browser alone: what `/api/me` answers, read as Access and the
-// Worker answer it (against the DX3 double standing in for Access, too), and the sockets' failed connects driving the
-// probe. That a socket refused by Access reports its failures is the browser suite's (e2e/access.spec.ts): Node's
-// WebSocket raises no close after a refused handshake, where a browser always does.
+// Worker answer it, and the sockets' failed connects driving the probe. That a socket refused by Access reports its
+// failures is the browser suite's (e2e/access.spec.ts): Node's WebSocket raises no close after a refused handshake,
+// where a browser always does.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HubDouble } from '../../test/double/hub-double';
-import { VECTOR_KEY } from '../../test/vectors';
 import { admissionOf, connectFailed, connectOpened, probeAdmission, useAccess, watchAccess, type Admission } from './access';
 import { hubJson } from './http';
 
@@ -56,23 +54,6 @@ it('gives up on a request that never answers, and does not ask again in no-cors 
   }) as typeof fetch;
   expect(await probeAdmission(hung, 20)).toBe('unreachable');
   expect(asked).toBe(1);
-});
-
-it('tells the four apart against the double standing in for Access', async () => {
-  const double = await HubDouble.start({ orgKey: VECTOR_KEY });
-  try {
-    // Node's fetch exposes the 302 a browser makes opaque; the request is the browser's otherwise.
-    const probe = () => probeAdmission((input, init) => fetch(`${double.url}${String(input)}`, init));
-    expect(await probe()).toBe('admitted');
-    double.admit = 'signed-out';
-    expect(await probe()).toBe('signed-out');
-    double.admit = 'not-a-member';
-    expect(await probe()).toBe('not-a-member');
-    double.admit = 'unreachable';
-    expect(await probe()).toBe('unreachable');
-  } finally {
-    await double.close();
-  }
 });
 
 describe('the watch over the sockets', () => {

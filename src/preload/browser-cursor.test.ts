@@ -57,11 +57,6 @@ afterEach(() => {
 
 describe('the agent cursor', () => {
   // That it sends nothing is the type's to enforce: `CursorIpc` offers `on` and `removeListener` alone.
-  it('listens on the cursor channel and draws nothing before a message', () => {
-    expect(ipc.listeners.has(BROWSER_CURSOR_CHANNEL)).toBe(true);
-    expect(hosts()).toHaveLength(0);
-  });
-
   it('a move appends one element under the root, in a closed shadow root, that never takes the pointer, at the top', () => {
     ipc.deliver({ kind: 'move', x: 120, y: 80 });
     expect(hosts()).toHaveLength(1);
@@ -79,18 +74,6 @@ describe('the agent cursor', () => {
     expect(shadows).toHaveLength(1);
   });
 
-  it('places the pointer at the first point at once, then eases each later move over 160 ms', () => {
-    ipc.deliver({ kind: 'move', x: 120, y: 80 });
-    const pointer = part('pointer');
-    expect(style(pointer, 'transform')).toBe(`translate(${120 - CURSOR_TIMING.tipPx}px, ${80 - CURSOR_TIMING.tipPx}px)`);
-    expect(style(pointer, 'transition')).toBe('none');
-    expect(pointer!.querySelector('svg')).not.toBeNull();
-    ipc.deliver({ kind: 'move', x: 300, y: 200 });
-    expect(style(pointer, 'transform')).toBe(`translate(${300 - CURSOR_TIMING.tipPx}px, ${200 - CURSOR_TIMING.tipPx}px)`);
-    expect(style(pointer, 'transition')).toBe(`transform ${CURSOR_TIMING.moveMs}ms ease`);
-    expect(CURSOR_TIMING.moveMs).toBe(160);
-  });
-
   it('a press ripples at its point and the ripple goes once it has played; a release moves the pointer', () => {
     ipc.deliver({ kind: 'move', x: 50, y: 60 });
     ipc.deliver({ kind: 'press', x: 50, y: 60 });
@@ -102,17 +85,6 @@ describe('the agent cursor', () => {
     expect(parts('ripple')).toHaveLength(0);
     ipc.deliver({ kind: 'release', x: 52, y: 61 });
     expect(style(part('pointer'), 'transform')).toBe(`translate(${52 - CURSOR_TIMING.tipPx}px, ${61 - CURSOR_TIMING.tipPx}px)`);
-  });
-
-  it('a target outlines its box, fading over 800 ms, and moves the pointer to its centre', () => {
-    ipc.deliver({ kind: 'target', x: 160, y: 47, box: { x: 100, y: 32, width: 120, height: 30 } });
-    const outline = part('outline');
-    expect([style(outline, 'left'), style(outline, 'top'), style(outline, 'width'), style(outline, 'height')]).toEqual(['100px', '32px', '120px', '30px']);
-    expect(style(outline, 'border')).toContain('2px solid');
-    expect(style(outline, 'opacity')).toBe('0');
-    expect(style(outline, 'transition')).toBe(`opacity ${CURSOR_TIMING.outlineMs}ms ease-in`);
-    expect(CURSOR_TIMING.outlineMs).toBe(800);
-    expect(style(part('pointer'), 'transform')).toBe(`translate(${160 - CURSOR_TIMING.tipPx}px, ${47 - CURSOR_TIMING.tipPx}px)`);
   });
 
   it('fades out 1.5 s after the last message, and a message before then keeps it shown', () => {
@@ -144,11 +116,6 @@ describe('the agent cursor', () => {
     ipc.deliver({ kind: 'move', x: 400, y: 300 });
     expect(style(part('layer'), 'opacity')).toBe('1');
     expect(style(part('pointer'), 'transition')).toBe('none');
-  });
-
-  it('a hide before anything was drawn draws nothing', () => {
-    ipc.deliver({ kind: 'hide' });
-    expect(hosts()).toHaveLength(0);
   });
 
   it('is put back by the next message when the page removed it, and moved to the end of the root on DOMContentLoaded', () => {

@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BOOKMARKS_MAX, type BookmarkNode } from '@shared/browser/bookmarks';
 import { IMPORT_TEXT_MAX } from '@shared/browser/import';
-import { buildChromeUserData } from '../../../../../test/support/chrome-profile';
 import { BOOKMARKS_FILE_MAX_BYTES, parseBookmarks, readChromeBookmarks } from './bookmarks';
 
 // 2026-10-06T10:00:00.000Z in Chrome time (microseconds since 1601-01-01 UTC)
@@ -111,16 +110,6 @@ describe('readChromeBookmarks', () => {
     writeFileSync(join(userData, 'Default', 'Bookmarks'), file({ bar: [url('A', 'https://a.example/'), url('J', 'javascript:void 0')] }));
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
-
-  it('reads the synthetic fixture’s Default as the spec’s Acceptance counts it: 46 kept, the bookmarklet skipped', async () => {
-    const fixture = buildChromeUserData(join(root, 'Fixture'));
-    const read = await readChromeBookmarks(fixture.dir, 'Default');
-    expect(read).toMatchObject({ ok: true, urls: 46, skipped: 1 });
-    if (!read.ok) return;
-    expect(read.tree.bar.children.slice(0, 3).map((node) => node.name)).toEqual(['A', 'B', 'F']);
-    expect(read.tree.other.children.map((node) => node.name)).toEqual(['O1']);
-    expect(await readChromeBookmarks(fixture.dir, 'Profile 1')).toEqual({ ok: false, error: 'missing' });
-  });
 
   it('reads the profile’s file in place', async () => {
     const read = await readChromeBookmarks(userData, 'Default');

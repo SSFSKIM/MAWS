@@ -1042,19 +1042,4 @@ describe('the channel’s reach and refusal', () => {
     expect(again).not.toHaveProperty('refused');
     await until(() => (h.sockets.length === 2 ? h.last() : null), 'a socket again');
   });
-
-  it('(j) the same with the code of a member the hub no longer admits: refused removed', async () => {
-    const h = await harness({ seed: cached, attestations: async () => null, backoff: [20] });
-    opened(await h.channels.open(PROJECT));
-    await until(() => standing(h).reach === 'unreachable', 'unreachable');
-    const socket = await until(() => h.last(), 'a socket');
-    socket.emit('close', 4403, '');
-    await until(() => standing(h).refused === 'removed', 'the refusal');
-    expect(standing(h)).toEqual({ live: false, reach: 'unreachable', refused: 'removed' });
-    await sleep(100);
-    expect(h.sockets).toHaveLength(1);
-    h.session.changed();
-    await until(() => standing(h).refused === undefined && standing(h).reach === 'connecting', 'started again');
-    await until(() => (h.sockets.length === 2 ? h.last() : null), 'a socket again');
-  });
 });

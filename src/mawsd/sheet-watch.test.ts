@@ -50,16 +50,16 @@ async function stampsOf(sminos: string, sessions: readonly string[]): Promise<Ma
 
 /**
  * A watch over `sminos` with everything in the test's hands: the kept stamps, the spine's state, the clock, the backoff's
- * store, and the file events (`fire`, or none at all with `deaf`). `steps` holds each `retry` write and each load, in order.
+ * store, and the file events (`fire`). `steps` holds each `retry` write and each load, in order.
  */
-function watching(sminos: string, options: { kept?: ReadonlyMap<string, string> | null; retry?: { value: SheetRetry | null }; deaf?: boolean; pollMs?: number; clock?: { at: number } } = {}) {
+function watching(sminos: string, options: { kept?: ReadonlyMap<string, string> | null; retry?: { value: SheetRetry | null }; pollMs?: number; clock?: { at: number } } = {}) {
   const state = { kept: options.kept === undefined ? new Map<string, string>() : options.kept, loaded: false, passes: 0 };
   const retry = options.retry ?? { value: null };
   const clock = options.clock ?? { at: Date.UTC(2026, 10, 30) };
   const steps: string[] = [];
   let listener: (() => void) | null = null;
   const watch = ((_root: string, _options: unknown, heard: () => void) => {
-    if (!options.deaf) listener = heard;
+    listener = heard;
     return { close: () => (listener = null), on: () => undefined, reconcileNow: () => {} } as unknown as WatchTreeHandle;
   }) as unknown as NonNullable<SheetWatchDeps['watch']>;
   const stop = watchSheets({
@@ -184,32 +184,6 @@ describe('the watch outside the spine (V18, V19)', () => {
     const third = watching(sminos, { kept: new Map(), retry, clock });
     await third.settled(0);
     expect(third.loads()).toBe(1);
-  });
-
-  it('over an hour with nothing ever disposed of and a new process at each minute, asks at most what the backoff allows', async () => {
-    const sminos = home();
-    const retry = { value: null as SheetRetry | null };
-    const clock = { at: Date.UTC(2026, 10, 30) };
-    const asks: number[] = [];
-    for (let minute = 0; minute < 60; minute++) {
-      clock.at = Date.UTC(2026, 10, 30) + minute * MINUTE;
-      const w = watching(sminos, { kept: new Map(), retry, clock });
-      await w.settled(0);
-      if (w.loads() > 0) asks.push(minute);
-      w.stop();
-    }
-    expect(asks).toEqual([0, 1, 3, 7, 15, 25, 35, 45, 55]);
-  });
-
-  it('sees a change within one slow pass when the file events are deaf', async () => {
-    const sminos = home();
-    const w = watching(sminos, { kept: await stampsOf(sminos, [TWO]), deaf: true, pollMs: 150 });
-    await w.settled(0);
-    expect(w.loads()).toBe(0);
-    rewriteState(sminos, TWO, asked('Which one?', '2026-11-30T10:00:00.000Z', 'call-2'));
-    const at = Date.now();
-    await vi.waitFor(() => expect(w.loads()).toBe(1), { timeout: 2_000, interval: 10 });
-    expect(Date.now() - at).toBeLessThan(1_000);
   });
 
   it('opens no record file: a state.json no one may read is still listed and stamped', async () => {

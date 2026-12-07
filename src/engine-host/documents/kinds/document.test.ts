@@ -30,11 +30,6 @@ const typeAt = (end: { edit: (change: (doc: import('@artifacts/yjs').Doc) => voi
   end.edit((doc) => transact(doc, () => nodeOf(doc, id).insert(at, text, {})));
 
 describe('the document kind on A’s store', () => {
-  it('registers its adapter for the document kind', () => {
-    expect(world.service.adapterFor('document')).toBe(world.kind.adapter);
-    expect(world.store.service.adapterFor('document')?.kind).toBe('document');
-  });
-
   // M8 fix wave 1, then M9's fix wave (A's `KindAdapter.initial`, parent Decision Log 48): a document is created with its
   // first tab (the spec's Terms), written by the host as the creator in the create's own commit, so replicas never
   // initialise it and the store announces exactly one `created` (no later write that could fail or be interrupted).

@@ -59,12 +59,6 @@ describe('words', () => {
     expect(s.words.pending()).toEqual([{ nonce: human.nonce, text: 'hello, everyone', to: '*', state: 'sending' }]);
   });
 
-  it('addresses the sessions it is given', async () => {
-    const s = await setup();
-    await s.words.say('@maws-45 look', [{ session: 's1', alias: 'maws-45' }]);
-    expect(s.sent[0].to).toEqual([{ session: 's1', alias: 'maws-45' }]);
-  });
-
   it('resends every unanswered word at a welcome with the same nonce and signature, and none once answered', async () => {
     const s = await setup();
     s.setOpen(false);

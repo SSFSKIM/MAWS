@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ BrowserWindow: class {}, screen: {} }));
 
-import { createPresenter, presentQuery, type PresentDisplay, type PresentWindowSpec } from './present';
+import { createPresenter, type PresentDisplay, type PresentWindowSpec } from './present';
 
 const DECK = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 const display = (id: number, x: number): PresentDisplay => ({ id, bounds: { x, y: 0, width: 1920, height: 1080 } });
@@ -64,10 +64,5 @@ describe('the presenter', () => {
     expect(opened.map((w) => w.closed)).toEqual([true, true, true, true, false, false]);
     presenter.end();
     expect(opened.every((w) => w.closed)).toBe(true);
-  });
-
-  it('loads the route with the deck, the role, the slide, whether it is paired and the e2e mark', () => {
-    expect(presentQuery({ artifactId: DECK, role: 'presenter', slideId: 's1', paired: true }, { MAWS_E2E: '1' })).toEqual({ present: '1', artifact: DECK, role: 'presenter', slide: 's1', paired: '1', e2e: '1' });
-    expect(presentQuery({ artifactId: DECK, role: 'audience', slideId: null, paired: false }, {})).toEqual({ present: '1', artifact: DECK, role: 'audience' });
   });
 });

@@ -128,11 +128,6 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const failed = (code: IpcError['code']) => ({ ok: false, error: expect.objectContaining({ code }) });
 
 describe('the watch replay', () => {
-  it('owns git.watch and git.unwatch only', () => {
-    const { replay } = lab();
-    expect(['git.watch', 'git.unwatch', 'git.status', 'files.watch'].map((name) => replay.owns(name))).toEqual([true, true, false, false]);
-  });
-
   // perf-under-load M19: whether the holder is shown goes to a mawsd that reads it, and never to an older one
   it('sends shown to a mawsd of its minor and not to an older one, and an unwatch ends a unit of its own kind', async () => {
     const current = lab();

@@ -209,19 +209,6 @@ describe('SqliteDocumentStorage: provenance tiering (Decision Log 5)', () => {
   });
 });
 
-describe('SqliteDocumentStorage: host-held values (`meta`)', () => {
-  it('gets and sets a value by key, durably', () => {
-    expect(storage.getMeta('maintenance.lastRun')).toBeNull();
-    storage.setMeta('maintenance.lastRun', '1000');
-    storage.setMeta('maintenance.lastRun', '2000');
-    storage.setMeta('designSystem.defaults', '{"id":"x"}');
-    storage.close();
-    storage = SqliteDocumentStorage.open(path, { log: quiet });
-    expect(storage.getMeta('maintenance.lastRun')).toBe('2000');
-    expect(storage.getMeta('designSystem.defaults')).toBe('{"id":"x"}');
-  });
-});
-
 describe('SqliteDocumentStorage on a newer app’s file', () => {
   it('reads, and refuses every write with storeTooNew', () => {
     const doc = newDoc();

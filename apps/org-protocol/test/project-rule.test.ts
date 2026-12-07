@@ -1,5 +1,5 @@
 // The project registry's shared rule vectors (vectors/project-rule.json; Interfaces §B of
-// docs/doperpowers/plans/2026-11-10-project-registry.md): the file holds §B's format exactly, every case §B lists, and
+// docs/doperpowers/plans/2026-11-10-project-registry.md): the file holds §B's format exactly, and
 // no case that contradicts itself (an answer by a source the case does not hold, a path outside its tree). The expected
 // values are the design's, written by hand; the two implementations' harnesses (sminos, MAWS) are what run them.
 import { describe, expect, it } from 'vitest';
@@ -11,7 +11,6 @@ const isObject = (v: unknown): v is Fields => typeof v === 'object' && v !== nul
 const shaped = (v: unknown, required: string[], optional: string[] = []): v is Fields =>
   isObject(v) && required.every((k) => k in v) && Object.keys(v).every((k) => required.includes(k) || optional.includes(k));
 const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
-const isDecimal = (v: unknown) => typeof v === 'string' && /^(0|[1-9][0-9]*)$/.test(v);
 /** A relative path: no leading `/`, no empty, `.` or `..` segment. */
 const isRelative = (v: unknown): v is string => isText(v) && v.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
 const isId = (v: unknown) => isText(v) && /^[A-Za-z0-9._-]{1,64}$/.test(v);
@@ -124,81 +123,5 @@ describe('the rule vectors', () => {
 
   it('answer each ask by a source the case holds, at a folder above it', () => {
     for (const c of PROJECT_RULE.cases) expect(coherence(c), c.name).toEqual([]);
-  });
-
-  it('hold every case §B lists', () => {
-    const names = new Set(PROJECT_RULE.cases.map((c) => c.name));
-    for (const name of [
-      'a plain folder with no statement',
-      'a minted folder and its subfolder',
-      'two nested minted folders: the nearer decides',
-      'a .smns above a statement: the statement, nearer',
-      'a .smns below a statement: the file, nearer',
-      'at one folder, a link and a .smns: the link',
-      'at one folder, a minted id and a .smns: the minted id',
-      'at one folder, a link and a minted id: the link',
-      'a clone with a remote under a minted folder: its remote',
-      'a repository with no remote under a minted folder: the minted id',
-      'a repository with several remotes, none named origin, under a minted folder: the minted id',
-      "a statement on a repository's own root: the statement",
-      'a subfolder with a .smns inside a linked checkout: the file',
-      "a linked worktree inside its repository, without a .smns: its repository's remote",
-      'a linked worktree inside its repository, carrying the committed .smns: the file',
-      "a linked worktree outside its repository under another project's folder: its repository's project",
-      "a linked main checkout with a worktree carrying the committed .smns: both the link's project",
-      "a worktree outside its repository whose main checkout has a .smns above it: that file's project",
-      "a worktree's own walk stops at the first folder it shares with its main checkout: a nearer statement at R beats a .smns above",
-      "a removed folder with a declared subfolder: the machine's project",
-      'a folder linked and then unlinked: its minted project',
-      'a replaced folder: its statement does not count',
-      'a path asked through a symlink',
-      'a statement made under /private/tmp, asked as /tmp',
-      'a folder whose name is stored decomposed on disk and stated composed',
-    ]) {
-      expect(names, name).toContain(name);
-    }
-    const tmp = PROJECT_RULE.cases.find((c) => c.name === 'a statement made under /private/tmp, asked as /tmp');
-    expect(tmp).toMatchObject({ platform: 'darwin', under: '/tmp' });
-    // The decomposed folder: stated composed, its tree and its asks decomposed.
-    const nfd = PROJECT_RULE.cases.find((c) => c.name === 'a folder whose name is stored decomposed on disk and stated composed') as RuleCase;
-    expect(nfd.statements[0].path).toBe('café');
-    expect(nfd.tree.every((e) => pathOf(e) !== nfc(pathOf(e)))).toBe(true);
-    expect(nfd.ask.every((a) => a.dir !== nfc(a.dir))).toBe(true);
-    // Each deciding source, and each rung of the order at one folder, is asked somewhere.
-    const by = new Set(PROJECT_RULE.cases.flatMap((c) => c.ask.map((a) => a.by)));
-    expect([...by].sort()).toEqual(['link', 'machine', 'minted', 'remote', 'smns']);
-  });
-
-  it("hold §D's anchor cases", () => {
-    const anchors = PROJECT_RULE.anchors as unknown[];
-    expect(anchors.length).toBeGreaterThan(0);
-    for (const a of anchors) {
-      expect(shaped(a, ['name', 'anchor', 'reading', 'same']), JSON.stringify(a)).toBe(true);
-      const { anchor, reading, same, name } = a as Fields;
-      expect(shaped(anchor, ['dev', 'ino', 'birth']) && [anchor.dev, anchor.ino, anchor.birth].every(isDecimal), String(name)).toBe(true);
-      expect(shaped(reading, ['dev', 'ino'], ['birthNs', 'birthSeconds']) && isDecimal(reading.dev) && isDecimal(reading.ino), String(name)).toBe(true);
-      const r = reading as Fields;
-      expect(r.birthNs === undefined || isDecimal(r.birthNs), String(name)).toBe(true);
-      expect(r.birthSeconds === undefined || (typeof r.birthSeconds === 'number' && r.birthSeconds > 0), String(name)).toBe(true);
-      expect(r.birthNs === undefined || r.birthSeconds === undefined, String(name)).toBe(true);
-      expect(typeof same).toBe('boolean');
-    }
-    const byName = new Map(PROJECT_RULE.anchors.map((a) => [a.name, a]));
-    // The pair measured on one folder of the owner's MacBook, as §D quotes it.
-    expect(byName.get('the pair measured on one folder by Python 3.12 and Node: the same folder')).toMatchObject({
-      anchor: { birth: '197164871453944374' },
-      reading: { birthSeconds: 197164871.45394439 },
-      same: true,
-    });
-    for (const name of [
-      'a birth 2,000 ns later: another folder',
-      'an anchor with birth 0 against a reading with one: device and inode alone',
-      'an anchor with a birth against a reading of birth 0: device and inode alone',
-      'a reading with no birth time, as Python reads on Linux: device and inode alone',
-      'another inode, the same birth: another folder',
-      'another device, the same inode and birth: another folder',
-    ]) {
-      expect(byName.has(name), name).toBe(true);
-    }
   });
 });

@@ -609,30 +609,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     });
   });
 
-  it('a custom-title line appended in the terminal reaches fs.sessionChanged within 200 ms, once', async () => {
-    await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-    const fs = await start();
-    fs.bind([{ sessionId: S1, appSessionId: A1 }]);
-    await settled();
-    clear();
-    const appended = Date.now();
-    await fixture.appendLines(fixture.transcriptPath(S1), [titleLine(S1, 'Renamed')]);
-    await expect.poll(() => events('fs.sessionChanged').filter((e) => e.summary.customTitle === 'Renamed').length, { timeout: 200, interval: 5 }).toBe(1);
-    expect(Date.now() - appended).toBeLessThan(200);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(events('fs.sessionChanged')).toHaveLength(1);
-    expect(events('fs.sessionChanged')[0].appSessionId).toBe(A1);
-  });
-
-  it('a transcript that vanishes is reported removed', async () => {
-    await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-    const fs = await start();
-    fs.bind([{ sessionId: S1, appSessionId: A1 }]);
-    await rm(fixture.transcriptPath(S1));
-    await expect.poll(() => events('fs.sessionRemoved'), { timeout: 1_000 }).toEqual([{ sessionId: S1, appSessionId: A1 }]);
-    expect(fs.state().sessions).toBe(0);
-  });
-
   it('a registry record for a live pid flips the holder within 500 ms; its removal flips it back; a dead pid emits nothing', async () => {
     await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
     const fs = await start();

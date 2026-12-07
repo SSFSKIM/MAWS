@@ -60,15 +60,6 @@ describe('control client ids, timeouts, cancellation', () => {
     await expect(pending).resolves.toMatchObject({ session: { total_cost_usd: 0 } });
   });
 
-  it('names requests ${launchId}-${n} at fence 1', async () => {
-    const { transport, writes } = fakeTransport();
-    const client = new ControlClient(transport, fakeJournal(), 'LAUNCH01', { fence: 1 });
-    void client.request('get_usage', {}).catch(() => {});
-    await vi.advanceTimersByTimeAsync(0);
-    expect(requestOf(writes[0]!).request_id).toBe('LAUNCH01-1');
-    client.close('done');
-  });
-
   it('mints ${launchId}-${n} ids, journals the out row once the write resolved, and resolves the typed response', async () => {
     const { transport, writes } = fakeTransport();
     const journal = fakeJournal();

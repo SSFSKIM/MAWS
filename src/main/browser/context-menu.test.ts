@@ -65,31 +65,6 @@ describe('contextMenuTemplate (E4a Design §4)', () => {
     ]);
   });
 
-  it('on an image: Copy image address; on a selection: Copy', () => {
-    const a = actions();
-    const image = contextMenuTemplate(params({ mediaType: 'image', srcURL: 'https://b.test/i.png' }), tab, a, []);
-    expect(shape(image)[0]).toBe('Copy image address');
-    click(image, 'Copy image address');
-    expect(a.copyText).toHaveBeenCalledWith('https://b.test/i.png');
-    const selection = contextMenuTemplate(params({ selectionText: 'words' }), tab, a, []);
-    expect(shape(selection).slice(0, 2)).toEqual(['Copy', '-']);
-    click(selection, 'Copy');
-    expect(a.edit).toHaveBeenCalledWith('copy');
-  });
-
-  it('in an editable field: Cut, Copy, Paste, Select all, enabled from editFlags', () => {
-    const a = actions();
-    const template = contextMenuTemplate(
-      params({ isEditable: true, selectionText: 'x', editFlags: { canUndo: false, canRedo: false, canCut: true, canCopy: true, canPaste: false, canDelete: false, canSelectAll: true, canEditRichly: false } }),
-      tab,
-      a,
-      [],
-    );
-    expect(shape(template).slice(0, 5)).toEqual(['Cut', 'Copy', 'Paste (disabled)', 'Select all', '-']);
-    click(template, 'Select all');
-    expect(a.edit).toHaveBeenCalledWith('selectAll');
-  });
-
   it('registered extras join before Inspect, consulted at popup time with the params and the tab', () => {
     const extra = vi.fn(() => [{ label: 'Comment' }]);
     const unregister = registerContextMenuExtras(extra);

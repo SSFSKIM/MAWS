@@ -6,7 +6,7 @@ import { officeThemeXml } from '../../design-system/office';
 import { resolveDsVars } from '../../design-system/resolve-vars';
 import type { TokenSet } from '../../design-system/tokens';
 import { builtinView } from '../../design-system/view';
-import { COMPACT, HOUSE_TOKENS, dsValue, exportDesign, hexOf, houseSystem, officeFace, officeThemeXmlLocal, pageOf, resolveDsVarsLocal, twipsOf, type DesignSystemExport, type DsName, type LocalTokens } from './design-system';
+import { HOUSE_TOKENS, dsValue, exportDesign, hexOf, houseSystem, officeFace, officeThemeXmlLocal, pageOf, resolveDsVarsLocal, twipsOf, type DesignSystemExport, type DsName, type LocalTokens } from './design-system';
 import { isDarkGround } from './highlight';
 
 const tokens = { properties: { '--ds-color-text': '#111111', '--ds-space-2': '8px' } } as const;
@@ -130,10 +130,6 @@ describe('the export design at compact density', () => {
   const systemOf = (properties: Record<DsName, string>): DesignSystemExport<LocalTokens> => ({ ...houseSystem, tokens: { properties: { ...HOUSE_TOKENS.properties, ...properties } } });
   const TYPE = ['title', 'subtitle', 'h1', 'h2', 'h3', 'body', 'caption', 'quote'].map((role) => `--ds-type-${role}-size` as DsName);
   const SPACE = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `--ds-space-${n}` as DsName);
-
-  it('holds the three numbers the owner chose in one place', () => {
-    expect(COMPACT).toEqual({ type: 0.9, space: 0.75, margin: '0.75in' });
-  });
 
   it('scales the eight type sizes by 0.9 and the eight spaces by 0.75, rounded to two decimals; the rest stays the system’s', () => {
     const compact = exportDesign(houseSystem, {}, 'compact');

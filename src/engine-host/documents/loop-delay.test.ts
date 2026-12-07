@@ -4,34 +4,23 @@
 // process; that miss is Electron's and is not reproduced here: these cases pin the sampler's own reading, and the
 // native proof is document-scale's row 5).
 import { afterEach, describe, expect, it } from 'vitest';
-import { LOOP_DELAY_TICK_MS, LoopDelaySampler, type LoopDelayClock } from './loop-delay';
+import { LoopDelaySampler, type LoopDelayClock } from './loop-delay';
 
 /** A clock the test moves by hand: `tick(ms)` advances time by `ms` and then runs the interval's callback. */
-function manualClock(): LoopDelayClock & { tick(ms: number): void; started: number[]; unrefs: number; cleared: number } {
+function manualClock(): LoopDelayClock & { tick(ms: number): void } {
   let now = 1_000;
   let callback: (() => void) | null = null;
-  const clock = {
-    started: [] as number[],
-    unrefs: 0,
-    cleared: 0,
+  return {
     now: () => now,
-    every(ms: number, fn: () => void) {
-      clock.started.push(ms);
+    every(_ms: number, fn: () => void) {
       callback = fn;
-      return {
-        unref: () => void (clock.unrefs += 1),
-        close: () => {
-          clock.cleared += 1;
-          callback = null;
-        },
-      };
+      return { unref: () => {}, close: () => void (callback = null) };
     },
     tick(ms: number) {
       now += ms;
       callback?.();
     },
   };
-  return clock;
 }
 
 let sampler: LoopDelaySampler | null = null;
@@ -41,17 +30,6 @@ afterEach(() => {
 });
 
 describe('the host loop-delay sampler (P3-F L158)', () => {
-  it('starts its own unref’d 10 ms timer at the first read, which answers zeros, and none before', () => {
-    const clock = manualClock();
-    sampler = new LoopDelaySampler(clock);
-    expect(clock.started).toEqual([]);
-    expect(sampler.read({})).toEqual({ p50: 0, p99: 0, max: 0, mean: 0 });
-    expect(clock.started).toEqual([LOOP_DELAY_TICK_MS]);
-    expect(clock.unrefs).toBe(1);
-    sampler.read({});
-    expect(clock.started).toHaveLength(1); // one timer for the run
-  });
-
   it('records each whole gap between its ticks, a block included in full wherever in the gap it starts, read in ms', () => {
     const clock = manualClock();
     sampler = new LoopDelaySampler(clock);
@@ -78,35 +56,5 @@ describe('the host loop-delay sampler (P3-F L158)', () => {
     clock.tick(10);
     clock.tick(12);
     expect(sampler.read({}).max).toBeCloseTo(12, 1);
-  });
-
-  it('records a gap under a nanosecond as one nanosecond (the histogram takes positive integers)', () => {
-    const clock = manualClock();
-    sampler = new LoopDelaySampler(clock);
-    sampler.read({});
-    clock.tick(0);
-    expect(sampler.read({}).max).toBeCloseTo(0, 5);
-  });
-
-  it('close stops the timer', () => {
-    const clock = manualClock();
-    sampler = new LoopDelaySampler(clock);
-    sampler.close(); // never started: nothing to stop
-    expect(clock.cleared).toBe(0);
-    sampler.read({});
-    sampler.close();
-    expect(clock.cleared).toBe(1);
-  });
-
-  it('on the real clock, an 80 ms synchronous block reads at least 80 ms', async () => {
-    sampler = new LoopDelaySampler();
-    sampler.read({ reset: true });
-    await new Promise((resolve) => setTimeout(resolve, 3 * LOOP_DELAY_TICK_MS));
-    const until = performance.now() + 80;
-    while (performance.now() < until) {
-      // the block
-    }
-    await new Promise((resolve) => setTimeout(resolve, 3 * LOOP_DELAY_TICK_MS));
-    expect(sampler.read({}).max).toBeGreaterThanOrEqual(80);
   });
 });

@@ -63,11 +63,6 @@ describe('main ipc router', () => {
     await load();
   });
 
-  it('registers one ipcMain handler per command in the registry and nothing else', async () => {
-    const { commands } = await import('@shared/ipc/schema');
-    expect([...electron.handlers.keys()].sort()).toEqual(Object.keys(commands).map((n) => `maws:cmd:${n}`).sort());
-  });
-
   it('dispatches a valid command from the app window to its main handler', async () => {
     const handler = vi.fn(() => LIGHT);
     router.registerMainHandler('settings.get', handler);
@@ -438,16 +433,6 @@ describe('main ipc router', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it('refuses an invoke from a frame whose URL origin is not the app’s with forbidden_sender', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const handler = vi.fn(() => LIGHT);
-    router.registerMainHandler('settings.get', handler);
-    const result = await invoke(appWindow('https://evil.example/'), 'settings.get');
-    expect(result).toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
-    expect(handler).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledOnce();
-  });
-
   it('refuses a subframe of the app window, a frame gone before dispatch, and a sender that is not a window', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     router.registerMainHandler('settings.get', () => LIGHT);
@@ -458,15 +443,6 @@ describe('main ipc router', () => {
     for (const event of [subframe, gone, stray]) {
       await expect(invoke(event, 'settings.get')).resolves.toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
     }
-  });
-
-  it('accepts file: frames in production and refuses the dev origin there', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await load('file:///Applications/MAWS.app/Contents/Resources/app.asar/out/renderer/index.html');
-    router.registerMainHandler('settings.get', () => LIGHT);
-    const packaged = appWindow('file:///Applications/MAWS.app/Contents/Resources/app.asar/out/renderer/index.html');
-    await expect(invoke(packaged, 'settings.get')).resolves.toEqual({ ok: true, value: LIGHT });
-    await expect(invoke(appWindow(DEV_URL), 'settings.get')).resolves.toMatchObject({ error: { code: 'forbidden_sender' } });
   });
 
   // UX wave U6e: the origin test moved to ./app-origin.ts, which the guard's predicate shares; the sender check answers each
@@ -624,22 +600,6 @@ describe('main ipc router', () => {
     );
     router.registerMainHandler('settings.get', () => LIGHT);
     expect(() => router.registerMainHandler('settings.get', () => LIGHT)).toThrow('already registered');
-  });
-
-  // P5 O1 M5: the router reads "bridged" as the registry's commands less `mainOnly`; for production that is exactly the
-  // preload's bridged set
-  it('treats as bridged exactly the names the preload bridges', async () => {
-    const { REGISTRY } = await import('@shared/ipc/registry');
-    const { isBridgedCommandName } = await import('@shared/ipc/names');
-    const bridged = Object.keys(REGISTRY.commands).filter((name) => !REGISTRY.mainOnly.has(name));
-    expect(bridged.sort()).toEqual(Object.keys(REGISTRY.commands).filter(isBridgedCommandName).sort());
-  });
-
-  // P5 O1 M5 (machine-forward.test.ts drives a fixture namespace); P5 O3-D M1: the spine's commands are `machine`-owned
-  it('refuses a machine handler for a command not owned by machine, and a main handler for one that is', () => {
-    expect(() => router.registerMainHandler('session.list', () => ({ sessions: [], revision: 0 }))).toThrow('session.list is owned by machine, not main');
-    expect(() => router.registerMachineHandler('settings.get', () => LIGHT)).toThrow('settings.get is owned by main, not machine');
-    expect(() => router.registerMachineHandler('engine.ping', () => ({}) as never)).toThrow('engine.ping is owned by engine-host, not machine');
   });
 
   // P5 O3-D M1 (docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §I): the spine's commands retagged

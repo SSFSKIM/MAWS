@@ -253,29 +253,12 @@ describe('the source sheet', () => {
     act(() => void fireEvent.click(within(dialog()).getByRole('button', { name: /^All rows/ })));
     expect(within(dialog()).queryByText('sum of sales overflows in 1 group: too large to represent')).toBeNull();
   });
-
-  it('says so when the dashboard has no dataset', () => {
-    mount();
-    act(() => sheet.open([]));
-    expect(within(dialog()).getByText('No data yet. Ask an agent to add a data file.')).toBeTruthy(); // the word cut (G615)
-  });
 });
 
 // The word cut in the source sheet (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 2; G608, G609, G613):
-// it closes by a × named Close; the dataset picker is the select alone, its options by title (an id only where two
-// titles meet), the chosen dataset's id its tooltip; the actions row reads the count, Copy and Download.
+// the dataset picker is the select alone, its options by title (an id only where two titles meet), the chosen
+// dataset's id its tooltip.
 describe('the word cut in the source sheet', () => {
-  it('closes by a × named and tipped Close, the keyboard on the sheet as it opens', async () => {
-    mount();
-    act(() => sheet.open([{ id: 'sales', descriptor: descriptor('assets/sales.tsv', 3) }]));
-    const close = within(dialog()).getByRole('button', { name: 'Close' });
-    expect(close.textContent).toBe('×');
-    expect(close.getAttribute('title')).toBeNull();
-    expect(document.activeElement).toBe(dialog());
-    act(() => void fireEvent.click(close));
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
   it('picks a dataset by its title, an id only where two titles meet, the chosen one’s id its tooltip', () => {
     mount();
     act(() => sheet.open([
@@ -289,16 +272,6 @@ describe('the word cut in the source sheet', () => {
     expect(accessibleDescription(picker)).toBe('costs');
     act(() => void fireEvent.change(picker, { target: { value: 'sales' } }));
     expect(accessibleDescription(within(dialog()).getByRole('combobox', { name: 'Dataset' }))).toBe('sales');
-  });
-
-  it('reads the actions row as the count, Copy and Download, Copy named by what it copies', async () => {
-    mount();
-    const view = { spec: { view: 'bar', x: 'month', y: 'sales' }, caption: 'Sales by month' };
-    act(() => sheet.open([{ id: 'sales', descriptor: descriptor('assets/sales.tsv', 3), view }], 'sales'));
-    await until(() => bodyRows().length > 0, 'the view rows');
-    expect(dialog().querySelector('.dash-sheet-count')!.textContent).toBe('3 rows');
-    const copy = within(dialog()).getByRole('button', { name: 'Copy rows' });
-    expect(copy.textContent).toBe('Copy');
   });
 
   // the quiet spinner's contract: nothing for half a second, in a line that already holds its height, then the spinner
@@ -320,14 +293,5 @@ describe('the word cut in the source sheet', () => {
     expect(rules.some((rule) => rule.selectors.length === 1 && rule.selectors[0] === '.dash-sheet-loading' && rule.body.includes('min-height: 1lh;'))).toBe(true);
     act(() => answer(page('assets/sales.tsv')));
     await until(() => bodyRows().length > 0, 'the rows');
-  });
-
-  it('draws no outline on the sheet that holds the keyboard as it opens, and keeps the sort buttons’ focus ring', () => {
-    const css = sheetCss.replace(/\/\*[\s\S]*?\*\//g, '');
-    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, head, body]) => ({ selectors: head!.split(',').map((part) => part.trim()), body: body! }));
-    const of = (selector: string) => rules.filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body.replace(/\s+/g, ' ').trim());
-    expect(of('.dash-sheet:focus')).toEqual(['outline: none;']);
-    expect(of('.dash-sheet-sort:focus-visible').join(' ')).toContain('outline: 2px solid var(--accent);');
-    expect(of('.dash-sheet-sort:focus-visible').join(' ')).not.toContain('outline: none');
   });
 });

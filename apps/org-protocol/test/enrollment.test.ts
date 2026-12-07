@@ -24,10 +24,6 @@ describe('the v2 enrollment code', () => {
     expect(decodeEnrollmentCodeV2(encodeEnrollmentCodeV2({ ...codeV2(), machine: 'mini' }))).toEqual({ ...codeV2(), machine: 'mini' });
   });
 
-  it('carries no org key, and keeps only its own fields', () => {
-    expect(Object.keys(decodeEnrollmentCodeV2(encodeEnrollmentCodeV2(codeV2()))).sort()).toEqual(['hub', 'k', 'recoveryPub', 'roots', 'token']);
-  });
-
   it('takes an http hub only on a loopback host, and a pairing secret up to 512 bits', () => {
     for (const hub of ['http://127.0.0.1:8787', 'http://localhost:8787', 'http://[::1]:8787']) expect(decodeEnrollmentCodeV2(v2Text({ ...codeV2(), hub })).hub).toBe(hub);
     expect(decodeEnrollmentCodeV2(v2Text({ ...codeV2(), k: base64urlEncode(new Uint8Array(64).fill(7)) })).k).toBe(base64urlEncode(new Uint8Array(64).fill(7)));

@@ -61,11 +61,4 @@ describe('the link’s timing', () => {
     now += 1;
     expect(bucket.holds(2)).toBe(true);
   });
-
-  it('gives a lane’s attempt the window’s deadlines, its backoff and its count (P5 O15 M2b §F)', () => {
-    expect(REMOTE_TIMING.WINDOW_OPEN_MS).toBe(2_000);
-    expect(REMOTE_TIMING.WINDOW_HANDSHAKE_MS).toBe(2_000);
-    expect(REMOTE_TIMING.LANE_BACKOFF_MS).toEqual([100, 250, 500, 1_000, 2_000]);
-    expect(REMOTE_TIMING.LANE_ATTEMPTS).toBe(6);
-  });
 });

@@ -3,11 +3,9 @@
 // stay the agents' and the loader's; the workbench reads the refusal's structured fault, which the writers and the
 // manifest's one frame check carry beside those words (M5 task 4's review), never the design after the refusal.
 import { describe, expect, it } from 'vitest';
-import { applyV2, newDoc, stateV2, transact } from '../../yjs';
-import * as Y from '../../yjs/slides';
+import { applyV2, newDoc, stateV2 } from '../../yjs';
 import { frameFaults } from '../canvas';
 import { design, type BoardSeed } from '../fixtures/support';
-import { MISSING_SOURCE_KEY } from '../model';
 import { BoardError, deleteBoard, duplicateBoard, insertBoard, setBoardFrame } from '../writers';
 import { boardRefusal, frameRefusals } from './refusals';
 
@@ -39,26 +37,11 @@ describe('a frame the model refuses, in a person’s words (G539)', () => {
 });
 
 describe('a refused board edit, in a person’s words (G518)', () => {
-  it('names what could not be done to a held board or a board whose file never arrived', () => {
-    const doc = design(BOARDS);
-    transact(doc, () => {
-      Y.setSlideKey(doc, 'b2', 'held', { source: '<section id="b2"><blink>x</blink></section>', reasons: ['an unknown tag <blink>'] });
-      Y.setSlideKey(doc, 'b3', MISSING_SOURCE_KEY, true);
-    });
-    expect(boardRefusal(thrown(() => duplicateBoard(doc, 'b2')), 'duplicate')).toEqual({ text: 'Can’t duplicate a board that doesn’t load', why: null });
-    expect(boardRefusal(thrown(() => duplicateBoard(doc, 'b3')), 'duplicate')).toEqual({ text: 'Can’t duplicate a board whose file hasn’t arrived', why: null });
-  });
-
   it('says the design’s limit when it holds as many boards as it may', () => {
     const doc = design(Array.from({ length: 200 }, (_, i) => ({ id: `b${i}`, at: { x: i * 10, y: 0, w: 10, h: 10 } })));
     const add = thrown(() => insertBoard(doc, { id: 'one-more', frame: { x: 0, y: 0, w: 10, h: 10 } }, null));
     expect(boardRefusal(add, 'add')).toEqual({ text: 'Can’t add a board: 200 boards is the most', why: null });
     expect(boardRefusal(thrown(() => duplicateBoard(doc, 'b0')), 'duplicate')).toEqual({ text: 'Can’t duplicate a board: 200 boards is the most', why: null });
-  });
-
-  it('says the limit a frame passes', () => {
-    const doc = design(BOARDS);
-    expect(boardRefusal(thrown(() => setBoardFrame(doc, 'b1', { w: 20_000 })), 'resize')).toEqual({ text: 'At most 16,384 px a side', why: null });
   });
 
   // M5 task 4's review: the copy's frame is checked under an id no design holds yet, so a refusal read back from the

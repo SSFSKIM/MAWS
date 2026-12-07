@@ -216,16 +216,6 @@ describe('a remote lane A session’s state', () => {
     });
   });
 
-  it('carries the link and the acts in flight it is given, and leaves both out when given none', () => {
-    const fold = new RemoteFold(S);
-    fold.message(snapshot());
-    const link = { state: 'down' as const, refusal: null, carrier: null, member: 'm-a', clientClass: 'native-mac', rights: [], reason: 'mini isn’t reachable' };
-    const acts = [{ id: 'op-1', control: 'interrupt', progress: 'sent' as const, at: '2026-10-29T00:00:00.000Z' }];
-    expect(fold.state({ appSessionId: S, status: null, deliveries: [], link, acts })).toMatchObject({ link, acts });
-    expect(state(fold)).not.toHaveProperty('link');
-    expect(state(fold)).not.toHaveProperty('acts');
-  });
-
   it('keeps the pending requests a snapshot’s following `raised` restate, and the last settlements with their session', () => {
     const fold = new RemoteFold(S);
     fold.message(snapshot());

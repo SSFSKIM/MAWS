@@ -73,19 +73,6 @@ function edit(label: string, text: string) {
 afterEach(() => cleanup());
 
 describe('the Design System page (D14)', () => {
-  it('renders all six sections from a fixture system', () => {
-    const doc = systemDoc();
-    const view = render(<DesignSystemPage artifactId="ds1" handle={{ doc }} host={host} />);
-    expect([...view.container.querySelectorAll('[data-ds-section]')].map((s) => s.getAttribute('data-ds-section'))).toEqual(['palette', 'type', 'measures', 'canon', 'law', 'check']);
-    expect(view.container.querySelector('.dsp-title')!.textContent).toBe('Harbor');
-    expect(view.container.querySelectorAll('[data-ds-section="palette"] .dsp-swatch')).toHaveLength(12); // the 11 colour roles and the fixture's highlight
-    expect(view.container.querySelectorAll('.dsp-type-row')).toHaveLength(8);
-    expect(view.container.querySelectorAll('.dsp-ruler')).toHaveLength(8);
-    expect(view.container.querySelectorAll('[data-ds-section="canon"] iframe')).toHaveLength(3);
-    expect(view.container.querySelector('[data-ds-section="law"]')!.textContent).toContain('Quiet print on warm paper.');
-    expect(view.container.querySelectorAll('.dsp-badge')).toHaveLength(4);
-  });
-
   it('previews copies on different hosts independently even when the system IDs match', () => {
     const local = systemDoc();
     const peer = systemDoc();

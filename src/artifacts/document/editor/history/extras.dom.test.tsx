@@ -2,7 +2,7 @@
 // optional `extraChanges` in DocumentEditor (happy-dom over the in-memory host and history). A change outside every tab
 // body (a dashboard's dataset replaced, its chart's attributes byte-identical) counts in the "N new changes" pill
 // and the bar's "N changes" alike; a bound one marks its block and ↑ ↓ reach it (the block selected and outlined); an
-// unbound one is a labelled stop of the bar's own, with no tab faked; without the hook, the same writes count nothing.
+// unbound one is a labelled stop of the bar's own, with no tab faked.
 import type { Editor } from '@tiptap/core';
 import { NodeSelection } from '@tiptap/pm/state';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -47,11 +47,11 @@ const hook = (prev: Doc, next: Doc): readonly ExtraChange[] =>
         { key: 'data:spare', label: 'Dataset spare replaced', tabId: null, blockId: null, who: actorKey(AGENT), at: 1 },
       ];
 
-async function setup({ withHook }: { withHook: boolean }): Promise<() => Editor> {
+async function setup(): Promise<() => Editor> {
   const t = { value: Date.now() - 60 * 60_000 };
   host = new MemoryDocumentHost();
   history = new MemoryHistory(host, { now: () => t.value });
-  if (withHook) Object.assign(history, { extraChanges: hook });
+  Object.assign(history, { extraChanges: hook });
   host.write((doc) => {
     createDocument(doc, {
       title: 'Main',
@@ -90,7 +90,7 @@ const step = (name: 'Next change' | 'Previous change') => click(within(bar()).ge
 
 describe('extra changes in the history (P3-E)', () => {
   it('a data-only change counts in the pill and the bar, marks its chart, and ↑ ↓ reach the chart and the unbound entry', async () => {
-    await setup({ withHook: true });
+    await setup();
     const pill = await until(() => screen.queryByRole('button', { name: '2 new changes' }) !== null, 'the pill').then(() => screen.getByRole('button', { name: '2 new changes' }));
     click(pill);
     await until(() => screen.queryByRole('toolbar', { name: 'Version preview' }) !== null && previewChart() !== null, 'the preview');
@@ -117,7 +117,7 @@ describe('extra changes in the history (P3-E)', () => {
   });
 
   it('reaching the unbound entry clears the reached chart’s block selection, so its outline is not left drawn (E2 M6)', async () => {
-    await setup({ withHook: true });
+    await setup();
     await until(() => screen.queryByRole('button', { name: '2 new changes' }) !== null, 'the pill');
     click(screen.getByRole('button', { name: '2 new changes' }));
     await until(() => screen.queryByRole('toolbar', { name: 'Version preview' }) !== null && previewChart() !== null, 'the preview');
@@ -127,11 +127,5 @@ describe('extra changes in the history (P3-E)', () => {
     await until(() => within(bar()).queryByText('Dataset spare replaced') !== null, 'the unbound entry reached');
     expect(previewEditor()!.state.selection instanceof NodeSelection).toBe(false);
     expect(previewChart()!.classList.contains('ProseMirror-selectednode')).toBe(false);
-  });
-
-  it('without the hook the same data-only change counts nothing: no pill', async () => {
-    await setup({ withHook: false });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole('button', { name: /new change/ })).toBeNull();
   });
 });

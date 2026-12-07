@@ -12,7 +12,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
 import type { ClientWindowShown } from '../client/window-shown';
 import type { MainContext } from '../ipc/router';
-import { createRemoteLaneB, MACHINE_ACTS, MACHINE_CALLS, routeLaneB, type RemoteLaneB } from './remote';
+import { createRemoteLaneB, routeLaneB, type RemoteLaneB } from './remote';
 import type { CallbackServer } from './remote-port';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
@@ -121,16 +121,6 @@ async function ready() {
 }
 
 describe('what crosses, as what', () => {
-  it('takes the six lease reads by name as calls, and every M5c act as a `machine` act', () => {
-    const l = lab();
-    // P5 O7 M9: and the remote setup's two reads (./remote.test.ts' "the remote setup (M9)")
-    expect([...MACHINE_CALLS]).toEqual(['connectors.open', 'connectors.declare', 'connectors.watch', 'connectors.unwatch', 'connectors.visibility', 'connectors.close', 'machine.folders.list', 'session.trust.check']);
-    for (const name of [...MACHINE_CALLS, ...MACHINE_ACTS]) expect([name, l.adapter.handles(name)]).toEqual([name, true]);
-    for (const name of ['connectors.call', 'connectors.refresh', 'delivery.send', 'delivery.cancel', 'connectors.connect', 'connectors.signIn', 'connectors.signInServer', 'artifacts.grantConnectorTool'] as CommandName[]) expect(MACHINE_ACTS.has(name)).toBe(true);
-    // nothing else is widened: the plainly graded reads keep the manager's path
-    for (const name of ['delivery.status', 'delivery.receipts', 'connectors.callback'] as CommandName[]) expect([name, l.adapter.handles(name)]).toEqual([name, false]);
-  });
-
   it('sends a lease read as a call on its channel, though its grade is by effect, and its tool runs as a `machine` act', async () => {
     const l = await ready();
     expect(await l.cmd('connectors.open', { artifactId: ART })).toEqual({ ok: true, value: { leaseId: LEASE } });

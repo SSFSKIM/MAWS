@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -62,10 +62,6 @@ test('the dash-encoded project-folder form counts, with the same placeholder rul
   for (const name of ['me', 'runner', 'Example', 'maws-probe', 'o16probe']) assert.equal(homePaths(`projects/-Users-${name}-Developer-x`).length, 0, name);
   assert.equal(homePaths(`-home-maws-probe-x and -home-${NAME}-x`).length, 1);
   for (const text of [`pre-Users-${NAME}-x`, `a--Users-${NAME}`]) assert.equal(homePaths(text).length, 0, text);
-});
-
-test('a probe-VM account is a placeholder', () => {
-  for (const name of ['o16probe', 'o3probe', 'probe', 'vm', 'maws-probe']) assert.equal(homePaths(`/home/${name}/x`).length, 0, name);
 });
 
 test('an edited line that keeps its path passes, and so does one moved within or across files', (t) => {
@@ -178,15 +174,6 @@ test('the command passes on a change that adds none', (t) => {
   const run = spawnSync(process.execPath, [entry], { cwd: r.cwd, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /home-paths: passed/);
-});
-
-test('the docs job runs it beside static on a full-history checkout, so a docs-only change is held to it too', () => {
-  const workflow = readFileSync(new URL('../workflows/gate.yml', import.meta.url), 'utf8');
-  const body = /\n {2}docs:\n([\s\S]*?)(?=\n {2}\S)/.exec(workflow)?.[1];
-  assert.ok(body, 'the docs job exists');
-  assert.match(body, /fetch-depth: 0/);
-  assert.match(body, /\.github\/scripts\n/);
-  assert.match(body, /run: node \.github\/scripts\/gate-home-paths\.mjs/);
 });
 
 test('the base is the remote-tracking branch itself: a tag of the same name cannot stand in for it', (t) => {

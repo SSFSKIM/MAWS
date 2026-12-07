@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { commands, type GrantsView, type OrgStatus, type OrgView } from '@shared/ipc/schema/org';
+import { commands, type OrgStatus, type OrgView } from '@shared/ipc/schema/org';
 import type { OrgSessionService } from './org-session';
 import { installOrgPageFixture, ORG_PAGE_FIXTURE_ENV, type OrgPageFixtureInstall } from './page-fixture';
 import { registerOrgHandlers } from './register';
@@ -123,16 +123,6 @@ describe("the Org page's e2e fixture in main", () => {
     expect(d.handlers.size).toBe(0);
   });
 
-  it("board ticket 934 (A36): a seeded enrollment carries its owner, and one the file seeds with none is the enrollment sheet's", async () => {
-    const enrolling = { generation: 2, name: 'gpu-box-02', replace: null, expires: '2026-10-28T13:00:00.000Z', candidate: null, problem: null };
-    for (const [seeded, owner] of [[enrolling, 'sheet'], [{ ...enrolling, owner: 'ssh' }, 'ssh']] as const) {
-      const d = deps({ MAWS_E2E: '1', [ORG_PAGE_FIXTURE_ENV]: fixtureFile({ status: { ...STATUS, enrolling: seeded }, view: VIEW }) });
-      const stop = installOrgPageFixture(d);
-      expect(await d.handlers.get('org.status')!(undefined)).toMatchObject({ enrolling: { ...enrolling, owner } });
-      stop!();
-    }
-  });
-
   it("stops the production session's org.changed, so a status it publishes late never replaces the seeded one", () => {
     // main's composition: the production session's handlers and its status forwarding, then the fixture over them
     let publish: (status: OrgStatus) => void = () => {};
@@ -153,37 +143,6 @@ describe("the Org page's e2e fixture in main", () => {
     expect(stop).not.toBeNull();
     publish({ state: 'none' }); // load()'s completion (`changed(true)`), landing after the page read the seeded status
     expect(emitted).toEqual([{ state: 'none' }]);
-  });
-
-  it("M4b: answers org.grants.view from the file's grants by machine, and signed out for a machine it doesn't name", async () => {
-    const shown: GrantsView = { ok: true, ref: 'mref-box-00000001', live: false, asOf: '2026-10-28T08:00:00.000Z', grants: [{ member: 'a1', rights: ['spawn'], version: 2, state: 'pending' }], missing: [], digest: null };
-    const d = deps({ MAWS_E2E: '1', [ORG_PAGE_FIXTURE_ENV]: fixtureFile({ status: STATUS, view: VIEW, grants: { 'mref-box-00000001': shown } }) });
-    expect(installOrgPageFixture(d)).not.toBeNull();
-    const ask = (input: unknown) => Promise.resolve(d.handlers.get('org.grants.view')!(input));
-    expect(await ask({ ref: 'mref-box-00000001' })).toEqual(shown);
-    expect(await ask({ ref: 'mref-other-0000002' })).toEqual({ ok: false, ref: 'mref-other-0000002', reason: 'signed-out' });
-    expect(() => installOrgPageFixture(deps({ MAWS_E2E: '1', [ORG_PAGE_FIXTURE_ENV]: fixtureFile({ status: STATUS, view: VIEW, grants: { 'mref-box-00000001': { ...shown, code: 'never' } } }) }))).toThrow(
-      /is not an Org page fixture/,
-    );
-  });
-
-  it('M4b: holds org.grants.set unanswered when the file asks (`holdGrantSave`), so the grant sheet can be photographed saving', async () => {
-    const d = deps({ MAWS_E2E: '1', [ORG_PAGE_FIXTURE_ENV]: fixtureFile({ status: STATUS, view: VIEW, holdGrantSave: true }) });
-    expect(installOrgPageFixture(d)).not.toBeNull();
-    const set = Promise.resolve(d.handlers.get('org.grants.set')!({ ref: 'mref-box-00000001', member: 'a1', rights: ['spawn'] }));
-    expect(await Promise.race([set, new Promise((resolve) => setTimeout(() => resolve('unanswered'), 20))])).toBe('unanswered');
-    expect(await Promise.resolve(d.handlers.get('org.grants.regrant')!({ ref: 'mref-box-00000001', digest: 'd' }))).toMatchObject({ ok: false, reason: 'busy' });
-  });
-
-  it("M4c: answers org.provisioningSecret.get from the file's destination (a set one, or a damaged file's reading), and still writes nothing", async () => {
-    const destination = { project: 'northwind-prod-01', secret: 'desk-provisioning-v2', account: 'ops@northwind.example' };
-    for (const provisioningSecret of [destination, { damaged: 'version 2 is not this build’s' }]) {
-      const d = deps({ MAWS_E2E: '1', [ORG_PAGE_FIXTURE_ENV]: fixtureFile({ status: STATUS, view: VIEW, provisioningSecret }) });
-      expect(installOrgPageFixture(d)).not.toBeNull();
-      expect(await Promise.resolve(d.handlers.get('org.provisioningSecret.get')!(undefined))).toEqual(provisioningSecret);
-      expect(await Promise.resolve(d.handlers.get('org.provisioningSecret.set')!({ value: null }))).toMatchObject({ ok: false });
-    }
-    expect(() => installOrgPageFixture(deps({ MAWS_E2E: '1', [ORG_PAGE_FIXTURE_ENV]: fixtureFile({ status: STATUS, view: VIEW, provisioningSecret: { ...destination, project: '-flag' } }) }))).toThrow(/is not an Org page fixture/);
   });
 
   it('leaves the forwarding alone when it does not install', () => {

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, appendFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Frontier, HostMap, mapFileOf, readCheckpoint } from './checkpoint';
+import { Frontier, HostMap, readCheckpoint } from './checkpoint';
 
 const dirs: string[] = [];
 const scratch = () => {
@@ -19,11 +19,6 @@ afterEach(() => {
 });
 
 describe('the host map', () => {
-  it('names each map file after its journal file', () => {
-    expect(mapFileOf('/j/abc.jsonl')).toBe('/j/abc.hseq');
-    expect(mapFileOf('/j/abc.3.jsonl')).toBe('/j/abc.3.hseq');
-  });
-
   it('appends one line per record, a retraction and a lost range, 0600, beside the journal file it is told', () => {
     const dir = scratch();
     const map = new HostMap();

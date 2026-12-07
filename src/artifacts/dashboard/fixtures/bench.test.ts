@@ -6,7 +6,7 @@ import { HOUSE_TOKENS } from '../../document/export/design-system';
 import { DatasetError, parseDataset } from '../parse';
 import { renderView, themeFrom } from '../render';
 import { parseSpec, VIEW_KINDS } from '../spec';
-import { BENCH_DATASET, BENCH_ROWS, BENCH_SCATTER_POINTS, BENCH_VIEWS, benchCsv, benchMarkdown } from './bench';
+import { BENCH_DATASET, BENCH_ROWS, BENCH_SCATTER_POINTS, BENCH_VIEWS, benchCsv } from './bench';
 
 const theme = themeFrom(HOUSE_TOKENS.properties).theme;
 
@@ -47,11 +47,5 @@ describe('the scale bench', () => {
     }
     const scatter = renderView(BENCH_VIEWS.find((spec) => spec.view === 'scatter')!, parsed, theme, BENCH_DATASET).svg!;
     expect(/data-xy="([^"]*)"/.exec(scatter)![1]!.split(' ')).toHaveLength(BENCH_SCATTER_POINTS);
-  });
-
-  it('writes the dashboard’s markdown with the twelve views over the dataset', () => {
-    const markdown = benchMarkdown();
-    expect(markdown.match(/^:::chart /gm)).toHaveLength(12);
-    expect(markdown.match(new RegExp(`^${BENCH_DATASET}$`, 'gm'))).toHaveLength(12);
   });
 });

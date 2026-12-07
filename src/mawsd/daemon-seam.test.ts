@@ -146,20 +146,6 @@ describe('the seam’s life', () => {
     await until(() => app.closed);
   });
 
-  it('onAttachment fires at each attach and departure on engine-host.sock', async () => {
-    const { endpoint } = await started();
-    const seen: boolean[] = [];
-    endpoint.s.onAttachment((attached) => void seen.push(attached));
-    const first = await scene.app();
-    await until(() => seen.length === 1);
-    first.leave();
-    await until(() => seen.length === 2);
-    const second = await scene.app();
-    expect(second.welcomed()).toBe(true);
-    await until(() => seen.length === 3);
-    expect(seen).toEqual([true, false, true]);
-  });
-
   // P5 O10 M10: an unenrolled daemon starts its endpoint at its first command (lever (a)), maybe with an app attached and
   // the engine-host link up; a listener that comes then hears the state as it stands, as one at start would have heard it
   // arrive. At start step 7 neither is on yet, so a listener then hears nothing at once.

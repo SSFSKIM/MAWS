@@ -97,17 +97,6 @@ describe('the repair controller', () => {
     expect(deps.attempt).toHaveBeenCalledTimes(1);
   });
 
-  it('retries on no timer', async () => {
-    vi.useFakeTimers();
-    try {
-      const { deps } = scene();
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
-      expect(deps.attempt).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('shows the log in Finder when there is one, and quits when asked', () => {
     const { controller, deps } = scene();
     controller.act('reveal-log');

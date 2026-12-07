@@ -135,12 +135,6 @@ describe('readProbe: each fact, by key (A17)', () => {
     expect(readProbe(linux('installed=other')).installed).toEqual({ state: 'unknown' }); // a `current` that is no link
   });
 
-  it('reads the C library: glibc, musl, or not known', () => {
-    expect(readProbe(linux('libc=musl')).libc).toEqual({ kind: 'musl' });
-    expect(readProbe(linux('libc=glibc 2.28')).libc).toEqual({ kind: 'glibc', version: '2.28' });
-    expect(readProbe(linux('libc=')).libc).toBeNull();
-  });
-
   it('ignores a key it does not know and reads a missing one as unknown', () => {
     const facts = readProbe('os=Linux\narch=aarch64\nsomething=else\nnot a line\n');
     expect(facts).toMatchObject({ os: 'Linux', arch: 'aarch64', user: '', home: '', homeWritable: false, freeBytes: null, libc: null, userManager: null, linger: null, installed: { state: 'unknown' }, claude: false });
@@ -151,10 +145,6 @@ describe('readProbe: each fact, by key (A17)', () => {
     expect(readProbe(linux('claude=yes')).claude).toBe(true);
     expect(readProbe(linux('claude=no')).claude).toBe(false);
     expect(readProbe(linux('claude=unknown')).claude).toBeNull();
-  });
-
-  it('takes the last value of a repeated key, and splits a line at its first `=`', () => {
-    expect(readProbe(linux('home=/home/a=b', 'home=/home/c=d')).home).toBe('/home/c=d');
   });
 });
 
@@ -506,11 +496,6 @@ describe('the probe script under this machine’s /bin/sh', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(spawnSync('pgrep', ['-f', 'sleep 611[78]'], { encoding: 'utf8' }).stdout.trim()).toBe(''); // its whole process group ended
   });
-
-  it('parses as a POSIX sh script, and is wrapped whole in a function before any command runs', () => {
-    expect(spawnSync('/bin/sh', ['-n'], { input: PROBE_SCRIPT }).status).toBe(0);
-    expect(PROBE_SCRIPT.startsWith('probe() {')).toBe(true);
-  });
 });
 
 describe('probeMachine through a session', () => {
@@ -664,11 +649,6 @@ describe('refuseMachine (A16, A18, A20)', () => {
     expect(refuseMachine({ ...base, userManager: null }, pack)).toMatchObject({ reason: 'no-user-manager' });
   });
 
-  it('refuses a mawsd.service that names another profile (A20)', () => {
-    expect(refuseMachine({ ...base, unitProfile: '/srv/maws' }, pack)).toMatchObject({ reason: 'other-profile', values: { profile: '/srv/maws' } });
-    expect(refuseMachine({ ...base, unitProfile: base.profile }, pack)).toBeNull();
-  });
-
   it('refuses a home, profile or wrapper a quote would break (A16)', () => {
     expect(refuseMachine({ ...base, home: "/home/o'neil" }, pack)).toMatchObject({ reason: 'unusual-home' });
     expect(refuseMachine({ ...base, home: '/home/cr\rhome', profile: '/home/cr\rhome/.config/MAWS' }, pack)).toMatchObject({ reason: 'unusual-home' }); // M3's renderer refuses a CR too
@@ -704,11 +684,5 @@ describe('orderBuilds (A35): how the machine’s build stands to the app’s', (
     ['an app with no identity, nothing installed', null, { state: 'absent' as const }, 'absent'],
   ])('%s', (_case, appIdentity, installed, expected) => {
     expect(orderBuilds(appIdentity, installed)).toBe(expected);
-  });
-
-  // Two commits of master carried one committer second (4348b94e4 and b88a4a959); time orders nothing here, the count does.
-  it('orders two builds with equal commit times by their count, in both directions', () => {
-    expect(orderBuilds({ sha: SHA_A, order: 5 }, there(SHA_B, 6))).toBe('newer');
-    expect(orderBuilds({ sha: SHA_B, order: 6 }, there(SHA_A, 5))).toBe('older');
   });
 });

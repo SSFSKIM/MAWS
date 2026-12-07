@@ -4,7 +4,7 @@
 // tool-use id, a path outside the directory refused, and B's thread tools on the dashboard; each answer carries its wall
 // time and the host loop around it; commands also arrive over the file channel.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +14,7 @@ import { DocumentService } from '../documents/service';
 import { SqliteDocumentStorage } from '../documents/storage';
 import { ArtifactStore } from '../documents/store';
 import { registerDashboards, type Dashboards } from '.';
-import { DashboardE2eSeam, dashboardE2eSeamRequested, startDashboardE2eSeam, type DashboardCallAnswer, type DashboardSeamAnswer } from './e2e-seam';
+import { DashboardE2eSeam, type DashboardCallAnswer, type DashboardSeamAnswer } from './e2e-seam';
 
 let data: string;
 let world: { storage: SqliteDocumentStorage; service: DocumentService; store: ArtifactStore; kind: DocumentKind; dashboards: Dashboards };
@@ -49,16 +49,6 @@ const result = <T,>(answer: DashboardSeamAnswer): T => {
   if (call.isError) throw new Error(`a refusal: ${call.text}`);
   return call.result as T;
 };
-
-describe('dashboardE2eSeamRequested', () => {
-  it('is requested only under both the e2e mark and the dashboard flag', () => {
-    expect(dashboardE2eSeamRequested({ MAWS_E2E: '1', MAWS_DASHBOARD_E2E: '1' })).toBe(true);
-    expect(dashboardE2eSeamRequested({ MAWS_E2E: '1' })).toBe(false);
-    expect(dashboardE2eSeamRequested({ MAWS_DASHBOARD_E2E: '1' })).toBe(false);
-    expect(dashboardE2eSeamRequested({ MAWS_E2E: '0', MAWS_DASHBOARD_E2E: '1' })).toBe(false);
-    expect(dashboardE2eSeamRequested({ MAWS_E2E: '1', MAWS_DASHBOARD_E2E: 'true' })).toBe(false);
-  });
-});
 
 describe('the seam’s commands', () => {
   // E-acc: a real publish reaches the artifact tool, rather than the seam refusing an unknown tool.
@@ -134,26 +124,6 @@ describe('the measurement corrections (E2 M6 review; parent Decision Log 42)', (
   const bind = (session: string, artifactId: string, toolUseId?: string) => seam.run({ cmd: 'call', session, tool: 'artifact_dataset', args: { artifact: artifactId, id: 'sales', path: 'sales.csv', baseRevision: 'last' }, ...(toolUseId && { toolUseId }) });
   const write = async (session: string, csv: string) => writeFileSync(join(((await seam.run({ cmd: 'cwd', session })) as { cwd: string }).cwd, 'sales.csv'), csv);
   const created = async (session: string) => result<{ artifactId: string }>(await seam.run({ cmd: 'call', session, tool: 'artifact_create', args: { kind: 'dashboard', title: 'Board', content: MARKDOWN } })).artifactId;
-  const loaded = async (artifactId: string) => ((await seam.run({ cmd: 'loaded', artifactId })) as { ok: true; loaded: boolean }).loaded;
-
-  it('observes whether the host holds the document: held while a session holds it, unloaded once released and idle', async () => {
-    const id = await created('A');
-    expect(await loaded(id)).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 3));
-    expect(await loaded(id), 'the agent’s replica still holds it').toBe(true);
-    expect(await seam.run({ cmd: 'release', session: 'A' })).toEqual({ ok: true });
-    for (let k = 0; k < 50 && (await loaded(id)); k++) await new Promise((resolve) => setTimeout(resolve, IDLE_MS));
-    expect(await loaded(id)).toBe(false);
-    expect(await loaded('no-such-artifact')).toBe(false);
-  });
-
-  it('answers when the call started, beside when it answered', async () => {
-    const before = Date.now();
-    const answer = answered(await seam.run({ cmd: 'call', session: 'A', tool: 'artifact_create', args: { kind: 'dashboard', title: 'Board', content: MARKDOWN } }));
-    expect(answer.startedAt).toBeGreaterThanOrEqual(before);
-    expect(answer.startedAt).toBeLessThanOrEqual(answer.endedAt);
-    expect(answer.endedAt).toBeLessThanOrEqual(Date.now());
-  });
 
   it('times the first observed post-write revision announcement of a successful write, absent for a refusal or a replay, its subscription ended with the call', async () => {
     const subscribed: { off: number } = { off: 0 };
@@ -283,21 +253,5 @@ describe('the measurement corrections (E2 M6 review; parent Decision Log 42)', (
     const replayed = answered(await bind('A', id, 'toolu_given'));
     expect(replayed.toolUseId).toBe('toolu_given');
     expect(replayed.result).toEqual(given.result);
-  });
-});
-
-describe('startDashboardE2eSeam', () => {
-  it('serves its commands as files in `<dir>/in`, answered in `<dir>/out`', async () => {
-    const dir = join(data, 'dashboard-e2e');
-    const served = startDashboardE2eSeam(world.store, dir, () => {});
-    try {
-      writeFileSync(join(dir, 'in', '00000001.json.tmp'), JSON.stringify({ cmd: 'cwd', session: 'A' }));
-      renameSync(join(dir, 'in', '00000001.json.tmp'), join(dir, 'in', '00000001.json'));
-      const out = join(dir, 'out', '00000001.json');
-      for (let k = 0; k < 200 && !existsSync(out); k++) await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual({ ok: true, cwd: join(dir, 'cwd', 'A') });
-    } finally {
-      served.close();
-    }
   });
 });

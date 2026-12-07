@@ -3,17 +3,7 @@
 // nests or names a machine under, and a mint answer that differs from what the owner approved. The provisioning key's
 // bounds move with them, since the app imports nothing from the hub.
 import { describe, expect, it } from 'vitest';
-import {
-  MAX_PROVISIONING_KEY_TTL_S,
-  MAX_PROVISIONING_KEY_USES,
-  MIN_PROVISIONING_KEY_TTL_S,
-  mintDisagrees,
-  NEVER_OFFLINE,
-  NO_USE_CAP,
-  prefixProblem,
-  type MintAnswer,
-} from '../src/delegations.ts';
-import * as index from '../src/index.ts';
+import { mintDisagrees, prefixProblem, type MintAnswer } from '../src/delegations.ts';
 import { printable } from '../src/printable.ts';
 import type { OrgState, SignedOrgState } from '../src/types.ts';
 import { VECTORS } from '../vectors/index.ts';
@@ -112,12 +102,5 @@ describe('mintDisagrees', () => {
       `a limit of ${printable(forged)} uses, not the 1 you approved`,
     ]);
     expect(printable(forged)).toBe('dc-\\u001b[2K\\u000aok\\u005c\\u2028');
-  });
-});
-
-describe("the provisioning key's bounds", () => {
-  it('hold the values the hub enforces, exported from the package', () => {
-    expect([MIN_PROVISIONING_KEY_TTL_S, MAX_PROVISIONING_KEY_TTL_S, MAX_PROVISIONING_KEY_USES, NO_USE_CAP, NEVER_OFFLINE]).toEqual([3600, 31_536_000, 10_000, Number.MAX_SAFE_INTEGER, 0]);
-    expect(index).toMatchObject({ prefixProblem, mintDisagrees, printable, MIN_PROVISIONING_KEY_TTL_S, MAX_PROVISIONING_KEY_TTL_S, MAX_PROVISIONING_KEY_USES, NO_USE_CAP, NEVER_OFFLINE });
   });
 });

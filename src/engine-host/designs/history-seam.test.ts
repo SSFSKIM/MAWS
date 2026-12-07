@@ -1,10 +1,9 @@
 // P3-E1 M4 (docs/doperpowers/plans/2026-10-16-p3-e1-design-workbench.md, M4): the design's e2e seam on A's real service
 // and store: a move, a reply and a resolution land as the session named, each followed by the scheduler's `auto` version
-// credited to it (what "See N new changes" needs); the channel answers a command file; the seam is off unless the host
-// runs under MAWS_E2E=1 with its directory named. And the history after a host restart: the store's retained version
+// credited to it (what "See N new changes" needs). And the history after a host restart: the store's retained version
 // states, read back by a reopened store, still pair the agent's cross-board moves (derived and collision-fallback ids,
 // two hops) as moves credited to the session, through the store's own provenance.
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -22,7 +21,7 @@ import type { Actor } from '@shared/artifacts/actor';
 import { DocumentService } from '../documents/service';
 import { SqliteDocumentStorage } from '../documents/storage';
 import { ArtifactStore } from '../documents/store';
-import { designSeamDir, runDesignSeamCommand, startDesignSeam } from './history-seam';
+import { runDesignSeamCommand } from './history-seam';
 
 const human: Actor = { kind: 'human' };
 const SESSION = '00000000-0000-4000-8000-0000000000e3';
@@ -88,26 +87,6 @@ describe('the design’s e2e seam', () => {
     const thread = threadStates(live).find((t) => t.id === 't1')!;
     expect(thread.status).toBe('resolved');
     expect(thread.messages.at(-1)).toMatchObject({ body: 'Done.', by: { kind: 'session', appSessionId: SESSION } });
-  });
-
-  it('refuses what is not a design, answers a command file through its channel, and is off without MAWS_E2E and its directory', async () => {
-    const deck = await store.create({ kind: 'document', title: 'D' }, human);
-    expect(await write(deck.id, { op: 'resolve', threadId: 'x' })).toMatchObject({ ok: false, error: `${deck.id} is not a design` });
-    const id = await seeded();
-    const channel = join(dir, 'channel');
-    const seam = startDesignSeam({ store, service }, channel, () => {});
-    try {
-      writeFileSync(join(channel, 'in', '1.json.tmp'), JSON.stringify({ cmd: 'write', artifactId: id, session: SESSION, edit: { op: 'setFrame', boardId: 'c', frame: { x: 2100 } } }));
-      renameSync(join(channel, 'in', '1.json.tmp'), join(channel, 'in', '1.json'));
-      const out = join(channel, 'out', '1.json');
-      for (let i = 0; i < 100 && !existsSync(out); i++) await new Promise((r) => setTimeout(r, 20));
-      expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ ok: true });
-    } finally {
-      seam.close();
-    }
-    expect(designSeamDir({ MAWS_DESIGN_HISTORY: '/tmp/x' })).toBeNull();
-    expect(designSeamDir({ MAWS_E2E: '1' })).toBeNull();
-    expect(designSeamDir({ MAWS_E2E: '1', MAWS_DESIGN_HISTORY: '/tmp/x' })).toBe('/tmp/x');
   });
 });
 

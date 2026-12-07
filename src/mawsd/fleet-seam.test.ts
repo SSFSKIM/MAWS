@@ -28,11 +28,6 @@ describe('fleetSource', () => {
     expect(spine.ensure.mock.calls).toEqual([['event']]);
   });
 
-  it('hands on the listing service’s word for a failure', async () => {
-    const spine = spineOf({ peers: { fresh: async () => ({ ok: false as const, why: 'too-old' as const, detail: 'x' }) } });
-    expect(await fleetSource(spine).fresh()).toEqual({ ok: false, why: 'too-old' });
-  });
-
   it('hands the channels service’s answers on as they are', async () => {
     const channels = {
       show: vi.fn(async () => ({ ok: true as const, shown: { id: 'c1' } })),

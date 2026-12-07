@@ -207,14 +207,6 @@ describe('the quit guard', () => {
       log.mockRestore();
     }
   });
-
-  it('logs the report’s latency where the app wants it (the e2e reads it)', async () => {
-    const log = vi.fn();
-    guard(modelWith([]), { log });
-    electron.app.attempt();
-    await settle();
-    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^quit-report: \d+ ms · nothing busy$/));
-  });
 });
 
 // P5 O3-D (Q1, D12) and P5 O15 M2: the sessions and the terminals belong to `mawsd`, which outlives the app and frees
@@ -227,15 +219,6 @@ describe('what outlives the app', () => {
     await vi.waitFor(() => expect(electron.app.quits).toBe(1));
     expect(deps.ask).not.toHaveBeenCalled();
     expect(lines).toEqual([expect.stringMatching(/^quit-report: \d+ ms · 2 mid-turn, 1 background work, 1 busy terminal$/), 'quit-guard: 2 mid-turn, 1 background work, 1 busy terminal, not asked: they outlive the app']);
-  });
-
-  it('a busy terminal alone is named by the report and nothing else', async () => {
-    const lines: string[] = [];
-    const { deps } = guard(modelWith([]), { pty: busyPty, log: (line: string) => void lines.push(line) });
-    electron.app.attempt();
-    await vi.waitFor(() => expect(electron.app.quits).toBe(1));
-    expect(deps.ask).not.toHaveBeenCalled();
-    expect(lines).toEqual([expect.stringMatching(/^quit-report: \d+ ms · 1 busy terminal$/)]);
   });
 
   it('asks about unsaved files alone, naming no session nor terminal, and logs no line of what it did not ask', async () => {

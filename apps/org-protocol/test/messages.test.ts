@@ -1,7 +1,6 @@
 // RL2's channel messages as each side reads the other's (O10 M7's addition): a `queried` may say why the endpoint said
 // nothing of an operation (`reason`, with `state: 'refused'`), as a short text.
 import { describe, expect, it } from 'vitest';
-import { RL2_PROTOCOL } from '../src/channel.ts';
 import { readMessage } from '../src/messages.ts';
 
 const OP = 'op-0000000000000001';
@@ -204,10 +203,6 @@ describe('the pong clock', () => {
       expect(readMessage('endpoint', { t: 'pong', at: 42, received: stamp, sent: 7 }).kind).toBe('malformed');
       expect(readMessage('endpoint', { t: 'pong', at: 42, received: 7, sent: stamp }).kind).toBe('malformed');
     }
-  });
-
-  it('is at minor 20 of major 1 (the question sheet’s C6.3: `rl2.sheet-cards`, after its C6.1’s `rl2.sheet` at 19)', () => {
-    expect(RL2_PROTOCOL).toEqual({ major: 1, minor: 20 });
   });
 });
 

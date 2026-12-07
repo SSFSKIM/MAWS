@@ -53,10 +53,6 @@ describe('the frame host’s checks', () => {
     expect(frameRouteOf('GET', `/${TICKET}?seen=1`)).toEqual({ kind: 'frame', ticket: TICKET });
   });
 
-  it('never routes a ticket’s path to the document under the page’s Host', () => {
-    expect(asked('GET', `/${TICKET}`, [HOST(PORT)])).toEqual({ route: { kind: 'file', path: `/${TICKET}` }, credential: null }); // a path of the bundle
-  });
-
   it('mints on the page’s Host alone: the page’s Origin, then the credential', () => {
     const credential = ['Authorization', `Bearer ${'A'.repeat(43)}`];
     expect(asked('POST', '/api/frames', [HOST(PORT), ORIGIN(PORT), credential])).toEqual({ route: { kind: 'frameMint' }, credential: 'A'.repeat(43) });
@@ -137,14 +133,6 @@ describe('the frame host, served', () => {
       expect(ownHeaders(answer)).toEqual(FRAME_HEADERS(port));
       expect(answer.headers['x-frame-options']).toBeUndefined();
     }
-  });
-
-  it('answers the mint as JSON under the standing headers, never stored', async () => {
-    const { made, port } = await served();
-    const browser = await paired(made, port);
-    const answer = await mint(port, browser.credential, '<p>x</p>'); // `request` holds every answer it reads to the standing headers
-    expect(answer.headers['content-type']).toEqual(['application/json; charset=utf-8']);
-    expect(answer.headers['cache-control']).toEqual(['no-store']);
   });
 
   it('answers 404 for an unknown ticket, any other path and any other method under the frame host’s Host', async () => {

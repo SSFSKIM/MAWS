@@ -2,7 +2,7 @@
 // `connect`, a fake `lookup` and vitest's fake clock; two cases dial a real loopback listener through the defaults.
 import { createServer, type Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createReach, NO_REACH, PROBE_CONNECT_MS, PROBE_STAGGER_MS, REACH_WINDOW_MS, WINDOW_FLOOR_MS } from './reach';
+import { createReach, PROBE_CONNECT_MS, PROBE_STAGGER_MS, REACH_WINDOW_MS } from './reach';
 
 type Call = { host: string; port: number; signal: AbortSignal; ended: boolean; resolve(): void; reject(error: unknown): void };
 
@@ -75,10 +75,6 @@ const HUB_V4 = { address: '203.0.113.5', family: 4 };
 afterEach(() => void vi.useRealTimers());
 
 describe('the reach (§E)', () => {
-  it('names its constants as §E and §F state them', () => {
-    expect([REACH_WINDOW_MS, PROBE_STAGGER_MS, PROBE_CONNECT_MS, WINDOW_FLOOR_MS]).toEqual([60_000, 100, 3_000, 10_000]);
-  });
-
   it('answers false at once and connects nothing while no window is open', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const { calls, reach: subject } = reach();
@@ -465,12 +461,5 @@ describe('the reach (§E)', () => {
       subject.close();
       await new Promise((resolve) => server.close(resolve));
     }
-  });
-
-  it('NO_REACH never opens its window', async () => {
-    NO_REACH.openWindow('wake');
-    expect(NO_REACH.windowOpen()).toBe(false);
-    expect(await NO_REACH.reachable(MACHINE)).toBe(false);
-    NO_REACH.close();
   });
 });

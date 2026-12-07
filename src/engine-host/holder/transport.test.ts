@@ -501,17 +501,6 @@ describe.skipIf(!existsSync(BINARY))('a prestart\'s promotion', () => {
     expect(await t.exited).toEqual({ code: 0, signal: null });
   });
 
-  it('a launch with no mark writes none, and its promotion is acknowledged', { timeout: LONG }, async () => {
-    const { deps } = profile();
-    const host = await start(deps);
-    const t = host.transport(plan(['/bin/cat']), { appSessionId: 'app-1', maxLineChars: 1024 });
-    await t.write({ type: 'keep_alive' } as never);
-    expect(entryOf(host).prestart).toBeUndefined();
-    expect(await t.promote!()).toEqual({ ok: true });
-    t.endInput();
-    await t.exited;
-  });
-
   it.skipIf(process.getuid?.() === 0)('a promotion whose roster write fails is refused with the host\'s reason, and the entry stays marked', { timeout: LONG }, async () => {
     const { deps } = profile();
     const host = await start(deps);

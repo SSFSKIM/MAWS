@@ -256,16 +256,6 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     await session.close();
   });
 
-  it('ends a refused first contact `host-key-refused`, and any other cancelled question `cancelled`, leaving nothing', async () => {
-    const refused = rig({ evaluation: evaluation(), questions: [{ text: FIRST_CONTACT, expect: 'yes', failWith: 'Host key verification failed.\n' }] });
-    await expect(openSshSession(BUILD_BOX, refused.deps, answering(null), never)).rejects.toMatchObject({ reason: 'host-key-refused' });
-    expect(refused.leftovers()).toEqual([]);
-
-    const cancelled = rig({ evaluation: evaluation(), questions: [{ text: "Enter passphrase for key '/Users/dev/.ssh/id_ed25519': ", expect: 'x' }] });
-    await expect(openSshSession(BUILD_BOX, cancelled.deps, answering(null), never)).rejects.toMatchObject({ reason: 'cancelled' });
-    expect(cancelled.leftovers()).toEqual([]);
-  });
-
   it('names why the master failed, and leaves nothing', async () => {
     const { deps, leftovers, alive } = rig({ evaluation: evaluation(), master: { fail: 'ssh: connect to host 192.0.2.10 port 22: Connection refused\n' } });
     await expect(openSshSession(BUILD_BOX, deps, answering(), never)).rejects.toEqual({

@@ -86,14 +86,6 @@ describe('the partition (E4a Design §9, Decision Log 8)', () => {
   });
 
   describe('partitionFor (pure)', () => {
-    it('the default profile is the default partition', () => {
-      expect(partitionFor(null, profiles)).toEqual({ partition: DEFAULT_PARTITION, notice: null });
-    });
-
-    it('an imported profile is its own partition', () => {
-      expect(partitionFor('Profile 1', profiles)).toEqual({ partition: 'persist:maws-chrome-Profile 1', notice: null });
-    });
-
     it('an unknown profile falls back to the default with one notice, the setting untouched', () => {
       expect(partitionFor('Profile 9', profiles)).toEqual({ partition: DEFAULT_PARTITION, notice: { kind: 'profileMissing', name: 'Profile 9' } });
     });

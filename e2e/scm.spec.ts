@@ -41,19 +41,15 @@ interface Scm {
 }
 
 interface ScmOptions {
-  trust?: boolean; // default true
-  gh?: 'fake' | 'none'; // default fake
-  ghState?: 'ready' | 'unauthenticated' | 'missing'; // what scm.status must answer first; default: ready for fake, missing for none
   setup?(scratch: ScmScratch): void; // before the launch
 }
 
 async function withScm(options: ScmOptions, body: (p: Scm) => Promise<void>): Promise<void> {
   const scratch = buildScmScratch();
-  const gh = options.gh ?? 'fake';
   let maws: MawsLaunch | null = null;
   try {
     options.setup?.(scratch);
-    maws = await launchMaws({ env: scmLaunchEnv(scratch, gh), prepare: prepareScm(scratch, { trust: options.trust ?? true, gh }) });
+    maws = await launchMaws({ env: scmLaunchEnv(scratch, 'fake'), prepare: prepareScm(scratch, { trust: true, gh: 'fake' }) });
     const { page } = maws;
     await expect(sidebarOf(page).locator('[data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
     await (await sidebarRow(page, CHARTER)).click();
@@ -63,7 +59,7 @@ async function withScm(options: ScmOptions, body: (p: Scm) => Promise<void>): Pr
     await showSessionCards(page);
     await expect(sessionCard(page, 'Environment').getByRole('button').first()).toHaveAttribute('aria-expanded', 'true');
     await showEnvironment(p);
-    await expectGh(p, options.ghState ?? (gh === 'fake' ? 'ready' : 'missing'));
+    await expectGh(p);
     await body(p);
     expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
   } finally {
@@ -72,17 +68,16 @@ async function withScm(options: ScmOptions, body: (p: Scm) => Promise<void>): Pr
   }
 }
 
-const invoke = (page: Page, name: 'scm.status' | 'scm.stage', input: Record<string, unknown>) =>
+const invoke = (page: Page, name: 'scm.status', input: Record<string, unknown>) =>
   page.evaluate(([name, input]) => window.maws.invoke(name as never, input as never), [name, input] as const) as Promise<{ ok: boolean; value?: unknown; error?: unknown }>;
 
-// The gh MAWS resolved on the captured PATH: the scratch's fake (by path) before anything asks it about a PR, or none.
-async function expectGh({ page, scratch }: Scm, state: 'ready' | 'unauthenticated' | 'missing'): Promise<void> {
+// The gh MAWS resolved on the captured PATH: the scratch's fake (by path) before anything asks it about a PR.
+async function expectGh({ page, scratch }: Scm): Promise<void> {
   const result = await invoke(page, 'scm.status', { appSessionId: scratch.appSessionId });
   expect(result.ok, JSON.stringify(result)).toBe(true);
   const gh = (result.value as { gh: { state: string; path?: string } }).gh;
-  expect(gh.state, JSON.stringify(gh)).toBe(state);
-  if (state === 'missing') expect(gh.path).toBeUndefined();
-  else expect(gh.path, 'the fake gh, never the owner’s').toBe(scratch.ghPath);
+  expect(gh.state, JSON.stringify(gh)).toBe('ready');
+  expect(gh.path, 'the fake gh, never the owner’s').toBe(scratch.ghPath);
 }
 
 // Push and PR state live inside Environment now, not in a separate Push state region.

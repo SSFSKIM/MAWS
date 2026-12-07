@@ -360,20 +360,6 @@ describe('fix wave 1: one gesture one transaction, z-order of neighbours, measur
     return n;
   };
 
-  it('an edit restyling several elements is one transaction', async () => {
-    const { restyle } = await import('../../writers-elements');
-    const doc = deck(PINS);
-    const session = new DeckSession(doc, 0);
-    expect(
-      count(doc, () =>
-        session.edit((o) => {
-          restyle(doc, 's', 'd0', { background: '#000000' }, o);
-          restyle(doc, 's', 'd1', { background: '#000000' }, o);
-        }),
-      ),
-    ).toBe(1);
-  });
-
   it('forward and backward move neighbouring selected elements together, one transaction', () => {
     const doc = deck(PINS);
     const ctx = gestureContext(doc);

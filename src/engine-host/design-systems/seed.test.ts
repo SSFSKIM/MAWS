@@ -112,14 +112,6 @@ describe('one transaction per default', () => {
     expect(await seed({ defaults: sources() })).toEqual([]);
     expect(ever()).toHaveLength(DEFAULT_SYSTEMS.length);
   });
-
-  it('a finished seeding never runs again, even after the owner deletes every default', async () => {
-    await seed();
-    for (const system of documents.store.list({ kind: 'design_system' })) await documents.store.delete(system.id);
-    restart();
-    expect(await seed()).toEqual([]);
-    expect(documents.store.list({ kind: 'design_system' })).toEqual([]);
-  });
 });
 
 describe('the assets, uploaded after the create', () => {

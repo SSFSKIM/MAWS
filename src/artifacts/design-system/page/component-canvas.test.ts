@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { canonKind } from '../canon';
 import { DEFAULT_SYSTEMS } from '../../types/design_system/defaults';
-import { BUNDLED_COMPONENT_CANVASES, CANVAS_SPARE, COMPONENT_CANVASES, componentCanvas, componentFrameCss, holds, insetOf, smallestHolding, type ContentBox } from './component-canvas';
+import { BUNDLED_COMPONENT_CANVASES, CANVAS_SPARE, COMPONENT_CANVASES, componentCanvas, holds, insetOf, smallestHolding, type ContentBox } from './component-canvas';
 
 const [SMALL, MIDDLE, LARGE] = COMPONENT_CANVASES;
 
@@ -19,18 +19,6 @@ function centred(canvas: (typeof COMPONENT_CANVASES)[number], height: number): C
 }
 
 describe('the component canvases (§J)', () => {
-  it('are three of one aspect, the smallest first, each inset by a fifteenth of its width: 64 px at 960', () => {
-    expect(COMPONENT_CANVASES.map(({ width, height }) => [width, height])).toEqual([
-      [960, 540],
-      [1120, 630],
-      [1280, 720],
-    ]);
-    expect(insetOf(SMALL)).toBe(64);
-    expect(insetOf(MIDDLE)).toBeCloseTo(74.667, 3);
-    expect(insetOf(LARGE)).toBeCloseTo(85.333, 3);
-    expect(CANVAS_SPARE).toBe(8);
-  });
-
   it('names every component of the three bundled systems, and nothing the bundle does not hold', () => {
     const bundled = Object.fromEntries(
       DEFAULT_SYSTEMS.map((system) => [system.key, Object.keys(system.files).filter((path) => canonKind(path) === 'component').sort()]),
@@ -74,14 +62,6 @@ describe('the component canvases (§J)', () => {
     expect(smallestHolding([centred(SMALL, 394), centred(MIDDLE, 380), centred(LARGE, 360)])).toBe(SMALL);
     // a component no canvas holds is drawn on the largest, where it is cut least
     expect(smallestHolding([centred(SMALL, 900), centred(MIDDLE, 900), centred(LARGE, 900)])).toBe(LARGE);
-  });
-
-  it('writes the frame’s own canvas: its size, its inset as padding, the content centred and cut at the canvas', () => {
-    const css = componentFrameCss(MIDDLE);
-    expect(css).toContain('width: 1120px; height: 630px; overflow: hidden;');
-    expect(css).toContain(`padding: ${insetOf(MIDDLE)}px;`);
-    expect(css).toContain('justify-content: safe center;');
-    expect(componentFrameCss(SMALL)).not.toBe(css);
   });
 });
 

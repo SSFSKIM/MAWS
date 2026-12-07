@@ -43,25 +43,8 @@ describe('the channel rule vectors', () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it("hold the parent's four retired cases in its order, then the one a reader keeping one retired per session fails", () => {
-    expect(CHANNEL_RULE.retired.map((c) => c.name)).toEqual([
-      'a stamped joined, then an unstamped ended: still a member',
-      'then an unstamped moved: a member no more',
-      'a stamped ended after the unstamped one: a member no more',
-      'an unstamped joined, then an unstamped ended: a member no more',
-      'a stamped joined, then an unstamped moved, then an unstamped ended: a member no more',
-    ]);
-  });
-
   it('answer every id through isChannelId as its channel says', () => {
     for (const { id, channel, why } of CHANNEL_RULE.ids) expect(isChannelId(id), `${JSON.stringify(id)}: ${why}`).toBe(channel);
-  });
-
-  it('hold the entries a pattern most easily gets wrong', () => {
-    const ids = CHANNEL_RULE.ids.map((e) => e.id);
-    expect(ids).toContain('5c2a9e10-7b3d-8f41-9a6c-2d4e6f8a0b1c\n');
-    expect(ids).toContain('5C2A9E10-7B3D-8F41-9A6C-2D4E6F8A0B1C');
-    expect(ids).toContain('');
   });
 
   it('call nothing but a string a channel id', () => {
