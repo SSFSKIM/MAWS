@@ -317,7 +317,7 @@ The sminos side's §S8 has the record's rows, 1 to 17. These are the builds' own
 | 22 | this app, a `mawsd` of the build before Track V | the model it is sent holds `videos` as stored, with no `changed`: the wire takes it unchanged and the adapter keeps each video (E1). `sheet.file` is not answered, so a video says it cannot be shown here. |
 | 23 | this app for a session on another Mac whose MAWS is of the build before | the view carries `videos`, with no `changed`: the same two stages, and the video is its name. |
 | 24 | an app of the build before for a session on a Mac of this build | the sminos side's row 10. |
-| 25 | the phone's page, of this build or the one before | its cards carry `videos` as sent; the video is its name. |
+| 25 | the phone's page, of this build or the one before | its cards carry `videos` as sent; the video is its name (an earlier page draws a placed one as the sminos side's row 9 does, its alt text in a link it refuses, and a listed one not at all). |
 
 ### §I7 · The pictures (M4; M8)
 
