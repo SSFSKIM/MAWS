@@ -40,7 +40,7 @@ interface PartOptions {
   presses?: Pressing[];
   stubs?: BoardStub[];
   unread?: number;
-  read?: { defers?: boolean }; // what the read prints beside its board: B8's `defers`
+  read?: { defers: true }; // what the read prints beside its board: B8's `defers`
   takesDefer?: boolean;
 }
 
