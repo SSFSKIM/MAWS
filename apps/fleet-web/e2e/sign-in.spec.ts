@@ -124,7 +124,9 @@ test('signs in by one gesture through the site’s Worker, holds the hub’s coo
   const from = rig.requests.length;
   await page.getByRole('button', { name: 'Sign in with your passkey' }).click();
   await signedIn();
-  await expect(page.getByText('No Mac shares its tasks and questions with Fleet yet.')).toBeVisible();
+  // Tasks draws once the machines are read: the line that no Mac shares the store, or the board of those the rig's
+  // other specs scripted (the hub is the run's)
+  await expect(page.locator('[data-testid="no-macs"], [data-fleet-tasks]')).toBeVisible();
   expect(storeCalls(rig, from)).toEqual(expect.arrayContaining(['POST /api/store/session/challenge', 'POST /api/store/session', 'GET /api/store/machines']));
   expect(new Set(rig.requests.slice(from).map((r) => r.host))).toEqual(new Set(['site.test']));
   const cookies = await context.cookies(SITE);
