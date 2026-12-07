@@ -200,3 +200,18 @@ There was no further round.
 - **H7's announced contract changes:**
   - The sheet host's `press` path was checked against the second one and needed no change. `pressLinesOf` and `questionPress` are pure functions, and `pressing.press` catches everything: `PressUnknown` gives `{ sent: 'unknown', press: key }`, with `again` the only resend, and any other failure gives `{ sent: 'no' }`.
   - The three contract changes, and the `links` decision, wait for H7's later sha.
+
+### H7's review fixes, 2026-12-07
+
+- **Merge.** `origin/hosted-store-h7` at `d69b2d78d` merged with no conflicts.
+- **Mount changes.** The new contracts needed none:
+  - The sheet place already passes a store's `SessionSheet` both `shown` (from `sheetOfRecord`) and `copy`.
+  - `CopiedBoard.card.links` reaches the board through the parts unchanged, and Fleet sets nothing of its own.
+  - Fleet makes no `SentAct`.
+- **The press rule** (`no` only where nothing can have arrived) holds as wired:
+  - `StoreClient` turns a transport error, a 5xx, and an answer of the wrong shape into `StoreUnreachable`.
+  - `pressAct` marks the press unanswered at the first `StoreUnreachable`. From then on, any failure (a later refusal, a 401, a lost session at the lookup) is `PressUnknown`.
+  - `pressing.press` answers `no` only for a failure before any send went unanswered: a refusal, Access's redirect, a signing failure, or a stopped copy before signing.
+- **`onMemory`'s synchronous contract.** The board's memory is held outside React (`PlacesState.rememberBoard` runs the update before it returns). `src/places/places.test.tsx` proves it at the press boundary: a Done is sent with the Done's own memory write already held, and swapping in a deferred setter fails the test (checked by hand).
+- **Commits.** `be44ea1af`, plus `3a666c6bc` (the low review's one finding: the first test read memory after `act` and so proved nothing of the timing) and `63c355f3f` (the test's types).
+- **Gate.** Run 47882058092 on `3a666c6bc` failed static on the test's types. Run 47884486600 on `63c355f3f` is green on `static,unit,probes,e2e:fleet-web`.
