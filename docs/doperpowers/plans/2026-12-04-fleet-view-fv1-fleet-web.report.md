@@ -167,7 +167,7 @@ There was no further round.
 
 **Found in H7's branch.**
 - H7's master merge conflicted with B9 in six component files. H7's own resolution, at `140f58092`, was taken over mine.
-- `copied.ts` type-imports H3's Node-only `records.ts`, which breaks the page's browser typecheck (`TS2307 node:crypto`, run 47844538201). The interim shim `types/node-crypto-interim.d.ts` covers it, included by the page's tsconfig only. H7 is moving `TaskBody` to `src/shared/task-store/body.ts` (`36504bf22`). That commit was not pushed by the end of this run, so the shim stands.
+- `copied.ts` type-imports H3's Node-only `records.ts`, which breaks the page's browser typecheck (`TS2307 node:crypto`, run 47844538201). The interim shim `types/node-crypto-interim.d.ts` covers it, included by the page's tsconfig only. H7 is moving `TaskBody` to `src/shared/task-store/body.ts` (`36504bf22`). It was pushed later, `hosted-store-h7` at `fd8383643`; that was merged, and the shim removed at `a99b3dfe8`. Gate run 47859732176 is green on `static,unit,probes,e2e:fleet-web` there.
 - The Markdown caches above.
 
 **Environmental friction.**
@@ -177,4 +177,3 @@ There was no further round.
 
 **Not done here.**
 - M8 was not started, and its README steps were not written.
-- The shim's removal waits on H7's push.
