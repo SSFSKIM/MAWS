@@ -25,7 +25,7 @@
 import { Checkbox, RadioGroup } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type ReactNode } from 'react';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
-import { filesOf, isHtmlPreview, type SheetImageType, type SheetOption, type SheetQuestion, type SheetReference } from '@shared/sheet/model';
+import { filesOf, isHtmlPreview, type SheetFile, type SheetImageType, type SheetOption, type SheetQuestion } from '@shared/sheet/model';
 import type { RemoteSheetBody } from '@shared/sheet/view';
 import { confirmDraft, draftConflict, isConfirmed, isTooLong, questionSentence, type QuestionDraft } from '@shared/sheet/words';
 import { AttachedFileScope } from '../attached-files';
@@ -299,7 +299,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   // the list: every file where there is no context; where there is, those its drawing did not place, once it has said
   const placedNow = placedIn !== null && placedIn.key === placement ? placedIn.placed : null;
   const listed = !hasContext ? files : placedNow !== null ? files.filter((file) => !placedNow.has(fileKeyOf(file))) : null;
-  const openReference = (reference: SheetReference) => {
+  const openReference = (reference: SheetFile) => {
     // a file the context placed has no row: its link brings the drawn file into view and gives it the focus
     if (placedNow !== null && files.includes(reference) && placedNow.has(fileKeyOf(reference))) {
       showPlaced(contextBox.current, reference.sha256);

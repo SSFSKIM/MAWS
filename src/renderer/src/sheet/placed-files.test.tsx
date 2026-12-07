@@ -10,6 +10,7 @@ import type { SheetQuestion, SheetReference, SheetVideo } from '@shared/sheet/mo
 import { turnFileLinks } from '../transcript/view/context';
 import { SHEET_WORDS } from './copy';
 import { QuestionCard, type QuestionCardProps } from './QuestionCard';
+import { placedInkFor } from './placed-ink';
 import { ReferenceView } from './ReferenceView';
 import { fixtureHost, type RecordingHost } from './test-support/fixture-host';
 
@@ -187,6 +188,41 @@ describe('a file placed in the context (E7)', () => {
     } finally {
       Element.prototype.scrollIntoView = was;
     }
+  });
+
+  it('brings a placed video into view and gives its tile the focus where a plain link names it: no row, no live file, no read', () => {
+    const host = fixtureHost({ file: true, openPath: true });
+    const scrolled: { on: Element; how: unknown }[] = [];
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, how?: boolean | ScrollIntoViewOptions) {
+      scrolled.push({ on: this, how });
+    };
+    try {
+      card({ ...LOGIN, context: 'As built: ![as built](recordings/run.mp4)\n\nWatch [the run](recordings/run.mp4) once more.' }, host);
+      const placed = context().querySelector<HTMLElement>(`[data-attached-file="${RUN.sha256}"]`)!;
+      fireEvent.click(within(context()).getByText('the run'));
+      expect(scrolled).toEqual([{ on: placed, how: { block: 'nearest' } }]);
+      expect(document.activeElement).toBe(within(placed).getByRole('button', { name: 'Play as built' }));
+      expect(rows()).toEqual([NOTES.sha256, SHOT.sha256, OTHER.sha256]);
+      expect(host.paths).toEqual([]);
+      expect(asked(host, RUN.sha256)).toEqual([]);
+      expect(host.bodies).toEqual([]);
+    } finally {
+      Element.prototype.scrollIntoView = was;
+    }
+  });
+
+  it('keeps a video playing where the context placed it when the question is drawn again from a fresh model, however many other cards’ passes were made meanwhile', async () => {
+    const host = fixtureHost({ file: true });
+    const { redraw } = card(LOGIN, host);
+    fireEvent.click(within(context()).getByRole('button', { name: 'Play as built' }));
+    await waitFor(() => expect(context().querySelector('video')).not.toBeNull());
+    const video = context().querySelector('video')!;
+    // other cards' files, enough to let every kept pair go, this card's among them
+    for (let n = 0; n < 40; n += 1) placedInkFor([{ ...NOTES, sha256: n.toString(16).padStart(64, '0') }]);
+    redraw({ question: { ...LOGIN, references: LOGIN.references.map((reference) => ({ ...reference })), videos: LOGIN.videos!.map((entry) => ({ ...entry })) } });
+    expect(context().querySelector('video')).toBe(video);
+    expect(asked(host, RUN.sha256)).toHaveLength(1);
   });
 
   it('keeps its rows, an open one playing, when the question is drawn again from a fresh model of the same revision', async () => {

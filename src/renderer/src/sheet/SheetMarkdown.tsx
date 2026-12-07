@@ -35,7 +35,7 @@ import { OwnTranscriptActionsProvider, type TranscriptActions } from '../transcr
 import { SHEET_WORDS as W } from './copy';
 import { attachedOf, useFilesGeneration } from './files';
 import type { SheetHost } from './host';
-import { fileKeyOf, placedInkFor, SHEET_FILE_PROP } from './placed-ink';
+import { fileKeyOf, filesKeyOf, placedInkFor, SHEET_FILE_PROP } from './placed-ink';
 import { Tip } from '../ui/tip';
 
 export type SheetLinkAction = { kind: 'open'; url: string } | { kind: 'reference'; reference: SheetReference } | null;
@@ -61,6 +61,12 @@ function pathOf(url: string): string | null {
 function linkedPath(url: string): string | null {
   const path = pathOf(url);
   return path === null || path === '' ? null : transcriptPathOf(path).path;
+}
+
+/** The video among the question's files a path link names (its `path` or its `abs`), as `sheetLinkAction` finds a reference. */
+function videoLinked(url: string, files: readonly SheetFile[]): SheetFile | null {
+  const path = linkedPath(url);
+  return path === null ? null : (files.find((file) => file.kind === 'video' && (file.path === path || file.abs === path)) ?? null);
 }
 
 /**
@@ -113,7 +119,7 @@ interface LinkScope {
   fileHost: AttachedFileHost | null;
   placed: PlacedFiles;
   host: SheetHost;
-  onReference(reference: SheetReference): void;
+  onReference(file: SheetFile): void;
 }
 const LinkScopeContext = createContext<LinkScope | null>(null);
 
@@ -166,10 +172,10 @@ function activateOnKey(event: KeyboardEvent<HTMLElement>, run: () => void): void
   if (!event.repeat) run();
 }
 
-// A link naming one of the question's references: a chip that opens it in the card. Its address is its tip. `own`: an
+// A link naming one of the question's files: a chip that opens it in the card (or, one the context placed, brings it into view). Its address is its tip. `own`: an
 // image's chip, whose press inside a link's text (`[![shot](ref.png)](b.md)`) is the image's alone, as the transcript's
 // image chip's
-function ReferenceChip({ reference, scope, own, children }: { reference: SheetReference; scope: LinkScope; own: boolean; children?: ReactNode }) {
+function ReferenceChip({ reference, scope, own, children }: { reference: SheetFile; scope: LinkScope; own: boolean; children?: ReactNode }) {
   const open = () => scope.onReference(reference);
   return (
     <Tip content={reference.path} description={reference.path}>
@@ -221,6 +227,16 @@ function SheetLink({ href, children }: ComponentProps<'a'> & ExtraProps): ReactN
       </ReferenceChip>
     );
   }
+  // C9: a path naming one of the question's videos is that video, as a reference's is that reference: the card brings it
+  // into view where its context placed it, and opens its row where not; never the file as it is now
+  const video = action === null && scope !== null && href !== undefined ? videoLinked(href, scope.files) : null;
+  if (video !== null && scope !== null) {
+    return (
+      <ReferenceChip reference={video} scope={scope} own={href?.startsWith(IMAGE) === true}>
+        {children}
+      </ReferenceChip>
+    );
+  }
   // MAWS issue 1073: a path naming no reference, a path link's or an image's, opened as the transcript's own where the host opens paths
   const path = href?.startsWith(PATH) || href?.startsWith(IMAGE) ? pathOf(href) : null;
   if (path !== null) {
@@ -235,7 +251,7 @@ export interface SheetMarkdownProps {
   markdown: string;
   references: readonly SheetReference[];
   host: SheetHost;
-  onReference(reference: SheetReference): void;
+  onReference(file: SheetFile): void; // a reference, or (C9) a video, a link or a chip names
   agent?: string; // MAWS issue 1073: the subagent that asked the question, whose text a path link stands in; absent: the session
   conversation?: string; // with `agent`: the engine session it asked in (the sheet's own), whose subagent's transcript names the link
   // C9, Track V: the question's files (`filesOf`), which a Markdown image places; absent: none, and nothing is placed
@@ -251,8 +267,15 @@ export function SheetMarkdown({ markdown, references, host, onReference, agent, 
   // the places mount before this, so the first word heard is the pass's whole reading
   useLayoutEffect(() => (onPlaced === undefined ? undefined : placed.listen(onPlaced)), [placed, onPlaced]);
   const scope = useMemo((): LinkScope => ({ references, files, fileHost, placed, host, onReference }), [references, files, fileHost, placed, host, onReference]);
-  // the sheet's pass where there are files to place: the pair kept for what decides placement, the same one for an equal list
-  const ink = useMemo(() => (files.length === 0 ? null : placedInkFor(files)), [files]);
+  // the sheet's pass where there are files to place: the pair for what decides placement, held while that is the same, so
+  // a drawing keeps its pair (and its places, a playing video among them) whatever the shared pairs have let go meanwhile
+  const filesKey = filesKeyOf(files);
+  const [held, setHeld] = useState(() => ({ key: filesKey, ink: files.length === 0 ? null : placedInkFor(files) }));
+  let ink = held.ink;
+  if (held.key !== filesKey) {
+    ink = files.length === 0 ? null : placedInkFor(files);
+    setHeld({ key: filesKey, ink });
+  }
   const { openPath } = host;
   const actions = useMemo(
     (): Partial<TranscriptActions> | undefined =>
