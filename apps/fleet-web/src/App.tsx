@@ -7,6 +7,7 @@ import { FleetController } from './fleet';
 import { GATE } from './session/copy';
 import { idbDeviceStore } from './session/device';
 import { Gate, Loading } from './session/Gate';
+import { leaveTo, takeLeft } from './session/leave';
 import { certifyWith, createPasskey } from './session/passkey';
 import { browserPushEnv, localPushMarks } from './push/push';
 import { AnotherIdentity, Failed, NotEnded } from './session/Session';
@@ -20,6 +21,9 @@ import { idbGrants } from './sw/grant';
 /** The last reload into Access's sign-in, kept for the tab: a page whose fetches Access redirects reloads once, and one
  * reloaded a moment ago, which Access then served all the same, does not again. */
 const RELOADED = 'fleet.reloaded-for-access';
+
+/** The note the document before this one left on leaving a signed-in state (fleet.ts), read once as the document loads. */
+const LEFT = typeof sessionStorage === 'undefined' ? null : takeLeft(sessionStorage);
 
 function reloadOnce(): void {
   const last = Number(sessionStorage.getItem(RELOADED) ?? 0);
@@ -46,6 +50,8 @@ function inBrowser(): FleetController {
     origin: location.origin,
     rpId: location.hostname,
     reload: reloadOnce,
+    leave: (note) => leaveTo(sessionStorage, location, note),
+    left: LEFT,
     push: browserPushEnv(registerServiceWorker()),
     pushKinds: PLACE_KINDS,
     pushMarks: localPushMarks(),
