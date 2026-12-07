@@ -1,13 +1,17 @@
-// One machine's board host over the store (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M7a), as the
+// One machine's board host over the store (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M7), as the
 // hosted store's H7 writes it (Z7, "What a store's board host holds to": docs/doperpowers/plans/2026-12-06-hosted-store-
 // h7-components.md). An adapter, and nothing more: each member does what that table says from the store layer
 // (`StoreCopy`, `pressing`) and holds no rule of its own. What a card offers is read from the part's status by the
-// model's own tests (S14); how a press is drawn, folded and counted is the components'.
-import { STORE_KINDS, isStoreStub, type PressLine, type StoreRead } from 'org-protocol';
+// model's own tests (S14); how a press is drawn, folded and counted is the components'. What the copy holds of a task
+// is H7's `boardOfCopy`'s reading of the machine's records, the one the part is drawn from (`copiedBoard`), so the card
+// and its host never read a record two ways. Diagrams are off: Fleet's origin draws no agent's text as HTML (S19, V6).
+import { STORE_KINDS, type PressLine, type StoreRead } from 'org-protocol';
 import { checkAttached, inTurn, STAGE_LET_GO } from '@shared/attached-files/stage';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
-import { BoardActLineSchema, BoardTaskSchema, setTakesReopen, type BoardActLine } from '@shared/task-board/model';
-import type { StorePress } from '@shared/store-host/host';
+import { boardOfCopy, type CopiedBoard } from '@shared/task-board/copied';
+import { BoardActLineSchema, setTakesDefer, setTakesDismiss, setTakesReopen, type BoardActLine } from '@shared/task-board/model';
+import type { PartCopy, StorePress } from '@shared/store-host/host';
+import { TASK_PRESS_ACTS } from '@shared/task-store/acts';
 import type { StoreBoardHost } from '../../../../../src/renderer/src/task-board';
 import { openTab } from '../../frames/host';
 import type { StoreCopy } from '../../store/copy';
@@ -15,6 +19,18 @@ import { refusalWords, type Pressing } from '../../store/press';
 import { partCopyOf, unitPresses } from '../parts';
 
 const TASK = STORE_KINDS.task;
+
+/** H7's reading of one machine's task records under the kind's status, kept by the records' list (which the copy
+ * replaces whenever it changes) and the status it was read under, so the part and its host share one reading. */
+const readings = new WeakMap<readonly StoreRead[], { status: string; board: CopiedBoard }>();
+export function copiedBoard(records: readonly StoreRead[], status: Pick<PartCopy, 'on' | 'readOnly' | 'set'>): CopiedBoard {
+  const key = `${status.on}/${status.readOnly}/${status.set}`;
+  const held = readings.get(records);
+  if (held !== undefined && held.status === key) return held.board;
+  const board = boardOfCopy(records, { on: status.on, readOnly: status.readOnly, set: status.set });
+  readings.set(records, { status: key, board });
+  return board;
+}
 
 export type BoardHostDeps = {
   machine: string; // the machine's ref
@@ -24,23 +40,6 @@ export type BoardHostDeps = {
   openLink?: (url: string) => void;
   log?: (line: string, error?: unknown) => void;
 };
-
-/** Whether a record is a task this build reads whole: a body whose `task` the model reads, not a stub. Kept by the
- * record read, which the copy replaces when its digest moves. M7b: this must agree with `boardOfCopy`'s reading of the
- * same record (a stub; a body under `status.set`), and gives way to it where they differ. */
-const reads = new WeakMap<StoreRead, boolean>();
-/** What the host reads of a task record's body (H3's `TaskBody`, src/shared/task-store/records.ts, whose module is
- * Node's and so stays out of the page's typecheck). */
-type TaskBodyRead = { task?: unknown; wakesMaws?: unknown };
-function readsWhole(record: StoreRead): boolean {
-  let whole = reads.get(record);
-  if (whole === undefined) {
-    const body = record.body as TaskBodyRead;
-    whole = !isStoreStub(record.body) && BoardTaskSchema.safeParse(body.task).success;
-    reads.set(record, whole);
-  }
-  return whole;
-}
 
 /** A store's board host for one machine. */
 export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
@@ -55,6 +54,9 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
     const now = status();
     return now !== null && now.on && !now.readOnly;
   };
+  /** An act the set takes, the part takes acts, and H3's kind names (S14). */
+  const takesAct = (act: string, bySet: (set: number | undefined) => boolean) => takes() && bySet(status()?.set ?? undefined) && Object.hasOwn(TASK_PRESS_ACTS, act);
+  const copied = () => copiedBoard(records(), status() ?? { on: false, readOnly: false, set: null });
   const log = deps.log ?? ((line: string, error?: unknown) => console.warn(`fleet: ${line}`, error ?? ''));
   const staging = inTurn(async (file, admitted) => {
     const check = await checkAttached(file);
@@ -72,21 +74,23 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
   return {
     newKey: () => crypto.randomUUID(),
     current: (task) => {
-      const record = records().find((r) => r.envelope.id === task);
-      return record !== undefined && readsWhole(record);
+      const card = copied().card(task);
+      return card !== 'none' && 'task' in card;
     },
     get wakesMawsSessions() {
-      // One for the machine as of its sync: every record of it carries the same.
-      for (const record of records()) {
-        const wakes = (record.body as TaskBodyRead).wakesMaws;
-        if (typeof wakes === 'boolean') return wakes;
-      }
-      return false;
+      return copied().wakesMaws; // one for the machine as of its sync
     },
     get takesReopen() {
-      return takes() && setTakesReopen(status()?.set ?? undefined);
+      return takesAct('reopen', setTakesReopen);
+    },
+    get takesDefer() {
+      return takesAct('defer', setTakesDefer);
+    },
+    get takesDismiss() {
+      return takesAct('dismiss', setTakesDismiss);
     },
     takesFiles: false, // S14: until H3's M7 says from which version a press brings files
+    markdown: { diagrams: false }, // S19: no diagram's markup from an agent's text on Fleet's origin (V6)
     openLink: deps.openLink ?? openTab,
     async file(id, kind) {
       const record = records().find((r) => r.envelope.bytes.some((b) => b.sha256 === id));

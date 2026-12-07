@@ -37,6 +37,10 @@ describe('a part’s presses in a unit’s line', () => {
     expect(read(presses)[0]).toMatchObject({ key: 'p-1', record: 't1', recorded: null, standing: { state: 'unknown' } });
   });
 
+  it('leaves out a press that names no record: it is no unit’s', () => {
+    expect(read([{ ...press('p-1', [{ key: 'a', n: 1 }]), record: null }, press('p-2', null)]).map((p) => p.key)).toEqual(['p-2']);
+  });
+
   it('answers the same list for the same copy’s list, and a new one when the copy’s moved', () => {
     const presses = [press('p-1', [{ key: 'a', n: 1 }])];
     expect(read(presses)).toBe(read(presses));

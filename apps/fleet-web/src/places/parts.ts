@@ -30,15 +30,16 @@ export function partsOf(machines: readonly MachineCopy[], kind: string): StorePa
 
 /**
  * A part's `presses` in a unit's own line, from the copy's: `read` takes a press's lines as signed and answers the
- * unit's, or null where they are not the unit's lines (the press is then drawn as one whose lines are not held, S7).
- * The same copy's list gives the same answer, so a mount sees it move only when the copy did.
+ * unit's, or null where they are not the unit's lines (the press is then drawn as one whose lines are not held, S7). A
+ * press that names no record is no unit's, and is left out here only. The same copy's list gives the same answer, so a
+ * mount sees it move only when the copy did.
  */
 export function unitPresses<Line>(read: (lines: readonly PressLine[]) => Line[] | null): (presses: readonly CopiedPress[]) => StorePress<Line>[] {
   const made = new WeakMap<readonly CopiedPress[], StorePress<Line>[]>();
   return (presses) => {
     let unit = made.get(presses);
     if (unit === undefined) {
-      unit = presses.map((p) => ({ key: p.key, record: p.record, recorded: p.recorded, lines: p.lines === null ? null : read(p.lines), standing: p.standing }));
+      unit = presses.flatMap((p) => (p.record === null ? [] : [{ key: p.key, record: p.record, recorded: p.recorded, lines: p.lines === null ? null : read(p.lines), standing: p.standing }]));
       made.set(presses, unit);
     }
     return unit;

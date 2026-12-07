@@ -1,10 +1,9 @@
-// One machine's sheet host over the store (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M7a): each
-// row of the hosted store's H7 table "on a store's sheet host" (docs/doperpowers/plans/2026-12-06-hosted-store-h7-
-// components.md, Z7) that M7a can build before H7's M4, against a copy and acts a test holds. A Send's lines and a
-// reference's decoding are M4's `pressLinesOf` and `bodyOfBytes`; their rows are the two `todo`s below, filled when M4
-// lands.
+// One machine's sheet host over the store (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M7): each row
+// of the hosted store's H7 table "on a store's sheet host" (docs/doperpowers/plans/2026-12-06-hosted-store-h7-
+// components.md, Z7), against a copy and acts a test holds.
 import { describe, expect, it } from 'vitest';
 import type { Hex64, StoreBytes, StoreRead } from 'org-protocol';
+import type { SheetLine } from '@shared/sheet/model';
 import { pressUploadName, questionBody, type QuestionPressLine } from '@shared/sheet/store';
 import type { SheetShown } from '@shared/sheet/store-host';
 import { pinModel } from '../../../../../src/renderer/src/sheet/test-support/pin';
@@ -27,7 +26,7 @@ function sheetRecord(bytes?: StoreBytes[]): { read: StoreRead; ref: string } {
 }
 
 function rig(records: StoreRead[] = []) {
-  const state = { pressed: [] as PressAct[], fetched: [] as unknown[], fetch: async (): Promise<Uint8Array> => new Uint8Array([1]), uploaded: [] as Uint8Array[], upload: async (bytes: Uint8Array) => (state.uploaded.push(bytes), SHA as Hex64), agained: [] as string[], cancelled: [] as string[] };
+  const state = { pressed: [] as PressAct[], fetched: [] as unknown[], fetch: async (): Promise<Uint8Array> => new Uint8Array([1]), uploaded: [] as Uint8Array[], upload: async (bytes: Uint8Array) => (state.uploaded.push(bytes), SHA as Hex64), agained: [] as string[], cancelled: [] as string[], framed: [] as string[] };
   const host = storeSheetHost({
     machine: M,
     copy: { records: (machine, kind) => (machine === M && kind === 'question' ? records : []), presses: () => [] },
@@ -38,6 +37,7 @@ function rig(records: StoreRead[] = []) {
       upload: (_m, bytes) => state.upload(bytes),
     },
     client: { fileBytes: (...args) => (state.fetched.push(args), state.fetch()) },
+    frames: { frame: async (document) => (state.framed.push(document), { ok: true, url: 'https://frames.test/#ticket', release: () => {} }) },
     log: () => {},
   });
   return { state, host };
@@ -51,6 +51,13 @@ describe('a store’s sheet host', () => {
     expect('openFile' in host || 'openPath' in host).toBe(false);
   });
 
+  it('gives no diagram: a closed mermaid fence in a question is drawn as code on Fleet’s origin (S19, V6); and frames an option’s HTML on the frame host', async () => {
+    const { state, host } = rig();
+    expect(host.markdown).toEqual({ diagrams: false });
+    expect(await host.frame!('<p>preview</p>')).toMatchObject({ ok: true, url: 'https://frames.test/#ticket' });
+    expect(state.framed).toEqual(['<p>preview</p>']);
+  });
+
   it('makes a Send’s press: kind question, its storage session, bound to the keeper the sheet drew, the lines as signed, the hashes of their pictures once each', () => {
     const image = pressUploadName(SHA, 'image/png');
     const lines: QuestionPressLine[] = [
@@ -60,7 +67,16 @@ describe('a store’s sheet host', () => {
     expect(questionPress(M, 'storage-session', lines, SHOWN)).toEqual({ machine: M, kind: 'question', record: 'storage-session', bound: { keeper: 'keeper-session', keeperGen: 3 }, lines, bytes: [SHA] });
   });
 
-  it.todo('presses one Send through `pressLinesOf` (H7 M4): every bound from what was drawn, `no` where it answers null');
+  it('presses one Send through `pressLinesOf`: every bound from what was drawn, the lines less their `by`; `no` where a line’s question was not drawn, with nothing sent', async () => {
+    const { state, host } = rig();
+    const answer: SheetLine = { v: 1, key: 'line-0001', kind: 'answer', id: 'q1', revision: 1, picks: ['a'], text: 'yes', by: 'desk' };
+    expect(await host.press('storage-session', [answer], SHOWN)).toEqual({ sent: 'recorded', press: 'press-0001' });
+    expect(state.pressed).toEqual([
+      { machine: M, kind: 'question', record: 'storage-session', bound: { keeper: 'keeper-session', keeperGen: 3 }, lines: [{ v: 1, key: 'line-0001', kind: 'answer', id: 'q1', revision: 1, picks: ['a'], text: 'yes', bound: { id: 'q1', revision: 1, digest: 'd'.repeat(64) } }], bytes: [] },
+    ]);
+    expect(await host.press('storage-session', [{ ...answer, key: 'line-0002', id: 'q9' }], SHOWN)).toMatchObject({ sent: 'no' });
+    expect(state.pressed).toHaveLength(1);
+  });
 
   it('sends a press again and cancels one by its key, through the store layer', () => {
     const { state, host } = rig();
@@ -106,12 +122,18 @@ describe('a store’s sheet host', () => {
     };
     expect(await host.body(read.envelope.id, { ref })).toEqual({ kind: 'gone' });
     expect(state.fetched).toEqual([[M, ref, { kind: 'question', record: read.envelope.id }]]);
-    // Read, then decoded by `bodyOfBytes`, which lands with H7's M4: until it does, the one gap of this member.
-    state.fetch = async () => new Uint8Array([1]);
-    await expect(host.body(read.envelope.id, { ref })).rejects.toThrow(/bodyOfBytes lands with the hosted store's H7, M4/);
   });
 
-  it.todo('decodes a reference’s bytes by its own kind and media type through `bodyOfBytes` (H7 M4), never by the type the route answers');
+  it('decodes a reference’s bytes by its own kind and media type through `bodyOfBytes`, never by the type the route answers', async () => {
+    const { read, ref } = sheetRecord();
+    const reference = referenceAt([read], read.envelope.id, ref)!;
+    const { state, host } = rig([read]);
+    const bytes = new TextEncoder().encode('the referenced text');
+    state.fetch = async () => bytes;
+    // The route answers these bytes as `application/octet-stream` (the envelope's type); the reference says text.
+    expect(reference.kind).toBe('text');
+    expect(await host.body(read.envelope.id, { ref })).toEqual({ kind: 'text', text: 'the referenced text' });
+  });
 });
 
 describe('the sheet’s presses', () => {

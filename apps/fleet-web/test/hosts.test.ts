@@ -3,18 +3,22 @@
 // the real hub behind the real site's Worker, in a browser this suite plays (support/browser.ts), with H1's scripted
 // machine, as test/session.test.ts runs them: a press through the board's host, followed in its part's presses by this
 // page and by another of the member's; one whose arrival is not known, sent again as the same bytes; an upload taken
-// before the press that names it; a refusal in the hub's words; a cancel; a file's bytes at the route the host gives.
-// A Send of the sheet's host waits on H7's M4 (its unit suite's todos).
+// before the press that names it; a refusal in the hub's words; a cancel; a file's bytes at the route the host gives;
+// and a Send of the sheet's host, bound to what the sheet drew of the machine's record.
 import { createHash } from 'node:crypto';
 import { type Hex64 } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest';
+import type { SheetLine } from '@shared/sheet/model';
+import { questionBody, sheetOfRecord } from '@shared/sheet/store';
 import type { BoardActLine } from '@shared/task-board/model';
+import { pinModel } from '../../../src/renderer/src/sheet/test-support/pin';
 import { startLocalHub, type LocalHub } from '../../desk-hub/test/support/local';
 import { TestOrg } from '../../desk-hub/test/support/rl1';
 import { StoreMachine, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
 import { FleetController, type FleetView } from '../src/fleet';
 import { boardPresses, storeBoardHost } from '../src/places/hosts/board';
+import { sheetPresses, storeSheetHost } from '../src/places/hosts/sheet';
 import { memoryDeviceStore } from '../src/session/device';
 import { memorySessionStore } from '../src/session/sign-in';
 import { StoreClient } from '../src/store/client';
@@ -38,7 +42,11 @@ beforeAll(async () => {
   await machine.ready();
   const picture = { sha256: sha(PNG), size: PNG.byteLength, type: 'image/png' };
   await machine.sync('task', [wholeRecord('task', 't1', { v: 1, task: { id: 't1' }, wakesMaws: false }, { bytes: [picture] })], new Map([[picture.sha256, PNG]]));
+  await machine.sync('question', [wholeRecord('question', SHEET.session, questionBody(SHEET, SHEET.session, Object.fromEntries(SHEET.open.map((q) => [q.id, 'a'.repeat(64)]))))]);
 });
+
+/** A sheet with an open question, as the machine stores it. */
+const SHEET = pinModel('answer-applied', 'before')!;
 afterEach(() => {
   for (const page of pages.splice(0)) page.stop();
 });
@@ -149,5 +157,25 @@ describe('the board’s host over the store', () => {
     expect(response.status).toBe(200);
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(PNG);
     expect(await new StoreClient(browser.transport).fileBytes(machine.ref, sha(PNG), { kind: 'task', record: 't1' })).toEqual(PNG);
+  });
+});
+
+describe('the sheet’s host over the store', () => {
+  it('sends an answer as one press of the record the sheet drew, every bound read from what was drawn, which the machine is handed as signed', async () => {
+    const { browser, view } = await signedIn();
+    await until(() => view.copy.records(machine.ref, 'question').length, 'the machine’s sheet');
+    const drawn = sheetOfRecord(view.copy.records(machine.ref, 'question')[0]!, []);
+    if (drawn?.is !== 'sheet') throw new Error(JSON.stringify(drawn));
+    const question = drawn.model.open[0]!;
+    const host = storeSheetHost({ machine: machine.ref, copy: view.copy, acts: view.acts, client: new StoreClient(browser.transport), frames: { frame: async () => ({ ok: false }) }, log: () => {} });
+    const picks = [question.options[0]!.label];
+    const answer: SheetLine = { v: 1, key: `desk-${crypto.randomUUID()}`, kind: 'answer', id: question.id, revision: question.revision, picks, text: 'Not before the backup finishes.', by: 'desk' };
+    const pressed = await host.press(drawn.session, [answer], drawn.shown);
+    if (pressed.sent !== 'recorded') throw new Error(JSON.stringify(pressed));
+    expect(sheetPresses(view.copy, machine.ref).find((p) => p.key === pressed.press)).toMatchObject({ record: drawn.session, standing: { state: 'waiting' } });
+    const handed = (await machine.presses()).body.presses as Array<{ press: { key: string; record: string; bound: unknown; lines: Array<Record<string, unknown>> } }>;
+    const mine = handed.find((h) => h.press.key === pressed.press)!.press;
+    expect(mine).toMatchObject({ record: drawn.session, bound: { keeper: drawn.shown.keeper, keeperGen: drawn.shown.keeperGen } });
+    expect(mine.lines).toEqual([{ v: 1, key: answer.key, kind: 'answer', id: question.id, revision: question.revision, picks, text: 'Not before the backup finishes.', bound: { id: question.id, revision: question.revision, digest: 'a'.repeat(64) } }]);
   });
 });

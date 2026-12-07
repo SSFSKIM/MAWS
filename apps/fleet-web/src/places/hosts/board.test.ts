@@ -8,7 +8,7 @@ import type { BoardActLine } from '@shared/task-board/model';
 import { pinTask } from '../../../../../src/renderer/src/task-board/test-support/pin';
 import type { CopiedPress, MachineCopy } from '../../store/copy';
 import type { PressAct } from '../../store/press';
-import { boardPresses, storeBoardHost } from './board';
+import { boardPresses, copiedBoard, storeBoardHost } from './board';
 
 const M = 'm-0123456789abcdef';
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array<number>(56).fill(0)]);
@@ -78,6 +78,28 @@ describe('a store’s board host', () => {
     expect(['t1', 't2', 't3', 't4'].map((id) => host.current(id))).toEqual([true, false, false, false]);
   });
 
+  it('reads a record as the part does, by H7’s boardOfCopy: one the part counts unread is not current, whatever its task reads as', () => {
+    const { state, host } = rig();
+    const read = pinTask();
+    // A body that is no `TaskBody` (no `wakesMaws`, another version) though its task reads: the part leaves it out.
+    state.records = [task('t1', { v: 1, task: read }), task('t2', { v: 2, task: { ...read, id: 't2' }, wakesMaws: true }), task('t3', { v: 1, task: { ...read, id: 't3' }, wakesMaws: false })];
+    const part = copiedBoard(state.records, { on: true, readOnly: false, set: 9 });
+    expect(part.unread).toBe(2);
+    const whole = (id: string) => {
+      const card = part.card(id);
+      return card !== 'none' && 'task' in card;
+    };
+    expect(['t1', 't2', 't3'].map((id) => host.current(id))).toEqual(['t1', 't2', 't3'].map(whole));
+    expect(host.current('t3')).toBe(true);
+    // One reading of one list under one status, shared by the part and its host.
+    expect(copiedBoard(state.records, { on: true, readOnly: false, set: 9 })).toBe(part);
+    expect(copiedBoard(state.records, { on: true, readOnly: false, set: 10 })).not.toBe(part);
+  });
+
+  it('gives no diagram: a closed mermaid fence in a task’s text is drawn as code on Fleet’s origin (S19, V6)', () => {
+    expect(rig().host.markdown).toEqual({ diagrams: false });
+  });
+
   it('wakes MAWS-run sessions as the machine’s records say, and not where it holds none', () => {
     const { state, host } = rig();
     expect(host.wakesMawsSessions).toBe(false);
@@ -96,6 +118,18 @@ describe('a store’s board host', () => {
     ];
     for (const [status, takes] of cases) expect(rig(status).host.takesReopen, JSON.stringify(status)).toBe(takes);
     expect(rig().host.takesFiles).toBe(false);
+  });
+
+  it('takes a deferral by S14 as it takes a reopen, from the set that defers; and no dismissal while H3’s kind names none', () => {
+    const cases: Array<[StoreIndexKind['status'] | null, boolean]> = [
+      [{ on: true, readOnly: false, set: 8 }, true],
+      [{ on: true, readOnly: false, set: 7 }, false],
+      [{ on: true, readOnly: true, set: 9 }, false],
+      [{ on: false, readOnly: false, set: 9 }, false],
+      [null, false],
+    ];
+    for (const [status, takes] of cases) expect(rig(status).host.takesDefer, JSON.stringify(status)).toBe(takes);
+    expect(rig({ on: true, readOnly: false, set: 99 }).host.takesDismiss).toBe(false);
   });
 
   it('gives a file’s bytes at the store’s route for the record that names it; gone where no record names it, or it is served as another kind', async () => {

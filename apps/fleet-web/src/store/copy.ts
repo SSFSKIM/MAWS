@@ -44,15 +44,17 @@ export interface StoreCopy {
   records(machine: string, kind: string): StoreRead[];
   fate(machine: string, key: string): PressFate | null;
   /** Every press of the member's the copy shows for a kind of a machine, and every one this page sent from the moment
-   * its sending settled, whether or not the index has caught up (Z7, a part's `presses`). */
+   * its sending settled, whether or not the index has caught up (Z7, a part's `presses`); one that names no record (a
+   * channel's act, Fleet View FV4's G1) among them. */
   presses(machine: string, kind: string): CopiedPress[];
   bytesUrl(machine: string, kind: string, record: string, sha256: Hex64): string;
   subscribe(changed: () => void): () => void;
 }
 
 /** One press as a part's `presses` holds it (Z7's `StorePress`), its lines as signed: a host reads them back into its
- * unit's line. `recorded` is null while its arrival is not known; `lines` null where the page holds none (S7). */
-export type CopiedPress = { key: string; record: string; recorded: string | null; lines: PressLine[] | null; standing: PressStanding };
+ * unit's line. `record` is null for a press that names none; `recorded` is null while its arrival is not known; `lines`
+ * null where the page holds none (S7). */
+export type CopiedPress = { key: string; record: string | null; recorded: string | null; lines: PressLine[] | null; standing: PressStanding };
 
 /** A press this page sent, as its sending settled: taken at the hub, or of unknown arrival. */
 export type SentPress = { key: string; kind: string; record: string | null; lines: PressLine[]; arrival: 'recorded' | 'unknown' };
@@ -170,7 +172,6 @@ export class LiveCopy implements StoreCopy {
       const noted = held?.fates.get(key);
       const sent = this.#sent.get(pressId(machine, key));
       const record = summary?.record ?? noted?.record ?? sent?.record ?? null;
-      if (record === null) continue;
       const fate = this.fate(machine, key);
       const lines = this.#lines.get(pressId(machine, key)) ?? null;
       if (fate !== null) presses.push({ key, record, recorded: summary?.recorded ?? noted?.recorded ?? null, lines, standing: fate.state === 'answered' ? fate : { state: fate.state } });

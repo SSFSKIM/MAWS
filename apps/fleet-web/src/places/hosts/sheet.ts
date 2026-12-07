@@ -1,15 +1,15 @@
-// One machine's sheet host over the store (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M7a), as the
+// One machine's sheet host over the store (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M7), as the
 // hosted store's H7 writes it (Z7, the table "on a store's sheet host": docs/doperpowers/plans/2026-12-06-hosted-store-
 // h7-components.md). An adapter, and nothing more: each member does what that table says from the store layer and holds
-// no rule of its own. A Send is one press whose every bound is read from what the sheet drew (S16).
-//
-// Two of its members wait on H7's M4, which brings the sheet's rules for a press and a copy into `@shared/sheet/store`:
-// `press` signs the lines `pressLinesOf` makes, and `body` decodes a reference's bytes through `bodyOfBytes`. Until they
-// land each is the one marked gap below, and nothing mounts this host (M7b does); everything around them is built.
+// no rule of its own. A Send is one press whose every bound is read from what the sheet drew (S16, `pressLinesOf`); a
+// reference's bytes are decoded by the reference's own kind (`bodyOfBytes`); an option's HTML preview runs on the frame
+// host (C9). Diagrams are off: Fleet's origin draws no
+// agent's text as HTML (S19, V6).
 import { STORE_KINDS, type StoreRead } from 'org-protocol';
-import { SheetLineSchema, type SheetBody, type SheetLine, type SheetReference } from '@shared/sheet/model';
-import { pressBy, pressUploadHash, pressUploadName, QuestionBodySchema, type QuestionPressBound, type QuestionPressLine } from '@shared/sheet/store';
+import { SheetLineSchema, type SheetLine, type SheetReference } from '@shared/sheet/model';
+import { bodyOfBytes, pressBy, pressLinesOf, pressUploadHash, pressUploadName, QuestionBodySchema, type QuestionPressBound, type QuestionPressLine } from '@shared/sheet/store';
 import type { SheetShown } from '@shared/sheet/store-host';
+import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { StorePress } from '@shared/store-host/host';
 import type { StoreSheetHost } from '../../../../../src/renderer/src/sheet';
 import { openTab } from '../../frames/host';
@@ -23,18 +23,12 @@ const QUESTION = STORE_KINDS.question;
 /** What the machine stamps a line of this page's press with: the page is a `web-cards` device. */
 const BY = pressBy('web-cards');
 
-function gap(name: string): never {
-  throw new Error(`${name} lands with the hosted store's H7, M4`);
-}
-// GAP (H7's M4): replaced by `import { pressLinesOf, bodyOfBytes } from '@shared/sheet/store'` when they land.
-const pressLinesOf: (lines: readonly SheetLine[], shown: SheetShown) => QuestionPressLine[] | null = () => gap('pressLinesOf');
-const bodyOfBytes: (reference: SheetReference, bytes: Uint8Array) => SheetBody = () => gap('bodyOfBytes');
-
 export type SheetHostDeps = {
   machine: string; // the machine's ref
   copy: Pick<StoreCopy, 'records' | 'presses'>;
   acts: Pick<Pressing, 'press' | 'again' | 'cancelPress' | 'upload'>;
   client: Pick<StoreClient, 'fileBytes'>;
+  frames: Pick<SealedFrameHost, 'frame'>; // C9: an option's HTML preview runs on the frame host, as a task's block does
   openLink?: (url: string) => void;
   log?: (line: string, error?: unknown) => void;
 };
@@ -48,6 +42,8 @@ export function storeSheetHost(deps: SheetHostDeps): StoreSheetHost {
     newKey: () => crypto.randomUUID(),
     openLink: deps.openLink ?? openTab,
     sessionHeld: false,
+    markdown: { diagrams: false }, // S19: no diagram's markup from an agent's text on Fleet's origin (V6)
+    frame: (document) => deps.frames.frame(document),
     async body(session, of) {
       // An answer's pictures and a long answer's text are not copied up (H4's fifth proposal).
       if (!('ref' in of)) return { kind: 'gone' };
@@ -60,7 +56,7 @@ export function storeSheetHost(deps: SheetHostDeps): StoreSheetHost {
         if (error instanceof StoreRefused && error.error === 'not-found') return { kind: 'gone' };
         throw error;
       }
-      return bodyOfBytes(at, bytes); // GAP (H7's M4)
+      return bodyOfBytes(at, bytes);
     },
     async saveImage(_session, image) {
       try {
@@ -70,7 +66,7 @@ export function storeSheetHost(deps: SheetHostDeps): StoreSheetHost {
       }
     },
     async press(session, lines, shown) {
-      const signed = pressLinesOf(lines, shown); // GAP (H7's M4)
+      const signed = pressLinesOf(lines, shown);
       if (signed === null) return { sent: 'no', message: 'A question this answers is no longer as it was shown. Nothing was sent.' };
       return acts.press(questionPress(machine, session, signed, shown));
     },
