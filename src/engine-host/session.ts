@@ -23,11 +23,12 @@ import type { RelayHealth } from '@shared/engine/relay-health';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { legacyRouteOf, type ObservedRoute } from '@shared/engine/route'; // P5 O7 M9
 import type { SurfaceAnswer } from '@shared/engine/surface'; // R2
-import { HookCallbackRequestSchema, type GetStatusResponse, type InterruptResponse, type McpStatusResponse, type ReloadPluginsResponse } from '@shared/wire/control';
+import { HookCallbackRequestSchema, ReloadPluginsResponseSchema, type GetStatusResponse, type InterruptResponse, type McpStatusResponse, type ReloadPluginsResponse } from '@shared/wire/control';
 import type { ControlRequestFrame } from '@shared/wire/frames';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
 import { BashMode } from './bash-mode';
 import { PermissionBroker } from './broker';
+import { JOIN_GRACE_MS, pluginJoinOf, type PluginJoinQuestion } from './plugin-join'; // board ticket 1120
 import { appInitialize } from '@shared/engine/initialize';
 import { cancelAsyncMessage, endSession, getContextUsage, getStatus, initialize, interrupt, mcpStatus, REQUEST_TIMEOUT_MS, requestClassOf, setMaxThinkingTokens, setPermissionMode } from './controls';
 import { EMPTY_GRANTS, reapply, recordFromResponse, type GrantSnapshot } from './grants';
@@ -278,6 +279,9 @@ export class EngineSession {
   private readonly maws: SessionMaws; // E1: the `maws` tool server, its bridges and the asks (session-maws.ts)
   private readonly observed: ObservedFactsRecorder | null; // P2-A (X17)
   readonly sideQuestions = new SideQuestionLog(); // E3: this process's `/btw` exchanges (host memory, X13)
+  // board ticket 1120: the plugin ids (`name@marketplace`) this process's latest successful, not-held reload_plugins
+  // answer listed, the one fact the engine's join question is answered from; null before the first such answer
+  private loadedPlugins: ReadonlySet<string> | null = null;
   private readonly reconnect: boolean;
   private readonly log: (message: string) => void;
   private readonly listeners: { [K in keyof Listeners]: Set<Listeners[K]> } = { events: new Set(), status: new Set(), brokerItems: new Set(), queue: new Set(), exited: new Set(), catalog: new Set() /* C7 */, models: new Set() /* C10 */, delivery: new Set() /* P5 O16 M3c fix wave 2 */, checkpoint: new Set() /* P5 O15 M2b */, paneShow: new Set() /* E1 */, artifactCapture: new Set() /* E2 */, artifactExport: new Set() /* P3-A M7 */ };
@@ -1067,6 +1071,52 @@ export class EngineSession {
     this.considerRing();
   }
 
+  // Board ticket 1120 (the E8 document's Decision Log, 2026-12-06): from 2.1.337 the engine asks, through its own
+  // question, whether to turn on a plugin another process installed while the session was open, MAWS's plugin sheet
+  // included, though MAWS's reload after the install loaded it. The person's act on the sheet, or their own Reload
+  // plugins, already chose to load it, so MAWS answers "Turn it on" when every plugin the question names is in this
+  // process's latest successful, not-held reload_plugins answer: at intake, listed nowhere; else held, listed nowhere,
+  // for JOIN_GRACE_MS (the sheet's CLI may still run, or MAWS's reload not have answered) and answered by such an answer
+  // within it, or drawn at its end; and a later such answer still answers it once drawn. "Not now" is never written for
+  // the person (the engine reads it as plugins to refresh). Only the reload answers count: they are MAWS's acts, and a
+  // system/init lists what loaded at its turn's start (the version an update clause replaces, and never a plugin the
+  // engine asks about, which is missing from its own load). The answers are read here, from the wire, in the order the
+  // engine wrote them, never from `noteReload`: the person's Reload plugins applies its answer at its operation's
+  // deferred completion and the sheet's at once, so the two can reach `noteReload` out of order (the branch review's P1).
+  private observeReloadAnswer(frame: Frame): void {
+    if (frame.type !== 'control_response') return;
+    const envelope = (frame.response ?? {}) as { subtype?: unknown; request_id?: unknown; response?: unknown };
+    if (envelope.subtype !== 'success' || typeof envelope.request_id !== 'string' || this.client?.pendingSubtype(envelope.request_id) !== 'reload_plugins') return;
+    const answer = ReloadPluginsResponseSchema.safeParse(envelope.response ?? {});
+    if (answer.success) this.noteLoaded(answer.data);
+  }
+
+  private noteLoaded(answer: ReloadPluginsResponse): void {
+    if (answer.held === true) return; // nothing was reloaded: the earlier answer still says what is loaded
+    this.loadedPlugins = new Set(answer.plugins.flatMap((plugin) => (typeof plugin.source === 'string' ? [plugin.source] : [])));
+    for (const item of this.broker.pending()) {
+      const join = pluginJoinOf(item.request.request);
+      if (join !== null && this.isLoaded(join)) void this.answerJoin(item.request.request_id as RequestId, join);
+    }
+  }
+
+  private isLoaded(join: PluginJoinQuestion): boolean {
+    const loaded = this.loadedPlugins;
+    return loaded !== null && join.plugins.every((id) => loaded.has(id));
+  }
+
+  // Through the broker's answer path, journaled with its reason just before it; never the person's use of the session.
+  // None is started once the row is frozen for a handover (its unanswered requests are the successor's) or exiting.
+  private async answerJoin(requestId: RequestId, join: PluginJoinQuestion): Promise<void> {
+    if (this.frozen || this.processState === 'exiting' || this.processState === 'exited') return;
+    try {
+      const written = await this.broker.answer(requestId, { kind: 'question', answers: { [join.question]: join.answer } }, { preface: [{ event: 'plugin_join_answered', requestId, plugins: join.plugins }] });
+      if (written === 'write_failed') this.log(`the plugin join question ${requestId} could not be answered`);
+    } catch (error) {
+      this.log(`the plugin join question ${requestId} was not answered: ${messageOf(error)}`);
+    }
+  }
+
   // The process's control client (null before spawn), for the per-subtype calls later milestones build on (M4's
   // rewind, M5's reads); every request it writes goes through the session's journal and inbound gate.
   get control(): ControlClient | null {
@@ -1492,6 +1542,7 @@ export class EngineSession {
     }
     this.frozen = true;
     this.held.length = 0;
+    this.broker.seal(); // board ticket 1120: no quiet item is listed from this host; the successor's fold lists them
     // fix wave 1: the adopted handshake's gate is dropped with it: a held request was journaled, so the successor's fold
     // finds it outstanding and disposes of it by its table; nothing here dispatches it
     if (this.handshakeHeld !== null) this.handshakeHeld = [];
@@ -2041,6 +2092,9 @@ export class EngineSession {
     // alive (a wedged child), settle the rest as write_failed, so no response row precedes its request row, no out
     // row can follow the exit row, and a wedged child is ended through the ladder instead of holding the session open.
     if (this.frozen) return; // P5 O16 M3b: the stream ended at the detach; the engine runs on for the successor
+    // board ticket 1120 (the confirming review): stdout ended, so nothing more is asked or answered through this process;
+    // a hidden join question stays hidden, even when the writes below fail before the exit is handled
+    this.broker.seal();
     const writer = this.writer;
     if (writer?.busy) {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2098,6 +2152,7 @@ export class EngineSession {
       if (this.outstanding !== null) this.observeStop(frame); // P5 O16 M3: the barrier holds the Stop's dispatch, not its evidence
       this.broker.observe(item.frame);
       this.bashMode.observe(item.frame);
+      this.observeReloadAnswer(frame); // board ticket 1120: before `observe` settles the request it answers
       this.client?.observe(item.frame);
       this.touch();
     } catch (error) {
@@ -2257,7 +2312,15 @@ export class EngineSession {
       case 'hook_callback':
         void this.runHook(req);
         return;
-      case 'can_use_tool':
+      case 'can_use_tool': {
+        // board ticket 1120: the engine's join question is answered here when its plugins are loaded, before any list
+        // names it, and otherwise held from every list for its grace
+        const join = pluginJoinOf(req.request);
+        const loaded = join !== null && this.isLoaded(join);
+        this.broker.accept(req, join === null ? {} : loaded ? { quiet: true } : { holdMs: JOIN_GRACE_MS });
+        if (loaded) void this.answerJoin(req.request_id as RequestId, join);
+        return;
+      }
       case 'elicitation':
       case 'request_user_dialog':
         this.broker.accept(req);
@@ -2583,6 +2646,7 @@ export class EngineSession {
   private setProcess(state: ProcessState): void {
     if (this.processState === state || this.processState === 'exited') return;
     this.processState = state;
+    if (state === 'exiting' || state === 'exited') this.broker.seal(); // board ticket 1120: no hold outlives the shutdown's start
     if (state === 'exited') this.endRinger(); // the question sheet's C5, M4: the ringer ends with the process
     this.touch();
     if (state === 'ready') this.considerRing(); // the question sheet's C5, M4: the process became ready

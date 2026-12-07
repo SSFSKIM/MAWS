@@ -6,6 +6,7 @@ import { loadEngineJournal, loadJournal } from '../../test/support/fixtures';
 import { askSteerText } from '@shared/maws/ask';
 import { Normalizer, type NormalizerWarning } from './normalizer';
 import { spillPathOf } from './normalizer-support';
+import { JOIN_ONE } from '../../test/support/plugin-join-frames'; // board ticket 1120
 
 const APP = 'app-1' as AppSessionId;
 const SESSION = 'sess-1' as SessionId;
@@ -446,6 +447,23 @@ describe('normaliser: requests, responses and boundaries', () => {
     expect(kinds(events)).toEqual(['permission.requested', 'permission.resolved', 'plan.requested', 'plan.resolved']);
     expect(events[1]).toMatchObject({ behavior: 'deny', resolvedBy: 'abort', toolUseId: 'toolu_1' });
     expect(events[3]).toMatchObject({ outcome: 'clear_and_implement' });
+  });
+
+  // Board ticket 1120: the engine's plugin join question never holds the session, so its withdrawal (shown or still held)
+  // leaves no row: its card retiring is enough. Every other question's withdrawal keeps its request error row.
+  it('an engine withdrawal of the plugin join question raises nothing; another question’s raises the request error as before', () => {
+    const consent = structuredClone(JOIN_ONE);
+    consent.request_id = 'mods-1';
+    const input = consent.request.input as { questions: Record<string, unknown>[] };
+    input.questions = [{ ...input.questions[0]!, header: 'Mods' }];
+    const events = feed(make(), [
+      inRow(JOIN_ONE),
+      inRow({ type: 'control_cancel_request', request_id: 'join-1' }),
+      inRow(consent),
+      inRow({ type: 'control_cancel_request', request_id: 'mods-1' }),
+    ]);
+    expect(kinds(events)).toEqual(['question.requested', 'question.requested', 'error.raised']);
+    expect(events[2]).toMatchObject({ scope: 'request', message: 'question request withdrawn by the engine', code: 'abort', requestId: 'mods-1' });
   });
 
   it('the broker\'s answer note (a meta row before our response) folds into permission.resolved.message', () => {
