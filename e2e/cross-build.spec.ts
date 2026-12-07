@@ -4827,6 +4827,7 @@ test('(a video, the peer as that machine) this build’s app reaches a mawsd of 
   const fixture = journal.write(journals, 'b-recordings');
   const said = [`${here.label} (wire ${wireOf(here)}) as A; ${peer.label} (wire ${wireOf(peer)}) as machine B, which names no sheet.file`];
   let scene: RemoteScene | null = null;
+  let passed = false;
   let a: MawsLaunch | null = null;
   try {
     const sc = (scene = await startRemoteScene({
@@ -4836,10 +4837,9 @@ test('(a video, the peer as that machine) this build’s app reaches a mawsd of 
         root: '/tmp', // the replay writes the session's transcript only into a config home that is its own real path
         buildRoot: peer.root!,
         env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', HOME: bHome },
-        prepare: ({ claudeConfigDir, sminosHome }) => {
+        prepare: ({ claudeConfigDir }) => {
           writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
           writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
-          seedRecord(sminosHome, 'two-surfaces', 'before', C9_PEER_SESSION, (state) => ({ ...state, questions: [placedQuestion(1, 'run.mp4')], nextId: 2 }), placedFiles());
         },
       },
     }));
@@ -4851,8 +4851,18 @@ test('(a video, the peer as that machine) this build’s app reaches a mawsd of 
     await b.request('session.intent.patch', { appSessionId: app, patch: { gateway: 'direct' } });
     const started = await b.request<{ status: string }>('session.start', { appSessionId: app, message: { content: C9_PEER_ASK, display: C9_PEER_ASK }, options: {} });
     expect(started.status, `B's session starts: ${JSON.stringify(started)}`).not.toBe('needs_trust');
-    // B's own word: its index binds the session and its attention holds the question
-    await expect.poll(async () => (await b.request<{ id: string }[]>('attention.list')).map((item) => item.id), { timeout: 60_000, message: `B's attention holds the question\n${b.log().slice(-3000)}` }).toContain(`sheet:${C9_PEER_SESSION}:q1`);
+    // B's own word: the session's first turn ended under the replay's engine session, and B's index binds it
+    type Status = { process: string; turn: unknown; engineSessionId: string | null };
+    await expect
+      .poll(async () => {
+        const status = await b.request<Status>('session.status', { appSessionId: app }).catch(() => null);
+        return status !== null && status.process === 'ready' && status.turn === null ? status.engineSessionId : null;
+      }, { timeout: 60_000, message: 'B’s session ends its first turn' })
+      .toBe(C9_PEER_SESSION);
+    await expect.poll(async () => (await b.request<{ sessions: { engineSessionId: string | null }[] }>('session.list', {})).sessions.some((x) => x.engineSessionId === C9_PEER_SESSION), { timeout: 60_000, message: 'B’s index binds the session' }).toBe(true);
+    // the record, once the session it is of is B's (as remote.spec.ts's case 7 seeds one), its files' bytes in it
+    seedRecord(b.sminosHome, 'two-surfaces', 'before', C9_PEER_SESSION, (state) => ({ ...state, questions: [placedQuestion(1, 'run.mp4')], nextId: 2 }), placedFiles());
+    await expect.poll(async () => (await b.request<{ id: string }[]>('attention.list')).map((item) => item.id), { timeout: 60_000, message: 'B’s attention holds the question' }).toContain(`sheet:${C9_PEER_SESSION}:q1`);
 
     // listed before A starts, so A's first snapshot of B finds the row
     await sc.sminos.list({ engine: C9_PEER_SESSION, app, owners: [sc.member], project: machineProjectId((await sc.org.chain()).org, B_NAME), title: C9_SESSION_TITLE, cwd: checkout });
@@ -4895,7 +4905,9 @@ test('(a video, the peer as that machine) this build’s app reaches a mawsd of 
     expect(launched.consoleErrors()).toEqual([]);
     said.push('  A: each recording its name and the sentence; the picture its chip, whose row drew its body from B');
     record(said);
+    passed = true;
   } finally {
+    if (scene !== null && !passed) await test.info().attach('b.log', { body: scene.b.log(), contentType: 'text/plain' }); // B's own words, for a failure
     await a?.cleanup();
     await scene?.stop();
     rmSync(aUserData, { recursive: true, force: true });
