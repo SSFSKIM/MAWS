@@ -149,8 +149,10 @@ describe('a session on the floor arm\'s recordings', () => {
     const init = initOf(rows);
     return rows.map((r) => {
       if (r !== init) return r;
-      const { claude_code_version: _version, ...frame } = r.frame as Record<string, unknown>;
-      return { ...r, frame: version === undefined ? frame : { ...frame, claude_code_version: version } };
+      const frame = { ...(r.frame as Record<string, unknown>) };
+      if (version === undefined) delete frame.claude_code_version;
+      else frame.claude_code_version = version;
+      return { ...r, frame };
     });
   };
 
