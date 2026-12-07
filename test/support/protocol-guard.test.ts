@@ -6,8 +6,10 @@
 // values, and is not scanned; a component imports those two, and `src/shared/task-store/records.ts`, but for a type. As
 // tokens-guard scans for a colour, this scans the sources for a value import of any of them.
 //
-// Neither kind imports, even for a type, a module that imports Node's own (`node:*`): a browser-only consumer's
-// typecheck (Fleet Web's page) loads every module a type is read from, and fails on a Node module it cannot find.
+// Nothing either kind reaches, through any chain of imports and by type alike, names Node's own (`node:*`): a
+// browser-only consumer's typecheck (Fleet Web's page) loads every module a type is read from, and fails on a Node
+// module it cannot find. The walk starts at the components' sources and the hosts' readers of a copy; a test's own
+// support beside them is no root, since no component imports it.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
@@ -26,39 +28,65 @@ const PROTOCOL = /^org-protocol(\/|$)/;
 /** What a host runs, which imports the package's values (or Node's): a component takes a type of them alone. */
 const HOST_RUN = ['src/shared/task-board/copied', 'src/shared/sheet/store', 'src/shared/task-store/records'];
 
-/** What a host runs to read a copy, which reaches a browser too: neither it nor a component imports a module of Node's. */
-const COPY_READERS = ['src/shared/task-board/copied.ts', 'src/shared/sheet/store.ts'];
+/** Where the browser's graph starts: what a component runs (its directories less their test support, which no
+ *  component imports) and a host's readers of a copy, which reach a browser too. */
+const BROWSER_ROOTS = [...COMPONENT_RUN, 'src/shared/task-board/copied.ts', 'src/shared/sheet/store.ts'];
 const NODE = /^node:/;
+const ALIASES: Record<string, string> = { '@shared/': 'src/shared/', '@artifacts/': 'src/artifacts/' };
 
-/** The repository's module `specifier` names from `file` (both relative to the root), by `@shared` or a relative path. */
-function moduleAt(specifier: string, file: string): string | null {
-  const path = specifier.startsWith('@shared/') ? join('src/shared', specifier.slice('@shared/'.length)) : specifier.startsWith('.') ? relative(ROOT, resolve(ROOT, dirname(file), specifier)) : null;
+/** A source tree to walk: the repository's files, or a test's own. */
+type Tree = { read(path: string): string | null };
+const DISK: Tree = { read: (path) => (existsSync(join(ROOT, path)) && statSync(join(ROOT, path)).isFile() ? readFileSync(join(ROOT, path), 'utf8') : null) };
+
+/** The module of `tree` that `specifier` names from `file` (both relative to the root), by an alias or a relative
+ *  path; null for a package's or Node's own. */
+function moduleAt(tree: Tree, specifier: string, file: string): string | null {
+  const alias = Object.keys(ALIASES).find((prefix) => specifier.startsWith(prefix));
+  const path = alias !== undefined ? ALIASES[alias]! + specifier.slice(alias.length) : specifier.startsWith('.') ? relative(ROOT, resolve(ROOT, dirname(file), specifier)) : null;
   if (path === null) return null;
   const bare = path.replace(/\.js$/, '');
-  return [bare, `${bare}.ts`, `${bare}.tsx`, join(bare, 'index.ts'), join(bare, 'index.tsx')].find((candidate) => existsSync(join(ROOT, candidate)) && statSync(join(ROOT, candidate)).isFile()) ?? null;
+  return [bare, `${bare}.ts`, `${bare}.tsx`, join(bare, 'index.ts'), join(bare, 'index.tsx')].find((candidate) => /\.tsx?$/.test(candidate) && tree.read(candidate) !== null) ?? null;
 }
 
-/** Each module specifier `source` imports, exports from or `import()`s, by kind or by type. */
-function specifiers(source: string, file: string): { specifier: string; node: ts.Node; sf: ts.SourceFile }[] {
-  const found: { specifier: string; node: ts.Node; sf: ts.SourceFile }[] = [];
+/** Each module specifier `source` names: an import, an export from, an `import()` and a type's `import('…')`, by kind
+ *  or by type alike, with its line. */
+function specifiers(source: string, file: string): { specifier: string; line: number }[] {
+  const found: { specifier: string; line: number }[] = [];
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const visit = (node: ts.Node) => {
-    const named = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? node.arguments[0] : undefined;
-    if (named !== undefined && ts.isStringLiteralLike(named)) found.push({ specifier: named.text, node, sf });
+    const named =
+      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+        ? node.moduleSpecifier
+        : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+          ? node.arguments[0]
+          : ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)
+            ? node.argument.literal
+            : undefined;
+    if (named !== undefined && ts.isStringLiteralLike(named)) found.push({ specifier: named.text, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1 });
     ts.forEachChild(node, visit);
   };
   visit(sf);
   return found;
 }
 
-/** Each import in `source`, a type's among them, of Node's own or of a module of the repository that imports Node's
- *  own: a browser-only typecheck of `file` would load it. `file` is the source's path from the repository's root. */
-export function nodeReachingImports(source: string, file: string): string[] {
-  return specifiers(source, file).flatMap(({ specifier, node, sf }) => {
-    const target = NODE.test(specifier) ? null : moduleAt(specifier, file);
-    const reaches = NODE.test(specifier) || (target !== null && specifiers(readFileSync(join(ROOT, target), 'utf8'), target).some((entry) => NODE.test(entry.specifier)));
-    return reaches ? [`${file}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`] : [];
-  });
+/** Every way from `roots` (files of `tree`) to Node's own, following every specifier by kind or by type through the
+ *  tree's modules, each module once: a browser-only typecheck of a root would load the module that names Node's. Each
+ *  way is written `root:line -> … -> module:line node:x`. A plain scan of the sources: nothing is typechecked. */
+export function nodeReaches(roots: readonly string[], tree: Tree = DISK): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const walk = (file: string, way: string[]) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const { specifier, line } of specifiers(tree.read(file)!, file)) {
+      const here = [...way, `${file}:${line}`];
+      if (NODE.test(specifier)) found.push(`${here.join(' -> ')} ${specifier}`);
+      const next = moduleAt(tree, specifier, file);
+      if (next !== null) walk(next, here);
+    }
+  };
+  for (const root of roots) walk(root, []);
+  return found;
 }
 
 /** Whether `specifier`, written in `file` (relative to the repository), names the package or a module a host runs. */
@@ -134,21 +162,35 @@ describe('what a component runs imports org-protocol as types alone', () => {
 });
 
 describe('what a component or a copy reader runs reaches no module of Node’s, even for a type', () => {
-  it('finds a type imported from a module that imports Node’s own, and Node’s own imported directly', () => {
-    const source = [
-      "import type { TaskBody } from '@shared/task-store/records';",
-      "import type { TaskBody as Body } from '@shared/task-store/body';",
-      "export type { TaskBody as B } from '../../../shared/task-store/records';",
-      "import { readFileSync } from 'node:fs';",
-      "import type { PressFate } from 'org-protocol';",
-    ].join('\n');
-    expect(nodeReachingImports(source, 'src/renderer/src/sheet/inline.ts').map((at) => at.split(':')[1])).toEqual(['1', '3', '4']);
+  /** A tree of the test's own sources. */
+  const tree = (files: Record<string, string>): Tree => ({ read: (path) => files[path] ?? null });
+
+  it('finds Node’s own through any chain of imports, type re-exports and a type’s `import(…)`, by alias or relative path', () => {
+    const files = {
+      'src/renderer/src/sheet/root.ts': "export type { Body } from '@shared/guard/barrel';\nexport type Late = import('../../../shared/guard/late').Late;",
+      'src/shared/guard/barrel.ts': "export type { Body } from './middle';",
+      'src/shared/guard/middle.ts': "import type { Made } from './node-only';\nexport type Body = Made;",
+      'src/shared/guard/node-only.ts': "import { createHash } from 'node:crypto';\nexport type Made = ReturnType<typeof createHash>;",
+      'src/shared/guard/late.ts': "export type Late = typeof import('node:path');",
+    };
+    expect(nodeReaches(['src/renderer/src/sheet/root.ts'], tree(files))).toEqual([
+      'src/renderer/src/sheet/root.ts:1 -> src/shared/guard/barrel.ts:1 -> src/shared/guard/middle.ts:1 -> src/shared/guard/node-only.ts:1 node:crypto',
+      'src/renderer/src/sheet/root.ts:2 -> src/shared/guard/late.ts:1 node:path',
+    ]);
   });
 
-  it('holds for every source a component runs and every host’s reader of a copy', () => {
-    const files = [...COMPONENT_RUN, ...COPY_READERS].flatMap(sources);
-    expect(files.length).toBeGreaterThan(0);
-    const found = files.flatMap((file) => nodeReachingImports(readFileSync(file, 'utf8'), relative(ROOT, file)));
-    expect(found).toEqual([]);
+  it('lets a Node-only module through that no root reaches, as a test’s fixture beside the components', () => {
+    const files = {
+      'src/renderer/src/sheet/root.ts': "import type { Clean } from './clean';\nexport type R = Clean;",
+      'src/renderer/src/sheet/clean.ts': "export type Clean = { v: 1 };",
+      'src/renderer/src/sheet/test-support/fixture.ts': "import { readFileSync } from 'node:fs';\nexport const read = readFileSync;",
+    };
+    expect(nodeReaches(['src/renderer/src/sheet/root.ts'], tree(files))).toEqual([]);
+  });
+
+  it('holds from every root of the browser’s graph: what a component runs and every host’s reader of a copy', () => {
+    const roots = BROWSER_ROOTS.flatMap(sources).map((file) => relative(ROOT, file)).filter((file) => !file.split('/').includes('test-support'));
+    expect(roots.length).toBeGreaterThan(0);
+    expect(nodeReaches(roots)).toEqual([]);
   });
 });
