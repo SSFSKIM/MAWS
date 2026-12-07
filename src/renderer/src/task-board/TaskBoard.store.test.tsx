@@ -492,6 +492,26 @@ describe('Later and Defer from a copy (S14; clause 7)', () => {
     expect(entry()).toBeNull();
   });
 
+  it('keeps a settled Move to Open settled when a deferral after it is copied at the same revision', async () => {
+    wide();
+    const host = storeBoardHost({ takesDefer: true });
+    let t4 = deferred;
+    const { kept } = mount(() => [copiedPart(STUDIO, [recordOf(T7_STUDIO), recordOf(t4)], host), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't4' } });
+    await pressAct('Move to Open');
+    act(() => host.fixture.fate(receipt(host, 0, { verdict: 'applied', task: 't4', revision: deferred.revision, state: 'open' })));
+    t4 = { ...deferred, deferred: null };
+    await settle();
+    expect(kept.get().presses?.[pressMark(STUDIO.ref, keyOf(host, 0))]).toBe('shown');
+    await userEvent.click(button('Defer')!);
+    await userEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'No date' }));
+    await settle();
+    act(() => host.fixture.fate(receipt(host, 1, { verdict: 'applied', task: 't4', revision: deferred.revision, state: 'open', outcome: 't4.2', told: 'now' })));
+    const outcome = { key: 't4.2', seq: 9, kind: 'comment' as const, at: ago(1000), revision: deferred.revision, text: '', wake: false, shown: null, send: null, endedLine: null, deferred: { until: null } };
+    t4 = { ...deferred, outcomes: [...deferred.outcomes, outcome] }; // deferred again, at the same revision
+    await settle();
+    expect(card().querySelector('[data-task-event="pressed"]')).toBeNull(); // neither the Move to Open nor the deferral is drawn again
+  });
+
   it('offers neither where the host does not take a deferral', async () => {
     wide();
     mount(() => [copiedPart(STUDIO, [recordOf(T7_STUDIO), recordOf(deferred)], storeBoardHost()), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't4' } });
@@ -512,6 +532,27 @@ describe('the stub, and what a part says of itself, from a copy (S13, S14; claus
     fireEvent.click(document.querySelector('[data-task-stub="t12"] button')!);
     expect(card().textContent).toContain('Too large to show here. Open it on studio.');
     expect(within(card()).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('keeps a settled Reopen settled once the task’s Done is copied at the same revision, and offers the next Reopen', async () => {
+    wide();
+    const host = storeBoardHost({ takesReopen: true });
+    const closed = pinTask({ id: 't9', class: 'needed', state: 'done', updated: false, revision: 3, closed: { how: 'done', seq: 6, at: ago(60_000), text: '' } });
+    let t9 = closed;
+    const { kept } = mount(() => [part(STUDIO, () => [T7_STUDIO, t9], host), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't9' } });
+    await pressAct('Reopen');
+    act(() => host.fixture.fate(receipt(host, 0, { verdict: 'applied', task: 't9', revision: 4, state: 'open' })));
+    t9 = { ...closed, state: 'open', revision: 4, closed: null };
+    await settle();
+    expect(kept.get().presses?.[pressMark(STUDIO.ref, keyOf(host, 0))]).toBe('shown');
+    expect(card().querySelector('[data-task-press]')).toBeNull();
+    await pressAct('Done');
+    act(() => host.fixture.fate(receipt(host, 1, { verdict: 'applied', task: 't9', revision: 4, state: 'done', outcome: 't9.5', told: 'now' })));
+    const outcome = { key: 't9.5', seq: 8, kind: 'done' as const, at: ago(1000), revision: 4, text: '', wake: false, shown: null, send: null, endedLine: null };
+    t9 = { ...closed, revision: 4, outcomes: [...closed.outcomes, outcome], closed: { how: 'done', seq: 8, at: ago(1000), text: '' } }; // done, at the revision the Reopen left
+    await settle();
+    expect(card().querySelector('[data-task-press]')).toBeNull(); // the Reopen's acknowledgment does not come back
+    expect(button('Reopen')).not.toBeNull();
   });
 
   it('offers no act the part’s door is too old for, and presses a Reopen where it takes one', async () => {

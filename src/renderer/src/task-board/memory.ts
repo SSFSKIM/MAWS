@@ -99,8 +99,9 @@ export interface TaskMemory {
 export interface BoardMemory {
   tasks: Readonly<Record<string, TaskMemory>>; // by the task's key (H7's S3): its id on a board of one with no machine
   second: readonly { task: string; state: 'done' | 'declined' | 'withdrawn' | 'open' }[]; // K15's notes, an act that came second (B6's K28: a Reopen of a task already open), by the task's key
-  // H7's S4: what was done with a store's press's answer, by its mark (`pressMark`): folded once, and its note closed by the person
-  presses?: Readonly<Record<string, 'folded' | 'closed'>>;
+  // H7's S4: what was done with a store's press's answer, by its mark (`pressMark`): folded once, its note closed by the
+  // person, or (an applied one) seen shown by the copy, after which its acknowledgment is never drawn again (M3)
+  presses?: Readonly<Record<string, PressKept>>;
 }
 
 /** Why the task's last act was not applied, under its key: the door's or the host's words, whether they say no act can be sent, and whether the door answered at all (a `failed` call's answer may have been lost after the door applied it). */
@@ -110,6 +111,10 @@ export interface ActTrouble {
   cannot: boolean;
   answered: boolean;
 }
+
+/** What the memory keeps of a store's press (H7's S4, M3): `folded` its answer, `closed` its note, `shown` its applied act
+ *  seen in the copy. Each is kept for the page's life; `closed` and `shown` are never taken back. */
+export type PressKept = 'folded' | 'closed' | 'shown';
 
 export const EMPTY_TASK_MEMORY: TaskMemory = { note: '', wake: null, files: [], queued: null, pending: null, verdict: null, trouble: null, seen: null };
 export const EMPTY_BOARD_MEMORY: BoardMemory = { tasks: {}, second: [] };
@@ -377,6 +382,10 @@ export const unqueue = (memory: BoardMemory, task: string): BoardMemory => (task
 /** H7's S4: where the memory keeps what was done with a press: its machine's ref and the press's key at its hub, since
  *  each machine's hub keys its own presses. A host is handed the press's own key. */
 export const pressMark = (machine: string, press: string): string => `${machine}/${press}`;
+
+/** H7's M3: a store's applied press seen in the copy, by its mark: its acknowledgment is retired for good, so a later act
+ *  of the task that moves the copy on (a Done after a Reopen, a deferral after a Move to Open) never brings it back. */
+export const settlePress = (memory: BoardMemory, mark: string): BoardMemory => (memory.presses?.[mark] === 'shown' ? memory : { ...memory, presses: { ...memory.presses, [mark]: 'shown' } });
 
 /** H7's S4: a store's press's note closed by the person, by its mark (`pressMark`); it stays closed for the page's life. */
 export const closePress = (memory: BoardMemory, mark: string): BoardMemory => ({ ...memory, presses: { ...memory.presses, [mark]: 'closed' } });

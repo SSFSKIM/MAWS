@@ -55,8 +55,8 @@ import { awaiting, refOfKey, taskKey } from '@shared/task-board/presses';
 import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { StoreBoardHost, TaskBoardHost } from './host';
-import { drawnPress } from './press-words';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
+import { appliedInCopy, drawnPress } from './press-words';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import type { BoardPart, BoardPartsProps, BoardStub, TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
 import { behindOf, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, FLAG_RANK } from './TaskList';
@@ -442,7 +442,8 @@ export function TaskBoard(props: TaskBoardProps) {
   });
 
   // Each answered press of a store's part folded once, by its mark, whichever card is chosen, the person's memory as it
-  // stands deciding (S5): a press answered while its card is not mounted is folded here at the next render. Only a press
+  // stands deciding (S5): a press answered while its card is not mounted is folded here at the next render; and an applied
+  // one the copy now shows is marked so, whichever card is chosen. Only a press
   // the render's memory would fold reaches the surface, so one never folded (a `seen`) asks for no change at every render
   useEffect(() => {
     for (const part of parts) {
@@ -452,6 +453,12 @@ export function TaskBoard(props: TaskBoardProps) {
         const mark = pressMark(ref, entry.key);
         const at = taskKey(ref, entry.record);
         if (fold(memory, mark, at, entry) !== memory) onMemory((current) => fold(current, mark, at, entry));
+        // an applied act retires its acknowledgment the first time the copy shows it, for good (M3): the task's next act
+        // may move the copy on in a way that no longer reads as this one's
+        if (memory.presses?.[mark] !== 'shown') {
+          const drawn = part.card(entry.record);
+          if (drawn !== null && drawn !== 'none' && 'task' in drawn && appliedInCopy(entry, drawn.task)) onMemory((current) => settlePress(current, mark));
+        }
       }
     }
   });

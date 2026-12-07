@@ -74,7 +74,7 @@ import { CopyAge } from '../sheet';
 import { NamedGlyph } from '../ui/glyph';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
-import { DRAFT_FILES_MAX, type DraftFile, type TaskMemory, wakeChoice } from './memory';
+import { DRAFT_FILES_MAX, type DraftFile, type PressKept, type TaskMemory, wakeChoice } from './memory';
 import type { BoardStub } from './parts';
 import { actWord, closesTask, drawnPress, sentFiles, sentText, standingWords, type DrawnPress } from './press-words';
 import { TaskMarkdown, TaskWords, useFileHost } from './TaskMarkdown';
@@ -122,7 +122,7 @@ export interface TaskCardProps {
   behind?: { text: string; exact?: string } | null; // KS3: the part's line where its copy is behind
   label?: string | null; // the Mac named on the card's id line, where the board has more than one part (ux-wave)
   presses?: readonly StorePress<BoardActLine>[]; // the part's presses of this task (S4); none for a door's host
-  markOf?(press: string): 'folded' | 'closed' | undefined; // what the memory keeps of a press, by its key at the hub (S4)
+  markOf?(press: string): PressKept | undefined; // what the memory keeps of a press, by its key at the hub (S4)
   scope?: string; // the task's key (S3): what the card's reads of files are kept under; the task's id where none is given
   onCancelPress?(press: string): void; // KS5's Cancel
   onAgainPress?(press: string): void; // KS6's Send again

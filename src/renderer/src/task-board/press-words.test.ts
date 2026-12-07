@@ -6,7 +6,7 @@ import type { PressStanding, StorePress } from '@shared/store-host/host';
 import { commentLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardOutcome } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
-import { drawnPress, notAppliedWhy, standingWords } from './press-words';
+import { appliedInCopy, drawnPress, notAppliedWhy, standingWords } from './press-words';
 
 const KEY = '00000000-0000-4000-8000-000000000001';
 const at = '2026-12-06T10:00:00.000Z';
@@ -57,6 +57,26 @@ describe('drawnPress', () => {
     const deferral = { seq: 2, at, until: null, text: '', outcome: 't7.1' };
     expect(drawnPress(press(applied, [undefer]), 'studio', 'folded', { state: 'open', revision: 1, outcomes: [], deferred: deferral })).toMatchObject({ standing: 'applied' });
     expect(drawnPress(press(applied, [undefer]), 'studio', 'folded', { state: 'open', revision: 1, outcomes: [], deferred: null })).toBeNull();
+  });
+
+  it('settles an applied press for good: once the memory marks it shown, and on the copy’s lasting evidence', () => {
+    const reopen = reopenLine({ key: KEY, task: 't7', revision: 3, text: 'again' });
+    const applied = press(receipt({ act: 'reopen', verdict: 'applied', task: 't7', revision: 4, state: 'open' }), [reopen]);
+    const doneSince = { state: 'done' as const, revision: 4, outcomes: [] }; // reopened, then done at the same revision
+    expect(drawnPress(applied, 'studio', 'folded', doneSince)).toMatchObject({ standing: 'applied' }); // nothing lasting says so…
+    expect(drawnPress(applied, 'studio', 'shown', doneSince)).toBeNull(); // …but the board saw it converge
+    expect(appliedInCopy(applied, { state: 'open', revision: 4, outcomes: [] })).toBe(true);
+    expect(appliedInCopy(applied, doneSince)).toBe(false);
+    // lasting evidence: a later revision, or the copy's own record of the reopen, made after the press was recorded
+    expect(appliedInCopy(applied, { ...doneSince, revision: 5 })).toBe(true);
+    const was = { how: 'done' as const, seq: 5, at, text: '' };
+    expect(appliedInCopy(applied, { ...doneSince, reopens: [{ seq: 6, at: '2026-12-06T10:00:05.000Z', text: 'again', was }] })).toBe(true);
+    expect(appliedInCopy(applied, { ...doneSince, reopens: [{ seq: 6, at: '2026-12-06T09:00:00.000Z', text: 'before', was }] })).toBe(false); // an earlier reopen
+    const dismiss = dismissLine({ key: KEY, task: 't7', revision: 3, text: '' });
+    const dismissed = press(receipt({ act: 'dismiss', verdict: 'applied', task: 't7', revision: 4, state: 'done' }), [dismiss]);
+    const reopened = { state: 'open' as const, revision: 4, outcomes: [] };
+    expect(appliedInCopy(dismissed, reopened)).toBe(false);
+    expect(appliedInCopy(dismissed, { ...reopened, closings: [{ how: 'done', seq: 7, at: '2026-12-06T10:00:05.000Z', text: '', dismissed: true }] })).toBe(true);
   });
 
   it('draws an applied dismissal and reopen until the copy shows the state each left', () => {

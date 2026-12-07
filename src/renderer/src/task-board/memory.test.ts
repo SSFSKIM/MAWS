@@ -6,7 +6,7 @@ import { readLine } from '@shared/task-board/lines';
 import type { BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 import { lineText } from '@shared/task-board/lines';
 import type { AttachedCheck } from '@shared/attached-files/stage';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, pressMark, recorded, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, pressMark, recorded, settlePress, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
 import { taskKey } from '@shared/task-board/presses';
 import type { PressStanding, StorePress } from '@shared/store-host/host';
 import type { BoardActLine } from '@shared/task-board/model';
@@ -807,6 +807,15 @@ describe('a store’s press (H7’s M3: S5, S11)', () => {
       const folded = fold(EMPTY_BOARD_MEMORY, MARK, AT, storePress(doneLine, other));
       expect(taskMemory(folded, AT).note).toBe('paid it');
       expect(folded.presses).toEqual({ [MARK]: 'folded' });
+    });
+
+    it('marks an applied press shown once, for good: no later fold or mark takes it back', () => {
+      const applied = storePress(doneLine, receipt({ verdict: 'applied', task: 't1', revision: 4, state: 'done', outcome: 't1.9', told: 'now' }));
+      const shown = settlePress(EMPTY_BOARD_MEMORY, MARK);
+      expect(shown.presses).toEqual({ [MARK]: 'shown' });
+      expect(settlePress(shown, MARK)).toBe(shown);
+      expect(fold(shown, MARK, AT, applied)).toBe(shown);
+      expect(settlePress(fold(EMPTY_BOARD_MEMORY, MARK, AT, applied), MARK).presses).toEqual({ [MARK]: 'shown' });
     });
 
     it('folds nothing of a press that is not answered', () => {
