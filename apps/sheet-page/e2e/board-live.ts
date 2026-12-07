@@ -16,7 +16,7 @@ import { BASE_KEYS, onPath, quote, refuseOnceHalted, ROOT, TEMP_ROOTS, type Scra
 
 // What both of the board's live runs do alike (the clone and the installs, the run's own `sminos` and its reads, the
 // spend's watch, the engine daemon's directory) is test/support/board-live-run.ts's; this rig takes it from here.
-export { allRows, boardSminos, chatSince, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, filesHeld, gitEnv, hookMember, hourlyDuty, logControl, logFileEvents, membersOf, nothingStarted, olderSminos, openTasks, readerSetOk, releasedSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeDigest, taskOf, type StandIn, type StoreTask } from '../../../test/support/board-live-run';
+export { allRows, boardSminos, chatSince, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, filesHeld, gitEnv, hookMember, hourlyDuty, logControl, logFileEvents, membersOf, nothingStarted, olderSminos, openTasks, readerSetOk, releasedSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeDigest, taskOf, linkedPath, writeB9Files, type B9Files, type LinkRecord, type StandIn, type StoreTask } from '../../../test/support/board-live-run';
 
 export { PROBE_NAME };
 export const BOARD_BARRIER = join(ROOT, 'test/support/sminos-board-barrier.sh');

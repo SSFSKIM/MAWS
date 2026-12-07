@@ -8,9 +8,10 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
-import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, SET_B6, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type Closer, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend, type StoreClosing } from './board-live';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, type OlderRelease, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, SET_B6, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type Closer, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend, type StoreClosing } from './board-live';
 import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
+import { LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkedMedia, media, type LinkedCopyFile } from './task-board-files';
 
 /** What failed in a run's setup, its step 0's: the run stops there and says so, which proves nothing of the board. */
 export class SetupFault extends Error {}
@@ -118,6 +119,16 @@ export interface StoreTask {
   deferred?: { seq: number; at: string; until: string | null; text: string; outcome: string } | null; // the set's version 8: the deferral that stands at the read
   closed?: StoreClosing | null; // how it closed; from the set's version 9 with its closer (`by`) and a dismissal's mark
   closings?: StoreClosing[]; // the set's version 9: the closings that made no outcome, oldest first
+  links?: LinkRecord[]; // the set's version 11 (B9): the body's linked copies
+  comments?: { text?: string; links?: LinkRecord[] }[]; // an agent's comment, with its linked copies from the set's version 11
+}
+/** A linked copy's record, as a task and an agent's comment hold it (B9's §48). */
+export interface LinkRecord {
+  path: string;
+  id: string;
+  kind: string;
+  bytes: number;
+  at: string;
 }
 export const openTasks = async (s: SminosScratch) => (await sminosJson<{ seq: number; tasks: StoreTask[] }>(s, ['task', 'list', '--json'])).tasks;
 export const taskOf = async (s: SminosScratch, id: string) => (await sminosJson<{ task: StoreTask }>(s, ['task', 'show', id, '--json'])).task;
@@ -155,18 +166,19 @@ export async function releasedSetOk(s: SminosScratch & { task: string }): Promis
 }
 
 /**
- * OLDER_SMINOS taken from the run's doperpowers clone at its release commit by `git archive` (its manifest, its command,
- * its skill's scripts and its set's manifest; a clone of blobs on demand fetches them then) into `into`, and checked
- * (olderSminosProblem): the command to run by path, which needs nothing of the marketplace (M8's step 10).
+ * An older sminos (OLDER_SMINOS unless `which` names another, B9's PRE_LINKS_SMINOS) taken from the run's doperpowers
+ * clone at its commit by `git archive` (its manifest, its command, its skill's scripts and its set's manifest; a clone of
+ * blobs on demand fetches them then) into `into`, and checked (olderSminosProblem): the command to run by path, which
+ * needs nothing of the marketplace (M8's step 10).
  */
-export function olderSminos(o: { clone: string; into: string; home: string }): string {
+export function olderSminos(o: { clone: string; into: string; home: string }, which: OlderRelease = OLDER_SMINOS): string {
   mkdirSync(o.into, { recursive: true });
   const tar = join(o.into, 'sminos.tar');
-  run(`taking sminos ${OLDER_SMINOS.version} from its release commit`, 'git', ['-C', o.clone, 'archive', '--format=tar', '-o', tar, OLDER_SMINOS.commit, 'sminos/.claude-plugin/plugin.json', 'sminos/bin/sminos', 'sminos/skills', 'sminos/types/tasks/MANIFEST.json'], { env: gitEnv(o.home), timeout: 300_000 });
+  run(`taking sminos ${which.version} from its commit`, 'git', ['-C', o.clone, 'archive', '--format=tar', '-o', tar, which.commit, 'sminos/.claude-plugin/plugin.json', 'sminos/bin/sminos', 'sminos/skills', 'sminos/types/tasks/MANIFEST.json'], { env: gitEnv(o.home), timeout: 300_000 });
   run('unpacking it', 'tar', ['-x', '-f', tar, '-C', o.into], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } });
   rmSync(tar, { force: true });
   const root = join(o.into, 'sminos');
-  const why = olderSminosProblem(readFileSync(join(root, '.claude-plugin', 'plugin.json'), 'utf8'), readFileSync(join(root, 'types', 'tasks', 'MANIFEST.json'), 'utf8'));
+  const why = olderSminosProblem(readFileSync(join(root, '.claude-plugin', 'plugin.json'), 'utf8'), readFileSync(join(root, 'types', 'tasks', 'MANIFEST.json'), 'utf8'), which);
   if (why !== null) throw new SetupFault(why);
   return join(root, 'bin', 'sminos');
 }
@@ -181,6 +193,44 @@ export function hourlyDuty(s: SminosScratch): string[] {
   const program = ['import sys', 'sys.path.insert(0, sys.argv[1])', 'import sminos', 'for why in sminos.sibling_module("sminos_tasks").hourly():', '    print(why)', ''].join('\n');
   return run('the tasks’ hourly duty', 'python3', ['-c', program, scripts], { cwd: s.work, env: sminosEnv(s), timeout: 120_000 }).split('\n').filter(Boolean);
 }
+
+// ---- the Task Board's B9 steps (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3) ---------------
+/** What B9's steps link, as the rig wrote it: each file's copy as the writer makes it (its path as the words link it). */
+export interface B9Files {
+  report: LinkedCopyFile; // docs/report.md: Markdown, its heading on its third line
+  picture: LinkedCopyFile; // shots/console.png: a PNG whose bytes are its own, so no attached file of the run's stands in
+  recording: LinkedCopyFile; // the recording, linked by its absolute path
+  paper: LinkedCopyFile; // paper.pdf: bytes of no text, so a copy of another kind
+  log: LinkedCopyFile; // run.log
+}
+
+/**
+ * B9's scratch files (Concrete Steps' M3 heading) written into the project `work`, the directory the rig's commands run
+ * in and an app session's working folder: the report, the log, the picture, the recording (`clip.webm` for the page,
+ * `clip.mp4` for the app), the PDF, a folder `build/` and a `.env`; `notes/gone.md` absent; and `.ssh/config` under the
+ * scratch `home` the commands run with.
+ */
+export function writeB9Files(s: { work: string; home: string }, recording: 'clip.webm' | 'clip.mp4'): B9Files {
+  const at = (path: string) => join(s.work, path);
+  for (const dir of ['docs', 'shots', 'build']) mkdirSync(at(dir), { recursive: true });
+  rmSync(at('notes/gone.md'), { force: true });
+  const files: B9Files = {
+    report: linkedCopy('docs/report.md', LINKED_REPORT),
+    picture: linkedCopy('shots/console.png', Buffer.concat([media('console.png').data, Buffer.from('the B9 rig')]), 'image/png'),
+    recording: linkedMedia(recording === 'clip.webm' ? 'run.webm' : 'run.mp4', at(recording)),
+    paper: linkedCopy('paper.pdf', LINKED_PDF),
+    log: linkedCopy('run.log', LINKED_LOG),
+  };
+  for (const copy of Object.values(files)) writeFileSync(resolve(s.work, copy.path), copy.data); // the recording's path is absolute
+  writeFileSync(at('build/output.txt'), 'built\n');
+  writeFileSync(at('.env'), 'EXAMPLE=1\n');
+  mkdirSync(join(s.home, '.ssh'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(s.home, '.ssh', 'config'), 'Host example\n  User nobody\n', { mode: 0o600 });
+  return files;
+}
+
+/** The linked copy `id` where the store keeps it, `tasks/files/<id>.linked`. */
+export const linkedPath = (s: { sminosHome: string }, id: string) => join(s.sminosHome, 'tasks', 'files', `${id}.linked`);
 
 /** The store file's sha256, byte for byte, '' where there is none yet (B8's L22: a daemon started under another zone writes nothing). */
 export function storeDigest(s: { sminosHome: string }): string {

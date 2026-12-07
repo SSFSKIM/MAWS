@@ -216,11 +216,12 @@ export function launchApp(s: AppScratch, wake: '1' | '0', extra: { env?: Record<
 
 /**
  * A door as the scratch's is (the barrier in a plugin's layout), whose types/ are another sminos's (the Task Board's B7,
- * M8's step 10: the sminos released before B7, run by path): the app's probe reads that command's set as the one the
- * door speaks. Answers the command for MAWS_SMINOS_CLI.
+ * M8's step 10: the sminos released before B7, run by path; B9's step 8: the sminos before B9), each door in a directory
+ * of the scratch's of its own (`name`): the app's probe reads that command's set as the one the door speaks. Answers the
+ * command for MAWS_SMINOS_CLI.
  */
-export function doorBefore(s: AppScratch, sminos: string): string {
-  const dir = join(s.root, 'door-older');
+export function doorBefore(s: AppScratch, sminos: string, name = 'door-older'): string {
+  const dir = join(s.root, name);
   mkdirSync(join(dir, 'bin'), { recursive: true });
   const door = join(dir, 'bin', 'sminos');
   copyFileSync(BARRIER, door);

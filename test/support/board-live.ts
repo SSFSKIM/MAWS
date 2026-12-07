@@ -25,8 +25,8 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
-/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, 20 to 29 B7's, 30 to 37 B8's M3's and 38 to 45 its M6's, the dry run's alone. */
-export const LAST_STEP = 45;
+/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, 20 to 29 B7's, 30 to 37 B8's M3's, 38 to 45 its M6's and 46 to 53 B9's M3's, the dry run's alone. */
+export const LAST_STEP = 53;
 /** A live run's last step: B6's steps never run in one (M6's Decisions), so a live run that reaches 11 is whole. */
 export const LIVE_LAST_STEP = 11;
 
@@ -924,8 +924,15 @@ export function releasedSetProblem(reader: string, manifest: string, held: reado
  */
 export const OLDER_SMINOS = { version: '1.73.0', commit: 'd2e1c5e9ff2a294d017c862231fd11c5b709a1ef', set: 6 } as const;
 
-/** Why an archived sminos is not OLDER_SMINOS, or null: its plugin.json's version, and the version of the set it ships. */
-export function olderSminosProblem(plugin: string, manifest: string): string | null {
+/** An older sminos release a rig runs by path: its plugin.json's version, its release commit in doperpowers, its set's version. */
+export interface OlderRelease {
+  readonly version: string;
+  readonly commit: string;
+  readonly set: number;
+}
+
+/** Why an archived sminos is not `which` (OLDER_SMINOS unless another is named), or null: its plugin.json's version, and the version of the set it ships. */
+export function olderSminosProblem(plugin: string, manifest: string, which: OlderRelease = OLDER_SMINOS): string | null {
   let version: unknown;
   let set: unknown;
   try {
@@ -934,8 +941,8 @@ export function olderSminosProblem(plugin: string, manifest: string): string | n
   } catch {
     return 'the archived plugin.json or its set’s MANIFEST.json is not JSON';
   }
-  if (version !== OLDER_SMINOS.version) return `the archived sminos is ${String(version)}, not ${OLDER_SMINOS.version}`;
-  if (set !== OLDER_SMINOS.set) return `the archived sminos ships the set’s version ${String(set)}, not ${OLDER_SMINOS.set}`;
+  if (version !== which.version) return `the archived sminos is ${String(version)}, not ${which.version}`;
+  if (set !== which.set) return `the archived sminos ships the set’s version ${String(set)}, not ${which.set}`;
   return null;
 }
 
@@ -1361,4 +1368,72 @@ export const shellDismissals = (o: { dismissed: string; refused: string; stale: 
   { name: 'dismiss-in-a-session', args: ['task', 'dismiss', o.refused], asAsker: false, asSecond: true, exit: 3 },
   { name: 'revise', args: ['task', 'revise', o.stale, '--title', 'x'], asAsker: true, exit: 0, printed: `${o.stale} revision 3` },
   { name: 'stale', args: ['task', 'dismiss', `${o.stale}@2`], asAsker: false, exit: 3, verdict: { act: 'dismiss', verdict: 'stale', task: o.stale, revision: 3 } },
+];
+
+// ---- B9's steps (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3's Concrete Steps) ---------------
+/**
+ * The set's version from which B9's steps run: the board's SET_LINKS (src/shared/task-board/model.ts, held equal by the
+ * test), the writer that copies a file a task's words link (`<id>.linked`) and readers that give its records.
+ */
+export const SET_B9 = 11;
+
+/**
+ * The sminos of the commit before B9's M1 merged (N16: the set's version before the links version, whatever it is):
+ * the first parent of doperpowers' merge of pull request #792, sminos 1.93.0 at the set's version 10, which B9's step 8
+ * takes from the rigs' clone by `git archive` and runs by path over the store the released one wrote.
+ */
+export const PRE_LINKS_SMINOS: OlderRelease = { version: '1.93.0', commit: '81c864839b7e675f800c2d2cf750b4f9b923149b', set: 10 };
+
+/** The reason §49 gives for a place the board never copies from. */
+export const NEVER_COPIED = 'the board never copies from there';
+
+/**
+ * The first task's body (Concrete Steps' 1): a link to the report at its third line; the console's picture as a Markdown
+ * image, unless `picture` is false (step 7's revise, which leaves the picture's copy named by nothing); and links to a
+ * file that is not there, a folder, the key under the home and the project's `.env`, none of which the writer copies.
+ */
+export const b9Body = (picture = true): string =>
+  [
+    'Read [the report](docs/report.md#L3) before the review.',
+    '',
+    ...(picture ? ['![the console](shots/console.png)', ''] : []),
+    'These stay on this Mac: [the gone notes](notes/gone.md), [the build](build/), [the key](~/.ssh/config) and [the env](.env).',
+    '',
+  ].join('\n');
+
+/** The comment of step 4: the recording by its absolute path, and the PDF by a relative one. */
+export const b9Comment = (recording: string): string => `The [recording](${recording}) of the run, and [the paper](paper.pdf).`;
+
+/** What a command's standard error said of the files its words link (§49's lines), each kind in the order said. */
+export interface LinkedSaid {
+  copied: string[]; // the paths the `copied` line names
+  notCopied: { path: string; why: string }[]; // a line each for a link not copied, with its reason
+  kept: string[]; // a line each for a copy kept from before, the file not read now (a revise's, N14)
+  other: string[]; // a `linked:` line of none of these forms
+}
+
+/** §49's lines read from a command's standard error; a line that does not begin `linked: ` is not one of them. */
+export function linkedSaid(stderr: string): LinkedSaid {
+  const said: LinkedSaid = { copied: [], notCopied: [], kept: [], other: [] };
+  for (const line of stderr.split('\n')) {
+    if (!line.startsWith('linked: ')) continue;
+    const notCopied = /^linked: not copied, (.+?): (.+)\. Its link opens in the MAWS app only$/.exec(line);
+    const kept = /^linked: kept the copy of (.+?) made .+?: the file could not be read now \(.*\)$/.exec(line);
+    if (line.startsWith('linked: copied ')) said.copied.push(...[...line.slice('linked: copied '.length).matchAll(/(.+?) \([^)]*\)(?:, |$)/g)].map((m) => m[1]!));
+    else if (notCopied) said.notCopied.push({ path: notCopied[1]!, why: notCopied[2]! });
+    else if (kept) said.kept.push(kept[1]!);
+    else said.other.push(line);
+  }
+  return said;
+}
+
+/** A link not copied as step 1 and step 5 expect it: its path, and its reason without the error's text in brackets. */
+export const notCopiedOf = (said: LinkedSaid) => said.notCopied.map((n) => [n.path, n.why.replace(/ \(.*\)$/, '')]);
+
+/** The four links of b9Body that are never copied, with the reasons §49 gives, in the order they stand. */
+export const B9_NOT_COPIED = [
+  ['notes/gone.md', 'it could not be read'],
+  ['build/', 'it is a folder'],
+  ['~/.ssh/config', NEVER_COPIED],
+  ['.env', NEVER_COPIED],
 ];
