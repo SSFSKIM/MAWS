@@ -1,16 +1,16 @@
 # The question sheet's published set, pinned
 
 `set/` is doperpowers' `sminos/types/sheet/`, the published set of the question sheet (contracts X1, X2, X3, X4 and X7
-of `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`), copied whole and byte for byte from the merge commit of
-doperpowers pull request #787 (the question sheet's C9, Track H: version 5, an option's `previewFormat`). The gate's runners have no
-sminos to read it from. Its own `README.md` says what each file is. MAWS's reader (`src/shared/sheet/read.ts`, `src/services/sheet/reader.ts`) and the parsers of a stored call
+of `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`), copied whole and byte for byte from the merge commit
+of doperpowers pull request #795 (the question sheet's C9, Track V: version 6, a question's `videos` and the record's
+`videos/`). The gate's runners have no sminos to read it from. Its own `README.md` says what each file is. MAWS's reader (`src/shared/sheet/read.ts`, `src/services/sheet/reader.ts`) and the parsers of a stored call
 and of a delivery are held to it by tests that walk its directories (`src/shared/sheet/*.test.ts`,
 `src/services/sheet/reader.test.ts`); `src/shared/sheet/pin.test.ts` recomputes its digest and fails if one byte of
 it moves.
 
-| Set | doperpowers merge commit | sminos | set version | digest |
+| Set | doperpowers commit | sminos | set version | digest |
 |---|---|---|---|---|
-| `set/` | `b29c30b5f3cdefcd6a1572ec40d37a835b286c13` (pull request #787) | 1.93.0 | 5 | `35ce991e702d894b31a8de70858f1c0b9492b8a05ce3e3c7e5c64e60e8f76a85` |
+| `set/` | `38c9ce630a1a3088e83f167a701a3dad7993a2f9` (pull request #795's merge commit) | 1.95.0 | 6 | `78c07a59353c109dbfdc7779f7115aba24f62fe6ffa1a9583c4b93bb439a70f5` |
 
 The digest is `MANIFEST.json`'s: the SHA-256 of the lines `<sha256>  <path>\n` of every file of the set but
 `MANIFEST.json`, sorted by path.
