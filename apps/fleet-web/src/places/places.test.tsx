@@ -157,7 +157,7 @@ describe('a sheet’s address', () => {
   it('leads to the conversation’s other sheets above a record too large to send', () => {
     const K = '5eed0000-0000-4000-8000-0000000000b2';
     const stub: StoreRead = { envelope: { v: 1, kind: 'question', id: K, whose: { of: 'machine' }, lapses: null, bytes: [] }, body: { stub: 'too-large', title: 'Winter timetable import', state: 'open' }, digest: 'f'.repeat(64) } as StoreRead;
-    const kept: StoreRead = { ...sheetRecord, envelope: { ...sheetRecord.envelope, whose: { of: 'session', session: K } }, body: questionBody(SHEET, K, Object.fromEntries(SHEET.open.map((q) => [q.id, 'a'.repeat(64)]))) } as StoreRead;
+    const kept: StoreRead = { ...sheetRecord, envelope: { ...sheetRecord.envelope, whose: { of: 'session', session: K } }, body: questionBody(SHEET, K, Object.fromEntries(SHEET.open.map((q) => [q.id, 'a'.repeat(64)]))) } as unknown as StoreRead;
     draw(QuestionsPlace, { at: 'sheet', machine: M, id: K, question: null }, stand([stub, kept]));
     expect(document.body.textContent).toContain('Winter timetable import');
     expect(document.querySelector('[data-sheet-others] a')?.getAttribute('href')).toBe(`/machines/${M}/s/${SHEET.session}`);
