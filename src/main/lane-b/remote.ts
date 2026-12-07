@@ -1068,15 +1068,16 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
    * of it early, the record seen and not yet decided on (src/endpoint/rl10/members.ts, `#firstSight`). A pane opened on a
    * session just started there meets either; its first read refused for good, the pane read "Couldn’t load this
    * conversation" and drew no turn (e2e:remote's "its turn in A's pane", 2026-12-04 to 07). So a refused history read is
-   * asked again on the record read's steps (./remote-session.ts), while a tab here holds the session and the record read
-   * has neither given it up nor been refused as the person's own grade (board #525's `readRefused`, said at once there).
+   * asked again on the record read's steps (./remote-session.ts), while a tab here holds the session, its stream has not
+   * ended (the record read's ladder spent, or the stream's own refused past its steps, or for any other reason) and its
+   * record read was not refused as the person's own grade (board #525's `readRefused`, said at once there).
    */
   function refusedWhileOpening(link: RemoteLink, app: string, answer: CommandResult<CommandName>): boolean {
     if (answer.ok || (answer.error.issues as { refusal?: unknown } | undefined)?.refusal !== 'grade') return false;
     const held = machines.get(link.machine);
     const lane = held?.link === link ? held.lanes.get(app) : undefined;
     if (lane === undefined || !lane.open || lane.session.standing() === null) return false;
-    return lane.session.state.readRefused !== true && lane.session.state.ended !== 'unplaced';
+    return lane.session.state.readRefused !== true && lane.session.state.ended === null;
   }
 
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {

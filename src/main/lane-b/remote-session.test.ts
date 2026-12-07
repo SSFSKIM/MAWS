@@ -165,13 +165,15 @@ describe('opening', () => {
   });
 
   // The machine's endpoint holds a session closed while it can't yet decide on sminos's first record of it, which a
-  // session just started there meets: a subscription refused `grade` with the record had is subscribed again.
-  it('subscribes again on the record read’s steps when its subscription is refused `grade` with the record had, then ends as any', async () => {
+  // session just started there meets: a run's subscription refused `grade` with the record had, before any was granted,
+  // is subscribed again, the lane awaiting meanwhile.
+  it('subscribes again on the record read’s steps when its first subscription is refused `grade` with the record had, then ends as any', async () => {
     const l = lab();
     l.session.start();
     await vi.advanceTimersByTimeAsync(0);
     l.link.open()[0].sink.ended('grade');
     expect(l.of('remote.session').some((p) => p.stream === 'ended')).toBe(false); // nothing said of the refusal
+    expect(l.session.standing()).toBe('awaiting'); // the machine's round waits for its answer
     await vi.advanceTimersByTimeAsync(499);
     expect(l.link.open()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
@@ -179,10 +181,13 @@ describe('opening', () => {
     sub.sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: statusOf('L1'), queue, pendingItems: [], catalog });
     expect(l.lastState()).toMatchObject({ stream: 'live', reason: null });
-    // granted, the steps start over: a later refusal is asked again from the first
+    expect(l.session.standing()).toBe('quiet');
+    // once one was granted, a `grade` is the machine's word on the session: it ends, its status gone, and asks no more
     sub.sink.ended('grade');
-    await vi.advanceTimersByTimeAsync(500);
-    expect(l.link.open()).toHaveLength(1);
+    expect(l.lastState()).toMatchObject({ stream: 'ended' });
+    expect(l.session.state.status).toBeNull();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(l.link.subs).toHaveLength(2);
 
     // refused at every step: it ends with the machine's reason once they are spent, and asks nothing more
     const m = lab();
@@ -194,6 +199,7 @@ describe('opening', () => {
     }
     m.link.open()[0].sink.ended('grade');
     expect(m.lastState()).toMatchObject({ stream: 'ended' });
+    expect(m.session.standing()).toBe('quiet');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(m.link.subs).toHaveLength(5);
   });
