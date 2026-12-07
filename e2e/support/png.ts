@@ -37,3 +37,32 @@ export function decodePng(png: Buffer): { width: number; height: number; channel
   }
   return { width, height, channels, pixels };
 }
+
+/**
+ * The ink inside `box` (in the picture's pixels, held to the picture): the pixels that differ in some channel by more
+ * than `threshold` from the box's own most common colour, its background. What lies outside the box counts for nothing.
+ */
+export function inkWithin(png: Buffer, box: { x: number; y: number; width: number; height: number }, threshold = 48): number {
+  const { width, height, channels, pixels } = decodePng(png);
+  const [x0, x1] = [Math.max(0, Math.floor(box.x)), Math.min(width, Math.ceil(box.x + box.width))];
+  const [y0, y1] = [Math.max(0, Math.floor(box.y)), Math.min(height, Math.ceil(box.y + box.height))];
+  if (x1 <= x0 || y1 <= y0) return 0;
+  const counts = new Map<number, number>();
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const at = (y * width + x) * channels;
+      const key = (pixels[at]! << 16) | (pixels[at + 1]! << 8) | pixels[at + 2]!;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  const background = [...counts].reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0];
+  const bg = [(background >> 16) & 0xff, (background >> 8) & 0xff, background & 0xff];
+  let ink = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const at = (y * width + x) * channels;
+      if (Math.max(Math.abs(pixels[at]! - bg[0]!), Math.abs(pixels[at + 1]! - bg[1]!), Math.abs(pixels[at + 2]! - bg[2]!)) > threshold) ink++;
+    }
+  }
+  return ink;
+}

@@ -2983,7 +2983,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
     const atOnce = { reading: await frameReading(frame), ink: (await lowestLineInk(frame)).ink };
     await test.info().attach('c9-repick-at-once', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
-    const drawn = await frameDrawn(frame, 'Sidebar picked again');
+    const drawn = await frameDrawn(frame, 'Sidebar picked again', { whole: true });
     await test.info().attach('c9-repick-drawn', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
     test.info().annotations.push({ type: 'C9: a re-picked frame, at once and drawn', description: JSON.stringify({ atOnce, drawn }) });
     // L6: scrolled well away the frame is unmounted, and back it is made again under a new token

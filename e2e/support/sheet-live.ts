@@ -881,7 +881,7 @@ export async function previewsRead(page: Page, root: Locator, id: string, surfac
     const drawn = { height: await height(), color: await frame.contentFrame().locator('body').evaluate((body) => getComputedStyle(body).color) };
     expect(drawn.height, `${label}’s frame grown past its first 16 px`).toBeGreaterThan(16);
     expect(drawn.color, `${label}’s text in the surface’s --fg`).toBe(fg);
-    read[label] = { ...drawn, word: LIVE_HTML.words[label], src: surface === 'app' ? 'maws-artifact token' : 'sealed-frame ticket', whole: await frameDrawn(frame, label) };
+    read[label] = { ...drawn, word: LIVE_HTML.words[label], src: surface === 'app' ? 'maws-artifact token' : 'sealed-frame ticket', whole: await frameDrawn(frame, label, { whole: true }) };
   }
   await card.getByRole('radio', { name: /^Plain/ }).click();
   await expect(preview).toHaveAttribute('data-sheet-preview', 'Plain');
@@ -895,7 +895,7 @@ export async function previewsRead(page: Page, root: Locator, id: string, surfac
 
 /**
  * The scenes' picture of a surface: Columns picked again, as the owner would come back to it, and drawn whole before the
- * picture (`frameDrawn`: its window at its place's height, its lowest line painted); what was read the moment its
+ * picture (`frameDrawn`, whole: scrolled wholly into view, its window at its place's height, its last line painted); what was read the moment its
  * script had written its word, and once drawn, is returned for the run's record.
  */
 export async function columnsPictured(page: Page, card: Locator, path: string): Promise<Record<string, unknown>> {
@@ -903,7 +903,7 @@ export async function columnsPictured(page: Page, card: Locator, path: string): 
   const frame = card.locator('[data-sheet-preview] iframe');
   await expect(frame.contentFrame().locator('#word')).toHaveText(LIVE_HTML.words.Columns, { timeout: 20_000 });
   const atOnce = await frameReading(frame);
-  const drawn = await frameDrawn(frame, 'Columns picked again');
+  const drawn = await frameDrawn(frame, 'Columns picked again', { whole: true }); // the press scrolls its option into view, not the frame under it
   await page.screenshot({ path, animations: 'disabled', caret: 'hide' });
   return { atOnce, drawn };
 }
