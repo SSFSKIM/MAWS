@@ -24,11 +24,11 @@ client whose `ui_attach` names it, which MAWS's does not. On disk, four anonymou
 had no name for (2.1.325's data-flow records, 2.1.337's request route) join its known bookkeeping. The built-in mods'
 floor is 2.1.328: maws-tell's `tool.offer` arrived there, its `tool.run` in 2.1.326.
 The probes on 2.1.337 (70 journals) replay with no unknown or invalid frame and record both new frames on MAWS's launch
-line. The live groups pass but one: 2.1.337 brings a new question in normal use, not a new frame. When another process
-installs a plugin while a session is open, the engine asks the person through canUseTool whether to turn it on
-(`plugin_install_join`, first in 2.1.337). MAWS's plugin sheet installs through the CLI, so after every install
-MAWS's sessions get that question, and it held plugins-live's session. Board ticket 1120 makes MAWS answer it when MAWS
-has already loaded the plugin.
+line. All nine live groups pass on 2.1.337, plugins-live after one fix: 2.1.337 brings a new question in normal use,
+not a new frame. When another process installs a plugin while a session is open, the engine asks the person through
+canUseTool whether to turn it on (`plugin_install_join`, first in 2.1.337). MAWS's plugin sheet installs through the
+CLI, so after every install MAWS's sessions get that question, and it held plugins-live's session. #1121 (master
+2995b2f62, board ticket 1120) makes MAWS answer it when MAWS has already loaded the plugin, and plugins-live then passed.
 
 Method.
   1. The bundle. ~/claude-code-bundle/2.1.337/ was produced as the earlier ones were, with the per-bundle toolchain
@@ -254,13 +254,15 @@ A new question in normal use: plugin_install_join (first in 2.1.337). No new fra
   2.1.336 and 5 and 2 times in 2.1.337.
   In MAWS: the live plugins-live group's step 09 waited for a session with no pending request and met this question
   instead (live-mini.txt). Board ticket 1120 (ux-wave) answers it with "Turn it on", drawing no card, when the session's
-  latest reload already loaded every plugin it names, and draws it otherwise; plugins-live is rerun after it lands.
+  latest reload already loaded every plugin it names, and draws it otherwise. It landed as #1121 (master 2995b2f62), and
+  plugins-live's rerun passed with no join card (live-mini.txt, run 2).
 
-Live (step 5; docs/doperpowers/evidence/p5-e337/live-mini.txt). The nine live groups on the mini at 5d6232530, every
-one on the installed 2.1.337: available-live, tool-time-heavy-live, agents-live (steps i, v, vi and x, the direct tell
-through maws-tell among them; US$0.2253), p1-live (10 passed), plugins-library-live, tools-live, ask-interrupt-live and
-library-live green, no flaky line; plugins-live red at E8 step 09, held by the plugin_install_join question above.
-keep-quit-live no longer exists (P5 O15 M1). plugins-live is rerun alone after board ticket 1120 lands.
+Live (step 5; docs/doperpowers/evidence/p5-e337/live-mini.txt). All nine live groups green on the mini on the installed
+2.1.337, no flaky line. Run 1, at 5d6232530: available-live, tool-time-heavy-live, agents-live (steps i, v, vi and x,
+the direct tell through maws-tell among them; US$0.2253), p1-live (10 passed), plugins-library-live, tools-live,
+ask-interrupt-live and library-live green; plugins-live red at E8 step 09, held by the plugin_install_join question
+above. Run 2, plugins-live alone at 3812e1e6a, after #1121 (master 2995b2f62): 1 passed (1.9 min), step 09 in 4.3 s,
+no join card. keep-quit-live no longer exists (P5 O15 M1).
 
 Tracker rows owned by each engine bump (docs/tech-debt-tracker.md), re-checked against the 2.1.337 bundle:
   P4 (engine pin), mod-control fixtures on 2.1.309 against a tested 2.1.296: closed; the tested version has been newer
@@ -290,7 +292,7 @@ Residue (rows; the architect writes the tracker at landing):
   4. Step 7 is built ("The mod floor", above): below 2.1.328 a session says once that messaging a subagent directly needs
      a newer Claude Code. #1114 is still the question sheet's own part, whose floor the sminos mod sets: 2.1.326 at
      least, by `$.process.hookEnv`.
-  5. MAWS answers plugin_install_join itself when its own reload already loaded the plugin (board ticket 1120); until
-     then a sheet install asks again in every open session, and plugins-live's rerun waits on it.
+  5. Closed: MAWS answers plugin_install_join itself when its own reload already loaded the plugin (#1121, master
+     2995b2f62, board ticket 1120), and plugins-live's rerun passed (live-mini.txt, run 2).
   6. A durable scheduled job stays session-only for a session whose organization the engine cannot tell (an API key);
      MAWS shows the tool's result as the engine words it and says nothing of its own.
