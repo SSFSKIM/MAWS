@@ -602,6 +602,24 @@ describe('the live run’s guard: a bound from the upstream’s count, and the m
     await answer;
   });
 
+  // the re-review: a settle that gives up on a forward still being counted cuts it, and the verdict fails naming it;
+  // its count returning after the run's finish began is refused at its send, never read as closed
+  it('settles a forward from its admission: a settle that times out while it is counted cuts it, halting the run by its name; after a finish its send is refused, not closed', async () => {
+    const up = await slow();
+    const s = await guard(up, 0.1);
+    const answer = post(s, 100, 1_000, true);
+    await until(() => s.requests.length === 1);
+    await s.settle(50);
+    expect(s.halted(), 'the verdict fails, naming the request cut').toMatch(/request 1\b.*cut/);
+    const finishing = s.finish(50);
+    up.count();
+    expect((await answer).status).toBe(400);
+    await finishing;
+    expect(s.requests[0]!.answered).toBe('refused');
+    expect(s.requests[0]!.error).toMatch(/settled its spend/);
+    expect(s.spentUsd(), 'nothing of it was sent').toBe(0);
+  });
+
   it('reads a preflight answered with a JSON null: a 429 is still not run, a 200 books its bound for want of usage', async () => {
     const answering = (status: number) => createServer((req: IncomingMessage, res: ServerResponse) => {
       req.resume();
