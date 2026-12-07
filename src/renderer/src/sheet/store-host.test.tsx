@@ -275,6 +275,21 @@ describe('Take back (clause 11)', () => {
     expect(notes()).toEqual([SHEET_WORDS.notes.tooLate('q4')]);
   });
 
+  it('of one appended, whose retract succeeds before the answer’s own verdict, draws the question open again with no Take back', async () => {
+    const host = mount(() => bodyOf(TWO), { memory: drafted([[CLASH, pick(CLASH)]]) });
+    await press(document.body, 'Send 1 answer');
+    const sent = lineOf(host, 0);
+    host.fixture.fate(answered(host, 0)); // appended; the line's verdict not had yet
+    await settle();
+    await press(cardOf('q4'), 'Take back');
+    host.fixture.fate(answered(host, 1, { [lineOf(host, 1).key]: { verdict: 'retracted', kind: 'retract', at: AT, target: sent.key } }));
+    await settle();
+    const q4 = cardOf('q4');
+    expect(button(q4, 'Take back')).toBeNull();
+    expect(button(q4, 'Edit')).toBeNull();
+    expect(within(q4).getAllByRole('radio').length).toBeGreaterThan(0); // answerable again
+  });
+
   it('works through a store’s host on an answer the copy shows queued: Take back is a retract of its key, and Edit one press of a retract and the new answer', async () => {
     const model = pinModel('answer-applied', 'before')!; // q1 queued under page-0201a001, q2 open
     const host = mount(() => bodyOf(model));
