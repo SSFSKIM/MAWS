@@ -821,6 +821,20 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
     expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
   });
 
+  // The confirming review's P2: an engine that exits on its own (no stop) while an automatic answer is in flight; its
+  // read loop fails the write at stdout's end, before the exit is handled
+  it('an automatic answer still in flight when the engine exits on its own does not reveal the question, nor count it lost', async () => {
+    const { gate } = writeGate();
+    const { transport, lists, events, reload } = await started({ transport: { holdWrite: (f) => (f.type === 'control_response' ? gate : null) } });
+    await reload(['e8-probe@e8-scratch']);
+    transport.push(JOIN_ONE);
+    await tick(); // the answer's write is underway, and never settles
+    transport.exit(1);
+    await tick();
+    expect(everListed(lists, 'join-1')).toBe(false);
+    expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
+  });
+
   // The review's P2: the outgoing host of a handover starts no automatic answer and reveals nothing; the successor's fold
   // lists what is unanswered
   it('frozen for a handover within the grace: this host never draws it, and a reload completion applied after the freeze answers nothing', async () => {

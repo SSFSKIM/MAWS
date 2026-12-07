@@ -2092,6 +2092,9 @@ export class EngineSession {
     // alive (a wedged child), settle the rest as write_failed, so no response row precedes its request row, no out
     // row can follow the exit row, and a wedged child is ended through the ladder instead of holding the session open.
     if (this.frozen) return; // P5 O16 M3b: the stream ended at the detach; the engine runs on for the successor
+    // board ticket 1120 (the confirming review): stdout ended, so nothing more is asked or answered through this process;
+    // a hidden join question stays hidden, even when the writes below fail before the exit is handled
+    this.broker.seal();
     const writer = this.writer;
     if (writer?.busy) {
       let timer: ReturnType<typeof setTimeout> | undefined;
