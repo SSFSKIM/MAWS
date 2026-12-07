@@ -44,7 +44,7 @@
 //          admitted call, none for a refused one.
 //   transport host death: a stand-in host starts the same plan and is SIGKILLed; the lifeline alone ends the group.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'; // P3-F (scalpel-4#2): ChildProcess
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'; // P3-HD M4b: rmSync; acceptance 14: readFileSync
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'; // P3-HD M4b: rmSync
 import { join, resolve } from 'node:path'; // P3-F W-PKG: resolve
 import { test, expect, type TestInfo } from '@playwright/test';
 import type { McpStatusResponse } from '@shared/wire/control';
@@ -867,12 +867,13 @@ async function expectPackagedHost(info: TestInfo, scene: ConnectorScene, directP
   const command = ps(directParent, 'command');
   productionPin(REPO_ROOT, '@modelcontextprotocol/sdk'); // still an exact pin, which the bundled SDK is built from
   const pins = {};
-  const resolution = packagedResolution(executable, scene.userData);
+  // read by the packaged binary: the test runner's Node has no asar support, so its own read of the chunk fails ENOTDIR
+  const resolution = packagedResolution(executable, scene.userData, [SDK_CLIENT]);
   const problems = resolutionProblems(resolution, resources, pins);
   const local = (path: string | null) => (path === null ? null : path.replace(`${resources}/`, '<Resources>/'));
   await evidence(info, 'transition-packaged', {
     supervisor: { pid: directParent, connected: scene.supervisors.has(directParent), command: command.replaceAll(`${resources}/`, '<Resources>/').replaceAll(scene.root, '<scene>') },
-    resolution: { chunk: local(resolution.chunk), required: resolution.required.map(({ specifier, file }) => ({ specifier, file: local(file) })), roots: resolution.roots.map(({ name, version }) => `${name}@${version}`), packages: resolution.packages.length, closure: resolution.packages.map(({ name, version }) => `${name}@${version}`).sort(), missing: resolution.missing, truncated: resolution.truncated },
+    resolution: { chunk: local(resolution.chunk), required: resolution.required.map(({ specifier, file }) => ({ specifier, file: local(file) })), roots: resolution.roots.map(({ name, version }) => `${name}@${version}`), packages: resolution.packages.length, closure: resolution.packages.map(({ name, version }) => `${name}@${version}`).sort(), missing: resolution.missing, truncated: resolution.truncated, carried: resolution.carried },
     pins,
     problems,
   });
@@ -880,8 +881,10 @@ async function expectPackagedHost(info: TestInfo, scene: ConnectorScene, directP
   expect(command, 'that supervisor runs the engine-host chunk from inside this bundle’s app.asar').toContain(`${asar}/`);
   expect(problems, 'whatever the host chunk requires resolves inside the bundle').toEqual([]);
   expect(resolution.required, 'the host chunk requires no package: the SDK is bundled into it').toEqual([]);
-  expect(readFileSync(resolution.chunk!, 'utf8'), 'the host chunk carries the SDK’s client').toContain('class StreamableHTTPClientTransport');
+  expect(resolution.carried, 'the host chunk carries the SDK’s client').toEqual([SDK_CLIENT]);
 }
+
+const SDK_CLIENT = 'class StreamableHTTPClientTransport';
 
 const ONCE_TITLE = 'Signups, once';
 
