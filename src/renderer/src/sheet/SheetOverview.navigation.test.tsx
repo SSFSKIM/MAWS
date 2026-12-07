@@ -68,6 +68,8 @@ function Surface({ address = null }: { address?: string | null }) {
 }
 
 const rows = () => [...document.querySelectorAll<HTMLElement>('li[data-sheet-session]')];
+/** The address the row of `machine`'s record `session` writes on its anchor. */
+const hrefAt = (machine: StoreMachine, session: string) => document.querySelector(`li[data-sheet-machine="${machine.ref}"][data-sheet-session="${session}"] a`)!.getAttribute('href');
 const AUTH = 'Which auth method should the login use?';
 const LAYOUT = 'Which layout should the settings page take';
 
@@ -79,8 +81,9 @@ describe('the overview of two machines, through to the sheet each row opens (cla
       [STUDIO.ref, STUB, 'studio'],
       [LOFT.ref, SESSION, 'loft'],
     ]);
-    const links = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
-    expect(links).toEqual(expect.arrayContaining([hrefOf(SESSION, STUDIO.ref), hrefOf(SESSION, LOFT.ref)]));
+    expect(hrefAt(STUDIO, SESSION)).toBe(`/machines/${STUDIO.ref}/s/${SESSION}`);
+    expect(hrefAt(LOFT, SESSION)).toBe(`/machines/${LOFT.ref}/s/${SESSION}`);
+    expect(hrefAt(STUDIO, STUB)).toBe(`/machines/${STUDIO.ref}/s/${STUB}`);
     fireEvent.click(screen.getByRole('link', { name: /Settings page/ }));
     expect(document.body.textContent).toContain(LAYOUT);
     expect(document.body.textContent).not.toContain(AUTH);
@@ -91,12 +94,17 @@ describe('the overview of two machines, through to the sheet each row opens (cla
     expect(document.body.textContent).not.toContain(LAYOUT);
   });
 
-  it('opens each machine’s sheet from its address alone, as a reload or a kept link does', () => {
-    render(<Surface address={hrefOf(SESSION, LOFT.ref)} />);
-    expect(document.body.textContent).toContain(LAYOUT);
+  it('opens each machine’s sheet from the address its row wrote, alone, as a reload or a kept link does', () => {
+    render(<Surface />);
+    const written = { loft: hrefAt(LOFT, SESSION)!, studio: hrefAt(STUDIO, SESSION)! };
     cleanup();
-    render(<Surface address={hrefOf(SESSION, STUDIO.ref)} />);
+    render(<Surface address={written.loft} />);
+    expect(document.body.textContent).toContain(LAYOUT);
+    expect(document.body.textContent).not.toContain(AUTH);
+    cleanup();
+    render(<Surface address={written.studio} />);
     expect(document.body.textContent).toContain(AUTH);
+    expect(document.body.textContent).not.toContain(LAYOUT);
   });
 
   it('lists a record too large to send by its title, and opens it by its address to say so in the sheet’s place', () => {
@@ -108,7 +116,10 @@ describe('the overview of two machines, through to the sheet each row opens (cla
     expect(view.textContent).toContain('Winter timetable import');
     expect(view.textContent).toContain('Too large to show here. Open it on studio.');
     cleanup();
-    render(<Surface address={hrefOf(STUB, STUDIO.ref)} />);
+    render(<Surface />);
+    const written = hrefAt(STUDIO, STUB)!;
+    cleanup();
+    render(<Surface address={written} />);
     expect(document.querySelector('section[data-sheet-stub]')!.textContent).toContain('Winter timetable import');
   });
 
