@@ -8,19 +8,35 @@
 // Pure: no Node builtin and no DOM, so a page can import it. The keyed digest is synchronous (the kind makes its records
 // in one synchronous step), so it is HMAC over the dependency-free SHA-256 the composer already carries.
 import * as z from 'zod';
-import { STORE_FILE_MAX_BYTES, STORE_RECORD_MAX_FILES, type DeviceClass, type Press, type StoreBytes, type StoreNotice } from 'org-protocol';
+import { isStoreStub, STORE_FILE_MAX_BYTES, STORE_RECORD_MAX_FILES, type DeviceClass, type Press, type StoreBytes, type StoreNotice, type StoreRead } from 'org-protocol';
 import { sha256Bytes } from '@shared/composer/sha256';
+import type { StorePress } from '@shared/store-host/host';
 import { waitingIds } from './cards';
-import { isSheetSession, SheetImageTypeSchema, SheetQuestionSchema, SheetSessionIdSchema, type SheetImageType, type SheetModel, type SheetQuestion } from './model';
-import { pressLineError } from './read';
+import {
+  isSheetSession,
+  SheetImageTypeSchema,
+  SheetQuestionSchema,
+  SheetSentSchema,
+  SheetSessionIdSchema,
+  type SheetBody,
+  type SheetImageType,
+  type SheetLine,
+  type SheetModel,
+  type SheetQuestion,
+  type SheetReference,
+  type SheetSent,
+  type SheetSummary,
+} from './model';
+import { pressLineError, summaryOf as modelSummary } from './read';
+import type { SheetShown } from './store-host';
 import { SEND_MAX_LINES } from './words';
-import { SheetViewItemSchema, SheetViewPageSchema, viewItems, withdrawnOf, type SheetViewItem, type SheetWithdrawn } from './view';
+import { modelOfView, NEUTRAL_DOOR, SheetViewItemSchema, SheetViewPageSchema, viewItems, withdrawnOf, type SheetTooLarge, type SheetViewItem, type SheetWithdrawn } from './view';
 
 export const QUESTION_KIND = 'question'; // STORE_KINDS.question
 /** The revision of what a record holds. In the stamp, so a change of the body's shape reaches a machine that synced before it. */
 export const QUESTION_PROJECTION = 1;
-/** The sheet's set a door must know to take a press. */
-export const QUESTION_DOOR_SET = 4;
+/** The sheet's set a door must know to take a press: the components' own (`./store-host.ts`, H7's `sheetTakes`). */
+export { QUESTION_DOOR_SET } from './store-host';
 
 /** A notice's line: at most this many UTF-16 units (the envelope's guard, `isStoreNotice`). */
 const LINE_MAX = 240;
@@ -265,4 +281,160 @@ export function questionPressError(press: Press): string | null {
   }
   if (press.bytes.some((hash) => !named.has(hash))) return 'every file a press brings is named by a line';
   return null;
+}
+
+// The hosted store's H7, M4 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The sheet's rules for a
+// press and a copy"; S16, S18): a record of the kind as the sheet's components read it, a Send as a press signs it, an
+// overview's row, the records an address names, and a reference's bytes as the viewer takes them. A host runs these;
+// a component imports this module for a type alone.
+
+/**
+ * M4. Each line's verdict the presses hold (`fate.verdicts`, by line key), as the model's `sent` entry: the verdict's own
+ * fields with the line's key, `applied` as `accepted` and any other under its own name, through `SheetSentSchema`; one
+ * that does not parse is left out.
+ */
+export function sentOfVerdicts(presses: readonly StorePress<SheetLine>[]): SheetSent[] {
+  const sent: SheetSent[] = [];
+  for (const { standing } of presses) {
+    if (standing.state !== 'answered' || !('verdicts' in standing)) continue;
+    for (const [key, verdict] of Object.entries(standing.verdicts)) {
+      if (typeof verdict.verdict !== 'string') continue;
+      const read = SheetSentSchema.safeParse({ ...verdict, key, state: verdict.verdict === 'applied' ? 'accepted' : verdict.verdict });
+      if (read.success) sent.push(read.data);
+    }
+  }
+  return sent;
+}
+
+/** One record of kind `question` as the components read it. `session` is the envelope's id, `keeper` the envelope's
+ *  `whose.session`, both there for a stub too. */
+export type CopiedSheet =
+  | { is: 'sheet'; session: string; keeper: string; keeperGen: number; formerKeepers: string[]; fellBack: boolean; model: SheetModel; tooLarge: SheetTooLarge; shown: SheetShown; settling: ReadonlyMap<string, 'applied' | 'other'> }
+  | { is: 'unreadable'; session: string; keeper: string; keeperGen: number }
+  | { is: 'too-large'; session: string; keeper: string; title: string };
+
+/**
+ * A record's body through `QuestionBodySchema`, or `StoreStub` through `isStoreStub`; null: neither. The model is
+ * `modelOfView`'s over the body's items, with `known.sent` from `sentOfVerdicts` of the presses of this record. Where a
+ * line's key has a verdict there, the copy lags the press, and the key is struck wherever the body still carries it: its
+ * queued `sent` entry is left out, and its question's `queued` is cleared unless the verdict is `applied`. `settling`
+ * names, by question id, each question the body still shows queued or hidden under such a key: `applied`, or any other
+ * verdict on a hidden row, whose question the body does not hold to draw; and `applied` each question an applied line
+ * names that the body still shows open with no queue, older than the line's queueing. `shown` is what this body would have the sheet
+ * draw (S16): its keeper and generation, and each open question's revision with the body's digest of it.
+ */
+export function sheetOfRecord(read: Pick<StoreRead, 'envelope' | 'body'>, presses: readonly StorePress<SheetLine>[]): CopiedSheet | null {
+  const { envelope, body } = read;
+  const session = envelope.id;
+  const keeper = envelope.whose.of === 'session' ? envelope.whose.session : session;
+  if (isStoreStub(body)) return { is: 'too-large', session, keeper, title: body.title };
+  const parsed = QuestionBodySchema.safeParse(body);
+  if (!parsed.success) return null;
+  const record = parsed.data;
+  if ('unreadable' in record) return { is: 'unreadable', session, keeper, keeperGen: record.keeperGen };
+  const sent = sentOfVerdicts(presses.filter((press) => press.record === record.session));
+  const decided = new Map(sent.map((entry) => [entry.key, entry.state === 'accepted' ? ('applied' as const) : ('other' as const)]));
+  const settling = new Map<string, 'applied' | 'other'>();
+  const items = record.items.flatMap((item): SheetViewItem[] => {
+    if (item.part === 'sent') return decided.has(item.sent.key) ? [] : [item];
+    if (item.part === 'hidden') {
+      const verdict = decided.get(item.hidden.key);
+      if (verdict !== undefined) settling.set(item.hidden.id, verdict);
+      return [item];
+    }
+    if (item.part !== 'open' || item.question.queued === undefined) return [item];
+    const verdict = decided.get(item.question.queued.key);
+    if (verdict === undefined) return [item];
+    if (verdict === 'applied') {
+      settling.set(item.question.id, 'applied');
+      return [item];
+    }
+    const question = { ...item.question };
+    delete question.queued;
+    return [{ part: 'open', question }];
+  });
+  // A line applied whose question the body still shows open with no queue at all: the copy is older than the line's
+  // queueing, and the card says it is updating all the same (KS11)
+  for (const entry of sent) {
+    if (entry.state !== 'accepted' || !('id' in entry) || settling.has(entry.id)) continue;
+    if (items.some((item) => item.part === 'open' && item.question.id === entry.id && item.question.queued === undefined)) settling.set(entry.id, 'applied');
+  }
+  const made = modelOfView({ session: record.session, exists: true, seq: record.seq, cut: '', items, door: NEUTRAL_DOOR, ...(record.withdrawn === undefined ? {} : { withdrawn: record.withdrawn }) }, { sent, closed: {} })!;
+  const questions: Record<string, { revision: number; digest: string }> = {};
+  for (const question of made.model.open) {
+    const digest = record.digests[question.id];
+    if (digest !== undefined && Object.hasOwn(record.digests, question.id)) questions[question.id] = { revision: question.revision, digest };
+  }
+  return {
+    is: 'sheet',
+    session,
+    keeper,
+    keeperGen: record.keeperGen,
+    formerKeepers: record.formerKeepers,
+    fellBack: record.fellBack === true,
+    model: made.model,
+    tooLarge: made.tooLarge,
+    shown: { keeper: record.keeper, keeperGen: record.keeperGen, questions },
+    settling,
+  };
+}
+
+/**
+ * S16: the lines of one Send as a press signs them: no `by`, `at` or `batch`; an answer's and a dismissal's `bound`
+ * (`id`, `revision`, `digest`) from `shown.questions`, never from a copy read at signing. Null where a line's question is
+ * not there, or where an answer names another revision than the one drawn (the door would refuse it as malformed).
+ */
+export function pressLinesOf(lines: readonly SheetLine[], shown: SheetShown): QuestionPressLine[] | null {
+  const signed: QuestionPressLine[] = [];
+  for (const line of lines) {
+    const rest: Omit<SheetLine, 'by'> & { by?: SheetLine['by'] } = { ...line };
+    delete rest.by;
+    if (line.kind === 'retract') {
+      signed.push(rest);
+      continue;
+    }
+    const id = line.id;
+    const drawn = id !== undefined && Object.hasOwn(shown.questions, id) ? shown.questions[id] : undefined;
+    if (id === undefined || drawn === undefined) return null;
+    if (line.kind === 'answer' && line.revision !== drawn.revision) return null;
+    signed.push({ ...rest, bound: { id, revision: drawn.revision, digest: drawn.digest } });
+  }
+  return signed;
+}
+
+/** An overview's row for a sheet. `title`: the host's, null where it has none. A copy does not say whether a process
+ *  holds the session, so `live` is null; a record that fell back says it moved and names nobody. */
+export function summaryOf(sheet: Extract<CopiedSheet, { is: 'sheet' | 'unreadable' }>, title: string | null): SheetSummary {
+  const keeper = sheet.keeper !== sheet.session && isSheetSession(sheet.keeper) ? { keeper: sheet.keeper } : {};
+  if (sheet.is === 'unreadable') return { session: sheet.session, appSessionId: null, title, live: null, seq: 0, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: true, ...keeper };
+  return { ...modelSummary(sheet.model, { appSessionId: null, title, live: null }), ...keeper, ...(sheet.fellBack ? { moved: true as const } : {}) };
+}
+
+/**
+ * S18: the records of one machine an address's `<id>` (V2) names, by role: the record stored under it; those it keeps
+ * now; those that list it among their former keepers. An address opens `own`, else the first of `keeps`, else the first
+ * of `kept`. A record that keeps itself is `own` alone.
+ */
+export function sheetsAt(sheets: readonly CopiedSheet[], id: string): { own: string | null; keeps: string[]; kept: string[] } {
+  return {
+    own: sheets.find((sheet) => sheet.session === id)?.session ?? null,
+    keeps: sheets.filter((sheet) => sheet.session !== id && sheet.keeper === id).map((sheet) => sheet.session),
+    kept: sheets.filter((sheet) => sheet.is === 'sheet' && sheet.formerKeepers.includes(id)).map((sheet) => sheet.session),
+  };
+}
+
+const IMAGE_BODY_TYPES: ReadonlySet<string> = new Set(SheetImageTypeSchema.options);
+
+/**
+ * A reference's bytes as the viewer takes them, read by the reference's own `kind` and `mediaType` and never by the type
+ * the store served them under (a text comes back as plain bytes): UTF-8 text for `kind: 'text'`; base64 with its
+ * `mediaType` for an image of one of `SheetBody`'s four types; `{ kind: 'gone' }` for any other image, as the door's own
+ * reader answers one.
+ */
+export function bodyOfBytes(reference: SheetReference, bytes: Uint8Array): SheetBody {
+  if (reference.kind === 'text') return { kind: 'text', text: new TextDecoder().decode(bytes) };
+  if (!IMAGE_BODY_TYPES.has(reference.mediaType)) return { kind: 'gone' };
+  let binary = '';
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return { kind: 'image', mediaType: reference.mediaType as SheetImageType, data: btoa(binary) };
 }

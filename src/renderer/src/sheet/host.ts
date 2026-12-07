@@ -29,6 +29,9 @@ export interface SheetHost {
   // MAWS issue 1073: whether the window holds the sheet's session, against whose folder a relative path resolves; false: a
   // relative path link is drawn refused, its title saying so, and an absolute one still opens. Absent: held.
   sessionHeld?: boolean;
+  // The hosted store's H7 (S19): whether the sheet's Markdown draws a closed `mermaid` fence as a diagram. `{ diagrams:
+  // false }`: as code, the diagram's module never requested (a page on Fleet Web's origin). Absent: diagrams draw
+  readonly markdown?: { diagrams: boolean };
   // C9: an address that serves a frame's document as it is handed, under the sealed frame's policy, with its release; one a
   // call, none kept. Absent: this surface runs no HTML preview.
   frame?(document: string): Promise<SealedFrameLoad>;
