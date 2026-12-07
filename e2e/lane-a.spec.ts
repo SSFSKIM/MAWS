@@ -3032,6 +3032,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const frame = card.locator('[data-sheet-preview] iframe');
     const word = frame.contentFrame().locator('#word');
     const rounds: unknown[] = [];
+    // the machine loaded, as a live run's engine and rigs load it: a busy process for each of twice its cores
+    const { spawn } = await import('node:child_process');
+    const { cpus } = await import('node:os');
+    const hogs = Array.from({ length: cpus().length * 2 }, () => spawn(process.execPath, ['-e', 'for (;;) {}'], { stdio: 'ignore' }));
+    try {
     for (let round = 1; round <= 12; round++) {
       for (const label of ['Columns', 'Cards'] as const) {
         await card.getByRole('radio', { name: new RegExp(`^${label}`) }).click();
@@ -3040,15 +3045,16 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       }
       await card.getByRole('radio', { name: /^Plain/ }).click();
       await expect(frame).toHaveCount(0);
-      const rate = round <= 4 ? 4 : round <= 8 ? 10 : 20;
+      const rate = round <= 8 ? 1 : 4;
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Emulation.setCPUThrottlingRate', { rate });
       await card.getByRole('radio', { name: /^Columns/ }).click();
       const t0 = Date.now();
-      const how = `tight-x${rate}`;
+      const how = `hogs-x${rate}`;
       while ((await word.textContent({ timeout: 50 }).catch(() => null)) !== LIVE_HTML.words.Columns);
       const seen = Date.now() - t0;
       const first = await frameReading(frame);
+      const inkAtOnce = await lowestLineInk(frame);
       const shot = await page.screenshot({ animations: 'disabled', caret: 'hide' });
       const afterShot = { t: Date.now() - t0, ...(await frameReading(frame)) };
       const line: unknown[] = [];
@@ -3064,9 +3070,12 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       const drawn = await frameDrawn(frame, 'Columns again');
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
       await cdp.detach();
-      const odd = !(first.inner === first.place && first.place === first.content) || ink.ink < 20;
+      const odd = !(first.inner === first.place && first.place === first.content) || inkAtOnce.ink < 20;
       if (odd || round <= 2) await test.info().attach(`live-repick-${round}-${how}-${odd ? 'ODD' : 'ok'}`, { body: shot, contentType: 'image/png' });
-      rounds.push({ round, how, seen, first, afterShot, line, ink: ink.ink, inkT, drawn });
+      rounds.push({ round, how, seen, first, inkAtOnce: inkAtOnce.ink, afterShot, line, ink: ink.ink, inkT, drawn });
+    }
+    } finally {
+      for (const hog of hogs) hog.kill('SIGKILL');
     }
     console.log(`THROWAWAY live rounds ${JSON.stringify(rounds)}`);
     expect(false, 'THROWAWAY: fail to upload the evidence').toBe(true);
