@@ -46,8 +46,9 @@
 // `open`, and the directory is swept at the first `open`, at a change of enrollment and at the stop. The Task Board's B9
 // (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): a record's bytes name its task's linked
 // copies after its files, and the held read keeps, for each id it admitted, which of the source's two reads gives its
-// bytes: `file` for a type among the seven (an attached file, and a linked picture or recording, which the file's road
-// serves, N18), `linked` for any other (a linked copy of text or of another kind). `open` chooses once, before its pages.
+// bytes, by where the id came from and never by the type an entry claims: `linked` for one a `links` record named, of a
+// kind outside the seven (a linked copy of text or of another kind); `file` for every other, a `files` entry whatever its
+// type and a linked picture or recording, which the file's road serves (N18). `open` chooses once, before its pages.
 //
 // **A press** (T7, M4) is one act on one task, its line the door's exactly. `admit` reads the press's shape, the door's
 // version and nothing the press did not sign but the board: it prepares the held read where the present is not the one
@@ -391,7 +392,12 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       const record = taskRecord(printed, task, wakes, whole.set);
       ids.add(task.id);
       if (record.envelope.lapses !== null) lapses.set(task.id, Date.parse(record.envelope.lapses));
-      for (const file of task.files) if (!files.has(file.sha256)) files.set(file.sha256, isAttachedKind(file.type) ? 'file' : 'linked');
+      // B9 (J11): `linked` only for an id a `links` record of some task named, of a kind outside the seven; a `files`
+      // entry, whatever type it claims, is read by `file`, which refuses bytes of none of the seven
+      for (const file of task.files) {
+        if (task.linked.includes(file.sha256) && !isAttachedKind(file.type)) files.set(file.sha256, 'linked');
+        else if (!files.has(file.sha256)) files.set(file.sha256, 'file');
+      }
       if (task.closedAt === null) open.push(record);
       else closed.push({ at: task.closedAt, record });
     }

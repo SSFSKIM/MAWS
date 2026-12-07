@@ -186,6 +186,7 @@ describe('taskRecord (T3)', () => {
   it('names a linked copy whose bytes a file already names, and one linked twice, once (J11)', () => {
     const printed = { ...OPEN_BLOCKING, files: [file(1)], links: [link(1, 'image/png'), link(30), link(30)], comments: [agentComment(2, { files: [], links: [link(30)] })] };
     expect(read(printed, SET_LINKS).files).toEqual([bytesOf(1), linkedBytes(30)]);
+    expect(read(printed, SET_LINKS).linked).toEqual([fileId(30)]); // the file's id came from `files`, whatever a link says of it
   });
 
   it('counts linked copies toward the 64 after the files, the rest in `more` (J11)', () => {
@@ -330,7 +331,7 @@ describe('the notice (T5)', () => {
 
 describe('readStoreTask', () => {
   it('reads what the kind needs of a task, and the sessions it names as its own', () => {
-    expect(read(LIST.tasks![1]!)).toEqual({ id: 't2', open: true, state: 'open', blocking: false, title: 'Rotate the signing key', opening: 1, closedAt: null, deferred: false, asker: '5eed0000-0000-4000-8000-0000000000a9', target: '5eed0000-0000-4000-8000-0000000000a2', authors: ['5eed0000-0000-4000-8000-0000000000a2', '5eed0000-0000-4000-8000-0000000000a9'], files: [], more: 0 });
+    expect(read(LIST.tasks![1]!)).toEqual({ id: 't2', open: true, state: 'open', blocking: false, title: 'Rotate the signing key', opening: 1, closedAt: null, deferred: false, asker: '5eed0000-0000-4000-8000-0000000000a9', target: '5eed0000-0000-4000-8000-0000000000a2', authors: ['5eed0000-0000-4000-8000-0000000000a2', '5eed0000-0000-4000-8000-0000000000a9'], files: [], more: 0, linked: [] });
     expect(read(CLOSED_WITH_FILES)).toMatchObject({ open: false, state: 'done', closedAt: '2026-11-27T16:15:00.000Z', opening: 2 });
   });
 

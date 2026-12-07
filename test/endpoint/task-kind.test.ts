@@ -638,6 +638,18 @@ describe('open (T8, up)', () => {
     expect([w.source.calls.linked, w.source.calls.file, pages]).toEqual([3, 1, [0]]); // a linked picture goes by the file's road
   });
 
+  it('reads a `files` entry by `file` whatever type it claims: only a `links` record selects `linked` (B9, J11)', async () => {
+    const w = world();
+    w.source.set = SET_LINKS;
+    const text = Buffer.from('a kept log, no task links it');
+    w.source.linkedCopies.set(fileIdOf(text), text); // the copy the store keeps for its day
+    const forged = { id: fileIdOf(text), kind: 'text/plain', bytes: text.length, name: 'run.log' }; // a damaged `files` entry
+    w.source.tasks = [{ ...printed(1, { asker: sid(1) }), files: [forged] }];
+    await read(w.kind);
+    expect(await w.kind.open(fileIdOf(text) as never)).toBeNull(); // `file` holds no such file
+    expect([w.source.calls.linked, w.source.calls.file]).toEqual([0, 1]);
+  });
+
   it('names no linked copy, and opens none, from a reader before the links’ version (B9, J11)', async () => {
     const w = world();
     w.source.set = SET_LINKS - 1;

@@ -52,6 +52,8 @@ export type StoreTask = {
   authors: string[] | null;
   files: StoreBytes[]; // T3: none below TASK_FILES_SET; else once by id, in order, at most 64; B9: the linked copies after the files, from SET_LINKS
   more: number; // files and linked copies named past 64
+  /** B9 (J11): the ids of `files` that a `links` record named and no `files` entry did, the only ones read as linked copies. */
+  linked: string[];
 };
 
 type Obj = Record<string, unknown>;
@@ -102,7 +104,7 @@ function linksOf(holder: Obj): StoreBytes[] {
  * task's own, then each comment's from the newest back, an id already named (a file of the same bytes, a copy linked
  * twice) not named again; an entry that does not read is passed over and fails nothing.
  */
-function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[], set: number | null): StoreBytes[] | null {
+function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[], set: number | null): { files: StoreBytes[]; linked: Set<string> } | null {
   const seqOf = (holder: Obj) => (typeof holder.seq === 'number' ? holder.seq : 0);
   const holders = [task, ...[...comments, ...outcomes].sort((a, b) => seqOf(b) - seqOf(a))];
   const seen = new Set<string>();
@@ -117,8 +119,14 @@ function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[], set: number | n
     if (files === null) return null;
     files.forEach(add);
   }
-  if (setTakesLinks(set ?? undefined)) for (const holder of [task, ...[...comments].sort((a, b) => seqOf(b) - seqOf(a))]) linksOf(holder).forEach(add);
-  return out;
+  const linked = new Set<string>(); // the ids a `links` record named first: where each entry came from, never its type
+  if (setTakesLinks(set ?? undefined))
+    for (const holder of [task, ...[...comments].sort((a, b) => seqOf(b) - seqOf(a))])
+      for (const bytes of linksOf(holder)) {
+        if (!seen.has(bytes.sha256)) linked.add(bytes.sha256);
+        add(bytes);
+      }
+  return { files: out, linked };
 }
 
 /**
@@ -172,10 +180,11 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
   const undone = reopens.filter((reopen) => isObj(reopen.was) && reopen.was.how === 'done').length;
 
   let files: StoreBytes[] = [];
+  let linked = new Set<string>();
   if (set !== null && set >= TASK_FILES_SET) {
     const named = namedFiles(printed, comments, outcomes, set);
     if (named === null) return null;
-    files = named;
+    ({ files, linked } = named);
   }
   return {
     id,
@@ -191,6 +200,7 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
     authors,
     files: files.slice(0, STORE_RECORD_MAX_FILES),
     more: Math.max(0, files.length - STORE_RECORD_MAX_FILES),
+    linked: files.slice(0, STORE_RECORD_MAX_FILES).filter((file) => linked.has(file.sha256)).map((file) => file.sha256),
   };
 }
 

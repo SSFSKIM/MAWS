@@ -990,6 +990,40 @@ describe('a linked copy’s read (J9)', () => {
     expect(linkedPages).toEqual([]);
   });
 
+  it('is 503, not 404, when one list could not be read and the other does not name the copy; served where the other names it', async () => {
+    linkedHeld.set(ID, { kind: 'text/plain', bytes: Buffer.from('a report') });
+    const failed: BoardRead = { ok: false, why: 'failed', detail: 'sminos did not answer in time.' };
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    for (const [open, closed] of [[failed, naming([withLinks(['cd'.repeat(32)])])], [naming([]), failed]] as [BoardRead, BoardRead][]) {
+      openRead = open;
+      closedRead = closed;
+      const answer = await linkedRead(port, ID, [bearer(browser.credential)]);
+      expect([answer.status, jsonOf(answer)]).toEqual([503, { why: 'failed' }]); // an absence not confirmed is no `gone`
+    }
+    expect(linkedPages).toEqual([]);
+    openRead = failed;
+    closedRead = naming([withLinks([ID], true)]);
+    const served = await linkedRead(port, ID, [bearer(browser.credential)]);
+    expect([served.status, served.body.toString()]).toEqual([200, 'a report']);
+  });
+
+  it('answers an empty copy, a text of no bytes, with its length 0 and the response ended', async () => {
+    linkedHeld.set(ID, { kind: 'text/plain', bytes: Buffer.alloc(0) });
+    openRead = naming([withLinks([ID])]);
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const answer = await linkedRead(port, ID, [bearer(browser.credential)]);
+    expect(answer.status).toBe(200);
+    expect(answer.headers['content-length']).toEqual(['0']);
+    expect(answer.headers['content-type']).toEqual(['application/octet-stream']);
+    expect(answer.body.length).toBe(0);
+    expect(linkedPages.map(({ offset }) => offset)).toEqual([0]);
+    expect(unreleased()).toBe(0);
+  });
+
   it('is 404 for a copy whose size passes its kind’s bound, no byte of it written', async () => {
     linkedHeld.set(ID, { kind: 'text/plain', bytes: Buffer.from('x'), size: LINKED_MAX + 1 });
     linkedHeld.set('cd'.repeat(32), { kind: 'video/mp4', bytes: Buffer.from('x'), size: VIDEO_MAX + 1 });

@@ -6,9 +6,11 @@
 //   scripts/ci-gate.sh <head> --live --gates e2e:board-app-live --runner macos --evidence
 //
 // and skipped unless MAWS_LIVE is 1. Its dry run, under BOARD_APP_DRY=1, spends nothing, so a run that is not live takes
-// it (gate.yml's DRY_E2E), on the same Mac, the variable given its job by the launcher (CI-opt's manual gate:
-// `--gates e2e:board-app-live --e2e-script e2e:board-app-live --e2e-env 'BOARD_APP_DRY=1'`, without --live); a run with
-// neither variable, or with both, is refused by board-live.config.ts, since it would pass having run nothing.
+// it (gate.yml's DRY_E2E), on the same Mac, the variable given its job by gate.yml for a run that is not live (the plain
+// route, `scripts/ci-gate.sh <sha> --gates e2e:board-live,e2e:board-app-live --runner macos --evidence`) or by the
+// launcher (CI-opt's manual gate: `--gates e2e:board-app-live --e2e-script e2e:board-app-live --e2e-env
+// 'BOARD_APP_DRY=1'`, without --live); a run with neither variable, or with both, is refused by board-live.config.ts,
+// since it would pass having run nothing.
 //
 // The dry run is the paid run with its model's replies scripted: every step, every session started in the app, every
 // check of the started processes, the hooks, the door, the waker's starts and tells, and the teardown run as they run
