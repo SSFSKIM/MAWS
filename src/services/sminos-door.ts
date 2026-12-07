@@ -14,8 +14,8 @@
 // press is admitted again against the door there now.
 //
 // Absence is told from what could not be read (`Found`): a door's `none` can end a press (`old-door`), so it is said
-// only where nothing is installed for certain, or where `--set` exits 2; an installation that could not be read is
-// `unknown` to the words door, a wait (the channel door keeps FV2's `none`, `DoorSpec.unreadable`).
+// only where nothing is installed for certain, or where `--set` exits 2; an installation that could not be read (a
+// registry torn mid-write by a plugin update, a path that does not resolve) is `unknown`, a wait, at every door.
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { locateCommand, sminosToken, type LocateDeps } from './sheet/locate';
@@ -36,12 +36,8 @@ export interface SminosDoorDeps {
   log?: (line: string) => void;
 }
 
-/**
- * Which door: its verb (`['channel', 'act']`), the name its `--set` line gives (`door`), the log's label, and its bounds.
- * `unreadable`: what `doorSet` answers where the installation could not be read (`Found`'s `unreadable`); the words door
- * waits (`unknown`), the channel door keeps FV2's `none`.
- */
-export type DoorSpec = { verb: readonly [string, string]; name: string; label: string; actMs: number; setMs: number; unreadable: 'unknown' | 'none' };
+/** Which door: its verb (`['channel', 'act']`), the name its `--set` line gives (`door`), the log's label, and its bounds. */
+export type DoorSpec = { verb: readonly [string, string]; name: string; label: string; actMs: number; setMs: number };
 
 export type Located = { path: string; env: Record<string, string>; token: string };
 /**
@@ -148,7 +144,7 @@ export function sminosDoor(deps: SminosDoorDeps, door: DoorSpec): SminosDoor {
       try {
         const found = await find();
         if (found.is === 'unknown') return { is: 'unknown' };
-        if (found.is === 'none' || (found.is === 'unreadable' && door.unreadable === 'none')) return { is: 'none', token: NOT_INSTALLED };
+        if (found.is === 'none') return { is: 'none', token: NOT_INSTALLED };
         if (found.is === 'unreadable') {
           log(`${door.label}: ${setCommand} not run: the installed sminos could not be read`);
           return { is: 'unknown' };

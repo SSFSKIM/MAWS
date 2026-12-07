@@ -34,8 +34,7 @@ const isObj = (value: unknown): value is Record<string, unknown> => typeof value
 export function createChannelsService(deps: ChannelsServiceDeps): ChannelsService {
   const timing = { showMs: FLEET_TIMING.showMs, actMs: FLEET_TIMING.actMs, setMs: FLEET_TIMING.setMs, ...deps.timing };
   const log = deps.log ?? (() => {});
-  // FV2's mapping kept: an installation that could not be read is no door (`none`), as before the runner was shared
-  const door = sminosDoor(deps, { verb: ['channel', 'act'], name: 'channel-act', label: 'channels', actMs: timing.actMs, setMs: timing.setMs, unreadable: 'none' });
+  const door = sminosDoor(deps, { verb: ['channel', 'act'], name: 'channel-act', label: 'channels', actMs: timing.actMs, setMs: timing.setMs });
 
   return {
     async show(id) {

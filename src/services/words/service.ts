@@ -30,7 +30,7 @@ export interface WordsServiceDeps extends SminosDoorDeps {
 export function createWordsService(deps: WordsServiceDeps): WordsService {
   const timing = { ...WORDS_TIMING, ...deps.timing };
   // an installation that could not be read is a wait, never `old-door`: that refusal ends the press
-  const door = sminosDoor(deps, { verb: ['words', 'act'], name: 'words', label: 'words', actMs: timing.actMs, setMs: timing.setMs, unreadable: 'unknown' });
+  const door = sminosDoor(deps, { verb: ['words', 'act'], name: 'words', label: 'words', actMs: timing.actMs, setMs: timing.setMs });
   return {
     act: (line, token, stands) => door.act(line, token, stands),
     doorSet: () => door.doorSet(),
