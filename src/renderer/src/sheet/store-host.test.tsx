@@ -182,11 +182,12 @@ describe('a Send on a store’s host (clause 11, S16)', () => {
     const loft = storeSheetHost();
     const copied = sheetOfRecord(readOf(bodyOf(TWO)), []);
     if (copied?.is !== 'sheet') throw new Error('the record is no sheet');
+    const { model, shown } = copied;
     const later: ((memory: SheetMemory) => SheetMemory)[] = [];
     function Two() {
       const [studioMemory, setFirst] = useState(drafted([[CLASH, pick(CLASH)]]));
       const [second, setSecond] = useState(drafted([[CLASH, pick(CLASH)]]));
-      const common = { model: copied!.model, shown: copied!.shown, copy: fresh(), presses: [] } as const;
+      const common = { model, shown, copy: fresh(), presses: [] } as const;
       return (
         <>
           <button type="button" onClick={() => setFirst((memory) => later.splice(0).reduce((next, update) => update(next), memory))}>

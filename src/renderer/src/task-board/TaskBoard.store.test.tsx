@@ -192,11 +192,11 @@ describe('a waiting press (S5, S6; clause 4)', () => {
     await pressAct('Done');
     const line = host.pressed[0]!;
     // another page's press of the same task, refused, folds at once
-    act(() => host.read({ fate: { key: 'press-elsewhere', state: 'answered', at: ago(1000), refusal: 'read-only' }, record: 't7', recorded: ago(2000), lines: [{ ...line, key: '00000000-0000-4000-8000-0000000000ee', text: 'from elsewhere' }] }));
+    act(() => host.read({ fate: { key: 'press-elsewhere', state: 'answered', at: ago(1000), refusal: 'read-only' }, kind: 'task', record: 't7', recorded: ago(2000), lines: [{ ...line, key: '00000000-0000-4000-8000-0000000000ee' }] }));
     await redraw();
     expect(kept.get().presses).toEqual({ [pressMark(STUDIO.ref, 'press-elsewhere')]: 'folded' });
     // this press's refusal reaches the copy while its call is still out: not folded yet
-    const fast: StorePressView = { fate: { key: 'press-fast', state: 'answered', at: ago(1000), refusal: 'read-only' }, record: 't7', recorded: ago(1000), lines: [line] };
+    const fast: StorePressView = { fate: { key: 'press-fast', state: 'answered', at: ago(1000), refusal: 'read-only' }, kind: 'task', record: 't7', recorded: ago(1000), lines: [line] };
     act(() => host.read(fast));
     await redraw();
     expect(kept.get().presses?.[pressMark(STUDIO.ref, 'press-fast')]).toBeUndefined();
