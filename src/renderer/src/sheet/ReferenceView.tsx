@@ -18,7 +18,7 @@ import type { RemoteSheetBody } from '@shared/sheet/view';
 import { AttachedFile } from '../attached-files';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
-import { attachedOf, useFilesGeneration } from './files';
+import { attachedOf, useSheetFiles } from './files';
 import type { SheetHost } from './host';
 import { Chevron, OpenIcon } from './icons';
 
@@ -67,7 +67,7 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
   const [loaded, setLoaded] = useState<{ sha256: string; body: RemoteSheetBody } | null>(null);
   const body = loaded?.sha256 === reference.sha256 ? loaded.body : null; // a body is its capture's alone
   const [asked, setAsked] = useState(false);
-  const generation = useFilesGeneration();
+  const { generation, idOf } = useSheetFiles();
   const video = reference.kind === 'video';
   // the part draws a video always, and a picture where the surface reads files; null: the row's body is `body`'s
   const part = video ? reference.mediaType : fileHost === null ? null : placedKindOf(reference);
@@ -116,7 +116,7 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
       {open &&
         (part !== null ? (
           <div className="pl-[18px]" data-reference-body={video ? 'video' : 'image'}>
-            <AttachedFile key={generation} file={attachedOf(reference, part)} host={fileHost} as="placed" {...(!video && { alt: reference.path })} words={SHEET_WORDS.files} />
+            <AttachedFile key={generation} file={attachedOf(reference, part, idOf(reference.sha256))} host={fileHost} as="placed" {...(!video && { alt: reference.path })} words={SHEET_WORDS.files} />
           </div>
         ) : reference.kind === 'video' ? null : (
           <Body body={body} reference={reference} />

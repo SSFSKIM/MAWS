@@ -139,9 +139,12 @@ export const LIVE_VIDEO = (() => {
   return { alt, header, question, context, prompt, refusals };
 })();
 
-/** An engine's build, from what its `--version` printed (`2.1.337 (Claude Code)`), or null. */
+/**
+ * An engine's build, from what its `--version` printed (`2.1.337 (Claude Code)`): its first word whole, as the plugin
+ * compares `$.session.version()`'s version whole, so `2.1.337-rc.1` is that build and not 2.1.337; null where it printed none.
+ */
 export function engineBuildOf(printed: string): string | null {
-  return /^\s*(\d+\.\d+\.\d+)\b/.exec(printed)?.[1] ?? null;
+  return /^\s*(\S+)/.exec(printed)?.[1] ?? null;
 }
 
 /**
@@ -165,18 +168,23 @@ export class NotRun extends Error {
   override name = 'NotRun';
 }
 
-const versionOf = (engine: string): string => spawnSync(engine, ['--version'], { encoding: 'utf8', timeout: 60_000 }).stdout ?? '';
+// What the engine's `--version` printed, or null where it did not run to a clean exit (not found, killed, a failing status)
+const versionOf = (engine: string): string | null => {
+  const run = spawnSync(engine, ['--version'], { encoding: 'utf8', timeout: 60_000 });
+  return run.error === undefined && run.status === 0 ? run.stdout : null;
+};
 
 /**
  * The scene's engine and the released plugin, read before anything is paid for (M8): the engine's build must be one
  * the plugin's `VIDEO_ROUTE_BUILDS` names, or the plugin refuses every recording (V18), and the plugin must state the
  * reason it refuses a recording outside the session's folders, which the scene asserts. Throws NotRun otherwise.
  */
-export function videoGate(engine: string, plugin: string, version: (engine: string) => string = versionOf): { build: string; builds: string[]; outside: string } {
+export function videoGate(engine: string, plugin: string, version: (engine: string) => string | null = versionOf): { build: string; builds: string[]; outside: string } {
   const printed = version(engine);
-  const build = engineBuildOf(printed);
   const { builds, outside } = routeOf(plugin);
   if (builds.length === 0) throw new NotRun(`not run, nothing spent: ${join(plugin, ROUTE_MODULE)} names no VIDEO_ROUTE_BUILDS (not a plugin released with Track V)`);
+  if (printed === null) throw new NotRun(`not run, nothing spent: ${engine} --version failed (not found, killed, or a failing status); VIDEO_ROUTE_BUILDS ${builds.join(', ')}`);
+  const build = engineBuildOf(printed);
   if (build === null) throw new NotRun(`not run, nothing spent: ${engine} printed no build to --version (${JSON.stringify(printed.trim().slice(0, 200))}); VIDEO_ROUTE_BUILDS ${builds.join(', ')}`);
   if (!builds.includes(build)) throw new NotRun(`not run, nothing spent: the engine's build ${build} is not one the plugin's VIDEO_ROUTE_BUILDS names (${builds.join(', ')}), so the plugin would refuse every recording`);
   if (outside === null) throw new NotRun(`not run, nothing spent: ${join(plugin, ROUTE_MODULE)} states no VIDEO_REFUSED.outside, the reason the scene asserts`);
@@ -229,7 +237,7 @@ export interface VideoSetup {
 }
 
 /** The gate first (NotRun writes nothing), then the files, then the two prompts. */
-export function videoSetup(input: { engine: string; plugin: string; work: string; outsideDir: string; tool: string; version?: (engine: string) => string }): VideoSetup {
+export function videoSetup(input: { engine: string; plugin: string; work: string; outsideDir: string; tool: string; version?: (engine: string) => string | null }): VideoSetup {
   const gate = videoGate(input.engine, input.plugin, input.version);
   const files = writeVideoFiles(input.work, input.outsideDir);
   return { build: gate.build, builds: gate.builds, outsideClause: gate.outside, files, ask: LIVE_VIDEO.prompt(input.tool), refuse: LIVE_VIDEO.refusals(input.tool, files.outside) };

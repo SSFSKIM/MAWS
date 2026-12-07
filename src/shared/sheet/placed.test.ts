@@ -38,6 +38,15 @@ describe('placedOf', () => {
     expect(placedOf('././recordings/run.mp4', FILES)).toBeNull();
   });
 
+  it('names a file whose stored path keeps a leading `./`, by its path as written, without the `./`, or by its name', () => {
+    const dotted = video('./recordings/run.webm', 'f', 3, 'video/webm');
+    const files = [...FILES, dotted];
+    expect(placedOf('./recordings/run.webm', files)).toBe(dotted);
+    expect(placedOf('recordings/run.webm', files)).toBe(dotted);
+    expect(placedOf('run.webm', files)).toBe(dotted);
+    expect(placedOf('././recordings/run.webm', files)).toBeNull();
+  });
+
   it('names, by a destination with no `/`, the one file whose path ends in it as its last part', () => {
     expect(placedOf('run.mp4', FILES)).toBe(RUN);
     expect(placedOf('login%20shot.png', FILES)).toBe(SHOT);

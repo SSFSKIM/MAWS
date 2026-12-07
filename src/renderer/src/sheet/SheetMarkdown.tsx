@@ -33,7 +33,7 @@ import { Markdown } from '../transcript/view/markdown/Markdown';
 import { pathOf as transcriptPathOf, TranscriptLink } from '../transcript/view/markdown/Link';
 import { OwnTranscriptActionsProvider, type TranscriptActions } from '../transcript/view/context';
 import { SHEET_WORDS as W } from './copy';
-import { attachedOf, useFilesGeneration } from './files';
+import { attachedOf, useSheetFiles } from './files';
 import type { SheetHost } from './host';
 import { fileKeyOf, filesKeyOf, placedInkFor, SHEET_FILE_PROP } from './placed-ink';
 import { Tip } from '../ui/tip';
@@ -127,7 +127,7 @@ const LinkScopeContext = createContext<LinkScope | null>(null);
 // card's generation of files, so a revised question's file starts afresh with the scope's new reads (E12)
 function Placed({ file, alt }: { file: SheetFile; alt: string }) {
   const scope = useContext(LinkScopeContext)!;
-  const generation = useFilesGeneration();
+  const { generation, idOf } = useSheetFiles();
   const { placed } = scope;
   const key = fileKeyOf(file);
   useLayoutEffect(() => {
@@ -135,7 +135,8 @@ function Placed({ file, alt }: { file: SheetFile; alt: string }) {
     return () => placed.remove(key);
   }, [placed, key]);
   const kind = placedKindOf(file)!;
-  const record = useMemo(() => attachedOf(file, kind), [file, kind]);
+  const id = idOf(file.sha256);
+  const record = useMemo(() => attachedOf(file, kind, id), [file, kind, id]);
   return <AttachedFile key={generation} file={record} host={scope.fileHost} as="placed" alt={alt} words={W.files} />;
 }
 

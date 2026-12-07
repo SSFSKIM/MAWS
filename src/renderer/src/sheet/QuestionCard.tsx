@@ -32,7 +32,7 @@ import { AttachedFileScope } from '../attached-files';
 import { CardButton } from '../request-card/controls';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
-import { FilesGenerationProvider, useSheetFileHost } from './files';
+import { SheetFilesProvider, useCardFiles } from './files';
 import type { SheetHost } from './host';
 import { Chevron, CloseIcon } from './icons';
 import { fileKeyOf, filesKeyOf } from './placed-ink';
@@ -165,7 +165,7 @@ function Note({ tone, children }: { tone: 'warning' | 'neutral'; children: React
 // C9's E7: a link to a file the context placed brings the drawn file into view and gives it the focus: its first control
 // (a picture's press, a video's tile or player), or the drawn file itself where it has none (a picture still loading)
 function showPlaced(box: HTMLElement | null, sha256: string): void {
-  const drawn = box?.querySelector<HTMLElement>(`[data-attached-file="${sha256}"][data-attached-as="placed"]`);
+  const drawn = box?.querySelector<HTMLElement>(`[data-attached-file^="${sha256}"][data-attached-as="placed"]`); // its hash, or a retry's id (`useCardFiles`)
   if (drawn === null || drawn === undefined) return;
   drawn.scrollIntoView({ block: 'nearest' });
   const control = drawn.querySelector<HTMLElement>('button, video, [tabindex]');
@@ -174,6 +174,18 @@ function showPlaced(box: HTMLElement | null, sha256: string): void {
     drawn.tabIndex = -1;
     drawn.focus();
   }
+}
+
+// Each of the question's files' identity as a row: what it captured (`fileKeyOf`, and a text's range), and its turn
+// among files captured alike, so a row's state follows its file and not its place in the list
+function rowIdsOf(files: readonly SheetFile[]): string[] {
+  const seen = new Map<string, number>();
+  return files.map((file) => {
+    const captured = `${fileKeyOf(file)}\u0000${file.kind === 'text' ? `${file.startLine}:${file.numLines}` : ''}`;
+    const n = seen.get(captured) ?? 0;
+    seen.set(captured, n + 1);
+    return `${captured}#${n}`;
+  });
 }
 
 // The card the side sheet opens at shows where the keyboard is (L5): the app's focus outline on the root whenever the
@@ -214,7 +226,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   const [focused, setFocused] = useState<string | null>(null);
   const [held, setHeld] = useState<string | null>(null); // C9's E10: the option whose preview holds the focus
   const place = useRef<HTMLDivElement>(null); // the preview's box
-  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set()); // files open, by their place among the question's files (two may share a hash)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // files open, by the captured file's identity (`rowIdsOf`), so a revise that drops one opens no other
   // C9's E7: the files the context's drawing placed (by `fileKeyOf`), for what decided it: the context and its files
   const [placedIn, setPlacedIn] = useState<{ key: string; placed: ReadonlySet<string> } | null>(null);
   const contextBox = useRef<HTMLDivElement>(null);
@@ -288,7 +300,10 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   // MAWS issue 1073: a subagent's path links stand in its text, in the conversation the sheet is of
   const asker = question.asker === 'main' ? {} : { agent: question.asker.agentId, conversation: session };
   const files = useMemo(() => filesOf(question), [question]);
-  const fileHost = useSheetFileHost(host, session);
+  const rowIds = useMemo(() => rowIdsOf(files), [files]);
+  // E12: one scope of files a card, by the question's id and revision; its grant the generation the parts are keyed by
+  const grant = `${session}/${question.id}@${question.revision}`;
+  const { fileHost, files: cardFiles } = useCardFiles(host, session, grant, question);
   const hasContext = question.context !== undefined && question.context !== '';
   // what decides the context's placement: a question refreshed with the same context and files keeps its report, and its rows
   const placement = hasContext ? `${question.context}\u0002${filesKeyOf(files)}` : null;
@@ -306,13 +321,13 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
       return;
     }
     const at = files.indexOf(reference);
-    if (at >= 0) setOpened((was) => new Set(was).add(at));
+    if (at >= 0) setOpened((was) => new Set(was).add(rowIds[at]!));
   };
-  const setReference = (at: number, open: boolean) =>
+  const setReference = (row: string, open: boolean) =>
     setOpened((was) => {
       const next = new Set(was);
-      if (open) next.add(at);
-      else next.delete(at);
+      if (open) next.add(row);
+      else next.delete(row);
       return next;
     });
 
@@ -412,8 +427,8 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
       {listed !== null && listed.length > 0 && (
         <div className="flex min-w-0 flex-col gap-0.5">
           {listed.map((file) => {
-            const at = files.indexOf(file);
-            return <ReferenceView key={`${at}:${file.sha256}`} session={session} reference={file} host={host} fileHost={fileHost} open={opened.has(at)} onOpenChange={(open) => setReference(at, open)} />;
+            const row = rowIds[files.indexOf(file)]!;
+            return <ReferenceView key={row} session={session} reference={file} host={host} fileHost={fileHost} open={opened.has(row)} onOpenChange={(open) => setReference(row, open)} />;
           })}
         </div>
       )}
@@ -516,11 +531,9 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     </>
   );
 
-  // E12: one scope of files a card, by the question's id and revision; its grant the generation the parts are keyed by
-  const grant = `${session}/${question.id}@${question.revision}`;
   const scoped = (card: ReactNode) => (
     <AttachedFileScope grant={grant}>
-      <FilesGenerationProvider value={grant}>{card}</FilesGenerationProvider>
+      <SheetFilesProvider value={cardFiles}>{card}</SheetFilesProvider>
     </AttachedFileScope>
   );
 

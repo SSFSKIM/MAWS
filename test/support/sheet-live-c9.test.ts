@@ -61,10 +61,10 @@ function scratch(module: string | null = RELEASED) {
   const plugin = join(root, 'plugins', 'sminos');
   mkdirSync(join(plugin, 'hooks', 'mods'), { recursive: true });
   if (module !== null) writeFileSync(join(plugin, ROUTE_MODULE), module);
-  const engine = (printed: string) => {
+  const engine = (printed: string, status = 0) => {
     const file = join(root, 'bin', `claude-${Math.random().toString(16).slice(2)}`);
     mkdirSync(join(root, 'bin'), { recursive: true });
-    writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' '${printed}'\n`);
+    writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' '${printed}'\nexit ${status}\n`);
     chmodSync(file, 0o755);
     return file;
   };
@@ -85,6 +85,7 @@ describe('the C9 scene a terminal run declares', () => {
 describe('the gate before the first paid request', () => {
   it('reads the build an engine prints and the released module’s list and refusal', () => {
     expect(engineBuildOf('2.1.337 (Claude Code)\n')).toBe('2.1.337');
+    expect(engineBuildOf('2.1.337-rc.1 (Claude Code)\n'), 'the whole token, not a prefix of it').toBe('2.1.337-rc.1');
     expect(engineBuildOf('')).toBeNull();
     const { plugin } = scratch();
     expect(routeOf(plugin)).toEqual({ builds: ['2.1.337'], outside: OUTSIDE });
@@ -110,7 +111,17 @@ describe('the gate before the first paid request', () => {
     expect(older).toBeInstanceOf(NotRun);
     expect(String(older)).toMatch(/nothing spent: the engine's build 2\.1\.312 is not one the plugin's VIDEO_ROUTE_BUILDS names \(2\.1\.337\)/);
     expect(String(stop(s.engine('')))).toMatch(/nothing spent: .* printed no build to --version/);
-    expect(String(stop(join(s.root, 'no-engine')))).toMatch(/printed no build/);
+    const candidate = stop(s.engine('2.1.337-rc.1 (Claude Code)'));
+    expect(candidate).toBeInstanceOf(NotRun);
+    expect(String(candidate)).toMatch(/the engine's build 2\.1\.337-rc\.1 is not one/);
+  });
+
+  it('stops for an engine whose --version fails, whatever it printed: not found, or a failing status', () => {
+    const s = scratch();
+    for (const engine of [join(s.root, 'no-engine'), s.engine('2.1.337 (Claude Code)', 1)]) {
+      expect(() => videoGate(engine, s.plugin)).toThrow(NotRun);
+      expect(() => videoGate(engine, s.plugin)).toThrow(/nothing spent: .* --version failed/);
+    }
   });
 
   it('stops for a plugin released before Track V, and for one that states no reason for a recording outside', () => {

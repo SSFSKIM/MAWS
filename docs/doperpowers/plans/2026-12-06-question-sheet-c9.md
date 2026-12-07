@@ -638,16 +638,22 @@ Expect `success` and the transcript's line naming the peer it resolved. A call t
 
 **The pictures (M4; M8).**
 
-    scripts/ci-gate.sh <worktree> --gates e2e:lane-a,e2e:sheet-page --evidence
+    scripts/ci-gate.sh <worktree> --gates e2e:lane-a,e2e:sheet-page,e2e:desk-web-hub --evidence
 
-keeps a green run's reports, which hold the app's pictures. The page's and desk-web's are written only where a directory is named, so they are taken on the second Mac:
+keeps a green run's reports. Track H's app pictures and Track V's 10 to 12 are attached by `e2e/support/sheet-look.ts`'s steps in `e2e:lane-a`'s report. Track V's 13 is written by `apps/sheet-page/e2e/placed-files.spec.ts`'s "the built look" (`c9-13-page-placed.png`, `c9-13-page-playing.png`) under `apps/sheet-page/test-results/`, and 14 by `apps/desk-web/e2e-hub/cards-sheet.spec.ts`'s "a question with recordings" (`c9-14-desk-web-390.png`) under `apps/desk-web/test-results/`; each group's report keeps its `test-results/`. On a Mac instead:
+
+    pnpm --filter sheet-page exec playwright test e2e/placed-files.spec.ts -g 'the built look'                                         # 13: apps/sheet-page/test-results/
+    pnpm --filter desk-web exec playwright test -c playwright.hub.config.ts e2e-hub/cards-sheet.spec.ts -g 'a question with recordings'   # 14: apps/desk-web/test-results/
+
+Track H's page and desk-web pictures are written only where a directory is named, so they are taken on the second Mac:
 
     SHEET_SHOTS=<a directory> pnpm --filter sheet-page exec playwright test e2e/shots.spec.ts
     SHOTS_OUT=<a directory> pnpm --filter desk-web exec playwright test -c playwright.sheet-shots.config.ts
 
 **The live run (M4; M8).** On the second Mac, with the model gateway's keys in the environment, a doperpowers checkout at the merge commit that released the track's plugin, and the track's share of the owner's cap. Two sessions, each a scene chosen by its tag, `[c9-html]` for Track H and `[c9-video]` for Track V:
 
-    SHEET_LIVE_C9=1 SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-live.config.ts           # a terminal session: the app, then the page
+    SHEET_LIVE_C9=html SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-live.config.ts        # Track H, a terminal session: the app, then the page (`1` names it too)
+    SHEET_LIVE_C9=video SHEET_LIVE_CLAUDE=<an engine of a listed build> SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-live.config.ts   # Track V's `[c9-video]`
     SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-maws-live.config.ts -g '\[c9-html\]'    # a MAWS-run session: the app, then the page
 
 Each prints the plugin's commit and the budget it was given before its first request, and for `[c9-video]` the engine's build and that the released plugin accepts it. Expect the scene's steps each passed, both surfaces among them, and the spend each prints under what it was given. A run that stops at its budget names the request it did not send; one that stops at the engine's build has sent none. As built (M4), the guard confirms the served model by a preflight before its first forward, holds the requests in flight together to US$0.02, and books what is still in flight at the end; a scene spends at most its cap, or up to about US$0.18 more only if the gateway reroutes to Haiku 4.5 after the preflight (`GUARD_BOUND` in `e2e/support/sheet-live.ts`). The afternoon of 2026-12-06, when the gateway answered every Haiku 5.5 request with 429 for half an hour rather than falling back to another model, is evidence against such a silent reroute, but the in-flight cap does not depend on it.

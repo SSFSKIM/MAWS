@@ -21,9 +21,11 @@ export function placedKindOf(file: SheetFile): AttachedKind | null {
 /** A file's name: its path's last part. */
 export const nameOf = (file: Pick<SheetFile, 'path'>): string => file.path.slice(file.path.lastIndexOf('/') + 1);
 
+const dotless = (path: string): string => (path.startsWith('./') ? path.slice(2) : path);
+
 /**
- * The file a Markdown image's destination places, or null: the destination decoded once (a malformed escape as written)
- * and a leading `./` dropped, equal to a file's `path` or `abs`; else, holding no `/`, the name of exactly one file's
+ * The file a Markdown image's destination places, or null: the destination decoded once (a malformed escape as written),
+ * equal to a file's `path` or `abs` as written, or else with a leading `./` dropped from it and from the file's `path`; else, holding no `/`, the name of exactly one file's
  * `path`. A destination with a scheme names nothing, and a file that is no picture or video (`placedKindOf`) is not placed.
  */
 export function placedOf(destination: string, files: readonly SheetFile[]): SheetFile | null {
@@ -34,9 +36,10 @@ export function placedOf(destination: string, files: readonly SheetFile[]): Shee
   } catch {
     // a malformed escape: the destination as written
   }
-  const named = decoded.startsWith('./') ? decoded.slice(2) : decoded;
+  const named = dotless(decoded);
   if (named === '') return null;
-  let file = files.find((entry) => entry.path === named || entry.abs === named);
+  // as written first, then each side without a leading `./`: the recorder keeps a reference's own spelling of its path
+  let file = files.find((entry) => entry.path === decoded || entry.abs === decoded) ?? files.find((entry) => dotless(entry.path) === named || entry.abs === named);
   if (file === undefined && !named.includes('/')) {
     const ending = files.filter((entry) => nameOf(entry) === named);
     if (ending.length === 1) file = ending[0];
