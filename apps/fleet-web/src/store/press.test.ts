@@ -186,6 +186,20 @@ describe('a press and the session’s copy', () => {
     expect(road.sent).toEqual([]);
   });
 
+  it('uploads nothing once the copy stopped, nor one asked for before it stopped and hashed after', async () => {
+    let running = true;
+    const uploaded: string[] = [];
+    const client = { upload: async (_m: string, sha: string) => void uploaded.push(sha) } as unknown as StoreClient;
+    const acts = pressing({ client, session: await session(), copy: { live: () => running } });
+    await acts.upload('m-1', new Uint8Array([1]));
+    expect(uploaded).toHaveLength(1);
+    const late = acts.upload('m-1', new Uint8Array([2]));
+    running = false; // signed out while the bytes are hashed
+    await expect(late).rejects.toThrow('Signed out: nothing was sent.');
+    await expect(acts.upload('m-1', new Uint8Array([3]))).rejects.toThrow('Signed out: nothing was sent.');
+    expect(uploaded).toHaveLength(1);
+  });
+
   it('forgets every kept retry when the copy stops', async () => {
     let running = true;
     let told = () => {};

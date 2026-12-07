@@ -196,8 +196,12 @@ export function pressing(deps: PressDeps): Pressing {
     },
 
     async upload(machine, bytes) {
+      // Bound to the session's copy, as a press is: an upload asked for before a sign-out (a paste of several pictures)
+      // is not sent once the copy stopped, under whatever session the browser holds by then.
+      if (!live()) throw new StoreUnreachable(SIGNED_OUT);
       const own = new Uint8Array(bytes);
       const sha256 = hex(await crypto.subtle.digest('SHA-256', own));
+      if (!live()) throw new StoreUnreachable(SIGNED_OUT);
       await client.upload(machine, sha256, own);
       return sha256;
     },
