@@ -118,3 +118,63 @@ There was no further round.
 
 **Also met.** H7's tokens guard reads `#1087` in a comment as a colour (unit 3/4 in run 47624344995), so comments in Fleet Web's sources now say "issue 1087". On this Mac the guard's whole-renderer case times out at 5 s under `nice`. That is the environment, not this change: it passes on the gate.
 
+
+## M7b, 2026-12-07: Tasks and Questions mounted
+
+**Status.** Built, reviewed and gated on branch `fleet-web-fv1`: `eb5f7f63c..472eec125`, plus this record. Gate run 47856566747 is green on `static,unit,probes,e2e:fleet-web` at `472eec125`. No pull request: M7 lands with M8, which was not started.
+
+**What was built.**
+- The hosts run on H7's own functions. The sheet host uses `pressLinesOf` and `bodyOfBytes`, and its stand-ins and `it.todo`s are gone. The board host's `current` and its wakes read `boardOfCopy`, through one memo keyed by the records and the status (`copiedBoard`). `takesDefer` and `takesDismiss` are given through `TASK_PRESS_ACTS`.
+- Diagrams are off on Fleet's origin. Both hosts give `markdown: { diagrams: false }`, and `src/places/places.test.tsx` proves it: a mermaid fence in a task body, a comment and a question draws as code and never requests the diagram module. The test fails with the flag set to true.
+- Presses with no record are kept. The copy keeps a press whose `record` is null (FV4's G1). Only a unit's own list leaves it out. No FV4 type was built.
+- `src/places/state.ts` (`PlacesState`) holds one host of each kind per machine, the board's memory and view, the kept Mac filter, each sheet's memory and the page's frames. It drops all of them, and stops the frames, when the copy stops.
+- `src/places/tasks/` mounts `TaskBoard` given `BoardPartsProps`. Each part gets a new `parts` array only when its records, presses or status moved, and each part's `card` has no `links`, since a copy carries no linked copies.
+- `src/places/questions/` mounts the sheet's overview, and `SessionSheet` with `sheetHref`, C9's `inView` and the record's presses.
+- An address opens by S18's order (`sheetAt`). The conversation's other sheets are a nav above whichever record opens.
+- The shell's `ASLEEP_MS` and `asleep()` are gone. H7's `copyBehind` draws a Mac behind, inside the components.
+- `e2e/places.spec.ts` runs over two scripted machines (`e2e/scripted.ts`, a TestOrg from the admin's keys through RL1). It covers acceptance 12 and acceptance 8 with a card's own frame.
+- The tracker row for the `by` limit is written.
+
+**Spec statement revised.** Acceptance 12 says an answer offers "a cancel while the press waits and none once it is handed". H7's KS11 keeps a sheet answer's Take back once it is handed: it is then a retract, a press of its own, and no longer the cancel. The clause now says so in a parenthesis, and the e2e asserts what the component does. The intent is unchanged: no cancel once handed.
+
+**The review.** doperpowers:review-code at high ran on `eb5f7f63c..d7b319c2e` and returned "incorrect".
+- Fixed at `748a74b47` and `c42a33578`:
+  - a sheet image upload begun before sign-out finished after it;
+  - the view, filter and hosts outlived the copy;
+  - an unavailable or non-store Mac read "reading" forever, and Tasks drew a blank card for it (the copy now says when its roster was read, `rostered`);
+  - a sheet address opened the record its id keeps before the record stored under it arrived;
+  - the conversation's other sheets were not drawn;
+  - a question was not refocused on a second tap of its address;
+  - the way back from a task dropped the list's filter;
+  - CSP violations were lost across `page.goto`.
+- Logged rather than fixed: the components' Markdown module caches (`body-ink`'s `inks` and `wordsInks`, the code plugin's tokens, the parse cache) keep content in the tab's heap past a sign-out. They are never drawn again and never stored. They belong to the components (H7/B7) to close, and the tracker row has the closing condition.
+
+One re-review (high, `c111bef55..c42a33578`) found five more, all fixed at `1b8d0f1e2`:
+- the resolver counted held records instead of checking the addressed id;
+- the other-sheets nav was missing above a stub or an unreadable record;
+- the shell's back link did not follow a filter changed beside an open task;
+- a filtered list naming no store Mac showed the generic empty line before the named-Mac note;
+- the violation assertion ran before the last page loads.
+
+There was no further round.
+
+**The gates.**
+- Run 47846609279 on `6d189eab2`: static, unit and probes green. e2e had 28 of 29 pass; the places spec answered the card's `seen` instead of the Done.
+- Run 47848840546 on `d7b319c2e`: everything green except one e2e check. It asserted a handed answer has no Take back, which KS11 contradicts.
+- Run 47852278242 on `c42a33578`: everything green except one e2e check, the sign-in spec's "no Mac" line. A place now draws nothing until the copy has read its machines, and the run's hub holds the places spec's scripted machines, so a signed-in page there shows a board rather than that line. The spec now waits for Tasks to draw, either way (`2acde3b1b`).
+- Run 47854471222 on `2acde3b1b`: e2e green, and static failed on one cast in the new places test (`TS2352`). Fixed at `472eec125`.
+- Run 47856566747 on `472eec125`: green on every gate.
+
+**Found in H7's branch.**
+- H7's master merge conflicted with B9 in six component files. H7's own resolution, at `140f58092`, was taken over mine.
+- `copied.ts` type-imports H3's Node-only `records.ts`, which breaks the page's browser typecheck (`TS2307 node:crypto`, run 47844538201). The interim shim `types/node-crypto-interim.d.ts` covers it, included by the page's tsconfig only. H7 is moving `TaskBody` to `src/shared/task-store/body.ts` (`36504bf22`). That commit was not pushed by the end of this run, so the shim stands.
+- The Markdown caches above.
+
+**Environmental friction.**
+- A first `git merge` of FETCH_HEAD tried an octopus merge, so it was redone with explicit refs.
+- An `rm -rf` with a glob was refused, so traces were extracted into fresh `mktemp` directories instead.
+- The trace's DOM was read by reconstructing Playwright's snapshot references.
+
+**Not done here.**
+- M8 was not started, and its README steps were not written.
+- The shim's removal waits on H7's push.
