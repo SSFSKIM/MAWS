@@ -36,6 +36,7 @@ export interface SessionSheetProps {
   unavailable?: string | null; // why this surface cannot send now; drawn in place of Send
   live?: boolean | null; // whether a process holds the session (the consumer's summary's `live`; the model does not carry it); absent or null: not known
   tooLarge?: SheetTooLarge; // a remote view's stubs; absent: none (every local surface)
+  inView?: boolean; // C9's E11: false while the surface stays mounted unseen, which unmounts each running preview; absent: in view
 }
 
 const COUNTING = () => 'counting';
@@ -43,7 +44,7 @@ const clock = () => Date.now(); // read when a Send is pressed, never while draw
 const NONE_TOO_LARGE: SheetTooLarge = { questions: new Set(), outcomes: new Set() };
 const QUIET = 'shrink-0 rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:text-fg-faint';
 
-export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE }: SessionSheetProps) {
+export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true }: SessionSheetProps) {
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     if (reconcile(memory, model) !== memory) onMemory((current) => reconcile(current, model));
@@ -171,6 +172,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
               density={density}
               live={live}
               tooLarge={tooLarge.questions.has(question.id)}
+              inView={inView}
               queuedHere={question.queued !== undefined && memory.acts.some((act) => act.key === question.queued?.key)}
               onDraft={(update) => draft(question, update)}
               onDismiss={() => dismiss(question)}
