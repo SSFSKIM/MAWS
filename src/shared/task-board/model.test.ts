@@ -6,11 +6,15 @@
 // task's `updatedAt` and `reopens` are kept current and the door takes a reopen. The Task Board's B7 (M2;
 // docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y21 to Y23): a reader of either side of the set's
 // version 7 reads, and a task's files are drawn only from a read whose `set` is 7 or more and whose service said it
-// reads and stages files.
+// reads and stages files. The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41, L14
+// to L16): a reader of either side of the set's version 8 reads, a task's and an outcome's `deferred` among it, a defer
+// and an undefer are lines of their own, and their verdicts ride `deferred` beside the others. B8's M5 (§46, L35 and L36):
+// a reader of either side of the set's version 9 reads, who closed a task among it, a `by` or an entry of `closings`
+// that does not read read as none and never failing the board; a dismiss is a line of its own, its verdicts in `dismissed`.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BoardActLineSchema, BoardActResultSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isFileId, readTakesFiles, SET_FILES, SET_REOPENS, setTakesFiles, setTakesReopen, TaskReadSchema, type BoardTask } from './model';
+import { BoardActLineSchema, BoardActResultSchema, BoardClosingEntrySchema, BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isCalendarDay, isDeferred, isFileId, readTakesFiles, SET_DEFERS, SET_DISMISS, SET_FILES, SET_REOPENS, setTakesDefer, setTakesDismiss, setTakesFiles, setTakesReopen, showsLater, TaskReadSchema, type BoardTask } from './model';
 
 const SET = join(__dirname, '../../../test/fixtures/task-board/set');
 const list = JSON.parse(readFileSync(join(SET, 'examples/list.json'), 'utf8')) as { v: number; set?: number; seq: number; tasks: Record<string, unknown>[] };
@@ -69,7 +73,7 @@ describe('a reader of either side of the set’s version 6', () => {
 
   it('keeps all three from a sminos of version 6, and says it takes a reopen', () => {
     const snapshot = BoardSnapshotSchema.parse(list);
-    expect(snapshot.set).toBe(7); // the pin's readers are of version 7, which takes a reopen too
+    expect(snapshot.set).toBe(9); // the pin's readers are of version 9, which takes a reopen too
     const t3 = snapshot.tasks.find((entry) => entry.id === 't3')!;
     expect([t3.updatedAt, t3.reopens]).toEqual([v6.updatedAt, v6.reopens]);
     expect(setTakesReopen(snapshot.set)).toBe(true);
@@ -287,5 +291,268 @@ describe('the service’s answers with files (B7’s §32)', () => {
     for (const answer of [{ ok: true, file: { id: 'x', kind: 'image/png', bytes: 1 } }, { ok: true, file: null }, { ok: true, upload: 7 }, { ok: true, file: { ...(staged as { file: object }).file, extra: 1 } }, { ok: true, upload: 'u1', file: (staged as { file: object }).file }]) {
       expect(BoardStageSchema.safeParse(answer).success, JSON.stringify(answer)).toBe(false);
     }
+  });
+});
+
+// B8's §41: what the pin's version 8 adds, read openly where MAWS reads and exactly where it sends
+const deferredTask = (): Record<string, unknown> & { deferred: Record<string, unknown>; outcomes: Record<string, unknown>[] } =>
+  structuredClone(list.tasks.find((entry) => entry.id === 't4')) as Record<string, unknown> & { deferred: Record<string, unknown>; outcomes: Record<string, unknown>[] };
+const deferralsOff = (value: Record<string, unknown>): Record<string, unknown> => ({ ...without(value, 'deferred'), outcomes: (value.outcomes as Record<string, unknown>[]).map((outcome) => without(outcome, 'deferred')) });
+
+describe('a reader of either side of the set’s version 8', () => {
+  it('reads a sminos of version 7, with no `deferred` anywhere, and says it takes no deferral', () => {
+    const seven = BoardSnapshotSchema.parse({ ...list, set: 7, tasks: list.tasks.map(deferralsOff) });
+    expect(seven.tasks.map((entry) => [entry.deferred, entry.outcomes.map((outcome) => outcome.deferred)])).toEqual(seven.tasks.map((entry) => [undefined, entry.outcomes.map(() => undefined)]));
+    expect(seven.tasks.some(isDeferred)).toBe(false);
+    expect(setTakesDefer(seven.set)).toBe(false);
+  });
+
+  it('keeps a task’s and an outcome’s `deferred` from a sminos of version 8, and says it takes a deferral', () => {
+    const eight = BoardSnapshotSchema.parse(list);
+    const t4 = eight.tasks.find((entry) => entry.id === 't4')!;
+    expect([t4.deferred, t4.outcomes.map((outcome) => outcome.deferred)]).toEqual([deferredTask().deferred, [{ until: '2099-12-10' }]]);
+    expect(eight.tasks.map((entry) => [entry.id, isDeferred(entry)])).toEqual([['t1', false], ['t2', false], ['t3', false], ['t4', true], ['t5', false]]);
+    expect(setTakesDefer(eight.set)).toBe(true);
+  });
+
+  it('reads a version 7 reader over a store a version 8 command wrote, its `deferred` handed on, and says it takes none: the service drops them (L14)', () => {
+    const older = BoardSnapshotSchema.parse({ ...list, set: 7 });
+    expect(older.tasks.find((entry) => entry.id === 't4')!.deferred).toEqual(deferredTask().deferred); // as the store holds it, unjudged
+    expect(setTakesDefer(older.set)).toBe(false);
+  });
+
+  it('says a deferral is taken from the set’s version 8 on, and not before, nor where no version is said', () => {
+    expect(SET_DEFERS).toBe(8);
+    expect([undefined, 6, 7, 8, 9].map(setTakesDefer)).toEqual([false, false, false, true, true]);
+  });
+
+  it('holds a deferral to its forms where it is given: a day as the pin writes one or null, a positive `seq`, an outcome’s key, a note of at most 10,000', () => {
+    const at = (deferred: unknown) => BoardTaskSchema.safeParse({ ...deferredTask(), deferred }).success;
+    const record = deferredTask().deferred;
+    expect([at(record), at({ ...record, until: null }), at(null), at({ ...record, text: '' })]).toEqual([true, true, true, true]);
+    for (const deferred of [{ ...record, until: '2099-12-1' }, { ...record, until: 'next week' }, { ...record, seq: 0 }, { ...record, outcome: 't4' }, { ...record, at: '2026-11-27' }, { ...record, text: 'x'.repeat(10_001) }, without(record, 'until'), 'later']) {
+      expect(at(deferred), JSON.stringify(deferred).slice(0, 80)).toBe(false);
+    }
+    const outcome = deferredTask().outcomes[0]!;
+    const withOutcome = (deferred: unknown) => BoardTaskSchema.safeParse({ ...deferredTask(), outcomes: [{ ...outcome, deferred }] }).success;
+    expect([withOutcome({ until: null }), withOutcome(null), withOutcome({ until: '2099-12-10', later: 1 })]).toEqual([true, true, true]);
+    expect([withOutcome({}), withOutcome({ until: 'soon' })]).toEqual([false, false]);
+  });
+
+  it('tells a deferred task by its `deferred` alone: there and not null', () => {
+    const parsed = BoardTaskSchema.parse(deferredTask());
+    expect([isDeferred(parsed), isDeferred({ ...parsed, deferred: null }), isDeferred(BoardTaskSchema.parse(deferralsOff(deferredTask())))]).toEqual([true, false, false]);
+  });
+
+  it('draws Later from a read that carries the service’s word and a set of 8 or more, whatever the connection (B8’s L16, M3)', () => {
+    const read = (set: number | undefined, defers?: true) => BoardReadSchema.parse({ ok: true, board: { ...list, set }, ...(defers && { defers }) });
+    expect([showsLater(read(8, true)), showsLater(read(9, true))]).toEqual([true, true]);
+    expect([showsLater(read(7, true)), showsLater(read(undefined, true)), showsLater(read(8))], 'an older door, or a daemon of before B8').toEqual([false, false, false]);
+    expect([showsLater(null), showsLater({ ok: false, why: 'failed', detail: '' })]).toEqual([false, false]);
+  });
+
+  it('reads a waiting row’s `deferred`, and a row of version 7 with none', () => {
+    const waiting = JSON.parse(readFileSync(join(SET, 'examples/waiting.json'), 'utf8')) as { waiting: Record<string, unknown>[] };
+    expect(BoardWaitingSchema.parse(waiting).waiting.map((row) => row.deferred).filter((deferred) => deferred !== null)).toEqual([{ until: '2099-12-10' }]);
+    expect(BoardWaitingSchema.safeParse({ ...waiting, waiting: waiting.waiting.map((row) => without(row, 'deferred')) }).success).toBe(true);
+  });
+});
+
+describe('a defer and an undefer (the set’s version 8)', () => {
+  const defer = { v: 1, key: '5eed0000-0000-4000-8000-00000000c080', act: 'defer', task: 't2', revision: 1, text: 'after the release', until: '2099-12-10', wake: null };
+  const undefer = { v: 1, key: '5eed0000-0000-4000-8000-00000000c090', act: 'undefer', task: 't2' };
+
+  it('takes a defer with a note or none, to a day or with no date, and a wake choice of either kind or none', () => {
+    for (const line of [defer, { ...defer, text: '' }, { ...defer, until: null }, { ...defer, wake: true }, { ...defer, wake: false }, { ...defer, until: '2020-01-01' }]) {
+      expect(BoardActLineSchema.safeParse(line).success, JSON.stringify(line)).toBe(true);
+    }
+  });
+
+  it('holds a defer’s `until` to a day the calendar has, and leaves whether it has come to the door', () => {
+    for (const until of ['2026-02-30', '2027-02-29', '2026-04-31', '2026-13-01', '0000-01-01', '2099-12-1', '']) expect(BoardActLineSchema.safeParse({ ...defer, until }).success, until).toBe(false);
+    expect([isCalendarDay('2028-02-29'), isCalendarDay('2027-02-29'), isCalendarDay('0001-01-01'), isCalendarDay('9999-12-31'), isCalendarDay('2026-12-10T00:00')]).toEqual([true, false, true, true, false]);
+  });
+
+  it('is closed, as every line: a defer with no `until`, no revision, files or a member of its own, an undefer with anything but its task', () => {
+    expect(BoardActLineSchema.safeParse(without(defer, 'until')).success).toBe(false);
+    expect(BoardActLineSchema.safeParse(without(defer, 'revision')).success).toBe(false);
+    expect(BoardActLineSchema.safeParse({ ...defer, files: [{ id: FILE.id, name: 'a.png' }] }).success).toBe(false);
+    expect(BoardActLineSchema.safeParse({ ...defer, text: 'x'.repeat(10_001) }).success).toBe(false);
+    expect(BoardActLineSchema.safeParse(undefer).success).toBe(true);
+    for (const more of [{ revision: 1 }, { text: '' }, { wake: null }, { until: null }]) expect(BoardActLineSchema.safeParse({ ...undefer, ...more }).success, JSON.stringify(more)).toBe(false);
+  });
+});
+
+describe('the door’s answer to a defer and an undefer', () => {
+  const head = { v: 1, key: '5eed0000-0000-4000-8000-00000000c080', task: 't2', revision: 1, state: 'open' };
+  const applied = { ...head, act: 'defer', verdict: 'applied', outcome: 't2.1', told: 'next-start' };
+
+  it('reads each verdict §38 gives the two acts, and no other shape', () => {
+    const taken = [
+      applied,
+      { ...head, act: 'defer', verdict: 'stale' },
+      { ...head, act: 'undefer', verdict: 'applied' },
+      { ...head, act: 'undefer', verdict: 'open' },
+      { ...head, act: 'defer', verdict: 'closed', state: 'done' },
+      { ...head, act: 'undefer', verdict: 'closed', state: 'withdrawn' },
+      { v: 1, key: head.key, act: 'undefer', verdict: 'unknown', task: 't9' },
+      { v: 1, key: head.key, act: 'defer', verdict: 'refused', reason: 'until-past' },
+      { v: 1, key: head.key, act: 'undefer', verdict: 'refused', reason: 'key-reused' },
+    ];
+    for (const verdict of taken) expect(BoardDeferVerdictSchema.safeParse(verdict).success, JSON.stringify(verdict)).toBe(true);
+    const refused = [
+      { ...applied, told: 'later' },
+      { ...applied, state: 'done' },
+      { ...head, act: 'undefer', verdict: 'stale' }, // an undefer names no revision, so it is never stale
+      { ...head, act: 'defer', verdict: 'open' },
+      { ...head, act: 'defer', verdict: 'closed', state: 'open' },
+      { v: 1, key: head.key, act: 'undefer', verdict: 'refused', reason: 'until-past' },
+      { ...applied, act: 'done' },
+    ];
+    for (const verdict of refused) expect(BoardDeferVerdictSchema.safeParse(verdict).success, JSON.stringify(verdict)).toBe(false);
+  });
+
+  it('rides `deferred` beside the verdicts, which an answer with neither act leaves out, and is never among the verdicts', () => {
+    expect(BoardActResultSchema.parse({ ok: true, verdicts: [], deferred: [applied] })).toEqual({ ok: true, verdicts: [], deferred: [applied] });
+    expect(BoardActResultSchema.parse({ ok: true, verdicts: [] })).not.toHaveProperty('deferred');
+    expect(BoardActResultSchema.safeParse({ ok: true, verdicts: [applied] }).success).toBe(false);
+    expect(BoardVerdictSchema.safeParse(applied).success).toBe(false);
+  });
+
+  it('carries `defers: true` on a board read and a task read where the service judges and sends deferrals, and nothing else there', () => {
+    expect(BoardReadSchema.parse({ ok: true, board: list, files: true, defers: true })).toMatchObject({ files: true, defers: true });
+    expect(BoardReadSchema.safeParse({ ok: true, board: list, defers: false }).success).toBe(false);
+    expect(BoardReadSchema.parse({ ok: true, board: list })).not.toHaveProperty('defers'); // a service of before B8
+    expect(TaskReadSchema.parse({ ok: true, seq: 3, set: 8, task: task(), files: true, defers: true })).toMatchObject({ defers: true });
+  });
+});
+
+// B8's M5 (§46, L35): who closed a task, read as the pin's readers read it
+const A1 = '5eed0000-0000-4000-8000-0000000000a1';
+const A2 = '5eed0000-0000-4000-8000-0000000000a2';
+const closer = (session = A2): Record<string, unknown> => ({ thread: null, session, alias: 'relay-fix', project: '1c0de000-0000-5000-8000-0000000000aa' });
+const sessionsDone = (): Record<string, unknown> & { closed: Record<string, unknown>; outcomes: Record<string, unknown>[] } =>
+  structuredClone(list.tasks.find((entry) => entry.id === 't5')) as Record<string, unknown> & { closed: Record<string, unknown>; outcomes: Record<string, unknown>[] };
+const AT = '2026-11-27T16:20:00.000Z';
+const own = { how: 'done', seq: 5, at: '2026-11-27T16:15:00.000Z', text: 'ran the migration', by: closer(A1) };
+const dismissal = { how: 'done', seq: 7, at: AT, text: 'already merged', dismissed: true };
+// What a reader of the set's version 8 prints of a task a version 9 command never touched: no `closings`, no outcome's `by`
+const asOfEight = (value: Record<string, unknown>): Record<string, unknown> => ({ ...without(value, 'closings'), outcomes: (value.outcomes as Record<string, unknown>[]).map((outcome) => without(outcome, 'by')) });
+const closingsOf = (closings: unknown[]) => BoardTaskSchema.parse({ ...sessionsDone(), closings }).closings;
+
+describe('a reader of either side of the set’s version 9', () => {
+  it('reads a sminos of version 8 over a store of before version 9: no closing has `by` or `dismissed`, no outcome `by`, no task `closings`', () => {
+    const eight = BoardSnapshotSchema.parse({ ...list, set: 8, tasks: list.tasks.map((entry) => asOfEight({ ...entry, closed: entry.closed === null ? null : without(entry.closed as Record<string, unknown>, 'by') })) });
+    const t5 = eight.tasks.find((entry) => entry.id === 't5')!;
+    expect([t5.closed, t5.closings, t5.outcomes.map((outcome) => outcome.by)]).toEqual([{ how: 'done', seq: 9, at: '2026-11-27T16:25:00.000Z', text: 'signed it' }, undefined, [undefined]]);
+    expect(setTakesDismiss(eight.set)).toBe(false);
+  });
+
+  it('keeps a closing’s `by` and `dismissed`, an outcome’s `by` and a task’s `closings` from a sminos of version 9, and says it takes a dismissal', () => {
+    const nine = BoardSnapshotSchema.parse(list);
+    const t5 = nine.tasks.find((entry) => entry.id === 't5')!;
+    expect([t5.closed?.by, t5.outcomes.map((outcome) => outcome.by), t5.closings]).toEqual([closer(), [closer()], []]);
+    const both = BoardTaskSchema.parse({ ...sessionsDone(), closed: dismissal, closings: [own, dismissal] });
+    expect([both.closed, both.closings]).toEqual([dismissal, [own, dismissal]]);
+    expect(setTakesDismiss(nine.set)).toBe(true);
+  });
+
+  it('reads a version 8 reader over a store a version 9 command wrote and keeps all of it: no reader judges who closed a task (L35)', () => {
+    // A reader of version 8 hands on the store's own: `closings`, a closing's members and an outcome's `by` as stored
+    const stored = { ...sessionsDone(), closed: { ...dismissal, by: closer(A1) }, closings: [own, { ...dismissal, by: closer(A1) }] };
+    const older = BoardSnapshotSchema.parse({ ...list, set: 8, tasks: [stored] });
+    expect([older.tasks[0]!.closed, older.tasks[0]!.closings, older.tasks[0]!.outcomes.map((outcome) => outcome.by)]).toEqual([{ ...dismissal, by: closer(A1) }, [own, dismissal], [closer()]]);
+    expect(setTakesDismiss(older.set)).toBe(false);
+  });
+
+  it('says a dismissal is taken from the set’s version 9 on, and not before, nor where no version is said', () => {
+    expect(SET_DISMISS).toBe(9);
+    expect([undefined, 7, 8, 9, 10].map(setTakesDismiss)).toEqual([false, false, false, true, true]);
+  });
+
+  it('reads a `by` that does not read as none: absent on a closing, null on an outcome and a waiting row, and the board still reads', () => {
+    for (const by of [{ ...closer(), thread: 'not-an-id' }, { ...closer(), alias: 7 }, without(closer(), 'project'), { ...closer(), session: 'A2' }, 'relay-fix', null]) {
+      const task = sessionsDone();
+      const parsed = BoardTaskSchema.safeParse({ ...task, closed: { ...task.closed, by }, outcomes: task.outcomes.map((outcome) => ({ ...outcome, by })) });
+      expect(parsed.error, JSON.stringify(by)).toBeUndefined();
+      expect([parsed.data?.closed?.by, parsed.data?.outcomes[0]?.by], JSON.stringify(by)).toEqual([undefined, null]);
+    }
+    const waiting = JSON.parse(readFileSync(join(SET, 'examples/waiting.json'), 'utf8')) as { waiting: Record<string, unknown>[] };
+    const rows = BoardWaitingSchema.parse({ ...waiting, waiting: waiting.waiting.map((row) => ({ ...row, by: { thread: 7 } })) }).waiting;
+    expect(rows.every((row) => row.by === null)).toBe(true);
+    // a closer with a member of its own still reads, the member dropped
+    expect(BoardTaskSchema.parse({ ...sessionsDone(), closed: { ...sessionsDone().closed, by: { ...closer(), later: 1 } } }).closed?.by).toEqual(closer());
+  });
+
+  it('fails the board on any other member of a closing that does not read, as before: who closed it is the one leniency (L35)', () => {
+    const task = sessionsDone();
+    expect(BoardTaskSchema.safeParse({ ...task, closed: { ...task.closed, dismissed: 'yes' } }).success).toBe(false);
+    expect(BoardTaskSchema.safeParse({ ...task, closed: { ...task.closed, how: 'dismissed' } }).success).toBe(false);
+    expect(BoardTaskSchema.safeParse({ ...task, closings: 'none' }).success).toBe(false);
+  });
+
+  it('reads an entry of `closings` as the pin’s `closing_entry` does: a dismissal or a session’s done, each left out where it does not read', () => {
+    expect(closingsOf([own, dismissal])).toEqual([own, dismissal]);
+    // a dismissal wins where both are there, given without `by`; a session's done without `dismissed`
+    expect(closingsOf([{ ...dismissal, by: closer() }, { ...own, dismissed: false }])).toEqual([dismissal, own]);
+    const left = [
+      { how: 'withdrawn', seq: 3, at: AT, text: 'not needed', by: closer() },
+      { how: 'done', seq: 3, at: AT, text: 'neither marker' },
+      { ...own, by: { ...closer(), thread: 'x' } }, // a `by` that does not read and no dismissal
+      { ...own, seq: 0 },
+      { ...own, at: '2026-02-30T10:00:00.000Z' },
+      { ...own, at: '2026-11-27T10:00:60.000Z' },
+      { ...own, at: '2026-11-27T24:00:00.000Z' },
+      { ...own, at: '0000-01-01T00:00:00.000Z' },
+      { ...own, at: '2026-11-27T10:00:00Z' },
+      { ...own, text: 'x'.repeat(10_001) },
+      { ...own, text: 'a \ud800 b' },
+      { ...dismissal, dismissed: 1 },
+      'done',
+      null,
+    ];
+    expect(closingsOf([...left, own])).toEqual([own]);
+    expect(closingsOf([{ ...own, text: '😀'.repeat(10_000) }])).toHaveLength(1); // 10,000 code points, 20,000 UTF-16 units
+    expect(BoardClosingEntrySchema.safeParse({ ...dismissal, text: '' }).success).toBe(true);
+  });
+});
+
+describe('a dismiss (the set’s version 9)', () => {
+  const dismiss = { v: 1, key: '5eed0000-0000-4000-8000-00000000c120', act: 'dismiss', task: 't1', revision: 1, text: 'already merged' };
+
+  it('takes a dismiss with a note or none', () => {
+    for (const line of [dismiss, { ...dismiss, text: '' }]) expect(BoardActLineSchema.safeParse(line).success, JSON.stringify(line)).toBe(true);
+  });
+
+  it('is closed, as every line: a dismiss with a wake, files, no revision, a note past 10,000 or a lone surrogate, or a member of its own', () => {
+    for (const line of [{ ...dismiss, wake: null }, { ...dismiss, files: [{ id: FILE.id, name: 'a.png' }] }, without(dismiss, 'revision'), without(dismiss, 'text'), { ...dismiss, text: 'x'.repeat(10_001) }, { ...dismiss, text: 'a \ud800 b' }, { ...dismiss, until: null }]) {
+      expect(BoardActLineSchema.safeParse(line).success, JSON.stringify(line).slice(0, 80)).toBe(false);
+    }
+  });
+});
+
+describe('the door’s answer to a dismiss', () => {
+  const head = { v: 1, key: '5eed0000-0000-4000-8000-00000000c120', act: 'dismiss', task: 't1', revision: 1 };
+  const applied = { ...head, verdict: 'applied', state: 'done' };
+
+  it('reads each verdict §43 gives a dismiss, and no other shape', () => {
+    const taken = [applied, { ...head, verdict: 'stale', state: 'open' }, { ...head, verdict: 'closed', state: 'declined' }, { v: 1, key: head.key, act: 'dismiss', verdict: 'unknown', task: 't9' }, { v: 1, key: head.key, act: 'dismiss', verdict: 'refused', reason: 'key-reused' }];
+    for (const verdict of taken) expect(BoardDismissVerdictSchema.safeParse(verdict).success, JSON.stringify(verdict)).toBe(true);
+    const refused = [{ ...applied, state: 'open' }, { ...head, verdict: 'stale', state: 'done' }, { ...head, verdict: 'closed', state: 'open' }, { ...head, verdict: 'open', state: 'open' }, { v: 1, key: head.key, act: 'dismiss', verdict: 'refused', reason: 'until-past' }, { ...applied, act: 'done' }];
+    for (const verdict of refused) expect(BoardDismissVerdictSchema.safeParse(verdict).success, JSON.stringify(verdict)).toBe(false);
+  });
+
+  it('rides `dismissed` beside the verdicts, which an answer with no dismiss leaves out, and is never among the verdicts', () => {
+    expect(BoardActResultSchema.parse({ ok: true, verdicts: [], dismissed: [applied] })).toEqual({ ok: true, verdicts: [], dismissed: [applied] });
+    expect(BoardActResultSchema.parse({ ok: true, verdicts: [] })).not.toHaveProperty('dismissed');
+    expect(BoardActResultSchema.safeParse({ ok: true, verdicts: [applied] }).success).toBe(false);
+    expect([BoardVerdictSchema, BoardDeferVerdictSchema, BoardReopenVerdictSchema].map((schema) => schema.safeParse(applied).success)).toEqual([false, false, false]);
+  });
+
+  it('carries `dismisses: true` on a board read and a task read where the service sends dismissals, and nothing else there', () => {
+    expect(BoardReadSchema.parse({ ok: true, board: list, files: true, defers: true, dismisses: true })).toMatchObject({ defers: true, dismisses: true });
+    expect(BoardReadSchema.safeParse({ ok: true, board: list, dismisses: false }).success).toBe(false);
+    expect(BoardReadSchema.parse({ ok: true, board: list, defers: true })).not.toHaveProperty('dismisses'); // a service of B8a
+    expect(TaskReadSchema.parse({ ok: true, seq: 3, set: 9, task: task(), files: true, defers: true, dismisses: true })).toMatchObject({ dismisses: true });
   });
 });

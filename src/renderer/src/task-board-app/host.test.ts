@@ -2,7 +2,7 @@
 // line a call as `lineText` writes it, no new line for a task that is not current, the same bytes again for a line the
 // door gave no verdict, and the wake's word read from the store each time.
 import { describe, expect, it, vi } from 'vitest';
-import { doneLine, lineText, reopenLine } from '@shared/task-board/lines';
+import { deferLine, dismissLine, doneLine, lineText, reopenLine, undeferLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { answered, BOARD_WORDS, EMPTY_BOARD_MEMORY, press, taskMemory, wakeChoice } from '../task-board';
@@ -15,9 +15,9 @@ const line = (key = PRESSED) => doneLine({ key, task: 't1', revision: 2, text: '
 const wakeOf = (pressed: BoardActLine) => ('wake' in pressed ? pressed.wake : undefined);
 const applied = (key = PRESSED): BoardActResult => ({ ok: true, verdicts: [{ v: 1, key, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' }] });
 
-function setup(current = true, wakesMaws = false, takesReopen = true) {
+function setup(current = true, wakesMaws = false, takesReopen = true, takesDefer = true, takesDismiss = true) {
   const fake = fakeClient();
-  const store = { current: () => current, wakesMaws: () => wakesMaws, takesReopen: () => takesReopen, takesFiles: () => false, link: () => 0 };
+  const store = { current: () => current, wakesMaws: () => wakesMaws, takesReopen: () => takesReopen, takesFiles: () => false, takesDefer: () => takesDefer, takesDismiss: () => takesDismiss, link: () => 0 };
   return { fake, store, host: appTaskBoardHost(fake.client, store) };
 }
 
@@ -165,17 +165,109 @@ describe('appTaskBoardHost', () => {
     });
   });
 
+  // The Task Board's B8 (§42, L16, L20): a deferral and a Move to Open are gated by the store's word on the present link,
+  // and a new one by Q5 too, as a done is
+  describe('a deferral and a Move to Open', () => {
+    const DEFER = deferLine({ key: PRESSED, task: 't1', revision: 2, text: 'after the release', until: '2099-12-10', wake: null });
+    const UNDEFER = undeferLine({ key: PRESSED, task: 't1' });
+    const deferred = (key = PRESSED): BoardActResult => ({ ok: true, verdicts: [], deferred: [{ v: 1, key, act: 'defer', verdict: 'applied', task: 't1', revision: 2, state: 'open', outcome: 't1.1', told: 'now' }] });
+
+    it('says whether the door and the service take one from the store, each time it is asked', () => {
+      const { store, host } = setup(true, false, true, false);
+      expect(host.takesDefer).toBe(false);
+      store.takesDefer = () => true;
+      expect(host.takesDefer).toBe(true);
+    });
+
+    it('makes no call for either while the store does not say so, nor for a new one on a task that is not current', async () => {
+      const { fake, store, host } = setup(true, false, true, false);
+      expect(await host.act(DEFER)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead });
+      expect(await host.act(UNDEFER)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead });
+      store.takesDefer = () => true;
+      store.current = () => false;
+      expect(await host.act(DEFER)).toMatchObject({ ok: false, message: TASKS.notRead });
+      expect(fake.invoked('taskBoard.act')).toEqual([]);
+      store.current = () => true;
+      const going = host.act(DEFER);
+      expect(fake.invoked('taskBoard.act')).toEqual([{ lines: [lineText(DEFER)] }]);
+      await fake.reply('taskBoard.act', deferred());
+      expect(await going).toEqual(deferred());
+    });
+
+    it('holds one the door gave no verdict while the store does not say so, sends it again as the same bytes once it does, and lets it go at its verdict in `deferred` (P11)', async () => {
+      const { fake, store, host } = setup();
+      const first = host.act(DEFER);
+      await fake.fail('taskBoard.act', 'taskBoard.act did not answer within its budget', 'timeout');
+      await first;
+      store.takesDefer = () => false;
+      expect(await host.act({ ...DEFER, text: 'something else' })).toMatchObject({ ok: false, why: 'failed' });
+      expect(fake.invoked('taskBoard.act')).toHaveLength(1);
+      store.takesDefer = () => true;
+      store.current = () => false; // a line sent before is not held to Q5
+      const second = host.act({ ...DEFER, text: 'something else' });
+      await fake.reply('taskBoard.act', deferred());
+      expect(await second).toEqual(deferred());
+      expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(DEFER)], [lineText(DEFER)]]);
+      expect(await host.act(DEFER), 'answered: a new line again, held to Q5').toMatchObject({ ok: false, message: TASKS.notRead });
+    });
+  });
+
+  // The Task Board's B8 (§47, L36, L39): a dismissal is gated by the store's word on the present link, and a new one by Q5
+  // too, as a done is
+  describe('a dismissal', () => {
+    const DISMISS = dismissLine({ key: PRESSED, task: 't1', revision: 2, text: 'already merged' });
+    const dismissed = (key = PRESSED): BoardActResult => ({ ok: true, verdicts: [], dismissed: [{ v: 1, key, act: 'dismiss', verdict: 'applied', task: 't1', revision: 2, state: 'done' }] });
+
+    it('says whether the door and the service take one from the store, each time it is asked', () => {
+      const { store, host } = setup(true, false, true, true, false);
+      expect(host.takesDismiss).toBe(false);
+      store.takesDismiss = () => true;
+      expect(host.takesDismiss).toBe(true);
+    });
+
+    it('makes no call while the store does not say so, nor for a new one on a task that is not current', async () => {
+      const { fake, store, host } = setup(true, false, true, true, false);
+      expect(await host.act(DISMISS)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead });
+      store.takesDismiss = () => true;
+      store.current = () => false;
+      expect(await host.act(DISMISS)).toMatchObject({ ok: false, message: TASKS.notRead });
+      expect(fake.invoked('taskBoard.act')).toEqual([]);
+      store.current = () => true;
+      const going = host.act(DISMISS);
+      expect(fake.invoked('taskBoard.act')).toEqual([{ lines: [lineText(DISMISS)] }]);
+      await fake.reply('taskBoard.act', dismissed());
+      expect(await going).toEqual(dismissed());
+    });
+
+    it('holds one the door gave no verdict while the store does not say so, sends it again as the same bytes once it does, and lets it go at its verdict in `dismissed` (P11)', async () => {
+      const { fake, store, host } = setup();
+      const first = host.act(DISMISS);
+      await fake.fail('taskBoard.act', 'taskBoard.act did not answer within its budget', 'timeout');
+      await first;
+      store.takesDismiss = () => false;
+      expect(await host.act({ ...DISMISS, text: 'something else' })).toMatchObject({ ok: false, why: 'failed' });
+      expect(fake.invoked('taskBoard.act')).toHaveLength(1);
+      store.takesDismiss = () => true;
+      store.current = () => false; // a line sent before is not held to Q5
+      const second = host.act({ ...DISMISS, text: 'something else' });
+      await fake.reply('taskBoard.act', dismissed());
+      expect(await second).toEqual(dismissed());
+      expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(DISMISS)], [lineText(DISMISS)]]);
+      expect(await host.act(DISMISS), 'answered: a new line again, held to Q5').toMatchObject({ ok: false, message: TASKS.notRead });
+    });
+  });
+
   it('answers a call that rejects as failed', async () => {
     const fake = fakeClient();
     const client = { ...fake.client, invoke: () => Promise.reject(new Error('the bridge is gone')) };
-    const host = appTaskBoardHost(client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, link: () => 0 });
+    const host = appTaskBoardHost(client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, takesDefer: () => false, takesDismiss: () => false, link: () => 0 });
     expect(await host.act(line())).toEqual({ ok: false, why: 'failed', message: 'the bridge is gone' });
   });
 
   it('reads whether MAWS wakes a MAWS-run session from the store each time it is asked', () => {
     let wakes = false;
     const fake = fakeClient();
-    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => wakes, takesReopen: () => false, takesFiles: () => false, link: () => 0 });
+    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => wakes, takesReopen: () => false, takesFiles: () => false, takesDefer: () => false, takesDismiss: () => false, link: () => 0 });
     expect(host.wakesMawsSessions).toBe(false);
     wakes = true;
     expect(host.wakesMawsSessions).toBe(true);
@@ -190,7 +282,7 @@ describe('appTaskBoardHost', () => {
 
   it('opens an http or https link in the system’s browser, and no other', () => {
     const fake = fakeClient({ 'layout.openExternal': undefined });
-    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, link: () => 0 });
+    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, takesDefer: () => false, takesDismiss: () => false, link: () => 0 });
     for (const url of ['https://console.example.com/login', 'http://localhost:3000/', 'mailto:someone@example.com', 'javascript:alert(1)', 'file:///etc/hosts', 'not a url']) host.openLink(url);
     expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://console.example.com/login' }, { url: 'http://localhost:3000/' }]);
   });
@@ -212,7 +304,7 @@ describe('appTaskBoardHost’s files', () => {
     for (let i = 8; i < size; i += 1) whole[i] = i % 251;
     return { whole, answer: (input: { offset: number; length: number }) => ({ ok: true, kind, bytes: size, content: b64(whole.subarray(input.offset, input.offset + input.length)), ...change(input) }) };
   };
-  const host = (file: unknown) => appTaskBoardHost(fakeClient({ 'taskBoard.file': file }).client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, link: () => 0 });
+  const host = (file: unknown) => appTaskBoardHost(fakeClient({ 'taskBoard.file': file }).client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, takesDefer: () => false, takesDismiss: () => false, link: () => 0 });
 
   it('reads the file in pages until its size, each asked as ATTACHED_PAGE_BYTES, and answers an object URL of the bytes in order', async () => {
     // pages of four bytes, shorter than asked, as a last page is: the host reads on from where each ended
@@ -222,7 +314,7 @@ describe('appTaskBoardHost’s files', () => {
     const create = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => (made.push(blob as Blob), 'blob:test/1'));
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     try {
-      const load = await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, link: () => 0 }).file(ID, 'image/png', new AbortController().signal);
+      const load = await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, takesDefer: () => false, takesDismiss: () => false, link: () => 0 }).file(ID, 'image/png', new AbortController().signal);
       expect(load).toMatchObject({ ok: true, url: 'blob:test/1' });
       expect(fake.invoked('taskBoard.file')).toEqual([0, 4, 8].map((offset) => ({ id: ID, offset, length: PAGE })));
       expect(made[0]!.type).toBe('image/png');
@@ -251,7 +343,7 @@ describe('appTaskBoardHost’s files', () => {
     const ended = new AbortController();
     ended.abort();
     const fake = fakeClient({ 'taskBoard.file': served(10).answer });
-    expect(await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, link: () => 0 }).file(ID, 'image/png', ended.signal)).toEqual({ ok: false, why: 'failed' });
+    expect(await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, takesDefer: () => false, takesDismiss: () => false, link: () => 0 }).file(ID, 'image/png', ended.signal)).toEqual({ ok: false, why: 'failed' });
     expect(fake.invoked('taskBoard.file')).toEqual([]);
   });
 
@@ -284,7 +376,7 @@ describe('appTaskBoardHost’s files', () => {
 // The Task Board's B7 (§34, §36, Y26, Y27): a frame at a sealed token of main's, minted for its document and released
 describe('appTaskBoardHost’s frames', () => {
   const TOKEN = 'ab'.repeat(16);
-  const store = { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, link: () => 0 };
+  const store = { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, takesDefer: () => false, takesDismiss: () => false, link: () => 0 };
 
   it('asks main for a sealed token for each document, one a frame, answers its address, and releases the token once', async () => {
     const fake = fakeClient({ 'layout.sealedFrame': { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }, 'layout.releaseFrame': undefined });
@@ -331,7 +423,7 @@ describe('appTaskBoardHost’s files', () => {
   };
   const steps = (answer: (step: { step: string; upload?: string; content?: string }) => unknown) => fakeClient({ 'taskBoard.stage': answer });
   const files = (fake: ReturnType<typeof fakeClient>, takesFiles = () => true, wait?: (ms: number) => Promise<void>, link: () => number | null = () => 0) =>
-    appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => true, takesFiles, link }, wait);
+    appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => true, takesFiles, takesDefer: () => false, takesDismiss: () => false, link }, wait);
 
   it('stages a file as an upload begun, its bytes appended in pieces of a MiB in order, and committed', async () => {
     const fake = steps((step) => (step.step === 'begin' ? { ok: true, upload: 'u1' } : step.step === 'commit' ? { ok: true, file: STAGED } : { ok: true }));
@@ -441,7 +533,7 @@ describe('appTaskBoardHost’s files', () => {
   it('lets a line go at the door’s file-missing for its key, which is a verdict', async () => {
     let current = true;
     const fake = fakeClient();
-    const host = appTaskBoardHost(fake.client, { current: () => current, wakesMaws: () => false, takesReopen: () => true, takesFiles: () => true, link: () => 0 });
+    const host = appTaskBoardHost(fake.client, { current: () => current, wakesMaws: () => false, takesReopen: () => true, takesFiles: () => true, takesDefer: () => false, takesDismiss: () => false, link: () => 0 });
     const withFile = { ...line(), files: [{ id: 'a'.repeat(64), name: 'proof.png' }] };
     const first = host.act(withFile);
     await fake.reply('taskBoard.act', { ok: true, verdicts: [], fileMissing: [PRESSED] });

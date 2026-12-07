@@ -28,6 +28,14 @@
 // a busy wait when either moves is sent no more, so no byte of a file goes under a pairing or to a service it was not
 // chosen for: the credential is read at each request. A line with files, new or let go before, goes out only while the
 // connection takes files: one held stays as it was under its key.
+//
+// The Task Board's B8 (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §42, L16, L20): the page's host is made
+// once in the page's own file and handed to the board's view, which hands it on with the board's store's word that the
+// connection takes a deferral (`withDefers`): a `defer` or an `undefer` line, new or let go before, goes out only while
+// a snapshot read of the present connection says the door and the service take it, and a new one only for a task that
+// is current, as a done's does (the host's own rule for every line but a reopen). B8's M6 (§47, L36, L39): and with the
+// store's word that the connection takes a dismissal (`withDismisses`), which gates a `dismiss` line the same way. Each
+// gate judges the line that would go, the one kept under the key where there is one (`goingOf`), as the host's own gates do.
 import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { inTurn } from '@shared/attached-files/stage';
@@ -38,6 +46,13 @@ import type { BoardApi } from '../api';
 import { BOARD } from '../copy';
 
 const HEX = '0123456789abcdef';
+
+// The line the page's host would send for a line handed to it: the one kept under its key in the present pairing, else
+// itself. Held on the host under a key of this module alone, so a wrapper made over it (or over another wrapper) gates
+// what goes, and nothing else reads it.
+const GOING = Symbol('the line that would go');
+type Going = { readonly [GOING]?: (line: BoardActLine) => BoardActLine };
+const goingOf = (host: object, line: BoardActLine): BoardActLine => (host as Going)[GOING]?.(line) ?? line;
 
 /** A version 4 UUID in lower case, from 16 random bytes. */
 function newKey(): string {
@@ -79,7 +94,7 @@ export function pageBoardHost(deps: {
     const own = admit();
     return staging(file, () => own() && (admitted?.() ?? true));
   };
-  return {
+  const host: TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost = {
     newKey,
     async act(line): Promise<BoardActResult> {
       if (deps.pairing() !== under) {
@@ -125,4 +140,34 @@ export function pageBoardHost(deps: {
       return { ok: true, url, release: () => URL.revokeObjectURL(url) };
     },
   };
+  // what would go for a line, as `act` takes it: not enumerable, so nothing that copies the host carries it
+  Object.defineProperty(host, GOING, { value: (line: BoardActLine) => (deps.pairing() === under ? (unanswered.get(line.key) ?? line) : line) });
+  return host;
+}
+
+/**
+ * The page's host with the board's store's word on deferrals (B8's L16): `takesDefer` as the store answers it at each
+ * ask, and a `defer` or an `undefer` line answered `failed`, with no request made, while it is false, so a line let go
+ * before stays under its key as it was and goes again once it is true. The line judged is the one that would go: the
+ * one kept under the key where the host keeps one. Everything else is the host's own.
+ */
+export function withDefers<H extends TaskBoardHost>(host: H, takesDefer: () => boolean): H & { readonly takesDefer: boolean } {
+  const deferring = (line: BoardActLine) => line.act === 'defer' || line.act === 'undefer';
+  return Object.create(host, {
+    takesDefer: { get: takesDefer, enumerable: true },
+    act: { value: (line: BoardActLine): Promise<BoardActResult> => (deferring(goingOf(host, line)) && !takesDefer() ? Promise.resolve({ ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead }) : host.act(line)), enumerable: true },
+  }) as H & { readonly takesDefer: boolean };
+}
+
+/**
+ * The page's host with the board's store's word on dismissals (B8's L36, L39), as `withDefers` hands on its word on
+ * deferrals: `takesDismiss` as the store answers it at each ask, and a `dismiss` line answered `failed`, with no request
+ * made, while it is false, so a line let go before stays under its key as it was and goes again once it is true.
+ * Everything else is the host's own.
+ */
+export function withDismisses<H extends TaskBoardHost>(host: H, takesDismiss: () => boolean): H & { readonly takesDismiss: boolean } {
+  return Object.create(host, {
+    takesDismiss: { get: takesDismiss, enumerable: true },
+    act: { value: (line: BoardActLine): Promise<BoardActResult> => (goingOf(host, line).act === 'dismiss' && !takesDismiss() ? Promise.resolve({ ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead }) : host.act(line)), enumerable: true },
+  }) as H & { readonly takesDismiss: boolean };
 }

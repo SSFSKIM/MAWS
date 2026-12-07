@@ -3,11 +3,11 @@
 // wake word is the board's last read's, and a key is a lower-case UUID made without a secure context's API (T21).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StageAnswer } from '@shared/attached-files/stage';
-import { commentLine, doneLine, lineText, reopenLine } from '@shared/task-board/lines';
+import { commentLine, deferLine, dismissLine, doneLine, lineText, reopenLine, undeferLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import type { BoardApi } from '../api';
 import { BOARD_WORDS } from '../../../../src/renderer/src/task-board';
-import { pageBoardHost } from './host';
+import { pageBoardHost, withDefers, withDismisses } from './host';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -137,6 +137,161 @@ describe('the page’s board host', () => {
       takes = false;
       expect(await host.act(REOPEN)).toMatchObject({ ok: false, why: 'failed' });
       expect(api.act).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // The Task Board's B8 (§42, L16, L20): the board's view hands the page's host on with the store's word on deferrals
+  describe('a deferral and a Move to Open (B8)', () => {
+    const DEFER = deferLine({ key: KEY, task: 't1', revision: 2, text: 'after the release', until: '2099-12-10', wake: null });
+    const UNDEFER = undeferLine({ key: KEY, task: 't1' });
+    const DEFERRED: BoardActResult = { ok: true, verdicts: [], deferred: [{ v: 1, key: KEY, act: 'defer', verdict: 'applied', task: 't1', revision: 2, state: 'open', outcome: 't1.1', told: 'now' }] };
+
+    it('says whether the door and the service take one from the store, each time it is asked; everything else is the host’s own', () => {
+      let takes = false;
+      let wakes = false;
+      const { host } = harness(undefined, () => wakes);
+      const deferring = withDefers(host, () => takes);
+      expect(deferring.takesDefer).toBe(false);
+      takes = true;
+      expect(deferring.takesDefer).toBe(true);
+      wakes = true;
+      expect([deferring.wakesMawsSessions, deferring.takesReopen, deferring.takesFiles, deferring.current('t1')]).toEqual([true, true, true, true]);
+      expect(deferring.file).toBe(host.file);
+      expect(deferring.newKey()).toMatch(UUID);
+    });
+
+    it('sends either only while the store says so, a new one only for a task that is current, and makes no request otherwise', async () => {
+      let takes = false;
+      let current = true;
+      const { host, api, sent } = harness(() => current, undefined, () => DEFERRED);
+      const deferring = withDefers(host, () => takes);
+      expect(await deferring.act(DEFER)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead });
+      expect(await deferring.act(UNDEFER)).toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).not.toHaveBeenCalled();
+      takes = true;
+      current = false;
+      expect(await deferring.act(DEFER), 'a card not current sends no new line (L20)').toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).not.toHaveBeenCalled();
+      current = true;
+      expect(await deferring.act(DEFER)).toEqual(DEFERRED);
+      expect(sent).toEqual([[DEFER]]);
+      const done = doneLine({ key: '5eed0000-0000-4000-8000-00000000c002', task: 't1', revision: 2, text: '', wake: null });
+      takes = false;
+      await deferring.act(done);
+      expect(sent.at(-1), 'every other line is the host’s own to send').toEqual([done]);
+    });
+
+    it('holds one it sent before and not yet answered while the store does not say so, then sends it again as it was, under its key (P11)', async () => {
+      let takes = true;
+      let answer: BoardActResult = BUSY;
+      const { host, api, sent } = harness(() => true, undefined, () => answer);
+      const deferring = withDefers(host, () => takes);
+      await deferring.act(DEFER);
+      takes = false;
+      expect(await deferring.act(DEFER)).toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).toHaveBeenCalledTimes(1);
+      takes = true;
+      answer = DEFERRED;
+      expect(await deferring.act({ ...DEFER, text: 'something else' })).toEqual(DEFERRED);
+      expect(sent, 'the line kept under its key, byte for byte').toEqual([[DEFER], [DEFER]]);
+    });
+
+    it('judges the line kept under a key, not the one it is handed: a deferral kept is held whatever act comes under its key, and a done kept goes', async () => {
+      let takes = true;
+      const { host, api, sent } = harness(() => true, undefined, () => BUSY);
+      const deferring = withDefers(host, () => takes);
+      await deferring.act(DEFER);
+      takes = false;
+      const done = doneLine({ key: KEY, task: 't1', revision: 2, text: '', wake: null });
+      expect(await deferring.act(done), 'the deferral kept under the key is held').toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.deferNotRead });
+      expect(api.act).toHaveBeenCalledTimes(1);
+      const other = harness(() => true, undefined, () => BUSY);
+      const plain = withDefers(other.host, () => false);
+      await plain.act(done);
+      await plain.act(DEFER);
+      expect(other.sent, 'the done kept under the key goes again as it was').toEqual([[done], [done]]);
+      expect(sent).toEqual([[DEFER]]);
+    });
+  });
+
+  // The Task Board's B8 (§47, L36, L39): the board's view hands the page's host on with the store's word on dismissals too
+  describe('a dismissal (B8, M6)', () => {
+    const DISMISS = dismissLine({ key: KEY, task: 't1', revision: 2, text: 'already merged' });
+    const DISMISSED: BoardActResult = { ok: true, verdicts: [], dismissed: [{ v: 1, key: KEY, act: 'dismiss', verdict: 'applied', task: 't1', revision: 2, state: 'done' }] };
+
+    it('says whether the door and the service take one from the store, each time it is asked; everything else is the host’s own, its word on deferrals among it', () => {
+      let takes = false;
+      const { host } = harness();
+      const dismissing = withDismisses(withDefers(host, () => true), () => takes);
+      expect(dismissing.takesDismiss).toBe(false);
+      takes = true;
+      expect(dismissing.takesDismiss).toBe(true);
+      expect([dismissing.takesDefer, dismissing.takesReopen, dismissing.current('t1')]).toEqual([true, true, true]);
+      expect(dismissing.file).toBe(host.file);
+    });
+
+    it('sends one only while the store says so, a new one only for a task that is current, and makes no request otherwise', async () => {
+      let takes = false;
+      let current = true;
+      const { host, api, sent } = harness(() => current, undefined, () => DISMISSED);
+      const dismissing = withDismisses(host, () => takes);
+      expect(await dismissing.act(DISMISS)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead });
+      expect(api.act).not.toHaveBeenCalled();
+      takes = true;
+      current = false;
+      expect(await dismissing.act(DISMISS), 'a card not current sends no new line (L39)').toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).not.toHaveBeenCalled();
+      current = true;
+      expect(await dismissing.act(DISMISS)).toEqual(DISMISSED);
+      expect(sent).toEqual([[DISMISS]]);
+      const done = doneLine({ key: '5eed0000-0000-4000-8000-00000000c002', task: 't1', revision: 2, text: '', wake: null });
+      takes = false;
+      await dismissing.act(done);
+      expect(sent.at(-1), 'every other line is the host’s own to send').toEqual([done]);
+    });
+
+    it('holds one it sent before and not yet answered while the store does not say so, then sends it again as it was, under its key (P11)', async () => {
+      let takes = true;
+      let answer: BoardActResult = BUSY;
+      const { host, api, sent } = harness(() => true, undefined, () => answer);
+      const dismissing = withDismisses(host, () => takes);
+      await dismissing.act(DISMISS);
+      takes = false;
+      expect(await dismissing.act(DISMISS)).toMatchObject({ ok: false, why: 'failed' });
+      expect(api.act).toHaveBeenCalledTimes(1);
+      takes = true;
+      answer = DISMISSED;
+      expect(await dismissing.act({ ...DISMISS, text: 'something else' })).toEqual(DISMISSED);
+      expect(sent, 'the line kept under its key, byte for byte').toEqual([[DISMISS], [DISMISS]]);
+    });
+
+    it('judges the line kept under a key, not the one it is handed: a dismissal kept is held whatever act comes under its key, and a done kept goes', async () => {
+      let takes = true;
+      const { host, api, sent } = harness(() => true, undefined, () => BUSY);
+      const dismissing = withDismisses(withDefers(host, () => true), () => takes);
+      await dismissing.act(DISMISS);
+      takes = false;
+      const done = doneLine({ key: KEY, task: 't1', revision: 2, text: '', wake: null });
+      expect(await dismissing.act(done), 'the dismissal kept under the key is held').toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead });
+      expect(api.act).toHaveBeenCalledTimes(1);
+      expect(sent).toEqual([[DISMISS]]);
+      const other = harness(() => true, undefined, () => BUSY);
+      const plain = withDismisses(other.host, () => false);
+      await plain.act(done);
+      await plain.act(DISMISS);
+      expect(other.sent, 'the done kept under the key goes again as it was').toEqual([[done], [done]]);
+    });
+
+    it('forgets what it kept at a pairing’s change, so a line handed under a key then is judged as itself', async () => {
+      let takes = true;
+      const { host, sent, repair } = harness(() => true, undefined, () => BUSY);
+      const dismissing = withDismisses(host, () => takes);
+      const done = doneLine({ key: KEY, task: 't1', revision: 2, text: '', wake: null });
+      await dismissing.act(done);
+      repair();
+      takes = false;
+      expect(await dismissing.act(DISMISS), 'a new line under the new pairing, held').toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.dismissNotRead });
+      expect(sent).toEqual([[done]]);
     });
   });
 

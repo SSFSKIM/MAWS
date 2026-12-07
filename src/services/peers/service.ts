@@ -18,15 +18,18 @@
 // - When it reads (§5's table, and nothing else): an ask answers from the kept listing while it is younger than
 //   `freshMs` and not dirty, else reads; a dirty signal (an arrival, the stamp, a turn's end) reads whatever the kept
 //   listing's age; a signal during a read queues exactly one more; a read the stamp or an arrival started is followed by
-//   one more `trailingMs` after it ends, unless one is already queued; an arrival whose session is still in no row after
-//   that is read once more `arrivalMs` later; a seat of another machine whose spawner is published as null keeps a read
+//   one more `trailingMs` after it ends (one already due for an earlier read is put back to then), unless one is already
+//   queued; an arrival whose session is still in no row after that trailing read, or a read starting after it was due,
+//   is read once more `arrivalMs` later; a seat of another machine whose spawner is published as null keeps a read
 //   due every `withheldEveryMs` until it is published or `withheldForMs` from when it was first seen so; and a hold that
 //   asks for it reads `timeMs` after the last read ended. A fresh read starts after it is asked, at once or behind the
 //   one running, needs no hold and leaves nothing running.
 // - Holding: nothing runs while nobody holds it (no stamp, no timer, no command but an ask's own). A read nobody awaits
 //   (a signal's, a timer's) looks at the hold again just before its command starts, and starts none once it is let go;
-//   the listing stays dirty for the next ask. Reads are serialised,
-//   so a later read never lands before an earlier one, and each is numbered.
+//   one already running is ended at the last release; either way the listing stays dirty for the next ask. A hold that
+//   ends a spell with none compares the stamp with the last one seen held, the next ask waiting for that, and a move
+//   marks the listing dirty; an arrival heard in the spell, recent and in no kept row, is signalled then. Reads are
+//   serialised, so a later read never lands before an earlier one, and each is numbered.
 // - Telling: a read whose rows or outcome differ from the kept one's (a change, a failure, a recovery) is said to the
 //   `onChanged` listeners.
 import { readFile, realpath, stat } from 'node:fs/promises';
@@ -74,8 +77,9 @@ export interface PeersListingDeps {
   clock?: PeersClock;
   /** The daemon's log: what a failed run said, which no window is told. */
   log?: (line: string) => void;
-  // the tests' seams: one run of the command for `args` (its outcome as the service reads it), and the stamp
-  read?: (args: readonly string[]) => Promise<ListingRead>;
+  // the tests' seams: one run of the command for `args` (its outcome as the service reads it; null for one `abort`
+  // ended), and the stamp
+  read?: (args: readonly string[], abort: AbortSignal) => Promise<ListingRead | null>;
   stamp?: (home: string) => Promise<string>;
 }
 
@@ -139,8 +143,8 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
 
   // ---- one run of the command ----
 
-  /** One run; null where `mayRun` said no just before the command would have started. */
-  async function runCommand(args: readonly string[], mayRun: () => boolean): Promise<ListingRead | null> {
+  /** One run; null where `mayRun` said no just before the command would have started, or `abort` ended it. */
+  async function runCommand(args: readonly string[], mayRun: () => boolean, abort: AbortSignal): Promise<ListingRead | null> {
     const deadline = Date.now() + timing.readMs;
     const inputs = await Promise.all([deps.shell, deps.configHome, deps.home]).catch(() => null);
     if (inputs === null) return { ok: false, why: 'failed', detail: DETAIL.noHome };
@@ -154,7 +158,8 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     const left = deadline - Date.now();
     if (left <= 0) return { ok: false, why: 'timeout', detail: DETAIL.timeout };
     if (!mayRun()) return null;
-    const ran = await runBoard({ path: found.path, env: { ...env, SMINOS_HOME: home } }, args, '', left);
+    const ran = await runBoard({ path: found.path, env: { ...env, SMINOS_HOME: home } }, args, '', left, undefined, abort);
+    if (ran.started && ran.aborted === true) return null;
     if (!ran.started) return { ok: false, why: 'failed', detail: DETAIL.notStarted };
     if (ran.timedOut) return { ok: false, why: 'timeout', detail: DETAIL.timeout };
     if (ran.overflowed) return { ok: false, why: 'unreadable', detail: DETAIL.tooLarge };
@@ -174,11 +179,11 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     return { ok: true, readAt: new Date().toISOString(), sminos: version, rows };
   }
 
-  const read = async (args: readonly string[], mayRun: () => boolean): Promise<ListingRead | null> => {
+  const read = async (args: readonly string[], mayRun: () => boolean, abort: AbortSignal = new AbortController().signal): Promise<ListingRead | null> => {
     if (stopped) return { ok: false, why: 'failed', detail: DETAIL.stopped };
     try {
-      if (deps.read === undefined) return await runCommand(args, mayRun);
-      return mayRun() ? await deps.read(args) : null;
+      if (deps.read === undefined) return await runCommand(args, mayRun, abort);
+      return mayRun() ? await deps.read(args, abort) : null;
     } catch (error) {
       log(`peers: \`sminos ${args.join(' ')}\` could not be run (${error instanceof Error ? error.name : typeof error})`);
       return { ok: false, why: 'failed', detail: DETAIL.threw };
@@ -190,7 +195,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
   let kept: { read: ListingRead; at: number; signature: string } | null = null;
   let dirtyMark = false;
   let nextId = 0;
-  let running: { id: number; promise: Promise<ListingRead>; causes: Set<Cause> } | null = null;
+  let running: { id: number; startedAt: number; promise: Promise<ListingRead>; causes: Set<Cause>; abort: AbortController } | null = null;
   let queued: Queued | null = null;
   const holds = new Map<string, { interval: boolean }>();
   const changedListeners = new Set<() => void>();
@@ -205,24 +210,33 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
   let withheldTimer: (() => void) | null = null;
   const followTimers = new Set<() => void>();
   // an arrival's follow-ups: stage 1 waits for the read the arrival started, 2 for the trailing one, 3 for the one
-  // `arrivalMs` later; `after` is the first read id that answers the stage
-  const arrivals = new Map<string, { stage: 1 | 2 | 3; after: number }>();
+  // `arrivalMs` later; `after` is the first read id that answers the stage, and `notBefore` the earliest start time of
+  // a read that answers stage 2 (when the trailing read is due), so a read that happens to run sooner stands in for none
+  const arrivals = new Map<string, { stage: 1 | 2 | 3; after: number; notBefore: number }>();
+  // an arrival heard while nobody held the service, by when: the next hold replays it (a `mawsd` that streams again
+  // can be handed main's held signals before main's hold), within the span an arrival's follow-ups last
+  const unheldArrivals = new Map<string, number>();
+  const arrivalSpan = () => timing.trailingMs + timing.arrivalMs;
   const withheldSince = new Map<string, number>(); // a seat of another machine with a null spawner, by when first seen so
+
+  /** An ask or a fresh read runs for whoever awaits it; any other only while the service is held. */
+  const awaited = (causes: Set<Cause>) => causes.has('ask') || causes.has('fresh');
 
   function start(causes: Set<Cause>): Promise<ListingRead> {
     const id = ++nextId;
     dirtyMark = false;
-    // an ask or a fresh read runs for whoever awaits it; any other only while the service is held
-    const mayRun = () => held() || causes.has('ask') || causes.has('fresh');
-    const promise = read(LIVE, mayRun).then((answer): ListingRead => {
+    const abort = new AbortController(); // the last release ends a read nobody awaits (`quiet`)
+    const startedAt = clock.now();
+    const mayRun = () => !abort.signal.aborted && (held() || awaited(causes));
+    const promise = read(LIVE, mayRun, abort.signal).then((answer): ListingRead => {
       if (answer === null) {
         dropped();
         return kept?.read ?? { ok: false, why: 'failed', detail: DETAIL.stopped }; // nobody awaits it
       }
-      finished(id, causes, answer);
+      finished(id, startedAt, causes, answer);
       return answer;
     });
-    running = { id, promise, causes };
+    running = { id, startedAt, promise, causes, abort };
     return promise;
   }
 
@@ -248,12 +262,12 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     if (held()) void request(cause);
   }
 
-  function finished(id: number, causes: Set<Cause>, answer: ListingRead): void {
+  function finished(id: number, startedAt: number, causes: Set<Cause>, answer: ListingRead): void {
     running = null;
     const signature = signatureOf(answer);
     const changed = kept === null || kept.signature !== signature;
     kept = { read: answer, at: clock.now(), signature };
-    if (held()) followUps(id, causes, answer);
+    if (held()) followUps(id, startedAt, causes, answer);
     next();
     if (changed && !stopped) for (const listener of [...changedListeners]) listener();
   }
@@ -273,8 +287,13 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     else dirtyMark = true; // nobody holds it and nobody waits: the next ask reads
   }
 
-  function followUps(id: number, causes: Set<Cause>, answer: ListingRead): void {
-    if ((causes.has('stamp') || causes.has('arrival')) && queued === null && trailingTimer === null) {
+  function followUps(id: number, startedAt: number, causes: Set<Cause>, answer: ListingRead): void {
+    // the trailing read is due `trailingMs` after the last such read: one still pending for an earlier read is put back
+    // to then, not left to stand in early for this one
+    let trailingDue = 0; // where a queued read stands in, it answers stage 2 whenever it starts
+    if ((causes.has('stamp') || causes.has('arrival')) && queued === null) {
+      trailingTimer?.();
+      trailingDue = clock.now() + timing.trailingMs;
       trailingTimer = clock.after(timing.trailingMs, () => {
         trailingTimer = null;
         if (held()) void request('trailing');
@@ -282,11 +301,11 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     }
     const sessions = answer.ok ? new Set(answer.rows.map((row) => row.session)) : new Set<string>();
     for (const [session, arrival] of [...arrivals]) {
-      if (id < arrival.after) continue;
-      if (arrival.stage === 1) arrivals.set(session, { stage: 2, after: id + 1 });
+      if (id < arrival.after || startedAt < arrival.notBefore) continue;
+      if (arrival.stage === 1) arrivals.set(session, { stage: 2, after: id + 1, notBefore: trailingDue });
       else if (arrival.stage === 3 || sessions.has(session)) arrivals.delete(session);
       else {
-        arrivals.set(session, { stage: 3, after: id + 1 });
+        arrivals.set(session, { stage: 3, after: id + 1, notBefore: 0 });
         const cancel = clock.after(timing.arrivalMs, () => {
           followTimers.delete(cancel);
           if (held()) void request('follow');
@@ -321,14 +340,22 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     }
   }
 
-  async function checkStamp(): Promise<void> {
+  /**
+   * `reheld`: the check at a hold that ends a spell with none, whose stamp is compared with the last one seen held. A move
+   * there was made while nobody looked, so the kept listing is marked dirty for the next ask, unless a read has started
+   * since the hold (`readsAtHold`), which saw it.
+   */
+  async function checkStamp(reheld?: { readsAtHold: number }): Promise<void> {
     if (!held() || stamping) return;
     stamping = true;
     try {
       const home = await deps.home.catch(() => null);
       const now = home === null ? '?' : await stampOf(home);
       if (!held()) return;
-      if (lastStamp !== null && now !== lastStamp) signal('stamp');
+      if (lastStamp !== null && now !== lastStamp) {
+        if (reheld === undefined) signal('stamp');
+        else if (nextId === reheld.readsAtHold) dirtyMark = true;
+      }
       lastStamp = now;
     } finally {
       stamping = false;
@@ -342,13 +369,34 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     });
   }
 
+  /**
+   * The last release: every timer cancelled, and a running read nobody awaits ended, its listing left dirty for the next
+   * ask; an ask's or a fresh read's runs to its end. The last stamp seen is kept for the next hold to compare with.
+   */
   function quiet(): void {
     for (const cancel of [stampTimer, timeTimer, trailingTimer, withheldTimer, ...followTimers]) cancel?.();
     stampTimer = timeTimer = trailingTimer = withheldTimer = null;
     followTimers.clear();
     arrivals.clear();
     withheldSince.clear();
-    lastStamp = null;
+    if (running !== null && !awaited(running.causes)) {
+      dirtyMark = true; // and so no ask joins the read being ended
+      running.abort.abort();
+    }
+  }
+
+  /** The kept listing waits for the stamp check a hold that ends a spell with none makes (`checkStamp`'s `reheld`). */
+  let rechecking: Promise<void> | null = null;
+
+  /** At a hold that ends a spell with none: an arrival heard meanwhile, recent and in no kept row, is signalled now. */
+  function replayArrivals(): void {
+    const now = clock.now();
+    const listed = kept?.read.ok === true ? new Set(kept.read.rows.map((row) => row.session)) : new Set<string>();
+    const replayed = [...unheldArrivals].filter(([session, at]) => now - at < arrivalSpan() && !listed.has(session)).map(([session]) => session);
+    unheldArrivals.clear();
+    if (replayed.length === 0) return;
+    for (const session of replayed) arrivals.set(session, { stage: 1, after: nextId + 1, notBefore: 0 });
+    signal('arrival');
   }
 
   // ---- the history ----
@@ -356,16 +404,19 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
   let history: { read: ListingRead; at: number } | null = null;
   let historyRunning: Promise<ListingRead> | null = null;
 
+  function listing(): Promise<ListingRead> {
+    if (rechecking !== null) return rechecking.then(listing);
+    if (kept !== null && !dirtyMark && clock.now() - kept.at < timing.freshMs) return Promise.resolve(kept.read);
+    if (queued !== null) return enqueue('ask', true);
+    if (running !== null && !dirtyMark) {
+      running.causes.add('ask'); // it runs now whatever becomes of the hold
+      return running.promise;
+    }
+    return request('ask', true);
+  }
+
   return {
-    listing() {
-      if (kept !== null && !dirtyMark && clock.now() - kept.at < timing.freshMs) return Promise.resolve(kept.read);
-      if (queued !== null) return enqueue('ask', true);
-      if (running !== null && !dirtyMark) {
-        running.causes.add('ask'); // it runs now whatever becomes of the hold
-        return running.promise;
-      }
-      return request('ask', true);
-    },
+    listing,
 
     fresh() {
       return request('fresh', true);
@@ -385,7 +436,14 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     },
 
     dirty(why, session) {
-      if (why === 'arrival' && session !== undefined && held()) arrivals.set(session, { stage: 1, after: nextId + 1 }); // the read it starts, or the one queued behind the running one
+      if (why === 'arrival' && session !== undefined) {
+        if (held()) arrivals.set(session, { stage: 1, after: nextId + 1, notBefore: 0 }); // the read it starts, or the one queued behind the running one
+        else {
+          const now = clock.now();
+          for (const [other, at] of [...unheldArrivals]) if (now - at >= arrivalSpan()) unheldArrivals.delete(other);
+          unheldArrivals.set(session, now);
+        }
+      }
       signal(why === 'arrival' ? 'arrival' : why === 'turn-ended' ? 'turn' : 'signal');
     },
 
@@ -395,8 +453,14 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
       const hold = { interval: options.interval === true };
       holds.set(holder, hold);
       if (first) {
-        void checkStamp(); // the stamp's baseline: a move from here is a signal
+        // the stamp's baseline, compared with the last seen held: a move from here is a signal
+        const check = checkStamp({ readsAtHold: nextId }).catch(() => {});
+        rechecking = check;
+        void check.then(() => {
+          if (rechecking === check) rechecking = null;
+        });
         tick();
+        replayArrivals();
       }
       if (hold.interval && timeTimer === null) {
         timeTimer = clock.after(timing.timeMs, () => {

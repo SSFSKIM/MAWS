@@ -58,7 +58,7 @@ describe('the board’s service, its whole read', { timeout: 30_000 }, () => {
     const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
     seedStore(home, 'unknown-fields-kept', 'after'); // t1 carries `future`, which no version of MAWS's model knows
     const whole = await board.whole();
-    expect(whole).toMatchObject({ ok: true, seq: 4, set: 7 });
+    expect(whole).toMatchObject({ ok: true, seq: 4, set: 9 });
     if (!whole.ok) throw new Error('unread');
     expect(whole.tasks.map((task) => task.id)).toEqual(['t1', 't2']);
     expect(whole.tasks[0]).toMatchObject({ future: ['kept'], title: 'Log in to the cloud console', target: { session: '5eed0000-0000-4000-8000-0000000000a1' } });

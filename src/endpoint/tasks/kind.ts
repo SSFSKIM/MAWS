@@ -59,7 +59,15 @@
 // engine's judgment last (`DoorContext.holds()`, MAWS #1074: the link's `sites`, the press's age), as `hand`'s `stands`,
 // asked once the command is found and before it is spawned. The lapse is not in `admit`'s `stands()`:
 // it does not come back, so a step that said `moved` for it would be judged again to the same answer until the press
-// expired, where the door's step ends it. What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
+// expired, where the door's step ends it.
+//
+// **What waits** (H5's M6, MS14): on a link whose hub said it reads a status's `waits` (`hubReads`, in the stamp and the
+// bound, the watch told by `hubMoved`), the status says one entry, for the machine's owners: the tasks open, blocking and
+// under no deferral that stands at the read (`StoreTask.deferred`, the reader's own judgment by the machine's date, whose
+// change of day moves the source's stamp), sent and private alike; `[]` where none. A board that does not read whole
+// gives no read at all, so the count is whole wherever one is made.
+//
+// What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
 // (`files`) until M7, and there is no `stage`, `known` or `verdict`. Nothing here logs content: the kind's name, a
 // task's id, a press's key, an exit code, a count.
 import { createHash } from 'node:crypto';
@@ -73,6 +81,7 @@ import { readPressLine } from '@shared/task-store/acts';
 import { TASK_STORE_TIMING, type TaskHanded, type TaskStoreOptions, type TaskWhole } from '@shared/task-store/source';
 import type { Members } from '../rl10/members';
 import type { DoorAnswer, DoorContext, KindAdmit, KindRead, StoreKind } from '../store/kind';
+import { waitsOf } from '../store/list';
 import { TaskLink } from './linked';
 
 export type TaskKindDeps = TaskStoreOptions & {
@@ -90,6 +99,8 @@ export type TaskKindDeps = TaskStoreOptions & {
   noticeKey(): Uint8Array | null;
   now(): number;
   log(line: string): void;
+  /** H5 (MS1, MS14): whether the hub on the present link reads a status's `waits`, asked with no await; `hubMoved` tells of a change. */
+  hubReads(): boolean;
 };
 
 /**
@@ -109,13 +120,18 @@ export type TaskKind = StoreKind & {
   start(): void;
   /** The org's head or its certificates moved: the machine's owners may have. */
   headMoved(): void;
+  /** A hub link was welcomed or ended: whether the hub reads `waits`, which is in the stamp, may have moved. */
+  hubMoved(): void;
   /** The enrollment changed: what was held of the one before is dropped. */
   enrollmentChanged(): void;
   stop(): void;
 };
 
-/** What the latest stamp answer digested (the bound), the owners among it, and whether the head they were read under stands. */
-type Bound = TaskUnder & { owners: string; standing(): boolean };
+/**
+ * What the latest stamp answer digested (the bound), the owners among it, whether the head they were read under stands,
+ * and whether the hub read `waits` (H5).
+ */
+type Bound = TaskUnder & { owners: string; standing(): boolean; waits: boolean };
 
 const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null, private: [] }, records: [] };
 /** The stamp of a kind that is off: a constant, so the engine reads once and sends the empty list that says so. */
@@ -298,8 +314,8 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     const { owners } = read;
     // owners read under a head that has moved since bind nothing: a projection under them could count for removed owners
     if (stopped || own === null || owners === null || !read.standing() || !link.linked) return null;
-    const at: Bound = { ...underNow(), owners: owners.join(','), standing: read.standing };
-    return { digest: digest([TASK_KIND, TASK_PROJECTION, own, at.file, owners, at.sessions]), bound: at };
+    const at: Bound = { ...underNow(), owners: owners.join(','), standing: read.standing, waits: deps.hubReads() };
+    return { digest: digest([TASK_KIND, TASK_PROJECTION, own, at.file, owners, at.sessions, at.waits]), bound: at };
   }
 
   /** Whether nothing a read looks at has moved from `at`, with no await. */
@@ -341,7 +357,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     const [read, wakes] = await Promise.all([ownersNow(), source.wakes().catch(() => false)]);
     const { owners } = read;
     // the synchronous step (T4): nothing awaits from here to the answer, which is a projection of the bound alone
-    if (owners === null || owners.join(',') !== at.owners || !read.standing() || !stands(at)) return null;
+    if (owners === null || owners.join(',') !== at.owners || !read.standing() || !stands(at) || deps.hubReads() !== at.waits) return null;
     const open: StoreRecord[] = [];
     const closed: Array<{ at: string; record: StoreRecord }> = [];
     const blocking: StoreTask[] = []; // private, open and blocking
@@ -349,12 +365,14 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     const lapses = new Map<string, number>();
     const files = new Set<string>();
     let count = 0;
+    let waiting = 0; // MS14: open, blocking and under no deferral that stands, sent and private alike
     for (const printed of whole.tasks) {
       const task = readStoreTask(printed, whole.set);
       if (task === null) {
         once('unread', `endpoint: a task of the board does not read as the store's ${TASK_KIND} kind reads one; nothing is sent until it does`);
         return null;
       }
+      if (task.open && task.blocking && !task.deferred) waiting += 1;
       if (!sends(task)) {
         if (task.open) {
           count += 1;
@@ -389,7 +407,8 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     }
     held = { ids, lapses, files, under: { file: at.file, sessions: at.sessions, generation: at.generation, enrollment: at.enrollment }, standing: at.standing };
     closed.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    return { form: 'whole', status: { on: true, set: whole.set, private: counted }, records: [...open, ...closed.map((entry) => entry.record)] };
+    const waits = at.waits ? waitsOf([{ owners, count: waiting }]) : undefined;
+    return { form: 'whole', status: { on: true, set: whole.set, private: counted, ...(waits === undefined ? {} : { waits }) }, records: [...open, ...closed.map((entry) => entry.record)] };
   }
 
   /** Writes all of `bytes` at `offset`: a write may take fewer bytes than it was given. */
@@ -416,6 +435,10 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     },
 
     headMoved() {
+      if (!stopped && !off) tell();
+    },
+
+    hubMoved() {
       if (!stopped && !off) tell();
     },
 

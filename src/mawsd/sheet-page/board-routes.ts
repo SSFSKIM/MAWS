@@ -31,6 +31,7 @@ import { ATTACHED_PAGE_BYTES, VIDEO_MAX } from '@shared/attached-files/kinds';
 import type { BoardAccess } from './board-access';
 import type { Route } from './checks';
 import { refusal, STANDING_HEADERS, type Refusal } from './headers';
+import { written } from './respond';
 import type { BodyRead } from './sheet-routes';
 import { SheetsUnavailable } from './sheets';
 
@@ -66,19 +67,6 @@ export function actLines(body: Buffer): string[] | null {
   if (lines.at(-1) === '') lines.pop(); // the line feed that ends the last line
   return lines;
 }
-
-// Writes `bytes` and waits until the socket has taken them, or the response is gone
-const written = (res: ServerResponse, bytes: Buffer): Promise<void> =>
-  new Promise((done) => {
-    if (res.destroyed || res.write(bytes)) return done();
-    const settle = () => {
-      res.off('drain', settle);
-      res.off('close', settle);
-      done();
-    };
-    res.on('drain', settle);
-    res.on('close', settle);
-  });
 
 export function createBoardRoutes(deps: BoardRoutesDeps): (route: BoardRoute, req: IncomingMessage, res: ServerResponse, paired: () => boolean, browser: string) => Promise<void> {
   const { json, refuse } = deps;

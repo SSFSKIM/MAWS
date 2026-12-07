@@ -192,6 +192,59 @@ describe('a body’s type (Acceptance 11, "a referenced HTML or SVG file is show
   });
 });
 
+// The question sheet's C9, Track V (E5, §I3; L9, L4's Track V row): a video by its own name on the body route, under the
+// body route's checks in their order, its bytes the record's `videos/` file's, a page at a time from the real service.
+describe('a video on the body route (C9, Track V)', () => {
+  const V = '5eed0000-0000-4000-8000-000000000045'; // the pin's mixed-video: q3 open with three recordings
+  const PIN_MP4 = 'e897f04dafca4f8208b128734f8ee6d895286132e5f8a6fbc0ff66292722fd45';
+  const MOV = 'cb0c9e56eea53a7b0333ba326c127d7f48c06865eb520c393cde883c8b6e756f';
+  const LONG = Buffer.concat([readFileSync(join(PIN, 'mixed-video/before/sheet', V, 'videos', PIN_MP4)), Buffer.alloc(2 * 1024 * 1024 + 777, 0x5a)]); // three pages
+  // q3's MP4 the long recording, under its own hash
+  const seedVideo = () => {
+    const record = join(home, 'sheet', V);
+    cpSync(join(PIN, 'mixed-video/before/sheet', V), record, { recursive: true });
+    writeFileSync(join(record, 'inbox.jsonl'), '');
+    const state = JSON.parse(readFileSync(join(record, 'state.json'), 'utf8')) as { questions: { id: string; videos?: Record<string, unknown>[] }[] };
+    const q3 = state.questions.find((question) => question.id === 'q3')!;
+    q3.videos = q3.videos!.map((video) => (video.sha256 === PIN_MP4 ? { ...video, sha256: sha(LONG), bytes: LONG.length, size: LONG.length } : video));
+    writeFileSync(join(record, 'state.json'), JSON.stringify(state));
+    writeFileSync(join(record, 'videos', sha(LONG)), LONG);
+  };
+
+  it('answers the stored type and length and the file’s bytes with the credential; refuses as the body route refuses; 404 for no video and for bytes of another type, with no header of a video', async () => {
+    seedVideo();
+    const { daemon, port } = await served();
+    const browser = await pairBrowser(daemon, port);
+    const video = (hash: string, headers: Headers = [HOST(port), bearer(browser.credential)]) => ask(port, 'GET', `/api/sheets/${V}/body?video=${hash}`, headers);
+    const answer = await video(sha(LONG));
+    expect(answer.status).toBe(200);
+    expect(answer.headers['content-type']).toEqual(['video/mp4']);
+    expect(answer.headers['content-length']).toEqual([String(LONG.length)]);
+    expect(answer.headers['cache-control']).toEqual(['no-store']);
+    expect(answer.body.equals(LONG)).toBe(true);
+    const mov = await video(MOV);
+    expect([mov.status, mov.headers['content-type']]).toEqual([200, ['video/quicktime']]);
+    expect(mov.body.equals(readFileSync(join(home, 'sheet', V, 'videos', MOV)))).toBe(true);
+    // the body route's checks: no credential, an unknown one, another's Origin, the frame host's Host
+    expect((await video(sha(LONG), [HOST(port)])).status).toBe(401);
+    expect((await video(sha(LONG), [HOST(port), bearer('Q'.repeat(43))])).status).toBe(401);
+    expect((await video(sha(LONG), [HOST(port), ['Origin', `http://localhost:${port}`], bearer(browser.credential)])).status).toBe(403);
+    const framed = await request(port, 'GET', `/api/sheets/${V}/body?video=${sha(LONG)}`, [['Host', `sealed-frame.localhost:${port}`], bearer(browser.credential)]);
+    expect(framed.status).toBe(404);
+    expect(framed.body.includes(LONG.subarray(0, 32))).toBe(false);
+    // no video by that hash: a reference's, the pin's MP4 that q3 no longer names, none at all; and a `ref` that is a video's
+    for (const hash of ['36c907715b80d7cdad0e196256966a3353b771387aefb1116d8769dacc81b675', PIN_MP4, 'f'.repeat(64), 'not-a-hash']) expect((await video(hash)).status, hash).toBe(404);
+    expect((await ask(port, 'GET', `/api/sheets/${V}/body?ref=${MOV}`, [HOST(port), bearer(browser.credential)])).status).toBe(404);
+    // a file whose bytes are not the stored type: refused before any header of a video
+    const held = readFileSync(join(home, 'sheet', V, 'videos', MOV));
+    writeFileSync(join(home, 'sheet', V, 'videos', MOV), Buffer.concat([held.subarray(0, 4), Buffer.from('free'), held.subarray(8)])); // its box no longer `ftyp`: no video's bytes
+    const other = await video(MOV);
+    expect(other.status).toBe(404);
+    expect(other.headers['content-type']).toEqual(['text/plain; charset=utf-8']);
+    expect(types.filter((type) => /html|svg/i.test(type))).toEqual([]);
+  });
+});
+
 describe('an upload (T17)', () => {
   it('refuses bytes that are not the type they claim and writes nothing; 413 past 5 MiB; writes a good one once at 0600 and reads it back; refuses a session with no record', async () => {
     const { daemon, port } = await served();

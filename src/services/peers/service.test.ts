@@ -43,6 +43,7 @@ interface Run {
   at: number;
   args: readonly string[];
   answer(read: ListingRead): void;
+  aborted: boolean;
 }
 
 let service: PeersListingService | null = null;
@@ -62,9 +63,14 @@ function scene(options: { auto?: (args: readonly string[]) => ListingRead; stamp
     clock,
     log: (line) => void logged.push(line),
     stamp: async () => options.stamp?.() ?? stampValue,
-    read: (args) =>
-      new Promise<ListingRead>((resolve, reject) => {
-        runs.push({ at: clock.t, args, answer: resolve });
+    read: (args, abort) =>
+      new Promise<ListingRead | null>((resolve, reject) => {
+        const run: Run = { at: clock.t, args, answer: resolve, aborted: false };
+        runs.push(run);
+        abort?.addEventListener('abort', () => {
+          run.aborted = true;
+          resolve(null); // the command ended
+        });
         if (options.throws) reject(options.throws);
         else if (options.auto) resolve(options.auto(args));
       }),
@@ -81,7 +87,7 @@ function scene(options: { auto?: (args: readonly string[]) => ListingRead; stamp
     /** Answers the oldest unanswered live run. */
     async answer(read: ListingRead = ok([])) {
       await settle();
-      const run = live().find((r) => !(r as Run & { done?: boolean }).done) as (Run & { done?: boolean }) | undefined;
+      const run = live().find((r) => !(r as Run & { done?: boolean }).done && !r.aborted) as (Run & { done?: boolean }) | undefined;
       if (run === undefined) throw new Error('no run to answer');
       run.done = true;
       run.answer(read);
@@ -262,5 +268,103 @@ describe('the service, asked', () => {
     const read = await s.service.listing();
     expect(read).toEqual({ ok: false, why: 'failed', detail: 'MAWS could not run sminos.' });
     expect(s.logged).toEqual(['peers: `sminos list --org --json` could not be run (Error)']); // the kind, never its words
+  });
+});
+
+// The branch's closing review (scalpel-2#2, #3, #4, #6): a hold retaken, an arrival heard unheld, the trailing read's
+// timing, and a read nobody awaits at the last release.
+describe('the service, across holds', () => {
+  it('reads at the first ask after a hold retaken within ten seconds when the records moved while nobody held it, and not when they did not', async () => {
+    const s = scene({ auto: () => ok([]) });
+    let release = s.service.hold('main', { interval: true });
+    await s.service.listing();
+    await s.clock.advance(2_000);
+    release();
+    await s.clock.advance(1_000);
+    release = s.service.hold('main', { interval: true });
+    await s.service.listing();
+    expect(s.live().map((run) => run.at)).toEqual([0]); // nothing moved: the kept listing answers
+    release();
+    s.moveStamp();
+    await s.clock.advance(1_000);
+    s.service.hold('main', { interval: true });
+    await s.service.listing();
+    expect(s.live().map((run) => run.at)).toEqual([0, 4_000]);
+    await s.clock.advance(60_000);
+    expect(s.live()).toHaveLength(2); // the ask's read saw the move: no stamp read after it
+  });
+
+  it('replays an arrival heard while nobody held it at the next hold: a read then, five seconds after, and fifteen more', async () => {
+    const s = scene({ auto: () => ok([row(LOCAL)]) });
+    s.service.dirty('arrival', 'arrived-not-listed'); // handed on before main's hold, as a daemon that streams again is
+    await s.clock.advance(100);
+    s.service.hold('main', { interval: true });
+    await s.service.listing(); // main's ask joins the replayed read
+    await s.clock.advance(60_000);
+    expect(s.live().map((run) => run.at)).toEqual([100, 5_100, 20_100]);
+  });
+
+  it('does not replay an arrival heard longer ago than its follow-ups would have lasted', async () => {
+    const s = scene({ auto: () => ok([row(LOCAL)]) });
+    s.service.dirty('arrival', 'arrived-not-listed');
+    await s.clock.advance(20_000);
+    s.service.hold('main', { interval: true });
+    await s.service.listing(); // the dirty mark: the ask reads
+    await s.clock.advance(60_000);
+    expect(s.live().map((run) => run.at)).toEqual([20_000]);
+  });
+
+  it('puts back a trailing read due soon for an earlier read, so an arrival read just before it still gets its own five seconds later', async () => {
+    const s = scene({ auto: () => ok([row(LOCAL)]) });
+    s.service.hold('main');
+    await s.clock.advance(2_000);
+    s.moveStamp();
+    await s.clock.advance(2_000); // the stamp's read at 4 s: its trailing one due at 9 s
+    await s.clock.advance(4_900);
+    s.service.dirty('arrival', 'arrived-not-listed'); // read at 8.9 s
+    await s.clock.advance(60_000);
+    expect(s.live().map((run) => run.at)).toEqual([4_000, 8_900, 13_900, 28_900]);
+  });
+
+  it('lets no read that happens to run sooner stand in for an arrival’s trailing one', async () => {
+    const s = scene({ auto: () => ok([row(LOCAL)]) });
+    s.service.hold('main');
+    s.service.dirty('arrival', 'arrived-not-listed');
+    await s.clock.advance(1_000);
+    s.service.dirty('turn-ended');
+    await s.clock.advance(60_000);
+    expect(s.live().map((run) => run.at)).toEqual([0, 1_000, 5_000, 20_000]);
+  });
+
+  it('ends a read nobody awaits at the last release, and leaves the listing dirty for the next ask', async () => {
+    const s = scene();
+    const release = s.service.hold('main', { interval: true });
+    const first = s.service.listing();
+    await s.answer();
+    await first;
+    s.moveStamp();
+    await s.clock.advance(2_000); // the stamp's read, still running
+    expect(s.live()).toHaveLength(2);
+    release();
+    await settle();
+    expect(s.live()[1]!.aborted).toBe(true);
+    expect(s.clock.pending()).toBe(0);
+    const asked = s.service.listing(); // 2 s old, but dirty
+    await settle();
+    expect(s.live()).toHaveLength(3);
+    await s.answer(ok([row(LOCAL)]));
+    await expect(asked).resolves.toEqual(ok([row(LOCAL)]));
+  });
+
+  it('lets a read an ask awaits run to its end past the last release', async () => {
+    const s = scene();
+    const release = s.service.hold('main', { interval: true });
+    const asked = s.service.listing();
+    await settle();
+    release();
+    await settle();
+    expect(s.live()[0]!.aborted).toBe(false);
+    await s.answer(ok([row(LOCAL)]));
+    await expect(asked).resolves.toEqual(ok([row(LOCAL)]));
   });
 });

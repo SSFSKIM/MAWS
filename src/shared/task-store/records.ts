@@ -8,7 +8,7 @@
 // set the kind's status carries (the Task Board's X3).
 import { createHash, createHmac } from 'node:crypto';
 import { isJsonObject, isStoreBytes, STORE_KINDS, STORE_RECORD_MAX_FILES, type StoreBytes, type StoreNotice, type StoreRecord, type StoreStub } from 'org-protocol';
-import { isFileId, isTaskId } from '@shared/task-board/model';
+import { isFileId, isTaskId, setTakesDefer } from '@shared/task-board/model';
 
 export const TASK_KIND = STORE_KINDS.task;
 /** T6: the revision of what a record holds, raised with every change of T3 to T5, so a daemon that synced under the one before reads again. */
@@ -32,6 +32,12 @@ export type StoreTask = {
   title: string;
   opening: number; // T5's e: one more than the done closings (outcomes of kind done, set 9's closings) less the human's reopens of a done
   closedAt: string | null; // closed.at
+  /**
+   * H5's MS14: a deferral stands at this read, as the reader judged it by the machine's date: `deferred` an object, from
+   * a reader of the Task Board's SET_DEFERS or later. A reader older hands on a stored `deferred` it did not judge, which
+   * says nothing; a deferral to a day that has come the reader prints as none.
+   */
+  deferred: boolean;
   asker: string; // askers[0].session
   target: string; // target.session
   /** T4: every session the task names as an author, the asker and the target among them; null where one does not read. */
@@ -153,6 +159,7 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
     title,
     opening: Math.max(0, dones - undone) + 1,
     closedAt: open ? null : ((closed as Obj).at as string),
+    deferred: setTakesDefer(set ?? undefined) && isObj(printed.deferred),
     asker: askers[0].session,
     target: target.session,
     authors,
@@ -185,16 +192,14 @@ export function taskNotice(task: StoreTask): StoreNotice | undefined {
   return task.open && task.blocking ? { id: taskNoticeId(task.id, task.opening), line: cutTitle(task.title) } : undefined;
 }
 
-/** The reader's set from which a stored `deferred` is judged against the day (T3's "An unjudged deferral is not carried"); the Task Board's `SET_DEFERS` (B8) is the same number. */
-const TASK_DEFERS_SET = 8;
-
 /**
  * The task as a page is handed it: the printed object, but without `deferred` on the task and on each outcome where
- * the reader (`set`, null where it printed none) is below TASK_DEFERS_SET, whose `deferred` is not judged for a day that
- * has come or a task since reopened. The printed object itself, not a copy, where there is nothing to drop.
+ * the reader (`set`, null where it printed none) is below the Task Board's SET_DEFERS (B8; T3's "An unjudged deferral
+ * is not carried"), whose `deferred` is not judged for a day that has come or a task since reopened. The printed object
+ * itself, not a copy, where there is nothing to drop.
  */
 function carried(printed: Obj, set: number | null): Obj {
-  if (set !== null && set >= TASK_DEFERS_SET) return printed;
+  if (setTakesDefer(set ?? undefined)) return printed;
   const holds = (value: unknown): value is Obj => isObj(value) && 'deferred' in value;
   const outcomes = Array.isArray(printed.outcomes) ? printed.outcomes : null;
   if (!holds(printed) && !outcomes?.some(holds)) return printed;

@@ -386,6 +386,34 @@ describe('a card, and whether it is current (Q5)', () => {
     expect(taskBoard.takesFiles(), 'the link that read it is gone').toBe(false);
   });
 
+  it('takes a deferral only on a snapshot read of the link’s present generation at the set’s version 8 with the service’s word (B8’s L16)', async () => {
+    const eight = (seq: number, defers: boolean): BoardRead => ({ ok: true, board: { v: 1, seq, tasks: [T1], set: 8 }, ...(defers && { defers: true as const }) });
+    await linked();
+    expect(taskBoard.takesDefer()).toBe(false);
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', eight(3, false));
+    expect(taskBoard.takesDefer(), 'set 8 and no word of the service: a daemon of before B8').toBe(false);
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', eight(4, true));
+    expect(taskBoard.takesDefer()).toBe(true);
+    fake.event('machines.changed', daemonLink(false));
+    expect(taskBoard.takesDefer(), 'the link that read it is gone').toBe(false);
+  });
+
+  it('takes a dismissal only on a snapshot read of the link’s present generation at the set’s version 9 with the service’s word (B8’s L36)', async () => {
+    const nine = (seq: number, dismisses: boolean): BoardRead => ({ ok: true, board: { v: 1, seq, tasks: [T1], set: 9 }, defers: true, ...(dismisses && { dismisses: true as const }) });
+    await linked();
+    expect(taskBoard.takesDismiss()).toBe(false);
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', nine(3, false));
+    expect(taskBoard.takesDismiss(), 'set 9 and no word of the service: a daemon of B8a').toBe(false);
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', nine(4, true));
+    expect(taskBoard.takesDismiss()).toBe(true);
+    fake.event('machines.changed', daemonLink(false));
+    expect(taskBoard.takesDismiss(), 'the link that read it is gone').toBe(false);
+  });
+
   it('reads nothing while the link is not ready', async () => {
     await linked();
     fake.event('machines.changed', daemonLink(false));
