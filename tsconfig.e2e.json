@@ -111,6 +111,7 @@
     "test/support/task-board-records.ts", // the Task Board's B3 M2: the lane A spec seeds a store of the pinned set and stages its door steps
     "test/support/task-board-files.ts", // the Task Board's B7 M5: the lane A spec seeds a store whose tasks carry the generated media
     "test/support/task-board-html.ts", // the Task Board's B7 M6: the lane A spec writes the HTML bodies the page's spec writes too
+    "test/support/sheet-html.ts", // the question sheet's C9 M2: the lane A spec seeds the HTML previews the page's spec seeds too
     "test/support/task-board-delivery.ts", // the Task Board's B10 M2: the lane A spec draws each delivery the pin's reader printed
     "test/support/task-toolbar.ts", // the Task Board's B6 M6: the lane A pictures judge K19's two rows by it
     "test/support/transcript-scrub.ts", // the question sheet's C3 M6: the live check records its transcript scrubbed
