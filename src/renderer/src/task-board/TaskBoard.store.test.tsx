@@ -183,6 +183,31 @@ describe('a waiting press (S5, S6; clause 4)', () => {
     expect(field().value).toBe('');
   });
 
+  it('a refusal the copy shows before the host answers the press’s own call gives the note back once that call ends, and holds no other press’s', async () => {
+    wide();
+    let answer: (key: string) => void = () => {};
+    const host = storeBoardHost({ outcome: () => new Promise((resolve) => (answer = (key) => resolve({ key }))) });
+    const { kept, redraw } = mount(studioOnly(host), { chosen: STUDIO_T7 });
+    type('paid it');
+    await pressAct('Done');
+    const line = host.pressed[0]!;
+    // another page's press of the same task, refused, folds at once
+    act(() => host.read({ fate: { key: 'press-elsewhere', state: 'answered', at: ago(1000), refusal: 'read-only' }, record: 't7', recorded: ago(2000), lines: [{ ...line, key: '00000000-0000-4000-8000-0000000000ee', text: 'from elsewhere' }] }));
+    await redraw();
+    expect(kept.get().presses).toEqual({ [pressMark(STUDIO.ref, 'press-elsewhere')]: 'folded' });
+    // this press's refusal reaches the copy while its call is still out: not folded yet
+    const fast: StorePressView = { fate: { key: 'press-fast', state: 'answered', at: ago(1000), refusal: 'read-only' }, record: 't7', recorded: ago(1000), lines: [line] };
+    act(() => host.read(fast));
+    await redraw();
+    expect(kept.get().presses?.[pressMark(STUDIO.ref, 'press-fast')]).toBeUndefined();
+    await act(async () => answer('press-fast'));
+    act(() => host.read(fast)); // the copy still shows it answered
+    await redraw();
+    expect(field().value).toBe('paid it');
+    expect(notes().some((note) => note.textContent?.includes('read-only'))).toBe(true);
+    expect(kept.get().presses?.[pressMark(STUDIO.ref, 'press-fast')]).toBe('folded');
+  });
+
   it('once handed, says “Sent · studio has it” and offers no Take back', async () => {
     wide();
     const host = storeBoardHost();

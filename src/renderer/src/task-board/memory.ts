@@ -412,7 +412,8 @@ export function recorded(memory: BoardMemory, key: string, at: string): BoardMem
  * the field is empty and no act of the task holds it (none pending, sending or held, none queued for its files); where
  * not, it stays with the press's note on the card. Its files are not given back. A `closed`, and a reopen's `open`, add
  * K15's note, as a door's do. The hub's `cancelled` is the person's own act: where its note went back, or it carried
- * none, it is closed at once, and says nothing.
+ * none, it is closed at once, and says nothing. A press whose line is still the task's pending one (its call to the
+ * host not yet answered) is not folded until that claim is released; any other press is folded as it comes.
  */
 export function fold(memory: BoardMemory, mark: string, at: string, press: StorePress<BoardActLine>): BoardMemory {
   const { standing } = press;
@@ -420,10 +421,13 @@ export function fold(memory: BoardMemory, mark: string, at: string, press: Store
   const line = press.lines?.[0] ?? null;
   const verdict = receiptOf(press); // the one reading the card and the counts make of it too
   if (line?.act === 'seen' || verdict?.act === 'seen') return memory;
+  const kept = taskMemory(memory, at);
+  // the task's pending line itself, answered before its own call ended: folded once that call releases its claim, so its
+  // note goes back after the call's end took it out of the field, not before
+  if (line !== null && kept.pending?.key === line.key) return memory;
   const marked = (to: 'folded' | 'closed', next: BoardMemory = memory): BoardMemory => ({ ...next, presses: { ...next.presses, [mark]: to } });
   if (verdict !== null && (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open'))) return marked('folded');
   const text = line !== null && 'text' in line ? line.text : '';
-  const kept = taskMemory(memory, at);
   const back = text !== '' && kept.note === '' && kept.pending === null && kept.queued === null;
   const given = back ? withTask(memory, at, { note: text }) : memory;
   const next = verdict === null ? given : seconded(given, at, verdict);
