@@ -18,7 +18,8 @@ function pinnedFiles(): string[] {
     for (const entry of readdirSync(dir)) {
       const path = join(dir, entry);
       if (statSync(path).isDirectory()) walk(path);
-      else if (/\/tasks\/files\/[0-9a-f]{64}\.[a-z]+$/.test(path) || /\/src\/[^/]+$/.test(path) || path.endsWith('/stdin.bin')) out.push(path);
+      // a `.linked` copy (the set's version 11: a file a task's words link to, B9's) is no attached file, whatever its bytes
+      else if ((/\/tasks\/files\/[0-9a-f]{64}\.[a-z]+$/.test(path) && !path.endsWith('.linked')) || /\/src\/[^/]+$/.test(path) || path.endsWith('/stdin.bin')) out.push(path);
     }
   };
   walk(FIXTURES);
@@ -71,9 +72,11 @@ describe('the kinds of an attached file', () => {
     const kinds = new Set<AttachedKind>();
     for (const path of files) {
       const kind = kindOfBytes(readFileSync(path).subarray(0, ATTACHED_HEAD_BYTES));
-      const named = path.endsWith('stdin.bin') ? 'image/png' : byExtension(path); // the stage fixture's input is a PNG
+      // the stage fixture's input is a PNG; a source of no kind's extension (the set's version 11: a file a task's words
+      // link to, a text, a log or bytes of no kind) reads as none
+      const named = path.endsWith('stdin.bin') ? 'image/png' : (byExtension(path) ?? null);
       expect([path, kind]).toEqual([path, named]);
-      kinds.add(kind!);
+      if (kind !== null) kinds.add(kind);
     }
     expect([...kinds].sort()).toEqual(['image/png', 'video/mp4', 'video/quicktime']);
   });

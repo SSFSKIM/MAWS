@@ -37,6 +37,15 @@
 // on an outcome) and an entry of `closings` that does not read is left out, where any other malformed member still
 // fails the parse: who closed a task is never worth an unreadable board. Each is read exactly as the pin's readers read
 // it (`closer_reads`, `closing_entry`), so a store reads alike through either.
+//
+// The Task Board's B10 (M2; docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9): from the set's version
+// 10 every reader gives each outcome its `delivery`, what became of a notice sent for it as the reader judged it at its
+// read from sminos's own record (delivered, woken, owed, not delivered, or no longer owed with nothing kept), or null
+// where nothing was sent as a notice or the machine cannot judge. It is computed at the read and never stored, so no
+// reader older than 10 hands one on and no `set` or word of the service is asked: an outcome that carries one was
+// judged. A `delivery` that does not read is read as absent, as a reader that gives none: what became of a notice is
+// never worth an unreadable board. A sent notice's `event`, the log's event it appended, is the store's and MAWS reads
+// none of it.
 import * as z from 'zod';
 import { ATTACHED_KINDS } from '@shared/attached-files/kinds';
 import { codePoints, hasLoneSurrogate } from '@shared/sheet/text';
@@ -194,6 +203,17 @@ export const BoardSendSchema = nullable(
 );
 export type BoardSend = z.infer<typeof BoardSendSchema>;
 
+/**
+ * The set's version 10: what became of the notice sent for an outcome, as the reader judged it at its read (B10's §53):
+ * its state, the time sminos's receipt or the sending's own push gives (null for one still owed or no longer owed with
+ * nothing kept), and sminos's own word for the settlement (`sent?` and `woken?` among them; null where none is kept).
+ */
+// its time one the calendar and the clock have, since the line formats it (a shape alone lets `2026-13-01T…` through to a NaN)
+export const BoardDeliverySchema = z.object({ state: z.enum(['delivered', 'woken', 'owed', 'not-delivered', 'unknown']), at: nullable(Time.refine(isStoreTime, 'a time the calendar and the clock have')), answer: nullable(z.string()) });
+export type BoardDelivery = z.infer<typeof BoardDeliverySchema>;
+// An outcome's `delivery` (the set's version 10): the reader's judgment, or null; one that does not read is read as absent
+const OutcomeDelivery = z.preprocess((value) => (value === undefined || value === null || BoardDeliverySchema.safeParse(value).success ? value : undefined), nullable(BoardDeliverySchema).optional());
+
 const OutcomeSchema = z.object({
   key: OutcomeKey,
   seq: Int1,
@@ -210,6 +230,7 @@ const OutcomeSchema = z.object({
   files: ActFiles.optional(), // the set's version 7: the files the human attached to the act
   deferred: OutcomeDeferred, // the set's version 8: a deferral's day; dropped by the service from a read under 8 (L14)
   by: OutcomeBy, // the set's version 9: who made another session's done or reopen; null for the human's and where it does not read
+  delivery: OutcomeDelivery, // the set's version 10: what became of the notice sent for it, judged at the read; absent where it does not read
 });
 export type BoardOutcome = z.infer<typeof OutcomeSchema>;
 

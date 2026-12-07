@@ -20,6 +20,7 @@ import {
   dayAfter, dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, runShellDeferrals, SET_B8, shellDeferralProblems, shellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn,
   dismissedProblems, movedSendingProblems, newOutcomeKeys, OTHERS_DONE, OTHERS_REOPENED, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type ClosedStoreTask,
   nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems, untilRowOf,
+  deliveredLine, deliveredProblems, SET_B10, showTime,
 } from './board-live';
 import { SET_DEFERS, SET_DISMISS, SET_REOPENS } from '@shared/task-board/model';
 
@@ -124,7 +125,7 @@ describe('the run’s variables', () => {
     [{ BOARD_LIVE_BUDGET: '0' }, /positive/],
     [{ BOARD_LIVE_BUDGET: 'lots' }, /positive/],
     [{ BOARD_LIVE_UNTIL: '2.5' }, /whole number/],
-    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 45/],
+    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 46/],
     [{ BOARD_LIVE_OUT: '/home/someone/evidence' }, /test-results\/ \(ignored by git\) or a temporary directory/],
     [{ BOARD_LIVE_OUT: 'docs/evidence' }, /test-results/],
     [{ BOARD_LIVE_OUT: '/tmp' }, /test-results/],
@@ -670,6 +671,8 @@ describe('B6’s steps: the installed reader’s set, the asker made a member by
 
   it('stands in for the engine’s record of a running session and for its start’s payload, as sminos reads them', () => {
     expect(standInRecord({ pid: 4242, session: 'S', cwd: '/tmp/b2l.x/work', startedAt: 1_700_000_000_000 })).toEqual({ pid: 4242, sessionId: 'S', cwd: '/tmp/b2l.x/work', startedAt: 1_700_000_000_000, kind: 'interactive', entrypoint: 'cli', status: 'idle' });
+    // B10: an inbox named as an engine names its own, where one is given
+    expect(standInRecord({ pid: 4242, session: 'S', cwd: '/tmp/b2l.x/work', startedAt: 1_700_000_000_000, inbox: '/tmp/b2l.x/b10.sock' })).toMatchObject({ sessionId: 'S', messagingSocketPath: 'uds:/tmp/b2l.x/b10.sock' });
     expect(JSON.parse(startPayload({ session: 'S', transcript: '/tmp/b2l.x/home/.stand-in/S.jsonl', cwd: '/tmp/b2l.x/work', source: 'startup' }))).toEqual({ session_id: 'S', transcript_path: '/tmp/b2l.x/home/.stand-in/S.jsonl', cwd: '/tmp/b2l.x/work', hook_event_name: 'SessionStart', source: 'startup' });
   });
 
@@ -835,7 +838,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     const pinned = pinnedSet(provenance);
     const own = JSON.parse(readFileSync(resolve(__dirname, '../fixtures/task-board/set/MANIFEST.json'), 'utf8')) as { version: number; digest: string };
     expect(pinned).toEqual({ set: own.version, digest: own.digest });
-    expect(pinned).toEqual({ set: 9, digest: '34033dc1b63778cda1faef795e83fdadc8ade5aa728caefa2dcd75356eb4facc' }); // B8's M5: the set M4 published
+    expect(pinned).toEqual({ set: 11, digest: 'a39d8ca5b04093714a0038407e6a338de11200299b820c0d28cdf4231ad6cd03' }); // B10's M2: the set B9's M1 published, after B10's M1's 10
     expect(() => pinnedSet('# nothing')).toThrow(/no version and digest/);
   });
 
@@ -853,7 +856,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     expect(releasedSetProblem(reader(7), '{', held)).toMatch(/MANIFEST\.json is not JSON/);
   });
 
-  it('takes a later set that keeps the pin’s acts under its own digest alone; set 10, B10’s, is named after set 9’s pin', () => {
+  it('takes a later set that keeps the pin’s acts under its own digest alone; none is named after set 11’s pin', () => {
     const later = { set: 8, digest: 'c'.repeat(64) };
     const held = [pin, later];
     expect(releasedSetProblem(reader(8), manifest(8, later.digest), held)).toBeNull();
@@ -861,10 +864,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     expect(releasedSetProblem(reader(8), manifest(8, pin.digest), held), 'a later set under the pin’s digest').toMatch(/digest a{64}, not set 8’s c{64}/);
     expect(releasedSetProblem(reader(8), manifest(7, pin.digest), held), 'a reader and a manifest of two sets').toMatch(/version 7, not the reader’s 8/);
     expect(releasedSetProblem(reader(9), manifest(9, 'd'.repeat(64)), held), 'a set not named is refused').toMatch(/gives set 9, not 7 or 8/);
-    expect(LATER_SETS).toEqual([
-      { set: 10, digest: expect.stringMatching(/^[0-9a-f]{64}$/) },
-      { set: 11, digest: expect.stringMatching(/^[0-9a-f]{64}$/) },
-    ]);
+    expect(LATER_SETS).toEqual([]);
   });
 
   it('names the last sminos release before B7’s M1 by its release commit, and refuses an archive that is not it', () => {
@@ -1159,5 +1159,67 @@ describe('M6’s terminal step, shared by both rigs', () => {
     expect(calls.map((call) => call.extra.CLAUDE_CODE_SESSION_ID ?? null)).toEqual([null, null, 'S2', 'S', null]);
     expect(after).toHaveLength(1);
     expect(run.ran['dismiss-in-a-session']).toEqual({ status: 3, answer: null, printed: '' });
+  });
+});
+
+// The Task Board's B10, M2 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, M2's Gate): what both rigs'
+// B10 step decides without running anything
+describe('B10’s step: a notice delivered, as `task show` and the card say it', () => {
+  const ASKER = '5eed0010-0000-4000-8000-0000000000f1';
+  const sent = { state: 'sent', how: 'notice', at: '2026-12-06T14:02:00.000Z', session: ASKER, agent: null, liveOnly: true, project: 'p', answer: 'sent' };
+  const delivered = { state: 'delivered', at: '2026-12-06T14:02:00.000Z', answer: 'sent' };
+
+  it('runs from the set’s version 10, the readers’ `delivery`', () => {
+    expect(SET_B10).toBe(10);
+    expect(readerSetProblem('{"v":1,"set":11,"seq":0,"tasks":[]}', SET_B10)).toBeNull();
+    expect(readerSetProblem('{"v":1,"set":9,"seq":0,"tasks":[]}', SET_B10)).not.toBeNull();
+  });
+
+  it('takes a notice sent to the asker and delivered at a time in the store’s form, with sminos’s word for a push', () => {
+    expect(deliveredProblems({ key: 't9.1', at: '2026-12-06T14:01:59.990Z', send: sent, delivery: delivered }, { asker: ASKER })).toEqual([]);
+    expect(deliveredProblems({ key: 't9.1', at: '2026-12-06T14:01:59.990Z', send: { ...sent, at: '2026-12-06T14:02:00.004Z' }, delivery: delivered }, { asker: ASKER }), 'pushed inside the door’s call: settled before the sending’s time was stamped').toEqual([]);
+    expect(deliveredProblems({ key: 't9.1', send: { ...sent, answer: 'awaiting-admission' }, delivery: { ...delivered, at: '2026-12-06T14:02:05.000Z' } }, { asker: ASKER }), 'a session MAWS runs, delivered at its admission').toEqual([]);
+    expect(deliveredProblems({ key: 't9.1', send: sent, delivery: { ...delivered, answer: 'sent?' } }, { asker: ASKER })).toEqual([]);
+  });
+
+  it('names what is wrong: no outcome, no delivery, another state, no time, a time before the act, another word, another session', () => {
+    expect(deliveredProblems(undefined, { asker: ASKER })).toEqual(['no such outcome']);
+    expect(deliveredProblems({ key: 't9.1', send: sent }, { asker: ASKER })).toEqual(['t9.1 carries no delivery']);
+    expect(deliveredProblems({ key: 't9.1', send: sent, delivery: { state: 'owed', at: null, answer: 'owed' } }, { asker: ASKER })).toEqual([
+      "t9.1's delivery is owed, not delivered",
+      "t9.1's delivery has no time in the store's form: null",
+      `t9.1's delivery says "owed", not sminos's word for a push`,
+    ]);
+    expect(deliveredProblems({ key: 't9.1', at: '2026-12-06T14:01:59.990Z', send: sent, delivery: { ...delivered, at: '2026-12-06T14:01:59.000Z' } }, { asker: ASKER })).toEqual(['t9.1 was delivered at 2026-12-06T14:01:59.000Z, before its act at 2026-12-06T14:01:59.990Z']);
+    expect(deliveredProblems({ key: 't9.1', send: { ...sent, session: 'other' }, delivery: delivered }, { asker: ASKER })[0]).toMatch(/not a notice sent to/);
+  });
+
+  it('writes a time as `sminos task show` does: the machine’s zone, to the minute', () => {
+    const at = new Date(2026, 11, 6, 9, 5, 30).toISOString();
+    expect(showTime(at)).toBe('2026-12-06 09:05');
+  });
+
+  it('matches the card’s whole line: the clock where the time is today’s, the day and clock where it is not, any space in the time', () => {
+    const delivered = (who: string, at: string) => `Delivered to ${who} at ${at}`; // K68 as copy.ts writes it, which tsconfig.node.json does not list
+    const at = new Date(2026, 11, 6, 14, 2).toISOString();
+    const today = deliveredLine(delivered, 'relay-fix', at, new Date(2026, 11, 6, 18, 0).getTime());
+    expect(today.test('Delivered to relay-fix at 2:02 PM')).toBe(true);
+    expect(today.test('Delivered to relay-fix at 2:02\u202fPM')).toBe(true);
+    expect(today.test('Delivered to relay-fix at 2:03 PM')).toBe(false);
+    expect(today.test('Delivered to relay-fix at 2:02 PM, again')).toBe(false);
+    const later = deliveredLine(delivered, 'session 5eed0010', at, new Date(2026, 11, 7, 9, 0).getTime());
+    expect(later.test('Delivered to session 5eed0010 at Dec 6, 2:02 PM')).toBe(true);
+    expect(later.test('Delivered to session 5eed0010 at 2:02 PM')).toBe(false);
+  });
+
+  it('draws the time in the renderer’s zone where one is named: the app relaunched under another zone (step 28) draws its own', () => {
+    const delivered = (who: string, at: string) => `Delivered to ${who} at ${at}`;
+    const at = '2026-12-06T23:30:00.000Z';
+    const now = Date.parse('2026-12-06T23:40:00.000Z');
+    expect(deliveredLine(delivered, 'S10', at, now, 'Pacific/Kiritimati').test('Delivered to S10 at 1:30 PM'), 'UTC+14: the next day there, and today').toBe(true);
+    expect(deliveredLine(delivered, 'S10', at, now, 'UTC').test('Delivered to S10 at 11:30 PM')).toBe(true);
+    expect(deliveredLine(delivered, 'S10', at, now, 'UTC').test('Delivered to S10 at 1:30 PM')).toBe(false);
+    expect(deliveredLine(delivered, 'S10', at, Date.parse('2026-12-07T09:00:00.000Z'), 'Pacific/Honolulu').test('Delivered to S10 at 1:30 PM'), 'UTC−10, the same day').toBe(true);
+    expect(deliveredLine(delivered, 'S10', at, Date.parse('2026-12-07T12:00:00.000Z'), 'Pacific/Honolulu').test('Delivered to S10 at Dec 6, 1:30 PM'), 'UTC−10, a day later').toBe(true);
   });
 });

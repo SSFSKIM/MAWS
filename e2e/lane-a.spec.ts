@@ -42,6 +42,7 @@ import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutc
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
+import { deliveredTo, DELIVERY_STEP, MASTER_LINES, PIN_WHO, pictureLines, pictureStore, pinDeliveries, pinLines } from '../test/support/task-board-delivery'; // the Task Board's B10 M2
 import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
@@ -2098,7 +2099,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // The Task Board's B8: the date the stand-in judges a deferral's day by is the file FAKE_SMINOS_BOARD_TODAY names, the
   // machine's own while it is absent (`boardOf(c).today`). `held`: the command named is a script in front of the stand-in
   // that waits while the case holds the board (`boardOf(c).hold`), so a read started then lands only once it is let go.
-  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8 | 9; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
+  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8 | 9 | 10 | 11; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
     const dir = boardDir(store);
     mkdirSync(boardHome(store), { recursive: true });
     writeFileSync(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: opts.targets ?? BOARD_RUNNING }));
@@ -2115,6 +2116,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       FAKE_SMINOS_BOARD_EXIT: join(dir, 'exit'),
       FAKE_SMINOS_BOARD_SET: join(dir, 'set'),
       FAKE_SMINOS_BOARD_TODAY: join(dir, 'today'),
+      FAKE_SMINOS_BOARD_RECEIPTS: join(dir, 'receipts.json'), // B10
     };
   };
   const boardOf = (c: Case) => {
@@ -2177,7 +2179,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       },
       // B8: the set's version the stand-in plays from its next call, the date it judges a deferral's day by (null: the
       // machine's own), and the hold on a `held` board's command
-      set: (version: 5 | 6 | 7 | 8 | 9) => writeFileSync(join(dir, 'set'), `${version}\n`),
+      set: (version: 5 | 6 | 7 | 8 | 9 | 10 | 11) => writeFileSync(join(dir, 'set'), `${version}\n`),
+      // B10: the `delivery` the stand-in's readers print for each outcome named, from its next call
+      receipts: (deliveries: Record<string, unknown>) => replaced(join(dir, 'receipts.json'), JSON.stringify(deliveries)),
       today: (day: string | null) => (day === null ? rmSync(join(dir, 'today'), { force: true }) : writeFileSync(join(dir, 'today'), `${day}\n`)),
       hold: (on: boolean) => (on ? writeFileSync(join(dir, 'hold'), '') : rmSync(join(dir, 'hold'), { force: true })),
       // a staged step's own line handed to the door from outside the app, as a deliverer's `sminos task act` is
@@ -4355,6 +4359,66 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await b8Picture(page, width, 'm6-8-older-sminos');
     }
     expect(dismissLines(c), 'the pictures sent nothing').toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B10, M2 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9, K68 to K72; C.g,
+  // A18): the line under an act says what became of its notice as the reader's `delivery` gives it, over the pin's
+  // `show-delivery` store (t1: one notice of each row of the readers' rule, each delivery printed as the pin's reader
+  // did) and the two picture tasks beside it (test/support/task-board-delivery.ts); a delivery moves no `seq`, so the
+  // window's own reads find it; over the stand-in at 9, a sminos of before B10, every line is master's. And M2's
+  // Decisions: the app's two pictures for the owner's eye, wide (a 1440 px window), in `b10-pictures/`, which the gate
+  // keeps with the run's reports (gate.yml's e2e upload, under --evidence or a failure); none is committed. What a
+  // picture shows is asserted before it is taken.
+  test('the Task Board says what became of a notice: each state’s line with its time, the start that showed one not delivered, and master’s line where the read carries none; a notice owed reads waiting and then delivered within the window’s reading interval with no press; over the stand-in at 9 every line master’s; the pictures (B10: C.g, A18)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: DELIVERY_STEP, set: 11 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    const pictures = pictureStore(Date.now());
+    const pin = pinDeliveries();
+    board.put(pictures.store);
+    board.receipts({ ...pin, ...pictures.receipts });
+    const lines = (id: string) => taskCard(page, id).locator('[data-task-event="person"] [data-task-sent]');
+    const b10Picture = (subject: string) => page.screenshot({ path: join(test.info().project.outputDir, 'b10-pictures', `app-wide-${subject}.png`), animations: 'disabled', caret: 'hide' });
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+
+    // t1: each row of the readers' rule
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await expect(lines('t1')).toHaveCount(9, { timeout: 20_000 });
+    for (const [i, line] of pinLines(pin).entries()) await expect(lines('t1').nth(i), `t1.${i + 1}`).toHaveText(line);
+
+    // t1.7 owed, then the receipt says delivered: within the window's reading interval, no press, nothing sent, the
+    // store unwritten
+    const acts = board.acts().length;
+    const bytes = board.bytes();
+    const at = new Date(Date.now() - 30_000).toISOString().replace(/\.\d{3}Z$/, '.000Z');
+    board.receipts({ ...pin, ...pictures.receipts, 't1.7': { state: 'delivered', at, answer: 'sent' } });
+    // a liveness bound, not a measurement: the window's reading interval (4 s) and a read's own time
+    await expect(lines('t1').nth(6), 'redrawn at a read of the window’s, with no press').toHaveText(deliveredTo(PIN_WHO, at), { timeout: 10_000 });
+    expect(board.acts().length, 'nothing sent to the door').toBe(acts);
+    expect(board.bytes(), 'the store as it was: a delivery writes none').toBe(bytes);
+
+    // the pictures: t2 delivered, woken and shown at a start; t3 no longer waiting, not delivered and waiting
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const want = pictureLines(pictures.receipts);
+    await expect(lines('t2')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of want.t2.entries()) await expect(lines('t2').nth(i), `t2.${i + 1}`).toHaveText(line);
+    await expect(async () => historyOfCard(page, 't2').first().scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+    await b10Picture('1-delivered-woken-shown');
+    await taskRow(page, 't3').getByRole('button').first().click();
+    await expect(lines('t3')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of want.t3.entries()) await expect(lines('t3').nth(i), `t3.${i + 1}`).toHaveText(line);
+    await expect(async () => historyOfCard(page, 't3').first().scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+    await b10Picture('2-waiting-not-delivered-no-longer-waiting');
+
+    // over the stand-in at 9: no `delivery`, every line master's
+    board.set(9);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    for (const [i, line] of MASTER_LINES.entries()) await expect(lines('t1').nth(i), `t1.${i + 1} at 9`).toHaveText(line, { timeout: 15_000 });
+    expect(board.acts().length, 'the case sent nothing to the door').toBe(acts);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
