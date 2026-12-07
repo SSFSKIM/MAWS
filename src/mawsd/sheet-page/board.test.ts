@@ -967,6 +967,7 @@ describe('a linked copy’s read (J9)', () => {
 
   it('is 404 for a copy named only by a read that gives no linked copies: a set under SET_LINKS, or no word of the service', async () => {
     linkedHeld.set(ID, { kind: 'text/plain', bytes: Buffer.from('a report') });
+    closedRead = naming([]); // the closed tasks answered too, so the absence is confirmed
     const made = page();
     const port = await listening(made);
     const browser = await paired(made, port);
