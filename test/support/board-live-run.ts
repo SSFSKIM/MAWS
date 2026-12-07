@@ -8,8 +8,9 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, type OlderRelease, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, SET_B6, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type Closer, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend, type StoreClosing } from './board-live';
+import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, type OlderRelease, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, SET_B6, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type Closer, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend, type StoreClosing, type StoreDelivery } from './board-live';
 import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
 import { LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkedMedia, media, type LinkedCopyFile } from './task-board-files';
 
@@ -114,7 +115,7 @@ export interface StoreTask {
   project_name?: string | null;
   askers: { session: string; alias: string | null }[];
   target: { session: string; state: string; wake: string | null; runner?: string | null; project_name?: string | null };
-  outcomes?: { key: string; kind: string; text: string; wake: boolean | null; shown: { session: string } | null; retold?: string | null; send: Record<string, unknown> | null; form?: number; deferred?: { until: string | null } | null; revision?: number; by?: Closer | null }[];
+  outcomes?: { key: string; kind: string; at?: string; text: string; wake: boolean | null; shown: { session: string } | null; retold?: string | null; send: Record<string, unknown> | null; form?: number; deferred?: { until: string | null } | null; revision?: number; by?: Closer | null; delivery?: StoreDelivery | null }[]; // `delivery`: the set's version 10
   history?: { kind?: string; by?: string; text?: string }[];
   deferred?: { seq: number; at: string; until: string | null; text: string; outcome: string } | null; // the set's version 8: the deferral that stands at the read
   closed?: StoreClosing | null; // how it closed; from the set's version 9 with its closer (`by`) and a dismissal's mark
@@ -265,7 +266,8 @@ export function filesHeld(s: { sminosHome: string }): string[] {
 /**
  * The rig's stand-in for a session's engine: a process of the scratch's marks (`env`), and the record a running
  * session's engine writes under the configuration's sessions/ (standInRecord), so sminos reads the session as running
- * while it lives. `stop` ends it (SIGTERM, then SIGKILL) and removes its record, as an engine's exit does; it may be
+ * while it lives. With `inbox` (B10), the record names that socket as the session's inbox, as an engine's names its own,
+ * so sminos pushes the session a frame there (startInbox listens). `stop` ends it (SIGTERM, then SIGKILL) and removes its record, as an engine's exit does; it may be
  * called again, and does nothing then.
  */
 export interface StandIn {
@@ -275,7 +277,7 @@ export interface StandIn {
   stop(): Promise<void>;
 }
 
-export function startStandIn(o: { config: string; sid: string; cwd: string; env: Record<string, string>; seconds?: number }): StandIn {
+export function startStandIn(o: { config: string; sid: string; cwd: string; env: Record<string, string>; seconds?: number; inbox?: string }): StandIn {
   const child = spawn('/bin/sleep', [String(o.seconds ?? 300)], { cwd: o.cwd, env: o.env, stdio: 'ignore' });
   child.on('error', () => undefined);
   const gone = new Promise<void>((done) => child.once('exit', () => done()));
@@ -285,7 +287,7 @@ export function startStandIn(o: { config: string; sid: string; cwd: string; env:
   const running = () => child.exitCode === null && child.signalCode === null;
   try {
     mkdirSync(join(o.config, 'sessions'), { recursive: true });
-    writeFileSync(record, `${JSON.stringify(standInRecord({ pid, session: o.sid, cwd: o.cwd, startedAt: Date.now() }))}\n`);
+    writeFileSync(record, `${JSON.stringify(standInRecord({ pid, session: o.sid, cwd: o.cwd, startedAt: Date.now(), inbox: o.inbox }))}\n`);
   } catch (error) {
     child.kill('SIGKILL');
     throw error;
@@ -306,6 +308,41 @@ export function startStandIn(o: { config: string; sid: string; cwd: string; env:
   return { pid, record, running, stop };
 }
 
+/** A session's inbox the rig stands in for (B10): the frames written to it, in order, each its bytes as UTF-8. */
+export interface Inbox {
+  path: string;
+  frames(): string[];
+  close(): Promise<void>;
+}
+
+/**
+ * A listener at `path` that takes what an engine's inbox takes (B10's M2: the page's rig gives its stood-in asker a peer
+ * that accepts a frame): each connection read to its end and closed, as the engine's inbox closes after its writer's
+ * end (sminos's send_frame waits for that close); a connection that brought nothing, sminos's check that a listener is
+ * there (socket_ok), is no frame. Nothing is written back.
+ */
+export function startInbox(path: string): Promise<Inbox> {
+  const frames: string[] = [];
+  const server = createServer((socket) => {
+    const parts: Buffer[] = [];
+    socket.on('data', (part: Buffer) => void parts.push(part));
+    socket.on('error', () => undefined);
+    socket.on('end', () => {
+      const text = Buffer.concat(parts).toString('utf8');
+      if (text.trim() !== '') frames.push(text);
+      socket.end();
+    });
+  });
+  return new Promise((done, failed) => {
+    server.once('error', failed);
+    server.listen(path, () => {
+      server.off('error', failed);
+      let closing: Promise<void> | null = null;
+      done({ path, frames: () => [...frames], close: () => (closing ??= new Promise<void>((closed) => server.close(() => closed()))) });
+    });
+  });
+}
+
 /** What making a session a member left: each start hook run, and sminos's own list of the member while its stand-in ran and after. */
 export interface HookMember {
   hooks: { command: string; status: number | null; stdout: string; stderr: string }[];
@@ -320,14 +357,15 @@ export interface HookMember {
  * from `startup` with the payload and the variables an engine hands its hooks, then reads sminos's own list for the
  * member. The stand-in is then ended and its record removed, as an engine's exit does, so the member is stopped and a
  * human's act on its tasks waits for its next start; with `keep` it is left running, so sminos reads the session as
- * running (B8's A15), and handed back for the caller to stop. Run again for a member, it is the session's next start,
+ * running (B8's A15), and handed back for the caller to stop; with `inbox` too (B10) its record names that socket as its
+ * inbox (startStandIn). Run again for a member, it is the session's next start,
  * whose hooks print its start line (each hook's stdout). The transcript the payload names is never written: the
  * configuration's projects/ holds no session's, so a dry run's count of the sessions it ran stays none.
  */
-export async function hookMember(s: SminosScratch, plugin: string, sid: string, cwd: string = s.work, { keep = false }: { keep?: boolean } = {}): Promise<HookMember> {
+export async function hookMember(s: SminosScratch, plugin: string, sid: string, cwd: string = s.work, { keep = false, inbox }: { keep?: boolean; inbox?: string } = {}): Promise<HookMember> {
   const env = sminosEnv(s);
   // a kept stand-in lives for the steps that need it; the teardown ends it before then in any case
-  const standIn = startStandIn({ config: s.config, sid, cwd, env, seconds: keep ? 3_600 : 300 });
+  const standIn = startStandIn({ config: s.config, sid, cwd, env, seconds: keep ? 3_600 : 300, inbox });
   let kept = false;
   try {
     const commands = startHookCommands(JSON.parse(readFileSync(join(plugin, 'hooks', 'hooks.json'), 'utf8')), 'startup');

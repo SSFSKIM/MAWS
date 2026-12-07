@@ -78,7 +78,7 @@ describe('the taskBoard namespace at the set’s version 6', () => {
     const list = example('list.json') as { set: number; seq: number; tasks: unknown[] };
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list }).ok).toBe(true);
     const { set: pinned, ...five } = list;
-    expect(pinned).toBe(11); // the pin's example is of version 11 since B9's M2
+    expect(pinned).toBe(11); // the pin's example is of version 11 since B10's M2
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: { ...five, set: 6 } }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: five }).ok).toBe(true);
     const shown = example('show.json') as { set: number; seq: number; task: unknown };
@@ -340,6 +340,39 @@ describe('the taskBoard namespace at the set’s version 9', () => {
         ...task(`${answer('closed')}.board.properties.tasks.items`),
         `${answer('task')}.dismisses`,
         ...task(`${answer('task')}.task`),
+      ].sort(),
+      breaking: [],
+    });
+  });
+});
+
+// The Task Board's B10 (M2, docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54): an outcome's `delivery`,
+// what became of its notice as the reader judged it, on the three reads that carry outcomes, an optional property
+describe('the taskBoard namespace at the set’s version 10', () => {
+  it('answers a reader of version 10 or more: the pin’s `show-delivery`, each outcome with its delivery or null', () => {
+    const shown = JSON.parse((JSON.parse(readFileSync(join(FIXTURES, 'show-delivery', 'case.json'), 'utf8')) as { stdout: string }).stdout) as { set: number; seq: number; task: { outcomes: { delivery: unknown }[] } };
+    expect([shown.set, shown.task.outcomes.every((outcome) => 'delivery' in outcome)]).toEqual([11, true]);
+    expect(validateCommandOutput('taskBoard.task', { ok: true, seq: shown.seq, set: shown.set, task: shown.task, files: true, defers: true, dismisses: true }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.board', { ok: true, board: example('list.json') }).ok).toBe(true);
+  });
+
+  // As the cases above: only M2's own field, `previous` built from `current` by removing it
+  it('adds an outcome’s `delivery`, not required', () => {
+    const current = JSON.parse(readFileSync(join(__dirname, '../wire-manifest.json'), 'utf8')) as WireManifest;
+    const previous = structuredClone(current);
+    previous.minor = current.minor - 1;
+    type Props = { properties: Record<string, Props & { items: Props }> };
+    const answered = (name: string) => ((previous.entries[`commands.taskBoard.${name}`] as { output: { anyOf: Props[] } }).output.anyOf[0]!);
+    const dropTask = (task: Props) => void delete task.properties.outcomes!.items.properties.delivery;
+    for (const name of ['board', 'closed']) dropTask(answered(name).properties.board!.properties.tasks!.items);
+    dropTask(answered('task').properties.task!);
+    const answer = (name: string) => `commands.taskBoard.${name}.output.anyOf.0.properties`;
+    const change = classifyWireChange(previous, current);
+    expect({ additive: [...change.additive].sort(), breaking: change.breaking }).toEqual({
+      additive: [
+        `${answer('board')}.board.properties.tasks.items.properties.outcomes.items.properties.delivery`,
+        `${answer('closed')}.board.properties.tasks.items.properties.outcomes.items.properties.delivery`,
+        `${answer('task')}.task.properties.outcomes.items.properties.delivery`,
       ].sort(),
       breaking: [],
     });

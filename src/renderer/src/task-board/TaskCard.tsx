@@ -222,7 +222,7 @@ function History({ task, since, now, set, files, links, host }: { task: BoardTas
           {(entry.kind === 'agent' || entry.kind === 'person' || entry.kind === 'closed') && entry.files !== undefined && <AttachedFiles files={entry.files} host={fileHost} words={W.files} />}
           {entry.kind !== 'withdrawn' && entry.outcome !== null && (
             <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
-              {sentLine(task, entry.outcome)}
+              {sentLine(task, entry.outcome, now)}
             </p>
           )}
         </li>
@@ -264,7 +264,7 @@ function Closing({ task, now, reopenable, files, set, host }: { task: BoardTask;
         <AttachedFiles files={closing.files} host={fileHost} words={W.files} />
         {closing.outcome !== null && (
           <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
-            {sentLine(task, closing.outcome)}
+            {sentLine(task, closing.outcome, now)}
           </p>
         )}
         {closer?.who === 'dismissed' && (

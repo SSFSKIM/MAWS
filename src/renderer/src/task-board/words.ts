@@ -11,6 +11,10 @@
 //
 // And who closed a task (B8's §47, L38, K54 to K56, K59): one function of a closing, `closerOf`, which the Closed row, a
 // closed card's head and the history's entries all ask, so the three never disagree.
+//
+// The Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9, K68 to K72): the line under
+// an act asks the outcome's `delivery` first, the reader's judgment of what became of its notice from sminos's own
+// delivery (D9: "delivered" is sminos's push, never a reading), and is today's line wherever the read carries none.
 import { dateFormats, dateTimeFormat, formatClock, formatDateTime, formatDayTime, formatShortDate } from '@shared/app/date-format';
 import { setTakesReopen, type BoardCloser, type BoardFile, type BoardLink, type BoardOutcome, type BoardTarget, type BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
@@ -63,14 +67,35 @@ export function askerSentence(task: BoardTask, box: boolean | null): string {
  * whose delivery was not confirmed then (D9). Where nothing was sent, or the sending resolved to `none`, what else the
  * outcome records is said: the ended line (written to the log of the project the conversation ended in, which the
  * outcome does not name), or the start that showed it.
+ *
+ * B10 (T9): for a sent notice whose outcome carries a `delivery`, what the reader judged became of it: delivered (K68)
+ * or woken (K69) at the receipt's time, or the sending's own where it was pushed at once; still waiting (K70); settled
+ * with nothing pushed, which says the start that showed the act where one has, since that is what told the asker, and
+ * K71 where none has; or no longer owed with nothing kept (K72). `now` says whether a time is today's.
  */
-export function sentLine(task: BoardTask, outcome: BoardOutcome): string {
+export function sentLine(task: BoardTask, outcome: BoardOutcome, now: number): string {
   const asker = askerName(task);
   const nameOf = (session: string): string => (session === task.askers[0]!.session ? asker : W.session(session));
   const { send } = outcome;
   if (send !== null && send.state === 'sent') {
     if (send.how === 'tell') return W.sentTo(send.agent ?? W.subagent);
     const recipient = nameOf(send.session);
+    const delivery = outcome.delivery;
+    if (delivery !== undefined && delivery !== null) {
+      const at = delivery.at === null ? null : atOf(delivery.at, now);
+      switch (delivery.state) {
+        case 'delivered':
+          return W.delivered(recipient, at);
+        case 'woken':
+          return W.wokenAt(recipient, at);
+        case 'owed':
+          return W.waiting(recipient);
+        case 'not-delivered':
+          return outcome.shown !== null ? W.shownAtStart(nameOf(outcome.shown.session)) : W.notDelivered(recipient);
+        case 'unknown':
+          return W.noLongerWaiting(recipient);
+      }
+    }
     if (send.answer === 'woken') return W.woken(recipient);
     if (send.answer === 'owed') return W.owed(recipient);
     return W.sentTo(recipient);
@@ -250,6 +275,15 @@ export function dueOf(due: string | null, now: number): { text: string; over: bo
 export const dayOf = (iso: string, now: number): string => {
   const ms = Date.parse(iso);
   return dayKey(ms) === dayKey(now) ? W.today : formatShortDate(ms, now);
+};
+
+/**
+ * The time a notice was delivered, in the line under an act (B10's K68, K69): as the history's times are drawn, its
+ * clock time where it is today's, else its day and clock time; "today" is left out, the line reading "at 2:02 PM".
+ */
+export const atOf = (iso: string, now: number): string => {
+  const ms = Date.parse(iso);
+  return dayKey(ms) === dayKey(now) ? formatClock(ms) : formatDayTime(ms);
 };
 
 /** The time of an event (K7, K14): "today" and its clock time, or its day and clock time. */

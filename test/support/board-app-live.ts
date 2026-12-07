@@ -11,11 +11,12 @@ import { readNotice } from './task-notice';
  * The rig's last step that a run may stop after (BOARD_APP_UNTIL): Concrete Steps' M5 list to step 8, the switch, then
  * the Task Board's B6 steps 9 to 14 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6), its B7
  * steps 15 to 22 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8) and its B8 steps 23 to 30
- * (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3) and 31 to 38 (the same document's M6), and its B9 steps
- * 39 to 47 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3), the dry run's alone.
+ * (docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md, M3) and 31 to 38 (the same document's M6), its B10 step 39
+ * (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, M2), and its B9 steps 40 to 48
+ * (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3), the dry run's alone.
  */
-export const APP_LAST_STEP = 47;
-/** A paid run's last step: B6's steps (9 to 14), B7's (15 to 22), B8's (23 to 38) and B9's (39 to 47) never run in one (each one's M6, M8, M3 and M6, and M3), so a paid run that reaches 8 is whole. */
+export const APP_LAST_STEP = 48;
+/** A paid run's last step: B6's steps (9 to 14), B7's (15 to 22), B8's (23 to 38), B10's (39) and B9's (40 to 48) never run in one (each one's M6, M8, M3 and M6, M2, and M3), so a paid run that reaches 8 is whole. */
 export const APP_LIVE_LAST_STEP = 8;
 /** The variable of a dry run, which spends nothing: never `MAWS_*LIVE*`, which the gate tool refuses without --live. */
 export const APP_DRY = 'BOARD_APP_DRY';

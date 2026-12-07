@@ -12,11 +12,12 @@
 // `deferred`, a waiting row's, and the door's `defer` and `undefer`, whose verdicts the model reads apart
 // (BoardDeferVerdictSchema), a `defer`'s `until` held to a day the calendar has. B8's M5 (§46) moved it to the set's
 // version 9: a closing's `by` and `dismissed`, an outcome's and a waiting row's `by`, a task's `closings`, and the door's
-// `dismiss`, whose verdicts the model reads apart (BoardDismissVerdictSchema). The Task Board's B9 (M2,
-// docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51) moved it to the set's version 11 (B10's version 10,
-// what became of a notice, before it, of which MAWS reads nothing yet): a task's and an agent's comment's `links`, the
-// records of the linked copies, read as the pin's readers read them, and the table of the writer's reading
-// (`examples/links.json`), which R/task-board/links-table.test.tsx holds MAWS's own reading to.
+// `dismiss`, whose verdicts the model reads apart (BoardDismissVerdictSchema). The Task Board's B10 (M2,
+// docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T11) and B9 (M2,
+// docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51) moved it to the set's version 11: B10's version 10
+// (an outcome's `delivery` on every reader, a sent notice's `event`, which MAWS reads none of) and B9's 11 (a task's and
+// an agent's comment's `links`, the records of the linked copies, read as the pin's readers read them, and the table of
+// the writer's reading, `examples/links.json`, which R/task-board/links-table.test.tsx holds MAWS's own reading to).
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -238,7 +239,7 @@ describe('the pin’s files under the model', () => {
     expect(read.task.comments.map((comment) => [comment.files, comment.wordless])).toEqual(shown.task.comments.map((comment) => [comment.files, comment.wordless]));
     expect(read.task.outcomes.map((outcome) => outcome.files)).toEqual(shown.task.outcomes.map((outcome) => outcome.files));
     expect(read.task.comments.map((comment) => [comment.by === 'human', comment.text, comment.wordless ?? false])).toEqual([
-      [false, 'the page after step 2, and [the log](run.log)', false],
+      [false, 'the page after step 2, and [the log](run.log)', false], // the set's version 11: a link to a file in its words
       [true, '(1 file)', true], // the store's text for a comment of a file and no words, which a reader of before B7 still reads
     ]);
     const list = BoardSnapshotSchema.parse(readJson('examples/list.json'));
@@ -560,5 +561,34 @@ describe('the pin’s linked copies under the model', () => {
       for (const link of entry.links) expect([typeof link.path, typeof link.written, typeof link.image, link.written.startsWith(link.path)], entry.why).toEqual(['string', 'string', 'boolean', true]);
     }
     expect(table.some((entry) => entry.links.length === 0)).toBe(true);
+  });
+});
+
+// B10's §54: the set's version 10 as MAWS reads it, in the pin at 11
+describe('the pin’s deliveries under the model', () => {
+  const states = ['delivered', 'woken', 'owed', 'not-delivered', 'unknown'];
+
+  it('keeps every outcome’s `delivery` from the readers’ examples: one of each state on t6, null on every other, and on show’s', () => {
+    const list = readJson('examples/list.json') as { tasks: { id: string; outcomes: { key: string; delivery: unknown }[] }[] };
+    const read = BoardSnapshotSchema.parse(list);
+    expect(read.tasks.map((task) => task.outcomes.map((outcome) => outcome.delivery))).toEqual(list.tasks.map((task) => task.outcomes.map((outcome) => outcome.delivery)));
+    const t6 = read.tasks.find((task) => task.id === 't6')!;
+    expect(t6.outcomes.map((outcome) => outcome.delivery?.state)).toEqual(states);
+    expect(read.tasks.filter((task) => task.id !== 't6').every((task) => task.outcomes.every((outcome) => outcome.delivery === null))).toBe(true);
+    expect(BoardShownSchema.parse(readJson('examples/show.json')).task.outcomes.map((outcome) => outcome.delivery)).toEqual([null, null]);
+    // a waiting row carries none (B10's T8), and the model reads none there
+    const waiting = readJson('examples/waiting.json') as { waiting: Record<string, unknown>[] };
+    expect(waiting.waiting.some((row) => 'delivery' in row)).toBe(false);
+  });
+
+  it('reads the reader step over one outcome of each row of the readers’ rule, each delivery as the pin’s reader gives it', () => {
+    const step = cases.find((candidate) => candidate.name === 'show-delivery')!;
+    const printed = JSON.parse(step.stdout) as { task: { outcomes: { key: string; delivery: unknown }[] } };
+    const shown = BoardShownSchema.parse(printed);
+    expect(shown.set).toBe(11);
+    expect(shown.task.outcomes.map((outcome) => outcome.delivery)).toEqual(printed.task.outcomes.map((outcome) => outcome.delivery));
+    // a receipt `sent`, `woken`, `recorded`; a sending pushed at once; owed with no event; settled with no receipt; owed;
+    // a session this machine cannot judge; a `tell`'s
+    expect(shown.task.outcomes.map((outcome) => outcome.delivery?.state ?? null)).toEqual(['delivered', 'woken', 'not-delivered', 'delivered', null, 'unknown', 'owed', null, null]);
   });
 });

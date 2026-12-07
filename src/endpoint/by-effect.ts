@@ -139,6 +139,8 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'sheet.body': () => 'view',
   'sheet.put': () => 'converse',
   'sheet.upload': NO_RULE,
+  // The question sheet's C9, Track V (E4): a video's bytes are this machine's windows' alone, offered to nobody
+  'sheet.file': NO_RULE,
   'sheet.view': () => 'view',
   'sheet.lookup': () => 'view',
   // The Task Board's B3 M1 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §16, HR1): the board's reads

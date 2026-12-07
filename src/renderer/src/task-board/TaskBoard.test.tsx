@@ -831,7 +831,7 @@ it('the tabs are tabs: arrow keys move between them, and the list is the panel e
 
 it('the pin’s own list draws as the command orders it', () => {
   render(<Surface host={recordingHost()} board={{ ok: true, board: PIN_LIST, defers: true }} />);
-  expect([...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't6', 't3']); // t4, the pin's deferred task (needed), is Later's (B8's M3)
+  expect([...document.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))).toEqual(['t1', 't2', 't6', 't3']); // t4, the pin's deferred task (needed), is Later's (B8's M3); t6 (B10's) needed and undated
 });
 
 // The Task Board's B6, M4 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §27, K19 to K25; W15 to

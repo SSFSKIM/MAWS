@@ -20,12 +20,13 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
 import type { EventPayload } from '@shared/ipc/schema';
-import { SheetBodyRequestSchema, SheetLineSchema, isSheetSession, keeperOf, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary } from '@shared/sheet/model';
+import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
+import { SheetBodyRequestSchema, SheetLineSchema, filesOf, isSheetSession, isVideoHash, keeperOf, type SheetBody, type SheetBodyRequest, type SheetFileRead, type SheetImageType, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary, type SheetVideo } from '@shared/sheet/model';
 import { lineError, summaryOf, wireModel } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
 import { DOOR_NOT_STARTED, putLines } from './door';
-import { GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, writeUpload } from './files';
+import { FILE_FAILED, FILE_GONE, GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, readVideo, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
 import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, recordStampSync, sheetRoot, type RecordIo, type RecordKept, type Unreadable } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
@@ -118,6 +119,10 @@ export interface SheetService {
   // are the record's, and answers `moved` otherwise; a local put names none
   put(session: string, lines: SheetLine[], judged?: SheetJudged): Promise<SheetPutResult>;
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>;
+  // The question sheet's C9, Track V (E3, §I2): a page of a video's bytes, only for a hash a video of an open question of
+  // the session's model carries, that model's stamp the disk's, from `videos/` of the record it was read from; `failed`
+  // while the record is mid-write, `gone` otherwise
+  file(session: string, video: string, offset: number, length: number): Promise<SheetFileRead>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
   onChange(listener: SheetListener): () => void; // what §H's items are made from
   verified(session: string): SheetModel | null; // the model last verified, as the last announcement stood: no read, nothing located (§H's items)
@@ -172,6 +177,7 @@ const NO_SHEET: SheetPutResult = { ok: false, why: 'no-sheet', message: 'This se
 const UNREADABLE_PUT = 'This sheet was written by a newer sminos, so it can’t be answered from another device.';
 const OUT_OF_TIME: SheetPutResult = { ok: false, why: 'failed', message: 'The sminos command did not answer in time; send again.' };
 const sameDoor = (a: DoorState, b: DoorState): boolean => JSON.stringify(a) === JSON.stringify(b); // each built here, keys in one order
+const SHA256 = /^[0-9a-f]{64}$/; // a video named by its hash (C9, Track V)
 // Something a person could act on: an open question, or a dismissal they could take back.
 const answerable = (model: SheetModel): boolean => model.open.length > 0 || model.hidden.length > 0;
 const NO_STORED: StoredRead = { fresh: true, is: 'none' };
@@ -510,6 +516,9 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
     }
     if (model === null) return GONE;
     if ('ref' in of) {
+      // C9, Track V (E4): a video is never a body. Its hash is refused here, before `references` is looked at, so the
+      // refusal does not rest on the lookup's finding no reference by it; the bytes are only `file`'s
+      if (isVideoHash(model, of.ref)) return GONE;
       const reference = model.open.flatMap((question) => question.references).find((candidate) => candidate.sha256 === of.ref);
       if (reference === undefined) return GONE;
       return readBody(record, 'refs', reference.sha256, reference.kind === 'text' ? 'text' : (reference.mediaType ?? ''));
@@ -630,6 +639,20 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
       return bodyFrom(session, 'upload' in of ? null : await modelOf(session), of);
     },
 
+    async file(asked, video, offset, length) {
+      if (!isSheetSession(asked) || !SHA256.test(video) || !Number.isInteger(offset) || offset < 0 || !Number.isInteger(length) || length < 1 || length > ATTACHED_PAGE_BYTES) return FILE_GONE;
+      await ready;
+      if (home === null) return FILE_GONE;
+      const session = storageOf(asked);
+      // each page admitted by a model whose files' stamp is the disk's, as `readStored` gives it: a question closed since
+      // the cache's read names no video, though its file stays on the disk until the watcher sees it (the review of M5)
+      const read = await readStored(session);
+      if (!read.fresh) return FILE_FAILED; // the record mid-write: no model proves the video's question open now
+      const model = read.is === 'model' ? read.model : null;
+      const found = model?.open.flatMap(filesOf).find((file): file is SheetVideo => file.kind === 'video' && file.sha256 === video);
+      return found === undefined ? FILE_GONE : readVideo(join(sheetRoot(home), session), found, offset, length);
+    },
+
     async current(session) {
       if (!isSheetSession(session)) return null;
       await ready;
@@ -724,7 +747,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
   };
 }
 
-type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload';
+type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload' | 'sheet.file';
 type Register = <N extends SheetCommand>(name: N, handler: ServiceHandler<N>) => void;
 
 /**
@@ -770,6 +793,9 @@ export function registerSheet(service: SheetService, register: Register): void {
     if (!read.fresh) throw new Error('The sheet is being written: its body cannot be verified now.');
     return { ...(read.body ?? GONE), ...keptOf(service, session, read.model) };
   });
+  // C9, Track V (E4): a video's bytes are this machine's windows' alone; a remote caller, which the endpoint offers no row
+  // for, is answered `gone` before anything is read, the model included
+  register('sheet.file', async ({ session, video, offset, length }, context) => (context.remote ? FILE_GONE : service.file(session, video, offset, length)));
   register('sheet.upload', async ({ session, mediaType, data }, context) =>
     context.remote ? { ok: false as const, why: 'This device cannot add an image to a sheet.' } : service.upload(session, { mediaType, data }),
   );

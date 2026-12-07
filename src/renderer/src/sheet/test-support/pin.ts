@@ -5,6 +5,7 @@
 //
 // The hosted store's H4: this build's reader is one of the set's version 4, so every case is read from its `show.*`, the
 // ten new in version 4 among them; their `earlier.*`, what a reader of version 3 computes, are no model of this build's.
+// The question sheet's C9 (Track V, M5): it is one of version 6, and version 6's four cases are read from `show.*` too.
 import { SheetModelSchema, type SheetBody, type SheetBodyRequest, type SheetModel } from '@shared/sheet/model';
 
 const SHOWS = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/show.*.json', { query: '?raw', import: 'default', eager: true });

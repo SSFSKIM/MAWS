@@ -57,41 +57,103 @@ describe('what the card says of its asker (K10)', () => {
   });
 });
 
+// The line under an act as the card draws it, today being the outcome's own day
+const LINE_NOW = Date.parse('2026-11-27T18:00:00.000Z');
+const lineUnder = (task: BoardTask, o: BoardOutcome): string => sentLine(task, o, LINE_NOW);
+
 describe('what was sent, under a person’s act (K13)', () => {
   const task = pinTask({ askers: [{ ...pinTask().askers[0]!, alias: 'importer' }] });
   const sent = { state: 'sent' as const, at: '2026-11-27T16:15:01.000Z', session: AGENT.session, agent: null, project: null, answer: 'sent' };
 
   it('reads the outcome’s `send`, and says "woken" only where sminos answered the notice’s delivery so', () => {
-    expect(sentLine(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true } }))).toBe('Sent to importer');
-    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false } }))).toBe('Sent to importer');
-    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken' } }))).toBe('importer was woken for it');
-    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken?' } }))).toBe('Sent to importer');
-    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'owed' } }))).toBe('A notice to importer was recorded; its delivery was not confirmed then');
+    expect(lineUnder(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true } }))).toBe('Sent to importer');
+    expect(lineUnder(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false } }))).toBe('Sent to importer');
+    expect(lineUnder(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken' } }))).toBe('importer was woken for it');
+    expect(lineUnder(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken?' } }))).toBe('Sent to importer');
+    expect(lineUnder(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'owed' } }))).toBe('A notice to importer was recorded; its delivery was not confirmed then');
   });
 
   it('names the session the notice went to: the successor a /clear moved the task to, not the asker', () => {
     const successor = '7c1e0000-0000-4000-8000-0000000000c3';
-    expect(sentLine(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true, session: successor } }))).toBe('Sent to session 7c1e0000');
-    expect(sentLine(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, session: successor, answer: 'woken' } }))).toBe('session 7c1e0000 was woken for it');
-    expect(sentLine(task, outcome({ send: { ...sent, how: 'tell', liveOnly: true, agent: 'reviewer' } }))).toBe('Sent to reviewer');
-    expect(sentLine(task, outcome({ send: { state: 'due', since: '2026-11-27T16:15:00.000Z' } }))).toBe('Being sent to importer');
-    expect(sentLine(task, outcome({ send: { state: 'none', at: '2026-11-27T16:15:00.000Z', why: 'no-writer' } }))).toBe('Nothing could be sent; importer reads it at its next start');
+    expect(lineUnder(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true, session: successor } }))).toBe('Sent to session 7c1e0000');
+    expect(lineUnder(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, session: successor, answer: 'woken' } }))).toBe('session 7c1e0000 was woken for it');
+    expect(lineUnder(task, outcome({ send: { ...sent, how: 'tell', liveOnly: true, agent: 'reviewer' } }))).toBe('Sent to reviewer');
+    expect(lineUnder(task, outcome({ send: { state: 'due', since: '2026-11-27T16:15:00.000Z' } }))).toBe('Being sent to importer');
+    expect(lineUnder(task, outcome({ send: { state: 'none', at: '2026-11-27T16:15:00.000Z', why: 'no-writer' } }))).toBe('Nothing could be sent; importer reads it at its next start');
   });
 
   it('with nothing sent: at its next start, shown at a start, or a line to the log of an ended asker', () => {
-    expect(sentLine(task, outcome())).toBe('importer reads it at its next start');
-    expect(sentLine(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: AGENT.session } }))).toBe('Shown to importer at its start');
-    expect(sentLine(task, outcome({ endedLine: '2026-11-27T16:15:01.000Z' }))).toBe('One line was written to the log of the project the conversation ended in');
+    expect(lineUnder(task, outcome())).toBe('importer reads it at its next start');
+    expect(lineUnder(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: AGENT.session } }))).toBe('Shown to importer at its start');
+    expect(lineUnder(task, outcome({ endedLine: '2026-11-27T16:15:01.000Z' }))).toBe('One line was written to the log of the project the conversation ended in');
   });
 
   it('a start that showed it names the session it showed it to: the successor a /clear moved the task to, the alias only for the asker', () => {
-    expect(sentLine(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: '7c1e0000-0000-4000-8000-0000000000c3' } }))).toBe('Shown to session 7c1e0000 at its start');
+    expect(lineUnder(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: '7c1e0000-0000-4000-8000-0000000000c3' } }))).toBe('Shown to session 7c1e0000 at its start');
   });
 
   it('a sending that resolved to `none` still says what else the outcome records: the ended line, or the start that showed it', () => {
     const none = { state: 'none' as const, at: '2026-11-27T16:16:00.000Z', why: 'not-addressable' as const };
-    expect(sentLine(task, outcome({ send: none, endedLine: '2026-11-27T16:16:01.000Z' }))).toBe('One line was written to the log of the project the conversation ended in');
-    expect(sentLine(task, outcome({ send: none, shown: { at: '2026-11-27T17:00:00.000Z', session: AGENT.session } }))).toBe('Shown to importer at its start');
+    expect(lineUnder(task, outcome({ send: none, endedLine: '2026-11-27T16:16:01.000Z' }))).toBe('One line was written to the log of the project the conversation ended in');
+    expect(lineUnder(task, outcome({ send: none, shown: { at: '2026-11-27T17:00:00.000Z', session: AGENT.session } }))).toBe('Shown to importer at its start');
+  });
+});
+
+// The Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9, K68 to K72): a sent
+// notice's line asks the outcome's `delivery` first; every outcome with none is drawn as before, word for word
+describe('what became of the notice, under a person’s act (B10: K68 to K72)', () => {
+  const task = pinTask({ askers: [{ ...pinTask().askers[0]!, alias: 'importer' }] });
+  const notice = { state: 'sent' as const, how: 'notice' as const, at: '2026-11-27T16:15:01.000Z', session: AGENT.session, agent: null, liveOnly: true, project: null, answer: 'owed' };
+  const AT = '2026-11-27T16:40:00.000Z';
+  const delivered = (state: NonNullable<BoardOutcome['delivery']>['state'], at: string | null = AT, answer: string | null = 'sent') => outcome({ send: notice, delivery: { state, at, answer } });
+  const shown = { at: '2026-11-27T17:00:00.000Z', session: AGENT.session };
+
+  it('says each state the reader gives: delivered and woken at the receipt’s time, waiting, not delivered, and no longer waiting', () => {
+    const clock = formatClock(Date.parse(AT));
+    expect(lineUnder(task, delivered('delivered'))).toBe(`Delivered to importer at ${clock}`);
+    expect(lineUnder(task, delivered('delivered', AT, 'sent?')), 'a push sminos could not confirm is delivered').toBe(`Delivered to importer at ${clock}`);
+    expect(lineUnder(task, delivered('woken', AT, 'woken'))).toBe(`importer was woken for it at ${clock}`);
+    expect(lineUnder(task, delivered('owed', null, 'owed'))).toBe('A notice to importer is waiting to be delivered');
+    expect(lineUnder(task, delivered('not-delivered', AT, 'recorded'))).toBe('Not delivered to importer; it reads it at its next start');
+    expect(lineUnder(task, delivered('unknown', null, null))).toBe('A notice to importer is no longer waiting; what became of it was not recorded');
+  });
+
+  it('says the start that showed the act where the notice was not delivered and a start has shown it, and only there', () => {
+    expect(lineUnder(task, { ...delivered('not-delivered', AT, 'recorded'), shown })).toBe('Shown to importer at its start');
+    expect(lineUnder(task, { ...delivered('not-delivered', AT, 'recorded'), shown: { ...shown, session: '7c1e0000-0000-4000-8000-0000000000c3' } })).toBe('Shown to session 7c1e0000 at its start');
+    expect(lineUnder(task, { ...delivered('delivered'), shown })).toBe(`Delivered to importer at ${formatClock(Date.parse(AT))}`);
+    expect(lineUnder(task, { ...delivered('owed', null, 'owed'), shown })).toBe('A notice to importer is waiting to be delivered');
+  });
+
+  it('draws a time of another day with its day, as the history does, and names the session the notice went to', () => {
+    const yesterday = '2026-11-26T16:40:00.000Z';
+    expect(lineUnder(task, delivered('delivered', yesterday))).toBe(`Delivered to importer at ${formatDayTime(Date.parse(yesterday))}`);
+    const successor = '7c1e0000-0000-4000-8000-0000000000c3';
+    expect(lineUnder(task, outcome({ send: { ...notice, session: successor }, delivery: { state: 'woken', at: AT, answer: 'woken' } }))).toBe(`session 7c1e0000 was woken for it at ${formatClock(Date.parse(AT))}`);
+  });
+
+  it('draws every outcome with no `delivery` as before, word for word: a sending’s each answer, a `tell`, a due sending, nothing sent', () => {
+    const before: [BoardOutcome, string][] = [
+      [outcome({ send: { ...notice, answer: 'sent' } }), 'Sent to importer'],
+      [outcome({ send: { ...notice, answer: 'woken' } }), 'importer was woken for it'],
+      [outcome({ send: { ...notice, answer: 'woken?' } }), 'Sent to importer'],
+      [outcome({ send: { ...notice, answer: 'recorded' } }), 'Sent to importer'],
+      [outcome({ send: notice }), 'A notice to importer was recorded; its delivery was not confirmed then'],
+      [outcome({ send: notice, delivery: null }), 'A notice to importer was recorded; its delivery was not confirmed then'],
+      [outcome({ send: notice, shown }), 'A notice to importer was recorded; its delivery was not confirmed then'],
+      [outcome({ send: { ...notice, how: 'tell', agent: 'reviewer' } }), 'Sent to reviewer'],
+      [outcome({ send: { state: 'due', since: '2026-11-27T16:15:00.000Z' } }), 'Being sent to importer'],
+      [outcome(), 'importer reads it at its next start'],
+      [outcome({ shown }), 'Shown to importer at its start'],
+    ];
+    for (const [o, line] of before) expect(lineUnder(task, o), JSON.stringify(o.send)).toBe(line);
+  });
+
+  it('never reads a `delivery` beside a sending that is no notice: a `tell`, a due sending, nothing sent', () => {
+    const judged = { state: 'delivered' as const, at: AT, answer: 'sent' };
+    expect(lineUnder(task, outcome({ send: { ...notice, how: 'tell', agent: 'reviewer', answer: 'queued' }, delivery: judged }))).toBe('Sent to reviewer');
+    expect(lineUnder(task, outcome({ send: { state: 'due', since: '2026-11-27T16:15:00.000Z' }, delivery: judged }))).toBe('Being sent to importer');
+    expect(lineUnder(task, outcome({ delivery: judged }))).toBe('importer reads it at its next start');
   });
 });
 

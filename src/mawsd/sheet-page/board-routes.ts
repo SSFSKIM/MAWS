@@ -46,6 +46,7 @@ import { readTakesLinks, type BoardLinkedRead, type BoardRead } from '@shared/ta
 import type { BoardAccess } from './board-access';
 import type { Route } from './checks';
 import { refusal, STANDING_HEADERS, type Refusal } from './headers';
+import { written } from './respond';
 import type { BodyRead } from './sheet-routes';
 import { SheetsUnavailable } from './sheets';
 
@@ -91,19 +92,6 @@ export function readNamesLinked(read: BoardRead, id: string): boolean | null {
   if (!readTakesLinks(read.board.set, read.links)) return false;
   return read.board.tasks.some((task) => [task, ...task.comments].some((holder) => holder.links?.some((link) => link.id === id) === true));
 }
-
-// Writes `bytes` and waits until the socket has taken them, or the response is gone
-const written = (res: ServerResponse, bytes: Buffer): Promise<void> =>
-  new Promise((done) => {
-    if (res.destroyed || res.write(bytes)) return done();
-    const settle = () => {
-      res.off('drain', settle);
-      res.off('close', settle);
-      done();
-    };
-    res.on('drain', settle);
-    res.on('close', settle);
-  });
 
 export function createBoardRoutes(deps: BoardRoutesDeps): (route: BoardRoute, req: IncomingMessage, res: ServerResponse, paired: () => boolean, browser: string) => Promise<void> {
   const { json, refuse } = deps;

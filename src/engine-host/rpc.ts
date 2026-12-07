@@ -104,6 +104,12 @@ export class ControlClient {
     return this.pendingTable.size;
   }
 
+  // Board ticket 1120: the subtype of one of our requests still awaiting its answer, else null (read by the session on
+  // each frame before `observe` settles it).
+  pendingSubtype(requestId: string): string | null {
+    return this.pendingTable.get(requestId)?.subtype ?? null;
+  }
+
   // A typed request: the response payload is parsed with the subtype's schema; a parse failure rejects with
   // ControlError `invalid_response` (the wire changed under us) and the raw response stays in the journal. E11: a
   // replay's stand-in for a read it never recorded rejects `replay_unrecorded`, warning nothing (its meta row says it).

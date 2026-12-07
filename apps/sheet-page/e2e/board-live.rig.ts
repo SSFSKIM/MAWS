@@ -32,7 +32,10 @@
 // Its M6 adds steps 38 to 45, the dry run's alone too: another session's done, any session's reopen and the person's
 // Dismiss against the installed plugin's door, another session's done and reopen made from the rig's shell under that
 // session's id and sent to an asker whose stand-in runs (the composite's A16), and `sminos task dismiss` from the shell.
-// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3) adds steps 46 to 53, the dry
+// The Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, M2) adds step 46, the dry run's
+// alone too: a comment pressed on the built page pushed by the installed sminos to an asker whose stand-in runs with an
+// inbox the rig listens on, and its delivery as the reader, `sminos task show` and the card's line say it.
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3) adds steps 47 to 54, the dry
 // run's alone too: files a task's words link, copied by the installed sminos as its asker writes them, opened on the
 // built page from their copies (the reader, a placed picture, a recording, a download), a copy kept when its file has
 // gone, the hourly sweep of a copy nothing names, and the sminos of the commit before B9's M1 over the store, the card
@@ -42,7 +45,7 @@
 // board-live.config.ts, is its whole selection. Every variable has a default (test/support/board-live.ts,
 // BoardLiveConfig): BOARD_LIVE_DOPERPOWERS (the git source cloned, the public repository), BOARD_LIVE_DOPERPOWERS_REF
 // (main), BOARD_LIVE_OUT (test-results/board-live, a new directory), BOARD_LIVE_CLAUDE (`claude` on PATH, else
-// ~/.local/bin/claude), BOARD_LIVE_BUDGET (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (53, the last step; a
+// ~/.local/bin/claude), BOARD_LIVE_BUDGET (US$1.00), BOARD_LIVE_PORT (47592), BOARD_LIVE_UNTIL (54, the last step; a
 // run that stops before it says it is partial and fails). The model is Haiku, pinned. It comes from the run's own
 // variables where its environment carries a credential (MODEL_KEYS), else from ClaudeUsage's relay, looked at first
 // from this process; step 0 says which. No file names a credential. The package script installs Playwright's pinned
@@ -93,6 +96,7 @@ import {
   dismissedProblems, OTHERS_DONE, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type Closer,
   nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems,
   B9_NOT_COPIED, b9Body, b9Comment, linkedSaid, notCopiedOf, PRE_LINKS_SMINOS, SET_B9,
+  deliveredLine, deliveredProblems, SET_B10, showTime,
 } from '../../../test/support/board-live';
 import { media, pinStaged } from '../../../test/support/task-board-files';
 import { linkPoint, REPORT, reportingBlock } from '../../../test/support/task-board-html';
@@ -104,7 +108,7 @@ import {
   BOARD_BARRIER, boardConfig, boardSminos, daemonLogOf, wokenSessionProblems, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
   gitEnv, hookMember, logControl, nothingStarted, readerSetOk, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
   agedSweep, filesHeld, hourlyDuty, olderSminos, PROBE_NAME, releasedSetOk,
-  storeDigest, type StandIn,
+  startInbox, storeDigest, type StandIn,
   linkedPath, writeB9Files, type B9Files, type LinkRecord,
 } from './board-live';
 import { Daemon, haltWaitsWhen, idle, ping, presences, refuseOnceHalted, removeScratch, Terminals, until } from './live';
@@ -148,7 +152,11 @@ const M6_SECOND = '5eed0002-0000-4000-8000-0000000000e2';
 const M6_THIRD = '5eed0003-0000-4000-8000-0000000000e3';
 const M6_TITLES = { blocking: 'Clear the customs form', own: 'Book the harbour pilot', dismissed: 'File the crew list', later: 'Order the fenders' };
 const M6_TYPED = { done: 'Cleared it at the port office.', own: 'Booked for Tuesday.', reopen: 'The form came back unsigned.', dismissed: 'Already filed by the agent.', later: 'Ordered with the last batch.', reopenLater: 'The fenders are the wrong size.', ownReopen: 'The pilot cancelled.' };
-// B9's steps (46 to 53): S, the asker whose words link the files (its id's first eight its own), the task's title, and
+// B10's step (46): its asker, whose stand-in runs with an inbox the rig listens on, the task it assigns and the person's comment
+const B10_ASKER = '5eed0010-0000-4000-8000-0000000000f1';
+const B10_TITLE = 'Confirm the pilot boarding time';
+const B10_TYPED = 'Boarding at six, at the outer buoy.';
+// B9's steps (47 to 54): S, the asker whose words link the files (its id's first eight its own), the task's title, and
 // the line the rig appends to the report once it is copied
 const B9_ASKER = '5eed0009-0000-4000-8000-0000000000f9';
 const B9_TITLE = 'Read the migration report';
@@ -288,16 +296,17 @@ test('the board live: a terminal session assigns the human tasks and is answered
     // `b6Step`: one of the Task Board's B6 steps (12 to 19), the dry run's alone (M6's Decisions): a live run's board holds B2's tasks
     // `b7Step`: one of the Task Board's B7 steps (20 to 29), the dry run's alone as B6's are (B7's M8)
     // `b8Step`: one of the Task Board's B8 steps (30 to 45), the dry run's alone as B6's are (B8's M3 and M6)
-    // `b9Step`: one of the Task Board's B9 steps (46 to 53), the dry run's alone as B6's are (B9's M3)
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, session = model, b6Step = false, b7Step = false, b8Step = false, b9Step = false }: { model?: boolean; session?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean; b9Step?: boolean } = {}) => {
+    // `b10Step`: the Task Board's B10 step (46), the dry run's alone as B6's are (B10's M2)
+    // `b9Step`: one of the Task Board's B9 steps (47 to 54), the dry run's alone as B6's are (B9's M3)
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, session = model, b6Step = false, b7Step = false, b8Step = false, b10Step = false, b9Step = false }: { model?: boolean; session?: boolean; b6Step?: boolean; b7Step?: boolean; b8Step?: boolean; b10Step?: boolean; b9Step?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
       if (dry && session) {
         log(label, { skipped: 'DRY: the step needs the terminal’s session' });
         return false;
       }
-      if (!dry && (b6Step || b7Step || b8Step || b9Step)) {
-        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : b8Step ? 'B8' : 'B9'}’s steps are the dry run’s: a live run’s board holds B2’s tasks` });
+      if (!dry && (b6Step || b7Step || b8Step || b10Step || b9Step)) {
+        log(label, { skipped: `${b6Step ? 'B6' : b7Step ? 'B7' : b8Step ? 'B8' : b10Step ? 'B10' : 'B9'}’s steps are the dry run’s: a live run’s board holds B2’s tasks` });
         return false;
       }
       try {
@@ -739,7 +748,9 @@ test('the board live: a terminal session assigns the human tasks and is answered
         const answer = (await (await response).json()) as { verdicts?: { verdict: string; told?: string; outcome?: string }[] };
         expect(answer.verdicts?.[0], 'applied by the door, inside a session’s variable (B.j)').toMatchObject({ verdict: 'applied', told: 'wake' });
         const doneKey = answer.verdicts![0]!.outcome!;
-        await expect(card(page, ids.console).locator('[data-task-closing="done"] [data-task-sent]')).toHaveText(BOARD_WORDS.woken(who), { timeout: 15_000 });
+        // K69 under a reader of the set's version 10 or more, the woken notice's time after K13's words (B10); K13 alone before
+        const wokenLine = new RegExp(`^${BOARD_WORDS.woken(who).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( at \\S.*)?$`);
+        await expect(card(page, ids.console).locator('[data-task-closing="done"] [data-task-sent]')).toHaveText(wokenLine, { timeout: 15_000 });
         await picture(page, '9a-done');
         // the setup's check on the woken process, before anything of A4 counts
         const pid = await until('the woken session’s process', 120_000, () => wokenPid() ?? null).catch(() => null);
@@ -2222,7 +2233,62 @@ test('the board live: a terminal session assigns the human tasks and is answered
       return { closedIn, ran };
     }, { b8Step: true });
 
-    // ---- 46 to 53: the Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3's Concrete
+    // ---- 46: the Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, M2's Gate), the dry
+    // run's alone: a comment on the built page to an asker whose stand-in runs with an inbox the rig listens on (startInbox),
+    // so the installed sminos pushes the notice there. The reader then gives the outcome its delivery, `delivered` at the
+    // receipt's time; `sminos task show` prints it; the card's line under the comment says it (K68) with no press, as the
+    // board's poll reads it; and the store holds nothing of it (T8), its seq as it was when the sending was recorded.
+    await step(46, 'b10-delivered', async () => {
+      const { set } = await readerSetOk(scratch, SET_B10); // a SetupFault: the run stops here
+      const inbox = await startInbox(join(scratch.root, 'b10-inbox.sock'));
+      made.probes.push(inbox);
+      const member = await hookMember(scratch, plugin, B10_ASKER, scratch.work, { keep: true, inbox: inbox.path });
+      made.standIns.push(member.standIn!);
+      const assigned = await shell(['task', 'assign', '--class', 'needed', '--title', B10_TITLE], { CLAUDE_CODE_SESSION_ID: B10_ASKER });
+      expect(assigned.status, assigned.stderr).toBe(0);
+      const id = /^(t[0-9]+) /.exec(assigned.stdout)![1]!;
+      expect((await taskOf(scratch, id)).target, `${id} asked by the stand-in, running`).toMatchObject({ session: B10_ASKER, state: 'running' });
+      await page.goto(board);
+      await openTab().click();
+      await row(page, id).click();
+      await field(page, id).click();
+      await expect.poll(async () => (await taskOf(scratch, id)).updated, { message: 'the card’s seen landed', timeout: 15_000 }).toBe(false);
+      await field(page, id).fill(B10_TYPED);
+      await noWake(id);
+      const { line, verdict } = await pressAct(id, BOARD_WORDS.comment);
+      expect(line, 'one comment of the card’s task').toMatchObject({ act: 'comment', task: id, text: B10_TYPED });
+      expect(verdict?.verdict).toBe('applied');
+      const key = verdict!.outcome!;
+      const sent = await sentOutcome(id, key);
+      const seq = (await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq;
+      // delivered at the push, in the door's own call (sminos.board_notice_event): read until the reader says so, bounded
+      const outcome = await until(`${key}’s delivery`, 30_000, async () => {
+        const o = ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key);
+        return o?.delivery?.state === 'delivered' ? o : null;
+      }).catch(async () => ((await taskOf(scratch, id)).outcomes ?? []).find((x) => x.key === key));
+      put('46-outcome.json', JSON.stringify({ sent: sent?.send, outcome: outcome && { send: outcome.send, delivery: outcome.delivery } }, null, 2));
+      expect(deliveredProblems(outcome, { asker: B10_ASKER }), 'a notice sent to the asker, delivered at a time no earlier than its sending').toEqual([]);
+      const at = outcome!.delivery!.at!;
+      const frames = inbox.frames().filter((frame) => frame.includes(`sminos task show ${id}`));
+      put('46-inbox.json', JSON.stringify({ frames: inbox.frames().length, naming: frames.length }, null, 2));
+      expect(frames, 'one frame pushed to the stand-in’s inbox, naming the task').toHaveLength(1);
+      // the delivery alone has happened since the sending's step (the `--json` reads write nothing): the store holds none of it
+      expect((await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq, 'the store holds nothing of the delivery: its seq as when the sending was recorded').toBe(seq);
+      const task = await taskOf(scratch, id);
+      const sentLines = card(page, id).locator('[data-task-event="person"] [data-task-sent]');
+      const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone); // the card's time in the page's zone
+      await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, whoOf(task), at, Date.now(), zone), { timeout: 15_000 });
+      // the text `show` last: from a terminal that is no session it writes a `seen` of what it printed (sminos's cmd_show,
+      // before B10), which moves the store's seq by one by design
+      const shown = await shell(['task', 'show', id]);
+      expect(shown.status, shown.stderr).toBe(0);
+      put('46-show.txt', shown.stdout);
+      expect(shown.stdout, '`sminos task show` says it was delivered, at the receipt’s time').toContain(`delivered ${showTime(at)}`);
+      await picture(page, '46-delivered');
+      return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), frames: inbox.frames().length, seq: { sent: seq, afterShow: (await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq } };
+    }, { b10Step: true });
+
+    // ---- 47 to 54: the Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3's Concrete
     // Steps on the page: 1 to 5 and 7 to 9, its 6 being the app's alone), the dry run's alone: files a task's words link,
     // copied by the installed sminos as S writes them and opened on the built page from their copies, with no model. S is
     // a session the rig made a member of the scratch project by the plugin's own start hooks, its stand-in gone
@@ -2233,7 +2299,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
     const b9 = { first: '' };
     let b9Files: B9Files | null = null;
     const files9 = () => {
-      if (b9Files === null) throw new SetupFault('B9’s later steps need the files step 46 wrote');
+      if (b9Files === null) throw new SetupFault('B9’s later steps need the files step 47 wrote');
       return b9Files;
     };
     const body9 = () => card(page, b9.first).locator('[data-task-markdown]');
@@ -2250,8 +2316,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
     /** K62 and K64's "Copied ‹time›" for a record, in the board's words and the zone this process and the browser share (as cardTimesOf reads them). */
     const copiedAt9 = (record: LinkRecord) => BOARD_WORDS.copies.copied(formatDayTime(Date.parse(record.at)));
     // the page's requests for a copy's bytes, each with when it was made, a linked copy's (`/links/`) and a picture's or a
-    // recording's through the files' road (`/files/`): step 48 reads one, step 52 none from its drop on; and the board's
-    // reads answered, with when, so step 52 sees the new connection's
+    // recording's through the files' road (`/files/`): step 49 reads one, step 53 none from its drop on; and the board's
+    // reads answered, with when, so step 53 sees the new connection's
     const linkReads: { id: string; at: number }[] = [];
     const copyReads: { road: 'links' | 'files'; id: string; at: number }[] = [];
     const boardReads: { path: string; at: number }[] = [];
@@ -2266,9 +2332,9 @@ test('the board live: a terminal session assigns the human tasks and is answered
       if (response.status() === 200 && /^\/api\/tasks(?:\/closed|\/t[0-9]+)?$/.test(path)) boardReads.push({ path, at: Date.now() });
     });
 
-    // ---- 46 (B9's 1): the installed reader at the links version or later; S a member; one assign copies the report and
+    // ---- 47 (B9's 1): the installed reader at the links version or later; S a member; one assign copies the report and
     // the picture and says why each other link was not copied; `task show` prints both copies' paths --------------------
-    await step(46, 'b9-assigned', async () => {
+    await step(47, 'b9-assigned', async () => {
       const { set } = await readerSetOk(scratch, SET_B9); // a SetupFault: the run stops here
       const member = await hookMember(scratch, plugin, B9_ASKER);
       expect.soft(await stoppedMemberProblem(scratch, B9_ASKER), 'S a stopped member of the scratch project').toBeNull();
@@ -2276,7 +2342,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const from = Date.now();
       const r = await shell(['task', 'assign', '--class', 'needed', '--title', B9_TITLE, '--body-file', '-'], as9, b9Body());
       const to = Date.now();
-      put('46-assign.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+      put('47-assign.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
       expect(r.status, r.stderr).toBe(0);
       expect(r.stdout.trim().split('\n'), 'standard output: the id’s line alone').toEqual([expect.stringMatching(/^t[0-9]+ /)]);
       b9.first = /^(t[0-9]+) /.exec(r.stdout)![1]!;
@@ -2290,7 +2356,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       for (const record of links) expect(Date.parse(record.at), `${record.path} copied at the assign`).toBeLessThanOrEqual(to + 1_000);
       const shown = await shell(['task', 'show', b9.first]);
       expect(shown.status, shown.stderr).toBe(0);
-      put('46-show.txt', shown.stdout);
+      put('47-show.txt', shown.stdout);
       for (const copy of [files.report, files.picture]) {
         const path = shownFilePath(shown.stdout, scratch.sminosHome, copy.id);
         expect(path, `task show prints the path of ${copy.path}’s copy`).not.toBeNull();
@@ -2300,23 +2366,23 @@ test('the board live: a terminal session assigns the human tasks and is answered
       return { set, member: member.member, id: b9.first, said, links };
     }, { b9Step: true });
 
-    // ---- 47 (B9's 2): a line appended to the report; its copy as it was ----------------------------------------------
-    await step(47, 'b9-changed', async () => {
+    // ---- 48 (B9's 2): a line appended to the report; its copy as it was ----------------------------------------------
+    await step(48, 'b9-changed', async () => {
       const { report } = files9();
       appendFileSync(join(scratch.work, report.path), `${B9_APPENDED}\n`);
       expect(readFileSync(linkedPath(scratch, report.id)).equals(report.data), 'the copy as it was').toBe(true);
       return { appended: B9_APPENDED };
     }, { b9Step: true });
 
-    // ---- 48 (B9's 3): the picture drawn where its image stands; the report's link opens the reader, the report drawn as
+    // ---- 49 (B9's 3): the picture drawn where its image stands; the report's link opens the reader, the report drawn as
     // Markdown without the appended line, "Copied" and the assign's time; the other four links refused ------------------
-    await step(48, 'b9-card', async () => {
+    await step(49, 'b9-card', async () => {
       const files = files9();
       await page.setViewportSize({ width: 1280, height: 860 });
       await page.goto(`${board}/${b9.first}`);
       const placed = body9().locator(`[data-attached-as="placed"][data-attached-file="${files.picture.id}"] img`);
       await expect(placed, 'the picture drawn where its image stands').toHaveAttribute('src', /^blob:/, { timeout: 30_000 });
-      await picture(page, '48a-placed-picture');
+      await picture(page, '49a-placed-picture');
       const report = await recordOf9(files.report.path);
       const link = button9(body9(), 'the report');
       await expect(link, 'the report’s link opens its copy').toHaveAttribute('title', /^Opens a copy made /, { timeout: 15_000 });
@@ -2326,18 +2392,18 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await expect(reader9(), 'the copy as it was assigned').not.toContainText(B9_APPENDED);
       await expect(reader9()).toContainText(copiedAt9(report!));
       expect(linkReads.slice(before).map((r) => r.id), 'one read, of the report’s copy').toEqual([files.report.id]);
-      await picture(page, '48b-reader');
+      await picture(page, '49b-reader');
       await close9();
       for (const name of ['the gone notes', 'the build', 'the key', 'the env']) await expect(body9().locator('[data-link-refused]', { hasText: name }), `${name}: refused`).toHaveAttribute('title', BOARD_WORDS.opensInApp);
       return { placed: files.picture.id, read: files.report.id, copied: copiedAt9(report!) };
     }, { b9Step: true });
 
-    // ---- 49 (B9's 4): as S, a comment linking the recording by its absolute path and the PDF: both copied; the recording's
+    // ---- 50 (B9's 4): as S, a comment linking the recording by its absolute path and the PDF: both copied; the recording's
     // link plays the copy; the PDF's begins one download of paper.pdf, with no navigation ------------------------------
-    await step(49, 'b9-comment', async () => {
+    await step(50, 'b9-comment', async () => {
       const files = files9();
       const r = await shell(['task', 'comment', b9.first, b9Comment(files.recording.path)], as9);
-      put('49-comment.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+      put('50-comment.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
       expect(r.status, r.stderr).toBe(0);
       const said = linkedSaid(r.stderr);
       expect(said.copied, 'the copied line names both copies').toEqual([files.recording.path, files.paper.path]);
@@ -2352,7 +2418,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 30_000 });
       await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { message: 'the recording’s copy plays', timeout: 15_000 }).toBeGreaterThan(0);
       await expect(reader9()).toContainText(copiedAt9(comment!.links!.find((x) => x.path === files.recording.path)!));
-      await picture(page, '49a-recording-playing');
+      await picture(page, '50a-recording-playing');
       await close9();
       const url = page.url();
       const tabs = person.pages().length;
@@ -2374,14 +2440,14 @@ test('the board live: a terminal session assigns the human tasks and is answered
       return { said, downloads };
     }, { b9Step: true });
 
-    // ---- 50 (B9's 5): the report deleted; as S, a revise with the same body says the report's copy was kept; its link
+    // ---- 51 (B9's 5): the report deleted; as S, a revise with the same body says the report's copy was kept; its link
     // still opens the copy ------------------------------------------------------------------------------------------------
-    await step(50, 'b9-kept', async () => {
+    await step(51, 'b9-kept', async () => {
       const files = files9();
       const before = await recordOf9(files.report.path);
       rmSync(join(scratch.work, files.report.path));
       const r = await shell(['task', 'revise', b9.first, '--body-file', '-'], as9, b9Body());
-      put('50-revise.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+      put('51-revise.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
       expect(r.status, r.stderr).toBe(0);
       const said = linkedSaid(r.stderr);
       expect(said.kept, 'the report’s copy kept').toEqual([files.report.path]);
@@ -2393,31 +2459,31 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await button9(body9(), 'the report').click({ timeout: 15_000 });
       await expect(reader9().locator('[data-copy-markdown] h1'), 'the kept copy').toHaveText('The report', { timeout: 15_000 });
       await expect(reader9()).toContainText(copiedAt9(before!));
-      await picture(page, '50-kept-copy');
+      await picture(page, '51-kept-copy');
       await close9();
       return { said };
     }, { b9Step: true });
 
-    // ---- 51 (B9's 7): as S, the body revised to one that no longer links the picture; every linked copy two days old;
+    // ---- 52 (B9's 7): as S, the body revised to one that no longer links the picture; every linked copy two days old;
     // the hourly duty once, as the daemon runs it: the picture's copy gone, the report's, the recording's and the PDF's kept
-    await step(51, 'b9-sweep', async () => {
+    await step(52, 'b9-sweep', async () => {
       const files = files9();
       const r = await shell(['task', 'revise', b9.first, '--body-file', '-'], as9, b9Body(false));
-      put('51-revise.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+      put('52-revise.txt', `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
       expect(r.status, r.stderr).toBe(0);
       expect(linkedSaid(r.stderr).kept, 'the report’s copy still kept').toEqual([files.report.path]);
       expect((await links9(b9.first)).map((x) => x.path), 'the picture named by nothing').toEqual([files.report.path]);
       const sweep = agedSweep(scratch, files.picture, [files.report, files.recording, files.paper]);
-      put('51-files.txt', `${filesHeld(scratch).join('\n')}\n`);
+      put('52-files.txt', `${filesHeld(scratch).join('\n')}\n`);
       expect(sweep.problems, 'the picture’s copy, named by nothing, removed; every other kept').toEqual([]);
       return { problems: sweep.said, aged: sweep.aged, held: sweep.held };
     }, { b9Step: true });
 
-    // ---- 52 (B9's 8): the card open, its links offering copies, its reader open; the daemon restarted over the sminos of
+    // ---- 53 (B9's 8): the card open, its links offering copies, its reader open; the daemon restarted over the sminos of
     // the commit before B9's M1, the card kept on the page through the drop: its reader closed, and once the page's new
     // connection has read the board, the task listed, every link drawn as before B9, and no copy asked for by either road
     // from the drop on -------------------------------------------------------------------------------------------------
-    await step(52, 'b9-older', async () => {
+    await step(53, 'b9-older', async () => {
       const older = olderSminos({ clone: scratch.clone, into: join(scratch.root, 'older-b9'), home: scratch.home }, PRE_LINKS_SMINOS);
       const read = await boardSminos({ ...scratch, sminos: older }, ['task', 'list', '--json']);
       expect(read.status, read.stderr).toBe(0);
@@ -2442,7 +2508,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
         await expect(body9().locator('[data-attached-as="placed"]'), 'nothing placed from a copy').toHaveCount(0);
         await sleep(1_500); // a copy the card would ask for
         expect(copyReads.filter((r) => r.at >= droppedAt).map((r) => `${r.road} ${r.id}`), 'no request for a copy by either road from the drop on').toEqual([]);
-        await picture(page, '52-older-card');
+        await picture(page, '53-older-card');
         return { set: PRE_LINKS_SMINOS.set, version: PRE_LINKS_SMINOS.version, commit: PRE_LINKS_SMINOS.commit, boardReadsAfter: boardReads.filter((r) => r.at >= restartedAt).length };
       } finally {
         // the installed command again, under the zone the daemon ran in before, whatever the step found
@@ -2451,26 +2517,26 @@ test('the board live: a terminal session assigns the human tasks and is answered
       }
     }, { b9Step: true });
 
-    // ---- 53 (B9's 9): the pictures at a phone's width: the links, one opening its kept copy and four refused; the reader;
-    // the comment's links (the wide pictures are 48's to 52's) ------------------------------------------------------------
-    await step(53, 'b9-pictures', async () => {
+    // ---- 54 (B9's 9): the pictures at a phone's width: the links, one opening its kept copy and four refused; the reader;
+    // the comment's links (the wide pictures are 49's to 53's) ------------------------------------------------------------
+    await step(54, 'b9-pictures', async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       try {
         await page.goto(`${board}/${b9.first}`);
         await expect(button9(body9(), 'the report')).toHaveAttribute('title', /^Opens a copy made /, { timeout: 30_000 });
         await expect(body9().locator('[data-link-refused]', { hasText: 'the gone notes' })).toBeVisible();
-        await picture(page, '53a-phone-links');
+        await picture(page, '54a-phone-links');
         await button9(body9(), 'the report').click();
         await expect(reader9().locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
-        await picture(page, '53b-phone-reader');
+        await picture(page, '54b-phone-reader');
         await close9();
         await comment9().scrollIntoViewIfNeeded();
         await expect(button9(comment9(), 'recording')).toBeVisible();
-        await picture(page, '53c-phone-comment');
+        await picture(page, '54c-phone-comment');
       } finally {
         await page.setViewportSize({ width: 1280, height: 860 });
       }
-      return { pictures: ['48a-placed-picture', '48b-reader', '49a-recording-playing', '50-kept-copy', '52-older-card', '53a-phone-links', '53b-phone-reader', '53c-phone-comment'] };
+      return { pictures: ['49a-placed-picture', '49b-reader', '50a-recording-playing', '51-kept-copy', '53-older-card', '54a-phone-links', '54b-phone-reader', '54c-phone-comment'] };
     }, { b9Step: true });
     expect(said.filter((text) => /error/i.test(text) && !/ERR_CONNECTION_REFUSED|WebSocket connection to .* failed|Failed to load resource/.test(text)), 'no console errors on the person’s tab beyond the daemon’s absences').toEqual([]);
   } catch (error) {

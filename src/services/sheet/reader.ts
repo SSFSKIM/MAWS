@@ -6,7 +6,7 @@
 import { constants, statSync } from 'node:fs';
 import { lstat, open, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { SheetStateSchema, isSheetSession, type SheetModel, type SheetState, type StoredReference } from '@shared/sheet/model';
+import { SheetStateSchema, StoredVideoSchema, isSheetSession, type SheetModel, type SheetState, type StoredReference, type StoredVideo } from '@shared/sheet/model';
 import { modelOf } from '@shared/sheet/read';
 
 export const sheetRoot = (home: string): string => join(home, 'sheet');
@@ -368,14 +368,19 @@ export async function readRecord(home: string, session: string, io: RecordIo = r
   return { busy: true };
 }
 
-// Whether each reference's file differs from the one captured, by its size and modification time; a missing file has.
-async function changesOf(io: RecordIo, state: SheetState): Promise<(reference: StoredReference) => boolean> {
+// Whether each reference's or video's file differs from the one captured, by its size and modification time; a missing
+// file has. A video is one this build knows (C9, Track V): any other entry of `videos` is given no `changed` (read.ts).
+async function changesOf(io: RecordIo, state: SheetState): Promise<(file: StoredReference | StoredVideo) => boolean> {
   const files = new Map<string, { size: number; mtimeMs: number } | null>();
   for (const question of state.questions) {
-    for (const reference of question.references) if (!files.has(reference.abs)) files.set(reference.abs, await io.stat(reference.abs));
+    const videos = (question.videos ?? []).flatMap((entry) => {
+      const read = StoredVideoSchema.safeParse(entry);
+      return read.success ? [read.data] : [];
+    });
+    for (const file of [...question.references, ...videos]) if (!files.has(file.abs)) files.set(file.abs, await io.stat(file.abs));
   }
-  return (reference) => {
-    const now = files.get(reference.abs) ?? null;
-    return now === null || now.size !== reference.size || now.mtimeMs !== reference.mtimeMs;
+  return (file) => {
+    const now = files.get(file.abs) ?? null;
+    return now === null || now.size !== file.size || now.mtimeMs !== file.mtimeMs;
   };
 }

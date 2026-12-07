@@ -18,7 +18,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BoardActLineSchema, BoardActResultSchema, BoardClosingEntrySchema, BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardLinkedReadSchema, BoardLinkSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isCalendarDay, isDeferred, isFileId, readTakesFiles, readTakesLinks, SET_DEFERS, SET_DISMISS, SET_FILES, SET_LINKS, SET_REOPENS, setTakesDefer, setTakesDismiss, setTakesFiles, setTakesLinks, setTakesReopen, showsLater, TaskReadSchema, type BoardTask } from './model';
+import { BoardActLineSchema, BoardActResultSchema, BoardClosingEntrySchema, BoardDeferVerdictSchema, BoardDeliverySchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardLinkedReadSchema, BoardLinkSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isCalendarDay, isDeferred, isFileId, readTakesFiles, readTakesLinks, SET_DEFERS, SET_DISMISS, SET_FILES, SET_LINKS, SET_REOPENS, setTakesDefer, setTakesDismiss, setTakesFiles, setTakesLinks, setTakesReopen, showsLater, TaskReadSchema, type BoardTask } from './model';
 
 const SET = join(__dirname, '../../../test/fixtures/task-board/set');
 const list = JSON.parse(readFileSync(join(SET, 'examples/list.json'), 'utf8')) as { v: number; set?: number; seq: number; tasks: Record<string, unknown>[] };
@@ -625,5 +625,48 @@ describe('a reader of either side of the set’s version 11', () => {
     expect(BoardLinkedReadSchema.safeParse({ ok: true, kind: 'text/html', bytes: 9, content: '' }).success).toBe(false);
     expect(BoardLinkedReadSchema.parse({ ok: false, why: 'gone' })).toEqual({ ok: false, why: 'gone' });
     expect(BoardLinkedReadSchema.safeParse({ ok: false, why: 'missing' }).success).toBe(false);
+  });
+});
+
+// The Task Board's B10 (M2; docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9): from the set's version
+// 10 each outcome carries its `delivery`, the reader's judgment of what became of its notice; a reader older than 10, or a
+// daemon of before B10 that hands its reads on through a model that knows no `delivery`, gives none, and one that does
+// not read is read as absent: the board is read whatever it holds
+describe('a reader of either side of the set’s version 10', () => {
+  const t6 = () => structuredClone(list.tasks.find((entry) => entry.id === 't6')) as Record<string, unknown> & { outcomes: Record<string, unknown>[] };
+
+  it('keeps each outcome’s `delivery` from the pin’s readers: one of each state, and null where nothing was sent as a notice', () => {
+    const read = BoardSnapshotSchema.parse(list);
+    const deliveries = read.tasks.find((entry) => entry.id === 't6')!.outcomes.map((outcome) => outcome.delivery);
+    expect(deliveries).toEqual(t6().outcomes.map((outcome) => outcome.delivery));
+    expect(deliveries.map((delivery) => delivery?.state)).toEqual(['delivered', 'woken', 'owed', 'not-delivered', 'unknown']);
+    expect(read.tasks.find((entry) => entry.id === 't5')!.outcomes.map((outcome) => outcome.delivery)).toEqual([null]);
+  });
+
+  it('reads an outcome with no `delivery`, as a reader older than 10 and a daemon of before B10 give it', () => {
+    const task = t6();
+    const older = BoardTaskSchema.parse({ ...task, outcomes: task.outcomes.map((outcome) => without(outcome, 'delivery')) });
+    expect(older.outcomes.map((outcome) => outcome.delivery)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it('reads a `delivery` that does not read as absent, and the board still reads', () => {
+    const good = { state: 'delivered', at: '2026-11-27T16:40:00.000Z', answer: 'sent' };
+    for (const delivery of [{ ...good, state: 'pushed' }, { ...good, at: '2026-11-27T16:40:00Z' }, { ...good, at: '2026-13-01T14:02:00.000Z' }, { ...good, at: '2026-02-30T14:02:00.000Z' }, { ...good, at: 7 }, { ...good, answer: 1 }, without(good, 'at'), without(good, 'answer'), without(good, 'state'), 'delivered', 1, []]) {
+      const task = t6();
+      const parsed = BoardTaskSchema.safeParse({ ...task, outcomes: task.outcomes.map((outcome) => ({ ...outcome, delivery })) });
+      expect(parsed.error, JSON.stringify(delivery)).toBeUndefined();
+      expect(parsed.data?.outcomes.map((outcome) => outcome.delivery), JSON.stringify(delivery)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    }
+    const board = BoardSnapshotSchema.safeParse({ ...list, tasks: list.tasks.map((entry) => (entry.id === 't6' ? { ...t6(), outcomes: t6().outcomes.map((outcome) => ({ ...outcome, delivery: { state: 'lost' } })) } : entry)) });
+    expect(board.success, 'the board is read').toBe(true);
+    // a member of its own is dropped, as anywhere in a reader's answer, and the delivery kept
+    expect(BoardTaskSchema.parse({ ...t6(), outcomes: [{ ...t6().outcomes[0], delivery: { ...good, later: 1 } }] }).outcomes[0]!.delivery).toEqual(good);
+  });
+
+  it('holds a `delivery` to its forms: a state of the five, a time in the store’s form or null, an answer a string or null', () => {
+    for (const state of ['delivered', 'woken', 'owed', 'not-delivered', 'unknown']) expect(BoardDeliverySchema.safeParse({ state, at: null, answer: null }).success, state).toBe(true);
+    expect(BoardDeliverySchema.safeParse({ state: 'delivered', at: '2026-11-27T16:40:00.000Z', answer: 'sent?' }).success).toBe(true);
+    expect(BoardDeliverySchema.safeParse({ state: 'delivered', at: '2026-11-27', answer: 'sent' }).success).toBe(false);
+    expect(BoardDeliverySchema.safeParse({ state: 'delivered', at: '2026-13-01T14:02:00.000Z', answer: 'sent' }).success, 'a time of the store’s shape no calendar has').toBe(false);
   });
 });

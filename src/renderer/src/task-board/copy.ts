@@ -201,6 +201,14 @@ export const BOARD_WORDS = {
     close: 'Close', // own: the reader's close button, its accessible name
     linkInside: 'Links inside a copy don’t open here.', // own (K66): the title of a link inside a copy's Markdown that is no web link
   },
+  // The Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, "The look", K68 to K72): the line
+  // under an act once the reader says what became of its notice. "Delivered" is the owner's (R53); the rest is the plan's
+  // own, for the owner to see in its pictures (M2). A time is drawn as the history's are, its day where it is not today
+  delivered: (who: string, at: string | null) => (at === null ? `Delivered to ${who}` : `Delivered to ${who} at ${at}`), // K68: "Delivered" the owner's; the rest own
+  wokenAt: (asker: string, at: string | null) => (at === null ? `${asker} was woken for it` : `${asker} was woken for it at ${at}`), // own (K69), after K13's
+  waiting: (who: string) => `A notice to ${who} is waiting to be delivered`, // own (K70)
+  notDelivered: (who: string) => `Not delivered to ${who}; it reads it at its next start`, // own (K71): settled with nothing pushed, and no start has shown it yet
+  noLongerWaiting: (who: string) => `A notice to ${who} is no longer waiting; what became of it was not recorded`, // own (K72): an older sminos settled it
 } as const;
 
 // A file's size as `sminos task show` prints it (the Task Board's B7, §29 as built): bytes under 1 KB, whole KB under

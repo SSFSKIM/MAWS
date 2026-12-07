@@ -24,6 +24,9 @@ From a worktree's `spikes/protocol-probe/` on the VM:
     ./vm-run.sh --prefix <you> --out /tmp/<you>-fixtures run vm-check.mjs               # the checks below
     ./vm-run.sh --prefix <you> -e NAME=VALUE run run-pass3.mjs <scenario>               # a scenario knob (never a secret)
 
+`--engine <version>` runs another release than 2.1.322 (P5-E337 ran 2.1.337 and 2.1.327): a copy under
+`/opt/maws-probe/engines/<version>`, made the same way, and first on the command's `PATH` as `claude`.
+
 `run` runs `node <args>` in this folder; anything a scenario reads at load (`PROBE_ENGINE`, `MAWS_E2E_ENGINE_BIN`,
 `PROBE_MODEL` through `-e`) is set. `--out DIR` moves the harness's fixtures under `DIR` (same relative paths), so a
 trial run does not overwrite the committed ones; files a scenario writes itself from `root` are not moved. Without

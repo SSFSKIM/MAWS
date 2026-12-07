@@ -57,9 +57,12 @@ export default async()=>{
    // every side question's own words (the planting prompt and its answers also say ZEBRA, so the questions' phrasings
    // are the marks), plus the keys SPEC 11 names for the terminal's /btw fork
    const marks=recs.filter(r=>{const s=JSON.stringify(r);return /side_question|forkOrigin|btw|Answer with just the word|lowercase letters|While the main conversation/i.test(s);});
+   // From 2.1.312 the transcript keeps the main turns' request records (`api-request*`, querySource "sdk"); a side
+   // question's own request runs as querySource "side_question", so any source but the main loop's is one.
    const querySources=[...new Set(recs.map(r=>r.querySource??null))],forkOrigins=[...new Set(recs.map(r=>r.forkOrigin??null))];
+   const otherSources=querySources.filter(v=>v!==null&&v!=='sdk');
    p.note({event:'jsonl_side_question_records',path:transcriptPath(run,sessionId),count:recs.length,keys:topLevelKeys(recs),querySources,forkOrigins,matches:marks.map(summarise),summaries:recs.map(summarise)});
-   check(p,'the transcript holds no record of the three side questions',marks.length===0&&querySources.every(v=>v===null)&&forkOrigins.every(v=>v===null),{matches:marks.map(summarise),querySources,forkOrigins});
+   check(p,'the transcript holds no record of the three side questions',marks.length===0&&otherSources.length===0&&forkOrigins.every(v=>v===null),{matches:marks.map(summarise),querySources,forkOrigins});
   });
  }finally{removeRun(run);}
 };
