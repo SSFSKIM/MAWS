@@ -77,7 +77,7 @@ const sheetRecord: StoreRead = {
 } as StoreRead;
 
 /** A copy of one machine, live until `stop`, holding these question records. */
-function stand(questions: StoreRead[] = [sheetRecord]) {
+function stand(questions: StoreRead[] = [sheetRecord], pressed: (places: PlacesState) => void = () => {}) {
   const listeners = new Set<() => void>();
   let live = true;
   const studio: MachineCopy = { ref: M, name: 'studio', store: true, indexed: true, heard: NOW, silent: false, kinds: [kind('task', 9, [TASK.id]), kind('question', 4, questions.map((read) => read.envelope.id))], presses: [] };
@@ -98,7 +98,7 @@ function stand(questions: StoreRead[] = [sheetRecord]) {
   const frames = { made: 0, stopped: 0 };
   const places = new PlacesState({
     copy: copy as unknown as LiveCopy,
-    acts: { press: async () => ({ sent: 'no', message: 'not in this suite' }), again: () => {}, cancelPress: async () => ({}) as never, upload: async () => 'a'.repeat(64) as never },
+    acts: { press: async () => (pressed(places), { sent: 'no', message: 'not in this suite' }), again: () => {}, cancelPress: async () => ({}) as never, upload: async () => 'a'.repeat(64) as never },
     client: { fileBytes: async () => new Uint8Array() },
     frameOrigin: 'https://frames.test',
     frames: () => {
@@ -165,13 +165,19 @@ describe('a sheet’s address', () => {
 });
 
 describe('the board’s memory', () => {
-  it('is updated before the board’s `onMemory` returns: a note typed on a card is held at once', async () => {
-    const at = draw(TasksPlace, { at: 'task', machine: M, task: TASK.id });
+  it('is updated before the board’s `onMemory` returns: a Done is sent with its note already held as the board’s', async () => {
+    const seen: string[] = [];
+    const at = stand(undefined, (places) => void seen.push(JSON.stringify(places.boardMemory())));
+    draw(TasksPlace, { at: 'task', machine: M, task: TASK.id }, at);
     const note = await screen.findByRole('textbox', { name: /^Your note on/ });
-    expect(at.places.boardMemory()).toBe(EMPTY_BOARD_MEMORY);
     act(() => void fireEvent.change(note, { target: { value: 'Signed in; it loads.' } }));
-    expect(at.places.boardMemory()).not.toBe(EMPTY_BOARD_MEMORY);
-    expect(JSON.stringify(at.places.boardMemory())).toContain('Signed in; it loads.');
+    const typed = JSON.stringify(at.places.boardMemory());
+    expect(typed).toContain('Signed in; it loads.');
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Done', exact: true })));
+    await waitFor(() => expect(seen).toHaveLength(1));
+    // What the press saw as it was sent is what the Done's own update wrote over the typed note: had `onMemory` only
+    // queued it, the press would have seen the memory as typed
+    expect(seen[0]).not.toBe(typed);
   });
 });
 
