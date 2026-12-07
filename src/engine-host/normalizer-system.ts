@@ -25,6 +25,7 @@ import type {
   SystemNotificationFrame,
   SystemPermissionDeniedFrame,
   SystemSessionStateChangedFrame,
+  SystemSessionWritesLostFrame, // P5 E337
   SystemTaskNotificationFrame,
   SystemTaskProgressFrame,
   SystemTaskStartedFrame,
@@ -86,6 +87,18 @@ export function apiRetryOfApiError(record: Record<string, unknown>): EventPayloa
 
 // R1: how long the engine would show a toast whose frame names no time (its documented default, 2.1.287).
 export const ENGINE_TOAST_TIMEOUT_MS = 4000;
+
+// P5 E337: what a `session_writes_lost` frame says, in MAWS's words (the frame carries codes, no text; the engine's own
+// line goes to stderr). Both sets are open: an unknown code is named as it came, an unknown kind of write is not named.
+export function writesLostText(f: SystemSessionWritesLostFrame): string {
+  const what = [
+    ...(f.lost.includes('transcript') ? ['part of the session\'s transcript'] : []),
+    ...(f.lost.includes('global_config') ? ['its changes to ~/.claude.json'] : []),
+  ];
+  const why = f.error_code === 'ENOSPC' ? 'the disk was full' : f.error_code === 'EDQUOT' ? 'the disk quota was used up' : `of a disk error (${f.error_code})`;
+  const resume = f.lost.includes('transcript') ? ' Resuming the session may miss part of the conversation.' : '';
+  return `Claude Code could not save ${what.length > 0 ? what.join(' or ') : 'some of its files'} because ${why}.${resume} Free up space before the next run.`;
+}
 
 // R1: init's plugin load errors, then its warnings, one `plugin.load_issue` each, in the frame's order.
 export function pluginLoadIssues(frame: SystemInitFrame): EventPayload[] {
@@ -233,6 +246,11 @@ export function mapSystemFrame(frame: SystemFrame, tasks: TaskRegistry): SystemM
     case 'per_turn_effort_changed': // carries no effort, only that per-turn effort went off
     case 'memory_recall': // no surface shows a recall
     case 'dev_intent': // no surface offers device tooling
+      return none;
+    // P5 E337 (findings-p5-e337-engine.txt)
+    case 'session_writes_lost': // the run's last word, after its result: nothing else tells the person the disk lost the writes
+      return one({ kind: 'notice.posted', level: 'warning', text: writesLostText(frame as SystemSessionWritesLostFrame), key: 'session_writes_lost' });
+    case 'ui_placed': // journaled, no event: no surface draws a mod's placed rows (`$.ui.place`)
       return none;
     // Journaled, no event, no consumer in P0 (the process table reads status and peer holds from the frames themselves).
     case 'status':

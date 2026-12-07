@@ -612,6 +612,25 @@ describe('normaliser: meta rows, system subtypes and the unknown', () => {
     expect(events[1]).toMatchObject({ level: 'warning', text: 'Switched to Opus for this session', key: null });
   });
 
+  // P5 E337 (spikes/protocol-probe/findings-p5-e337-engine.txt): the same rule for 2.1.337. The lost writes would show
+  // nowhere else (the engine's own line goes to stderr), so they are the run's last notice; a mod's placed rows have no
+  // surface that draws them.
+  it('P5 E337: the normal-use frames of 2.1.337 map knowingly, none unknown', () => {
+    const sys = (subtype: string, extra: Record<string, unknown>) => inRow({ type: 'system', subtype, session_id: 'sess-1', uuid: `s-${subtype}`, ...extra });
+    const events = feed(make(), [
+      sys('ui_placed', { rows: [{ plugin: 'notes', id: 'r1', request_id: 'p-1', after_uuid: 'm-1' }] }),
+      sys('session_writes_lost', { error_code: 'ENOSPC', lost: ['transcript'], transcript_session_ids: ['sess-1'] }),
+      sys('session_writes_lost', { error_code: 'EDQUOT', lost: ['transcript', 'global_config'] }),
+      sys('session_writes_lost', { error_code: 'EIO', lost: ['global_config'] }), // both sets are open
+    ]);
+    expect(kinds(events)).toEqual(['notice.posted', 'notice.posted', 'notice.posted']);
+    expect(events.map((e) => e.kind === 'notice.posted' && [e.level, e.key, e.text])).toEqual([
+      ['warning', 'session_writes_lost', 'Claude Code could not save part of the session\'s transcript because the disk was full. Resuming the session may miss part of the conversation. Free up space before the next run.'],
+      ['warning', 'session_writes_lost', 'Claude Code could not save part of the session\'s transcript or its changes to ~/.claude.json because the disk quota was used up. Resuming the session may miss part of the conversation. Free up space before the next run.'],
+      ['warning', 'session_writes_lost', 'Claude Code could not save its changes to ~/.claude.json because of a disk error (EIO). Free up space before the next run.'],
+    ]);
+  });
+
   it('maps every named system subtype and the other top-level frames', () => {
     const sys = (subtype: string, extra: Record<string, unknown>) => inRow({ type: 'system', subtype, session_id: 'sess-1', uuid: `s-${subtype}`, ...extra });
     const events = feed(make(), [
