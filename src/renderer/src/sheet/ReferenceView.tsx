@@ -118,7 +118,7 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
           <div className="pl-[18px]" data-reference-body={video ? 'video' : 'image'}>
             <AttachedFile key={generation} file={attachedOf(reference, part)} host={fileHost} as="placed" {...(!video && { alt: reference.path })} words={SHEET_WORDS.files} />
           </div>
-        ) : (
+        ) : reference.kind === 'video' ? null : (
           <Body body={body} reference={reference} />
         ))}
     </div>
