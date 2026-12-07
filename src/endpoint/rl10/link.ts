@@ -19,6 +19,8 @@
 //     `(writer, seq)`, durably), a sub-less `raised` or `settled` moves its session's notify count by one request
 //     between the sets, and every message goes to the session listeners (M8's subscriptions);
 //   - `reach?`, answered `reach` (reach.ts, P5 O18 D3), and `snapshots`, the policy cache's rebuild (rebuild.ts);
+//   - `press?`, answered `press` (press.ts, the hosted store's H5 MS13) where the welcome listed `press`, which it does
+//     only where the endpoint was given the message kind on (`Rl10Context.press`); else a frame it does not know;
 //   - `words?`, answered `words` (words.ts); `policy-set`, the policy changed and restated; `legacy-key`, kept (logged
 //     and dropped once the org state retires the key);
 //   - `rpc-result`, handed to the result listeners (M7) and acknowledged `rpc-ack {opId, nonce}`; `queried` and
@@ -64,6 +66,7 @@ import { sheetSrc, type NewHostEntry } from '@shared/ipc/schema/channel';
 import type { LogProject } from '../hub-link';
 import type { SessionLaneMessage } from '../notify';
 import type { EndpointState } from '../state/store';
+import type { HostMessage } from '../message/journal';
 import { InboundIndex } from './inbound-index';
 import { LegacyKey } from './legacy';
 import { localPolicy, digestOf, withdrawnBy, type AudienceContext } from './audiences';
@@ -79,6 +82,7 @@ import type { SessionTarget } from '../sources';
 import { SignatureLedger } from './signature-ledger';
 import { LOCATIONS_CAPABILITY, type DirectoryPart } from '../registry';
 import { decideWords } from './words';
+import type { HeldWord } from '../press-check';
 
 /** What the welcome advertises to sminos (P5 O18 D9): a member frame's `access`, `shares`, `policyRev`, and `reach?`. */
 export const RL10_CAPABILITIES = ['access', 'reach'] as const;
@@ -95,9 +99,15 @@ export const RECORD_CAPABILITY = 'record';
  */
 export const CHANNELS_CAPABILITY = 'channels';
 
-/** The welcome's capabilities: RL10_CAPABILITIES, and `record` exactly when `offers` serve every record act. */
-export function welcomeCapabilities(offers: Offers = OFFERS): string[] {
-  return [...RL10_CAPABILITIES, ...(RECORD_ACTS.every((name) => Object.hasOwn(offers.commands, name)) ? [RECORD_CAPABILITY] : [])];
+/** The hosted store's H5 (MS13): the endpoint answers `press?`, so sminos asks it before it hands a held reply over. */
+export const PRESS_CAPABILITY = 'press';
+
+/**
+ * The welcome's capabilities: RL10_CAPABILITIES, `record` exactly when `offers` serve every record act, and `press`
+ * exactly when `press?` is answered (`Rl10Context.press` given).
+ */
+export function welcomeCapabilities(offers: Offers = OFFERS, press = false): string[] {
+  return [...RL10_CAPABILITIES, ...(RECORD_ACTS.every((name) => Object.hasOwn(offers.commands, name)) ? [RECORD_CAPABILITY] : []), ...(press ? [PRESS_CAPABILITY] : [])];
 }
 
 /** Why `draw` sends nothing (P5 O8 M6b: `not-offered` and `no-session`, a record act's). */
@@ -158,6 +168,18 @@ export type Rl10Context = {
    * entry is handed to (`#host`); absent in a suite that hands nothing on.
    */
   channel?: { record(entry: NewHostEntry): void };
+  /**
+   * The hosted store's H5 (M3): where given, every sub-less `host` message whose event's kind is `message` is handed to it,
+   * with MS6's two tests: whether it is news (above the durable mark the older road keeps for its writer) and whether the
+   * endpoint holds its session's record as `private` at that moment.
+   */
+  messages?: { take(message: HostMessage, is: { news: boolean; private: boolean }): void };
+  /**
+   * The hosted store's H5 (MS13): where given, the welcome lists `press`, and a `press?` is answered by calling the step it
+   * resolves to in the step that writes `{ t: 'press', id, verdict }`, on the asking connection while it is the live one.
+   * Given only where the message kind is built and on.
+   */
+  press?: (frame: Record<string, unknown>) => Promise<(() => HeldWord | null) | null>;
   now(): number;
   log(line: string): void;
   /** The uplink's cap, reserve and ask wait (the suites'; uplink.ts's defaults unless given). */
@@ -743,7 +765,7 @@ export class Rl10 {
       // P5 O18 D9: sminos may send a member's access, shares and policyRev, and ask `reach?`; P5 O8 M6b: `record`, while
       // this build serves the record acts; the project registry: `locations`, to an sminos that reads them; sminos's
       // declared channels: `channels`, last, to an sminos that sends them.
-      capabilities: [...welcomeCapabilities(this.#ctx.offers), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : [])],
+      capabilities: [...welcomeCapabilities(this.#ctx.offers, this.#ctx.press !== undefined), ...(this.#locations ? [LOCATIONS_CAPABILITY] : []), ...(this.#channels ? [CHANNELS_CAPABILITY] : [])],
       build: this.#ctx.build,
       identity: { org: identity.org, hub: identity.hub, name: identity.name, former: formerNames(head.state, identity.ref, identity.name), ref: identity.ref, enrolled: identity.enrolled },
       policy: { read_only: current.read_only, ceiling: current.ceiling },
@@ -836,6 +858,8 @@ export class Rl10 {
         return this.#session(frame.message);
       case 'words?':
         return this.#words(frame);
+      case 'press?':
+        return this.#ctx.press === undefined ? this.#unknown(frame) : this.#press(connection, frame, this.#ctx.press);
       case 'reach?':
         return this.#reach(frame);
       case 'snapshots':
@@ -851,11 +875,33 @@ export class Rl10 {
       case 'legacy-key':
         return this.#legacyKey(frame);
       default:
-        if (!this.#said.has(frame.t)) {
-          this.#said.add(frame.t);
-          this.#ctx.log(`endpoint: sminos sent an RL10 \`${frame.t.slice(0, 32)}\` frame, which this endpoint doesn't know; ignored`);
-        }
+        return this.#unknown(frame);
     }
+  }
+
+  /** A frame this endpoint does not know: said once a frame type, and ignored. */
+  #unknown(frame: Frame): void {
+    if (this.#said.has(frame.t)) return;
+    this.#said.add(frame.t);
+    this.#ctx.log(`endpoint: sminos sent an RL10 \`${frame.t.slice(0, 32)}\` frame, which this endpoint doesn't know; ignored`);
+  }
+
+  /**
+   * `press?` (MS13), judged in the link's turn as `words?` is, so one ask at a time; its word made by the step the judgment
+   * resolved to, called with no await in the step that writes the answer, on the connection that asked while it is still
+   * the live one. Null, or a step that answers null, sends nothing: sminos asks again at its deadline and counts nothing.
+   * The endpoint keeps no word by a reply's key: each answer is made for its ask alone.
+   */
+  async #press(connection: Rl10Connection, frame: Frame, decide: NonNullable<Rl10Context['press']>): Promise<void> {
+    let step: (() => HeldWord | null) | null;
+    try {
+      step = await decide(frame);
+    } catch (error) {
+      return this.#ctx.log(`endpoint: a press? could not be judged (${(error as Error).name}); not answered`);
+    }
+    if (step === null || connection !== this.#live) return;
+    const verdict = step();
+    if (verdict !== null) connection.send({ t: 'press', id: frame.id, verdict });
   }
 
   #pending(frame: Frame): void {
@@ -907,6 +953,7 @@ export class Rl10 {
     this.#journal(message);
     const event = (message.body as { event?: { writer?: unknown; seq?: unknown } } | null)?.event;
     const state = this.#ctx.state();
+    this.#message(message, state);
     if (state === null || typeof event?.writer !== 'string' || !Number.isSafeInteger(event.seq)) return this.#ctx.notifier.hostMessage(message);
     const { writer } = event;
     const seq = event.seq as number;
@@ -920,6 +967,26 @@ export class Rl10 {
         this.#ctx.log(`endpoint: the host mark could not be kept: ${(error as Error).message}`);
       }
     });
+  }
+
+  /**
+   * The hosted store's H5 (M3): a sub-less host message of kind `message`, handed to the message kind's journal before the
+   * durable mark is read for the older road's `wrote`, and whether or not that `wrote` can go. News is that road's own
+   * test for a message it has not told; with no state, or no writer and number, it is not news.
+   */
+  #message(message: SessionLaneMessage, state: EndpointState | null): void {
+    const take = this.#ctx.messages;
+    const event = (message.body as { event?: unknown } | null)?.event;
+    if (take === undefined || typeof event !== 'object' || event === null || (event as { kind?: unknown }).kind !== 'message') return;
+    const { writer, seq } = event as { writer?: unknown; seq?: unknown };
+    const news = state !== null && typeof writer === 'string' && Number.isSafeInteger(seq) && (state.hosts[message.project]?.[writer] ?? 0) < (seq as number);
+    const session = message.session;
+    const held = typeof session === 'string' ? this.members.recordOf(session) : null;
+    try {
+      take.take({ project: message.project, session, event: event as Record<string, unknown> }, { news, private: held?.access === 'private' });
+    } catch (error) {
+      this.#ctx.log(`endpoint: a host message was not handed to the message journal (${(error as Error).name})`);
+    }
   }
 
   /**

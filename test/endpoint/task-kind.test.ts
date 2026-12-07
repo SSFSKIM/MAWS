@@ -25,7 +25,7 @@ afterEach(() => {
 const KEY = new Uint8Array(32).fill(7);
 const PAGE = 1024 * 1024; // ATTACHED_PAGE_BYTES
 
-type WorldOptions = { on?: boolean; boardOff?: boolean; owners?: string[] | null; key?: Uint8Array | null; linkWaitMs?: number };
+type WorldOptions = { on?: boolean; boardOff?: boolean; owners?: string[] | null; key?: Uint8Array | null; linkWaitMs?: number; waits?: boolean };
 type Whole = Extract<KindRead, { form: 'whole' }>;
 
 /** A kind over a scripted source and the endpoint's records, linked, two sessions held: sid(1) listed, sid(2) private. */
@@ -54,6 +54,8 @@ function world(options: WorldOptions = {}) {
   /** `head`: the head the owners are read under; a read stands while it is the one it was read under. */
   const owners = { value: options.owners === undefined ? [OWNER] : options.owners, before: null as (() => void) | null, gate: null as Promise<void> | null, head: 0 };
   const key = { value: options.key === undefined ? KEY : options.key, asked: 0 };
+  /** H5 (MS14): whether the hub on the present link reads `waits`; a test that moves it calls `kind.hubMoved()`. */
+  const hub = { waits: options.waits ?? false };
   const deps: TaskKindDeps = {
     source,
     on: options.on ?? true,
@@ -78,6 +80,7 @@ function world(options: WorldOptions = {}) {
     },
     now: () => Date.now(),
     log: (line) => void lines.push(line),
+    hubReads: () => hub.waits,
   };
   const kind = taskKind(deps);
   cleanups.push(() => kind.stop());
@@ -85,7 +88,7 @@ function world(options: WorldOptions = {}) {
   fake.put(member(1, { state: 'idle' }));
   fake.put(member(2, { state: 'idle', access: 'private' }));
   fake.link();
-  return { source, records: fake, live, kind, dir, lines, owners, key };
+  return { source, records: fake, live, kind, dir, lines, owners, key, hub };
 }
 type World = ReturnType<typeof world>;
 
@@ -716,5 +719,102 @@ describe('the notice key (T5)', () => {
     const { aside } = await state.unenroll(Date.now());
     expect(fs.existsSync(join(aside, 'store-task-key.json'))).toBe(true);
     expect(fs.existsSync(join(dir, 'store-task-key.json'))).toBe(false);
+  });
+});
+
+describe('H5’s M6: what waits (acceptance 14)', () => {
+  const DEFERRED = { until: '2027-01-05', at: '2026-12-01T10:00:00.000Z', seq: 3, text: '', outcome: 'outcome-1' };
+  /** A world whose hub reads `waits`, its reader of the Task Board's SET_DEFERS, the two sessions of `world`. */
+  const reading = (options: WorldOptions = {}) => {
+    const w = world({ waits: true, ...options });
+    w.source.set = 8;
+    return w;
+  };
+
+  it('says one entry for the machine’s owners: the tasks open, blocking and under no standing deferral, sent and private alike', async () => {
+    const w = reading({ owners: [OTHER, OWNER].sort() });
+    w.source.tasks = [
+      printed(1, { asker: sid(1) }), // sent: counted
+      printed(2, { asker: sid(2) }), // private: counted
+      printed(3, { asker: sid(9) }), // a session the endpoint holds no record of: private, counted
+      printed(4, { asker: sid(1), class: 'needed' }), // not blocking
+      printed(5, { asker: sid(1), deferred: DEFERRED }), // deferred, sent
+      printed(6, { asker: sid(2), deferred: DEFERRED }), // deferred, private
+      printed(7, { asker: sid(1), state: 'done' }), // closed
+      printed(8, { asker: sid(2), state: 'done' }), // closed, private
+    ];
+    const answer = await read(w.kind);
+    expect(answer.status.waits).toEqual([{ owners: [OTHER, OWNER].sort(), count: 3 }]);
+    expect(answer.status.private).toEqual([expect.objectContaining({ count: 3 })]); // t2, t3 and the deferred t6: the private count still counts a deferred task
+    const list = prepare(w.kind, answer);
+    expect('error' in list ? null : isStoreList({ v: 1, link: 1, list: 1, ...list.body })).toBe(true);
+    // nothing waiting: `[]`
+    w.source.tasks = [printed(4, { asker: sid(1), class: 'needed' }), printed(5, { asker: sid(2), deferred: DEFERRED })];
+    w.source.replace();
+    expect((await read(w.kind)).status.waits).toEqual([]);
+  });
+
+  it('counts a task deferred to a day that has come at the read that sees it, and no more one revised from blocking', async () => {
+    const w = reading();
+    w.source.tasks = [printed(1, { asker: sid(1), deferred: DEFERRED })];
+    const before = await w.kind.stamp();
+    expect((await w.kind.read())!.status.waits).toEqual([]);
+    // the day comes: the source's stamp moves with the machine's date, and the reader judges the deferral no more
+    w.source.today = '2027-01-05';
+    w.source.tasks = [printed(1, { asker: sid(1), deferred: null as never })];
+    const after = await w.kind.stamp();
+    expect(after).not.toBe(before);
+    expect((await w.kind.read())!.status.waits).toEqual([{ owners: [OWNER], count: 1 }]);
+    // revised from blocking
+    w.source.tasks = [printed(1, { asker: sid(1), class: 'needed' })];
+    w.source.replace();
+    expect((await read(w.kind)).status.waits).toEqual([]);
+  });
+
+  it('takes a deferral from a reader older than SET_DEFERS for none: it judged nothing', async () => {
+    const w = reading();
+    w.source.set = 7;
+    w.source.tasks = [printed(1, { asker: sid(1), deferred: DEFERRED })];
+    expect((await read(w.kind)).status.waits).toEqual([{ owners: [OWNER], count: 1 }]);
+  });
+
+  it('says no `waits` where the kind is off, by its switch or the board’s', async () => {
+    for (const w of [reading({ on: false }), reading({ boardOff: true })]) {
+      w.source.tasks = [printed(1, { asker: sid(1) })];
+      expect(await read(w.kind)).toEqual({ form: 'whole', status: { on: false, set: null, private: [] }, records: [] });
+    }
+  });
+
+  it('on a link whose hub does not read it, says none, its list the bytes of before; the stamp differs, and a change of the hub tells the watch', async () => {
+    const w = world();
+    w.source.set = 8;
+    w.source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2) })];
+    const statusText = (answer: Whole) => {
+      const list = prepare(w.kind, answer);
+      if ('error' in list) throw new Error(list.error);
+      return JSON.stringify(list.body.status);
+    };
+    const without = await w.kind.stamp();
+    const before = (await w.kind.read()) as Whole;
+    expect(before.status).not.toHaveProperty('waits');
+    const beforeText = statusText(before);
+    expect(beforeText).toBe(`{"on":true,"readOnly":false,"set":8,"private":[{"owners":["${OWNER}"],"count":1,"notices":["${privateNoticeId(KEY, 't2', 1)}"]}]}`);
+    let told = 0;
+    const stop = w.kind.watch(() => (told += 1));
+    w.hub.waits = true;
+    w.kind.hubMoved();
+    expect(told).toBe(1);
+    // a read bound to the stamp before the hub moved answers nothing
+    const stale = await w.kind.read();
+    expect(stale).toBeNull();
+    const withWaits = await w.kind.stamp();
+    expect(withWaits).not.toBe(without);
+    expect(statusText((await w.kind.read()) as Whole)).toBe(beforeText.replace(/}$/, `,"waits":[{"owners":["${OWNER}"],"count":2}]}`));
+    w.hub.waits = false;
+    w.kind.hubMoved();
+    expect(told).toBe(2);
+    expect(await w.kind.stamp()).toBe(without);
+    expect(statusText((await w.kind.read()) as Whole)).toBe(beforeText);
+    stop();
   });
 });

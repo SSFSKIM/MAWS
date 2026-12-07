@@ -157,6 +157,7 @@ import { storeExtras } from './store-seam'; // the hosted store's H2: the kinds 
 import { fleetExtras } from './fleet-seam'; // Fleet View's FV2: its two kinds, behind MAWS_FLEET_STORE
 import { questionExtras } from './question-seam'; // the hosted store's H4: the question kind, behind MAWS_QUESTION_STORE
 import { taskExtras } from './task-store-seam'; // the hosted store's H3: the board's kind, behind MAWS_STORE_TASKS
+import { messageExtras } from './message-seam'; // the hosted store's H5: the message kind, behind MAWS_MESSAGE_STORE
 import { boardOn } from '../services/task-board/on'; // the board's own switch, which the board's kind follows (Node builtins alone)
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
@@ -447,7 +448,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // The hosted store's H4 (question-seam.ts, QS2): the question kind, over the sheet watch's sminos home, only where
   // `MAWS_QUESTION_STORE` asks for it (off at landing)
   const question = questionExtras({ ensure: (reason) => spine.ensure(reason) }, sheetHome, env, log);
-  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet, ...tasks, ...question };
+  // The hosted store's H5 (message-seam.ts, MS2): the message kind, only where `MAWS_MESSAGE_STORE` asks for it, or asked
+  // for it in this profile once (off at landing)
+  const message = messageExtras({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason) } }, env, (line) => log(`[message store] ${line}`));
+  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet, ...tasks, ...question, ...message };
   const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects
   const enrollment = () => machineEnrollment(() => endpoint?.enrollment() ?? null);

@@ -32,6 +32,12 @@ export type StoreTask = {
   title: string;
   opening: number; // T5's e: one more than the done closings (outcomes of kind done, set 9's closings) less the human's reopens of a done
   closedAt: string | null; // closed.at
+  /**
+   * H5's MS14: a deferral stands at this read, as the reader judged it by the machine's date: `deferred` an object, from
+   * a reader of the Task Board's SET_DEFERS or later. A reader older hands on a stored `deferred` it did not judge, which
+   * says nothing; a deferral to a day that has come the reader prints as none.
+   */
+  deferred: boolean;
   asker: string; // askers[0].session
   target: string; // target.session
   /** T4: every session the task names as an author, the asker and the target among them; null where one does not read. */
@@ -153,6 +159,7 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
     title,
     opening: Math.max(0, dones - undone) + 1,
     closedAt: open ? null : ((closed as Obj).at as string),
+    deferred: setTakesDefer(set ?? undefined) && isObj(printed.deferred),
     asker: askers[0].session,
     target: target.session,
     authors,
