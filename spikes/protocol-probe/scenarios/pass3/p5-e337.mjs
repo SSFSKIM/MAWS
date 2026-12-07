@@ -19,7 +19,7 @@ import {startStubApi,textTurn} from '../../stub-api.mjs';
 import {mkdtempSync,openSync,writeSync,closeSync,rmSync,realpathSync,readdirSync,statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-const PROVENANCE={child:'P5-E337',document:'board ticket 1115',findings:'spikes/protocol-probe/findings-p5-e337-engine.txt',spike:'normal-use frames of 2.1.337 no recording held',api:'stub-api.mjs (nothing spent)',engineVersion:ENGINE_VERSION};
+const PROVENANCE={child:'P5-E337',pin:'e2fcc4202740061d249ed8cbc829ca08a6abfe55',document:'docs/doperpowers/plans/2026-10-27-p5-org.md',ticket:'board ticket 1115',findings:'spikes/protocol-probe/findings-p5-e337-engine.txt',spike:'normal-use frames of 2.1.337 no recording held',api:'stub-api.mjs (nothing spent)',engineVersion:ENGINE_VERSION};
 const ARMS=(process.env.E337_ARM||'writes-lost,placed,floor').split(',');
 const sys=(f,subtype)=>f.type==='system'&&f.subtype===subtype;
 const brief=(p,subtypes,after=0)=>p.frames.filter(r=>r.seq>after&&r.frame.type==='system'&&subtypes.includes(r.frame.subtype)).map(r=>({seq:r.seq,at:r.at,...r.frame}));

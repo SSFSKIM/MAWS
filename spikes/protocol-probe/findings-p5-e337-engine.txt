@@ -188,7 +188,8 @@ groups on the mini had finished; 34 steps, 33 exit 0.
                   MAWS's own reading of the engine's version.
   Kept as fixtures: pass3/p5-e337-{writes-lost,placed,floor,floor-2-1-327}.jsonl, with conformance facts
   (src/engine-host/conformance/fixtures.test.ts) and presentation snapshots. writes-lost's stdin-close arm recorded
-  nothing new and is not kept.
+  nothing new and is not kept. Their provenance rows were corrected after the recording to name the P5 composite spec
+  (docs/doperpowers/plans/2026-10-27-p5-org.md) and its pin, as a P5 child's must; no engine frame was touched.
   uxwave-tell-direct, its 21 scenarios on 2.1.337: the same facts as the committed 2.1.331 recordings (register, offer,
   check and run; the guard, the hidden tool, the modes, the ended, stopped and waited agents).
   The sweep: pass1's seven scenarios; pass2's bash-context, hooks, rewind, per-task-stop, dialogs and workflow; pass3's
