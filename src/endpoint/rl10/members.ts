@@ -73,9 +73,9 @@
 // after it was held), or EARLY_HOLD_MS. A pin's settlement at a link decides on that link's answers alone (scalpel-5#1),
 // and a committed member it replays is joined on the live row that settled it (scalpel-5#2). The hold withholds the
 // record's telling, not reading through the bridge (the plan's Decision Log 21): where the sight is its engine session's
-// first mark, this process reads that mark, and any app session it alone passed to, as not yet made until the member is
-// processed or dropped, so its spawner alone reads it meanwhile, as before the record arrived. The mark is on disk all the
-// same, so a restart in the hold finds the session handed off until the record decides.
+// first mark, this process reads that mark, once on disk, and any app session it alone passed to, as not yet made until
+// the member is processed or dropped, so its spawner alone reads it meanwhile, as before the record arrived. The mark is
+// on disk all the same, so a restart in the hold finds the session handed off until the record decides.
 //
 // The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md V21): a stopped MAWS-run
 // session with questions waiting on its sheet stays listed. While the spine is loaded, the sheet source places its sheet
@@ -985,11 +985,13 @@ export class Members implements RecordSource, CheckoutSource {
    * as handed off while its engine session's first frame is held early, its sight the first mark of that engine session.
    * The hold withholds the record's telling, not reading through it: the mark that sight made counts for nothing in this
    * process, nor any app session it alone passed to, so the spawner's bridge stands as it did before the record arrived.
-   * Null when no such sight is held. A mark older than the sight (a restart in the hold) counts as ever.
+   * Null when no such sight is held, or while its mark is on disk nowhere (its write failed, a full disk): until then it
+   * counts as any mark not yet written does, so nothing is bridged on a sight a restart would forget. A mark older than
+   * the sight (a restart in the hold) counts as ever.
    */
   #sightReads(target: Extract<SessionTarget, { lane: 'B' }>, durable: MarkSets): boolean | null {
     const sight = this.#pins.sight(target.session);
-    if (sight === null) return null;
+    if (sight === null || !(durable.engines.has(target.session) || [...sight].some((passed) => durable.apps.has(passed)))) return null;
     const app = target.appSessionId;
     return app !== '' && !sight.has(app) && (durable.apps.has(app) || this.#pending.apps.has(app));
   }
@@ -1112,15 +1114,17 @@ export class Members implements RecordSource, CheckoutSource {
    * come between). Public or ordinary, it stays held until it is processed (`#take`). A host that cannot answer leaves it
    * held for a word, the next whole-set read, or the bound (null). A word heard meanwhile settles it (null). Its sight
    * is on disk first (P5 O12 M11: a restart while the host is asked loses nothing), its engine session's handed-off
-   * mark; where that is the engine session's first mark, this process reads it as not yet made until the member is
-   * processed or dropped (Decision Log 21, `#sightReads`), so nothing any reading rests on moves and nobody is told. A hidden
-   * pin's mark is taken back as at its word (`#pullBack`). Nothing else of it is kept or told: no record, no audience,
-   * no project presence, no listing.
+   * mark; where that is the engine session's first mark, this process reads it, once on disk, as not yet made until the
+   * member is processed or dropped (Decision Log 21, `#sightReads`), so nothing any reading rests on moves and nobody is
+   * told (a write that fails is told, the mark counting meanwhile). A hidden pin's mark is taken back as at its word
+   * (`#pullBack`). Nothing else of it is kept or told: no record, no audience, no project presence, no listing.
    */
   async #firstSight(session: string, frame: Record<string, unknown>): Promise<{ rows: LiveRow[] | null } | null> {
     const durable = this.#marks();
-    this.#pins.holdEarly(session, frame, durable !== null && !durable.engines.has(session) && !this.#pending.engines.has(session));
-    this.#mark('engines', session);
+    const first = durable !== null && !durable.engines.has(session) && !this.#pending.engines.has(session);
+    this.#pins.holdEarly(session, frame, first);
+    // a first mark whose write fails counts as written (`#sightReads`): the reading moved, and its readers are told
+    if (!this.#mark('engines', session) && first) this.#tell({ lane: 'B', session, appSessionId: '' });
     const rows = await this.#liveRowsRead();
     const live = rows?.some((row) => row.engineSessionId === session) === true;
     const hidden = live ? false : await this.#hostHides(session);

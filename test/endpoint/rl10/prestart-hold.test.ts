@@ -49,6 +49,7 @@ function machine({ heldTurns = false, onDisk = { appSessionIds: [], engineSessio
   let hidden: Array<{ appSessionId: string; engineSessionId: string }> = [];
   let marks: Marks = onDisk;
   const writes: Marks[] = [];
+  let writesFail = false; // a full disk: the mark's writes throw
   const listed = new Map<string, SessionReport>();
   const reports: SessionReport[] = [];
   const withdrawn: string[] = [];
@@ -97,6 +98,7 @@ function machine({ heldTurns = false, onDisk = { appSessionIds: [], engineSessio
     marks: {
       read: () => marks,
       write: (next) => {
+        if (writesFail) throw new Error('ENOSPC');
         marks = { appSessionIds: [...next.appSessionIds], engineSessionIds: [...next.engineSessionIds] };
         writes.push(marks);
       },
@@ -114,6 +116,7 @@ function machine({ heldTurns = false, onDisk = { appSessionIds: [], engineSessio
     holdPrestarts: (until: Promise<void>) => void (prestartsHeld = until),
     holdGone: (until: Promise<void> | null) => void (goneHeld = until),
     setAdopting: (now: boolean) => void (adopting = now),
+    failWrites: (now: boolean) => void (writesFail = now),
     away,
     answering,
     marks: () => marks,
@@ -753,6 +756,28 @@ describe('the spawner’s bridge through an early hold (Decision Log 21)', () =>
     expect(m.members.get(DRAFT_ENGINE)?.lane).toBe('A');
     expect(m.members.peekHandedOff(target)).toBe(true);
     expect(changed).toContainEqual({ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' });
+  });
+
+  // the branch's medium review (a durable sight): a sight is read as not yet made only once its mark is on disk, so
+  // nothing is bridged on a sight a restart would forget
+  it('counts the sight’s mark as handed off while its write has not held, its readers told, and bridges once a write holds', async () => {
+    const m = machine();
+    await placed(m);
+    const changed: unknown[] = [];
+    m.members.onChange((target) => void changed.push(target));
+    m.failWrites(true);
+    const { taken, answer } = await heldEarly(m);
+    expect(m.marks()).toEqual({ appSessionIds: [], engineSessionIds: [] });
+    expect(m.members.peekHandedOff(target)).toBe(true); // the spawner is refused (`grade`), as M11 has it
+    expect(m.members.handedOff({ ...target, appSessionId: '' })).toBe(true);
+    expect(changed).toEqual([{ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' }]);
+    m.failWrites(false);
+    await m.members.recordChanged(record); // the spine's word: the pending mark written, passed to its app session
+    expect(m.marks()).toEqual({ appSessionIds: [APP], engineSessionIds: [] });
+    expect(m.members.peekHandedOff(target)).toBe(false);
+    answer();
+    await taken;
+    expect(m.members.peekHandedOff(target)).toBe(true);
   });
 
   it('is this process’s alone: a sight finding its engine session marked on disk already (a restart in the hold) leaves it handed off', async () => {
