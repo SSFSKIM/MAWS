@@ -115,6 +115,64 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     expect((await fs.workflows(A1)).runs).toEqual([]);
   });
 
+  // #1132: the reconcile (each timer tick, and the rescan each nameless or dropped watch event starts) told every run of
+  // every session it had read, changed or not: about two notices a second through every layer on a real day.
+  it.each(['rescan', 'timer'] as const)('a %s reconcile tells only the workflow runs that changed, appeared or went since they were read (#1132)', async (trigger) => {
+    const [A2, A3] = ['app-2', 'app-3'] as AppSessionId[];
+    const snapshot = (runId: string, status: string, progress: unknown[] = []) => ({ runId, status, workflowProgress: progress });
+    const row = (type: string) => `${JSON.stringify({ type, agentId: 'a1' })}\n`;
+    for (const sessionId of [S1, S2, S3]) {
+      await fixture.addTranscript('/work/a', sessionId, [user('u1', null, '/work/a', 'first')]);
+      await fixture.addSidecar(sessionId, 'workflows/wf-done.json', snapshot('wf-done', 'completed'));
+      await fixture.addSidecar(sessionId, 'subagents/workflows/wf-done/journal.jsonl', row('started'));
+      await fixture.addSidecar(sessionId, 'workflows/wf-live.json', snapshot('wf-live', 'running'));
+    }
+    const listeners = new Map<string, (event: string, filename: string | null) => void>();
+    const watch: WatchFn = (path, _options, listener) => {
+      listeners.set(path, listener);
+      return Object.assign(new EventEmitter(), { close: vi.fn() }); // reports nothing itself: each write below is a missed event
+    };
+    const reconciles = vi.spyOn(FsService.prototype as unknown as { reconcileSidecars(): Promise<void> }, 'reconcileSidecars');
+    const passes = () => new Set(reconciles.mock.results.map((result) => result.value as Promise<void>));
+    // One whole pass begun after this call: the rescan a nameless event starts, or the timer's next tick.
+    const pass = async () => {
+      const before = passes().size;
+      if (trigger === 'rescan') listeners.get(fixture.paths.projects)!('rename', null);
+      await expect.poll(() => passes().size, { timeout: 2_000 }).toBeGreaterThan(before);
+      await Promise.all(passes());
+    };
+    const told = () => events('fs.workflowChanged').map(({ appSessionId, runId }) => `${appSessionId} ${runId}`).sort();
+    try {
+      const fs = await start(watch, undefined, trigger === 'timer' ? 50 : 30_000);
+      await fs.bind([S1, S2, S3].map((sessionId, i) => ({ sessionId, appSessionId: [A1, A2, A3][i] })));
+      expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-done', 'wf-live']); // read, not followed
+      await fs.eventsSnapshot(A2, null); // followed: the follow reads its runs
+      await fs.subagents(A3); // its agents read, its runs never
+      await settled();
+      await pass();
+      clear();
+
+      for (let n = 0; n < 3; n += 1) await pass();
+      expect(told()).toEqual([]); // before #1132, six a pass: every run of A1, A2 and A3
+
+      // a snapshot rewritten, a run added, a journal appended to and a run removed, none of them heard
+      await fixture.addSidecar(S1, 'workflows/wf-live.json', snapshot('wf-live', 'running', [{ type: 'agent', index: 0 }]));
+      await fixture.addSidecar(S1, 'workflows/wf-new.json', snapshot('wf-new', 'running'));
+      await fixture.addSidecar(S2, 'subagents/workflows/wf-done/journal.jsonl', row('started') + row('result'));
+      await rm(join(fixture.transcriptPath(S2).slice(0, -'.jsonl'.length), 'workflows', 'wf-live.json'));
+      await fixture.addSidecar(S3, 'workflows/wf-new.json', snapshot('wf-new', 'running')); // a session no one read the runs of
+      await pass();
+      expect(told()).toEqual([`${A1} wf-live`, `${A1} wf-new`, `${A2} wf-done`, `${A2} wf-live`]);
+      clear();
+      await pass();
+      expect(told()).toEqual([]); // each told once
+      expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-done', 'wf-live', 'wf-new']);
+    } finally {
+      service?.stop();
+      reconciles.mockRestore();
+    }
+  });
+
   it.each(['rescan', 'timer'] as const)('keeps bound but unopened history lazy during %s sidecar reconciliation', async (trigger) => {
     const bindings = [S1, S2, S3].map((sessionId, i) => ({ sessionId, appSessionId: `app-${i + 1}` as AppSessionId }));
     for (const { sessionId } of bindings) await fixture.addTranscript('/work/a', sessionId, [user('u1', null, '/work/a', 'first')]);
@@ -127,6 +185,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     const agents = vi.spyOn(SubagentReader.prototype, 'list');
     const workflows = vi.spyOn(WorkflowReader.prototype, 'list');
     const runs = vi.spyOn(WorkflowReader.prototype, 'read');
+    const stamps = vi.spyOn(WorkflowReader.prototype, 'stamps'); // #1132: the reconcile's stat of the runs
     try {
       const fs = await start(watch, undefined, trigger === 'timer' ? 100 : 30_000);
       await fs.bind(bindings);
@@ -136,11 +195,13 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       const historyDir = fixture.transcriptPath(S3).slice(0, -'.jsonl'.length);
       expect(agents.mock.calls.flat()).not.toContain(historyDir);
       expect(workflows.mock.calls.flat()).not.toContain(historyDir);
+      expect(stamps.mock.calls.flat()).not.toContain(historyDir);
 
       clear();
       agents.mockClear();
       workflows.mockClear();
       runs.mockClear();
+      stamps.mockClear();
       for (const { sessionId } of bindings) {
         await fixture.addSidecar(sessionId, 'subagents/agent-child.jsonl', user('child', null, '/work/a', 'child'));
         await fixture.addSidecar(sessionId, 'workflows/wf-missed.json', { runId: 'wf-missed', status: 'running', workflowProgress: [] });
@@ -156,11 +217,13 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       expect(agents.mock.calls.flat()).not.toContain(historyDir);
       expect(workflows.mock.calls.flat()).not.toContain(historyDir);
       expect(runs.mock.calls.map(([dir]) => dir)).not.toContain(historyDir);
+      expect(stamps.mock.calls.flat()).not.toContain(historyDir);
     } finally {
       service?.stop();
       agents.mockRestore();
       workflows.mockRestore();
       runs.mockRestore();
+      stamps.mockRestore();
     }
   });
 

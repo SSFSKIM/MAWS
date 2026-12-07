@@ -5,7 +5,7 @@
 // run, the same shape the wire's `workflow_progress` carries, so a followed session gets one `workflow.progress` per
 // snapshot change. Read-only: files are read, never written.
 import { createHash } from 'node:crypto';
-import { lstat, open, readdir } from 'node:fs/promises';
+import { lstat, open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventId, SessionId, TaskId } from '@shared/graph/ids';
@@ -36,12 +36,22 @@ export class WorkflowReader {
 
   // Every run named by a snapshot or a journal directory, ordered by run id.
   async list(sessionDir: string): Promise<WorkflowRun[]> {
-    const [snapshotFiles, journalDirs] = await Promise.all([
-      entries(join(sessionDir, 'workflows')).then((list) => list.filter((e) => e.isFile()).flatMap((e) => SNAPSHOT_FILE.exec(e.name)?.[1] ?? [])),
-      entries(join(sessionDir, 'subagents', 'workflows')).then((list) => list.filter((e) => e.isDirectory()).map((e) => e.name)),
-    ]);
-    const runIds = [...new Set([...snapshotFiles, ...journalDirs])].sort();
+    const runIds = await runIdsIn(sessionDir);
     return Promise.all(runIds.map((runId) => this.read(sessionDir, runId)));
+  }
+
+  // #1132: each run `list` names, with its change key, read without opening either file: the stats of its snapshot and
+  // of its journal (inode, size, mtime and ctime; `-` for one absent), which a rewrite in place, an append, a replacement
+  // or a removal moves.
+  async stamps(sessionDir: string): Promise<Map<string, string>> {
+    const runIds = await runIdsIn(sessionDir);
+    const stamped = await Promise.all(
+      runIds.map(async (runId) => {
+        const [snapshot, journal] = await Promise.all([fileStamp(join(sessionDir, 'workflows', `${runId}.json`)), fileStamp(join(sessionDir, 'subagents', 'workflows', runId, 'journal.jsonl'))]);
+        return [runId, `${snapshot} ${journal}`] as const;
+      }),
+    );
+    return new Map(stamped);
   }
 
   // Board 940: whether `list` would name the run in this folder: its snapshot a file, or its journal's directory a
@@ -158,6 +168,25 @@ function parseJournal(text: string): WorkflowJournalRow[] {
     }
   }
   return rows;
+}
+
+// The run ids a session folder names, ordered: a snapshot file's stem, or a journal's directory.
+async function runIdsIn(sessionDir: string): Promise<string[]> {
+  const [snapshotFiles, journalDirs] = await Promise.all([
+    entries(join(sessionDir, 'workflows')).then((list) => list.filter((e) => e.isFile()).flatMap((e) => SNAPSHOT_FILE.exec(e.name)?.[1] ?? [])),
+    entries(join(sessionDir, 'subagents', 'workflows')).then((list) => list.filter((e) => e.isDirectory()).map((e) => e.name)),
+  ]);
+  return [...new Set([...snapshotFiles, ...journalDirs])].sort();
+}
+
+async function fileStamp(path: string): Promise<string> {
+  try {
+    const { ino, size, mtimeMs, ctimeMs } = await stat(path);
+    return `${ino}:${size}:${mtimeMs}:${ctimeMs}`;
+  } catch (error) {
+    if (isMissing(error)) return '-';
+    throw error;
+  }
 }
 
 async function entryAt(path: string) {

@@ -254,7 +254,9 @@ export class FsService {
   private readonly agents = new Map<SessionId, SubagentEntry[]>(); // each session's agents as last listed
   private readonly agentSyncs = new Map<SessionId, AgentSync>(); // every session whose agents were listed or asked for
   private readonly workflowReader = new WorkflowReader();
-  private readonly workflowRuns = new Map<SessionId, Set<string>>();
+  // #1132: each session whose workflow runs were read (a client's `fs.workflows`, or its follow), with each run's change
+  // key (WorkflowReader.stamps) as the reconcile last saw it: taken before the first read, then moved by the reconcile only
+  private readonly workflowRuns = new Map<SessionId, Map<string, string>>();
   private sidecarReconcile: Promise<void> | null = null;
   private readonly taskReader: TaskReader;
   // C8b start (M4 task 6): the lists a reader asked for, by sanitised id, announced again after a rescan of tasks/;
@@ -771,9 +773,26 @@ export class FsService {
 
   async workflows(appSessionId: AppSessionId): Promise<{ runs: WorkflowRun[] }> {
     const sessionId = this.sessionOf(appSessionId);
-    const runs = await this.workflowList(sessionId);
-    this.workflowRuns.set(sessionId, new Set(runs.map((run) => run.runId)));
-    return { runs };
+    await this.baseWorkflows(sessionId);
+    return { runs: await this.workflowList(sessionId) };
+  }
+
+  // #1132: the reconcile's baseline of a session's runs, taken before their first read, so a write during that read is
+  // told again by the next pass rather than missed. A later read leaves it: another client may hold an older read.
+  private async baseWorkflows(sessionId: SessionId): Promise<void> {
+    if (this.workflowRuns.has(sessionId)) return;
+    const stamps = await this.workflowStamps(sessionId);
+    if (!this.workflowRuns.has(sessionId)) this.workflowRuns.set(sessionId, stamps);
+  }
+
+  // #1132: each run `workflowList` names, with the change key of the copy it reads (board 940: the newest folder's).
+  private async workflowStamps(sessionId: SessionId): Promise<Map<string, string>> {
+    const dirs = this.folderChain(sessionId).flatMap((id) => this.sessionDir(id) ?? []);
+    const stamps = new Map<string, string>();
+    for (const list of await Promise.all(dirs.map((dir) => this.workflowReader.stamps(dir)))) {
+      for (const [runId, stamp] of list) if (!stamps.has(runId)) stamps.set(runId, stamp);
+    }
+    return stamps;
   }
 
   // Board 940: the folder of `sessionId`'s chain a run is read from: the newest that holds it (by `WorkflowReader.list`'s
@@ -1177,15 +1196,14 @@ export class FsService {
       .then(async () => {
         if (this.sessionDir(entry.sessionId) === null || this.follows.get(followKey(entry.follow.appSessionId, null)) !== entry) return;
         let runs: WorkflowRun[];
-        if (runId === null) runs = await this.workflowList(entry.sessionId);
-        else {
+        if (runId === null) {
+          await this.baseWorkflows(entry.sessionId);
+          runs = await this.workflowList(entry.sessionId);
+        } else {
           const dir = await this.runFolder(entry.sessionId, runId);
           if (dir === null) return; // gone from every folder: its snapshot delivers nothing, as a read of it would
           runs = [await this.workflowReader.read(dir, runId)];
         }
-        const knownRuns = this.workflowRuns.get(entry.sessionId) ?? new Set<string>();
-        for (const run of runs) knownRuns.add(run.runId);
-        this.workflowRuns.set(entry.sessionId, knownRuns);
         const present = new Set(runs.map((run) => run.runId));
         if (runId === null) for (const id of entry.workflows.keys()) if (!present.has(id)) entry.workflows.delete(id);
         const events: SessionEvent[] = [];
@@ -1283,10 +1301,7 @@ export class FsService {
       for (const reader of this.folderReaders(sessionId)) {
         const appSessionId = this.bindings.appIdOf(reader);
         if (appSessionId === null) continue;
-        const knownRuns = this.workflowRuns.get(reader) ?? new Set<string>();
-        knownRuns.add(run);
-        this.workflowRuns.set(reader, knownRuns);
-        this.send('fs.workflowChanged', { appSessionId, runId: run });
+        this.send('fs.workflowChanged', { appSessionId, runId: run }); // the reconcile's baseline stays: its next pass tells the run once more
         const entry = this.follows.get(followKey(appSessionId, null));
         if (entry && snapshotRun !== undefined) void this.syncWorkflows(entry, run);
       }
@@ -1352,8 +1367,9 @@ export class FsService {
     void this.reconcileSidecars();
   }
 
-  // A nameless/dropped watch event carries no sidecar paths. Re-list only previously read/followed sessions, invalidate
-  // both present and removed workflow runs, and advance followed progress. Coalesce overlapping timer/rescan passes.
+  // A nameless/dropped watch event carries no sidecar paths. Re-list only previously read/followed sessions, tell the
+  // workflow runs that changed, appeared or went (reconcileWorkflows), and advance followed progress. Coalesce
+  // overlapping timer/rescan passes.
   private reconcileSidecars(): Promise<void> {
     if (this.sidecarReconcile !== null) return this.sidecarReconcile;
     // Binding the stored index is not a request to load every historical session's sidecars.
@@ -1365,11 +1381,7 @@ export class FsService {
         if (appSessionId === null) continue;
         try {
           if (this.agentsRead(sessionId)) await this.listAgents(sessionId); // one nothing reads is walked when it is next asked for
-          const before = this.workflowRuns.get(sessionId) ?? new Set<string>();
-          const { runs } = await this.workflows(appSessionId);
-          for (const runId of new Set([...before, ...runs.map((run) => run.runId)])) this.send('fs.workflowChanged', { appSessionId, runId });
-          const entry = this.follows.get(followKey(appSessionId, null));
-          if (entry) await this.syncWorkflows(entry, null);
+          await this.reconcileWorkflows(sessionId, appSessionId);
         } catch (error) {
           console.error(`[fs] cannot reconcile sidecars of ${sessionId}:`, error instanceof Error ? error.message : error);
         }
@@ -1378,6 +1390,26 @@ export class FsService {
     this.sidecarReconcile = work;
     void work.finally(() => { this.sidecarReconcile = null; });
     return work;
+  }
+
+  // #1132: a session's runs are stat'ed, not read, and only those whose change key moved since the baseline (appeared,
+  // changed or went) are told, the baseline then moved to what this pass saw: a pass over unchanged runs tells nothing,
+  // where telling every run each pass was two notices a second through every layer on a real day. A follow's progress is
+  // read again only when a run moved. Before any read took the baseline nothing is told (no client read the runs), and a
+  // follow's own read takes it.
+  private async reconcileWorkflows(sessionId: SessionId, appSessionId: AppSessionId): Promise<void> {
+    const before = this.workflowRuns.get(sessionId);
+    if (before === undefined) {
+      const entry = this.follows.get(followKey(appSessionId, null));
+      if (entry) await this.syncWorkflows(entry, null);
+      return;
+    }
+    const now = await this.workflowStamps(sessionId);
+    this.workflowRuns.set(sessionId, now);
+    const changed = [...new Set([...before.keys(), ...now.keys()])].filter((runId) => before.get(runId) !== now.get(runId));
+    for (const runId of changed) this.send('fs.workflowChanged', { appSessionId, runId });
+    const entry = this.follows.get(followKey(appSessionId, null));
+    if (entry && changed.length > 0) await this.syncWorkflows(entry, null);
   }
 
   // A session's followers take their location from the discovery listing; one that moved is poked (a renamed file keeps
