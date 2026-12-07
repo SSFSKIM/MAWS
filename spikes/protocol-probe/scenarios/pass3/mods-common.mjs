@@ -19,12 +19,14 @@ import {run as harnessRun,scratch,delay} from '../../harness.mjs';
 import {assertScratch,RELAY_ENV,records,slug} from './c10-common.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
+import {homedir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {clearEngineEnvironment} from './mods-environment.mjs';
 export {delay,randomUUID,join,existsSync,writeFileSync,mkdirSync};
 
-export const BIN='/Users/new/.local/share/claude/versions/2.1.287';
+// P5-E337: PROBE_ENGINE names another binary (vm-run.sh sets it), as p1-common.mjs reads it; else the release R0 ran.
+export const BIN=process.env.PROBE_ENGINE?realpathSync(process.env.PROBE_ENGINE):join(homedir(),'.local/share/claude/versions/2.1.287');
 export const PROVENANCE={charter:'docs/charter.md',child:'C2',pin:'ab44b41100d1cbe421ebba9a02710457714cce8d',spike:'R0',document:'docs/doperpowers/plans/2026-10-01-ux-fundamentals-waves.md',study:'docs/doperpowers/evidence/ux-2026-10-01/r6-claude-mods.txt'};
 export const PROMPT='Reply with exactly MODS_PROBE_OK';
 export const GATE='CLAUDE_CODE_ENABLE_FUNCTION_HOOKS';

@@ -119,6 +119,8 @@ const KNOWN_SILENT_TYPES = new Set([
   'agent-name', 'bridge-session', // a teammate's display name (SPEC 35 AgentNameRecord); remote-control bridge bookkeeping
   'api-request-shape', 'api-request-blob', 'api-request', // P5 E312: the request-replay records 2.1.312 writes per model request
   'tools-used', // P5 E312: the tool registry's names, stamped once per file and registry generation
+  'api-request-route', // P5 E337: the provider and credential kind a session's model requests went by (2.1.337)
+  'data-flow-records', 'data-flow-incomplete', 'derived-from', // P5 E337: the data-flow bookkeeping and lineage (2.1.325)
 ]);
 
 interface Produced {

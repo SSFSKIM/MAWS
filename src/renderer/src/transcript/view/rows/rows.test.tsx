@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { registerAction } from '../../../keymap/actions-runtime'; // W13
-import { ENGINE_COMPAT_NOTICE_KEY } from '@shared/engine/compat-notice'; // W13
+import { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY } from '@shared/engine/compat-notice'; // W13; board ticket 1115
 import { loadEventFixture } from '../../../../../../test/support/fixtures';
 import { api, BASH_RESULT, builder, uuid } from '../../model/test-events';
 import type { Row } from '../../model/rows';
@@ -20,7 +20,8 @@ describe('time separator', () => {
   });
 });
 
-// W13: the engine host's notice that a Claude Code newer than tested sent what MAWS did not understand
+// W13: the engine host's notice that a Claude Code newer than tested sent what MAWS did not understand; board ticket 1115:
+// and its notice that Claude Code is too old for the built-in mod
 describe('engine compatibility notice row (W13)', () => {
   it('reads as a notice and opens Settings › Engine; any other notice offers nothing', async () => {
     const text = 'Claude Code 2.1.287 is newer than the version MAWS was verified against (2.1.283); some events were not understood';
@@ -28,10 +29,12 @@ describe('engine compatibility notice row (W13)', () => {
     b.turn('u1', 'hello');
     b.emit('notice.posted', { level: 'warning', text, key: ENGINE_COMPAT_NOTICE_KEY });
     b.emit('notice.posted', { level: 'warning', text: 'Something else', key: 'gateway:mismatch' });
+    b.emit('notice.posted', { level: 'warning', text: 'Too old', key: ENGINE_MOD_FLOOR_NOTICE_KEY });
     const store = await storeWith(b.events);
-    const [compat, other] = store.rows().filter((row): row is Extract<Row, { kind: 'error' }> => row.kind === 'error' && row.scope === 'notice');
+    const [compat, other, floor] = store.rows().filter((row): row is Extract<Row, { kind: 'error' }> => row.kind === 'error' && row.scope === 'notice');
     expect(compat).toMatchObject({ severity: 'notice', text, action: 'engine_settings' });
     expect(other!.action).toBeUndefined();
+    expect(floor).toMatchObject({ severity: 'notice', text: 'Too old', action: 'engine_settings' });
     const opened = vi.fn();
     const off = registerAction('settings.open', opened);
     try {

@@ -630,6 +630,44 @@ describe('normaliser: meta rows, system subtypes and the unknown', () => {
     expect(events[1]).toMatchObject({ level: 'warning', text: 'Switched to Opus for this session', key: null });
   });
 
+  // P5 E337 (spikes/protocol-probe/findings-p5-e337-engine.txt): the same rule for 2.1.337. The lost writes would show
+  // nowhere else (the engine's own line goes to stderr), so they are the run's last notice; a mod's placed rows have no
+  // surface that draws them.
+  it('P5 E337: the normal-use frames of 2.1.337 map knowingly, none unknown', () => {
+    const sys = (subtype: string, extra: Record<string, unknown>) => inRow({ type: 'system', subtype, session_id: 'sess-1', uuid: `s-${subtype}`, ...extra });
+    const events = feed(make(), [
+      sys('ui_placed', { rows: [{ plugin: 'notes', id: 'r1', request_id: 'p-1', after_uuid: 'm-1' }] }),
+      sys('session_writes_lost', { error_code: 'ENOSPC', lost: ['transcript'], transcript_session_ids: ['sess-1'] }),
+      sys('session_writes_lost', { error_code: 'EDQUOT', lost: ['transcript', 'global_config'] }),
+      sys('session_writes_lost', { error_code: 'EIO', lost: ['global_config'] }), // both sets are open
+    ]);
+    expect(kinds(events)).toEqual(['notice.posted', 'notice.posted', 'notice.posted']);
+    expect(events.map((e) => e.kind === 'notice.posted' && [e.level, e.key, e.text])).toEqual([
+      ['warning', 'session_writes_lost', 'Claude Code could not save part of the session\'s transcript because the disk was full. Resuming the session may miss part of the conversation. Free up space before the next run.'],
+      ['warning', 'session_writes_lost', 'Claude Code could not save part of a conversation\'s transcript or its changes to ~/.claude.json because the disk quota was used up. Resuming that conversation may miss part of it. Free up space before the next run.'],
+      ['warning', 'session_writes_lost', 'Claude Code could not save its changes to ~/.claude.json because of a disk error (EIO). Free up space before the next run.'],
+    ]);
+  });
+
+  // The frame comes at exit, and `/clear` gives the engine a new session id in the same process: the transcripts that
+  // lost lines may be an earlier conversation's, which resuming this session would not miss.
+  it('P5 E337: the lost-writes notice speaks of resuming this session only when its own transcript is among those that lost lines', () => {
+    const lost = (ids?: string[]) => inRow({
+      type: 'system', subtype: 'session_writes_lost', session_id: 'sess-2', uuid: `s-lost-${ids?.join('-') ?? 'none'}`, error_code: 'ENOSPC', lost: ['transcript'], ...(ids && { transcript_session_ids: ids }),
+    });
+    const events = feed(make(), [
+      lost(['sess-1', 'sess-2']), // this session's, and the one before a /clear
+      lost(['sess-1']), // only the one before a /clear
+      lost(), // none named
+    ]);
+    const elsewhere = 'Claude Code could not save part of a conversation\'s transcript because the disk was full. Resuming that conversation may miss part of it. Free up space before the next run.';
+    expect(events.map((e) => e.kind === 'notice.posted' && e.text)).toEqual([
+      'Claude Code could not save part of the session\'s transcript because the disk was full. Resuming the session may miss part of the conversation. Free up space before the next run.',
+      elsewhere,
+      elsewhere,
+    ]);
+  });
+
   it('maps every named system subtype and the other top-level frames', () => {
     const sys = (subtype: string, extra: Record<string, unknown>) => inRow({ type: 'system', subtype, session_id: 'sess-1', uuid: `s-${subtype}`, ...extra });
     const events = feed(make(), [

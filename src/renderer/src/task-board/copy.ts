@@ -185,6 +185,14 @@ export const BOARD_WORDS = {
   dismissedIt: 'dismissed it', // own (K56), after "You": a dismissal a reopen undid
   keptAnySession: 'Any session can reopen it. It is kept for 30 days.', // K58, after the owner's R49: a done card that offers no Reopen, over the set's version 9
   dismissNotRead: 'Reading the board again before a Dismiss can be sent.', // own: a host that no longer knows the door takes one, at the press (L36)
+  // The Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, "The look", K68 to K72): the line
+  // under an act once the reader says what became of its notice. "Delivered" is the owner's (R53); the rest is the plan's
+  // own, for the owner to see in its pictures (M2). A time is drawn as the history's are, its day where it is not today
+  delivered: (who: string, at: string | null) => (at === null ? `Delivered to ${who}` : `Delivered to ${who} at ${at}`), // K68: "Delivered" the owner's; the rest own
+  wokenAt: (asker: string, at: string | null) => (at === null ? `${asker} was woken for it` : `${asker} was woken for it at ${at}`), // own (K69), after K13's
+  waiting: (who: string) => `A notice to ${who} is waiting to be delivered`, // own (K70)
+  notDelivered: (who: string) => `Not delivered to ${who}; it reads it at its next start`, // own (K71): settled with nothing pushed, and no start has shown it yet
+  noLongerWaiting: (who: string) => `A notice to ${who} is no longer waiting; what became of it was not recorded`, // own (K72): an older sminos settled it
 } as const;
 
 // A file's size as `sminos task show` prints it (the Task Board's B7, §29 as built): bytes under 1 KB, whole KB under
