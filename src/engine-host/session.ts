@@ -976,7 +976,8 @@ export class EngineSession {
 
   // MAWS #974: the sminos home this launch's engine registered in, as its argument list names it (launch.ts
   // `launchSminosHome`): null where it names none and the launch is this host's own (the engine then took the home MAWS's
-  // rule gives), 'unknown' for an adopted launch whose arguments name none (its environment is not known here)
+  // rule gives), 'unknown' for an adopted launch whose arguments name none (its environment is not known here; MAWS
+  // #1131: the process table proves it by its engine's sminos bridge record, adopted-home.ts)
   sminosHome(): string | null | 'unknown' {
     const home = launchSminosHome(this.plan.args);
     return home ?? (this.plan.environmentRebuilt === true ? 'unknown' : null);

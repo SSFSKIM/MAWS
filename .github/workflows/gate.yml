@@ -777,7 +777,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.packaged == 'true'
     runs-on: ${{ fromJSON(needs.plan.outputs.packaged_runner || '["self-hosted","macOS","ARM64"]') }}
-    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeouts).packaged || 40 }}
+    # A hosted shard's bound is the plan's; a self-hosted route runs the whole suite as one job, which took 39.9 min on the
+    # mini at swap 14 and was cut at 45 min at test 664 of 793 at swap 15 (12-07, d7a92557f, under another project's load).
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeouts).packaged || 80 }}
     strategy:
       fail-fast: false
       matrix:

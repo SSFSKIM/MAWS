@@ -811,8 +811,16 @@ describe('clauses 2, 3 and 9 whole, on parts read from a copy (M5)', () => {
     mount(() => [studio(), loft()]);
     expect(rowsOf('blocking').sort()).toEqual([`t7@${LOFT.ref}`, `t7@${STUDIO.ref}`]);
     expect(rowsOf('needed')).toEqual([`t3@${STUDIO.ref}`]);
-    expect([...document.querySelectorAll('[data-task-row]')].map((row) => row.querySelector('[data-task-mac]')?.textContent)).toEqual(expect.arrayContaining(['studio · ', 'loft · ']));
-    expect([...document.querySelectorAll('[data-task-row]')].every((row) => row.querySelector('[data-task-mac]') !== null)).toBe(true);
+    // each row names the Mac its task is on, under every tab (Open's line runs on past the name with a separator)
+    const named = () => [...document.querySelectorAll('[data-task-row]')].map((row) => [row.getAttribute('data-task-row'), row.getAttribute('data-task-machine'), row.querySelector('[data-task-mac]')?.textContent?.replace(/ · $/, '')]);
+    const studioMac = STUDIO.name;
+    const loftMac = LOFT.name;
+    expect(named().sort()).toEqual([['t3', STUDIO.ref, studioMac], ['t7', LOFT.ref, loftMac], ['t7', STUDIO.ref, studioMac]]);
+    tab('Later');
+    expect(named()).toEqual([['t4', STUDIO.ref, studioMac]]);
+    tab('Closed');
+    expect(named().sort()).toEqual([['t5', STUDIO.ref, studioMac], ['t6', LOFT.ref, loftMac]]);
+    tab('Open');
     await userEvent.click(filter()!);
     await userEvent.click(screen.getByRole('menuitemradio', { name: 'loft' }));
     expect(rowsOf('blocking')).toEqual([`t7@${LOFT.ref}`]);
