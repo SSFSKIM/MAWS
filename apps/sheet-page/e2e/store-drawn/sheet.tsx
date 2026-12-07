@@ -1,54 +1,86 @@
-// The sheet's scenes of the harness (the hosted store's H7, M2, "The pictures" 10 to 12): the real sheet and overview over
-// the pin's models (test-support/pin.ts), each a store's sheet with M1's fixture host and studio's copy. A press is put in
-// its standing through the host's fixture, in the shapes Fleet Web's store layer gives it; an answer not applied is drawn
-// from a memory the scene seeds with the note M4's store path will write, in the store's words (the sheet's own
-// memory.ts still writes the door's words for `closed` until M4). Nothing is sent: Send, Dismiss and Take back on a
-// store's sheet do nothing until M4.
+// The sheet's scenes of the harness (the hosted store's H7, "The pictures" 10 to 12): the real sheet and overview over
+// the pin's models (test-support/pin.ts), each a store's sheet with M1's fixture host and studio's copy. Since M5 the
+// host answers (./live.ts): the sheet is drawn as a host draws it, its model, `shown` and `settling` read by
+// `sheetOfRecord` from the record's body (H4's `questionBody`) and the host's presses at every redraw; a Send is pressed
+// through the host, and the spec moves the press on as the hub would through a scene's named steps (handed, the door's
+// receipt and its lines' verdicts, the copy that changed under them), in the shapes Fleet Web's store layer gives a
+// host. A note is the sheet's own fold of a verdict, as M4 built it; no memory is seeded.
 import { useState, type ReactElement } from 'react';
-import type { SheetLine, SheetModel, SheetSummary } from '@shared/sheet/model';
+import type { StoreRead } from 'org-protocol';
+import type { SheetModel, SheetSummary } from '@shared/sheet/model';
+import { questionBody, sheetOfRecord } from '@shared/sheet/store';
 import type { PressStanding } from '@shared/store-host/host';
-import { EMPTY_MEMORY, SessionSheet, SHEET_WORDS, SheetOverview, type SheetMemory, type SheetPart, type StorePress } from '../../../../src/renderer/src/sheet';
-import { pinBody, pinModel, type PinSide } from '../../../../src/renderer/src/sheet/test-support/pin';
-import { storeSheetHost } from '../../../../src/renderer/src/sheet/test-support/store-host';
+import { EMPTY_MEMORY, SessionSheet, SheetOverview, type SheetMemory, type SheetPart } from '../../../../src/renderer/src/sheet';
+import { pinBody, pinModel } from '../../../../src/renderer/src/sheet/test-support/pin';
+import { storeSheetHost, type FixtureStoreSheetHost } from '../../../../src/renderer/src/sheet/test-support/store-host';
+import { answering, setSteps, useScene } from './live';
 import { ago, behind, fresh, LOFT, STUDIO } from './machines';
 
 const SET = 4; // the question door's set (QUESTION_DOOR_SET): a part that takes a press
 
 type Answered = Extract<PressStanding, { state: 'answered' }>;
-const PRESS = 'press-studio-sheet';
 
-/** A store's sheet of the pin's `name` at `side`, with `ANSWER`'s press where it stands, put in place through the fixture
- *  host: an open one as the index's summary gives it, an answered one as a fate read by its key, its lines held by the
- *  page that sent it. */
-function storeSheet(name: string, side: PinSide, press: 'waiting' | 'handed' | Answered | null, memory: SheetMemory = EMPTY_MEMORY) {
-  const model = pinModel(name, side)!;
-  const host = storeSheetHost({ markdown: { diagrams: false }, body: (_session, of) => pinBody(name, side, of) });
-  if (press === 'waiting' || press === 'handed') host.fixture.summary({ key: PRESS, kind: 'question', record: model.session, recorded: ago(5), state: press, parts: 0 }, [ANSWER]);
-  else if (press !== null) host.fixture.view({ fate: press, kind: 'question', record: model.session, recorded: ago(5) }, [ANSWER]);
-  return <Sheet model={model} memory={memory} host={host} presses={host.fixture.presses} />;
+/** A question's digest at a revision, distinct per question and revision as the record's keyed digest is. */
+const digestOf = (id: string, revision: number) => Array.from(`${id}@${revision}`, (c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('').padEnd(64, '0');
+/** The record a machine sends of `model`: its body H4's, its envelope the session's own. */
+function recordOf(model: SheetModel): Pick<StoreRead, 'envelope' | 'body'> {
+  const body = questionBody(model, model.session, Object.fromEntries(model.open.map((question) => [question.id, digestOf(question.id, question.revision)])));
+  return { envelope: { v: 1, kind: 'question', id: model.session, whose: { of: 'session', session: model.session, project: null, owners: [] }, lapses: null, bytes: [] }, body: body as unknown as Record<string, unknown> };
 }
 
-/** The surface around the sheet: its memory kept outside it, and the page's own frame, which widens the sheet to the window. */
-function Sheet({ model, memory, host, presses }: { model: SheetModel; memory: SheetMemory; host: ReturnType<typeof storeSheetHost>; presses: readonly StorePress<SheetLine>[] }) {
-  const [kept, setKept] = useState(memory);
+/** A sheet as a scene keeps it: the model its copy holds now, which a step may change, and its host. */
+interface SheetState {
+  model: SheetModel;
+  readonly host: FixtureStoreSheetHost;
+}
+
+/** The surface around the sheet: its memory kept outside it, the page's own frame, which widens the sheet to the window,
+ *  and what the host reads of the record and its presses at the scene's every change. */
+function Sheet({ state }: { state: SheetState }) {
+  const [memory, setMemory] = useState<SheetMemory>(EMPTY_MEMORY);
+  const { presses, copied } = useScene(() => copiedOf(state));
   return (
     <div data-sheet-page="" className="relative flex h-full min-h-0">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <SessionSheet model={model} memory={kept} onMemory={setKept} host={host} live machine={STUDIO} copy={fresh(SET)} presses={presses} />
+        <SessionSheet model={copied.model} tooLarge={copied.tooLarge} shown={copied.shown} settling={copied.settling} presses={presses} memory={memory} onMemory={setMemory} host={state.host} live machine={STUDIO} copy={fresh(SET)} />
       </div>
     </div>
   );
 }
 
-// The owner's answer to the pin's q2 ("Ship the migration today?"), pressed from this page
-const ANSWER: SheetLine = { v: 1, key: 'desk-0201a002', kind: 'answer', id: 'q2', revision: 1, picks: ['No'], text: 'Not before the backup finishes.', by: 'desk' };
-const APPENDED_FOR_NEXT_START = { sheet: 'appended', lines: 1, running: true, startSet: 3 }; // H4's receipt: queued, and the session's last start cannot apply a press's line
+/** What the host reads of the record and its presses as they stand. */
+function copiedOf(state: SheetState) {
+  const presses = state.host.fixture.presses;
+  const copied = sheetOfRecord(recordOf(state.model), presses);
+  if (copied?.is !== 'sheet') throw new Error('the record is no sheet');
+  return { presses, copied };
+}
 
-// The pin's `press-closed`: the owner's answer to q1, pressed from a page, came after another page's answer was applied
-const CLOSED: SheetMemory = {
-  ...EMPTY_MEMORY,
-  acts: [{ key: 'desk-3301a001', kind: 'answer', id: 'q1', draft: { revision: 1, picks: ['OAuth'], text: '', images: [] }, sentAt: Date.now() - 5 * 60_000, state: 'closed', note: SHEET_WORDS.store.notApplied.closed(STUDIO.name), header: 'Auth method' }],
-};
+/** A store's sheet over the pin's `name` before its step, with a host that answers, and what its hub may do next. */
+function storeSheet(model: SheetModel, steps: (state: SheetState) => Record<string, () => void> = () => ({})): ReactElement {
+  const host = answering(storeSheetHost({ markdown: { diagrams: false }, body: (_session, of) => pinBody('answer-applied', 'before', of) }));
+  const state: SheetState = { model, host };
+  setSteps(steps(state));
+  return <Sheet state={state} />;
+}
+
+/** The last Send's press, and its lines' keys by question. */
+function lastSend(host: FixtureStoreSheetHost) {
+  const press = host.fixture.presses.at(-1)!;
+  return { key: press.key, record: press.record, recorded: press.recorded!, lines: Object.fromEntries(host.pressed.at(-1)!.lines.map((line) => [line.id, line.key])) };
+}
+const answeredWith = (host: FixtureStoreSheetHost, receipt: Record<string, unknown>, verdicts: Record<string, Record<string, unknown>> = {}): Answered => ({ key: lastSend(host).key, state: 'answered', at: ago(2), receipt, verdicts });
+const handed = (state: SheetState) => ({
+  handed: () => {
+    const { key, record, recorded } = lastSend(state.host);
+    state.host.fixture.summary({ key, kind: 'question', record, recorded, state: 'handed', parts: 0 });
+  },
+});
+
+// The pin's answer-applied: q1 queued by another page, q2 ("Ship the migration today?") open
+const ANSWERING = pinModel('answer-applied', 'before')!;
+// The same sheet before the other page's answer to q1 queued: both open, so the owner answers q1 here
+const BOTH_OPEN: SheetModel = { ...ANSWERING, open: ANSWERING.open.map((question) => ({ ...question, queued: undefined })), sent: [] };
 
 /** An overview's row of a pin's model, as a machine's summary would print it, under a title of the scene's. */
 function summaryOf(model: SheetModel, title: string, live: boolean): SheetSummary {
@@ -89,13 +121,22 @@ function Overview() {
   );
 }
 
+// H4's receipt for a press queued where the session's last start cannot apply a press's line
+const APPENDED_FOR_NEXT_START = { sheet: 'appended', lines: 1, running: true, startSet: 3 };
+
 const SCENES: Record<string, () => ReactElement> = {
-  // 10: an answer waiting, and handed
-  'sheet-waiting': () => storeSheet('answer-applied', 'before', 'waiting'),
-  'sheet-handed': () => storeSheet('answer-applied', 'before', 'handed'),
-  // 11: an answer not applied (`closed`), its question gone from the sheet; and one that waits for its session's next start
-  'sheet-not-applied': () => storeSheet('press-closed', 'after', null, CLOSED),
-  'sheet-next-start': () => storeSheet('answer-applied', 'before', { key: PRESS, state: 'answered', at: ago(2), receipt: APPENDED_FOR_NEXT_START, verdicts: {} }),
+  // 10: the owner's answer to q2 sent from this page, waiting; then handed
+  'sheet-answer': () => storeSheet(ANSWERING, (state) => ({ ...handed(state), 'next-start': () => state.host.fixture.fate(answeredWith(state.host, APPENDED_FOR_NEXT_START)) })),
+  // 11: the owner's answer to q1 sent from this page, answered `closed`: another page's answer was applied first, and q1
+  // is gone from the copy
+  'sheet-closed': () =>
+    storeSheet(BOTH_OPEN, (state) => ({
+      closed: () => {
+        const { lines } = lastSend(state.host);
+        state.host.fixture.fate(answeredWith(state.host, { sheet: 'appended', lines: 1 }, { [lines.q1!]: { verdict: 'closed', kind: 'answer', at: ago(2), id: 'q1', how: 'answered' } }));
+        state.model = { ...state.model, open: state.model.open.filter((question) => question.id !== 'q1') };
+      },
+    })),
   // 12: the overview of two machines, a stub's row among it
   overview: () => <Overview />,
 };

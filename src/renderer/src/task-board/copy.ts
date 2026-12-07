@@ -185,22 +185,6 @@ export const BOARD_WORDS = {
   dismissedIt: 'dismissed it', // own (K56), after "You": a dismissal a reopen undid
   keptAnySession: 'Any session can reopen it. It is kept for 30 days.', // K58, after the owner's R49: a done card that offers no Reopen, over the set's version 9
   dismissNotRead: 'Reading the board again before a Dismiss can be sent.', // own: a host that no longer knows the door takes one, at the press (L36)
-  // The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, "The look", K60 to K66): a
-  // link's copy, its control in the app and the reader, all the plan's own, for the owner to see in its pictures (M3).
-  // `made` is the copy's time as the board writes one with its day (formatDayTime)
-  copies: {
-    opensCopy: (made: string) => `Opens a copy made ${made}`, // own (K60): the title of a link that opens its copy
-    openCopy: (made: string) => `Open the copy made ${made}`, // own (K61): the control beside a link that opens the file itself, its accessible name
-    copied: (made: string) => `Copied ${made}`, // own (K62, K64): the reader's head and a picture's dialog
-    download: 'Download', // own (K62)
-    tooLong: 'This copy is too long to show here.', // own (K62): text past 1 MiB
-    unshown: 'This copy can’t be shown here.', // own (K63): a copy of another kind where the surface cannot save one
-    gone: 'This copy is no longer held.', // own (K65)
-    failed: 'This copy couldn’t be read just now. Open it again to try again.', // own: a read that failed, not a copy gone
-    loading: 'Loading…', // own: the reader while the copy is read
-    close: 'Close', // own: the reader's close button, its accessible name
-    linkInside: 'Links inside a copy don’t open here.', // own (K66): the title of a link inside a copy's Markdown that is no web link
-  },
   // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS1 to KS10): a
   // board of several machines, drawn from copies. Words the composite or an owner's answer fixed are marked by their
   // source; the rest are that document's own, for the owner to see at its pictures (M2). A sentence that names a Mac takes
@@ -265,6 +249,22 @@ export const BOARD_WORDS = {
     unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
     unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer. The task below is as ${mac} has it.`, // own: a receipt this build cannot read
     cancelled: 'Not applied: taken back.', // own: the hub's `cancelled`, where the sent note could not go back into the field by itself
+  },
+  // The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, "The look", K60 to K66): a
+  // link's copy, its control in the app and the reader, all the plan's own, for the owner to see in its pictures (M3).
+  // `made` is the copy's time as the board writes one with its day (formatDayTime)
+  copies: {
+    opensCopy: (made: string) => `Opens a copy made ${made}`, // own (K60): the title of a link that opens its copy
+    openCopy: (made: string) => `Open the copy made ${made}`, // own (K61): the control beside a link that opens the file itself, its accessible name
+    copied: (made: string) => `Copied ${made}`, // own (K62, K64): the reader's head and a picture's dialog
+    download: 'Download', // own (K62)
+    tooLong: 'This copy is too long to show here.', // own (K62): text past 1 MiB
+    unshown: 'This copy can’t be shown here.', // own (K63): a copy of another kind where the surface cannot save one
+    gone: 'This copy is no longer held.', // own (K65)
+    failed: 'This copy couldn’t be read just now. Open it again to try again.', // own: a read that failed, not a copy gone
+    loading: 'Loading…', // own: the reader while the copy is read
+    close: 'Close', // own: the reader's close button, its accessible name
+    linkInside: 'Links inside a copy don’t open here.', // own (K66): the title of a link inside a copy's Markdown that is no web link
   },
   // The Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, "The look", K68 to K72): the line
   // under an act once the reader says what became of its notice. "Delivered" is the owner's (R53); the rest is the plan's

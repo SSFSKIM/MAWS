@@ -4,14 +4,14 @@
 // drawn from the parts' reads, presses and copies and from the memory. How a store's part sends, folds and cancels a
 // press is TaskBoard.store.test.tsx's (M3).
 // "studio" and "loft" are two fixture machines.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PartCopy, PressStanding, StorePress } from '@shared/store-host/host';
 import { doneLine, commentLine } from '@shared/task-board/lines';
-import type { AttachedFileLoad } from '@shared/attached-files/host';
-import type { BoardActLine, BoardActResult, BoardFile, BoardRead, BoardTask } from '@shared/task-board/model';
+import type { AttachedFileLoad, LinkedCopyLoad } from '@shared/attached-files/host';
+import type { BoardActLine, BoardActResult, BoardFile, BoardLink, BoardRead, BoardTask } from '@shared/task-board/model';
 import { taskKey } from '@shared/task-board/presses';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
@@ -516,5 +516,33 @@ describe('what the review asked of M2a (fix round 1)', () => {
     expect(document.querySelector('[data-task-stub="t15"]')).toBeNull();
     expect(document.querySelector('[data-task-stub="t16"]')).not.toBeNull();
     expect(document.querySelector('[data-task-hidden]')!.textContent).toContain('1 of 2 shown');
+  });
+});
+
+// The Task Board's B9 shares one path with H7b (H7's "How it lands"): the board hands the card whether the chosen read
+// allows linked copies (B9's N17), and H7b changed how the board chooses that read. The same card, its read allowing
+// copies and not, on a mount of one board and on a part of a door's host and of a store's
+describe('a card’s linked copies through the board (B9’s N17; H7’s "How it lands")', () => {
+  const REPORT: BoardLink = { path: 'docs/report.md', id: '1'.repeat(64), kind: 'text/plain', bytes: 10, at: ago(60_000) };
+  const LINKED = pinTask({ id: 't7', class: 'blocking', title: 'Read the report', body: 'Read [the report](docs/report.md).', links: [REPORT], files: [], comments: [], outcomes: [], updated: false });
+  const linked: TaskBoardHost['linked'] = () => Promise.resolve<LinkedCopyLoad>({ ok: false, why: 'gone' });
+  const read = (links: boolean) => (id: string) => (id === 't7' ? { task: LINKED, seq: 3, set: 11, files: true, links } : ('none' as const));
+  const copies = () => card().querySelectorAll('[data-linked-copy]').length;
+
+  it.each([true, false])('draws the body’s link to its copy where the chosen read allows copies (%s), on a mount of one board', async (links) => {
+    wide();
+    render(<TaskBoard board={snapshot([LINKED], 3, 11)} closed={null} card={read(links)} chosen="t7" onChoose={() => {}} view={DEFAULT_BOARD_VIEW} onView={() => {}} host={doorHost({ linked })} memory={EMPTY_BOARD_MEMORY} onMemory={() => {}} />);
+    await waitFor(() => expect(card().querySelector('[data-task-markdown] a, [data-task-markdown] button, [data-task-markdown] [data-link-refused]')).not.toBeNull());
+    expect(copies()).toBe(links ? 1 : 0);
+  });
+
+  it.each([true, false])('draws the body’s link to its copy where the chosen read allows copies (%s), on a door’s part and on a store’s', async (links) => {
+    wide();
+    for (const host of [doorHost({ linked }), { ...storeBoardHost(), linked }]) {
+      render(<Surface parts={[part(STUDIO, [LINKED], { host, card: read(links) }), part(LOFT, [T3_LOFT])]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
+      await waitFor(() => expect(card().querySelector('[data-task-markdown] a, [data-task-markdown] button, [data-task-markdown] [data-link-refused]')).not.toBeNull());
+      expect(copies()).toBe(links ? 1 : 0);
+      cleanup();
+    }
   });
 });

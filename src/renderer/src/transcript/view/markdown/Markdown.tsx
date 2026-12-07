@@ -50,8 +50,8 @@ export interface MarkdownProps {
   image?: ComponentType<ComponentProps<'img'> & ExtraProps>; // draws every image in place of TranscriptImage; the transcript passes none
   html?: 'constructs'; // the parser keeps CommonMark's HTML block and inline HTML for the caller's `decorate`; the transcript passes none
   cache?: boolean; // the text is finished and will not change: keep its parse (ignored while live, and where `html` is passed)
-  fences?: 'code'; // every fence drawn as code, a `mermaid` one among them, never as a diagram; the transcript passes none
   diagrams?: boolean; // false: a closed `mermaid` fence is drawn as code and mermaid is never loaded for it (S19); default on
+  fences?: 'code'; // every fence drawn as code, a `mermaid` one among them, never as a diagram; the transcript passes none
 }
 
 const wholeDocument = (text: string) => [text];
@@ -61,7 +61,7 @@ const wholeDocument = (text: string) => [text];
 // different processors in Streamdown's processor cache, which is keyed by the plugins' names.
 const STATIC_REMARK = [remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins];
 
-export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false, fences, diagrams = true }: MarkdownProps) {
+export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false, diagrams = true, fences }: MarkdownProps) {
   const { offscreen } = useTranscriptContext();
   const markdown = useMemo(() => (live ? holdBackTable(text) : text), [text, live]);
   // find's off-screen drawing keeps the words it reads itself: it leaves the shared cache alone; and a parse that keeps the

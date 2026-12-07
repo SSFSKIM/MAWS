@@ -1,5 +1,6 @@
-// The harness of the hosted store's H7 pictures (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, M2):
-// the real board and sheet over fixtures, one scene at a time, which store-drawn.spec.ts builds, opens and pictures.
+// The harness of the hosted store's H7 pictures (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, M2 and
+// M5): the real board and sheet over fixtures, one scene at a time, which store-drawn.spec.ts builds, opens, presses on
+// and pictures; its hosts answer, and a scene's steps move a press on as the hub does (./live.ts).
 // `?scene=<name>` names the scene (./board.tsx, ./sheet.tsx); `theme=dark` sets the root's theme before anything is drawn,
 // as a surface does; `pane=list` starts a board's scene on its list with no card chosen, where a narrow board shows
 // either. Rendered once its scene is ready, then `data-harness="ready"` on the root.

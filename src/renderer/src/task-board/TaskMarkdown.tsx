@@ -22,6 +22,7 @@
 // has a picture's or a video's copy is drawn in its place from its record (`data-linked-place`), as a placed file is, its
 // full size and a recording as it plays saying when the copy was made (K64), and one no longer held saying so (K65); and a `file:` link with a copy is given its path form first (N25), a
 // comment's words by a pass of that stage alone.
+//
 // The hosted store's H7 (S19): both draw a closed `mermaid` fence as the host's `markdown` says, a diagram where it gives
 // none; a sealed block is a frame's either way.
 import { createContext, useContext, useLayoutEffect, useMemo, type ComponentProps } from 'react';

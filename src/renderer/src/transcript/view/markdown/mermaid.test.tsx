@@ -182,24 +182,6 @@ describe('mermaid fences', () => {
     expect(mermaidCode(container)).toBe(1);
   });
 
-  it('draws every fence as its code where a surface asks for code alone (fences: code): no module loaded, no diagram, even after another has drawn one', async () => {
-    const Markdown = await freshMarkdown();
-    const { container } = render(<Markdown markdown={CLOSED} live={false} fences="code" />);
-    await settle();
-    expect(loaded).not.toHaveBeenCalled();
-    expect(container.querySelectorAll('.transcript-mermaid')).toHaveLength(0);
-    expect(mermaidCode(container)).toBe(1);
-    const drawn = render(<Markdown markdown={CLOSED} live={false} />);
-    await waitFor(() => expect(diagrams(drawn.container)).toBe(1));
-    const laidOut = rendered.length;
-    const after = render(<Markdown markdown={CLOSED} live={false} fences="code" />);
-    await settle();
-    expect(diagrams(after.container)).toBe(0);
-    expect(after.container.querySelectorAll('.transcript-mermaid')).toHaveLength(0);
-    expect(rendered).toHaveLength(laidOut);
-    expect(mermaidCode(after.container)).toBe(1);
-  });
-
   // The hosted store's H7, S19: a surface whose host says no diagram is drawn (`diagrams` off) shows every fence as code
   it('with diagrams off, draws a closed fence as its code and never requests the module', async () => {
     const Markdown = await freshMarkdown();
@@ -220,6 +202,24 @@ describe('mermaid fences', () => {
     expect(diagrams(container)).toBe(0);
     expect(mermaidCode(container)).toBe(1);
     expect(rendered.some((source) => source.includes('G --> H'))).toBe(false);
+  });
+
+  it('draws every fence as its code where a surface asks for code alone (fences: code): no module loaded, no diagram, even after another has drawn one', async () => {
+    const Markdown = await freshMarkdown();
+    const { container } = render(<Markdown markdown={CLOSED} live={false} fences="code" />);
+    await settle();
+    expect(loaded).not.toHaveBeenCalled();
+    expect(container.querySelectorAll('.transcript-mermaid')).toHaveLength(0);
+    expect(mermaidCode(container)).toBe(1);
+    const drawn = render(<Markdown markdown={CLOSED} live={false} />);
+    await waitFor(() => expect(diagrams(drawn.container)).toBe(1));
+    const laidOut = rendered.length;
+    const after = render(<Markdown markdown={CLOSED} live={false} fences="code" />);
+    await settle();
+    expect(diagrams(after.container)).toBe(0);
+    expect(after.container.querySelectorAll('.transcript-mermaid')).toHaveLength(0);
+    expect(rendered).toHaveLength(laidOut);
+    expect(mermaidCode(after.container)).toBe(1);
   });
 
   it('draws every fence of a completed answer', async () => {

@@ -55,6 +55,7 @@
 // card is drawn from allows linked copies (`links`), the body is handed the task's and an agent's comment its own, and
 // their links and placed pictures open them; elsewhere none, and every link is drawn as before B9. The scope of the
 // card's reads is keyed by both grants, so a read of a copy's picture ends when the read no longer allows copies.
+//
 // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS3, KS5 to KS8,
 // KS10; S4, S7): a card of a machine's part drawn from a store's copy draws its task's presses from the part, whoever made
 // them (./press-words.ts). Under its head, the part's line where its copy is behind. A done, a decline or a dismissal that

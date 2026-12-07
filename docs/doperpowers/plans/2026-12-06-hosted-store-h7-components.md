@@ -578,7 +578,7 @@ These are the landing's gates, not `--gates all`. A Mac job on the mini is asked
 
 ## Limits
 
-Each goes into `docs/tech-debt-tracker.md` at M5 with its reason and what would close it.
+Each is in `docs/tech-debt-tracker.md` since M5 (2026-12-07), with its reason and what would close it. *State at M5:* none has moved; #1087 is built on master (#1090) and the first closes once it has reached every deployment; #1088 is not built; H3 names no `dismiss` yet.
 
 - An open press made in another page's life, or on another device, is not drawn on its card and takes nothing out of the counts; on a sheet, its question shows no waiting line and no Take back (S7), on a hub of before MAWS #1087. Closed by that hub change reaching every deployment.
 - A press ended by a machine's refusal or by the hub, read by a page that did not make it, is not drawn: nothing of it names its act (S7). Closed only by a press's row keeping what it was.
