@@ -59,11 +59,14 @@ export function CopyReader({ name, bytes, made, state, children, onSave, words, 
           className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-32px)] w-[min(760px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-md border border-border-strong bg-bg-overlay text-ui text-fg shadow-float outline-none"
         >
           <div className="flex min-w-0 flex-none items-center gap-2 border-b border-border py-1.5 pr-1.5 pl-3">
-            <Dialog.Title className="m-0 min-w-0 truncate text-ui font-semibold">{name}</Dialog.Title>
-            <Dialog.Description className="m-0 min-w-0 flex-none truncate text-ui-sm text-fg-muted tabular-nums">
-              {words.size(bytes)} · {words.copied(made)}
-            </Dialog.Description>
-            <span className="ml-auto flex flex-none items-center gap-1">
+            {/* the name above its size and time, so a narrow window cuts neither to nothing */}
+            <span className="flex min-w-0 flex-1 flex-col">
+              <Dialog.Title className="m-0 min-w-0 truncate text-ui font-semibold">{name}</Dialog.Title>
+              <Dialog.Description className="m-0 min-w-0 truncate text-ui-sm text-fg-muted tabular-nums">
+                {words.size(bytes)} · {words.copied(made)}
+              </Dialog.Description>
+            </span>
+            <span className="flex flex-none items-center gap-1">
               {onSave !== undefined && state === 'text' && (
                 <button type="button" data-copy-download="" onClick={onSave} className={BUTTON}>
                   {words.download}

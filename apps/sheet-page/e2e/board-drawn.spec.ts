@@ -3289,7 +3289,9 @@ test.describe('linked copies on a card (B9 M3)', () => {
     await copyLink(page, 't2', 'the notes').click();
     const notes = dialog.locator('[data-copy-markdown]');
     await expect(notes.locator('h1')).toHaveText('Notes with markup', { timeout: 15_000 });
-    await expect(notes).toContainText('<div onclick="document.title=\'ran\'"><img src="https://hostile.example/block.png">a block</div>');
+    // the block is its text; the address inside it is a bare web link of the text's, drawn with its host and fetched by nothing
+    await expect(notes).toContainText('<div onclick="document.title=\'ran\'"><img src="');
+    await expect(notes).toContainText('block</div>');
     expect(await notes.locator('img, iframe, script, [onclick]').count()).toBe(0);
     expect(await notes.locator('[data-copy-image]').allTextContents()).toEqual(['the chart', 'a dot']);
     expect(await notes.locator('[data-link-refused]').evaluateAll((links) => links.map((link) => [link.textContent, link.getAttribute('title')]))).toEqual([
@@ -3330,7 +3332,7 @@ test.describe('linked copies on a card (B9 M3)', () => {
     await open(page, board, '/tasks/t2');
     for (const [holder, name] of [[body(page, 't2'), 'the scratch report'], [body(page, 't2'), 'the scratch image'], [comment(page, 't2'), 'its report']] as const) {
       await holder.getByRole('button', { name, exact: true }).click({ timeout: 15_000 });
-      await expect(page.getByRole('dialog').locator('pre[data-copy-text]')).toHaveText('the scratch report\n', { timeout: 15_000 });
+      await expect(page.getByRole('dialog').locator('[data-copy-markdown]')).toHaveText('the scratch report', { timeout: 15_000 }); // its path ends .md
       await page.keyboard.press('Escape');
     }
     expect(seen.linked).toEqual([B9.SCRATCH.id, B9.SCRATCH.id, B9.SCRATCH.id]);

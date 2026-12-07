@@ -4399,7 +4399,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11 }) });
     const { page } = c;
     await wideWindows(c);
-    const { REPORT, LOG, PAPER, TODAY, CLIP } = b9Seed(c);
+    const { REPORT, PAPER, TODAY, CLIP } = b9Seed(c);
     // main's downloads of the window's own session, seen and cancelled: the save reaches main and asks no dialog here
     await c.maws.app.evaluate(({ session }) => {
       const seen: string[] = [];

@@ -56,11 +56,21 @@ export function FullSizeDialog({ file, words, trigger, caption, onOpenChange, ch
             event.preventDefault();
             (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
           }}
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-32px)] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-md border border-border-strong bg-bg-overlay text-ui text-fg shadow-float outline-none"
+          className={`fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-32px)] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-md border border-border-strong bg-bg-overlay text-ui text-fg shadow-float outline-none ${caption === undefined ? '' : 'min-w-[min(320px,calc(100vw-32px))]'}`}
         >
           <div className="flex min-w-0 flex-none items-center gap-2 border-b border-border py-1.5 pr-1.5 pl-3">
-            <Dialog.Title className="m-0 min-w-0 truncate text-ui font-semibold">{file.name}</Dialog.Title>
-            <Dialog.Description className="m-0 flex-none text-ui-sm text-fg-muted tabular-nums">{caption === undefined ? words.size(file.bytes) : `${words.size(file.bytes)} · ${caption}`}</Dialog.Description>
+            {caption === undefined ? (
+              <>
+                <Dialog.Title className="m-0 min-w-0 truncate text-ui font-semibold">{file.name}</Dialog.Title>
+                <Dialog.Description className="m-0 flex-none text-ui-sm text-fg-muted tabular-nums">{words.size(file.bytes)}</Dialog.Description>
+              </>
+            ) : (
+              // with a caption, the name above the size and the caption, so a small picture's dialog cuts neither to nothing
+              <span className="flex min-w-0 flex-1 flex-col">
+                <Dialog.Title className="m-0 min-w-0 truncate text-ui font-semibold">{file.name}</Dialog.Title>
+                <Dialog.Description className="m-0 min-w-0 truncate text-ui-sm text-fg-muted tabular-nums">{`${words.size(file.bytes)} · ${caption}`}</Dialog.Description>
+              </span>
+            )}
             <Dialog.Close aria-label={words.close} className={`${CLOSE} ml-auto`}>
               <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">
                 <path d="m3 3 6 6M9 3 3 9" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
