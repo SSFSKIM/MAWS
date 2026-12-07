@@ -654,6 +654,7 @@ describe('the SIGTERM under the lease, through the table (D70)', () => {
 // MAWS #974: the idle release asks sminos (`sminos release <id>`, release-gate.ts) before it hands the row to its reap
 const KEPT: ReleaseVerdict = { stop: false, marked: false, why: 'sminos refused `release` (exit 1)' };
 const MARKED: ReleaseVerdict = { stop: true, marked: true, why: null };
+const NO_RECORD: ReleaseVerdict = { stop: true, marked: false, why: null }; // exit 4, or no sminos anywhere it could have loaded one from
 describe('the idle release asks sminos first', () => {
   it('a release sminos does not accept leaves the session running, and is asked again an idle time later', async () => {
     const asked: ReleaseTarget[] = [];
@@ -774,21 +775,45 @@ describe('the idle release asks sminos first', () => {
     expect(releasing(s.a!)).toBe(false);
   });
 
-  it('an adopted engine whose sminos home is not known is not released as idle; the budget still marks it, with the best-known home, and stops it', async () => {
+  // MAWS #1131: an adopted engine whose launch names no sminos home (one launched before Landing 4) is asked at MAWS's
+  // own home, and only a mark proves its record is there
+  it('an adopted engine whose sminos home is not known is released as idle once MAWS\'s home marks it', async () => {
     const asked: ReleaseTarget[] = [];
-    const { table, s, logs } = await rows(['a'], { adopted: true, releaseAsk: async (target) => (asked.push(target), MARKED) });
+    const { table, s } = await rows(['a'], { adopted: true, releaseAsk: async (target) => (asked.push(target), MARKED) });
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await sleep(IDLE_MS * 2);
-    expect(asked).toEqual([]);
+    await until(() => releasing(s.a!), 'its release');
+    expect(asked).toEqual([expect.objectContaining({ appSessionId: 'a', home: null })]);
+  });
+
+  it('an adopted engine whose sminos home is not known is kept running when MAWS\'s home has no record of it; the budget still marks it, with the best-known home, and stops it', async () => {
+    const asked: ReleaseTarget[] = [];
+    const { table, s, logs } = await rows(['a'], { adopted: true, releaseAsk: async (target) => (asked.push(target), NO_RECORD) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => asked.length === 2, 'asked again an idle time later', IDLE_MS * 4);
     expect(releasing(s.a!)).toBe(false);
-    expect(logs).toContain('idle release of a: kept running: it was adopted, and the sminos home its engine registered in is not known');
+    expect(logs).toContain('idle release of a: kept running: it was adopted, its sminos home is not known, and the home MAWS uses holds no record of it');
     table.setIdleRelease({ idleMs: null, active: false });
+    asked.length = 0;
     tree = [proc(ENGINE, 1, 'claude')];
     table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
     await table.sampleMemory();
     await table.sampleMemory();
     await until(() => releasing(s.a!), 'the budget release');
     expect(asked).toEqual([expect.objectContaining({ appSessionId: 'a', home: null })]);
+  });
+
+  it('an adopted engine that loaded no sminos stops as idle without a mark: nothing anywhere holds its messages', async () => {
+    const { table, s } = await rows(['a'], { adopted: true, releaseAsk: async () => NO_RECORD });
+    // its first turn reports the plugins it loaded: none
+    const { messageUuid } = await s.a!.session.send('go');
+    s.a!.transport.push({ type: 'command_lifecycle', command_uuid: messageUuid, state: 'started', uuid: `lc-${messageUuid}`, session_id: 's' });
+    s.a!.transport.push({ type: 'system', subtype: 'init', timestamp: '2026-11-02T14:27:01.400Z', cwd: '/w', session_id: 's', tools: [], mcp_servers: [], model: 'm', permissionMode: 'default', slash_commands: [], claude_code_version: '2.1.316', output_style: 'default', uuid: 'i-1', plugins: [] });
+    s.a!.transport.push({ type: 'result', subtype: 'success', session_id: 's', is_error: false, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed', user_message_uuids: [messageUuid], origin: { kind: 'human' } });
+    s.a!.transport.push({ type: 'command_lifecycle', command_uuid: messageUuid, state: 'completed', uuid: `lc-done-${messageUuid}`, session_id: 's' });
+    await until(() => s.a!.session.sminosRoots() !== null, 'its plugins reported');
+    expect(s.a!.session.sminosRoots()).toEqual([]);
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => releasing(s.a!), 'its release', IDLE_MS * 4);
   });
 
   it('asks once per row: a budget pick while the idle ask is in flight shares it', async () => {

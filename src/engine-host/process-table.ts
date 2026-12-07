@@ -685,18 +685,19 @@ export class ProcessTable {
     if (reap === undefined) return false;
     if (this.releaseAsk === null) return reap.due('idle');
     if (this.releasing === session) return false; // the budget's ask is under way
-    if (session.sminosHome() === 'unknown') {
-      // an adopted engine whose sminos home is not known: a mark could name the wrong home and leave it unheld
-      this.log(`idle release of ${session.status().appSessionId}: kept running: it was adopted, and the sminos home its engine registered in is not known`);
-      return false;
-    }
+    // MAWS #1131: an adopted engine whose launch names no sminos home (one launched before Landing 4) is asked at the
+    // home MAWS uses (askRelease), and only a mark proves its record is there: "no record" may mean another home, where
+    // a message to it would then wait unheld. An engine that loaded no sminos has a record nowhere, so nothing holds for it.
+    const homeUnknown = session.sminosHome() === 'unknown';
     const { target, verdict } = this.askRelease(session);
     void verdict.then((answer) => {
       if (this.reapOf(session) !== reap || !this.idle.handing(session)) return;
       const moved = session.status().engineSessionId !== target.engineSessionId;
-      if (!answer.stop) this.log(`idle release of ${target.appSessionId}: kept running: ${answer.why ?? 'sminos did not accept it'}`);
+      const unproven = homeUnknown && answer.stop && !answer.marked && target.sminosRoots?.length !== 0;
+      if (unproven) this.log(`idle release of ${target.appSessionId}: kept running: it was adopted, its sminos home is not known, and the home MAWS uses holds no record of it`);
+      else if (!answer.stop) this.log(`idle release of ${target.appSessionId}: kept running: ${answer.why ?? 'sminos did not accept it'}`);
       else if (moved) this.log(`idle release of ${target.appSessionId}: kept running: it moved on from engine session ${target.engineSessionId} while sminos answered`);
-      if (!answer.stop || moved) return void this.idle.restart(session);
+      if (unproven || !answer.stop || moved) return void this.idle.restart(session);
       // the due time read again: a turn during the call, or a raised idle time, puts it back on its clock
       if (!this.idle.stillDue(session)) return;
       if (!reap.due('idle', target.engineSessionId) && this.idle.handing(session)) this.idle.restart(session);
