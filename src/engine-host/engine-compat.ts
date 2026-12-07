@@ -25,6 +25,10 @@ export const TESTED_ENGINE_VERSION = '2.1.337';
 // only in the engine's debug log; on the wire init still lists the plugin and its server never connects, so the direct
 // tell is simply absent (board ticket 1115, step 7; spikes/protocol-probe/findings-p5-e337-engine.txt, "The mod floor" and
 // the probe's floor arm, recorded as fixtures/pass3/p5-e337-floor{,-2-1-327}.jsonl). Below it a session says so once.
+// Board ticket 1114: the question sheet's floor too. sminos's mod, on which the sheet runs, needs 2.1.326 (its
+// `$.session.info` and `$.process.hookEnv`), and 2.1.328 has every event and `$` member it uses
+// (findings-p5-e337-engine.txt, "The question sheet's floor"); one floor for the mods MAWS runs on holds 2.1.326 and
+// 2.1.327 below it by choice.
 export const MOD_FLOOR_ENGINE_VERSION = '2.1.328';
 
 // The numeric parts of a version (`2.1.287`, `2.1.290-dev`); null when it does not start with one.

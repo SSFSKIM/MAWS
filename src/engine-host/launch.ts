@@ -175,11 +175,13 @@ function isSheetLaunch(spec: LaunchSpec): boolean {
   return typeof home === 'string' && home !== '';
 }
 
-// Board ticket 1114: the sheet runs on sminos's mod, which an engine below the built-in mods' floor (engine-compat.ts,
-// MOD_FLOOR_ENGINE_VERSION) fails in `session.start` before it registers the sheet's tool. A sheet launch on such an
-// engine (`engineVersion`, the binary probe's at this launch) is made as a launch without the sheet: no
-// MAWS_QUESTION_SHEET, so the session asks with the engine's own question tool, which supplement 5 names where sminos's
-// is not listed, and the session says so once (session.ts). A version that does not parse is not below it.
+// Board ticket 1114: the sheet runs on sminos's mod, whose `session.start` throws before it registers the sheet's tool on
+// an engine without the mod API it calls (2.1.312; its newest members arrived in 2.1.326). The sheet's floor is MAWS's
+// one floor for the mods it runs on, the built-in mods' (engine-compat.ts, MOD_FLOOR_ENGINE_VERSION), so 2.1.326 and
+// 2.1.327 are held below it by choice. A sheet launch below it (`engineVersion`, the binary probe's at this launch) is
+// made as a launch without the sheet: no MAWS_QUESTION_SHEET, so the session asks with the engine's own question tool,
+// which supplement 5 names where sminos's is not listed, and the session says so once (session.ts). A version that does
+// not parse is not below it.
 export function sheetBelowFloor(spec: LaunchSpec, engineVersion: string): boolean {
   return isSheetLaunch(spec) && belowModFloor(engineVersion);
 }

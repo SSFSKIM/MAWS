@@ -669,8 +669,8 @@ describe('a sheet launch: MAWS_QUESTION_SHEET (the question sheet’s C5)', () =
     }
   });
 
-  // Board ticket 1114: sminos's mod, on which the sheet runs, fails in session.start on an engine below the built-in mods'
-  // floor, so a sheet launch there is made without the sheet; everything else of its line is the sheet launch's
+  // Board ticket 1114: below the sheet's floor (the built-in mods', which covers the mod API sminos's sheet calls) a sheet
+  // launch is made without the sheet; everything else of its line is the sheet launch's
   it('an engine below the floor gets no variable and the same line otherwise; at the floor and above, or an unparsed version, the sheet', () => {
     expect(MOD_FLOOR_ENGINE_VERSION).toBe('2.1.328');
     const sheetSpec = spec({ ...DEFAULT, sessionId: '77777777-7777-4777-8777-777777777777' as LaunchSpec['sessionId'] });
