@@ -81,7 +81,9 @@ export const HAIKU: { model: string; price: StubPrice; served: RegExp } = {
  * run not run (GUARD_BOUND says why). A scene ends with the guard's `finish` (or `settle`), then guardClean.
  */
 export function liveGuard(gateway: string, capUsd: number, script: ModelStubOptions['script'] = () => ({ forward: true })): Promise<ModelStub> {
-  return startModelStub('ok', { script, forward: { url: gateway, model: HAIKU.model, price: HAIKU.price, capUsd, count: true, served: HAIKU.served, inFlightCapUsd: IN_FLIGHT_CAP_USD } });
+  // every main-loop request must offer the sheet's tool before anything is paid for: a session whose plugin's tool did
+  // not load (an engine older than the plugin's mods) fails its scene at its first request, at no cost
+  return startModelStub('ok', { script, forward: { url: gateway, model: HAIKU.model, price: HAIKU.price, capUsd, count: true, served: HAIKU.served, inFlightCapUsd: IN_FLIGHT_CAP_USD, requireTool: SHEET_TOOL } });
 }
 
 /** The most the requests a live run has in flight may be reserved at together (the guard's in-flight cap). */
@@ -574,7 +576,7 @@ export interface MawsLiveConfig {
   doperpowers: string; // SHEET_LIVE_DOPERPOWERS: doperpowers at the commit of `main` that holds M1
   doperpowersOld: string; // SHEET_LIVE_DOPERPOWERS_OLD: doperpowers before M1 (scene 16's plugin)
   out: string; // SHEET_LIVE_OUT
-  engine: string; // SHEET_LIVE_ENGINE: the pinned engine's binary
+  engine: string; // SHEET_LIVE_ENGINE: the engine the owner runs (its mods' $ API is newer than TESTED_ENGINE_VERSION's)
   features: string | null; // SHEET_LIVE_FEATURES: a feature-gate cache for the scratch config, or none
   gateway: string; // SHEET_LIVE_GATEWAY: the real model's Messages API (scenes 12 and 13), else the relay's loopback address
   capUsd: number; // SHEET_LIVE_CAP_USD: what the real model may cost the run in all; required

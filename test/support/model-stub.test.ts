@@ -674,6 +674,18 @@ describe('whether a request offers a tool', () => {
     expect(offersTool({ tools: [{ name: 'AskUserQuestion' }], messages: [deferred(['CronCreate', 'mcp__maws__show_pane']), prompt] }, 'mcp__sminos__AskUserQuestion')).toBe(false);
     expect(offersTool({ messages: [] }, 'mcp__sminos__AskUserQuestion')).toBe(false);
   });
+
+  it('refuses a main-loop request that does not offer the tool a guard requires, halting, before anything is paid for', async () => {
+    const up = await upstream();
+    const s = await startModelStub('ok', { script: () => ({ forward: true }), forward: { url: up.url, model: 'claude-test', price: PRICE, capUsd: 0.1, requireTool: 'mcp__sminos__AskUserQuestion' } });
+    closers.push(() => s.close());
+    const answer = await post(s, 100, 1_000, true); // its tools: Bash alone
+    expect(answer.status).toBe(400);
+    expect(answer.text).toContain('mcp__sminos__AskUserQuestion');
+    expect(s.halted()).toContain('does not offer');
+    expect(up.arrived).toBe(0);
+    expect(s.spentUsd()).toBe(0);
+  });
 });
 
 // The Task Board's B3 M5: the run's one held request, armed by the step that pictures the turn it belongs to. Once the
