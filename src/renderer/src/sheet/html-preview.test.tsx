@@ -195,7 +195,7 @@ describe('a question with an HTML preview (E10, E11)', () => {
     expect(frameOf()).toBeNull();
 
     redraw({ inView: true });
-    await waitFor(() => expect(host.frames).toHaveLength(2));
+    await waitFor(() => expect(frameOf()?.getAttribute('src')).toBe('https://frame.test/2')); // minted and drawn, not only minted
     expect(frameOf()!.getAttribute('src')).toBe(host.frames[1]!.url);
   });
 
@@ -229,7 +229,7 @@ describe('focus into a preview that is not the picked one’s (E10)', () => {
     expect(shown()).toBe('Sidebar');
     const row = option('Tabs');
     act(() => row.focus());
-    await waitFor(() => expect(host.frames).toHaveLength(2));
+    await waitFor(() => expect(frameOf()?.getAttribute('src')).toBe('https://frame.test/2')); // minted and drawn, not only minted
     expect(shown()).toBe('Tabs');
     const frame = frameOf()!;
     await enter(row, frame);
@@ -284,7 +284,7 @@ describe('focus into a preview that is not the picked one’s (E10)', () => {
     act(() => option('Tabs').focus());
     await settle();
     see(true);
-    await waitFor(() => expect(host.frames).toHaveLength(2));
+    await waitFor(() => expect(frameOf()?.getAttribute('src')).toBe('https://frame.test/2')); // minted and drawn, not only minted
     const frame = frameOf()!;
     act(() => frame.focus());
     await settle();
@@ -304,7 +304,7 @@ describe('focus into a preview that is not the picked one’s (E10)', () => {
     render(<Consumer host={host} />);
     await waitFor(() => expect(host.frames).toHaveLength(1));
     act(() => option('Tabs').focus());
-    await waitFor(() => expect(host.frames).toHaveLength(2));
+    await waitFor(() => expect(frameOf()?.getAttribute('src')).toBe('https://frame.test/2')); // minted and drawn, not only minted
     const frame = frameOf()!;
     act(() => frame.focus());
     act(() => option('Tabs').focus());
