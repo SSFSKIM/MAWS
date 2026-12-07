@@ -2383,19 +2383,22 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(deliveredProblems(outcome, { asker: sess.sid }), 'a notice sent to S10, delivered at a time no earlier than the act').toEqual([]);
       expect(carried, 'a model request of the session’s carried the notice').toBeGreaterThan(0);
       const at = outcome!.delivery!.at!;
+      // the delivery alone has happened since the sending's step (the `--json` reads write nothing): the store holds none of it
+      expect((await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq, 'the store holds nothing of the delivery: its seq as when the sending was recorded').toBe(seq);
+      const task = await taskOf(scratch, id);
+      const who = task.askers[0]?.alias ?? BOARD_WORDS.session(task.askers[0]!.session);
+      const sentLines = taskCard(page(), id).locator('[data-task-event="person"] [data-task-sent]');
+      // the card's time in the renderer's zone (the app runs under step 28's second zone); `task show`'s below is the CLI's own
+      const zone = await page().evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+      await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, who, at, Date.now(), zone), { timeout: 15_000 });
+      // the text `show` last: from a terminal that is no session it writes a `seen` of what it printed (sminos's cmd_show,
+      // before B10), which moves the store's seq by one by design
       const shown = await shell(['task', 'show', id]);
       expect(shown.status, shown.stderr).toBe(0);
       put('39-show.txt', shown.stdout);
       expect(shown.stdout, '`sminos task show` says it was delivered, at the admission’s time').toContain(`delivered ${showTime(at)}`);
-      const task = await taskOf(scratch, id);
-      const who = task.askers[0]?.alias ?? BOARD_WORDS.session(task.askers[0]!.session);
-      const sentLines = taskCard(page(), id).locator('[data-task-event="person"] [data-task-sent]');
-      // the card's time in the renderer's zone (the app runs under step 28's second zone); `task show`'s above is the CLI's own
-      const zone = await page().evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-      await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, who, at, Date.now(), zone), { timeout: 15_000 });
-      expect((await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq, 'the store holds nothing of the delivery: its seq as when the sending was recorded').toBe(seq);
       await picture('39-delivered');
-      return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), carried, session: sess.sid };
+      return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), carried, session: sess.sid, seq: { sent: seq, afterShow: (await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq } };
     }, { b10Step: true });
     // every step ran and passed, each containment check among them held; a partial run's later steps never ran, so it
     // proves nothing and leaves the shared entry

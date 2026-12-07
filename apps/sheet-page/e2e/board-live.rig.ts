@@ -2256,17 +2256,20 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const frames = inbox.frames().filter((frame) => frame.includes(`sminos task show ${id}`));
       put('46-inbox.json', JSON.stringify({ frames: inbox.frames().length, naming: frames.length }, null, 2));
       expect(frames, 'one frame pushed to the stand-in’s inbox, naming the task').toHaveLength(1);
-      const shown = await shell(['task', 'show', id]);
-      expect(shown.status, shown.stderr).toBe(0);
-      put('46-show.txt', shown.stdout);
-      expect(shown.stdout, '`sminos task show` says it was delivered, at the receipt’s time').toContain(`delivered ${showTime(at)}`);
+      // the delivery alone has happened since the sending's step (the `--json` reads write nothing): the store holds none of it
+      expect((await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq, 'the store holds nothing of the delivery: its seq as when the sending was recorded').toBe(seq);
       const task = await taskOf(scratch, id);
       const sentLines = card(page, id).locator('[data-task-event="person"] [data-task-sent]');
       const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone); // the card's time in the page's zone
       await expect(sentLines.last(), 'the line under the comment (K68), as the board’s poll reads it').toHaveText(deliveredLine(BOARD_WORDS.delivered, whoOf(task), at, Date.now(), zone), { timeout: 15_000 });
-      expect((await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq, 'the store holds nothing of the delivery: its seq as when the sending was recorded').toBe(seq);
+      // the text `show` last: from a terminal that is no session it writes a `seen` of what it printed (sminos's cmd_show,
+      // before B10), which moves the store's seq by one by design
+      const shown = await shell(['task', 'show', id]);
+      expect(shown.status, shown.stderr).toBe(0);
+      put('46-show.txt', shown.stdout);
+      expect(shown.stdout, '`sminos task show` says it was delivered, at the receipt’s time').toContain(`delivered ${showTime(at)}`);
       await picture(page, '46-delivered');
-      return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), frames: inbox.frames().length };
+      return { set, task: id, key, delivery: outcome!.delivery, line: await sentLines.last().innerText(), frames: inbox.frames().length, seq: { sent: seq, afterShow: (await sminosJson<{ seq: number }>(scratch, ['task', 'list', '--json'])).seq } };
     }, { b10Step: true });
     expect(said.filter((text) => /error/i.test(text) && !/ERR_CONNECTION_REFUSED|WebSocket connection to .* failed|Failed to load resource/.test(text)), 'no console errors on the person’s tab beyond the daemon’s absences').toEqual([]);
   } catch (error) {
