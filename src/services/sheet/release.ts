@@ -128,28 +128,18 @@ async function installationsOver(deps: Pick<ReleaseLocateDeps, 'configHome' | 's
   return candidates.filter(({ id }) => enabled.get(id) === true || Array.isArray(enabled.get(id))).map(({ installPath }) => installPath);
 }
 
-/**
- * The settings the engine reads for a session in `cwd`, in its order, each with where it was read: the user's
- * (`<configHome>/settings.json`), the project's (`<cwd>/.claude/settings.json`), the local ones (the directory's, then
- * its git root's `settings.local.json`), then the managed ones (the managed directory's, each fragment a source of its
- * own). A file that cannot be read rejects (settingsFile); the managed ones are read as session-start-hooks.ts reads
- * them, and the MDM and server-managed policies not at all (docs/tech-debt-tracker.md).
- */
-export async function settingsSources(deps: { configHome: string; systemRoot?: string }, cwd: string | null): Promise<{ at: string; settings: unknown }[]> {
+// `enabledPlugins` as the engine merges it for a session in `cwd` (session-start-hooks.ts reads it the same way), the
+// later winning per plugin id: the user's settings, the project's (`<cwd>/.claude/settings.json`), the local ones (the
+// directory's, then its git root's `settings.local.json`), then the managed ones. A value of true or a list of version
+// constraints turns a plugin on. Kept in a Map of each source's own entries (the confirming review's E): an assignment
+// into an object would take a `__proto__` member for the object's prototype, and a plugin id would read an inherited value.
+async function enabledAt(deps: Pick<ReleaseLocateDeps, 'configHome' | 'systemRoot'>, cwd: string | null): Promise<Map<string, unknown>> {
   const root = cwd === null ? null : await canonicalGitRoot(cwd);
   const files = [join(deps.configHome, 'settings.json'), ...(cwd === null ? [] : [join(cwd, '.claude', 'settings.json'), join(cwd, '.claude', 'settings.local.json')]), ...(root === null ? [] : [join(root, '.claude', 'settings.local.json')])];
   const managedDir = deps.systemRoot === undefined ? managedSettingsDir() : join(deps.systemRoot, managedSettingsDir());
-  const read = await Promise.all([...new Set(files)].map(async (at) => ({ at, settings: await settingsFile(at) })));
-  return [...read, ...(await managedSettings(managedDir)).map((settings) => ({ at: managedDir, settings }))];
-}
-
-// `enabledPlugins` as the engine merges it for a session in `cwd` (session-start-hooks.ts reads it the same way), the
-// later winning per plugin id over settingsSources. A value of true or a list of version constraints turns a plugin on.
-// Kept in a Map of each source's own entries (the confirming review's E): an assignment into an object would take a
-// `__proto__` member for the object's prototype, and a plugin id would read an inherited value.
-async function enabledAt(deps: Pick<ReleaseLocateDeps, 'configHome' | 'systemRoot'>, cwd: string | null): Promise<Map<string, unknown>> {
+  const sources = [...(await Promise.all([...new Set(files)].map(settingsFile))), ...(await managedSettings(managedDir))];
   const enabled = new Map<string, unknown>();
-  for (const { settings: source } of await settingsSources(deps, cwd)) {
+  for (const source of sources) {
     if (!isObject(source) || !Object.hasOwn(source, 'enabledPlugins') || !isObject(source.enabledPlugins)) continue;
     for (const [id, on] of Object.entries(source.enabledPlugins)) enabled.set(id, on);
   }

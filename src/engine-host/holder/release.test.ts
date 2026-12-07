@@ -17,8 +17,7 @@ import { endableClientRef } from '@shared/ipc/client'; // perf-under-load M14
 import { FakeObserver } from './fake-observer';
 import { Gate } from './gate';
 import type { ReleaseTarget, ReleaseVerdict } from '../release-gate'; // MAWS #974
-import { adoptedSminosHome, type AdoptedHome, type AdoptedHomeFacts, type AdoptedHomeSources } from '../adopted-home'; // MAWS #1131
-import { releaseHome } from '../../services/sheet/release'; // MAWS #1131
+import { adoptedSminosHome, type AdoptedEngine, type AdoptedHome } from '../adopted-home'; // MAWS #1131
 
 const IDLE_MS = 300;
 const SILENCE_MS = 200;
@@ -58,7 +57,7 @@ const until = async (check: () => boolean, what: string, ms = 3_000) => {
 };
 const proc = (pid: number, ppid: number, command: string, stat = 'S') => `${pid} ${ppid} 1024 ${stat} ${command}`;
 
-async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void; adopted?: boolean | { env?: Record<string, string>; cwd?: string } /* MAWS #974: an adopted launch whose arguments name no sminos home; MAWS #1131: its environment and directory */; adoptedHome?: (facts: AdoptedHomeFacts) => Promise<AdoptedHome> /* MAWS #1131 */ } = {}) {
+async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void; adopted?: boolean /* MAWS #974: an adopted launch whose arguments name no sminos home */; adoptedHome?: (engine: AdoptedEngine) => Promise<AdoptedHome> /* MAWS #1131 */ } = {}) {
   const logs: string[] = [];
   const table = new ProcessTable({ ps: opts.ps ?? (async () => tree.join('\n')), psSync: opts.psSync, sampleMs: 60_000, gate, log: (line) => void logs.push(line), ...(opts.attentionGraceMs !== undefined && { attentionGraceMs: opts.attentionGraceMs }), ...(opts.releaseAsk && { releaseAsk: opts.releaseAsk }), ...(opts.releaseEnd && { releaseEnd: opts.releaseEnd }), ...(opts.adoptedHome && { adoptedHome: opts.adoptedHome }) });
   tables.push(table);
@@ -69,7 +68,7 @@ async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<
       transport: { pid: ENGINE + i, ...(opts.hosted && { holder: { pid: 4100 + i, holderId: `L-${name}`, fence: 1 } }) }, // P5 O16 M3b fix wave 1: under a session host
       responder: handshakeResponder({ end_session: () => null, mcp_status: () => ({ response: { mcpServers: servers } }) }),
       session: opts.store ? { store: opts.store } : {},
-      ...(opts.adopted && { plan: { environmentRebuilt: true as const, ...(opts.adopted !== true && opts.adopted) } }),
+      ...(opts.adopted && { plan: { environmentRebuilt: true as const } }),
     });
     table.reserve(name as AppSessionId, () => x.session);
     return [name, x];
@@ -654,9 +653,10 @@ describe('the SIGTERM under the lease, through the table (D70)', () => {
 });
 
 // MAWS #974: the idle release asks sminos (`sminos release <id>`, release-gate.ts) before it hands the row to its reap
-const KEPT: ReleaseVerdict = { stop: false, marked: false, why: 'sminos refused `release` (exit 1)' };
-const MARKED: ReleaseVerdict = { stop: true, marked: true, why: null };
-const NO_RECORD: ReleaseVerdict = { stop: true, marked: false, why: null }; // exit 4, or no sminos anywhere it could have loaded one from
+const KEPT: ReleaseVerdict = { stop: false, marked: false, answered: true, why: 'sminos refused `release` (exit 1)' };
+const MARKED: ReleaseVerdict = { stop: true, marked: true, answered: true, why: null };
+const NO_RECORD: ReleaseVerdict = { stop: true, marked: false, answered: true, why: null }; // exit 4
+const NONE_FOUND: ReleaseVerdict = { stop: true, marked: false, answered: false, why: null }; // no sminos anywhere it could have loaded one from
 describe('the idle release asks sminos first', () => {
   it('a release sminos does not accept leaves the session running, and is asked again an idle time later', async () => {
     const asked: ReleaseTarget[] = [];
@@ -778,71 +778,90 @@ describe('the idle release asks sminos first', () => {
   });
 
   // MAWS #1131 (adopted-home.ts): an adopted engine whose launch names no sminos home (one launched before Landing 4) is
-  // proven to be in sminos's default home where nothing could have named another and MAWS uses that home too; then it
-  // is asked there as any other. Unproven, it is kept running and not asked, since a mark at the wrong home proves nothing.
-  const DEFAULT_HOME = '/Users/x/.claude/sminos';
+  // proven to be in the home MAWS uses only by its own sminos bridge's record there, naming its pid; then it is asked
+  // there as any other, and stops only on a command's answer. Unproven, it is kept running and not asked.
   const adoptedScene = () => {
-    const config = join(root, 'config');
-    const work = join(root, 'work');
-    mkdirSync(config, { recursive: true });
-    mkdirSync(work, { recursive: true });
-    const proofs: AdoptedHomeFacts[] = [];
-    const prover = (over: Partial<AdoptedHomeSources> = {}) => (facts: AdoptedHomeFacts) => (proofs.push(facts), adoptedSminosHome(facts, { mawsHome: DEFAULT_HOME, defaultHome: DEFAULT_HOME, configHome: config, systemRoot: root, ...over }));
-    return { config, work, proofs, prover };
+    const home = join(root, 'sminos');
+    mkdirSync(join(home, 'bridge'), { recursive: true });
+    const proofs: AdoptedEngine[] = [];
+    const adoptedHome = (engine: AdoptedEngine) => (proofs.push(engine), adoptedSminosHome(engine, home));
+    // what sminos's bridge writes as it starts under the engine (sminos_bridge.py `parent_path`)
+    const bridgeRecord = (engineSessionId: string, content: unknown) => writeFileSync(join(home, 'bridge', `${engineSessionId}.parent`), typeof content === 'string' ? content : JSON.stringify(content));
+    const ofPid = (pid: number) => ({ record: `/Users/x/.claude/sessions/${pid}.json`, child: 9000 + pid });
+    return { home, proofs, adoptedHome, bridgeRecord, ofPid };
   };
+  const keptLines = (logs: string[]) => logs.filter((line) => line.startsWith('idle release of a: kept running: it was adopted'));
 
-  it('an adopted engine with no sminos home named anywhere is asked at sminos\'s default home and released, on a mark and on no record', async () => {
-    const { work, prover } = adoptedScene();
+  it('an adopted engine whose bridge record in MAWS\'s home names its pid is asked there and released, on a mark and on no record', async () => {
+    const { home, adoptedHome, bridgeRecord, ofPid } = adoptedScene();
     const asked: ReleaseTarget[] = [];
-    const { table, s, logs } = await rows(['a', 'b'], { adopted: { cwd: work }, adoptedHome: prover(), releaseAsk: async (target) => (asked.push(target), target.appSessionId === 'a' ? MARKED : NO_RECORD) });
+    const { table, s, logs } = await rows(['a', 'b'], { adopted: true, adoptedHome, releaseAsk: async (target) => (asked.push(target), target.appSessionId === 'a' ? MARKED : NO_RECORD) });
+    for (const x of [s.a!, s.b!]) bridgeRecord(engineIdOf(x), ofPid(x.session.pid!));
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await until(() => releasing(s.a!) && releasing(s.b!), 'both released');
     expect(asked).toHaveLength(2);
-    expect(asked).toEqual(expect.arrayContaining([expect.objectContaining({ appSessionId: 'a', home: DEFAULT_HOME }), expect.objectContaining({ appSessionId: 'b', home: DEFAULT_HOME })]));
-    expect(logs).toContain(`a: adopted with no sminos home in its launch; its home is proven to be ${DEFAULT_HOME}`);
+    expect(asked).toEqual(expect.arrayContaining([expect.objectContaining({ appSessionId: 'a', home }), expect.objectContaining({ appSessionId: 'b', home })]));
+    expect(logs).toContain(`a: adopted with no sminos home in its launch; its engine's sminos bridge is in ${home}`);
   });
 
-  const unproven: [string, (scene: ReturnType<typeof adoptedScene>) => { adopted: { env?: Record<string, string>; cwd: string }; over?: Partial<AdoptedHomeSources> }, RegExp][] = [
-    ['SMINOS_HOME among its environment\'s names', ({ work }) => ({ adopted: { cwd: work, env: { PATH: '/usr/bin', SMINOS_HOME: '/elsewhere' } } }), /SMINOS_HOME is named in its environment$/],
-    ['DAEMON_HOME among them', ({ work }) => ({ adopted: { cwd: work, env: { PATH: '/usr/bin', DAEMON_HOME: '/elsewhere' } } }), /DAEMON_HOME is named in its environment$/],
-    ['a settings file\'s env naming SMINOS_HOME', ({ work, config }) => (writeFileSync(join(config, 'settings.json'), JSON.stringify({ env: { SMINOS_HOME: '/elsewhere' } })), { adopted: { cwd: work } }), /SMINOS_HOME is named in the settings at .*config\/settings\.json$/],
-    ['a custom home MAWS uses (a shell SMINOS_HOME)', ({ work }) => ({ adopted: { cwd: work }, over: { mawsHome: releaseHome({}, { SMINOS_HOME: join(root, 'custom') }) } }), /the home MAWS uses \(.*custom\) is not sminos's default/],
-    ['a settings file that cannot be read', ({ work }) => (mkdirSync(join(work, '.claude', 'settings.json'), { recursive: true }), { adopted: { cwd: work } }), /a settings file could not be read/],
+  const unproven: [string, (scene: ReturnType<typeof adoptedScene>, x: Row) => void, RegExp][] = [
+    ['no bridge record', () => {}, /no sminos bridge record at .*\.parent$/],
+    ['a bridge record naming another pid', ({ bridgeRecord, ofPid }, x) => bridgeRecord(engineIdOf(x), ofPid(x.session.pid! + 1)), /names the engine record .*, not pid \d+'s$/],
+    ['a bridge record that is not JSON', ({ bridgeRecord }, x) => bridgeRecord(engineIdOf(x), '{"record":'), /\.parent is not JSON$/],
   ];
   it.each(unproven)('an adopted engine is kept running and not asked, its home proven once, with %s', async (_, setup, why) => {
     const scene = adoptedScene();
-    const { adopted, over } = setup(scene);
     const asked: ReleaseTarget[] = [];
-    const { table, s, logs } = await rows(['a'], { adopted, adoptedHome: scene.prover(over), releaseAsk: async (target) => (asked.push(target), MARKED) });
-    const kept = () => logs.filter((line) => line.startsWith('idle release of a: kept running: it was adopted, and its sminos home is not known: '));
+    const { table, s, logs } = await rows(['a'], { adopted: true, adoptedHome: scene.adoptedHome, releaseAsk: async (target) => (asked.push(target), MARKED) });
+    setup(scene, s.a!);
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await until(() => kept().length === 2, 'kept at two idle dues', IDLE_MS * 4);
-    expect(kept()[0]).toMatch(why);
-    expect(scene.proofs).toHaveLength(1);
+    await until(() => keptLines(logs).length === 2, 'kept at two idle dues', IDLE_MS * 4);
+    expect(keptLines(logs)[0]).toMatch(/^idle release of a: kept running: it was adopted, and its sminos home is not known: /);
+    expect(keptLines(logs)[0]).toMatch(why);
+    expect(scene.proofs).toEqual([{ engineSessionId: engineIdOf(s.a!), pid: s.a!.session.pid }]);
     expect(asked).toEqual([]);
     expect(releasing(s.a!)).toBe(false);
   });
 
-  it('proves an adopted engine\'s home once for each engine session: a new one (a /clear) is proven again', async () => {
-    const { work, proofs, prover } = adoptedScene();
-    const { table, s, logs } = await rows(['a'], { adopted: { cwd: work, env: { PATH: '/usr/bin', DAEMON_HOME: '/elsewhere' } }, adoptedHome: prover(), releaseAsk: async () => MARKED });
-    const kept = () => logs.filter((line) => line.startsWith('idle release of a: kept running: it was adopted'));
+  it('an adopted engine whose home is proven is kept running where no sminos command is found to answer, and asked again an idle time later', async () => {
+    const { adoptedHome, bridgeRecord, ofPid } = adoptedScene();
+    const asked: ReleaseTarget[] = [];
+    const { table, s, logs } = await rows(['a'], { adopted: true, adoptedHome, releaseAsk: async (target) => (asked.push(target), NONE_FOUND) });
+    bridgeRecord(engineIdOf(s.a!), ofPid(s.a!.session.pid!));
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await until(() => kept().length === 2, 'kept at two idle dues', IDLE_MS * 4);
+    await until(() => asked.length === 2, 'asked again an idle time later', IDLE_MS * 4);
+    expect(releasing(s.a!)).toBe(false);
+    expect(logs).toContain('idle release of a: kept running: it was adopted, and no sminos command answered `release` for it');
+    const own = await rows(['b'], { releaseAsk: async () => NONE_FOUND });
+    own.table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => releasing(own.s.b!), 'a launch of this host\'s released as before, with no command found', IDLE_MS * 4);
+  });
+
+  it('proves an adopted engine\'s home once for each engine session: a new one (a /clear) needs a bridge record of its own', async () => {
+    const { proofs, adoptedHome, bridgeRecord, ofPid } = adoptedScene();
+    const asked: ReleaseTarget[] = [];
+    const { table, s, logs } = await rows(['a'], { adopted: true, adoptedHome, releaseAsk: async (target) => (asked.push(target), KEPT) });
+    bridgeRecord(engineIdOf(s.a!), ofPid(s.a!.session.pid!));
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => asked.length === 2, 'asked at two idle dues', IDLE_MS * 4);
     expect(proofs).toHaveLength(1);
+    const first = engineIdOf(s.a!);
     const cleared = `${PINNED.slice(0, -1)}9`;
     s.a!.transport.push({ type: 'system', subtype: 'init', cwd: '/w', session_id: cleared, tools: [], mcp_servers: [], model: 'm', permissionMode: 'auto', slash_commands: [], claude_code_version: '2.1.283', output_style: 'default', uuid: 'i-clear' });
     s.a!.transport.push({ type: 'result', subtype: 'success', session_id: cleared, is_error: false, duration_ms: 1, num_turns: 0, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed' });
     await until(() => engineIdOf(s.a!) === cleared, 'the new engine session');
-    await until(() => proofs.length === 2, 'its proof', IDLE_MS * 4);
+    await until(() => keptLines(logs).some((line) => line.endsWith(`no sminos bridge record at ${join(root, 'sminos', 'bridge', `${cleared}.parent`)}`)), 'the new one kept', IDLE_MS * 4);
+    expect(proofs.map((p) => p.engineSessionId)).toEqual([first, cleared]);
+    expect(asked.every((t) => t.engineSessionId === first), 'the new engine session is not asked').toBe(true);
+    expect(releasing(s.a!)).toBe(false);
   });
 
   it('the budget still marks an adopted engine whose home is not proven, with the best-known home, and stops it', async () => {
-    const { work, prover } = adoptedScene();
+    const { adoptedHome } = adoptedScene();
     const asked: ReleaseTarget[] = [];
-    const { table, s, logs } = await rows(['a'], { adopted: { cwd: work, env: { PATH: '/usr/bin', SMINOS_HOME: '/elsewhere' } }, adoptedHome: prover(), releaseAsk: async (target) => (asked.push(target), MARKED) });
+    const { table, s, logs } = await rows(['a'], { adopted: true, adoptedHome, releaseAsk: async (target) => (asked.push(target), MARKED) });
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await until(() => logs.some((line) => line.startsWith('idle release of a: kept running: it was adopted')), 'kept by the idle release');
+    await until(() => keptLines(logs).length > 0, 'kept by the idle release');
     table.setIdleRelease({ idleMs: null, active: false });
     tree = [proc(ENGINE, 1, 'claude')];
     table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });

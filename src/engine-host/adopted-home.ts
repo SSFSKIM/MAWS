@@ -1,59 +1,48 @@
 // MAWS #1131 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-61): the sminos home of an adopted engine
-// whose launch names none, which is any engine launched before Landing 4 (launch.ts `launchSminosHome`). sminos takes its
-// home by its own rule (services/lane-a/discovery.ts `sminosHome`): SMINOS_HOME, else DAEMON_HOME, else
-// `~/.claude/sminos`. Such an engine is proven to be in that default home only where no source could have named
-// another, and only where it is the home MAWS uses, which its held reader watches:
-//
-// 1. its environment had neither variable: the spawn row records the exact names of the environment it was spawned
-//    with (its values are never journaled), so a name's absence is proof;
-// 2. its launch's `--settings` env names neither (launch.ts `launchHomeKeys`);
-// 3. no settings file the engine reads for its directory names either in its `env` (services/sheet/release.ts
-//    `settingsSources`; the MDM and server-managed policies are not read, docs/tech-debt-tracker.md);
-// 4. the home MAWS uses (services/sheet/release.ts `releaseHome`) is that default home.
-//
-// Anything else, a source that cannot be read included, leaves the home unknown, and the idle release keeps the engine
-// running (process-table.ts `idleDue`). A `release` that marks a session id proves a record with that id is in the home
-// asked, not that the live engine registered there, so asking alone proves nothing (the review of #1131's first round).
-import { launchHomeKeys, SMINOS_HOME_KEYS } from './launch';
-import { settingsSources } from '../services/sheet/release';
+// whose launch names none, which is any engine launched before Landing 4 (launch.ts `launchSminosHome`), proven by what
+// the running engine's own sminos wrote, never inferred from configuration (which may have changed since it registered).
+// sminos's bridge, a child of the engine that inherits its environment, writes `<home>/bridge/<engine session id>.parent`
+// as it starts, beside its socket, naming its parent's engine record: `{"record": "<config dir>/sessions/<engine
+// pid>.json", "child": <its own pid>}` (doperpowers `sminos/skills/sminos/scripts/sminos_bridge.py`, `parent_path`; it
+// removes the file as it exits). One in the home MAWS uses, under the session's engine session id, whose record is the
+// adopted engine's pid's, says this running process loaded sminos with that home. Anything else leaves the home
+// unknown: no such file, one that cannot be read or is not JSON, one that names no record, or another pid's.
+import { basename, join } from 'node:path';
+import { readBoundedFile } from '../services/fs/bounded-file';
 
-export interface AdoptedHomeFacts {
-  envKeys: readonly string[] | null; // the names of the engine's environment as it was spawned; null: not recorded
-  args: readonly string[]; // its launch's argument list
-  cwd: string; // the directory it was launched in, whose project and local settings it reads
-}
+export const BRIDGE_PARENT_MAX_BYTES = 64 * 1024; // a record path and a pid
 
-export interface AdoptedHomeSources {
-  mawsHome: string | null; // the home MAWS uses (releaseHome); null where it has none (a test runner's)
-  defaultHome: string; // sminos's default: `<account home>/.claude/sminos`
-  configHome: string; // the engine's config home, whose `settings.json` is the user's
-  systemRoot?: string; // the tests' seam for the managed settings (release.ts)
+/** The adopted engine the proof is for: its engine session id and its process. */
+export interface AdoptedEngine {
+  engineSessionId: string;
+  pid: number;
 }
 
 /** The proven home, or what kept it from being proven, for the caller's log. */
 export type AdoptedHome = { home: string } | { kept: string };
 
-export async function adoptedSminosHome(facts: AdoptedHomeFacts, sources: AdoptedHomeSources): Promise<AdoptedHome> {
-  if (facts.envKeys === null) return { kept: 'the names of its environment were not recorded' };
-  const envKeys = facts.envKeys;
-  const inEnvironment = SMINOS_HOME_KEYS.find((key) => envKeys.includes(key));
-  if (inEnvironment !== undefined) return { kept: `${inEnvironment} is named in its environment` };
-  const inLaunch = launchHomeKeys(facts.args);
-  if (inLaunch === null) return { kept: 'its launch\'s settings could not be read' };
-  if (inLaunch.length > 0) return { kept: `${inLaunch[0]} is named in its launch's settings` };
-  if (sources.mawsHome !== sources.defaultHome) return { kept: `the home MAWS uses (${sources.mawsHome ?? 'none'}) is not sminos's default (${sources.defaultHome})` };
-  let read: Awaited<ReturnType<typeof settingsSources>>;
-  try {
-    read = await settingsSources(sources, facts.cwd);
-  } catch (error) {
-    return { kept: `a settings file could not be read (${error instanceof Error ? error.message : String(error)})` };
-  }
-  for (const { at, settings } of read) {
-    const env = isObject(settings) && Object.hasOwn(settings, 'env') ? settings.env : null;
-    const named = isObject(env) ? SMINOS_HOME_KEYS.find((key) => Object.hasOwn(env, key)) : undefined;
-    if (named !== undefined) return { kept: `${named} is named in the settings at ${at}` };
-  }
-  return { home: sources.defaultHome };
-}
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i; // sminos's own rule for a bridge's name
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** Whether `home` (the one MAWS uses; null: none) holds the bridge record of this running engine; never rejects. */
+export async function adoptedSminosHome(engine: AdoptedEngine, home: string | null): Promise<AdoptedHome> {
+  if (home === null) return { kept: 'MAWS uses no sminos home' };
+  if (!SESSION_ID.test(engine.engineSessionId)) return { kept: `its engine session id ${engine.engineSessionId} is not one sminos names a bridge by` };
+  const path = join(home, 'bridge', `${engine.engineSessionId}.parent`);
+  let text: string;
+  try {
+    text = await readBoundedFile(path, { maxBytes: BRIDGE_PARENT_MAX_BYTES, noLink: true, ownOnly: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kept: `no sminos bridge record at ${path}` };
+    return { kept: `${path} could not be read (${error instanceof Error ? error.message : String(error)})` };
+  }
+  let parent: unknown;
+  try {
+    parent = JSON.parse(text);
+  } catch {
+    return { kept: `${path} is not JSON` };
+  }
+  const record = typeof parent === 'object' && parent !== null && !Array.isArray(parent) && Object.hasOwn(parent, 'record') ? (parent as { record: unknown }).record : undefined;
+  if (typeof record !== 'string') return { kept: `${path} names no engine record` };
+  if (basename(record) !== `${engine.pid}.json`) return { kept: `${path} names the engine record ${record}, not pid ${engine.pid}'s` };
+  return { home };
+}

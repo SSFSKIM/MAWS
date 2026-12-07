@@ -59,7 +59,7 @@ import type { BudgetState } from '@shared/ipc/schema/engine';
 import type { ClientRef } from '@shared/ipc/client'; // P5 O2 M2
 import { defaultBudgetKiB, evaluate, EXITED_ROWS_MAX, type BudgetPolicy, type BudgetVerdict } from './budget';
 import type { ReleaseTarget, ReleaseVerdict } from './release-gate'; // MAWS #974
-import type { AdoptedHome, AdoptedHomeFacts } from './adopted-home'; // MAWS #1131
+import type { AdoptedEngine, AdoptedHome } from './adopted-home'; // MAWS #1131
 import { IdleRelease, type IdleReleasePolicy, type InterestAttention } from './idle-release'; // P5 O2 M2; M14: InterestAttention
 import type { LiveRow } from './live-ledger'; // E10
 import type { EngineSession } from './session';
@@ -206,9 +206,10 @@ export class ProcessTable {
   private readonly releaseAsk: ((target: ReleaseTarget) => Promise<ReleaseVerdict>) | null;
   private readonly releaseEnd: ((target: ReleaseTarget) => void) | null;
   private readonly asking = new WeakMap<EngineSession, { target: ReleaseTarget; verdict: Promise<ReleaseVerdict> }>();
-  // MAWS #1131 (adopted-home.ts): the proof of the sminos home of an adopted row whose launch names none, and each such
-  // row's proof, made once for each engine session it runs (a new one registers with sminos again)
-  private readonly adoptedHome: ((facts: AdoptedHomeFacts) => Promise<AdoptedHome>) | null;
+  // MAWS #1131 (adopted-home.ts): the proof of the sminos home of an adopted row whose launch names none, its engine's
+  // bridge record in the home MAWS uses, and each such row's proof, made once for each engine session it runs (a new one
+  // has a bridge record of its own)
+  private readonly adoptedHome: ((engine: AdoptedEngine) => Promise<AdoptedHome>) | null;
   private readonly homeProofs = new WeakMap<EngineSession, { engineSessionId: string | null; proof: Promise<AdoptedHome>; settled: AdoptedHome | null }>();
   private readonly psSync: () => string;
   private lastPs = '';
@@ -223,7 +224,7 @@ export class ProcessTable {
 
   // O16 M5: `gate`, the engine host's (absent: no observer, ever); `psSync`, the reap's step's tree read (by default `ps`
   // itself, or, when a test injects the sampler's `ps`, that sampler's last output: the test's process world)
-  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void /* MAWS #974 */; adoptedHome?: (facts: AdoptedHomeFacts) => Promise<AdoptedHome> /* MAWS #1131 */ } = {}) {
+  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void /* MAWS #974 */; adoptedHome?: (engine: AdoptedEngine) => Promise<AdoptedHome> /* MAWS #1131 */ } = {}) {
     this.ps = opts.ps ?? census;
     // perf-under-load M10: a test's injected `ps` is its whole process world, census and detail alike
     this.psDetail = opts.psDetail ?? (opts.ps ? null : readDetail);
@@ -686,15 +687,18 @@ export class ProcessTable {
   // everything again, as at any due, that engine session too, up to its step (the L4 panel's scalpel-1#1). An answer that keeps it running starts its clock again, so it is asked once more an
   // idle time later. A reap that does not take the row (another, the budget's, under way) leaves the clock started again
   // too, as the idle release's own `false` would.
-  // MAWS #1131: an adopted row whose launch names no sminos home has that home proven first (adopted-home.ts, `proveHome`),
-  // and is asked there as any other row; one whose home is not proven is kept running, its clock started again, since
-  // a mark at a home it did not register in proves nothing, and a message to it would then wait where nothing reads.
+  // MAWS #1131: an adopted row whose launch names no sminos home has that home proven first, by its engine's own bridge
+  // record (adopted-home.ts, `proveHome`), and is asked there as any other row, except that it stops only on a command's
+  // answer (exit 0 or 4): no command found proves nothing of a home it was never named. One whose home is not proven is
+  // kept running and not asked, its clock started again: a mark at a home it did not register in proves nothing, and a
+  // message to it would then wait where nothing reads.
   private idleDue(session: EngineSession): boolean {
     const reap = this.reapOf(session);
     if (reap === undefined) return false;
     if (this.releaseAsk === null) return reap.due('idle');
     if (this.releasing === session) return false; // the budget's ask is under way
-    if (this.homeOf(session) !== 'unknown') return (this.idleAsk(session, reap), true);
+    const adopted = session.sminosHome() === 'unknown';
+    if (this.homeOf(session) !== 'unknown') return (this.idleAsk(session, reap, adopted), true);
     const id = session.status().appSessionId;
     void this.proveHome(session).then((proof) => {
       if (this.reapOf(session) !== reap || !this.idle.handing(session)) return;
@@ -702,20 +706,23 @@ export class ProcessTable {
       if ('kept' in proof) this.log(`idle release of ${id}: kept running: it was adopted, and its sminos home is not known: ${proof.kept}`);
       else if (!proven) this.log(`idle release of ${id}: kept running: it moved on to another engine session while its sminos home was proven`);
       if (!proven || this.releasing === session) return void this.idle.restart(session);
-      this.idleAsk(session, reap);
+      this.idleAsk(session, reap, true);
     });
     return true;
   }
 
-  // MAWS #974: the idle release's ask (idleDue), and the row handed to its reap on an answer that lets it stop
-  private idleAsk(session: EngineSession, reap: Reap): void {
+  // MAWS #974: the idle release's ask (idleDue), and the row handed to its reap on an answer that lets it stop; MAWS
+  // #1131: for an adopted row whose home was proven (`adopted`), only a command's answer lets it stop
+  private idleAsk(session: EngineSession, reap: Reap, adopted: boolean): void {
     const { target, verdict } = this.askRelease(session);
     void verdict.then((answer) => {
       if (this.reapOf(session) !== reap || !this.idle.handing(session)) return;
       const moved = session.status().engineSessionId !== target.engineSessionId;
-      if (!answer.stop) this.log(`idle release of ${target.appSessionId}: kept running: ${answer.why ?? 'sminos did not accept it'}`);
+      const unanswered = adopted && answer.stop && !answer.answered;
+      if (unanswered) this.log(`idle release of ${target.appSessionId}: kept running: it was adopted, and no sminos command answered \`release\` for it`);
+      else if (!answer.stop) this.log(`idle release of ${target.appSessionId}: kept running: ${answer.why ?? 'sminos did not accept it'}`);
       else if (moved) this.log(`idle release of ${target.appSessionId}: kept running: it moved on from engine session ${target.engineSessionId} while sminos answered`);
-      if (!answer.stop || moved) return void this.idle.restart(session);
+      if (unanswered || !answer.stop || moved) return void this.idle.restart(session);
       // the due time read again: a turn during the call, or a raised idle time, puts it back on its clock
       if (!this.idle.stillDue(session)) return;
       if (!reap.due('idle', target.engineSessionId) && this.idle.handing(session)) this.idle.restart(session);
@@ -738,13 +745,18 @@ export class ProcessTable {
     const held = this.homeProofs.get(session);
     if (held !== undefined && held.engineSessionId === engineSessionId) return held.proof;
     const prove = this.adoptedHome;
-    const made: Promise<AdoptedHome> = prove === null ? Promise.resolve({ kept: 'nothing here proves it' }) : Promise.resolve(session.sminosHomeFacts()).then(prove);
+    const pid = session.pid;
+    const made: Promise<AdoptedHome> =
+      prove === null ? Promise.resolve({ kept: 'nothing here proves it' })
+      : engineSessionId === null ? Promise.resolve({ kept: 'it has no engine session id' })
+      : pid === null ? Promise.resolve({ kept: 'its engine\'s pid is not known' })
+      : Promise.resolve({ engineSessionId, pid }).then(prove);
     const entry = {
       engineSessionId,
       settled: null as AdoptedHome | null,
       proof: made.catch((error: unknown): AdoptedHome => ({ kept: `it could not be proven (${error instanceof Error ? error.message : String(error)})` })).then((proof) => {
         entry.settled = proof;
-        if ('home' in proof) this.log(`${session.status().appSessionId}: adopted with no sminos home in its launch; its home is proven to be ${proof.home}`);
+        if ('home' in proof) this.log(`${session.status().appSessionId}: adopted with no sminos home in its launch; its engine's sminos bridge is in ${proof.home}`);
         return proof;
       }),
     };
@@ -784,7 +796,7 @@ export class ProcessTable {
     const status = session.status();
     const home = this.homeOf(session); // MAWS #1131
     const target: ReleaseTarget = { appSessionId: status.appSessionId, engineSessionId: status.engineSessionId, sminosRoots: session.sminosRoots(), cwd: status.cwd, home: home === 'unknown' ? null : home }; // the budget's best-known home where it is not known
-    const verdict = this.releaseAsk!(target).catch((error: unknown): ReleaseVerdict => ({ stop: false, marked: false, why: `the ask failed: ${error instanceof Error ? error.message : String(error)}` }));
+    const verdict = this.releaseAsk!(target).catch((error: unknown): ReleaseVerdict => ({ stop: false, marked: false, answered: false, why: `the ask failed: ${error instanceof Error ? error.message : String(error)}` }));
     const asked = { target, verdict };
     this.asking.set(session, asked);
     void verdict.then(() => {

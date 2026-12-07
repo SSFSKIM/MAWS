@@ -8,7 +8,6 @@ import { GATEWAY_KEYS } from '@shared/engine/route'; // P5 O7 M9
 import { FULL_MAWS_TOOL_SET, withArtifacts, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import {
   buildLaunch,
-  launchHomeKeys,
   launchSminosHome,
   CHARTER_PIN,
   ENGINE_FLAGS,
@@ -718,16 +717,6 @@ describe('the sminos home on every launch (MAWS #974)', () => {
     expect(launchSminosHome(sheet.args)).toBe(own);
     expect(sheet.env.MAWS_QUESTION_SHEET).toBeDefined();
     expect(launchSminosHome(buildLaunch(spec({ sessionId: null }), CAPTURED, OPTS).args)).toBeNull();
-  });
-
-  // MAWS #1131: an adopted engine's home is proven only where its launch's settings name neither of sminos's variables
-  it('reads which of sminos’s home variables the launch’s settings name, whatever their values', () => {
-    expect(launchHomeKeys(buildLaunch(spec({ sessionId: null }), CAPTURED, OPTS).args)).toEqual([]);
-    expect(launchHomeKeys(buildLaunch(spec({ sessionId: null }), CAPTURED, { ...OPTS, sminosHome: '/scratch/sminos' }).args)).toEqual(['SMINOS_HOME']);
-    expect(launchHomeKeys(buildLaunch(spec({ sessionId: null, extraSettings: { env: { DAEMON_HOME: '' } } }), CAPTURED, OPTS).args)).toEqual(['DAEMON_HOME']);
-    expect(launchHomeKeys(['--model', 'x'])).toEqual([]);
-    expect(launchHomeKeys(['--settings', '/etc/claude/settings.json']), 'a settings file’s path is not read here').toBeNull();
-    expect(launchHomeKeys(['--settings']), 'no value').toBeNull();
   });
 });
 
