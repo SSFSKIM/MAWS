@@ -142,6 +142,7 @@
     // P2-F F-E: test/support/live-turns.test.ts runs the live specs' wait for a submitted turn
     "e2e/support/live-turns.ts",
     "e2e/support/model-stub.ts", // the question sheet's C5 M6: the stand-in's forward under a cap, held by test/support/model-stub.test.ts
+    "e2e/support/sheet-live-c9.ts", // the question sheet's C9 M8: the live scenes' setup and record readers, held by test/support/sheet-live-c9.test.ts
     // P3-C M9: test/support/text-run.test.ts runs the LibreOffice compare's text matcher
     "e2e/support/text-run.ts",
     // P3-C M10: test/support/live-lifecycle.test.ts runs the live runs' end (the stop, the cleanup, the engine's survival, the spend)
