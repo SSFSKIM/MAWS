@@ -69,7 +69,7 @@ import { catalogueKey, effectiveBaseUrl, ModelsCache, modelsKey } from './models
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
 // C10 end
 // E8 start
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { ReloadPluginsResponse } from '@shared/wire/control';
 import { availableOf, installedOf, listing, marketplacesOf, nameCheckOutcome /* UX wave U11g */ } from './plugins/cli-result';
@@ -94,7 +94,8 @@ import type { DatasetRefreshRequests } from './connectors/dataset-requests'; // 
 import { rendererMcpStatus } from './mcp-status'; // P3-H
 import { PrestartHost } from './prestart-host'; // ticket 851, M2
 import { releaseGate, type ReleaseTarget } from './release-gate'; // MAWS #974
-import { locateReleaseCli } from '../services/sheet/release'; // MAWS #974
+import { locateReleaseCli, releaseHome } from '../services/sheet/release'; // MAWS #974; MAWS #1131: releaseHome
+import { adoptedSminosHome, type AdoptedHomeFacts } from './adopted-home'; // MAWS #1131
 import { startReleaseEnder } from '../services/sessions/release-end'; // MAWS #974: an archive's end of a late mark
 import { claudeConfigDir } from '@shared/engine/config-dir'; // MAWS #974
 import type { Stage } from './prestart'; // ticket 851, M2
@@ -287,11 +288,17 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     return locateReleaseCli({ env: process.env, shell, configHome: claudeConfigDir(shell, shell.HOME || homedir()), roots, cwd, home });
   };
   const releaseAsk = releaseGate({ locate: (target) => locateFor({ roots: target.sminosRoots, cwd: target.cwd, home: target.home }) });
+  // MAWS #1131: an adopted engine whose launch names no sminos home is proven to be in sminos's default one, or not
+  // (adopted-home.ts), against the home MAWS uses (the held reader's) and the settings under the login shell's config home
+  const adoptedHome = async (facts: AdoptedHomeFacts) => {
+    const shell = await (deps.captureEnv ?? (() => captureShellEnvironment()))();
+    return adoptedSminosHome(facts, { mawsHome: releaseHome(process.env, shell), defaultHome: join(userInfo().homedir, '.claude', 'sminos'), configHome: claudeConfigDir(shell, shell.HOME || homedir()) });
+  };
   const lateEnds = startReleaseEnder({ locate: (target) => locateFor({ roots: target.roots ?? null, cwd: target.cwd, home: target.home ?? null }), log: (line) => log(line) });
   const releaseEnd = (target: ReleaseTarget) => {
     if (target.engineSessionId !== null) lateEnds.end({ session: target.engineSessionId, cwd: target.cwd, roots: target.sminosRoots, home: target.home });
   };
-  const table = deps.table ?? new ProcessTable({ gate: deps.gate, releaseAsk, releaseEnd }); // O16 M5: the gate; MAWS #974: sminos's
+  const table = deps.table ?? new ProcessTable({ gate: deps.gate, releaseAsk, releaseEnd, adoptedHome }); // O16 M5: the gate; MAWS #974: sminos's; MAWS #1131
   const store = deps.store ?? new FileSessionStateStore(deps.userData);
   // the question sheet's C5, M4 (§V): the table of what each session's sheet shows owed, and the Stops' holds, one for
   // the engine host beside the process table; each launch's and adoption's ringer reads it

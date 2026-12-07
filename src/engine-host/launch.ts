@@ -167,6 +167,28 @@ export function launchSminosHome(args: readonly string[]): string | null {
   }
 }
 
+// sminos's home variables, in its rule's order (services/lane-a/discovery.ts `sminosHome`)
+export const SMINOS_HOME_KEYS = ['SMINOS_HOME', 'DAEMON_HOME'] as const;
+
+/**
+ * MAWS #1131: which of sminos's home variables a launch's `--settings` env names, whatever their values; null where
+ * that argument is not JSON (a settings file's path, which is not read here).
+ */
+export function launchHomeKeys(args: readonly string[]): string[] | null {
+  const at = args.lastIndexOf('--settings');
+  if (at === -1) return [];
+  let settings: unknown;
+  try {
+    settings = JSON.parse(args[at + 1] ?? '');
+  } catch {
+    return null;
+  }
+  const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (!record(settings) || !Object.hasOwn(settings, 'env') || !record(settings.env)) return [];
+  const env = settings.env;
+  return SMINOS_HOME_KEYS.filter((key) => Object.hasOwn(env, key));
+}
+
 // Whether `spec` is a sheet launch (above): its set's question tool is the engine's and its settings name the home.
 function isSheetLaunch(spec: LaunchSpec): boolean {
   if ((spec.mawsTools ?? FULL_MAWS_TOOL_SET).question !== 'engine') return false;
