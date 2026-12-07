@@ -28,6 +28,7 @@ import type { ControlRequestFrame } from '@shared/wire/frames';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
 import { BashMode } from './bash-mode';
 import { PermissionBroker } from './broker';
+import { pluginJoinOf, type PluginJoinQuestion } from './plugin-join'; // board ticket 1120
 import { appInitialize } from '@shared/engine/initialize';
 import { cancelAsyncMessage, endSession, getContextUsage, getStatus, initialize, interrupt, mcpStatus, REQUEST_TIMEOUT_MS, requestClassOf, setMaxThinkingTokens, setPermissionMode } from './controls';
 import { EMPTY_GRANTS, reapply, recordFromResponse, type GrantSnapshot } from './grants';
@@ -278,6 +279,9 @@ export class EngineSession {
   private readonly maws: SessionMaws; // E1: the `maws` tool server, its bridges and the asks (session-maws.ts)
   private readonly observed: ObservedFactsRecorder | null; // P2-A (X17)
   readonly sideQuestions = new SideQuestionLog(); // E3: this process's `/btw` exchanges (host memory, X13)
+  // board ticket 1120: the plugin ids (`name@marketplace`) this process's latest successful, not-held reload_plugins
+  // answer listed, the one fact the engine's join question is answered from; null before the first such answer
+  private loadedPlugins: ReadonlySet<string> | null = null;
   private readonly reconnect: boolean;
   private readonly log: (message: string) => void;
   private readonly listeners: { [K in keyof Listeners]: Set<Listeners[K]> } = { events: new Set(), status: new Set(), brokerItems: new Set(), queue: new Set(), exited: new Set(), catalog: new Set() /* C7 */, models: new Set() /* C10 */, delivery: new Set() /* P5 O16 M3c fix wave 2 */, checkpoint: new Set() /* P5 O15 M2b */, paneShow: new Set() /* E1 */, artifactCapture: new Set() /* E2 */, artifactExport: new Set() /* P3-A M7 */ };
@@ -1065,6 +1069,42 @@ export class EngineSession {
     // the narrow confirmation (item 4): a final "no" stopped the ringer's timer; it considers again, so the unknown
     // evidence is asked for on row 7's schedule should that read fail
     this.considerRing();
+    this.noteLoaded(answer);
+  }
+
+  // Board ticket 1120 (the E8 document's Decision Log, 2026-12-06): from 2.1.337 the engine asks, through its own
+  // question, whether to turn on a plugin another process installed while the session was open, MAWS's plugin sheet
+  // included, though MAWS's reload after the install loaded it. The person's act on the sheet, or their own Reload
+  // plugins, already chose to load it, so MAWS answers "Turn it on" when every plugin the question names is in this
+  // process's latest successful, not-held reload_plugins answer: at intake, listed nowhere, or at a later such answer
+  // for a question already drawn. "Not now" is never written for the person (the engine reads it as plugins to refresh).
+  // Only the reload answers count: they are MAWS's acts, and a system/init lists what loaded at its turn's start (the
+  // version an update clause replaces, and never a plugin the engine asks about, which is missing from its own load).
+  private noteLoaded(answer: ReloadPluginsResponse): void {
+    if (answer.held === true) return; // nothing was reloaded: the earlier answer still says what is loaded
+    this.loadedPlugins = new Set(answer.plugins.flatMap((plugin) => (typeof plugin.source === 'string' ? [plugin.source] : [])));
+    for (const item of this.broker.snapshot()) {
+      if (item.state !== 'pending' || item.kind !== 'question' || item.request.requestId === null) continue;
+      const join = this.loadedJoin(this.broker.item(item.request.requestId)?.request);
+      if (join !== null) void this.answerJoin(item.request.requestId, join);
+    }
+  }
+
+  // The engine's join question whose plugins are all loaded, else null.
+  private loadedJoin(req: ControlRequestFrame | undefined): PluginJoinQuestion | null {
+    const join = req === undefined ? null : pluginJoinOf(req.request);
+    const loaded = this.loadedPlugins;
+    return join !== null && loaded !== null && join.plugins.every((id) => loaded.has(id)) ? join : null;
+  }
+
+  // Through the broker's answer path, journaled with its reason just before it; never the person's use of the session.
+  private async answerJoin(requestId: RequestId, join: PluginJoinQuestion): Promise<void> {
+    try {
+      const written = await this.broker.answer(requestId, { kind: 'question', answers: { [join.question]: join.answer } }, { preface: [{ event: 'plugin_join_answered', requestId, plugins: join.plugins }] });
+      if (written === 'write_failed') this.log(`the plugin join question ${requestId} could not be answered; it waits for the person`);
+    } catch (error) {
+      this.log(`the plugin join question ${requestId} was not answered: ${messageOf(error)}`);
+    }
   }
 
   // The process's control client (null before spawn), for the per-subtype calls later milestones build on (M4's
@@ -2257,7 +2297,12 @@ export class EngineSession {
       case 'hook_callback':
         void this.runHook(req);
         return;
-      case 'can_use_tool':
+      case 'can_use_tool': {
+        const join = this.loadedJoin(req); // board ticket 1120: answered here, before any list names it
+        this.broker.accept(req, { quiet: join !== null });
+        if (join !== null) void this.answerJoin(req.request_id as RequestId, join);
+        return;
+      }
       case 'elicitation':
       case 'request_user_dialog':
         this.broker.accept(req);

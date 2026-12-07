@@ -5,6 +5,7 @@ import { ControlRequestFrameSchema, type ControlRequestFrame } from '@shared/wir
 import type { JournalRow } from '@shared/wire/journal';
 import { loadJournal, loadUxwaveJournal } from '../../test/support/fixtures';
 import { PermissionBroker, type BrokerDeps } from './broker';
+import { JOIN_ONE } from '../../test/support/plugin-join-frames'; // board ticket 1120
 
 const APP = 'app-b' as AppSessionId;
 const rid = (s: string) => s as RequestId;
@@ -400,6 +401,47 @@ describe('permission answers on the wire', () => {
     await broker.answer(rid(request.request_id), { kind: 'elicitation', action: 'accept', content: { color: 'teal' } });
     await broker.answer(rid('d1'), { kind: 'dialog', behavior: 'cancelled' });
     expect(responses.map((r) => r.response)).toEqual([recorded.response.response, { behavior: 'cancelled' }]);
+  });
+});
+
+// Board ticket 1120: an engine confirm (the engine's own question, tool-use id `confirm_<uuid>`: pass3/mods-consent seq 7;
+// the install-join question of 2.1.337) names no tool use the engine ever reports, so its item settles at its write.
+describe('an engine confirm settles at its write', () => {
+  const answerOne = { kind: 'question' as const, answers: { [(JOIN_ONE.request.input as { questions: { question: string }[] }).questions[0]!.question]: 'Turn it on' } };
+
+  it('the person’s answer: pending, delivered, then retired answered at once; the exit loses nothing', async () => {
+    const { broker, lists } = setup();
+    broker.accept(JOIN_ONE);
+    expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending' }]);
+    expect(await broker.answer(rid('join-1'), answerOne)).toBe('delivered');
+    expect(lists.slice(-2).map((list) => list.map((item) => item.state))).toEqual([['delivered'], []]);
+    expect(broker.retiredReason(rid('join-1'))).toBe('answered');
+    expect(broker.processExited()).toEqual({ lost: 0 });
+  });
+
+  it('a quiet item, answered by MAWS itself: listed nowhere, its answer written with its preface; a failed write lists it pending', async () => {
+    const { broker, lists, responses } = setup();
+    broker.accept(JOIN_ONE, { quiet: true });
+    expect(lists).toEqual([]);
+    expect(broker.snapshot()).toEqual([]);
+    expect(broker.live).toBe(1);
+    expect(await broker.answer(rid('join-1'), answerOne, { preface: [{ event: 'plugin_join_answered', requestId: 'join-1', plugins: ['e8-probe@e8-scratch'] }] })).toBe('delivered');
+    expect(lists).toEqual([]);
+    expect(responses).toEqual([{ requestId: 'join-1', response: { behavior: 'allow', updatedInput: { ...(JOIN_ONE.request.input as object), answers: answerOne.answers } }, preface: [{ event: 'plugin_join_answered', requestId: 'join-1', plugins: ['e8-probe@e8-scratch'] }] }]);
+    expect(broker.retiredReason(rid('join-1'))).toBe('answered');
+
+    const failing = setup({ failWrites: true });
+    failing.broker.accept(JOIN_ONE, { quiet: true });
+    expect(await failing.broker.answer(rid('join-1'), answerOne)).toBe('write_failed');
+    expect(failing.lists).toMatchObject([[{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]]);
+  });
+
+  it('restored from a journal that holds its answer, it is settled, not delivered', () => {
+    const { broker } = setup();
+    broker.restore({ direction: 'in', at: '2026-12-06T10:00:01.000Z', frame: JOIN_ONE });
+    broker.restore({ direction: 'out', at: '2026-12-06T10:00:02.000Z', frame: { type: 'control_response', response: { subtype: 'success', request_id: 'join-1', response: { behavior: 'allow' } } } });
+    expect(broker.item(rid('join-1'))).toBeUndefined();
+    expect(broker.retiredReason(rid('join-1'))).toBe('answered');
   });
 });
 

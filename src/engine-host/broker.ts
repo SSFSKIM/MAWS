@@ -2,7 +2,8 @@
 // request that needs a human (permissions, AskUserQuestion, plan approval, dialogs, MCP elicitations), with the states
 // pending → delivered → confirmed, or retired. Delivery truth is the flushed stdin write of our answer; confirmation is
 // the earliest stdout frame carrying the item's tool-use id; an item with no tool-use id retires at the main-lane
-// `result` after its delivery; an engine `control_cancel_request` retires an item as `abort`; process exit retires
+// `result` after its delivery; an engine confirm (`isEngineConfirm`), whose id no frame ever carries, retires `answered`
+// at its write; an engine `control_cancel_request` retires an item as `abort`; process exit retires
 // everything live and reports how many approvals were lost. The broker never emits X1 events (the normaliser is the
 // only source): what it has to say beyond its attention items it journals as `meta` rows the normaliser maps — the
 // scope-downgrade note (`answer_note`, folded into `permission.resolved.message`) and the undeclared-dialog warning
@@ -23,6 +24,11 @@ import { PLAN_NEXT_MODES } from '@shared/sessions/plan-next-mode';
 export { DECLARED_DIALOG_KINDS } from '@shared/engine/initialize';
 
 export const TOMBSTONE_LIMIT = 1_000;
+// Board ticket 1120: the engine's own question (confirmWithUser: the mods consent, pass3/mods-consent seq 7; 2.1.337's
+// plugin join question) goes out under a tool-use id the engine mints with this prefix and never reports again: no tool
+// use, no tool_result, no progress names it, so its item is settled once its answer is written.
+const ENGINE_CONFIRM_PREFIX = 'confirm_';
+export const isEngineConfirm = (toolUseId: string | null): boolean => toolUseId !== null && toolUseId.startsWith(ENGINE_CONFIRM_PREFIX);
 export const DENY_MESSAGE = 'Denied by the user in MAWS.';
 export const KEEP_PLANNING_MESSAGE = 'Keep planning.';
 
@@ -65,6 +71,8 @@ interface Entry extends BrokerItem {
   // answer, so the engine may no longer hold it; its answer is written and settles it at once (D48 Q3: the engine drops
   // an unknown id silently, so no frame would ever confirm it)
   stale?: boolean;
+  // board ticket 1120: accepted for an answer MAWS writes itself (`accept`'s `quiet`); listed nowhere unless that write fails
+  quiet?: boolean;
 }
 
 type Frame = Record<string, unknown> & { type?: unknown };
@@ -101,6 +109,7 @@ export class PermissionBroker {
         if (entry?.attention.state === 'pending') {
           entry.deliveredAt = row.at;
           this.setState(entry, 'delivered', row.at);
+          if (isEngineConfirm(entry.toolUseId)) this.retire(entry, 'answered', row.at); // board ticket 1120: settled at its write
         }
       }
     } finally {
@@ -130,14 +139,15 @@ export class PermissionBroker {
     return this.tombstones.get(requestId) ?? null;
   }
 
-  // Every item not yet retired, in arrival order: the session's broker list.
+  // Every item not yet retired, in arrival order: the session's broker list (a quiet item is in none).
   snapshot(): AttentionItem[] {
-    return [...this.items.values()].map((i) => i.attention);
+    return [...this.items.values()].filter((i) => i.quiet !== true).map((i) => i.attention);
   }
 
   // An inbound request that needs a human. Hook callbacks and unknown subtypes are not broker items; a request id
-  // seen before (a re-delivery) is ignored.
-  accept(req: ControlRequestFrame): void {
+  // seen before (a re-delivery) is ignored. Board ticket 1120: `quiet`, a request MAWS answers itself at once: it is
+  // listed nowhere (no list is published for it) unless that answer's write fails, when it waits for the person as any other.
+  accept(req: ControlRequestFrame, opts: { quiet?: boolean } = {}): void {
     if (this.items.has(req.request_id) || this.tombstones.has(req.request_id)) return;
     const shaped = shapeOf(req);
     if (!shaped) return;
@@ -150,6 +160,7 @@ export class PermissionBroker {
         request: { requestId, toolUseId: shaped.toolUseId, taskId: null, agentId }, summary: shaped.summary, createdAt: at, state: 'pending', stateChangedAt: at, expiresAt: null,
       },
       request: req, kind: shaped.kind, toolUseId: shaped.toolUseId, deliveredAt: null, confirmedAt: null, retiredReason: null, answering: false,
+      ...(opts.quiet === true ? { quiet: true } : {}),
     };
     this.items.set(requestId, entry);
     if (this.deps.isExiting?.()) {
@@ -161,12 +172,13 @@ export class PermissionBroker {
     if (shaped.kind === 'dialog' && !DECLARED_DIALOG_KINDS.includes(String(req.request.dialog_kind)) && this.restoringAt === null) {
       this.deps.meta({ event: 'notice', level: 'warning', key: `dialog:undeclared:${requestId}`, text: `The engine asked for a "${String(req.request.dialog_kind)}" dialog, which MAWS did not declare; it stays pending.` });
     }
-    this.emit();
+    if (entry.quiet !== true) this.emit();
   }
 
   // Writes the human's answer. `delivered` once the bytes reached the process; `not_pending` for an unknown id or an
-  // item that is no longer pending (or has an answer in flight); `write_failed` leaves the item pending.
-  async answer(requestId: RequestId, answer: RequestAnswer): Promise<'delivered' | 'not_pending' | 'write_failed'> {
+  // item that is no longer pending (or has an answer in flight); `write_failed` leaves the item pending (a quiet one is
+  // listed from then on). `preface`: meta rows journaled with the flushed answer, just before its row.
+  async answer(requestId: RequestId, answer: RequestAnswer, opts: { preface?: Record<string, unknown>[] } = {}): Promise<'delivered' | 'not_pending' | 'write_failed'> {
     const entry = this.items.get(requestId);
     if (!entry || entry.attention.state !== 'pending' || entry.answering) return 'not_pending';
     if (answerKindOf(entry.kind) !== answer.kind && !isQuestionSkip(entry.kind, answer)) throw new BrokerAnswerMismatch(`request ${requestId} is a ${entry.kind} request; a ${answer.kind} answer cannot resolve it`);
@@ -185,18 +197,24 @@ export class PermissionBroker {
       const at = this.now();
       entry.deliveredAt = at;
       this.setState(entry, 'delivered', at);
-      this.emit();
+      if (entry.quiet !== true) this.emit();
     };
+    // the note is journaled only with a flushed answer, just before its row, so a failed write leaves none behind
+    const preface = [...(opts.preface ?? []), ...(wire.note ? [{ event: 'answer_note', requestId, note: wire.note }] : [])];
     try {
-      // the note is journaled only with a flushed answer, just before its row, so a failed write leaves none behind
-      await this.deps.client.respond(requestId, wire.response, { flushed, ...(wire.note ? { preface: [{ event: 'answer_note', requestId, note: wire.note }] } : {}) });
+      await this.deps.client.respond(requestId, wire.response, { flushed, ...(preface.length > 0 ? { preface } : {}) });
     } catch {
       entry.answering = false;
+      if (entry.quiet === true) {
+        delete entry.quiet; // board ticket 1120: MAWS could not answer it, so the person is asked
+        this.emit();
+      }
       return 'write_failed';
     }
     entry.answering = false;
     flushed(); // a client that does not call `flushed` (tests' fakes) still ends delivered
-    if (entry.stale === true && this.retire(entry, 'answered', this.now())) this.emit(); // D49: settled on the write
+    // D49 and board ticket 1120: a stale item and an engine confirm are settled on the write (no frame will confirm them)
+    if ((entry.stale === true || isEngineConfirm(entry.toolUseId)) && this.retire(entry, 'answered', this.now()) && entry.quiet !== true) this.emit();
     if (wire.grants.length > 0) this.deps.onGrant?.(wire.grants);
     return 'delivered';
   }
