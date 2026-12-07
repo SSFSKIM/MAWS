@@ -66,16 +66,17 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
   const open = controlled ?? own;
   const [loaded, setLoaded] = useState<{ sha256: string; body: RemoteSheetBody } | null>(null);
   const body = loaded?.sha256 === reference.sha256 ? loaded.body : null; // a body is its capture's alone
-  const [asked, setAsked] = useState(false);
+  const [asked, setAsked] = useState<string | null>(null); // the capture whose body was asked for, by its hash
   const { generation, idOf } = useSheetFiles();
   const video = reference.kind === 'video';
   // the part draws a video always, and a picture where the surface reads files; null: the row's body is `body`'s
   const part = video ? reference.mediaType : fileHost === null ? null : placedKindOf(reference);
-  if (open && !asked && part === null) setAsked(true); // asked once, when first opened; the part's bytes are its own
+  // a capture's body is asked once, when its row is open: a closed row never asks for a new capture of its file; the part's bytes are its own
+  if (open && asked !== reference.sha256 && part === null) setAsked(reference.sha256);
   useEffect(() => {
-    if (!asked) return;
+    if (asked === null) return;
     let live = true;
-    const sha256 = reference.sha256;
+    const sha256 = asked;
     host.body(session, { ref: sha256 }).then(
       (answer) => live && setLoaded({ sha256, body: answer }),
       () => live && setLoaded({ sha256, body: { kind: 'gone' } }),
@@ -83,7 +84,7 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
     return () => {
       live = false;
     };
-  }, [asked, host, session, reference.sha256]);
+  }, [asked, host, session]);
   const toggle = () => {
     setOwn(!open);
     onOpenChange?.(!open);

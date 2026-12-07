@@ -1,7 +1,7 @@
 // A question's files as B7's file part takes them (the question sheet's C9, Track V; docs/doperpowers/plans/
 // 2026-12-06-question-sheet-c9.md E6, E12, §I4, §I5): a file's record for the part, and the part's host made of the
 // surface's `file` for the session the card is of (the board's `useFileHost`), with what the card's parts read by.
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AttachedFileHost, AttachedFileLoad } from '@shared/attached-files/host';
 import type { AttachedFile, AttachedKind } from '@shared/attached-files/kinds';
 import type { SheetFile } from '@shared/sheet/model';
@@ -29,6 +29,21 @@ const NONE: ReadonlySet<string> = new Set();
 const FAILED: AttachedFileLoad = { ok: false, why: 'failed' };
 const NO_TRIES: ReadonlyMap<string, number> = new Map();
 
+interface Tries {
+  grant: string;
+  model: unknown;
+  epoch: number;
+  counts: ReadonlyMap<string, number>; // each file tried again, by its hash, with its number of tries
+  failed: ReadonlySet<string>;
+}
+// The counts with each of `hashes` tried once more
+function retried(counts: ReadonlyMap<string, number>, hashes: ReadonlySet<string>): ReadonlyMap<string, number> {
+  if (hashes.size === 0) return counts;
+  const next = new Map(counts);
+  for (const sha256 of hashes) next.set(sha256, (next.get(sha256) ?? 0) + 1);
+  return next;
+}
+
 /**
  * The card's file host for the session, or null where the surface reads none (E8), and what its parts read by
  * (`SheetFiles`), for the scope `grant` names (E12). A part keyed by the generation draws a revised question's file
@@ -38,39 +53,38 @@ const NO_TRIES: ReadonlyMap<string, number> = new Map();
  * The host is the same object while the surface's `file` and the session are the same, so a render reads nothing again.
  */
 export function useCardFiles(host: Pick<SheetHost, 'file'>, session: string, grant: string, model: unknown): { fileHost: AttachedFileHost | null; files: SheetFiles } {
-  // the files whose read failed since the card was last drawn from a fresh model, under this grant
-  const [failed, setFailed] = useState<{ grant: string; hashes: ReadonlySet<string> }>({ grant, hashes: NONE });
-  const [tries, setTries] = useState<{ grant: string; model: unknown; counts: ReadonlyMap<string, number> }>({ grant, model, counts: NO_TRIES });
-  let counts = tries.counts;
-  if (tries.grant !== grant) {
-    counts = NO_TRIES;
-    setTries({ grant, model, counts });
-    setFailed({ grant, hashes: NONE });
-  } else if (tries.model !== model) {
-    const now = failed.grant === grant ? failed.hashes : NONE;
-    if (now.size > 0) {
-      const next = new Map(counts);
-      for (const sha256 of now) next.set(sha256, (next.get(sha256) ?? 0) + 1);
-      counts = next;
-      setFailed({ grant, hashes: NONE });
-    }
-    setTries({ grant, model, counts });
-  }
+  // `epoch` counts the fresh models the card was drawn from under this grant; `failed`, the files whose read failed
+  // since the last, each tried again at the next. A read that began before a refresh and fails after it is tried again
+  // at once: the refresh that proves the surface back has already come.
+  const [tries, setTries] = useState<Tries>({ grant, model, epoch: 0, counts: NO_TRIES, failed: NONE });
+  let now = tries;
+  if (tries.grant !== grant) now = { grant, model, epoch: tries.epoch + 1, counts: NO_TRIES, failed: NONE };
+  else if (tries.model !== model) now = { ...tries, model, epoch: tries.epoch + 1, counts: retried(tries.counts, tries.failed), failed: NONE };
+  if (now !== tries) setTries(now);
+  // where each read begins: the grant and epoch drawn last (set before the parts' effects, which begin a picture's read)
+  const drawn = useRef({ grant, epoch: now.epoch });
+  useLayoutEffect(() => {
+    drawn.current = { grant, epoch: now.epoch };
+  }, [grant, now.epoch]);
   const { file } = host;
   const fileHost = useMemo((): AttachedFileHost | null => {
     if (file === undefined) return null;
-    const heard = (sha256: string) => setFailed((was) => ({ grant: was.grant, hashes: new Set(was.hashes).add(sha256) }));
     return {
       file: (id, kind, signal) => {
         const sha256 = hashOf(id);
+        const began = drawn.current;
         const failed = (): AttachedFileLoad => {
-          if (!signal.aborted) heard(sha256);
+          if (!signal.aborted)
+            setTries((was) =>
+              was.grant !== began.grant ? was : was.epoch > began.epoch ? { ...was, counts: retried(was.counts, new Set([sha256])) } : { ...was, failed: new Set(was.failed).add(sha256) },
+            );
           return FAILED;
         };
         return file(session, { sha256, kind }, signal).then((load) => (!load.ok && load.why === 'failed' ? failed() : load), failed);
       },
     };
   }, [file, session]);
+  const { counts } = now;
   const files = useMemo((): SheetFiles => ({ generation: grant, idOf: (sha256) => (counts.has(sha256) ? `${sha256}${RETRY}${counts.get(sha256)!}` : sha256) }), [grant, counts]);
   return { fileHost, files };
 }

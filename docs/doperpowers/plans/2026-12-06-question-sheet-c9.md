@@ -654,7 +654,8 @@ Track H's page and desk-web pictures are written only where a directory is named
 
     SHEET_LIVE_C9=html SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-live.config.ts        # Track H, a terminal session: the app, then the page (`1` names it too)
     SHEET_LIVE_C9=video SHEET_LIVE_CLAUDE=<an engine of a listed build> SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-live.config.ts   # Track V's `[c9-video]`
-    SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-maws-live.config.ts -g '\[c9-html\]'    # a MAWS-run session: the app, then the page
+    SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-maws-live.config.ts -g '\[c9-html\]'    # Track H, a MAWS-run session: the app, then the page
+    SHEET_LIVE_ENGINE=<an engine of a listed build> SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-maws-live.config.ts -g '\[c9-video\]'   # Track V's `[c9-video]`
 
 Each prints the plugin's commit and the budget it was given before its first request, and for `[c9-video]` the engine's build and that the released plugin accepts it. Expect the scene's steps each passed, both surfaces among them, and the spend each prints under what it was given. A run that stops at its budget names the request it did not send; one that stops at the engine's build has sent none. As built (M4), the guard confirms the served model by a preflight before its first forward, holds the requests in flight together to US$0.02, and books what is still in flight at the end; a scene spends at most its cap, or up to about US$0.18 more only if the gateway reroutes to Haiku 4.5 after the preflight (`GUARD_BOUND` in `e2e/support/sheet-live.ts`). The afternoon of 2026-12-06, when the gateway answered every Haiku 5.5 request with 429 for half an hour rather than falling back to another model, is evidence against such a silent reroute, but the in-flight cap does not depend on it.
 

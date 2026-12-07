@@ -3,7 +3,7 @@
 // over a stand-in host that answers each read an address of its own; the list beneath the context holds what the context
 // did not place; the card is one scope of reads; and a surface with no `file` draws a picture as its chip and a video as
 // its name. Every path and word is invented.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedFileHost, AttachedFileLoad } from '@shared/attached-files/host';
 import type { SheetQuestion, SheetReference, SheetVideo } from '@shared/sheet/model';
@@ -314,6 +314,36 @@ describe('a read that failed (E12)', () => {
     expect(asked(host, SHOT.sha256)).toHaveLength(1);
   });
 
+  it('is tried again at once where it fails after the refresh that proves the surface back: a read still out when the page lost its connection', async () => {
+    let settle: ((load: AttachedFileLoad) => void) | null = null;
+    let made = 0;
+    const host = fixtureHost({
+      file: (_session, file) => {
+        if (file.sha256 === RUN.sha256 && settle === null) return new Promise<AttachedFileLoad>((resolve) => {
+            settle = resolve;
+          });
+        return answer({ ok: true, url: `blob:fixture/${file.sha256.slice(0, 1)}${(made += 1)}`, release: () => undefined });
+      },
+    });
+    const { redraw } = card(LOGIN, host);
+    await waitFor(() => expect(context().querySelector('[data-attached-as="placed"] img')).not.toBeNull());
+    const picture = context().querySelector('[data-attached-as="placed"] img')!;
+    fireEvent.click(within(context()).getByRole('button', { name: 'Play as built' }));
+    await waitFor(() => expect(settle).not.toBeNull());
+    // the page reconnects and draws the card again, the same revision, before the read out on the lost connection ends
+    redraw({ question: { ...LOGIN, references: LOGIN.references.map((reference) => ({ ...reference })), videos: LOGIN.videos!.map((entry) => ({ ...entry })) } });
+    const placed = () => context().querySelector<HTMLElement>(`[data-attached-file^="${RUN.sha256}"]`)!;
+    expect(within(placed()).getByRole('button', { name: 'Play as built' }).textContent).toContain(SHEET_WORDS.files.loading); // still out
+    await act(async () => settle!({ ok: false, why: 'failed' }));
+    const tile = within(placed()).getByRole('button', { name: 'Play as built' });
+    expect(tile.textContent).not.toContain(SHEET_WORDS.files.loading);
+    fireEvent.click(tile);
+    await waitFor(() => expect(placed().querySelector('video')?.getAttribute('src')).toMatch(/^blob:fixture\/b/));
+    expect(asked(host, RUN.sha256)).toHaveLength(2);
+    expect(context().querySelector('[data-attached-as="placed"] img')).toBe(picture);
+    expect(asked(host, SHOT.sha256)).toHaveLength(1);
+  });
+
   it('is not tried again on a fresh model where nothing failed, nor for a file the surface says is gone', async () => {
     const host = fixtureHost({ file: (_session, file) => answer(file.sha256 === RUN.sha256 ? { ok: false, why: 'gone' } : { ok: true, url: 'blob:fixture/1', release: () => undefined }) });
     const { redraw } = card(LOGIN, host);
@@ -327,6 +357,28 @@ describe('a read that failed (E12)', () => {
 });
 
 describe('a row opened', () => {
+  it('asks for a new capture of its file only while it is open: closed, it asks for none; opened again, the new one', async () => {
+    const host = fixtureHost({ body: async () => ({ kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }) });
+    const bare = Object.fromEntries(Object.entries(LOGIN).filter(([member]) => member !== 'context')) as SheetQuestion;
+    const { redraw } = card(bare, host);
+    const shot = (sha256: string) => document.querySelector<HTMLElement>(`[data-sheet-reference="${sha256}"] button`)!;
+    fireEvent.click(shot(SHOT.sha256));
+    await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }]));
+    fireEvent.click(shot(SHOT.sha256)); // closed
+    const NEW = 'e'.repeat(64);
+    redraw({ question: { ...bare, revision: 2, handle: 'q1@2', references: [NOTES, { ...SHOT, sha256: NEW }] } });
+    expect(shot(NEW).getAttribute('aria-expanded')).toBe('false');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.bodies).toEqual([{ ref: SHOT.sha256 }]);
+    fireEvent.click(shot(NEW));
+    await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }, { ref: NEW }]));
+    // open, a further capture is read at once
+    const NEWER = 'f'.repeat(64);
+    redraw({ question: { ...bare, revision: 3, handle: 'q1@3', references: [NOTES, { ...SHOT, sha256: NEWER }] } });
+    expect(shot(NEWER).getAttribute('aria-expanded')).toBe('true');
+    await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }, { ref: NEW }, { ref: NEWER }]));
+  });
+
   it('stays its file’s: a revise that drops it opens no other, and asks no body of the file that takes its place', async () => {
     const host = fixtureHost({ body: async () => ({ kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }) });
     const bare = Object.fromEntries(Object.entries(LOGIN).filter(([member]) => member !== 'context')) as SheetQuestion;
