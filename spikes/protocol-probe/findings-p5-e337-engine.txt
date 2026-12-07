@@ -1,8 +1,8 @@
 P5-E337: MAWS's tested engine moves from Claude Code 2.1.312 to 2.1.337, the latest release (board ticket 1115; charter
 D-1 as amended 2026-10-01, W13; P5-E312, spikes/protocol-probe/findings-p5-e312-engine.txt, is the template). This
-file holds steps 1 to 3 of the ticket (the bundle delta, the replays, the mappings) and the preparation for steps 4 to 7;
-steps 4 and 5 run engine sessions and wait on the owner's yes, so "Probe results" and "Live" are placeholders, and the
-branch that moves the pin lands only with them.
+file holds the ticket's steps: the bundle delta, the replays and the mappings (1 to 3), the probes on 2.1.337 (4;
+docs/doperpowers/evidence/p5-e337/probes.txt), the live groups on the mini (5; live-mini.txt there), the pin and the
+tracker rows (6), and the built-in mods' floor (7), whose notice is residue 4.
 
 Question. TESTED_ENGINE_VERSION is 2.1.312, and MAWS's own built-in mod no longer loads there: maws-tell fails with
 `"tool.offer" is not an event`, and the sminos mod (not MAWS's, but the question sheet's) throws in `session.start`.
@@ -23,6 +23,12 @@ new control subtypes, twelve are requests a host sends and MAWS does not; the th
 client whose `ui_attach` names it, which MAWS's does not. On disk, four anonymous transcript records the chain follower
 had no name for (2.1.325's data-flow records, 2.1.337's request route) join its known bookkeeping. The built-in mods'
 floor is 2.1.328: maws-tell's `tool.offer` arrived there, its `tool.run` in 2.1.326.
+The probes on 2.1.337 (70 journals) replay with no unknown or invalid frame and record both new frames on MAWS's launch
+line. The live groups pass but one: 2.1.337 brings a new question in normal use, not a new frame. When another process
+installs a plugin while a session is open, the engine asks the person through canUseTool whether to turn it on
+(`plugin_install_join`, first in 2.1.337). MAWS's plugin sheet installs through the CLI, so after every install
+MAWS's sessions get that question, and it held plugins-live's session. Board ticket 1120 makes MAWS answer it when MAWS
+has already loaded the plugin.
 
 Method.
   1. The bundle. ~/claude-code-bundle/2.1.337/ was produced as the earlier ones were, with the per-bundle toolchain
@@ -150,8 +156,7 @@ Replays (counts and versions only).
   rows; 293 files on 2.1.330 to 2.1.337 (30,075 rows). No frame.unknown. Twelve invalid_frame rows, each a system/init
   in fixtures/uxwave/u11-plugin-conn-* and u11-connector-scope2-*, whose recorder replaced init's long arrays with
   `{trimmedArray, kept}` (the fixture's own redaction; the engine sent arrays).
-  Neither held a session_writes_lost or ui_placed frame: their mappings are tested on the shapes the registry gives
-  (src/shared/wire/frames.test.ts, src/engine-host/normalizer.test.ts) until step 4 records them.
+  Neither held a session_writes_lost or ui_placed frame; step 4 recorded both (below).
 
 Checksums (scripts/engine-checksums.txt). 2.1.337's darwin-arm64, linux-x64 and linux-arm64 lines are the signed
 manifest's `platforms.<platform>.checksum`, read 2026-12-06 from
@@ -160,34 +165,90 @@ over "claude-code-manifest-v1\0" and the manifest's bytes (the engine's own chec
 release key 2.1.337 embeds (`ZSa`, :148803), whose SPKI sha256 is the sidecar's publicKeySha256 (89a24e2e…2e9896). The
 darwin-arm64 line is also the sha256 of the build the bundle was carved from.
 
-Probe results (step 4; not run, waits on the owner's yes). To run on 2.1.337 as E312 ran its sweep (devcloud VM, the
-relay, the mini's hold read before every step), then replayed through the Normalizer with no unknown or invalid frame:
-  The sweep: pass1's seven (init, permission-roundtrip, question-roundtrip, subagent, reads, queue-and-interrupt,
-  resume-fork); pass2's bash-context, hooks, rewind, per-task-stop, dialogs, workflow; pass3's p5-e312 (all arms),
-  context-sample, interrupt-text, question-deny, w4-question-skip, p1-side-question, p1-fork, p1-question-preview,
-  p1-sdk-mcp, e7-cron, terminal-queued, nested-agents, stop-task, relay-to-child; plus the mods probes that exercise
-  what this bump is for: uxwave-tell-direct (maws-tell's register, offer, check and run on 2.1.337), mods-pushes,
-  mods-surface-render-sites and mods-surface-panes (the surface pushes beside ui_placed). E312's residue 6 still
-  applies to stop-task, relay-to-child and per-task-stop-workflow (a leading foreground `sleep` the guard refuses).
-  A new scenario, pass3/p5-e337, for what no recording holds:
-    writes-lost   a stream-json run whose config directory sits on a small, full filesystem (a size-capped tmpfs on the
-                  VM), so transcript and ~/.claude.json writes fail with ENOSPC: expect session_writes_lost after the
-                  last result, exit 0, and MAWS's notice.
-    placed        a probe mod that calls `$.ui.place` under MAWS's launch line and attached surface: expect ui_placed
-                  with the row's plugin, id and request_id, mapped to none, and no frame.unknown.
-    floor         maws-tell loaded on 2.1.337 and on 2.1.327 (the last release without `tool.offer`), to record the
-                  refusal's wording on the older engine for step 7's notice.
-  Tracker probes the same sitting can carry (docs/tech-debt-tracker.md, the rows owned by each engine bump): the
-  uxwave-733 scenarios for the pasted-segment rule (2.1.337 dropped the reminder's flag, below), `claude plugin
-  marketplace add` with an empty ref (no model), and the engine's `/diff` widget with an untracked file.
-  The probe lane's own engine, spikes/protocol-probe/p5-o7-m8-pdf-mention.test.mjs (`ENGINE='2.1.312'`, provisioned by
-  checksum on CI's Linux probe lane against the stand-in API), moves to 2.1.337 with this step: it starts that engine.
+Probe results (2.1.337, a devcloud VM on GCE, deleted after the fetch; evidence docs/doperpowers/evidence/p5-e337/
+probes.txt). Every step through vm-run.sh (VM.md): the managed settings hidden for the step alone, a scratch home, the
+engine a copy of the release, and a read of the mini's ci-hold before each step (none held). 02:43Z to 02:49Z on the
+scripted stand-in API (p5-e337 and uxwave-tell-direct, nothing spent), 03:11Z to 03:29Z through the relay once the live
+groups on the mini had finished; 34 steps, 33 exit 0.
+  p5-e337 (scenarios/pass3/p5-e337.mjs, MAWS's launch line and initialize payload):
+    writes-lost   the config home on a small tmpfs, filled after initialize: both turns answered; on end_session the
+                  engine sent session_writes_lost {error_code: ENOSPC, lost: [transcript], transcript_session_ids} after
+                  the last result and exited 0. MAWS posts its warning notice after the last turn's end, and the
+                  transcript draws it as the row before "Session process exited" (test/snapshots/transcript/pass3/
+                  p5-e337-writes-lost.rows.json). Ended by closing stdin instead, the engine sent nothing.
+    placed        a probe mod calling `$.ui.place` at session start and after each turn, MAWS's surface attached: ui_placed
+                  arrived at start, again as the surface attached, and after each turn, each time with every row placed
+                  so far ({plugin, id, request_id}); no event, no frame.unknown. The mod's call answered "no attached
+                  surface draws placed rows yet", so a mod learns MAWS draws none.
+    floor         maws-tell on 2.1.337 loads, its server connects with the `tell` tool, and the host's checked call reaches
+                  the mod (TELL_REFUSED for an agent id no task holds). On 2.1.327 the engine refuses the hooks module
+                  (`maws-tell: …register.mjs:32: "tool.offer" is not an event`), the plugin still shows in init but its
+                  server never connects, and the host's call answers "MCP server not connected: maws-tell". The refusal
+                  is only in the engine's debug log: nothing on the wire says why, so step 7's notice has to come from
+                  MAWS's own reading of the engine's version.
+  Kept as fixtures: pass3/p5-e337-{writes-lost,placed,floor,floor-2-1-327}.jsonl, with conformance facts
+  (src/engine-host/conformance/fixtures.test.ts) and presentation snapshots. writes-lost's stdin-close arm recorded
+  nothing new and is not kept.
+  uxwave-tell-direct, its 21 scenarios on 2.1.337: the same facts as the committed 2.1.331 recordings (register, offer,
+  check and run; the guard, the hidden tool, the modes, the ended, stopped and waited agents).
+  The sweep: pass1's seven scenarios; pass2's bash-context, hooks, rewind, per-task-stop, dialogs and workflow; pass3's
+  p5-e312 (all arms), context-sample, interrupt-text, question-deny, w4-question-skip, p1-side-question, p1-fork,
+  p1-question-preview, p1-sdk-mcp, e7-cron, terminal-queued, nested-agents, stop-task and relay-to-child; and the mods
+  probes mods-pushes, mods-surface-render-sites and mods-surface-panes (44 journals). All 70 journals, replayed through
+  the Normalizer with this branch's mappings: no frame.unknown, no invalid_frame, nothing thrown. Against the committed
+  recordings of the same names (2.1.283 to 2.1.312, and 2.1.331 for uxwave) no frame kind is new; the frames gained only
+  optional keys (`written_at` on every system message, result and command_lifecycle; init's `sandbox_enabled`,
+  `served_by_anthropic`, `ultrathink_available`, `ultrathink_typed_raises`; command_lifecycle's `idle` and
+  `wakeup_source`; stream_event's `abandoned_blocks`, `owed_rows` and `thinking_display`; result's `begun_message_ids`;
+  task_notification's `owned_by_subagent`, `summary_is_report` and `workflow_progress`; `flush` on the mcp_message and
+  hook_callback control requests), and lost none. The transcripts the sweep kept (terminal-queued's, nested-agents'
+  sidecars) hold no record type the chain follower lacks, and terminal-queued's backfills with its queued prompt still a
+  steer. No recording adds a frame kind or a path the committed fixtures do not hold, so none was kept.
+  p1-side-question exited 1 on its own last check, not on the engine: no record held a side question's text or a fork
+  origin, but the check also required every record's querySource to be empty, and the main turns' `api-request` records
+  carry "sdk" (E312's residue 6). A side question's request runs as "side_question" (2.1.337 :667229), so the check now
+  fails only on a source other than the main loop's (scenarios/pass3/p1-side-question.mjs); it passes on this recording
+  and on the committed one. The engine still keeps side questions out of the transcript.
+  e7-cron: the durable job stayed session-only, so no scheduled_tasks.json was written. By 2.1.331 (not in the 2.1.325
+  bundle) a durable job is saved only where the engine can tell which organization the session is signed in to (2.1.337
+  :92600, "the job stays session-only even with durable: true"), which a relay's key cannot. A MAWS user on an API key
+  gets session-only jobs too; the tool's result says so to the model. The committed e7-cron-durable files stand.
+  The sleep guard (E312) refused stop-task's and relay-to-child's leading `sleep` as on 2.1.312 (residue 6 there).
+  Not run in this sitting: the tracker probes listed below (uxwave-733's pasted-segment rule, an empty marketplace ref,
+  the `/diff` widget's untracked file); their rows stay open.
+  The probe lane's own engine, spikes/protocol-probe/p5-o7-m8-pdf-mention.test.mjs, moved to 2.1.337 and runs on CI's
+  Linux probe lane against the stand-in API.
+  Spend: US$0.775 for the 44 relay journals (each journal's largest result total_cost_usd), US$0.073 for terminal-queued's
+  interactive session (its transcript's cost-state), US$0 on the stand-in: US$0.85 in all.
 
-Live (step 5; not run, waits on the owner's yes). E312's live groups on the mini, as LIVE_E2E groups on 2.1.337
-(docs/doperpowers/evidence/p5-e312/live-mini.txt): available-live, tool-time-heavy-live, agents-live, p1-live,
-plugins-library-live, tools-live, ask-interrupt-live and plugins-live. keep-quit-live, the ninth, no longer exists
-(P5 O15 M1 retired the embedded-shape suites). agents-live should add step vi, the direct tell (e2e/agent-tools-live.spec.ts,
-MAWS_C8B_LIVE_STEPS=i,v,vi,x), since maws-tell is what this bump restores; E312 ran i, v and x.
+A new question in normal use: plugin_install_join (first in 2.1.337). No new frame, but a new ask.
+  When: the engine stats installed_plugins.json every 2 s (2.1.337 `Zvr`, :665828-665857) and, on a change, while the
+  session is idle (no turn; no request, tool or hook running; no agent task in flight; `qt`, :665887), looks for plugins
+  installed after the session started that its own plugin load does not hold: scope user, or this project's; not
+  managed; not already asked about (`Un` and `ta`, :665958-666010). One the engine installed itself is settled and never
+  asked about; plugins installed before the session is past its start join without a question. MAWS's plugin sheet
+  installs, updates and enables through the engine's CLI, another process, so every install from the sheet meets the
+  question in each open session, even after MAWS's own reload has loaded the plugin.
+  What: a person-only confirm (`personOnly`, `defaultToNo`) through the host's canUseTool, that is a can_use_tool control
+  request for AskUserQuestion, with tool_use_id `confirm_<uuid>` and input `{questions: [{header: "Plugins", question,
+  options: [{label: "Not now"}, {label: "Turn it on"}], multiSelect: false}], metadata: {source: "mod_hot_reload"}}`
+  (`Um`, :666019-666027; `confirmWithUser`, :235865-235885). The question: "Turn on the plugin <id>?\n\nIt was
+  installed while this session was open. This reloads your plugins, as /reload-plugins does." ("the plugins … They were
+  installed" for several; " Turning it on also updates <ids>." when an update rides along). "Turn it on" reloads through
+  the engine's own path and posts "<id> installed and active."; "Not now" marks the session's plugins as needing a
+  refresh.
+  Since when: the official darwin-arm64 binaries, each matched against its release manifest's checksum and read for
+  strings only (none run): "plugin_install_join" and "installed while this session was open" occur 0 times in 2.1.331 to
+  2.1.336 and 5 and 2 times in 2.1.337.
+  In MAWS: the live plugins-live group's step 09 waited for a session with no pending request and met this question
+  instead (live-mini.txt). Board ticket 1120 (ux-wave) answers it with "Turn it on", drawing no card, when the session's
+  latest reload already loaded every plugin it names, and draws it otherwise; plugins-live is rerun after it lands.
+
+Live (step 5; docs/doperpowers/evidence/p5-e337/live-mini.txt). The nine live groups on the mini at 5d6232530, every
+one on the installed 2.1.337: available-live, tool-time-heavy-live, agents-live (steps i, v, vi and x, the direct tell
+through maws-tell among them; US$0.2253), p1-live (10 passed), plugins-library-live, tools-live, ask-interrupt-live and
+library-live green, no flaky line; plugins-live red at E8 step 09, held by the plugin_install_join question above.
+keep-quit-live no longer exists (P5 O15 M1). plugins-live is rerun alone after board ticket 1120 lands.
 
 Tracker rows owned by each engine bump (docs/tech-debt-tracker.md), re-checked against the 2.1.337 bundle:
   P4 (engine pin), mod-control fixtures on 2.1.309 against a tested 2.1.296: closed; the tested version has been newer
@@ -211,9 +272,13 @@ Residue (rows; the architect writes the tracker at landing):
   1. `ui_placed` maps to none because no MAWS surface draws a mod's placed rows; a mod that places rows shows nothing in
      MAWS. Drawing them (ui_render of "Placed" after `after_uuid`, dropped with the conversation they followed) is a
      surface decision, not a wire gap.
-  2. `session_writes_lost` arrives as the engine exits after its result; the probe should confirm the notice reaches the
-     transcript of an exited session.
+  2. `session_writes_lost` came when the session was ended with end_session, as MAWS ends one; ended by closing stdin on
+     the same full disk, the engine sent nothing, so a session that ends any other way loses its writes without a word.
   3. The anonymous transcript records no scan saw (above) would each produce a transcript frame.unknown when written.
   4. Step 7: below 2.1.328 MAWS should say once that its built-in mod needs a newer engine instead of letting maws-tell
      fail closed (#1114 is the question sheet's own part, whose floor the sminos mod sets: 2.1.326 at least, by
      `$.process.hookEnv`).
+  5. MAWS answers plugin_install_join itself when its own reload already loaded the plugin (board ticket 1120); until
+     then a sheet install asks again in every open session, and plugins-live's rerun waits on it.
+  6. A durable scheduled job stays session-only for a session whose organization the engine cannot tell (an API key);
+     MAWS shows the tool's result as the engine words it and says nothing of its own.
