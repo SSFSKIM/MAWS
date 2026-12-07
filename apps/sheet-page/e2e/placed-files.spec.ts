@@ -63,8 +63,8 @@ test('a picture placed in the context is drawn in the text from a blob: address 
   const urls = await objectUrls(page);
   await open(page, mawsd);
 
-  // the picture, in a paragraph of the text, at its own size
-  const picture = context(page).locator('p [data-attached-as="placed"] img');
+  // the picture, where it stands in the text (a paragraph of its own, which Streamdown draws as the picture alone), at its own size
+  const picture = context(page).locator('[data-attached-as="placed"] img');
   await expect(picture).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
   await expect(picture).toHaveAttribute('alt', PLACED.picture);
   await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth, image.naturalHeight]), { timeout: 10_000 }).toEqual([true, 160, 90]);

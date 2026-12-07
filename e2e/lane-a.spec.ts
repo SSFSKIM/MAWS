@@ -3114,8 +3114,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const card = sheetOf(page).locator('[data-sheet-question="q1"]');
     await expect(card).toBeVisible({ timeout: 10_000 });
     const context = card.locator('[data-sheet-markdown]');
-    // the picture, in a paragraph of the text, at its own size, from an address the app made
-    const picture = context.locator('p [data-attached-as="placed"] img');
+    // the picture, where it stands in the text (a paragraph of its own, which Streamdown draws as the picture alone), at its own size, from an address the app made
+    const picture = context.locator('[data-attached-as="placed"] img');
     await expect(picture).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
     await expect(picture).toHaveAttribute('alt', PLACED.picture);
     await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth, image.naturalHeight]), { timeout: 10_000 }).toEqual([true, 160, 90]);
