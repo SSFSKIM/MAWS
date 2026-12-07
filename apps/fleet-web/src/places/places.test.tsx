@@ -5,7 +5,7 @@
 // question is drawn as code, and the diagram's module is never requested. What the places keep for the session goes
 // with the copy. The mermaid plugin module is mocked as the components' own suites mock it: what is under test is
 // whether it is requested, which its factory records.
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoreIndexKind, StoreRead } from 'org-protocol';
 import { questionBody } from '@shared/sheet/store';
@@ -161,6 +161,17 @@ describe('a sheet’s address', () => {
     draw(QuestionsPlace, { at: 'sheet', machine: M, id: K, question: null }, stand([stub, kept]));
     expect(document.body.textContent).toContain('Winter timetable import');
     expect(document.querySelector('[data-sheet-others] a')?.getAttribute('href')).toBe(`/machines/${M}/s/${SHEET.session}`);
+  });
+});
+
+describe('the board’s memory', () => {
+  it('is updated before the board’s `onMemory` returns: a note typed on a card is held at once', async () => {
+    const at = draw(TasksPlace, { at: 'task', machine: M, task: TASK.id });
+    const note = await screen.findByRole('textbox', { name: /^Your note on/ });
+    expect(at.places.boardMemory()).toBe(EMPTY_BOARD_MEMORY);
+    act(() => void fireEvent.change(note, { target: { value: 'Signed in; it loads.' } }));
+    expect(at.places.boardMemory()).not.toBe(EMPTY_BOARD_MEMORY);
+    expect(JSON.stringify(at.places.boardMemory())).toContain('Signed in; it loads.');
   });
 });
 
