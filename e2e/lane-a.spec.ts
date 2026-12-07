@@ -4456,6 +4456,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await taskCard(page, 't1').locator('[data-task-markdown] [data-chip="path"][data-path="docs/report.md"]').click();
     const viewer = page.locator('[data-file-viewer][data-path$="/docs/report.md"]');
     await expect(viewer).toBeVisible({ timeout: 20_000 });
+    // at the link's line, 3: a Markdown file opened at a line shows its source, the line flashed (CodeMirror's)
+    await expect(viewer.locator('.cm-flash-line'), 'the report at its third line').toHaveText('# The report', { timeout: 20_000 });
     await expect(viewer).toContainText('A line added after the copy.', { timeout: 20_000 });
     await test.info().attach('b9-app-file-itself', { body: await page.screenshot(), contentType: 'image/png' });
     expect(c.maws.consoleErrors()).toEqual([]);
@@ -4475,6 +4477,48 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
     await page.waitForTimeout(1_000);
     for (const copy of [REPORT, PAPER, TODAY]) expect(copyReads(c, copy.id), copy.path).toBe(0);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s linked copies on a card kept across a reconnection to a service that gives none: its open reader closed, no link offering a copy, nothing placed from one, and no copy read from before the drop through the new connection’s reads (B9: N17)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11, held: true }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const copies = b9Seed(c);
+    const { REPORT, TODAY } = copies;
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const body = card.locator('[data-task-markdown]');
+    await expect(body.locator(`[data-attached-as="placed"][data-attached-file="${TODAY.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await body.locator(`[data-linked-copy="${REPORT.id}"]`).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+    // every copy's reads (a linked one's and the files' road's are both one `task file` of the stand-in's), before the drop
+    const reads = () => Object.values(copies).map((copy) => `${copy.path} ${copyReads(c, copy.id)}`);
+    const before = reads();
+
+    // dropped and made again over the stand-in at the set's version before B9's, its first read held: the card kept as it was
+    // drawn, its reader closed and nothing of a copy offered
+    board.hold(true);
+    board.set(10);
+    await daemonRestarted(c);
+    await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+    await expect(body, 'the card kept through the drop').toBeVisible();
+    await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
+    await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
+    // released: the new connection's reads land, and still no copy is offered or read
+    const heard = board.heard().length;
+    board.hold(false);
+    await expect.poll(() => board.heard().length, { timeout: 20_000, message: 'the new connection read the board' }).toBeGreaterThan(heard);
+    await expect(body.locator('[data-chip="path"][data-path="docs/report.md"]')).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(1_500);
+    await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
+    await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
+    expect(reads(), 'no copy read from before the drop').toEqual(before);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

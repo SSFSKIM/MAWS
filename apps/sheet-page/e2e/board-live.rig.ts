@@ -103,7 +103,7 @@ import { PAIRING } from '../src/copy';
 import {
   BOARD_BARRIER, boardConfig, boardSminos, daemonLogOf, wokenSessionProblems, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
   gitEnv, hookMember, logControl, nothingStarted, readerSetOk, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
-  filesHeld, hourlyDuty, olderSminos, PROBE_NAME, releasedSetOk,
+  agedSweep, filesHeld, hourlyDuty, olderSminos, PROBE_NAME, releasedSetOk,
   storeDigest, type StandIn,
   linkedPath, writeB9Files, type B9Files, type LinkRecord,
 } from './board-live';
@@ -2249,11 +2249,21 @@ test('the board live: a terminal session assigns the human tasks and is answered
     const shape9 = (records: readonly { path: string; id: string; kind: string; bytes: number }[]) => records.map(({ path, id, kind, bytes }) => ({ path, id, kind, bytes }));
     /** K62 and K64's "Copied ‹time›" for a record, in the board's words and the zone this process and the browser share (as cardTimesOf reads them). */
     const copiedAt9 = (record: LinkRecord) => BOARD_WORDS.copies.copied(formatDayTime(Date.parse(record.at)));
-    // the page's requests for a linked copy's bytes, each with when it was made: step 48 reads one, step 52 none after its restart
+    // the page's requests for a copy's bytes, each with when it was made, a linked copy's (`/links/`) and a picture's or a
+    // recording's through the files' road (`/files/`): step 48 reads one, step 52 none from its drop on; and the board's
+    // reads answered, with when, so step 52 sees the new connection's
     const linkReads: { id: string; at: number }[] = [];
+    const copyReads: { road: 'links' | 'files'; id: string; at: number }[] = [];
+    const boardReads: { path: string; at: number }[] = [];
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
       if (path.startsWith('/api/tasks/links/')) linkReads.push({ id: path.slice('/api/tasks/links/'.length), at: Date.now() });
+      const copy = /^\/api\/tasks\/(links|files)\/([^/]+)$/.exec(path);
+      if (copy !== null && request.method() === 'GET') copyReads.push({ road: copy[1] as 'links' | 'files', id: copy[2]!, at: Date.now() });
+    });
+    page.on('response', (response) => {
+      const path = new URL(response.url()).pathname;
+      if (response.status() === 200 && /^\/api\/tasks(?:\/closed|\/t[0-9]+)?$/.test(path)) boardReads.push({ path, at: Date.now() });
     });
 
     // ---- 46 (B9's 1): the installed reader at the links version or later; S a member; one assign copies the report and
@@ -2397,18 +2407,16 @@ test('the board live: a terminal session assigns the human tasks and is answered
       expect(r.status, r.stderr).toBe(0);
       expect(linkedSaid(r.stderr).kept, 'the report’s copy still kept').toEqual([files.report.path]);
       expect((await links9(b9.first)).map((x) => x.path), 'the picture named by nothing').toEqual([files.report.path]);
-      const aged = filesHeld(scratch).filter((name) => name.endsWith('.linked'));
-      const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
-      for (const name of aged) utimesSync(join(scratch.sminosHome, 'tasks', 'files', name), twoDaysAgo, twoDaysAgo);
-      const problems = hourlyDuty(scratch);
-      expect(existsSync(linkedPath(scratch, files.picture.id)), 'the picture’s copy, named by nothing: removed').toBe(false);
-      for (const copy of [files.report, files.recording, files.paper]) expect(existsSync(linkedPath(scratch, copy.id)), `${copy.path}’s copy, named: kept`).toBe(true);
+      const sweep = agedSweep(scratch, files.picture, [files.report, files.recording, files.paper]);
       put('51-files.txt', `${filesHeld(scratch).join('\n')}\n`);
-      return { problems, aged: aged.length, held: filesHeld(scratch).filter((name) => name.endsWith('.linked')).length };
+      expect(sweep.problems, 'the picture’s copy, named by nothing, removed; every other kept').toEqual([]);
+      return { problems: sweep.said, aged: sweep.aged, held: sweep.held };
     }, { b9Step: true });
 
-    // ---- 52 (B9's 8): the card open, its links offering copies; the daemon restarted over the sminos of the commit before
-    // B9's M1: once the page has read again, the task listed, every link drawn as before B9, and no copy asked for -------
+    // ---- 52 (B9's 8): the card open, its links offering copies, its reader open; the daemon restarted over the sminos of
+    // the commit before B9's M1, the card kept on the page through the drop: its reader closed, and once the page's new
+    // connection has read the board, the task listed, every link drawn as before B9, and no copy asked for by either road
+    // from the drop on -------------------------------------------------------------------------------------------------
     await step(52, 'b9-older', async () => {
       const older = olderSminos({ clone: scratch.clone, into: join(scratch.root, 'older-b9'), home: scratch.home }, PRE_LINKS_SMINOS);
       const read = await boardSminos({ ...scratch, sminos: older }, ['task', 'list', '--json']);
@@ -2417,19 +2425,25 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await page.goto(`${board}/${b9.first}`);
       await expect(button9(body9(), 'the report'), 'the card open, its link offering the copy').toHaveAttribute('title', /^Opens a copy made /, { timeout: 30_000 });
       await expect(button9(comment9(), 'recording')).toBeVisible();
+      await button9(body9(), 'the report').click();
+      await expect(reader9().locator('[data-copy-markdown] h1'), 'its reader open').toHaveText('The report', { timeout: 15_000 });
+      const droppedAt = Date.now();
       await d.stop();
+      await expect(reader9(), 'the open reader closed at the drop').toHaveCount(0, { timeout: 30_000 });
+      await expect(body9(), 'the card kept through the drop').toBeVisible();
       const restartedAt = Date.now();
       await d.start(daemonEnv(scratch, { TZ: ZONES.ahead.name, SMINOS_REAL: older }));
       try {
-        await expect(body9().locator('[data-link-refused]', { hasText: 'the report' }), 'the report’s link as before B9, once the page has read again').toHaveAttribute('title', BOARD_WORDS.opensInApp, { timeout: 60_000 });
+        await expect.poll(() => boardReads.some((r) => r.at >= restartedAt), { timeout: 60_000, message: 'the page’s new connection read the board' }).toBe(true);
+        await expect(body9().locator('[data-link-refused]', { hasText: 'the report' }), 'the report’s link as before B9').toHaveAttribute('title', BOARD_WORDS.opensInApp, { timeout: 30_000 });
         await expect(row(page, b9.first), 'the task listed').toBeVisible();
         await expect(card(page, b9.first).locator('[data-linked-copy]'), 'no link of the card offers a copy').toHaveCount(0);
         for (const name of ['recording', 'the paper']) await expect(comment9().locator('[data-link-refused]', { hasText: name }), `the comment’s ${name} as before B9`).toHaveCount(1);
         await expect(body9().locator('[data-attached-as="placed"]'), 'nothing placed from a copy').toHaveCount(0);
         await sleep(1_500); // a copy the card would ask for
-        expect(linkReads.filter((r) => r.at >= restartedAt).map((r) => r.id), 'no request for a copy').toEqual([]);
+        expect(copyReads.filter((r) => r.at >= droppedAt).map((r) => `${r.road} ${r.id}`), 'no request for a copy by either road from the drop on').toEqual([]);
         await picture(page, '52-older-card');
-        return { set: PRE_LINKS_SMINOS.set, version: PRE_LINKS_SMINOS.version, commit: PRE_LINKS_SMINOS.commit };
+        return { set: PRE_LINKS_SMINOS.set, version: PRE_LINKS_SMINOS.version, commit: PRE_LINKS_SMINOS.commit, boardReadsAfter: boardReads.filter((r) => r.at >= restartedAt).length };
       } finally {
         // the installed command again, under the zone the daemon ran in before, whatever the step found
         await d.stop();

@@ -78,6 +78,7 @@ import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardStage } from '@shared/task-board/model';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { saveBytes } from '../attached-files';
 import { ipc } from '../ipc/client';
 import { shownSession } from '../panel/host';
 import { useSessions } from '../stores/sessions';
@@ -210,17 +211,6 @@ async function readLinked(client: MawsBridge, id: string, signal: AbortSignal): 
   return bytes.length > linkedBoundOf(judged) ? { ok: false, why: 'gone' } : { ok: true, kind: judged, bytes };
 }
 
-/** B9's `save`: the bytes as a download under `name`, through an anchor in no document, its object URL revoked after the press. */
-export function saveCopy(name: string, bytes: Uint8Array): void {
-  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  anchor.rel = 'noopener';
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
 // A piece's bytes as base64, the wire's `content`
 function base64(bytes: Uint8Array): string {
   let binary = '';
@@ -297,7 +287,7 @@ async function sealedFrame(client: MawsBridge, document: string): Promise<Sealed
   }
 }
 
-export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore, wait?: (ms: number) => Promise<void>, save: (name: string, bytes: Uint8Array) => void = saveCopy): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost & LinkedCopyHost {
+export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore, wait?: (ms: number) => Promise<void>, save: (name: string, bytes: Uint8Array) => void = saveBytes): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost & LinkedCopyHost {
   const opening = (url: string) => {
     if (!web(url)) return;
     void client.invoke('layout.openExternal', { url }).catch(() => {});

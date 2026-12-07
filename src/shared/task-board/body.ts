@@ -14,6 +14,7 @@ import type { Html, Image, Root } from 'mdast';
 import type { Point, Position } from 'unist';
 import { visit } from 'unist-util-visit';
 import { isAttachedKind } from '@shared/attached-files/linked';
+import { fileUrlRest } from '@shared/files/file-url';
 import { linkedPath, linkOf } from './link';
 import type { BoardFile, BoardLink } from './model';
 
@@ -170,11 +171,15 @@ function pairsIn(children: readonly unknown[], marks: BodyMark[]): void {
 
 /**
  * The linked copy of a picture or a video a Markdown image's source names (N24): the record `linkOf` finds by the source's
- * path, as the window's click reads it, where its kind is one of the seven; null for any other.
+ * path, as the window's click reads it (a `file:` address naming this machine read as its rest, N25), where its kind is
+ * one of the seven; null for any other. The source is the one written: B7's lookup of an attached file by its last name
+ * (`fileOfImage`) refuses the `file:` address that this one reads.
  */
 export function linkOfImage(source: string, links: readonly BoardLink[]): BoardLink | null {
-  if (links.length === 0 || SCHEME.test(source)) return null;
-  const link = linkOf(linkedPath(source), links);
+  if (links.length === 0) return null;
+  const path = fileUrlRest(source) ?? (SCHEME.test(source) ? null : source);
+  if (path === null) return null;
+  const link = linkOf(linkedPath(path), links);
   return link !== null && isAttachedKind(link.kind) ? link : null;
 }
 

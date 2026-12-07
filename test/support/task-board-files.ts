@@ -134,10 +134,11 @@ export const LINKED_PDF = Buffer.concat([Buffer.from('%PDF-1.4\n%', 'latin1'), B
 
 /**
  * Copies that must not run (Q.l): an HTML document and an SVG, each with a script and a request it would make, and a
- * Markdown file with an HTML block, an image by a path, an inline data image, a path link, a mail link and a web link.
+ * Markdown file with an HTML block, an image by a path, an inline data image, a path link, a mail link, a web link, and a
+ * `mermaid` fence whose diagram would hold an image and a link of its own.
  */
 export const HOSTILE = {
   html: '<!doctype html><html><body><h1>hostile</h1><img src="https://hostile.example/pixel.png"><script>fetch("https://hostile.example/ran");document.title="ran"</script><iframe src="https://hostile.example/frame"></iframe></body></html>\n',
   svg: '<svg xmlns="http://www.w3.org/2000/svg" onload="fetch(\'https://hostile.example/svg\')"><script>document.title="ran"</script><image href="https://hostile.example/svg.png"/></svg>\n',
-  markdown: ['# Notes with markup', '', '<div onclick="document.title=\'ran\'"><img src="https://hostile.example/block.png">a block</div>', '', 'An image by a path: ![the chart](charts/chart.png)', '', 'An inline one: ![a dot](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==)', '', 'A path link: [the plan](docs/plan.md), a mail link: [write](mailto:someone@example.com), a web link: [the site](https://site.example/page).', ''].join('\n'),
+  markdown: ['# Notes with markup', '', '<div onclick="document.title=\'ran\'"><img src="https://hostile.example/block.png">a block</div>', '', 'An image by a path: ![the chart](charts/chart.png)', '', 'An inline one: ![a dot](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==)', '', 'A path link: [the plan](docs/plan.md), a mail link: [write](mailto:someone@example.com), a web link: [the site](https://site.example/page).', '', 'A diagram:', '', '```mermaid', 'graph TD', '  A["<img src=\'https://hostile.example/diagram.png\'>"] --> B', '  click A "https://hostile.example/away"', '```', ''].join('\n'),
 };

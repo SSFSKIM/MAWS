@@ -9,10 +9,11 @@
 // bytes are read at its press, so it holds what the read has come to: the picture, the video playing, or a sentence.
 //
 // The Task Board's B9 (§52, K64): a caller may hand a `caption`, drawn in the head after the size (a linked copy's
-// "Copied ‹time›"); one that hands none draws what it drew.
+// "Copied ‹time›"), and hold the dialog open itself (`open`); one that hands neither draws what it drew. `FullSizeHeld`
+// is what the dialog holds for a file read at its press: the picture, the video playing, or a sentence.
 import { Dialog } from 'radix-ui';
-import type { ReactElement, ReactNode } from 'react';
-import type { AttachedFile } from '@shared/attached-files/kinds';
+import { useState, type ReactElement, type ReactNode } from 'react';
+import { isVideo, type AttachedFile } from '@shared/attached-files/kinds';
 import type { AttachedFileWords } from './words';
 
 export interface FullSizeProps {
@@ -39,14 +40,15 @@ export interface FullSizeDialogProps {
   words: AttachedFileWords;
   trigger: ReactElement; // the press that opens it, a button
   caption?: string; // drawn in the head after the size (B9's K64)
+  open?: boolean; // held open by the caller; the dialog's own otherwise
   onOpenChange?(open: boolean): void;
   children: ReactNode; // what it holds under its head
 }
 
 /** The full size's dialog: the file's name and size in its head, and what it is handed beneath. */
-export function FullSizeDialog({ file, words, trigger, caption, onOpenChange, children }: FullSizeDialogProps) {
+export function FullSizeDialog({ file, words, trigger, caption, open, onOpenChange, children }: FullSizeDialogProps) {
   return (
-    <Dialog.Root onOpenChange={onOpenChange}>
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay data-attached-full-size-scrim="" className="fixed inset-0 z-50 bg-bg-active" />
@@ -81,5 +83,29 @@ export function FullSizeDialog({ file, words, trigger, caption, onOpenChange, ch
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** What a file read at a press has come to: still out, its object URL, or a sentence saying why it is not shown. */
+export type FullSizeHolds = { state: 'loading' } | { state: 'ready'; url: string } | { state: 'sentence'; sentence: string };
+
+const SENTENCE = 'm-0 px-3 py-6 text-center text-ui-sm text-fg-muted';
+
+/** The full size's dialog's body for a file read at its press: a picture at its own size, a video playing, or a sentence. */
+export function FullSizeHeld({ file, holds, words }: { file: AttachedFile; holds: FullSizeHolds; words: AttachedFileWords }) {
+  const [broken, setBroken] = useState(false); // a picture the engine could not decode, or a video it could not play
+  const video = isVideo(file.kind);
+  if (holds.state === 'sentence' || (broken && !video)) return <p className={SENTENCE}>{holds.state === 'sentence' ? holds.sentence : words.cannotShow}</p>;
+  if (broken) return <p className={SENTENCE}>{words.cannotPlay}</p>;
+  if (holds.state === 'loading')
+    return (
+      <p className={SENTENCE} aria-busy="true">
+        {words.loading}
+      </p>
+    );
+  return video ? (
+    <video src={holds.url} controls autoPlay playsInline aria-label={file.name} onError={() => setBroken(true)} className="block max-h-[calc(100vh-80px)] w-[min(960px,calc(100vw-34px))] bg-bg" />
+  ) : (
+    <img src={holds.url} alt={file.name} onError={() => setBroken(true)} className="block max-h-[calc(100vh-80px)] max-w-[calc(100vw-34px)] object-contain" />
   );
 }

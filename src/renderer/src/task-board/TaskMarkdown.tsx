@@ -20,7 +20,7 @@
 // agent's words are handed their linked copies where the card's read allows them (`links`), and the surface's way to
 // read a copy (`linked`, `save`). Their links find a copy by its path (./TaskLink.tsx); an image of a body whose source
 // has a picture's or a video's copy is drawn in its place from its record (`data-linked-place`), as a placed file is, its
-// full size saying when the copy was made (K64); and a `file:` link with a copy is given its path form first (N25), a
+// full size and a recording as it plays saying when the copy was made (K64), and one no longer held saying so (K65); and a `file:` link with a copy is given its path form first (N25), a
 // comment's words by a pass of that stage alone.
 import { createContext, useContext, useLayoutEffect, useMemo, type ComponentProps } from 'react';
 import type { ExtraProps } from 'streamdown';
@@ -81,7 +81,7 @@ function TaskImage(props: ComponentProps<'img'> & ExtraProps & { [ATTACHED_NAME_
     const link = placed?.links[Number(linked)];
     const file = link === undefined ? null : copyAsFile(link);
     if (placed === null || link === undefined || file === null) return null;
-    return <AttachedFile file={file} host={placed.host} as="placed" alt={props.alt} caption={W.copies.copied(madeOf(link))} words={W.files} />;
+    return <AttachedFile file={file} host={placed.host} as="placed" alt={props.alt} caption={W.copies.copied(madeOf(link))} gone={W.copies.gone} words={W.files} />;
   }
   const name = props[ATTACHED_NAME_PROP];
   if (typeof name !== 'string') return <TranscriptImage {...props} />;

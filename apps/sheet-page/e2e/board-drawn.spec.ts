@@ -3128,6 +3128,8 @@ const B9 = (() => {
   const NOTES = linkedCopy('hostile/notes.md', HOSTILE.markdown);
   const LONG = linkedCopy('logs/long.log', 'a'.repeat(1024 * 1024 + 1)); // one byte past the most the reader draws
   const SCRATCH = linkedCopy('/scratch/report.md', 'the scratch report\n');
+  const GONE_SHOT = linkedCopy('shots/gone.png', pictureOf('gone'), 'image/png'); // a picture's record whose bytes are not held
+  const SAID = linkedCopy('shots/said.txt', pictureOf('said'), 'text/plain'); // a record that says text over a picture's bytes
   const AGENT = { agent: null, alias: 'importer', session: ASKER };
   const BODY = [
     'Read [the report](docs/report.md#L3), [the log](logs/run.log), [the paper](paper.pdf), [the old notes](notes/old.md) and [gone](notes/gone.md). The [recording](/scratch/clip.webm), and [the attached shot](console.png).',
@@ -3140,9 +3142,15 @@ const B9 = (() => {
     'Markup: [the page](hostile/page.html), [the drawing](hostile/drawing.svg), [the notes](hostile/notes.md), and [the long log](logs/long.log).',
     '',
     'By address: [the scratch report](file:///scratch/report.md), ![the scratch image](file:///scratch/report.md), and [another](file:///scratch/other.md).',
+    '',
+    'As its bytes are: [the said text](shots/said.txt).',
+    '',
+    '![the run in place](/scratch/clip.webm)',
+    '',
+    '![the gone shot](shots/gone.png)',
   ].join('\n');
   const seed = (mawsd: Mawsd) => {
-    holdLinked(mawsd.home, [REPORT, LOG, PAPER, TODAY, BEFORE, AFTER, CLIP, SAME, HTML, SVG, NOTES, LONG, SCRATCH]);
+    holdLinked(mawsd.home, [REPORT, LOG, PAPER, TODAY, BEFORE, AFTER, CLIP, SAME, HTML, SVG, NOTES, LONG, SCRATCH, SAID]);
     storeWithFiles(mawsd.home, [CONSOLE], (tasks) => {
       Object.assign(tasks.t1!, {
         body: BODY,
@@ -3152,12 +3160,12 @@ const B9 = (() => {
       });
       Object.assign(tasks.t2!, {
         body: MARKUP,
-        links: [HTML, SVG, NOTES, LONG, SCRATCH].map((copy) => linkRecordOf(copy)),
+        links: [HTML, SVG, NOTES, LONG, SCRATCH, SAID, CLIP, GONE_SHOT].map((copy) => linkRecordOf(copy)),
         comments: [{ at: '2026-12-06T14:06:00.000Z', by: AGENT, files: [], links: [linkRecordOf(SCRATCH)], n: 1, outcome: null, seq: 3, text: 'From the scratch: [its report](file:///scratch/report.md)' }],
       });
     });
   };
-  return { CONSOLE, REPORT, LOG, PAPER, OLD, TODAY, BEFORE, AFTER, CLIP, SAME, HTML, SVG, NOTES, LONG, SCRATCH, seed };
+  return { CONSOLE, REPORT, LOG, PAPER, OLD, TODAY, BEFORE, AFTER, CLIP, SAME, HTML, SVG, NOTES, LONG, SCRATCH, GONE_SHOT, SAID, seed };
 })();
 
 // The page's requests for a linked copy's bytes and for a file's, by id, in the order made
@@ -3271,7 +3279,7 @@ test.describe('linked copies on a card (B9 M3)', () => {
     expect(seen.files).not.toContain(B9.SAME.id);
   });
 
-  test('nothing an agent linked runs: an HTML and an SVG copy open as their text, a Markdown copy draws its markup as text, its images as their words and its other links as text; no frame, no script, no request for anything a copy names; its web link opens a tab (Q.l)', async ({ page, board }) => {
+  test('nothing an agent linked runs: an HTML and an SVG copy open as their text, a Markdown copy draws its markup as text, its diagram as its code, its images as their words and its other links as text; no frame, no script, no request for anything a copy names; its web link opens a tab by a click or a middle click (Q.l)', async ({ page, board }) => {
     B9.seed(board);
     const seen = copyRequests(page);
     const hostile: string[] = [];
@@ -3298,14 +3306,54 @@ test.describe('linked copies on a card (B9 M3)', () => {
       ['the plan', 'Links inside a copy don’t open here.'],
       ['write', 'Links inside a copy don’t open here.'],
     ]);
+    // the diagram is its code: nothing of it drawn, loaded or linked
+    const fence = notes.locator('[data-streamdown="code-block"][data-language="mermaid"]');
+    await expect(fence).toHaveCount(1);
+    await expect(fence).toContainText('click A "https://hostile.example/away"');
+    expect(await notes.locator('.transcript-mermaid, [data-streamdown="mermaid-block"], foreignObject, a[href]').count()).toBe(0);
+    // the web link holds no destination of its own: a click and a middle click each open it through the host
+    const site = notes.getByRole('link', { name: 'the site' });
+    expect(await site.getAttribute('href')).toBeNull();
     const tab = page.waitForEvent('popup');
-    await notes.getByRole('link', { name: 'the site' }).click();
+    await site.click();
     expect((await tab).url()).toBe('https://site.example/page');
+    const middle = page.waitForEvent('popup');
+    await site.click({ button: 'middle' });
+    expect((await middle).url()).toBe('https://site.example/page');
     expect(await notes.locator('[data-link-host]').allTextContents()).toEqual(['(hostile.example)', '(site.example)']);
     expect(await page.title()).not.toBe('ran');
     expect(await page.locator('iframe').count()).toBe(0);
     expect(hostile).toEqual([]);
     expect(seen.linked).toEqual([B9.HTML.id, B9.SVG.id, B9.NOTES.id]);
+  });
+
+  test('a copy opens as its bytes are, not as its record says; a recording placed in a body says when it was copied as it plays; a picture’s copy no longer held says so where it is placed (N19, K64, K65)', async ({ page, board }) => {
+    B9.seed(board);
+    const seen = copyRequests(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t2');
+    const dialog = page.getByRole('dialog');
+    // a record that says text, over a picture's bytes: read whole once, and shown at full size from them
+    await copyLink(page, 't2', 'the said text').click({ timeout: 15_000 });
+    await expect(dialog.locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(await dialog.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(dialog).toContainText(COPIED);
+    expect(seen.linked).toEqual([B9.SAID.id]);
+    expect(seen.files).not.toContain(B9.SAID.id);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // the gone picture's place says so
+    const gone = body(page, 't2').locator(`[data-attached-as="placed"][data-attached-file="${B9.GONE_SHOT.id}"]`);
+    await expect(gone).toContainText('This copy is no longer held.', { timeout: 15_000 });
+    // the recording plays in its place, saying when it was copied
+    const place = body(page, 't2').locator(`[data-attached-as="placed"][data-attached-file="${B9.CLIP.id}"]`);
+    await expect(place.locator('[data-attached-caption]')).toHaveCount(0);
+    await place.getByRole('button', { name: 'Play the run in place' }).click();
+    const video = place.locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(place.locator('[data-attached-caption]')).toHaveText(COPIED);
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(seen.linked).toEqual([B9.SAID.id]);
   });
 
   test('a copy the store no longer holds says so (K65), and text one byte past the most shown says it is too long, above Download (K62)', async ({ page, board }) => {
@@ -3363,17 +3411,24 @@ test.describe('linked copies on a card (B9 M3)', () => {
     await expect(body(page, 't1').locator('[data-attached-as="placed"] img').first()).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
     await copyLink(page, 't1', 'the report').click();
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 15_000 });
-    await board.stop();
-    await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 15_000 });
-    playSet(10);
-    await board.restart();
-    await expect(body(page, 't1').locator('[data-link-refused]', { hasText: 'the report' })).toHaveCount(1, { timeout: 30_000 });
+    // from the drop on, no copy asked for by either road: the attached file's own read alone may be made again
     const linked = seen.linked.length;
     const files = seen.files.length;
+    await board.stop();
+    await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 15_000 });
+    await expect(body(page, 't1'), 'the card kept through the drop').toBeVisible();
+    playSet(10);
+    const answered: number[] = [];
+    page.on('response', (response) => {
+      if (response.status() === 200 && /^\/api\/tasks(?:\/t[0-9]+)?$/.test(new URL(response.url()).pathname)) answered.push(Date.now());
+    });
+    await board.restart();
+    await expect.poll(() => answered.length, { timeout: 30_000, message: 'the new connection read the board' }).toBeGreaterThan(0);
+    await expect(body(page, 't1').locator('[data-link-refused]', { hasText: 'the report' })).toHaveCount(1, { timeout: 30_000 });
     await expect(card(page, 't1').locator('[data-linked-copy]')).toHaveCount(0);
     await expect(body(page, 't1').locator('[data-attached-as="placed"]')).toHaveCount(0);
     await page.waitForTimeout(1_500);
-    expect(seen.linked.length).toBe(linked);
+    expect(seen.linked.slice(linked)).toEqual([]);
     expect(seen.files.slice(files).filter((id) => id !== B9.CONSOLE.id)).toEqual([]);
   });
 });
@@ -3443,7 +3498,8 @@ test.describe('the pictures for the owner (B9, M3; Q.n)', () => {
     await shot(page, '8-comment-whose-link-opens-its-copy');
   });
 
-  test('the reader with too long a text, and a Markdown copy whose markup is drawn as text', async ({ page, board }) => {
+  test('the reader with too long a text, a Markdown copy whose markup is drawn as text and whose diagram is its code; a recording placed and playing; a picture’s copy no longer held', async ({ page, board }) => {
+    test.setTimeout(120_000);
     B9.seed(board);
     await page.setViewportSize({ width: 1280, height: 860 });
     await open(page, board, '/tasks/t2');
@@ -3457,5 +3513,26 @@ test.describe('the pictures for the owner (B9, M3; Q.n)', () => {
     await body(page, 't2').getByRole('button', { name: 'the notes', exact: true }).click();
     await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('Notes with markup', { timeout: 15_000 });
     await shot(page, '10-reader-markdown-with-markup-as-text');
+    const fence = dialog.locator('[data-streamdown="code-block"][data-language="mermaid"]');
+    await expect(fence).toContainText('click A', { timeout: 15_000 });
+    await fence.scrollIntoViewIfNeeded();
+    await shot(page, '13-reader-mermaid-fence-as-code');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // a recording placed in the body, playing in its place with when it was copied; a picture's copy no longer held
+    const place = body(page, 't2').locator(`[data-attached-as="placed"][data-attached-file="${B9.CLIP.id}"]`);
+    await place.getByRole('button', { name: 'Play the run in place' }).click();
+    const video = place.locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(place.locator('[data-attached-caption]')).toHaveText(COPIED);
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+    await video.evaluate((element: HTMLVideoElement) => element.pause());
+    await place.scrollIntoViewIfNeeded();
+    await shot(page, '11-recording-placed-playing');
+    const gone = body(page, 't2').locator(`[data-attached-as="placed"][data-attached-file="${B9.GONE_SHOT.id}"]`);
+    await expect(gone).toContainText('This copy is no longer held.');
+    await gone.scrollIntoViewIfNeeded();
+    await shot(page, '12-picture-copy-no-longer-held');
   });
 });

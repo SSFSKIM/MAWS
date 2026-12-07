@@ -170,6 +170,19 @@ describe('readBody’s linked copies (N24)', () => {
     expect(linkedMarks(withLinks('![s](https://example.com/shots/the%20view.png)', [], [SPACE]))).toEqual([]);
   });
 
+  it('reads a `file:` image naming this machine by its rest for a copy alone (N25): with its own copy, an attached file of the same last name is not placed by it and stays unplaced', () => {
+    const SCRATCH = link('/scratch/console.png', 'image/png', 11); // other bytes than the attached console.png's
+    for (const source of ['file:///scratch/console.png', 'file://localhost/scratch/console.png']) {
+      const reading = withLinks(`![the scratch console](${source})`, [CONSOLE], [SCRATCH]);
+      expect(linkedMarks(reading).map((mark) => mark.link), source).toEqual([SCRATCH]);
+      expect(fileMarks(reading), source).toEqual([]);
+      expect(reading.unplaced, source).toEqual([CONSOLE]);
+    }
+    // with no copy, the attached file is still not named by a `file:` address (B7's rule), nor one of another machine
+    expect(withLinks('![c](file:///scratch/console.png)', [CONSOLE], []).unplaced).toEqual([CONSOLE]);
+    expect(linkedMarks(withLinks('![c](file://elsewhere/scratch/console.png)', [CONSOLE], [SCRATCH]))).toEqual([]);
+  });
+
   it('reads no linked mark where no links are handed (a read that does not allow them)', () => {
     expect(readBody(parse('![t](shots/today.png)'), [])).toEqual({ marks: [], unplaced: [] });
   });

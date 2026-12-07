@@ -7,7 +7,8 @@ import { commentLine, deferLine, dismissLine, doneLine, lineText, reopenLine, un
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import type { BoardApi } from '../api';
 import { BOARD_WORDS } from '../../../../src/renderer/src/task-board';
-import { pageBoardHost, saveBytes, withDefers, withDismisses } from './host';
+import { saveBytes } from '../../../../src/renderer/src/attached-files';
+import { pageBoardHost, withDefers, withDismisses } from './host';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

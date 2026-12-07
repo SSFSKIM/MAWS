@@ -37,6 +37,11 @@ const BYTES: Record<string, Uint8Array> = {
   [ABSOLUTE.id]: encode('absolute notes'),
 };
 
+// The files' road's answer for a file whose bytes it holds not (`gone`: none, or none of the kind asked) or could not read now
+const FILE_TROUBLE: Record<string, 'gone' | 'failed'> = {};
+// A PNG's head: bytes the kind of a picture
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+
 function hostOf({ openPath = false, here = true, save = true, linked = true }: { openPath?: boolean; here?: boolean; save?: boolean; linked?: boolean } = {}) {
   const asked: string[] = []; // linked copies read
   const files: [string, string][] = []; // files read, with the kind asked
@@ -51,7 +56,11 @@ function hostOf({ openPath = false, here = true, save = true, linked = true }: {
     takesReopen: false,
     takesFiles: false,
     openLink: (url) => void links.push(url),
-    file: (fileId, kind) => (files.push([fileId, kind]), Promise.resolve<AttachedFileLoad>({ ok: true, url: `blob:test/${fileId.slice(0, 2)}`, release: () => {} })),
+    file: (fileId, kind) => {
+      files.push([fileId, kind]);
+      const trouble = FILE_TROUBLE[fileId];
+      return Promise.resolve<AttachedFileLoad>(trouble === undefined ? { ok: true, url: `blob:test/${fileId.slice(0, 2)}`, release: () => {} } : { ok: false, why: trouble });
+    },
     ...(linked && {
       linked: (copyId: string) => {
         asked.push(copyId);
@@ -75,6 +84,8 @@ const BODY = 'Read [the report](docs/report.md#L3) and [the log](logs/run.log), 
 const withBody = (body: string, links: BoardLink[], changes: Partial<BoardTask> = {}) => pinTask({ body, files: [], links, comments: [], outcomes: [], ...changes });
 const body = (view: ReturnType<typeof render>) => view.container.querySelector<HTMLElement>('[data-task-markdown]')!;
 const reader = () => screen.getByRole('dialog');
+// every read out answered: a press whose read leads to another (the files' road, then the copy whole) settles in turns
+const settled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
 // The Markdown chunk loaded once, so every later mount draws in its first commit
 beforeAll(async () => {
@@ -86,6 +97,8 @@ beforeEach(() => vi.stubGlobal('IntersectionObserver', undefined));
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  for (const key of Object.keys(FILE_TROUBLE)) delete FILE_TROUBLE[key];
 });
 
 describe('on a surface that opens no path (the page)', () => {
@@ -268,6 +281,117 @@ describe('on a surface that opens no path (the page)', () => {
     fireEvent.click(link);
     await act(async () => {});
     expect(files).toEqual([[CONSOLE.id, 'image/png']]);
+  });
+
+  it('draws every fence of a Markdown copy as its code: a diagram holding a link and an image is its source, never a diagram, and nothing of it loads or links', async () => {
+    const DIAGRAM = record('docs/flow.md', 'text/plain', 12);
+    const source = ['graph TD', '  A["<img src=\'https://pics.example/a.png\'>"] --> B', '  click A "https://away.example/go"'].join('\n');
+    BYTES[DIAGRAM.id] = encode(`# The flow\n\n\`\`\`mermaid\n${source}\n\`\`\`\n`);
+    const { host, links } = hostOf();
+    const view = draw(withBody('[the flow](docs/flow.md)', [DIAGRAM]), host);
+    await act(async () => {});
+    fireEvent.click(within(body(view)).getByRole('button', { name: 'the flow' }));
+    await settled();
+    const notes = reader().querySelector('[data-copy-markdown]')!;
+    expect(notes.querySelector('h1')!.textContent).toBe('The flow');
+    expect(notes.querySelectorAll('[data-streamdown="code-block"][data-language="mermaid"]')).toHaveLength(1);
+    expect(notes.textContent).toContain('click A "https://away.example/go"');
+    expect(notes.querySelectorAll('.transcript-mermaid, [data-streamdown="mermaid-block"], img, a[href], iframe, foreignObject')).toHaveLength(0);
+    expect(links).toEqual([]);
+  });
+
+  it('opens a copy’s web link through the host by a click, Enter or a middle click, and gives it no destination of its own (K66)', async () => {
+    const { host, links } = hostOf();
+    const view = draw(withBody(BODY, [REPORT]), host);
+    await act(async () => {});
+    fireEvent.click(within(body(view)).getByRole('button', { name: 'the report' }));
+    await settled();
+    const site = within(reader()).getByRole('link', { name: 'the site' });
+    expect(site.getAttribute('href')).toBeNull();
+    expect(site.tabIndex).toBe(0);
+    fireEvent.click(site);
+    fireEvent.keyDown(site, { key: 'Enter' });
+    fireEvent(site, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+    fireEvent(site, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 2 })); // the menu's button opens nothing
+    fireEvent.keyDown(site, { key: ' ' });
+    expect(links).toEqual(['https://docs.example/a', 'https://docs.example/a', 'https://docs.example/a']);
+  });
+
+  it('opens a copy as its bytes are, not as its record says (N19): a picture recorded as text at full size from its own bytes, let go on close; a picture’s record whose bytes are text in the reader, after the files’ road holds no picture of them', async () => {
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test/own');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const AS_TEXT = record('shots/said-text.txt', 'text/plain', 13);
+    const AS_PICTURE = record('notes/said-picture.png', 'image/png', 14);
+    BYTES[AS_TEXT.id] = PNG;
+    BYTES[AS_PICTURE.id] = encode('only words');
+    FILE_TROUBLE[AS_PICTURE.id] = 'gone';
+    const { host, asked, files } = hostOf();
+    const view = draw(withBody('[as text](shots/said-text.txt) and [as picture](notes/said-picture.png)', [AS_TEXT, AS_PICTURE]), host);
+    await act(async () => {});
+    fireEvent.click(within(body(view)).getByRole('button', { name: 'as text' }));
+    await settled();
+    expect(asked).toEqual([AS_TEXT.id]);
+    expect(files).toEqual([]);
+    expect((create.mock.calls[0]![0] as Blob).type).toBe('image/png');
+    expect(reader().querySelector('img')!.getAttribute('src')).toBe('blob:test/own');
+    expect(reader().textContent).toContain(`${PNG.length} bytes · Copied ${MADE}`);
+    expect(reader().getAttribute('data-attached-full-size')).toBe(AS_TEXT.id);
+    fireEvent.keyDown(reader(), { key: 'Escape' });
+    await settled();
+    expect(revoke).toHaveBeenCalledWith('blob:test/own');
+    fireEvent.click(within(body(view)).getByRole('button', { name: 'as picture' }));
+    await settled();
+    expect(files).toEqual([[AS_PICTURE.id, 'image/png']]);
+    expect(asked).toEqual([AS_TEXT.id, AS_PICTURE.id]);
+    expect(reader().getAttribute('data-copy-reader')).toBe('text');
+    expect(reader().querySelector('[data-copy-text]')!.textContent).toBe('only words');
+  });
+
+  it('says a picture’s or a recording’s copy no longer held is no longer held, at its press and where it is placed (K65); a read that failed now keeps the files’ line; an attached file gone keeps K34’s', async () => {
+    const OLD = record('shots/old.png', 'image/png', 15);
+    const FAILING = record('shots/failing.png', 'image/png', 16);
+    const OLD_CLIP = record('runs/old.mp4', 'video/mp4', 17);
+    for (const copy of [OLD, OLD_CLIP, CONSOLE]) FILE_TROUBLE[copy.id] = 'gone';
+    FILE_TROUBLE[FAILING.id] = 'failed';
+    const { host, asked } = hostOf();
+    const view = draw(withBody('[old](shots/old.png), [failing](shots/failing.png) and [the old run](runs/old.mp4)\n\n![placed old](shots/old.png)\n\n![console](console.png)', [OLD, FAILING, OLD_CLIP], { files: [CONSOLE] }), host);
+    await settled();
+    expect(body(view).querySelector(`[data-attached-file="${OLD.id}"] [data-attached-cannot]`)!.textContent).toContain('This copy is no longer held.');
+    expect(body(view).querySelector(`[data-attached-file="${CONSOLE.id}"] [data-attached-cannot]`)!.textContent).toContain('This file can’t be shown here.');
+    for (const name of ['old', 'the old run']) {
+      fireEvent.click(within(body(view)).getByRole('button', { name }));
+      await settled();
+      expect(reader().textContent, name).toContain('This copy is no longer held.');
+      fireEvent.keyDown(reader(), { key: 'Escape' });
+      await settled();
+    }
+    fireEvent.click(within(body(view)).getByRole('button', { name: 'failing' }));
+    await settled();
+    expect(reader().textContent).toContain('This file can’t be shown here.');
+    expect(asked).toEqual([OLD.id, OLD_CLIP.id]);
+  });
+
+  it('says when a recording placed in a body was copied while it plays there (K64)', async () => {
+    const CLIP = record('runs/clip.mp4', 'video/mp4', 18);
+    const { host } = hostOf();
+    const view = draw(withBody('![the run](runs/clip.mp4)', [CLIP]), host);
+    await act(async () => {});
+    const place = body(view).querySelector(`[data-attached-as="placed"][data-attached-file="${CLIP.id}"]`)!;
+    expect(place.querySelector('[data-attached-caption]')).toBeNull();
+    fireEvent.click(within(place as HTMLElement).getByRole('button', { name: 'Play the run' }));
+    await settled();
+    expect(place.querySelector('video')!.getAttribute('src')).toBe(`blob:test/${CLIP.id.slice(0, 2)}`);
+    expect(place.querySelector('[data-attached-caption]')!.textContent).toBe(`Copied ${MADE}`);
+  });
+
+  it('places a `file:` image from its own copy and never an attached file of the same last name, which stays in the row (N25, B7’s Y8)', async () => {
+    const SCRATCH = record('/scratch/console.png', 'image/png', 19); // other bytes than the attached console.png's
+    const { host } = hostOf();
+    const view = draw(withBody('![the scratch console](file:///scratch/console.png)', [SCRATCH], { files: [CONSOLE] }), host);
+    await settled();
+    expect([...body(view).querySelectorAll('[data-attached-as="placed"]')].map((place) => place.getAttribute('data-attached-file'))).toEqual([SCRATCH.id]);
+    const row = view.container.querySelector('[data-attached-files]')!;
+    expect([...row.querySelectorAll('[data-attached-file]')].map((tile) => tile.getAttribute('data-attached-file'))).toEqual([CONSOLE.id]);
   });
 });
 

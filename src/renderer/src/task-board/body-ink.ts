@@ -30,9 +30,10 @@
 // The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §52, N24, N25): a pair is made for
 // a list of files and a list of linked copies, the card's where its read allows them. An image the reading marks
 // `linked` is placed as a file is, its `img` carrying the record's place in that list in `data-linked-place` instead of a
-// name: two linked pictures may share a last name. And before the reading, an inline link or image whose destination is
-// a `file:` address naming this machine, and whose rest has a record, is given the path form the window makes of it, so
-// the page, which never turns the window's `file:` reading on, finds the copy too; one with no record is left to the
+// name: two linked pictures may share a last name. The reading is over the sources as written (an image's `file:` address
+// names a copy by its rest, never an attached file by its last name); after it, an inline link or image whose destination
+// is a `file:` address naming this machine, and whose rest has a record, is given the path form the window makes of it,
+// so the page, which never turns the window's `file:` reading on, finds the copy too; one with no record is left to the
 // surface, as before. A comment's words gain that stage alone (`wordsInkFor`), a pair named as the body's are.
 import type { Element, Properties, Root as HastRoot } from 'hast';
 import type { Node, Root } from 'mdast';
@@ -235,8 +236,10 @@ function makeInk(files: readonly BoardFile[], links: readonly BoardLink[], n: nu
       const tree = node as Root;
       const text = String(file.value);
       giveBack(tree, text, read);
-      pathFormOfFileLinks(tree, links);
+      // read over the sources as written, so a `file:` image never names an attached file by its last name (B7's rule
+      // refuses a scheme), and only then each `file:` link and image with a copy given its path form (N25)
       const reading = readBody(tree, files, links);
+      pathFormOfFileLinks(tree, links);
       (file.data as { bodyReading?: BodyReading }).bodyReading = reading;
       keep(text, reading);
       placeMarks(tree, reading.marks);

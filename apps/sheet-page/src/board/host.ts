@@ -49,6 +49,7 @@ import { inTurn } from '@shared/attached-files/stage';
 import { boundOf } from '@shared/attached-files/kinds';
 import { linkedBoundOf, linkedKindOf } from '@shared/attached-files/linked';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
+import { saveBytes } from '../../../../src/renderer/src/attached-files';
 import { BOARD_WORDS, carriesFiles, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
 import type { BoardApi } from '../api';
 import { BOARD } from '../copy';
@@ -61,17 +62,6 @@ const HEX = '0123456789abcdef';
 const GOING = Symbol('the line that would go');
 type Going = { readonly [GOING]?: (line: BoardActLine) => BoardActLine };
 const goingOf = (host: object, line: BoardActLine): BoardActLine => (host as Going)[GOING]?.(line) ?? line;
-
-/** B9's `save`: the bytes as a download under `name`, through an anchor in no document, its object URL revoked after the press. */
-export function saveBytes(name: string, bytes: Uint8Array): void {
-  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  anchor.rel = 'noopener';
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
 
 /** A version 4 UUID in lower case, from 16 random bytes. */
 function newKey(): string {

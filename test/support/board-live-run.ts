@@ -7,7 +7,7 @@
 // which processes are the run's is board-live-lifecycle.ts's. Nothing here names a machine, an account or a home.
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, LATER_SETS, MARKETPLACE, memberProblem, namingProcesses, OLDER_SMINOS, olderSminosProblem, type OlderRelease, parseEnv0, pinnedSet, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, releasedSetProblem, SET_B6, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type Closer, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend, type StoreClosing } from './board-live';
 import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
@@ -231,6 +231,24 @@ export function writeB9Files(s: { work: string; home: string }, recording: 'clip
 
 /** The linked copy `id` where the store keeps it, `tasks/files/<id>.linked`. */
 export const linkedPath = (s: { sminosHome: string }, id: string) => join(s.sminosHome, 'tasks', 'files', `${id}.linked`);
+
+/**
+ * B9's sweep with something to remove (M3's Concrete Steps, 7), the store's half, the page's rig's and the app's alike:
+ * every linked copy of the scratch's store set back two days, and the tasks' hourly duty run once, as the daemon runs it.
+ * Answers what the duty said, how many copies it aged and holds after, and what of the store is not as the step wants:
+ * `removed`'s copy still there, or one of `kept`'s gone.
+ */
+export function agedSweep(s: SminosScratch, removed: LinkedCopyFile, kept: readonly LinkedCopyFile[]): { said: string[]; aged: number; held: number; problems: string[] } {
+  const aged = filesHeld(s).filter((name) => name.endsWith('.linked'));
+  const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+  for (const name of aged) utimesSync(join(s.sminosHome, 'tasks', 'files', name), twoDaysAgo, twoDaysAgo);
+  const said = hourlyDuty(s);
+  const problems = [
+    ...(existsSync(linkedPath(s, removed.id)) ? [`${removed.path}’s copy, named by nothing, was not removed`] : []),
+    ...kept.filter((copy) => !existsSync(linkedPath(s, copy.id))).map((copy) => `${copy.path}’s copy, still named, was removed`),
+  ];
+  return { said, aged: aged.length, held: filesHeld(s).filter((name) => name.endsWith('.linked')).length, problems };
+}
 
 /** The store file's sha256, byte for byte, '' where there is none yet (B8's L22: a daemon started under another zone writes nothing). */
 export function storeDigest(s: { sminosHome: string }): string {

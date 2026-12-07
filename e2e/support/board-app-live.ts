@@ -5,7 +5,7 @@
 // it was handed; the engine MAWS launches, which runs only inside the scratch (test/support/board-app-live.ts); and the
 // app's launch over that scratch, by the e2e launcher, on a profile of the scratch's own. What is decided without
 // running anything is test/support's, held by its unit tests. Nothing here names a machine, an account or a home.
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
@@ -228,6 +228,35 @@ export function doorBefore(s: AppScratch, sminos: string, name = 'door-older'): 
   chmodSync(door, 0o755);
   symlinkSync(join(dirname(dirname(sminos)), 'types'), join(dir, 'types'));
   return door;
+}
+
+/**
+ * A door whose sminos is switched while the app runs (B9's step 8: a card kept across its daemon's restart onto an older
+ * sminos): the barrier in a plugin's layout, as `doorBefore`'s, handed `real` as its `SMINOS_REAL`, a script that writes
+ * each call's arguments as a line of `calls` and runs the command `target` names. `point` names another command, and
+ * links the door's `types` to that command's plugin's, both taken by the next call and the next probe.
+ */
+export function doorSwitch(s: AppScratch, sminos: string, name = 'door-switch'): { door: string; real: string; calls: string; point(sminos: string): void } {
+  const dir = join(s.root, name);
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  const door = join(dir, 'bin', 'sminos');
+  copyFileSync(BARRIER, door);
+  chmodSync(door, 0o755);
+  const target = join(dir, 'target');
+  const calls = join(dir, 'calls.log');
+  const real = join(dir, 'real');
+  writeFileSync(real, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nexec "$(cat '${target}')" "$@"\n`, { mode: 0o755 });
+  const point = (to: string) => {
+    writeFileSync(`${target}.next`, to);
+    renameSync(`${target}.next`, target);
+    const types = join(dir, 'types');
+    rmSync(`${types}.next`, { force: true });
+    symlinkSync(join(dirname(dirname(to)), 'types'), `${types}.next`);
+    renameSync(`${types}.next`, types); // a link replaced whole: rename never follows it
+  };
+  point(sminos);
+  writeFileSync(calls, '');
+  return { door, real, calls, point };
 }
 
 // ---- what the door was handed ------------------------------------------------------------------------------------------
