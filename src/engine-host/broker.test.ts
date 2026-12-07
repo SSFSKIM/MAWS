@@ -498,15 +498,31 @@ describe('a held item', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('endHolds (the handover) stops every hold: the item stays as it is, for the successor’s fold to list', () => {
+  it('seal (the handover’s freeze, the process exiting) stops every hold: the item stays as it is, for the successor’s fold to list', () => {
     vi.useFakeTimers();
     const { broker, lists } = setup();
     broker.accept(JOIN_ONE, { holdMs: 15_000 });
-    broker.endHolds();
+    broker.seal();
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(15_000);
     expect(lists).toEqual([]);
     expect(broker.item(rid('join-1'))?.attention.state).toBe('pending');
+  });
+
+  it('once sealed, a quiet item whose answer’s write fails stays unlisted and is lost by nobody; a visible one counts as before', async () => {
+    let fail!: (error: Error) => void;
+    const gate = new Promise<void>((_, reject) => (fail = reject));
+    gate.catch(() => {});
+    const lists: AttentionItem[][] = [];
+    const broker = new PermissionBroker({ appSessionId: APP, sessionId: () => null, client: { respond: () => gate }, meta: () => {}, onAttention: (items) => lists.push(items), now: () => '2026-12-06T12:00:00.000Z' });
+    broker.accept(JOIN_ONE, { quiet: true });
+    const answering = broker.answer(rid('join-1'), answerOne);
+    broker.accept(canUseTool('r1'));
+    broker.seal(); // the write is underway: it settles as it settles
+    fail(new Error('EPIPE'));
+    expect(await answering).toBe('write_failed');
+    expect(lists.flat().map((item) => item.request.requestId)).toEqual(['r1']);
+    expect(broker.processExited()).toEqual({ lost: 1 });
   });
 });
 

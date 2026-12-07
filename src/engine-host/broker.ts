@@ -82,6 +82,7 @@ export class PermissionBroker {
   private readonly now: () => string;
   private restoringAt: string | null = null; // P5 O16 M3: a journal row being folded (its time), when nothing is told
   private redeliveryFrom: string | null = null; // P5 O16 M3a fix wave 1: the adopted re-initialize, whose answer lists what the engine holds
+  private sealed = false; // board ticket 1120: from the handover's freeze or the process's exiting on, no quiet item is listed
 
   constructor(private readonly deps: BrokerDeps) {
     const now = deps.now ?? (() => new Date().toISOString());
@@ -134,9 +135,11 @@ export class PermissionBroker {
     return [...this.items.values()].filter((entry) => entry.attention.state === 'pending' && !entry.answering);
   }
 
-  // Board ticket 1120: the handover. Every hold stops where it is, its item left quiet: this host lists nothing more, and
-  // the successor's fold restores the request as any pending one, listed.
-  endHolds(): void {
+  // Board ticket 1120: the handover's freeze, or the process exiting. Every hold stops where it is and no quiet item is
+  // listed from here on, though a write already underway settles as it settles: a quiet item left unanswered is the
+  // successor's (its fold restores the request as any pending one, listed) or, at an exit, nobody's (lost by no one).
+  seal(): void {
+    this.sealed = true;
     for (const entry of this.items.values()) this.endHold(entry);
   }
 
@@ -180,7 +183,7 @@ export class PermissionBroker {
       if (entry.quiet !== true) this.lostAtAccept += 1;
       return;
     }
-    if (opts.holdMs !== undefined) {
+    if (opts.holdMs !== undefined && !this.sealed) {
       entry.hold = setTimeout(() => this.unhold(entry), opts.holdMs);
       (entry.hold as { unref?: () => void }).unref?.();
     }
@@ -221,7 +224,7 @@ export class PermissionBroker {
       await this.deps.client.respond(requestId, wire.response, { flushed, ...(preface.length > 0 ? { preface } : {}) });
     } catch {
       entry.answering = false;
-      if (entry.quiet === true) {
+      if (entry.quiet === true && !this.sealed) {
         delete entry.quiet; // board ticket 1120: MAWS could not answer it, so the person is asked
         this.emit();
       }
@@ -360,7 +363,7 @@ export class PermissionBroker {
   // lists it) or the item is gone.
   private unhold(entry: Entry): void {
     entry.hold = undefined;
-    if (this.items.get(entry.attention.request.requestId!) !== entry || entry.quiet !== true || entry.answering || entry.attention.state !== 'pending') return;
+    if (this.sealed || this.items.get(entry.attention.request.requestId!) !== entry || entry.quiet !== true || entry.answering || entry.attention.state !== 'pending') return;
     delete entry.quiet;
     this.emit();
   }

@@ -23,7 +23,7 @@ import type { RelayHealth } from '@shared/engine/relay-health';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { legacyRouteOf, type ObservedRoute } from '@shared/engine/route'; // P5 O7 M9
 import type { SurfaceAnswer } from '@shared/engine/surface'; // R2
-import { HookCallbackRequestSchema, type GetStatusResponse, type InterruptResponse, type McpStatusResponse, type ReloadPluginsResponse } from '@shared/wire/control';
+import { HookCallbackRequestSchema, ReloadPluginsResponseSchema, type GetStatusResponse, type InterruptResponse, type McpStatusResponse, type ReloadPluginsResponse } from '@shared/wire/control';
 import type { ControlRequestFrame } from '@shared/wire/frames';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
 import { BashMode } from './bash-mode';
@@ -1069,7 +1069,6 @@ export class EngineSession {
     // the narrow confirmation (item 4): a final "no" stopped the ringer's timer; it considers again, so the unknown
     // evidence is asked for on row 7's schedule should that read fail
     this.considerRing();
-    this.noteLoaded(answer);
   }
 
   // Board ticket 1120 (the E8 document's Decision Log, 2026-12-06): from 2.1.337 the engine asks, through its own
@@ -1081,7 +1080,17 @@ export class EngineSession {
   // within it, or drawn at its end; and a later such answer still answers it once drawn. "Not now" is never written for
   // the person (the engine reads it as plugins to refresh). Only the reload answers count: they are MAWS's acts, and a
   // system/init lists what loaded at its turn's start (the version an update clause replaces, and never a plugin the
-  // engine asks about, which is missing from its own load).
+  // engine asks about, which is missing from its own load). The answers are read here, from the wire, in the order the
+  // engine wrote them, never from `noteReload`: the person's Reload plugins applies its answer at its operation's
+  // deferred completion and the sheet's at once, so the two can reach `noteReload` out of order (the branch review's P1).
+  private observeReloadAnswer(frame: Frame): void {
+    if (frame.type !== 'control_response') return;
+    const envelope = (frame.response ?? {}) as { subtype?: unknown; request_id?: unknown; response?: unknown };
+    if (envelope.subtype !== 'success' || typeof envelope.request_id !== 'string' || this.client?.pendingSubtype(envelope.request_id) !== 'reload_plugins') return;
+    const answer = ReloadPluginsResponseSchema.safeParse(envelope.response ?? {});
+    if (answer.success) this.noteLoaded(answer.data);
+  }
+
   private noteLoaded(answer: ReloadPluginsResponse): void {
     if (answer.held === true) return; // nothing was reloaded: the earlier answer still says what is loaded
     this.loadedPlugins = new Set(answer.plugins.flatMap((plugin) => (typeof plugin.source === 'string' ? [plugin.source] : [])));
@@ -1097,10 +1106,12 @@ export class EngineSession {
   }
 
   // Through the broker's answer path, journaled with its reason just before it; never the person's use of the session.
+  // None is started once the row is frozen for a handover (its unanswered requests are the successor's) or exiting.
   private async answerJoin(requestId: RequestId, join: PluginJoinQuestion): Promise<void> {
+    if (this.frozen || this.processState === 'exiting' || this.processState === 'exited') return;
     try {
       const written = await this.broker.answer(requestId, { kind: 'question', answers: { [join.question]: join.answer } }, { preface: [{ event: 'plugin_join_answered', requestId, plugins: join.plugins }] });
-      if (written === 'write_failed') this.log(`the plugin join question ${requestId} could not be answered; it waits for the person`);
+      if (written === 'write_failed') this.log(`the plugin join question ${requestId} could not be answered`);
     } catch (error) {
       this.log(`the plugin join question ${requestId} was not answered: ${messageOf(error)}`);
     }
@@ -1531,7 +1542,7 @@ export class EngineSession {
     }
     this.frozen = true;
     this.held.length = 0;
-    this.broker.endHolds(); // board ticket 1120: a held join question is the successor's to list (its fold restores it)
+    this.broker.seal(); // board ticket 1120: no quiet item is listed from this host; the successor's fold lists them
     // fix wave 1: the adopted handshake's gate is dropped with it: a held request was journaled, so the successor's fold
     // finds it outstanding and disposes of it by its table; nothing here dispatches it
     if (this.handshakeHeld !== null) this.handshakeHeld = [];
@@ -2138,6 +2149,7 @@ export class EngineSession {
       if (this.outstanding !== null) this.observeStop(frame); // P5 O16 M3: the barrier holds the Stop's dispatch, not its evidence
       this.broker.observe(item.frame);
       this.bashMode.observe(item.frame);
+      this.observeReloadAnswer(frame); // board ticket 1120: before `observe` settles the request it answers
       this.client?.observe(item.frame);
       this.touch();
     } catch (error) {
@@ -2631,6 +2643,7 @@ export class EngineSession {
   private setProcess(state: ProcessState): void {
     if (this.processState === state || this.processState === 'exited') return;
     this.processState = state;
+    if (state === 'exiting' || state === 'exited') this.broker.seal(); // board ticket 1120: no hold outlives the shutdown's start
     if (state === 'exited') this.endRinger(); // the question sheet's C5, M4: the ringer ends with the process
     this.touch();
     if (state === 'ready') this.considerRing(); // the question sheet's C5, M4: the process became ready

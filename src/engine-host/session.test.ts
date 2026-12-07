@@ -11,7 +11,7 @@ import { buildLaunch, RELAY_URL } from './launch';
 import { ENGINE_BIN, ENGINE_VERSION } from '../../test/support/engine-pin'; // W13
 import { Normalizer } from './normalizer';
 import { evaluate } from './budget';
-import { getUsage, REQUEST_TIMEOUT_MS, rewindConversation } from './controls';
+import { getUsage, reloadPlugins, REQUEST_TIMEOUT_MS, rewindConversation } from './controls';
 import { ProcessTable } from './process-table';
 import { EngineSession, FIRST_OUTPUT_MS, HostHookRegistry, SESSION_START_HOOK_MS, type EngineSessionOptions } from './session';
 import { MemoryJournal, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
@@ -598,34 +598,52 @@ describe('EngineSession: inbound requests, host hooks and exit', () => {
 
 // Board ticket 1120: from 2.1.337 the engine asks, through its own question, whether to turn on a plugin another process
 // installed while the session was open. MAWS answers it "Turn it on" when the session's latest successful, not-held
-// reload_plugins answer lists every plugin it names; a recognised question whose plugins are not all loaded is held,
-// listed nowhere, for JOIN_GRACE_MS, answered by such a reload answer within it and drawn at its end; any other is drawn
-// at once, and "Not now" is never written.
+// reload_plugins answer, read in wire order, lists every plugin it names; a recognised question whose plugins are not all
+// loaded is held, listed nowhere, for JOIN_GRACE_MS, answered by such an answer within it and drawn at its end; any
+// other is drawn at once, and "Not now" is never written.
 describe('EngineSession: the engine’s plugin join question (board ticket 1120)', () => {
   const plugin = (source: string) => ({ name: source.split('@')[0]!, path: `/tmp/market/plugins/${source.split('@')[0]!}`, source, version: '0.1.0' });
-  const reloaded = (sources: string[], extra: Record<string, unknown> = {}) => ReloadPluginsResponseSchema.parse({ commands: [], agents: [], plugins: sources.map(plugin), error_count: 0, ...extra });
+  const answerBody = (sources: string[], extra: Record<string, unknown> = {}) => ({ commands: [], agents: [], plugins: sources.map(plugin), error_count: 0, ...extra });
+  const reloaded = (sources: string[], extra: Record<string, unknown> = {}) => ReloadPluginsResponseSchema.parse(answerBody(sources, extra));
   const questionOf = (frame: JoinFrame) => (frame.request.input as { questions: { question: string }[] }).questions[0]!.question;
   const answersWritten = (transport: ScriptedTransport) =>
     transport.writes.flatMap((w) => (w.type === 'control_response' ? [w.response as { request_id: string; response?: { behavior?: string; updatedInput?: { answers?: Record<string, string> } } }] : []));
   const everListed = (lists: AttentionItem[][], requestId: string) => lists.some((list) => list.some((item) => item.request.requestId === requestId));
+  const withdrawalRows = (events: SessionEvent[]) => events.filter((e) => e.kind === 'error.raised');
   // "Not now" marks the session's plugins as needing a refresh: MAWS never writes it on the person's behalf
   const neverNotNow = (transport: ScriptedTransport) => {
     for (const answer of answersWritten(transport)) expect(Object.values(answer.response?.updatedInput?.answers ?? {})).not.toContain('Not now');
   };
   const turnedOn = (frame: JoinFrame, label: string) => ({ request_id: frame.request_id, response: { behavior: 'allow', updatedInput: { ...(frame.request.input as object), answers: { [questionOf(frame)]: label } } } });
   const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
-  async function started(opts: Parameters<typeof setup>[0] = {}) {
+  // A gate the session's own answers wait on, as a pipe that has not taken them yet; `fail` makes the write reject.
+  const writeGate = () => {
+    let fail!: (error: Error) => void;
+    const gate = new Promise<void>((_, reject) => (fail = reject));
+    gate.catch(() => {});
+    return { gate, fail };
+  };
+  async function started(opts: { transport?: TransportOpts } = {}) {
     vi.useFakeTimers();
-    const t = setup(opts);
+    const engineAnswers: unknown[] = []; // what the engine answers each reload_plugins with, in order
+    const t = setup({ ...opts, responder: defaultResponder({ reload_plugins: () => ({ response: engineAnswers.shift() }) }) });
     const starting = t.session.start();
     await tick();
     await starting;
-    return t;
+    // a reload as the sheet's runs it (ipc.ts): the request and its answer on the wire, then the answer applied
+    const reload = async (sources: string[], extra: Record<string, unknown> = {}) => {
+      engineAnswers.push(answerBody(sources, extra));
+      const asked = reloadPlugins(t.session.control!, {});
+      await tick();
+      t.session.noteReload(await asked);
+      await tick();
+    };
+    return { ...t, engineAnswers, reload };
   }
 
   it('a question whose plugin the latest reload loaded is answered "Turn it on" at intake; no attention item for it reaches main', async () => {
-    const { session, transport, journal, lists, events } = await started();
-    session.noteReload(reloaded(['e8-probe@e8-scratch', 'cc-plugin-telemetry@builtin']));
+    const { session, transport, journal, lists, events, reload } = await started();
+    await reload(['e8-probe@e8-scratch', 'cc-plugin-telemetry@builtin']);
     transport.push(JOIN_ONE);
     await tick();
     expect(answersWritten(transport)).toEqual([expect.objectContaining(turnedOn(JOIN_ONE, 'Turn it on'))]);
@@ -645,12 +663,11 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
   });
 
   it('a question that comes before the reload answer is held, listed nowhere, and answered by that answer within the grace', async () => {
-    const { session, transport, lists } = await started();
+    const { session, transport, lists, reload } = await started();
     transport.push(JOIN_ONE); // the engine's watch saw the registry while the sheet's CLI ran, or before MAWS's reload answered
     await tick(JOIN_GRACE_MS - 1_000);
     expect(answersWritten(transport)).toEqual([]);
-    session.noteReload(reloaded(['e8-probe@e8-scratch']));
-    await tick();
+    await reload(['e8-probe@e8-scratch']);
     expect(answersWritten(transport)).toEqual([expect.objectContaining(turnedOn(JOIN_ONE, 'Turn it on'))]);
     await tick(JOIN_GRACE_MS);
     expect(everListed(lists, 'join-1')).toBe(false);
@@ -659,39 +676,54 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
   });
 
   it('a question no reload lists within the grace (a terminal’s install) is drawn at its end; a later reload that lists it answers the card', async () => {
-    const { session, transport, lists } = await started();
-    session.noteReload(reloaded(['cc-plugin-telemetry@builtin']));
+    const { transport, lists, reload } = await started();
+    await reload(['cc-plugin-telemetry@builtin']);
     transport.push(JOIN_ONE);
     await tick(JOIN_GRACE_MS - 1);
     expect(everListed(lists, 'join-1')).toBe(false);
     await tick(1);
     expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
     expect(answersWritten(transport)).toEqual([]);
-    session.noteReload(reloaded(['e8-probe@e8-scratch'])); // the person's own Reload plugins
-    await tick();
+    await reload(['e8-probe@e8-scratch']); // the person's own Reload plugins
     expect(answersWritten(transport)).toEqual([expect.objectContaining(turnedOn(JOIN_ONE, 'Turn it on'))]);
     expect(lists.at(-1)).toEqual([]);
     neverNotNow(transport);
   });
 
   it('a held reload answer within the grace loads nothing: the question is not answered, and is drawn at the grace’s end', async () => {
-    const { session, transport, lists } = await started();
+    const { transport, lists, reload } = await started();
     transport.push(JOIN_ONE);
     await tick(1_000);
-    session.noteReload(reloaded(['e8-probe@e8-scratch'], { held: true }));
+    await reload(['e8-probe@e8-scratch'], { held: true });
+    await tick(JOIN_GRACE_MS);
+    expect(answersWritten(transport)).toEqual([]);
+    expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
+  });
+
+  // The review's P1: the manual Reload plugins applies its answer at the operation's deferred completion, the sheet's at
+  // once, so two overlapping answers can reach `noteReload` out of wire order; the evidence is read in wire order.
+  it('two overlapping reloads whose completions come out of order: the older answer neither replaces the newer evidence nor answers a join', async () => {
+    const { session, transport, lists, engineAnswers } = await started();
+    engineAnswers.push(answerBody(['e8-probe@e8-scratch']), answerBody(['cc-plugin-telemetry@builtin'])); // the newer no longer lists it
+    const older = reloadPlugins(session.control!, {});
+    const newer = reloadPlugins(session.control!, {});
+    await tick(); // both answers read, in that order
+    transport.push(JOIN_ONE);
+    await tick();
+    session.noteReload(await newer); // the sheet's, applied at once
+    session.noteReload(await older); // the person's Reload plugins, applied at its operation's deferred completion
     await tick(JOIN_GRACE_MS);
     expect(answersWritten(transport)).toEqual([]);
     expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
   });
 
   it('plural with the update clause: still held while one plugin it names is missing, answered "Turn them on" once every one is loaded', async () => {
-    const { session, transport, lists } = await started();
-    session.noteReload(reloaded(['e8-probe@e8-scratch', 'e8-other@e8-scratch', 'e8-base@e8-scratch'])); // e8.dotted not loaded
+    const { transport, lists, reload } = await started();
+    await reload(['e8-probe@e8-scratch', 'e8-other@e8-scratch', 'e8-base@e8-scratch']); // e8.dotted not loaded
     transport.push(JOIN_TWO_WITH_UPDATE);
     await tick(5_000);
     expect(answersWritten(transport)).toEqual([]);
-    session.noteReload(reloaded(['e8-probe@e8-scratch', 'e8-other@e8-scratch', 'e8-base@e8-scratch', 'e8.dotted@e8-scratch']));
-    await tick();
+    await reload(['e8-probe@e8-scratch', 'e8-other@e8-scratch', 'e8-base@e8-scratch', 'e8.dotted@e8-scratch']);
     expect(answersWritten(transport)).toEqual([expect.objectContaining(turnedOn(JOIN_TWO_WITH_UPDATE, 'Turn them on'))]);
     await tick(JOIN_GRACE_MS);
     expect(everListed(lists, 'join-2')).toBe(false);
@@ -703,8 +735,8 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
     ['other labels', (q: Record<string, unknown>) => ({ ...q, options: [{ label: 'Not now', description: '' }, { label: 'Enable for this session', description: '' }] }), {}],
     ['another source', (q: Record<string, unknown>) => q, { metadata: { source: 'plugin_install' } }],
   ])('a near miss (%s) is drawn at once, though its plugin is loaded', async (_name, patch, inputPatch) => {
-    const { session, transport, lists } = await started();
-    session.noteReload(reloaded(['e8-probe@e8-scratch']));
+    const { transport, lists, reload } = await started();
+    await reload(['e8-probe@e8-scratch']);
     const frame = structuredClone(JOIN_ONE);
     const input = frame.request.input as { questions: Record<string, unknown>[] };
     frame.request.input = { ...input, questions: [patch(input.questions[0]!)], ...inputPatch };
@@ -715,22 +747,34 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
   });
 
   it('an intake answer whose write fails leaves the question drawn at once, pending, for the person', async () => {
-    const { session, transport, lists } = await started({ transport: { failWrite: (f) => f.type === 'control_response' } });
-    session.noteReload(reloaded(['e8-probe@e8-scratch']));
+    const { transport, lists, reload } = await started({ transport: { failWrite: (f) => f.type === 'control_response' } });
+    await reload(['e8-probe@e8-scratch']);
     transport.push(JOIN_ONE);
     await tick();
     expect(answersWritten(transport)).toEqual([]);
     expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
   });
 
-  // the grace's timer ends with its item: nothing draws a question after it is withdrawn, after the exit or after the handover
-  it('withdrawn by the engine within the grace: never drawn', async () => {
-    const { transport, lists } = await started();
+  // The review's P2: the engine's withdrawal of a join question, shown or not, leaves no row; its card retiring is enough
+  it('withdrawn by the engine within the grace: never drawn, and no withdrawal row', async () => {
+    const { transport, lists, events } = await started();
     transport.push(JOIN_ONE);
     await tick(1_000);
     transport.push({ type: 'control_cancel_request', request_id: 'join-1' });
     await tick(JOIN_GRACE_MS);
     expect(everListed(lists, 'join-1')).toBe(false);
+    expect(withdrawalRows(events)).toEqual([]);
+  });
+
+  it('withdrawn by the engine once drawn: its card retires, with no withdrawal row', async () => {
+    const { transport, lists, events } = await started();
+    transport.push(JOIN_ONE);
+    await tick(JOIN_GRACE_MS);
+    expect(lists.at(-1)).toMatchObject([{ state: 'pending', request: { requestId: 'join-1' } }]);
+    transport.push({ type: 'control_cancel_request', request_id: 'join-1' });
+    await tick();
+    expect(lists.at(-1)).toEqual([]);
+    expect(withdrawalRows(events)).toEqual([]);
   });
 
   it('the process exits within the grace: never drawn, and no approval counted lost', async () => {
@@ -745,11 +789,59 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
     expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
   });
 
-  it('frozen for a handover within the grace: this host never draws it (the successor’s fold lists it)', async () => {
+  // The review's P2: entering `exiting` ends every hold, and a question still hidden then is no lost approval
+  it('a stop within the grace ends the hold: never drawn while the session exits, and no approval counted lost', async () => {
+    const { session, transport, lists, events } = await started();
+    transport.push(JOIN_ONE);
+    await tick(JOIN_GRACE_MS - 1_000);
+    const stopping = session.stop('stop'); // end_session goes unanswered: the ladder waits before its signal
+    await tick(1_500); // the grace has passed, the session is still exiting
+    expect(session.status().process).toBe('exiting');
+    expect(everListed(lists, 'join-1')).toBe(false);
+    transport.exit(0);
+    await tick();
+    await stopping;
+    expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
+  });
+
+  it('an automatic answer whose write fails while the session exits does not reveal the question, nor count it lost', async () => {
+    const { gate, fail } = writeGate();
+    const { session, transport, lists, events, reload } = await started({ transport: { holdWrite: (f) => (f.type === 'control_response' ? gate : null) } });
+    await reload(['e8-probe@e8-scratch']);
+    transport.push(JOIN_ONE);
+    await tick(); // the answer's write is underway
+    const stopping = session.stop('stop');
+    await tick();
+    fail(new Error('EPIPE'));
+    await tick();
+    expect(everListed(lists, 'join-1')).toBe(false);
+    transport.exit(0);
+    await tick();
+    await stopping;
+    expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
+  });
+
+  // The review's P2: the outgoing host of a handover starts no automatic answer and reveals nothing; the successor's fold
+  // lists what is unanswered
+  it('frozen for a handover within the grace: this host never draws it, and a reload completion applied after the freeze answers nothing', async () => {
     const { session, transport, lists } = await started();
     transport.push(JOIN_ONE);
     await tick(1_000);
     session.freeze();
+    session.noteReload(reloaded(['e8-probe@e8-scratch'])); // an operation's completion deferred past the freeze
+    await tick(JOIN_GRACE_MS);
+    expect(answersWritten(transport)).toEqual([]);
+    expect(everListed(lists, 'join-1')).toBe(false);
+  });
+
+  it('frozen while an automatic answer is being written: a write that fails then leaves the question unlisted here, for the successor', async () => {
+    const { gate, fail } = writeGate();
+    const { session, transport, lists, reload } = await started({ transport: { holdWrite: (f) => (f.type === 'control_response' ? gate : null) } });
+    await reload(['e8-probe@e8-scratch']);
+    transport.push(JOIN_ONE);
+    await tick(); // the answer's write is underway
+    session.freeze();
+    fail(new Error('EPIPE'));
     await tick(JOIN_GRACE_MS);
     expect(everListed(lists, 'join-1')).toBe(false);
   });
