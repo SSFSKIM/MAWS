@@ -77,6 +77,8 @@ const partText = (answer: PressAnswer) => canonicalize({ ...answer, at: '' });
 export class StoreHub {
   /** Whether the hub says `store` in its welcome. */
   keepsStore = true;
+  /** Whether the hub's welcome also says it reads a status's `waits` and a notice's `alias` (`store-waits`, H5's MS1). */
+  readsWaits = true;
   /** The hosted site's hosts it names in `store-ask`. */
   sites: string[] = ['site.test'];
   /** Every call it was asked, in order. */
@@ -105,7 +107,7 @@ export class StoreHub {
 
   /** The welcome's capabilities. */
   welcomeCapabilities(): string[] {
-    return this.keepsStore ? ['audience', 'store'] : ['audience'];
+    return this.keepsStore ? ['audience', 'store', ...(this.readsWaits ? ['store-waits'] : [])] : ['audience'];
   }
 
   /** A new connection of the machine: its number rises (the relay's `conn`). */

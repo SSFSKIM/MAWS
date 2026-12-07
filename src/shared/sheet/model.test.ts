@@ -2,7 +2,7 @@
 // an image, its media type is a string. Pinned where a consumer meets them, a narrowing and a typed literal, which the
 // typecheck gate compiles; and the schemas parse each variant and refuse one that lacks its own facts.
 import { describe, expect, it } from 'vitest';
-import { SheetReferenceSchema, StoredReferenceSchema, type SheetReference, type StoredReference } from './model';
+import { isHtmlPreview, SheetOptionSchema, SheetReferenceSchema, StoredReferenceSchema, type SheetReference, type StoredReference } from './model';
 
 type Text<R> = Extract<R, { kind: 'text' }>;
 type Image<R> = Extract<R, { kind: 'image' }>;
@@ -35,5 +35,24 @@ describe('a reference', () => {
     expect(StoredReferenceSchema.parse(STORED)).toEqual(STORED);
     expect(StoredReferenceSchema.safeParse({ ...base, kind: 'text' }).success).toBe(false);
     expect(StoredReferenceSchema.safeParse({ ...base, kind: 'image' }).success).toBe(false);
+  });
+});
+
+// The question sheet's C9 (E2): an option's preview is one HTML document only where the option carries the exact marker
+// and a preview; the marker is a member the loose option already carries, read here and nowhere else.
+describe('an HTML preview', () => {
+  const page = '<!doctype html><p>a mockup</p>';
+  it('is the exact marker with a preview, and nothing else', () => {
+    expect(isHtmlPreview({ label: 'A', preview: page, previewFormat: 'html' })).toBe(true);
+    expect(isHtmlPreview({ label: 'A', preview: '', previewFormat: 'html' })).toBe(true); // an empty document is still one
+    for (const previewFormat of ['HTML', 'html ', 'text/html', 'markdown', '', true, 1, null, undefined, ['html'], { html: true }]) expect(isHtmlPreview({ label: 'A', preview: page, previewFormat }), JSON.stringify(previewFormat) ?? 'undefined').toBe(false);
+    expect(isHtmlPreview({ label: 'A', previewFormat: 'html' })).toBe(false); // a marker with no preview
+    expect(isHtmlPreview({ label: 'A', preview: page })).toBe(false);
+  });
+
+  it('reads the marker as the model carries it, through the option’s schema, which keeps it as sent', () => {
+    const option = SheetOptionSchema.parse({ label: 'A', preview: page, previewFormat: 'html' });
+    expect(option).toEqual({ label: 'A', preview: page, previewFormat: 'html' });
+    expect(isHtmlPreview(option)).toBe(true);
   });
 });

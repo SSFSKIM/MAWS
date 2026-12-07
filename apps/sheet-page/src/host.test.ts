@@ -14,6 +14,7 @@ function fakeApi(overrides: Partial<Api> = {}): Api {
     put: vi.fn(async (_session: string, lines: SheetLine[]) => ({ ok: true as const, results: lines.map((line) => ({ key: line.key, state: 'queued' as const })) })),
     body: vi.fn(async () => ({ kind: 'text' as const, text: 'captured' })),
     upload: vi.fn(async () => ({ ok: true as const, path: 'uploads/maws-0123.png' })),
+    frame: vi.fn(async () => ({ ok: false as const, why: 'failed' as const })),
     ...overrides,
   };
 }
@@ -87,5 +88,23 @@ describe('the page’s host', () => {
     const host = pageSheetHost({ api, downscale: async () => Promise.reject(new Error('not an image')) });
     expect(await host.saveImage!(S, { mediaType: 'image/png', bytes: new Uint8Array([1]) })).toEqual({ ok: false, why: expect.any(String) });
     expect(api.upload).not.toHaveBeenCalled();
+  });
+
+  // The question sheet's C9 (E6, §I4; M2's Proves): an HTML preview's frame is a ticket the page mints with its credential
+  // through the one call the board's host makes, asked again at every mount; no address is kept, and its release does nothing
+  it('mints a frame’s ticket through the page’s frame call at every ask, keeps none, and answers no address where none was minted', async () => {
+    const URL_OF_FRAME = `http://sealed-frame.localhost:4123/${'A'.repeat(43)}`;
+    const frame = vi.fn<Api['frame']>(async () => ({ ok: true, url: URL_OF_FRAME }));
+    const host = pageSheetHost({ api: fakeApi({ frame }) });
+    const first = await host.frame!('<p>a mockup</p>');
+    const second = await host.frame!('<p>a mockup</p>');
+    expect(frame.mock.calls).toEqual([['<p>a mockup</p>'], ['<p>a mockup</p>']]);
+    expect(first).toMatchObject({ ok: true, url: URL_OF_FRAME });
+    expect(second).toMatchObject({ ok: true, url: URL_OF_FRAME });
+    if (!first.ok) throw new Error('not framed');
+    first.release();
+    expect(frame).toHaveBeenCalledTimes(2); // a release asks nothing
+    frame.mockResolvedValueOnce({ ok: false, why: 'failed' });
+    expect(await host.frame!('<p>a mockup</p>')).toEqual({ ok: false });
   });
 });

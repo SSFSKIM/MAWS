@@ -2,6 +2,10 @@
 // link, fetch a body, and, where the surface can, save a pasted image and open a referenced file. The app's host is
 // R/tools/sheet's; C4's page and desk-web bring their own. The question sheet's C6.1 (Y2): a body is what a remote host
 // hands the viewer, which may say it is too large to send to this device; a local host's bodies satisfy it as they are.
+// The question sheet's C9 (its MAWS plan's E6, §I4): a surface that serves a sealed frame's document at an address of its
+// own gives `frame`, and the card runs an option's HTML preview there through B7's frame part, whose opening of a pressed
+// web link is the host's `openLink`; one that gives none draws such a preview as its text under "Not run here.".
+import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { SheetBodyRequest, SheetImageType, SheetLine, SheetPutResult, SheetSummary } from '@shared/sheet/model';
 import type { SheetShown } from '@shared/sheet/store-host';
 import type { PartCopy, PressHost, Pressed, StoreMachine } from '@shared/store-host/host';
@@ -28,6 +32,9 @@ export interface SheetHost {
   // The hosted store's H7 (S19): whether the sheet's Markdown draws a closed `mermaid` fence as a diagram. `{ diagrams:
   // false }`: as code, the diagram's module never requested (a page on Fleet Web's origin). Absent: diagrams draw
   readonly markdown?: { diagrams: boolean };
+  // C9: an address that serves a frame's document as it is handed, under the sealed frame's policy, with its release; one a
+  // call, none kept. Absent: this surface runs no HTML preview.
+  frame?(document: string): Promise<SealedFrameLoad>;
 }
 
 // The hosted store's H7 (Z7, S1, S16; docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The sheet"): a

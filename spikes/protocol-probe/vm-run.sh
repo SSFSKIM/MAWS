@@ -5,7 +5,8 @@
 # the owner's gateway and prepends the owner's plugins whatever --setting-sources says, and the owner's home holds
 # their instructions, skills, settings and credentials. This script runs one command so that the engines it starts
 # match the owner's sessions on the axes a probe reads, and nothing else of the owner's:
-#   1. Claude Code $ENGINE_VERSION from a copy of its own under /opt/maws-probe, so the VM's self-updating
+#   1. Claude Code $ENGINE_VERSION (2.1.322 unless --engine names another release) from a copy of its own under
+#      /opt/maws-probe, first on PATH as `claude` for this command alone, so the VM's self-updating
 #      installation can move without moving the probes (DISABLE_AUTOUPDATER keeps the copy where it is).
 #   2. The gateway through a loopback forward at 127.0.0.1:8641, the address MAWS's launch line and the scenarios'
 #      RELAY_ENV use. The forward reads the gateway's address from the managed settings itself and the token only
@@ -21,13 +22,13 @@
 # Usage:
 #   vm-run.sh [opts] run <script.mjs> [args...]     node <script> in this folder (run-pass3.mjs <scenario>, vm-check.mjs)
 #   vm-run.sh [opts] term <name> [claude flags...]  an interactive engine in tmux on socket and session <name>
-# Options: --managed (leave the managed settings, so the owner's plugins load), --out DIR (fixtures go under DIR
+# Options: --engine V (the Claude Code release to run; default 2.1.322), --managed (leave the managed settings, so
+#   the owner's plugins load), --out DIR (fixtures go under DIR
 #   instead of this folder), --prefix P (scratch folders /tmp/P-*; default uxprobe), -e NAME=VALUE (a scenario knob;
 #   never a secret: it is on this command line).
 set -euo pipefail
 ENGINE_VERSION=2.1.322
 OPT=/opt/maws-probe
-ENGINE=$OPT/engines/$ENGINE_VERSION
 FEATURES=$OPT/growthbook-features.json
 MANAGED=/etc/claude-code/managed-settings.json
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -47,17 +48,19 @@ fi
 [[ $(id -u) != 0 ]] || { echo "vm-run.sh: run it as the VM's user, not root" >&2; exit 2; }
 managed=0 out= prefix=uxprobe extra=()
 while [[ ${1:-} == -* ]]; do case $1 in
-  --managed) managed=1; shift;; --out) out=$(realpath -m "$2"); shift 2;; --prefix) prefix=$2; shift 2;;
+  --engine) ENGINE_VERSION=$2; shift 2;; --managed) managed=1; shift;; --out) out=$(realpath -m "$2"); shift 2;; --prefix) prefix=$2; shift 2;;
   -e) extra+=("$2"); shift 2;; *) echo "vm-run.sh: unknown option $1" >&2; exit 2;; esac; done
 mode=${1:-}; shift || true
 [[ $mode == run || $mode == term ]] && [[ $# -ge 1 ]] || { sed -n '/^# Usage/,/^set -e/p' "$0" | sed '$d'; exit 2; }
+[[ $ENGINE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "vm-run.sh: --engine $ENGINE_VERSION is not a release" >&2; exit 2; }
+ENGINE=$OPT/engines/$ENGINE_VERSION
 
 # 1. The pinned engine: a copy of the VM's own when it has this version, else the official installer in a throwaway HOME.
 if [[ ! -x $ENGINE ]]; then
-  sudo mkdir -p "$OPT/engines" "$OPT/bin"
+  sudo mkdir -p "$OPT/engines"
   src=$HOME/.local/share/claude/versions/$ENGINE_VERSION
   if [[ ! -x $src ]]; then t=$(mktemp -d); curl -fsSL https://claude.ai/install.sh | HOME=$t bash -s "$ENGINE_VERSION" >/dev/null; src=$t/.local/share/claude/versions/$ENGINE_VERSION; fi
-  sudo install -m 755 "$src" "$ENGINE"; sudo ln -sf "$ENGINE" "$OPT/bin/claude"
+  sudo install -m 755 "$src" "$ENGINE"
 fi
 [[ $("$ENGINE" --version) == "$ENGINE_VERSION "* ]] || { echo "vm-run.sh: $ENGINE is not $ENGINE_VERSION" >&2; exit 1; }
 
@@ -76,7 +79,7 @@ fi
 # 3. The scratch HOME, its seeded .claude.json and the trusted scratch repository.
 [[ -r $FEATURES ]] || { echo "vm-run.sh: $FEATURES is missing; copy it from a Mac (VM.md, Setup)" >&2; exit 1; }
 root=$(mktemp -d "/tmp/$prefix-XXXXXX"); home=$root/home; work=$root/work
-mkdir -p "$home/.claude" "$work"; echo '{}' > "$home/.claude/settings.json"
+mkdir -p "$home/.claude" "$work" "$root/bin"; echo '{}' > "$home/.claude/settings.json"; ln -s "$ENGINE" "$root/bin/claude"
 git -C "$work" init -q && echo ONE > "$work/one.txt" && git -C "$work" add one.txt && git -C "$work" -c user.name=Probe -c user.email=probe@localhost commit -qm seed
 python3 -I - "$FEATURES" "$home/.claude.json" "$work" <<'PY'
 import json,sys,time
@@ -95,7 +98,7 @@ for k,v in env.items():
   if not k.startswith(skip): sys.stdout.write(f'{k}={v}\0')
 PY
 )
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8641 HOME=$home PATH=$OPT/bin:/usr/local/bin:/usr/bin:/bin SHELL=/bin/bash LANG=C.UTF-8 TMPDIR=/tmp \
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8641 HOME=$home PATH=$root/bin:/usr/local/bin:/usr/bin:/bin SHELL=/bin/bash LANG=C.UTF-8 TMPDIR=/tmp \
   DISABLE_AUTOUPDATER=1 PROBE_ENGINE=$ENGINE MAWS_E2E_ENGINE_BIN=$ENGINE PROBE_FEATURE_CACHE=$FEATURES PROBE_ROOT=$root PROBE_WORK=$work
 [[ -n $out ]] && export PROBE_FIXTURE_ROOT=$out
 for kv in ${extra[@]+"${extra[@]}"}; do export "$kv"; done

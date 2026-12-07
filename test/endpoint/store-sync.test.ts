@@ -4,10 +4,12 @@
 // holds" from the kind's directory, looked at without a read.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { recordDigest, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
+import { recordDigest, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, STORE_WAITS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EndpointState } from '../../src/endpoint/state/store';
-import { answers, listOf, prepare } from '../../src/endpoint/store/list';
+import { answers, listOf, prepare, waitsOf } from '../../src/endpoint/store/list';
+import type { PressCheckContext } from '../../src/endpoint/press-check';
+import { decidePress } from '../../src/endpoint/rl10/press';
 import { StoreHub } from './store-hub';
 import { OTHER, OWNER, TestKind, type KindFile } from './store-kind';
 import { daemon, enrolledState, ENROLLED, scratch, sleep, until } from './store-rig';
@@ -852,6 +854,49 @@ describe('the review’s findings, fourth round (M3)', () => {
   });
 });
 
+// H5 M5's review: an answer to `press?` makes no store call (MS13), so it looks at the link through `peekLink`. The
+// engine's own `link()` resumes a paused link it finds listed again, which asks the passes and the press sweep.
+describe('a look at the link that changes nothing (H5, MS13)', () => {
+  const ask = { t: 'press?', id: '0'.repeat(24), project: 'p1', session: '22222222-2222-4222-8222-222222222222', reply: { key: '22222222-2222-4222-8222-000000000001', text: 'Yes.', at: '2026-12-06T09:00:00.000Z', proof: 'eA' } };
+  /** The press check's context as `press?` is judged on it, but for its link: no record is held, so nothing is answered. */
+  const held = (link: PressCheckContext['link']) =>
+    ({
+      ref: () => ENROLLED.ref,
+      org: () => null,
+      link,
+      readOnly: () => false,
+      converse: { machineOwners: () => ({ owners: Promise.resolve([]), stands: () => true }), records: { recordOf: () => null, linked: () => false } },
+      log: () => {},
+    }) as unknown as PressCheckContext;
+
+  it('an ask on a link paused and listed again starts no store request and leaves it paused; the engine’s own look resumes it', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    const d = start({ timing: { pollMs: 60_000 } }); // no slow pass looks at the link meanwhile
+    d.connect();
+    await until(() => mirrors(hub, kind), 'the first sync');
+    await d.idle();
+    const state = d.state.current;
+    const listed = state.enrollment!;
+    state.setEnrollment({ ...listed, state: 'hub-confirmed' });
+    kind.changed(); // a pass meets the enrollment not listed: the link pauses
+    await until(() => d.lines.some((l) => l.includes('its enrollment is not listed now')), 'the pause');
+    await d.idle();
+    hub.wipe(); // the hub lost its copy: a resumed link's owed pass sends the list again
+    state.setEnrollment({ ...listed, state: 'org-listed' }); // eligible again, and nothing has looked
+    const seen = hub.seen.length;
+    expect(d.engine.peekLink()).toMatchObject({ fresh: true });
+    expect(await decidePress(ask, held(() => d.engine.peekLink()))).toBeNull();
+    await sleep(300);
+    expect(hub.seen.length).toBe(seen);
+    expect(hub.records(kind.name)).toEqual([]);
+    // the control: the same ask on the engine's own look resumes the link, whose owed pass and sweep call the store
+    expect(await decidePress(ask, held(() => d.engine.link()))).toBeNull();
+    await until(() => mirrors(hub, kind), 'the list sent again once the link resumed');
+    expect(hub.seen.length).toBeGreaterThan(seen);
+  });
+});
+
 describe('the branch review (M3): a file a stream record lacks is owed until it is sent', () => {
   const at = (seq: number, files: string[]) => task({ title: `Message ${seq}`, stream: { project: 'p1', writer: 'w1', seq }, files });
 
@@ -1230,5 +1275,50 @@ describe('MAWS #1081: a list the hub answers stale-list or list-reused goes agai
     expect(kind.reads).toBe(4);
     expect(lists(hub)).toBe(4);
     expect(hub.calls('records')).toHaveLength(0);
+  });
+});
+
+describe('H5’s M6: a status’s `waits`', () => {
+  const member = (n: number) => n.toString(16).padStart(32, '0');
+  const read = (on: boolean, waits?: Array<{ owners: string[]; count: number }>) => ({ form: 'whole' as const, status: { on, set: null, private: [], ...(waits === undefined ? {} : { waits }) }, records: [] });
+
+  it('is one entry an owner set, the set’s tallies summed, none of 0, in the order of the sets’ names; none past STORE_WAITS_MAX sets', () => {
+    expect(waitsOf([])).toEqual([]);
+    expect(
+      waitsOf([
+        { owners: [OTHER], count: 2 },
+        { owners: [OWNER], count: 0 },
+        { owners: [OWNER, OTHER].sort(), count: 1 },
+        { owners: [OTHER], count: 3 },
+      ]),
+    ).toEqual([
+      { owners: [OWNER, OTHER].sort(), count: 1 },
+      { owners: [OTHER], count: 5 },
+    ]);
+    const sets = (n: number) => Array.from({ length: n }, (_, i) => ({ owners: [member(i + 1)], count: 1 }));
+    expect(waitsOf(sets(STORE_WAITS_MAX))).toHaveLength(STORE_WAITS_MAX);
+    expect(waitsOf(sets(STORE_WAITS_MAX + 1))).toBeUndefined();
+    // sets with nothing waiting are not counted against the bound
+    expect(waitsOf([...sets(STORE_WAITS_MAX), { owners: [member(999)], count: 0 }])).toHaveLength(STORE_WAITS_MAX);
+    // a set with something waiting that is no owner set H0 takes: none at all; with nothing waiting it is no entry
+    const tooMany = Array.from({ length: STORE_OWNERS_MAX + 1 }, (_, i) => member(i + 1));
+    expect(waitsOf([{ owners: [OWNER], count: 1 }, { owners: tooMany, count: 1 }])).toBeUndefined();
+    expect(waitsOf([{ owners: tooMany, count: 0 }])).toEqual([]);
+  });
+
+  it('rides a list whose status says on, and is left out of one that says off and of one whose kind said none', () => {
+    const kind = new TestKind(join(scratch(cleanups as Array<() => void>), 'kind'));
+    const waits = [{ owners: [OWNER], count: 2 }];
+    const on = prepare(kind, read(true, waits));
+    if ('error' in on) throw new Error(on.error);
+    expect(JSON.stringify(on.body.status)).toBe(`{"on":true,"readOnly":false,"set":null,"private":[],"waits":[{"owners":["${OWNER}"],"count":2}]}`);
+    const off = prepare(kind, read(false, waits));
+    if ('error' in off) throw new Error(off.error);
+    expect(off.body.status).not.toHaveProperty('waits');
+    const none = prepare(kind, read(true));
+    if ('error' in none) throw new Error(none.error);
+    expect(JSON.stringify(none.body.status)).toBe('{"on":true,"readOnly":false,"set":null,"private":[]}');
+    // a count of 0 is no entry H0 takes: the list is not made
+    expect(prepare(kind, read(true, [{ owners: [OWNER], count: 0 }]))).toEqual({ error: 'a list past its bounds or out of shape' });
   });
 });

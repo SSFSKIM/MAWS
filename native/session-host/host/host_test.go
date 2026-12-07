@@ -1041,6 +1041,14 @@ func TestADiscardFencesACommitStillInThePredecessorsSocket(t *testing.T) {
 	hs := start(t, nil)
 	old := hs.writer(1)
 	old.send(map[string]any{"t": "launch", "prestart": true, "appSessionId": "app-1", "engineSessionId": "eng-1", "argv": []string{"/bin/cat"}, "cwd": "/", "env": map[string]string{}})
+	// A successor discards only a host whose entry it read marked, which the launch's handling writes. The launch has no
+	// answer and each connection is read on its own, so a takeover could land first and fence the launch; the read
+	// behind it on the same connection is handled after it.
+	old.send(map[string]any{"t": "read", "fromSeq": 1})
+	old.expect("caughtUp")
+	if e := hs.entry(); e["prestart"] != true || e["state"] != "ready" {
+		t.Fatalf("the launch's entry before the takeover: %v", e)
+	}
 	successor := hs.writerAt(2)
 	old.send(map[string]any{"t": "commit"})
 	old.expect("fenced", "spawned")

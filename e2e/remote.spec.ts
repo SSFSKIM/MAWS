@@ -108,6 +108,7 @@ import { REMOTE_UNAVAILABLE, SHEET_CAPABILITY } from '../src/shared/ipc/remote-u
 import type { AttentionItem } from '../src/shared/graph/attention'; // the question sheet's C6.2
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C6.2
 import { FAKE_SMINOS, asked, closedAnswered, oneCall, rewriteState, seedRecord, withdrawn } from '../test/support/sheet-records'; // the question sheet's C6.2
+import { dashboardQuestion, MOCKUP_RAN, settingsQuestion } from '../test/support/sheet-html'; // the question sheet's C9 M3
 import { withNativeClipboard } from './support/clipboard'; // the UX wave, U9 (A4)
 import { remoteSessionActions, SESSION_ACTIONS } from '../src/renderer/src/app/session-actions'; // the UX wave, U9 (the architect's ruling of 2026-11-13)
 import { sendNowJournal, steerStopJournal } from './support/c7-replay'; // the UX wave, U4b: U4a's journals, run on B
@@ -4946,7 +4947,7 @@ test('U6f: with B’s endpoint listing no rl2.outside-files, Open File… is dis
 // from; the scene checks every session's before A is launched, and a case checks again what it seeds and what a restart
 // of B leaves (the restart returns once B lists every restated session again).
 //
-// Cases 1 to 3 run once for each kind, in one scene per kind with a session per case; 4 and 7 for the terminal session
+// Cases 1 to 3 run once for each kind, in one scene per kind with a session per case; 4, 7 and 8 for the terminal session
 // alone; 5 and 6 hold a session of each kind in a scene of their own, B restarted in place (`b.restart`). Notices are
 // read as the window hears them (`attention.notified`, the way e2e/c12-prerun.spec.ts collects them), A's window in front
 // from before A first hears of B: a sheet question of another machine is told in-app only, and only while the app is
@@ -5096,6 +5097,8 @@ const sheetToolOf = (page: Page) => page.locator('[data-sheet-tool]');
 const sheetLinesOf = (row: Locator) => row.locator('[data-sheet-line]').evaluateAll((lines) => lines.map((line) => Array.from(line.children, (cell) => cell.textContent).filter((text) => text !== '').join(' | ')));
 // A queued answer's sentence: the stopped session's where B's summary says the session is stopped, else the other
 const SHEET_QUEUED = new RegExp(`^(${escaped(SHEET_WORDS.queued)}|${escaped(SHEET_WORDS.queuedStopped)})$`);
+// C9 M3: a frame's address in A, a sealed token of A's main (src/main/file-frames/)
+const SHEET_TOKEN_URL = /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/;
 
 interface SheetScene {
   scene: RemoteScene;
@@ -5203,7 +5206,8 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
       const lost = sheetSession(kind, 4, `${kind} sheet lost`);
       const resend = sheetSession(kind, 5, `${kind} sheet resend`);
       const large = sheetSession(kind, 7, `${kind} sheet large`);
-      const sessions = kind === 'terminal' ? [one, row, cold, lost, resend, large] : [one, row, cold, lost];
+      const framed = sheetSession(kind, 6, `${kind} sheet framed`); // C9 M3
+      const sessions = kind === 'terminal' ? [one, row, cold, lost, resend, large, framed] : [one, row, cold, lost];
       const held: TerminalHeld = { scene: null, a: null };
       const dirs: string[] = [];
       let s: SheetScene;
@@ -5217,7 +5221,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
           root,
           aUserData,
           sessions,
-          open: (x) => (x === one || x === lost ? ['q1', 'q2', 'q3'] : x === row ? ['q2', 'q3'] : x === resend ? ['q1'] : []),
+          open: (x) => (x === one || x === lost ? ['q1', 'q2', 'q3'] : x === row ? ['q2', 'q3'] : x === resend ? ['q1'] : x === framed ? ['q1', 'q2'] : []),
           seed: (home) => {
             seedRecord(home, 'batch', 'before', one.engine); // three open questions, a subagent's among them
             // the row's call asked q1 and q2; q1 closed as answered, which a view lists nowhere
@@ -5230,6 +5234,8 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
             rewriteState(home, cold.engine, (state) => [closedAnswered('q1', ['OAuth'], 'maws-c62c0001', SHEET_AT), closedAnswered('q2', ['Yes'], 'maws-c62c0002', SHEET_AT), withdrawn('q3', SHEET_AT)].reduce((next, step) => step(next), state));
             seedRecord(home, 'batch', 'before', lost.engine);
             if (kind === 'terminal') seedRecord(home, 'two-surfaces', 'before', resend.engine);
+            // C9 M3: two questions whose options' previews are the mockups, marked HTML, as the record stores them
+            if (kind === 'terminal') seedRecord(home, 'two-surfaces', 'before', framed.engine, (state) => ({ ...state, questions: [settingsQuestion(1), dashboardQuestion(2)], nextId: 3 }));
           },
         }, held);
       });
@@ -5395,6 +5401,43 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
           await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
           await quoting(expect.poll(() => inboxOnB(b, large.engine).length, { timeout: 60_000, message: 'B’s inbox holds the answer' }).toBe(1), s.said);
           expect(inboxOnB(b, large.engine).map((l) => [l.kind, l.id, l.by, l.picks])).toEqual([['answer', 'q1', 'maws', ['Yes']]]);
+          expect(s.a.consoleErrors()).toEqual([]);
+        });
+
+        // The question sheet's C9, M3 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M3's Proves; §I4, §I6 row
+        // 19; L11): B's view carries each question whole, the options' marker among it, and A runs the mockup in its own
+        // frame: a token of A's main (`layout.sealedFrame`), whose document A's own protocol serves, so the mockup's script
+        // runs only where A minted it. Picking the other option makes its frame anew under a new token; the answer is B's.
+        test(`case 8 (C9: an HTML preview of B’s), ${which}: an option’s mockup from B’s view runs in A’s own frame under the options, its script run; picking the other makes its frame anew; a Send of it reaches B’s door`, async () => {
+          const { page, b } = s;
+          const needs = needsYouRow(page, s.address(framed));
+          await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
+          await needs.click();
+          const sheet = sheetToolOf(page);
+          const card = sheet.locator('[data-sheet-question="q1"]');
+          await quoting(expect(card).toBeFocused({ timeout: 60_000 }), s.said);
+          const preview = card.locator('[data-sheet-preview]');
+          const frame = preview.locator('iframe');
+          await expect(preview).toHaveAttribute('data-sheet-preview', 'Sidebar');
+          await quoting(expect(frame, 'the recommended option’s mockup in a frame').toHaveCount(1, { timeout: 30_000 }), s.said);
+          await expect(frame).toHaveAttribute('src', SHEET_TOKEN_URL);
+          await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+          await quoting(expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first(), 'its own script ran, in A’s frame').toBeAttached({ timeout: 30_000 }), s.said);
+          await expect(card.locator('[data-sheet-not-run]')).toHaveCount(0);
+          const [options, framedAt] = [(await card.getByRole('radiogroup').boundingBox())!, (await preview.boundingBox())!];
+          expect(framedAt.y, 'the preview under the options').toBeGreaterThanOrEqual(options.y + options.height);
+          const first = (await frame.getAttribute('src'))!;
+
+          await card.getByRole('radio', { name: /^Tabs/ }).click();
+          await expect(preview).toHaveAttribute('data-sheet-preview', 'Tabs');
+          await expect(frame).toHaveAttribute('src', SHEET_TOKEN_URL, { timeout: 30_000 });
+          await expect(frame).not.toHaveAttribute('src', first);
+          await quoting(expect(frame.contentFrame().locator(MOCKUP_RAN.tabs).first(), 'the other mockup’s script ran').toBeAttached({ timeout: 30_000 }), s.said);
+
+          await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
+          await quoting(expect.poll(() => inboxOnB(b, framed.engine).length, { timeout: 60_000, message: 'B’s inbox holds the answer' }).toBe(1), s.said);
+          expect(inboxOnB(b, framed.engine).map((l) => [l.kind, l.id, l.by, l.picks])).toEqual([['answer', 'q1', 'maws', ['Tabs']]]);
+          await quoting(expect(card.getByText(SHEET_QUEUED), 'the card reads its answer queued').toBeVisible({ timeout: 60_000 }), s.said);
           expect(s.a.consoleErrors()).toEqual([]);
         });
       }

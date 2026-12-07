@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
-import { formatDateTime, formatShortDate } from '../../src/shared/app/date-format';
+import { DISPLAY_LOCALE, formatDateTime, formatShortDate } from '../../src/shared/app/date-format';
 import { budgetVerdict, type MachineLoad } from './latency-budget';
 import { noticeIs, readNotice, type NoticeWant } from './task-notice';
 
@@ -25,8 +25,8 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
-/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, 20 to 29 B7's, 30 to 37 B8's M3's and 38 to 45 its M6's, the dry run's alone. */
-export const LAST_STEP = 45;
+/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, 20 to 29 B7's, 30 to 37 B8's M3's, 38 to 45 its M6's and 46 B10's, the dry run's alone. */
+export const LAST_STEP = 46;
 /** A live run's last step: B6's steps never run in one (M6's Decisions), so a live run that reaches 11 is whole. */
 export const LIVE_LAST_STEP = 11;
 
@@ -685,8 +685,9 @@ export function startHookCommands(hooks: unknown, source: string): string[] {
  * The engine's record of a running session, the fields sminos reads of what the engine writes under
  * `<config>/sessions/<pid>.json`: the rig stands in for it, so the plugin's start hooks find the session as an engine's.
  */
-export function standInRecord(o: { pid: number; session: string; cwd: string; startedAt: number }): Record<string, unknown> {
-  return { pid: o.pid, sessionId: o.session, cwd: o.cwd, startedAt: o.startedAt, kind: 'interactive', entrypoint: 'cli', status: 'idle' };
+export function standInRecord(o: { pid: number; session: string; cwd: string; startedAt: number; inbox?: string }): Record<string, unknown> {
+  // B10: an inbox where one is given, named as an engine names its own (`uds:` and the socket's path; sminos's socket_path_of)
+  return { pid: o.pid, sessionId: o.session, cwd: o.cwd, startedAt: o.startedAt, kind: 'interactive', entrypoint: 'cli', status: 'idle', ...(o.inbox !== undefined && { messagingSocketPath: `uds:${o.inbox}` }) };
 }
 
 /** What the engine hands a SessionStart hook on its standard input. */
@@ -879,17 +880,13 @@ export function pinnedSet(provenance: string): { set: number; digest: string } {
 /**
  * The sets after the pinned one that keep every act of it, each taken only under its own digest: B7's steps run on one
  * as on the pin. B8's M2 moved the pin to set 8 (doperpowers pull request #747, sminos 1.79.0), which B7's steps ran on
- * as a later set before, and B8's M5 to set 9 (#780, sminos 1.90.0). Set 10 is the Task Board's B10, its M1
- * (doperpowers #786, sminos 1.92.0): it adds what became of a notice (an outcome's `delivery` on every reader, a sent
- * notice's `event`, `show`'s line for it) and changes no act, verdict or line of set 9's. Set 11 is the Task Board's B9, its M1 (doperpowers #792, sminos
- * 1.94.0): it copies a file a task's words link to the board (`<id>.linked`) and changes no act, verdict or line of set
- * 9's either. A set is added here by its
- * digest, never by a range of versions, since a later set may drop or change an act.
+ * as a later set before, and B8's M5 to set 9 (#780, sminos 1.90.0). Sets 10 (the Task Board's B10, its M1: doperpowers
+ * #786, sminos 1.92.0, what became of a notice) and 11 (B9's M1: #792, sminos 1.94.0, a file a task's words link to
+ * copied to the board) were named here under set 9's pin, each changing no act, verdict or line of set 9's; B10's M2
+ * moved the pin to set 11, and none is named after it. A set is added here by its digest, never by a range of versions,
+ * since a later set may drop or change an act.
  */
-export const LATER_SETS: readonly { set: number; digest: string }[] = [
-  { set: 10, digest: '30c6d68e30ff5f537fc817c4d5e5ffdda9613557eebe5da0910a00bed24493fc' },
-  { set: 11, digest: 'a39d8ca5b04093714a0038407e6a338de11200299b820c0d28cdf4231ad6cd03' },
-];
+export const LATER_SETS: readonly { set: number; digest: string }[] = [];
 
 /**
  * Why the installed board is not one the run holds it to, or null (M8's refusal): its reader (`sminos task list
@@ -1365,3 +1362,63 @@ export const shellDismissals = (o: { dismissed: string; refused: string; stale: 
   { name: 'revise', args: ['task', 'revise', o.stale, '--title', 'x'], asAsker: true, exit: 0, printed: `${o.stale} revision 3` },
   { name: 'stale', args: ['task', 'dismiss', `${o.stale}@2`], asAsker: false, exit: 3, verdict: { act: 'dismiss', verdict: 'stale', task: o.stale, revision: 3 } },
 ];
+
+// ---- B10's step (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, M2's Gate) ---------------------------
+/**
+ * The set's version from which B10's step runs: the readers give each outcome its `delivery` (B10's M1, doperpowers
+ * #786).
+ */
+export const SET_B10 = 10;
+
+/** A delivery as a reader of the set's version 10 or more gives it on an outcome. */
+export interface StoreDelivery {
+  state: string;
+  at: string | null;
+  answer: string | null;
+}
+
+const STORE_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
+
+/**
+ * What is wrong with a notice's outcome once delivered, as `task show --json` gives it (the step's middle): its sending a
+ * notice to `asker`, recorded `sent`, and its `delivery` delivered, at a time in the store's form no earlier than the act
+ * (the outcome's own time: a push made inside the door's call is settled before the sending's time is stamped), with
+ * sminos's word for a push (`sent`, or `sent?` where the push could not be confirmed).
+ */
+export function deliveredProblems(o: { key: string; at?: string; send?: Record<string, unknown> | null; delivery?: StoreDelivery | null } | undefined, want: { asker: string }): string[] {
+  if (o === undefined) return ['no such outcome'];
+  const problems: string[] = [];
+  const send = o.send ?? null;
+  if (send === null || send.state !== 'sent' || send.how !== 'notice' || send.session !== want.asker) problems.push(`${o.key}'s send is ${JSON.stringify(send)}, not a notice sent to ${want.asker}`);
+  const d = o.delivery ?? null;
+  if (d === null) return [...problems, `${o.key} carries no delivery`];
+  if (d.state !== 'delivered') problems.push(`${o.key}'s delivery is ${d.state}, not delivered`);
+  if (typeof d.at !== 'string' || !STORE_TIME.test(d.at)) problems.push(`${o.key}'s delivery has no time in the store's form: ${JSON.stringify(d.at)}`);
+  else if (typeof o.at === 'string' && d.at < o.at) problems.push(`${o.key} was delivered at ${d.at}, before its act at ${o.at}`);
+  if (d.answer !== 'sent' && d.answer !== 'sent?') problems.push(`${o.key}'s delivery says ${JSON.stringify(d.answer)}, not sminos's word for a push`);
+  return problems;
+}
+
+/** A time as `sminos task show` prints a delivery's (sminos_tasks.local_time): `YYYY-MM-DD HH:MM` in the machine's zone. */
+export function showTime(iso: string): string {
+  const at = new Date(Date.parse(iso));
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
+/**
+ * The line a card draws under an act whose notice was delivered at `at` to `who` (B10's K68), as a pattern of the whole
+ * line: its clock time where `at` is `now`'s day, else its day and clock time, as the history's times are drawn, both in
+ * `timeZone` (the drawing renderer's; this process's where none is given); any space in the time matched by any space,
+ * since an ICU build may write a narrow one before AM or PM.
+ */
+export function deliveredLine(line: (who: string, at: string) => string, who: string, at: string, now: number = Date.now(), timeZone?: string): RegExp {
+  const ms = Date.parse(at);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const today = day.format(ms) === day.format(now);
+  // date-format.ts's clock and dayTime, in the zone asked
+  const time = new Intl.DateTimeFormat(DISPLAY_LOCALE, { timeZone, ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(ms);
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const [head, tail] = line(who, '\u0000').split('\u0000') as [string, string];
+  return new RegExp(`^${escape(head)}${escape(time).replace(/\s/g, '\\s')}${escape(tail)}$`);
+}

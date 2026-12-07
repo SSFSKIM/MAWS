@@ -11,8 +11,10 @@ import { randomUUID } from 'node:crypto';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { SHEET_WORDS } from '../../src/renderer/src/sheet/copy';
 import { SHEET_ROW } from '../../src/renderer/src/transcript/model/copy';
+import { dashboardQuestion, MOCKUP_RAN, settingsQuestion, timingQuestion } from '../../test/support/sheet-html';
 import { FAKE_SMINOS, closedAnswered, closedDismissed, fixtureSession, oneCall, revised, rewriteState, seedRecord, withdrawn } from '../../test/support/sheet-records';
 import { addressed } from './address';
+import { frameDrawn } from './frame-drawn';
 import { assistantRecord, userRecord } from './lane-a';
 import type { MawsLaunch } from './launch';
 import { showSessionCards } from './shell';
@@ -335,4 +337,80 @@ export async function rowForms(page: Page): Promise<void> {
   expect(await rowHeads(page)).toEqual(['Asked 2 questions', 'Revised q5, q6', SHEET_ROW.nothing, SHEET_ROW.refused]);
   await expect(sheetRows(page).nth(2)).toContainText('Not done: q3 is not open (withdrawn at 09:12).');
   await expect(sheetRows(page).nth(3)).toContainText('InputValidationError: ask[0].header is too long');
+}
+
+// ---- an option's HTML preview (the question sheet's C9, Track H; docs/doperpowers/plans/2026-12-06-question-sheet-c9.md
+// §I7 1 to 6 and the figure) ------------------------------------------------------------------------------------------
+// The settings question (two mockups and a Markdown preview), the usage question (one mockup) and the timing question
+// (the three mockups as its options), seeded as one record's open questions; the steps below put the side sheet's card in
+// each state the owner is shown, and assert it.
+
+/** The look's three questions, in the record's stored shape. */
+export const htmlLookQuestions = (): Record<string, unknown>[] => [settingsQuestion(1), dashboardQuestion(2), timingQuestion(3)];
+const WIDE_CARD = 560; // the card's container query: from it a Markdown preview stands beside its options
+const previewIn = (page: Page, id: string): Locator => cardOf(page, id).locator('[data-sheet-preview]');
+const MOCKUP_OF = { Sidebar: 'sidebar', Tabs: 'tabs', 'Chart first': 'dashboard', Dashboard: 'dashboard' } as const;
+
+/**
+ * The side column at its widest (End on its resizer), where the card is wider than the container query's 560 px, or at
+ * its default width (the resizer's reset), where it is narrower; the card's top then in view.
+ */
+export async function cardWidth(page: Page, id: string, width: 'wide' | 'narrow'): Promise<void> {
+  const resizer = page.getByRole('separator', { name: 'Resize right panel' });
+  await resizer.focus();
+  await page.keyboard.press(width === 'wide' ? 'End' : 'Enter');
+  const measured = () => cardOf(page, id).evaluate((card) => Math.round(card.getBoundingClientRect().width));
+  await expect.poll(async () => (width === 'wide' ? (await measured()) >= WIDE_CARD : (await measured()) < WIDE_CARD), { timeout: 10_000, message: `a ${width} card` }).toBe(true);
+  await cardOf(page, id).evaluate((card) => card.scrollIntoView({ block: 'start' }));
+}
+
+/** An option of the card picked by a press on its row: the preview shown is then its own. */
+export async function pickOption(page: Page, id: string, label: keyof typeof MOCKUP_OF): Promise<void> {
+  await cardOf(page, id).getByRole('radio', { name: new RegExp(`^${label}`) }).click();
+  await expect(previewIn(page, id), `${label}’s preview shown`).toHaveAttribute('data-sheet-preview', label);
+  await expect(cardOf(page, id).getByRole('radio', { name: new RegExp(`^${label}`) })).toHaveAttribute('aria-checked', 'true');
+}
+
+/**
+ * The card shows `label`'s mockup running: in a frame at one of main's tokens, its own script run, as tall as its
+ * content and drawn whole at that height (`frameDrawn`), and (unless `beside`) under the options at the card's full width.
+ */
+export async function mockupShown(page: Page, id: string, label: keyof typeof MOCKUP_OF, { beside = false } = {}): Promise<void> {
+  const frame = previewIn(page, id).locator('iframe');
+  await expect(previewIn(page, id)).toHaveAttribute('data-sheet-preview', label);
+  await expect(frame, `${label}’s frame`).toHaveCount(1, { timeout: 15_000 });
+  await expect(frame).toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
+  await expect(frame.contentFrame().locator(MOCKUP_RAN[MOCKUP_OF[label]]).first(), `${label}’s script ran`).toBeAttached({ timeout: 15_000 });
+  const height = () => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height));
+  const content = () => frame.contentFrame().locator('html').evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height));
+  await expect.poll(async () => (await height()) === (await content()), { timeout: 10_000, message: `${label}’s frame as tall as its content` }).toBe(true);
+  expect(await height(), `${label}’s frame taller than its first 16 px`).toBeGreaterThan(100);
+  await frameDrawn(frame, label);
+  const options = (await cardOf(page, id).getByRole('radiogroup').boundingBox())!;
+  const preview = (await previewIn(page, id).boundingBox())!;
+  if (beside) expect(preview.x, 'the preview beside the options').toBeGreaterThanOrEqual(options.x + options.width - 1);
+  else {
+    expect(preview.y, 'the preview under the options').toBeGreaterThanOrEqual(options.y + options.height - 1);
+    expect(Math.abs(preview.x - options.x), 'at the card’s full width, where the options start').toBeLessThan(2);
+  }
+}
+
+/**
+ * §I7's picture 5: the card laid out as the standing rule draws a question of Markdown previews, the preview beside the
+ * options from 560 px, by giving its grid that rule's class in the page (nothing in the product does); `beside` false
+ * puts the built class back.
+ */
+export async function previewBeside(page: Page, id: string, beside: boolean): Promise<void> {
+  await previewIn(page, id).evaluate((preview, on) => {
+    const grid = preview.parentElement!;
+    grid.dataset.lookBuilt ??= grid.className;
+    grid.className = on ? 'grid min-w-0 gap-2 @min-[560px]:grid-cols-2 @min-[560px]:items-start' : grid.dataset.lookBuilt;
+  }, beside);
+}
+
+/** The app's theme set (Settings' own command), and drawn. */
+export async function themeOf(maws: MawsLaunch, theme: 'light' | 'dark'): Promise<void> {
+  const set = await maws.page.evaluate((t) => window.maws.invoke('settings.set' as never, { theme: t } as never), theme);
+  expect((set as { ok: boolean }).ok, `the ${theme} theme set`).toBe(true);
+  await expect(maws.page.locator('html')).toHaveAttribute('data-theme', theme);
 }

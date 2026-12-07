@@ -56,6 +56,7 @@ export const SHEET_WORDS = {
   opensInApp: 'Opens in the MAWS app', // MAWS issue 1073, B7c's words: the title of a path link on a surface that opens no file (C4's page, desk-web)
   sessionNotHere: 'Its session isn’t on this Mac', // MAWS issue 1073, B7c's words: a relative path link whose session this window does not hold
   loading: 'Loading…',
+  notRun: 'Not run here.', // C9 (E9, E13): above an HTML preview drawn as its text; the composite's §8, the board's sentence
   gone: 'No longer available', // a body the record no longer holds
   // The question sheet's C6.1 (the composite's §4, Y2): a body, a question or an outcome a remote view could not send to
   // this device, drawn in its place with nothing to act on

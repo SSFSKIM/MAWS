@@ -14,12 +14,19 @@
 // deliveries to the suite's subscription, whatever they name; the hub gives no signal that its pushes are done, so a
 // count is read once the machine's uploads have gone quiet and a beat more. Clause 15 is
 // the branch's diff and the board's, the sheet's and the endpoint's own suites, not this file. Skipped without a build,
-// as the endpoint's process scene is; class 1a builds first.
+// as the endpoint's process scene is; class 1a builds first. The Task Board's B9 (M2; docs/doperpowers/plans/
+// 2026-12-06-task-board-b9-linked-files.md §51, J11): clause 2's task also links a log, whose copy reaches the hub with
+// its files, through the real seam, and comes back whole.
+//
+// H5's M6 (its acceptance 14): the hub reads a status's `waits`, so each push to the owner carries `waiting`, the open
+// blocking tasks under no deferral that the `task` lists of the machines they own say; each case's machines leave the
+// org at its end, as an admin retires a machine, so a later case's count is its own machines' alone. One case keeps a hub
+// whose welcome lists no `store-waits`, and its push is the payload of before, byte for byte.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { encodeStoreRequest, isStorePush, STORE_PATHS, storeFilePath, storeIndexPath, storeRecordsPath, type Hex64, type PressFate, type StoreIndex, type StoreIndexKind, type StoreRead } from 'org-protocol';
+import { encodeStoreRequest, isStorePush, keyId, STORE_PATHS, storeFilePath, storeIndexPath, storeRecordsPath, type Hex64, type PressFate, type StoreIndex, type StoreIndexKind, type StoreRead } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 import { TASK_KIND, taskNoticeId, type TaskBody } from '@shared/task-store/records';
@@ -71,7 +78,17 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
-  for (const t of machines.splice(0)) await t.machine.dispose();
+  const done = machines.splice(0);
+  for (const t of done) await t.machine.dispose();
+  // H5's M6: retired as an admin retires a machine, so the hub asks it no more for a push's count
+  const refs = new Set(done.map((t) => t.ref).filter((ref) => ref !== ''));
+  const listed = org?.head.state.machines.filter((m) => refs.has(m.ref)) ?? [];
+  if (listed.length === 0) return;
+  const retired = await Promise.all(listed.map(async ({ ref, pub }) => ({ keyId: await keyId(pub), pub, notAfter: new Date().toISOString(), holder: { machine: ref } })));
+  await org.accept((s) => {
+    s.retired.push(...retired);
+    s.machines = s.machines.filter((m) => !refs.has(m.ref));
+  });
 });
 
 afterAll(async () => {
@@ -223,8 +240,28 @@ async function pushesFor(t: TaskMachine): Promise<Array<Record<string, unknown>>
   return pushed.filter((p) => p.machine === t.ref);
 }
 
-/** The push of a task's notice, as the hosted site's worker reads it. */
-const noticePush = (t: TaskMachine, record: string, opening: number, line: string) => ({ v: 1, store: 'notice', machine: t.ref, name: t.name, kind: TASK_KIND, record, notice: taskNoticeId(record, opening), line, session: null });
+/**
+ * The push of a task's notice, as the hosted site's worker reads it; `waiting` the owner's count it carries (H5's M6): the
+ * open blocking tasks of the machines the owner owns, as their lists said at the push; null for none.
+ */
+const noticePush = (t: TaskMachine, record: string, opening: number, line: string, waiting: number | null) => ({
+  v: 1,
+  store: 'notice',
+  machine: t.ref,
+  name: t.name,
+  kind: TASK_KIND,
+  record,
+  notice: taskNoticeId(record, opening),
+  line,
+  session: null,
+  ...(waiting === null ? {} : { waiting }),
+});
+/** The `task` lists machine `t` sent, in order. */
+const taskLists = (t: TaskMachine) =>
+  t.machine.proxy.bodies
+    .filter((b) => b.path === '/machine/store/list')
+    .map((b) => JSON.parse(b.body) as { kind: string; status: Record<string, unknown> })
+    .filter((l) => l.kind === TASK_KIND);
 
 /** The pushes delivered since `mark`, read once `t`'s uploads went quiet and a beat more (the hub signals no end of its pushes). */
 async function deliveredSince(t: TaskMachine, mark: number): Promise<number> {
@@ -292,9 +329,12 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     expect([...first.tasks.keys()]).toEqual(['t5']);
     expect(await deliveredSince(t, start)).toBe(0); // a kind's first sync announces nothing, and a closed task carries no notice
 
-    // 2: the blocking task is assigned, with its picture and its video
+    // 2: the blocking task is assigned, with its picture and its video, and a log its body links (B9), copied as the
+    // board copies a linked file: text, longer than a page of the source's reads
+    const log = Buffer.alloc(2.5 * 1024 * 1024, 'a log line\n');
+    const linkedLog = t.linked(log, 'run.log', 'text/plain', '2026-11-27T16:00:00.000Z');
     let mark = deliveries();
-    t.write(storeOf([withHistory(PIN.tasks.t1!), closed], PIN));
+    t.write(storeOf([{ ...withHistory(PIN.tasks.t1!), links: [linkedLog] }, closed], PIN));
     const assigned = await copyWhen(t, (c) => c.tasks.has('t1'), 'the blocking task read');
     const read = assigned.tasks.get('t1')!;
     expect(bodyOf(read)).toEqual({ v: 1, task: t.printedTask('t1'), wakesMaws: false }); // the task as the reader printed it
@@ -307,9 +347,14 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
       expect({ status: got.status, type: got.type }, f.name).toEqual({ status: 200, type: f.kind });
       expect(got.bytes.equals(bytesOf(f)), f.name).toBe(true);
     }
+    const copy = await fileOf(t, linkedLog.id, 't1'); // through the seam's `linked`: the hub serves none of the seven as plain bytes
+    expect({ status: copy.status, type: copy.type }).toEqual({ status: 200, type: 'application/octet-stream' });
+    expect(copy.bytes.equals(log)).toBe(true);
     await delivered(t, mark, 1, 'the blocking task’s push');
-    const blocking = noticePush(t, 't1', 1, 'Log in to the console');
+    const blocking = noticePush(t, 't1', 1, 'Log in to the console', 1);
     expect(await pushesFor(t)).toEqual([blocking]);
+    // H5's M6: the list says what waits on the machine's owners, and the push carries the owner's part of it
+    expect(taskLists(t).at(-1)!.status.waits).toEqual([{ owners: [owner.id], count: 1 }]);
 
     // 10: a restart of the daemon: its kept list taken by the hub on the new link, and no push
     let link = await listLink(t);
@@ -387,7 +432,8 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     t.write(pinStore('reopen', 'after'));
     await copyWhen(t, (c) => taskOf(c, 't1')?.state === 'open' && taskOf(c, 't1')?.revision === 3, 'the asker’s reopen read');
     await delivered(t, mark, 1, 'the push of the asker’s reopen');
-    expect(await pushesFor(t)).toEqual([blocking, noticePush(t, 't2', 1, 'Rotate the signing key'), noticePush(t, 't1', 2, pinStore('reopen', 'after').tasks.t1!.title)]);
+    // H5's M6: t1 and the revised t2 waited at the second push; the reopen's store holds t1 alone blocking
+    expect(await pushesFor(t)).toEqual([blocking, noticePush(t, 't2', 1, 'Rotate the signing key', 2), noticePush(t, 't1', 2, pinStore('reopen', 'after').tasks.t1!.title, 1)]);
   });
 
   it('4, 6, 7 and 10: a press waits while the daemon is stopped and is applied once; a late one loses cleanly; a closed task is reopened from the copy, with no push', async () => {
@@ -401,7 +447,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     t.write(seed);
     await copyWhen(t, (c) => taskOf(c, 't1')?.revision === 1, 'the task at revision 1');
     await delivered(t, mark, 1, 'the assigned task’s push');
-    const assigned = noticePush(t, 't1', 1, 'Log in to the console');
+    const assigned = noticePush(t, 't1', 1, 'Log in to the console', 1);
     expect(await pushesFor(t)).toEqual([assigned]);
 
     // 6: its asker revises it while the daemon is stopped, and the owner presses a done at the revision the copy shows
@@ -511,7 +557,8 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     // at most one push, naming no record and carrying no line
     const raised = await deliveredSince(t, mark);
     expect(raised).toBeLessThanOrEqual(1);
-    expect(await pushesFor(t)).toEqual(raised === 0 ? [] : [{ v: 1, store: 'private', machine: t.ref, name: t.name, kind: TASK_KIND, count: 2 }]);
+    // H5's M6: with the owner's count, t1 and t3 of each of the owner's two machines (a private task counts as a sent one)
+    expect(await pushesFor(t)).toEqual(raised === 0 ? [] : [{ v: 1, store: 'private', machine: t.ref, name: t.name, kind: TASK_KIND, count: 2, waiting: 4 }]);
     // the same searches find nothing of theirs in this machine's uploads, and neither id is served
     expect(foundIn(t, secrets)).toEqual(nothing);
     await unread(owner, t, ['t3', 't4'], 'the private and the unrecorded task');
@@ -602,10 +649,10 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
       expect(app.welcomed()).toBe(true);
       app.ready();
       const open = await app.request('taskBoard.board', {}, 60_000);
-      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true, defers: true, dismisses: true });
+      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true, defers: true, dismisses: true, links: true });
       expect((open.value as { board: { tasks: Array<{ id: string }> } }).board.tasks.map((task) => task.id)).toEqual(['t1', 't3']);
       const closed = await app.request('taskBoard.closed', {}, 60_000);
-      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true, defers: true, dismisses: true });
+      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true, defers: true, dismisses: true, links: true });
       expect((closed.value as { board: { tasks: Array<{ id: string; state: string }> } }).board.tasks.map((task) => [task.id, task.state])).toEqual([['t2', 'declined']]);
     } finally {
       app.destroy();
@@ -618,7 +665,54 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     const back = await copyWhen(t, (c) => c.tasks.has('t3') && taskOf(c, 't2')?.state === 'declined', 'both changes read', { ms: 90_000 });
     expect(back.entry?.form === 'whole' ? back.entry.records.map((r) => r.id) : []).toEqual(['t1', 't2', 't3']);
     await delivered(t, mark, 1, 'the new blocking task’s push');
-    expect(await pushesFor(t)).toEqual([noticePush(t, 't3', 1, 'Approve the release notes')]);
+    expect(await pushesFor(t)).toEqual([noticePush(t, 't3', 1, 'Approve the release notes', 2)]); // t1 and t3 wait
+  });
+
+  it('H5’s 14: on a link whose hub lists no `store-waits`, the list says no `waits` and the push is the payload of before, byte for byte', async () => {
+    const seed = pinStore('revise', 'before'); // t1 open blocking, t2 open needed
+    const t = await machine('tasks-before', [owner.id], [asker()], storeOf([seed.tasks.t2!], seed));
+    await until(() => taskLists(t).some((l) => 'waits' in l.status), 'a list that says what waits');
+    expect(taskLists(t).at(-1)!.status.waits).toEqual([]);
+    /** The store subscription's pushes of `t` from the `mark`th delivery on, as the text each decrypts to. */
+    const texts = async (mark: number): Promise<string[]> => {
+      const out: string[] = [];
+      for (const push of hub.pushes.filter((p) => p.endpoint === phone.endpoint).slice(mark)) {
+        const text = new TextDecoder().decode(await decrypt(phone, push.body));
+        if ((JSON.parse(text) as { machine?: string }).machine === t.ref) out.push(text);
+      }
+      return out;
+    };
+    /** A new link, its welcome as the hub's Store now makes it; settled once the kind's list on it says (or not) what waits. */
+    const relink = async (waits: boolean) => {
+      const link = await listLink(t);
+      const sent = taskLists(t).length;
+      t.machine.proxy.cut();
+      await sleep(2_000);
+      t.machine.proxy.mend();
+      await until(async () => ((now) => now !== null && now > link! && taskLists(t).length > sent && ('waits' in taskLists(t).at(-1)!.status) === waits)(await listLink(t)), 'the kind’s list on the new link', 90_000);
+      await settled(t);
+    };
+
+    // the machine's Store as one of before H5: the next welcome lists no `store-waits`, and the list goes as before
+    await hub.storeLacks(t.ref, 'reads');
+    await relink(false);
+    expect(Object.keys(taskLists(t).at(-1)!.status)).toEqual(['on', 'readOnly', 'set', 'private']);
+    let mark = deliveries();
+    t.write(seed);
+    await copyWhen(t, (c) => c.tasks.has('t1'), 'the blocking task read');
+    await delivered(t, mark, 1, 'the blocking task’s push');
+    expect(await texts(mark)).toEqual([JSON.stringify({ v: 1, machine: t.ref, name: t.name, store: 'notice', kind: TASK_KIND, record: 't1', notice: taskNoticeId('t1', 1), line: 'Log in to the console', session: null })]);
+
+    // the control: the Store as deployed, a new link whose welcome lists it, and the next push carries the count
+    await hub.storeLacks(t.ref, null);
+    await relink(true);
+    expect(taskLists(t).at(-1)!.status.waits).toEqual([{ owners: [owner.id], count: 1 }]);
+    mark = deliveries();
+    const third = taskFrom(seed.tasks.t1!, { id: 't3', born: 3, title: 'Approve the release notes', revision: 1 });
+    t.write(storeOf([seed.tasks.t1!, seed.tasks.t2!, third], seed));
+    await copyWhen(t, (c) => c.tasks.has('t3'), 'the second blocking task read');
+    await delivered(t, mark, 1, 'the second blocking task’s push');
+    expect(await texts(mark)).toEqual([JSON.stringify({ v: 1, machine: t.ref, name: t.name, store: 'notice', kind: TASK_KIND, record: 't3', notice: taskNoticeId('t3', 1), line: 'Approve the release notes', session: null, waiting: 2 })]);
   });
 
   it('12: the switch: unset and never on, today’s hello and no store call; 0, unset after 1, and the board itself off each take the tasks away and say off', async () => {

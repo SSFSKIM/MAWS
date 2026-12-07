@@ -54,6 +54,7 @@ export interface SessionSheetProps {
   copy?: PartCopy; // what the part's copy says of itself (KS3, S14)
   shown?: SheetShown; // what the sheet drew of the body the model was made from, handed back with a Send (S16)
   settling?: ReadonlyMap<string, 'applied' | 'other'>; // by question id: a verdict the copy does not show yet (KS11)
+  inView?: boolean; // C9's E11: false while the surface stays mounted unseen, which unmounts each running preview; absent: in view
 }
 
 const COUNTING = () => 'counting';
@@ -75,7 +76,7 @@ function useMinute(active: boolean): number {
   return now;
 }
 
-export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, machine, presses = NO_PRESSES, copy, settling = NONE_SETTLING }: SessionSheetProps) {
+export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, machine, presses = NO_PRESSES, copy, settling = NONE_SETTLING, inView = true }: SessionSheetProps) {
   const root = useRef<HTMLElement>(null);
   const door = 'press' in host ? null : host; // only a door's host is sent through here; a store's is pressed from M4
   const mac = machine?.name ?? S.thisMac;
@@ -220,6 +221,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
               density={density}
               live={live}
               tooLarge={tooLarge.questions.has(question.id)}
+              inView={inView}
               queuedHere={question.queued !== undefined && memory.acts.some((act) => act.key === question.queued?.key)}
               onDraft={(update) => draft(question, update)}
               onDismiss={() => dismiss(question)}

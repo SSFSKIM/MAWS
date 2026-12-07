@@ -11,6 +11,10 @@
 // The prestart panel (scalpel-4#6): a first lane B member whose engine session is not yet known as public is held
 // **early** while the endpoint asks the host about it, and, when the host cannot say, until a word, a whole-set read that
 // answers, or Members' bound. Its frame is held as a hidden pin's is; a word of it ends the early hold.
+//
+// Decision Log 21 of the prestart plan: a sight that was the first mark of its engine session is kept with its frame
+// (`sight`), with the app sessions that mark alone passed to since, until the frame is taken or dropped or a word holds
+// or ends it; Members reads it to keep the spawner's bridge through the hold.
 
 /** The ended pins kept, newest last: a prestart's frames arrive within moments of its end, and at most one runs at once. */
 export const ENDED_KEPT = 64;
@@ -24,6 +28,8 @@ export class HiddenPins {
   readonly #ended = new Set<string>();
   /** The engine sessions whose first frame is held early (not yet known as public, nor as a hidden pin's), each with the count of whole-set reads begun before it was. */
   readonly #early = new Map<string, number>();
+  /** Decision Log 21: the held first frames whose sight first marked their engine session, each with where that mark alone went. */
+  readonly #sights = new Map<string, Set<string>>();
   /** The engine sessions told of since the latest whole-set read began; null with none out. */
   #since: Set<string> | null = null;
   #reads = 0;
@@ -47,6 +53,25 @@ export class HiddenPins {
     return this.#early.has(session);
   }
 
+  /**
+   * Decision Log 21: while `session`'s first frame is held unprocessed and its sight was the first mark of its engine
+   * session, the app sessions that mark alone passed to since; else null.
+   */
+  sight(session: string): ReadonlySet<string> | null {
+    return this.#sights.get(session) ?? null;
+  }
+
+  /**
+   * Decision Log 21: Members passed `engine`'s handed-off mark to `app`, which no mark held before when `added`. A sight
+   * of `engine` keeps it as its own; to any other sight it is a mark another record's placement made, which stands.
+   */
+  markPassed(engine: string, app: string, added: boolean): void {
+    for (const [session, apps] of this.#sights) {
+      if (session !== engine) apps.delete(app);
+      else if (added) apps.add(app);
+    }
+  }
+
   /** The engine sessions whose first frame was held early before the whole-set read `read` began (`beginRead`'s number). */
   earlyBefore(read: number): string[] {
     return [...this.#early].flatMap(([session, reads]) => (reads < read ? [session] : []));
@@ -67,6 +92,7 @@ export class HiddenPins {
     this.#since?.add(session);
     this.#ended.delete(session);
     this.#early.delete(session);
+    this.#sights.delete(session); // its mark is taken back
     this.#hidden.set(session, ++this.#stamp);
   }
 
@@ -80,11 +106,12 @@ export class HiddenPins {
     this.#early.delete(session);
   }
 
-  /** The frame held for `session`, taken out (an early hold ends with it); null with none. */
+  /** The frame held for `session`, taken out (an early hold ends with it, and its sight); null with none. */
   take(session: string): Record<string, unknown> | null {
     const frame = this.#held.get(session) ?? null;
     this.#held.delete(session);
     this.#early.delete(session);
+    this.#sights.delete(session);
     return frame;
   }
 
@@ -99,6 +126,7 @@ export class HiddenPins {
     this.#hidden.delete(session);
     this.#held.delete(session);
     this.#early.delete(session);
+    this.#sights.delete(session);
     this.#ended.delete(session);
     this.#ended.add(session);
     for (const old of this.#ended) {
@@ -112,15 +140,21 @@ export class HiddenPins {
     this.#held.set(session, frame);
   }
 
-  /** `frame`, the first of `session`, held early (the prestart panel, scalpel-4#6). */
-  holdEarly(session: string, frame: Record<string, unknown>): void {
+  /**
+   * `frame`, the first of `session`, held early (the prestart panel, scalpel-4#6); `firstMark`, its sight is the first
+   * mark of its engine session (Decision Log 21).
+   */
+  holdEarly(session: string, frame: Record<string, unknown>, firstMark: boolean): void {
     this.#held.set(session, frame);
     this.#early.set(session, this.#reads);
+    if (firstMark) this.#sights.set(session, new Set());
+    else this.#sights.delete(session);
   }
 
-  /** Whether a frame was held for `session`; it is dropped. */
+  /** Whether a frame was held for `session`; it is dropped (and an early hold's sight with it). */
   drop(session: string): boolean {
     this.#early.delete(session);
+    this.#sights.delete(session);
     return this.#held.delete(session);
   }
 

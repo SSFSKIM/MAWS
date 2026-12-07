@@ -71,9 +71,9 @@ const pressed = (line: Record<string, unknown>): string => `${JSON.stringify({ v
 const pressFile = (home: string, session: string) => join(sheetRoot(home), session, 'press.jsonl');
 
 describe('the set from version 4', () => {
-  it('is version 4 or later, with ten cases new in version 4 and two in version 5 that publish an earlier model', () => {
+  it('is version 4 or later, with ten cases new in version 4, two in version 5 and four in version 6 that publish an earlier model', () => {
     expect((readJson(join(SET, 'MANIFEST.json')) as { version: number }).version).toBeGreaterThanOrEqual(4);
-    expect(EARLIER).toEqual([...NEW, 'html-preview', 'mixed'].sort());
+    expect(EARLIER).toEqual([...NEW, 'html-preview', 'mixed', 'mixed-video', 'video', 'video-closed', 'video-revised'].sort());
   });
 });
 

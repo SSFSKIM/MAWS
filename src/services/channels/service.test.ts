@@ -170,6 +170,26 @@ describe('doorSet', () => {
     expect(await make().doorSet()).toEqual({ is: 'none', token: 'sminos 1.84.0' });
   });
 
+  it('answers a wait (unknown), not none, where the plugin registry cannot be read; none where it reads and names no sminos', async () => {
+    service = createChannelsService({
+      home: Promise.resolve(join(root, 'sminos')),
+      shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_FLEET: files }),
+      env: {},
+      configHome: Promise.resolve(join(root, 'claude')),
+      locate: { underTest: false, systemRoot: join(root, 'system') },
+      log: (line) => void logged.push(line),
+    });
+    const registry = (text: string) => {
+      mkdirSync(join(root, 'claude', 'plugins'), { recursive: true });
+      writeFileSync(join(root, 'claude', 'plugins', 'installed_plugins.json'), text);
+    };
+    registry('{"version": 2, "plugins": '); // torn mid-write, as a plugin update leaves it for a moment
+    expect(await service.doorSet()).toEqual({ is: 'unknown' });
+    registry(JSON.stringify({ version: 2, plugins: {} }));
+    expect(await service.doorSet()).toEqual({ is: 'none', token: 'not-installed' });
+    expect(runs()).toEqual([]);
+  });
+
   it('answers unknown for any other exit, an answer it cannot read (one with no `v`, or another `v`, among them), and a timeout; none of them is kept', async () => {
     const door = make(command, { setMs: 300 });
     for (const knob of [{ code: 1 }, { code: 75 }, { stdout: '{"v":1,"door":"channel-act","set":"2","acts":[]}' }, { stdout: '{"v":1,"door":"other","set":2,"acts":[]}' }, { stdout: '{"door":"channel-act","set":2,"acts":["add"]}' }, { stdout: '{"v":2,"door":"channel-act","set":2,"acts":["add"]}' }, { stdout: 'no' }, { sleepMs: 5_000 }]) {

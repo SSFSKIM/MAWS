@@ -41,9 +41,13 @@ import { FINISHED_TURN_LINE } from './support/turn-line'; // the word cut (T1)
 import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutcome, stepToAfter, withdrawn } from '../test/support/sheet-records'; // the question sheet's C3 M4; C8: stepToAfter
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
+import { frameDrawn, frameReading, lowestLineInk } from './support/frame-drawn'; // the question sheet's C9: a frame drawn at its height
+import { frameTimes } from './support/frame-times'; // the question sheet's C9 M4: the figure
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
+import { deliveredTo, DELIVERY_STEP, MASTER_LINES, PIN_WHO, pictureLines, pictureStore, pinDeliveries, pinLines } from '../test/support/task-board-delivery'; // the Task Board's B10 M2
 import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
+import { AGAIN_PATH, AGAIN_SENT, dashboardQuestion, MARKDOWN_BLOCK, MOCKUP_RAN, MOCKUP_TITLES, longQuestion, reportingPreview, reportingQuestion, settingsQuestion } from '../test/support/sheet-html'; // the question sheet's C9 M2 and M4
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { dateTimeFormat, formatShortDate } from '../src/shared/app/date-format'; // the Task Board's B8 M3: a deferral's day in the app's words
@@ -2098,7 +2102,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // The Task Board's B8: the date the stand-in judges a deferral's day by is the file FAKE_SMINOS_BOARD_TODAY names, the
   // machine's own while it is absent (`boardOf(c).today`). `held`: the command named is a script in front of the stand-in
   // that waits while the case holds the board (`boardOf(c).hold`), so a read started then lands only once it is let go.
-  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8 | 9; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
+  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8 | 9 | 10 | 11; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
     const dir = boardDir(store);
     mkdirSync(boardHome(store), { recursive: true });
     writeFileSync(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: opts.targets ?? BOARD_RUNNING }));
@@ -2115,6 +2119,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       FAKE_SMINOS_BOARD_EXIT: join(dir, 'exit'),
       FAKE_SMINOS_BOARD_SET: join(dir, 'set'),
       FAKE_SMINOS_BOARD_TODAY: join(dir, 'today'),
+      FAKE_SMINOS_BOARD_RECEIPTS: join(dir, 'receipts.json'), // B10
     };
   };
   const boardOf = (c: Case) => {
@@ -2177,7 +2182,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       },
       // B8: the set's version the stand-in plays from its next call, the date it judges a deferral's day by (null: the
       // machine's own), and the hold on a `held` board's command
-      set: (version: 5 | 6 | 7 | 8 | 9) => writeFileSync(join(dir, 'set'), `${version}\n`),
+      set: (version: 5 | 6 | 7 | 8 | 9 | 10 | 11) => writeFileSync(join(dir, 'set'), `${version}\n`),
+      // B10: the `delivery` the stand-in's readers print for each outcome named, from its next call
+      receipts: (deliveries: Record<string, unknown>) => replaced(join(dir, 'receipts.json'), JSON.stringify(deliveries)),
       today: (day: string | null) => (day === null ? rmSync(join(dir, 'today'), { force: true }) : writeFileSync(join(dir, 'today'), `${day}\n`)),
       hold: (on: boolean) => (on ? writeFileSync(join(dir, 'hold'), '') : rmSync(join(dir, 'hold'), { force: true })),
       // a staged step's own line handed to the door from outside the app, as a deliverer's `sminos task act` is
@@ -2934,6 +2941,222 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await http.close();
       rmSync(hookDir, { recursive: true, force: true });
     }
+  });
+
+  // The question sheet's C9, M2 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M2's Proves; L2, L3, L5, L6, L7;
+  // Q1): an option's HTML preview in the side sheet, over a record the case seeds as the pin's `two-surfaces` session's.
+  // It runs in B7's sealed frame part at a token of main's (`layout.sealedFrame`); what it could reach is judged where its
+  // requests would arrive (the rig's https server under a public name, the control; its plain http server; the https
+  // server by its loopback address); what it opened is the e2e's seam log of openings and the windows main holds.
+  const htmlSheet = async (c: Case, questions: Record<string, unknown>[]) => {
+    await wideWindows(c);
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions, nextId: questions.length + 1 }));
+    await expect.poll(() => sheetItems(c.page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await (await needsYouRow(c.page, c)).click();
+    const sheet = sheetOf(c.page);
+    await expect(sheet.locator('[data-sheet-question="q1"]')).toBeVisible({ timeout: 10_000 });
+    return sheet;
+  };
+  const previewIn = (sheet: Locator, id = 'q1') => sheet.locator(`[data-sheet-question="${id}"] [data-sheet-preview]`);
+  const contentHeight = (frame: Locator) => frame.contentFrame().locator('html').evaluate(() => Math.ceil(document.documentElement.getBoundingClientRect().height));
+  const TOKEN_URL = /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/;
+
+  // L2 and Q1 for one mockup's frame: its own script drew what only it draws; the frame is as tall as its content; its own
+  // style is applied after the part's (its font, its title) and its text is in the app's `--fg`
+  const mockupRuns = async (page: Page, frame: Locator, mockup: keyof typeof MOCKUP_RAN) => {
+    await expect(frame.contentFrame().locator(MOCKUP_RAN[mockup]).first()).toBeAttached({ timeout: 15_000 });
+    await expect.poll(async () => (await frameHeight(frame)) === (await contentHeight(frame)), { timeout: 5_000, message: `${mockup}: as tall as its content` }).toBe(true);
+    expect(await frameHeight(frame)).toBeGreaterThan(100);
+    const colors = await frameColors(page);
+    const inside = await frame.contentFrame().locator('body').evaluate((body) => ({ font: getComputedStyle(body).fontFamily, color: getComputedStyle(body).color, title: document.title }));
+    expect(inside.font, `${mockup}: its own font`).toContain('Segoe UI');
+    expect(inside.font.replaceAll(' ', '')).not.toBe(colors.font.replaceAll(' ', ''));
+    expect(inside.color, `${mockup}: in the app’s --fg`).toBe(colors.fg);
+    expect(MOCKUP_TITLES).toContain(inside.title);
+    await frameDrawn(frame, mockup);
+  };
+
+  test('the question sheet’s HTML previews: each of the three mockups runs in a frame under the options, in the app’s colors with its own style over the part’s, as tall as its content and its script run; picking another makes its frame anew; a Markdown preview and the context draw their blocks as text; a card scrolled away and back holds a frame newly minted (C9: L2, L6, L7, Q1)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    const { page } = c;
+    const sheet = await htmlSheet(c, [settingsQuestion(1), dashboardQuestion(2), ...Array.from({ length: 8 }, (_, i) => longQuestion(i + 3))]);
+    const frame = previewIn(sheet).locator('iframe');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(previewIn(sheet)).toHaveAttribute('data-sheet-preview', 'Sidebar');
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+    const [optionsBox, previewBox] = [(await sheet.locator('[data-sheet-question="q1"]').getByRole('radiogroup').boundingBox())!, (await previewIn(sheet).boundingBox())!];
+    expect(previewBox.y, 'the preview under the options').toBeGreaterThanOrEqual(optionsBox.y + optionsBox.height);
+    await mockupRuns(page, frame, 'sidebar');
+    // the second question's mockup
+    await sheet.locator('[data-sheet-question="q2"]').scrollIntoViewIfNeeded();
+    await expect(previewIn(sheet, 'q2')).toHaveAttribute('data-sheet-preview', 'Chart first');
+    await expect(previewIn(sheet, 'q2').locator('iframe')).toHaveCount(1, { timeout: 15_000 });
+    await mockupRuns(page, previewIn(sheet, 'q2').locator('iframe'), 'dashboard');
+    // pointing at the other option changes nothing; picking it makes its frame anew, under a new token
+    const q1 = sheet.locator('[data-sheet-question="q1"]');
+    await q1.scrollIntoViewIfNeeded();
+    const first = await frame.getAttribute('src');
+    await q1.getByRole('radio', { name: /^Tabs/ }).hover();
+    await page.waitForTimeout(500);
+    await expect(frame).toHaveAttribute('src', first!);
+    await q1.getByRole('radio', { name: /^Tabs/ }).click();
+    await expect(previewIn(sheet)).toHaveAttribute('data-sheet-preview', 'Tabs');
+    await expect(frame).not.toHaveAttribute('src', first!, { timeout: 10_000 });
+    await mockupRuns(page, frame, 'tabs');
+    // L7: a Markdown preview and the context hold their blocks as text
+    await q1.getByRole('radio', { name: /^Keep/ }).click();
+    await expect(previewIn(sheet)).toContainText(MARKDOWN_BLOCK);
+    await expect(q1).toContainText('<div id="context-block">');
+    expect(await page.locator('#markdown-block, #context-block').count()).toBe(0);
+    await expect(previewIn(sheet).locator('iframe')).toHaveCount(0);
+    // back on a mockup by a press, as the live scenes take their picture: read the moment its script has run, then drawn
+    // whole, its window at its place's height and its lowest line painted (the live scene's picture, a strip of 16 px)
+    await q1.getByRole('radio', { name: /^Sidebar/ }).click();
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+    const atOnce = { reading: await frameReading(frame), ink: (await lowestLineInk(frame)).ink };
+    await test.info().attach('c9-repick-at-once', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
+    const drawn = await frameDrawn(frame, 'Sidebar picked again', { whole: true });
+    await test.info().attach('c9-repick-drawn', { body: await previewIn(sheet).screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
+    test.info().annotations.push({ type: 'C9: a re-picked frame, at once and drawn', description: JSON.stringify({ atOnce, drawn }) });
+    // L6: scrolled well away the frame is unmounted, and back it is made again under a new token
+    const before = await frame.getAttribute('src');
+    await sheet.locator('[data-sheet-question="q10"]').scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(0, { timeout: 10_000 });
+    await q1.scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(1, { timeout: 10_000 });
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame).not.toHaveAttribute('src', before!);
+    await mockupRuns(page, frame, 'sidebar');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the question sheet’s HTML preview, the seal from a card: the frame reaches the public web over https and nothing of the app; its loopback fetch is refused by main and its plain http by its policy; one press on a web link opens it once in the browser, and the other links, an unasked post and a second post after the press open nothing (C9: L3, L5)', async () => {
+    test.skip(Boolean(process.env.MAWS_E2E_EXECUTABLE), 'its main hook is a requireFirst, which a packaged app.asar cannot load; the unpackaged sets run it');
+    test.setTimeout(150_000);
+    const PUBLIC = 'public.example';
+    const https = await httpsServer(PUBLIC);
+    const http = await httpServer();
+    const hookDir = mkdtempSync(join(tmpdir(), 'maws-e2e-sealed-'));
+    const openLog = join(tmpdir(), `maws-e2e-open-${randomUUID()}.log`);
+    writeFileSync(openLog, '');
+    try {
+      const hook = join(hookDir, 'trusted-name.cjs');
+      writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
+      const httpsOrigin = `https://${PUBLIC}:${https.port}`;
+      const WEB = `${httpsOrigin}/sheet-frame-press`;
+      const links = ['mailto:someone@example.com', 'http://localhost:9/local-link', 'https://box.tail1234.ts.net/x', WEB];
+      const preview = reportingPreview({ links, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}` }, unasked: `${httpsOrigin}/unasked`, again: httpsOrigin });
+      const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: (store) => ({ ...sheetDoor()(store), MAWS_E2E_OPEN_LOG: openLog }), requireFirst: hook });
+      const { page } = c;
+      const reports: Record<string, unknown>[] = [];
+      page.on('console', (message) => void (message.text().startsWith(REPORT) && reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
+      const openings = () => readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal '));
+      const windows = () => c.maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+      let again = 0;
+      page.on('console', (message) => void (message.text() === AGAIN_SENT && (again += 1)));
+      const sheet = await htmlSheet(c, [reportingQuestion(preview)]);
+      const before = await windows();
+      const frame = previewIn(sheet).locator('iframe');
+      await expect(frame).toHaveCount(1, { timeout: 15_000 });
+      await expect(frame).toHaveAttribute('src', TOKEN_URL);
+      await expect.poll(() => reports.length, { timeout: 30_000 }).toBe(1);
+      const report = reports[0] as Record<string, string | string[]>;
+      test.info().annotations.push({ type: 'what a preview reached from the app’s card', description: JSON.stringify({ report, https: https.paths, http: http.paths }) });
+      expect(report.origin).toBe('null');
+      expect(report.appBridge).toBe('gave undefined');
+      expect(report.windowOpen).toBe('gave null');
+      for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
+      expect(report.https, 'the public web over https').toBe('answered 200 ok');
+      expect(report.http, 'plain http, refused by the frame’s policy').toMatch(/^failed: /);
+      expect(report.local, 'the rig’s server by its loopback address, refused by main’s filter').toMatch(/^failed: /);
+      expect(https.paths.filter((path) => path !== '/favicon.ico'), 'the control reached, and nothing at the loopback address').toEqual(['/ok']);
+      expect(http.paths, 'nothing at the plain http receiver').toEqual([]);
+      expect(await sheet.locator('#block, #report, #link-0').count()).toBe(0);
+
+      // the unasked post (300 ms after the frame's load) opened nothing; the mailto, the local and the tailnet link pressed
+      // open nothing; the web link pressed opens once, in the browser, and makes no window; the post 1.5 s after it, with
+      // no press of its own, opens nothing
+      await page.waitForTimeout(1_000);
+      expect(openings()).toEqual([]);
+      const box = (await frame.boundingBox())!;
+      const press = (i: number) => page.mouse.click(box.x + linkPoint(i).x, box.y + linkPoint(i).y);
+      for (const i of [0, 1, 2]) await press(i);
+      await page.waitForTimeout(1_000);
+      expect(openings()).toEqual([]);
+      await press(3);
+      await expect.poll(openings, { timeout: 10_000 }).toEqual([`openExternal ${WEB}`]);
+      await expect.poll(() => again, { timeout: 10_000, message: 'the second post was made' }).toBe(1);
+      await page.waitForTimeout(1_000);
+      expect(openings(), `no opening of ${AGAIN_PATH}`).toEqual([`openExternal ${WEB}`]);
+      expect(await windows()).toBe(before);
+      await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    } finally {
+      await https.close();
+      await http.close();
+      rmSync(hookDir, { recursive: true, force: true });
+      rmSync(openLog, { force: true });
+    }
+  });
+
+  // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md §I7, pictures 1 to 6, and the
+  // figure): the built card with two HTML previews, as the owner is shown it, each state reached by the steps of
+  // e2e/support/sheet-look.ts, asserted, and attached as the look's rig takes a picture (the window at its size); and the
+  // time from a pick to its frame's first height, five times a mockup, its medians attached. Every word is invented.
+  test('the question sheet’s HTML previews, the built look: a wide card and a narrow one with each of two mockups picked, the same beside its options as the standing rule would draw it, in the dark theme; and the time from a pick to its frame’s first height (C9: §I7 1 to 6, E15)', async () => {
+    test.setTimeout(300_000);
+    // the pictures go to the owner: the machine's name an invented one, not the runner's
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: (store) => ({ ...sheetDoor()(store), MAWS_MACHINE_NAME: 'studio' }) });
+    const { page, maws } = c;
+    await htmlSheet(c, look.htmlLookQuestions());
+    await look.asTheRigDraws(maws);
+    await look.closeNotices(page);
+    const picture = async (name: string) => test.info().attach(name, { body: await look.lookShot(page), contentType: 'image/png' });
+
+    // 1 and 2: a wide card, the first option picked, then the second
+    await look.cardWidth(page, 'q1', 'wide');
+    await look.pickOption(page, 'q1', 'Sidebar');
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    await picture('c9-1-wide-sidebar');
+    await look.pickOption(page, 'q1', 'Tabs');
+    await look.mockupShown(page, 'q1', 'Tabs');
+    await picture('c9-2-wide-tabs');
+    // 3 and 4: the same on a narrow card
+    await look.cardWidth(page, 'q1', 'narrow');
+    await look.pickOption(page, 'q1', 'Sidebar');
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    await picture('c9-3-narrow-sidebar');
+    await look.pickOption(page, 'q1', 'Tabs');
+    await look.mockupShown(page, 'q1', 'Tabs');
+    await picture('c9-4-narrow-tabs');
+    // 5: picture 1 with the preview beside the options, as the standing rule would draw it (set in the page alone)
+    await look.cardWidth(page, 'q1', 'wide');
+    await look.pickOption(page, 'q1', 'Sidebar');
+    await look.previewBeside(page, 'q1', true);
+    await look.mockupShown(page, 'q1', 'Sidebar', { beside: true });
+    await picture('c9-5-wide-sidebar-beside');
+    await look.previewBeside(page, 'q1', false);
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    // 6: picture 1 in the dark theme, its frame made again for the theme's colors
+    const light = await previewIn(sheetOf(page)).locator('iframe').getAttribute('src');
+    await look.themeOf(maws, 'dark');
+    await expect(previewIn(sheetOf(page)).locator('iframe')).not.toHaveAttribute('src', light!, { timeout: 15_000 });
+    await look.mockupShown(page, 'q1', 'Sidebar');
+    const colors = await frameColors(page);
+    expect(await previewIn(sheetOf(page)).locator('iframe').contentFrame().locator('body').evaluate((body) => getComputedStyle(body).color), 'the mockup’s text in the dark theme’s --fg').toBe(colors.fg);
+    await picture('c9-6-wide-sidebar-dark');
+    await look.themeOf(maws, 'light');
+
+    // the figure: from a pick to its frame's first height, each mockup five times, on the timing question's card
+    await look.cardWidth(page, 'q3', 'wide');
+    await look.mockupShown(page, 'q3', 'Sidebar');
+    const figure = await frameTimes(sheetOf(page).locator('[data-sheet-question="q3"]'));
+    test.info().annotations.push({ type: 'C9: from a pick to its frame’s first height in the app, ms (median of five)', description: JSON.stringify(figure) });
+    await test.info().attach('c9-frame-times-app', { body: JSON.stringify(figure, null, 1), contentType: 'application/json' });
+    for (const values of Object.values(figure.times)) expect(values).toHaveLength(5);
+    expect(c.maws.consoleErrors()).toEqual([]);
   });
 
   // The Task Board's B6, M5 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §28; F.g, F.h; K26 to
@@ -4355,6 +4578,66 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await b8Picture(page, width, 'm6-8-older-sminos');
     }
     expect(dismissLines(c), 'the pictures sent nothing').toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B10, M2 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9, K68 to K72; C.g,
+  // A18): the line under an act says what became of its notice as the reader's `delivery` gives it, over the pin's
+  // `show-delivery` store (t1: one notice of each row of the readers' rule, each delivery printed as the pin's reader
+  // did) and the two picture tasks beside it (test/support/task-board-delivery.ts); a delivery moves no `seq`, so the
+  // window's own reads find it; over the stand-in at 9, a sminos of before B10, every line is master's. And M2's
+  // Decisions: the app's two pictures for the owner's eye, wide (a 1440 px window), in `b10-pictures/`, which the gate
+  // keeps with the run's reports (gate.yml's e2e upload, under --evidence or a failure); none is committed. What a
+  // picture shows is asserted before it is taken.
+  test('the Task Board says what became of a notice: each state’s line with its time, the start that showed one not delivered, and master’s line where the read carries none; a notice owed reads waiting and then delivered within the window’s reading interval with no press; over the stand-in at 9 every line master’s; the pictures (B10: C.g, A18)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: DELIVERY_STEP, set: 11 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    const pictures = pictureStore(Date.now());
+    const pin = pinDeliveries();
+    board.put(pictures.store);
+    board.receipts({ ...pin, ...pictures.receipts });
+    const lines = (id: string) => taskCard(page, id).locator('[data-task-event="person"] [data-task-sent]');
+    const b10Picture = (subject: string) => page.screenshot({ path: join(test.info().project.outputDir, 'b10-pictures', `app-wide-${subject}.png`), animations: 'disabled', caret: 'hide' });
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+
+    // t1: each row of the readers' rule
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await expect(lines('t1')).toHaveCount(9, { timeout: 20_000 });
+    for (const [i, line] of pinLines(pin).entries()) await expect(lines('t1').nth(i), `t1.${i + 1}`).toHaveText(line);
+
+    // t1.7 owed, then the receipt says delivered: within the window's reading interval, no press, nothing sent, the
+    // store unwritten
+    const acts = board.acts().length;
+    const bytes = board.bytes();
+    const at = new Date(Date.now() - 30_000).toISOString().replace(/\.\d{3}Z$/, '.000Z');
+    board.receipts({ ...pin, ...pictures.receipts, 't1.7': { state: 'delivered', at, answer: 'sent' } });
+    // a liveness bound, not a measurement: the window's reading interval (4 s) and a read's own time
+    await expect(lines('t1').nth(6), 'redrawn at a read of the window’s, with no press').toHaveText(deliveredTo(PIN_WHO, at), { timeout: 10_000 });
+    expect(board.acts().length, 'nothing sent to the door').toBe(acts);
+    expect(board.bytes(), 'the store as it was: a delivery writes none').toBe(bytes);
+
+    // the pictures: t2 delivered, woken and shown at a start; t3 no longer waiting, not delivered and waiting
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const want = pictureLines(pictures.receipts);
+    await expect(lines('t2')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of want.t2.entries()) await expect(lines('t2').nth(i), `t2.${i + 1}`).toHaveText(line);
+    await expect(async () => historyOfCard(page, 't2').first().scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+    await b10Picture('1-delivered-woken-shown');
+    await taskRow(page, 't3').getByRole('button').first().click();
+    await expect(lines('t3')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of want.t3.entries()) await expect(lines('t3').nth(i), `t3.${i + 1}`).toHaveText(line);
+    await expect(async () => historyOfCard(page, 't3').first().scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
+    await b10Picture('2-waiting-not-delivered-no-longer-waiting');
+
+    // over the stand-in at 9: no `delivery`, every line master's
+    board.set(9);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    for (const [i, line] of MASTER_LINES.entries()) await expect(lines('t1').nth(i), `t1.${i + 1} at 9`).toHaveText(line, { timeout: 15_000 });
+    expect(board.acts().length, 'the case sent nothing to the door').toBe(acts);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

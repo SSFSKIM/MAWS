@@ -102,9 +102,9 @@ describe('the sheet’s names on the manager’s path', () => {
   // M3 (§P8, N19): the manager's path sends none of the registry's sheet commands over a link, whatever the peer listed.
   // The question sheet's C6.2 M1: the app lists `rl2.sheet`, with its reader of the attention feed's bodies with their
   // silent ids (src/main/lane-b/remote-attention.ts)
-  it('sends none of the ten `sheet.*` commands over a link whatever the peer listed, and lists `rl2.sheet` itself', async () => {
+  it('sends none of the eleven `sheet.*` commands over a link whatever the peer listed, and lists `rl2.sheet` itself', async () => {
     const sheetNames = NAMES.filter((name) => name.startsWith('sheet.'));
-    expect(sheetNames).toHaveLength(10); // the question sheet's C6.3: sheet.cards and sheet.cardsBody, the endpoint's
+    expect(sheetNames).toHaveLength(11); // the question sheet's C6.3: sheet.cards and sheet.cardsBody, the endpoint's; C9: sheet.file, a window's
     for (const listed of [['rl2.sheet'], []]) {
       const calls: string[] = [];
       const link = { name: 'other', capabilities: listed, call: async (name: string) => (calls.push(name), { ok: true as const, output: null }) };

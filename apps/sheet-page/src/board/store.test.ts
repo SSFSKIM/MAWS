@@ -2,7 +2,8 @@
 // reads the snapshot, the closed tasks and one task; what `on` and `current` say; what an end of the connection and a
 // pairing's end leave. Over a stand-in of the page's requests whose answers the test holds and releases.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BoardRead } from '@shared/task-board/model';
+import type { BoardOutcome, BoardRead, BoardTask } from '@shared/task-board/model';
+import { sentLine } from '../../../../src/renderer/src/task-board/words';
 import { EMPTY_BOARD_MEMORY } from '../../../../src/renderer/src/task-board';
 import { PIN_LIST, pinTask } from '../../../../src/renderer/src/task-board/test-support/pin';
 import type { BoardAnswer, TaskAnswer } from '../api';
@@ -525,6 +526,27 @@ describe('what the page’s host reads of it', () => {
     expect(store.takesFiles()).toBe(true);
     store.reset();
     expect(store.takesFiles()).toBe(false);
+  });
+
+  // The Task Board's B10 (M2, §54, T9): what became of a notice rides the read; the store keeps it as it came, and a
+  // daemon of before B10, whose model drops it, hands on reads at the set's version 11 that draw master's lines
+  it('keeps an outcome’s `delivery` as the read gave it, and none where a daemon of before B10 dropped it: the card then draws master’s line (B10)', async () => {
+    const t6 = pinTask({}, 't6');
+    const at11 = (seq: number, task: BoardTask): BoardAnswer => ({ ok: true, read: { ok: true, board: { v: 1, seq, tasks: [task], set: 11 } } });
+    onBoard('t6');
+    reads.board[0]!.done(at11(3, t6));
+    await flush();
+    const kept = taskOf(store.state(), 't6')!;
+    expect(kept.outcomes.map((outcome) => outcome.delivery?.state)).toEqual(['delivered', 'woken', 'owed', 'not-delivered', 'unknown']);
+    expect(sentLine(kept, kept.outcomes[2]!, Date.now())).toBe('A notice to session 5eed0000 is waiting to be delivered');
+    store.board('a');
+    const handedOn = { ...t6, outcomes: t6.outcomes.map((outcome) => Object.fromEntries(Object.entries(outcome).filter(([name]) => name !== 'delivery')) as BoardOutcome) };
+    reads.board[1]!.done(at11(4, handedOn));
+    await flush();
+    const older = taskOf(store.state(), 't6')!;
+    expect(older.outcomes.map((outcome) => outcome.delivery)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    const owed = 'A notice to session 5eed0000 was recorded; its delivery was not confirmed then';
+    expect(older.outcomes.map((outcome) => sentLine(older, outcome, Date.now()))).toEqual([owed, 'session 5eed0000 was woken for it', owed, owed, owed]);
   });
 
   it('remember keeps the memory the surface hands it, and tells its listeners', () => {

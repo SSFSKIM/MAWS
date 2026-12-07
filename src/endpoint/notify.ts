@@ -50,7 +50,8 @@
 //
 // The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS15): a `waiting` frame told
 // for a sheet's fresh question alone carries `cause: 'question'` while the store's engine syncs that kind on the present
-// link (`storeSyncs`); no other frame carries a cause.
+// link (`storeSyncs`). H5 (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, MS9): a `wrote` carries
+// `cause: 'message'` while the engine syncs the `message` kind on the present link. No other frame carries a cause.
 import type { NotifyFrame } from 'org-protocol';
 import { SheetTally } from './sheet-tally';
 import type { NotifiedFile, SheetCountedFile } from './state/store';
@@ -65,10 +66,10 @@ export type NotifyContext = {
   /** C6.3: `sheet-counted.json`, read and written whole (null: nothing kept). Absent while sheets are not counted. */
   sheets?: { read(): SheetCountedFile | null; write(file: SheetCountedFile): void };
   /**
-   * The hosted store's H4 (QS15): whether the store's engine syncs the `question` kind on the present link (a list of it
-   * sent on that link was answered, and said it is on). Absent: no cause is ever told.
+   * The hosted store's H4 (QS15) and H5 (MS9): whether the store's engine syncs the `question` or the `message` kind on the
+   * present link (a list of it sent on that link was answered, and said it is on). Absent: no cause is ever told.
    */
-  storeSyncs?(kind: 'question'): boolean;
+  storeSyncs?(kind: 'question' | 'message'): boolean;
   log(line: string): void;
 };
 
@@ -349,7 +350,8 @@ export class Notifier {
       }
       const known = this.#counts.has(session) || this.#tally.bears(session);
       const pending = known ? this.#sumOf(session) : (this.#told.get(session) ?? 0);
-      if (this.#ctx.send({ t: 'notify', session, project: listed.project, kind: 'wrote', pending }) !== false) {
+      const cause = this.#ctx.storeSyncs?.('message') === true ? { cause: 'message' as const } : {}; // H5 (MS9)
+      if (this.#ctx.send({ t: 'notify', session, project: listed.project, kind: 'wrote', pending, ...cause }) !== false) {
         this.#setTold(session, listed.project, pending, known ? this.#requestsOf(session) : undefined);
         held.sent?.();
       } else kept.push(held);
