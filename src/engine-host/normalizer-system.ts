@@ -90,13 +90,18 @@ export const ENGINE_TOAST_TIMEOUT_MS = 4000;
 
 // P5 E337: what a `session_writes_lost` frame says, in MAWS's words (the frame carries codes, no text; the engine's own
 // line goes to stderr). Both sets are open: an unknown code is named as it came, an unknown kind of write is not named.
+// The frame comes at exit, and `/clear` gives the engine a new session id in the same process, so the transcripts that
+// lost lines (`transcript_session_ids`) may be an earlier conversation's: only when the frame's own session is among
+// them does the notice speak of resuming this session; otherwise, or with no ids, it names no transcript.
 export function writesLostText(f: SystemSessionWritesLostFrame): string {
+  const transcript = f.lost.includes('transcript');
+  const current = f.session_id !== undefined && (f.transcript_session_ids ?? []).includes(f.session_id);
   const what = [
-    ...(f.lost.includes('transcript') ? ['part of the session\'s transcript'] : []),
+    ...(transcript ? [current ? 'part of the session\'s transcript' : 'part of a conversation\'s transcript'] : []),
     ...(f.lost.includes('global_config') ? ['its changes to ~/.claude.json'] : []),
   ];
   const why = f.error_code === 'ENOSPC' ? 'the disk was full' : f.error_code === 'EDQUOT' ? 'the disk quota was used up' : `of a disk error (${f.error_code})`;
-  const resume = f.lost.includes('transcript') ? ' Resuming the session may miss part of the conversation.' : '';
+  const resume = !transcript ? '' : current ? ' Resuming the session may miss part of the conversation.' : ' Resuming that conversation may miss part of it.';
   return `Claude Code could not save ${what.length > 0 ? what.join(' or ') : 'some of its files'} because ${why}.${resume} Free up space before the next run.`;
 }
 

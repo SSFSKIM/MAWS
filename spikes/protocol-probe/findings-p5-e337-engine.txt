@@ -86,7 +86,10 @@ promptly, and to that path when the fact would show late or not at all):
                       for an SDK URL or remote session). The engine's own line goes to stderr, which MAWS does not show,
                       so the fact would show nowhere: `notice.posted` warning, key `session_writes_lost`, in MAWS's
                       words (`writesLostText`), naming what was lost and, for a transcript, that a resume may miss part
-                      of the conversation.
+                      of the conversation. `transcript_session_ids` names the sessions whose transcripts lost lines,
+                      and a `/clear` gives the same process a new session id, so the notice speaks of resuming this
+                      session only when the frame's own `session_id` is among them; otherwise, or with no ids, it
+                      names no transcript.
   ui_placed           {rows[{plugin, id, request_id, after_uuid?}]}: a mod placed a row in the main conversation with
                       `$.ui.place`, and the rows again to a client as it joins (`wt`, :399835-399839), pushed under the
                       same condition as the ui_toast and ui_panes MAWS already maps (`Z`, :399772: a stream-json
