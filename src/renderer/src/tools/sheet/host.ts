@@ -121,7 +121,7 @@ function urlOf(pages: readonly Uint8Array<ArrayBuffer>[], kind: AttachedKind): A
     at += part.length;
   }
   if (length > boundOf(kind) || kindOfBytes(head) !== kind) return GONE;
-  const url = URL.createObjectURL(new Blob(pages, { type: kind }));
+  const url = URL.createObjectURL(new Blob([...pages], { type: kind }));
   return { ok: true, url, release: () => URL.revokeObjectURL(url) };
 }
 

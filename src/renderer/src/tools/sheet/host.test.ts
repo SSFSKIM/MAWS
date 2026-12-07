@@ -30,12 +30,13 @@ const bytesOf = (size: number, head: readonly number[]) => {
   for (let i = head.length; i < size; i += 1) whole[i] = i % 251;
   return whole;
 };
-// a video served a page at a time as the service serves one; `change` alters a page's answer
-const served = (whole: Uint8Array, kind = 'video/mp4', change: (input: { offset: number }) => Record<string, unknown> = () => ({})) => (input: { offset: number; length: number }) => ({
+// a video served a page at a time as the service serves one, each page at most `page` bytes (a last page is shorter
+// than asked, and the host reads on from where each ended); `change` alters a page's answer
+const served = (whole: Uint8Array, kind = 'video/mp4', change: (input: { offset: number }) => Record<string, unknown> = () => ({}), page = PAGE) => (input: { offset: number; length: number }) => ({
   ok: true,
   kind,
   bytes: whole.length,
-  content: b64(whole.subarray(input.offset, input.offset + input.length)),
+  content: b64(whole.subarray(input.offset, input.offset + Math.min(input.length, page))),
   ...change(input),
 });
 
@@ -53,11 +54,11 @@ const read = (host: ReturnType<typeof appSheetHost>, sha256: string, kind: 'vide
 
 describe('the app’s host reads a video through sheet.file', () => {
   it('asks page after page from where the last ended, each of ATTACHED_PAGE_BYTES, until the length is read, and answers an object URL of the bytes in order, typed as asked', async () => {
-    const whole = bytesOf(2 * PAGE + 10, MP4_HEAD);
-    const fake = fakeClient({ 'sheet.file': served(whole) });
+    const whole = bytesOf(40, MP4_HEAD);
+    const fake = fakeClient({ 'sheet.file': served(whole, 'video/mp4', () => ({}), 16) });
     const load = await read(appSheetHost(SHOWN, fake.client), VIDEO, 'video/mp4');
     expect(load).toMatchObject({ ok: true, url: 'blob:test/1' });
-    expect(fake.invoked('sheet.file')).toEqual([0, PAGE, 2 * PAGE].map((offset) => ({ session: SESSION, video: VIDEO, offset, length: PAGE })));
+    expect(fake.invoked('sheet.file')).toEqual([0, 16, 32].map((offset) => ({ session: SESSION, video: VIDEO, offset, length: PAGE })));
     expect(made[0]!.type).toBe('video/mp4');
     expect(new Uint8Array(await made[0]!.arrayBuffer())).toEqual(whole);
     if (load.ok) load.release();
@@ -65,9 +66,9 @@ describe('the app’s host reads a video through sheet.file', () => {
   });
 
   it('answers failed, and makes no URL, for a read over three pages whose third names another length or another kind', async () => {
-    const whole = bytesOf(2 * PAGE + 10, MP4_HEAD);
-    for (const change of [{ bytes: 2 * PAGE + 11 }, { kind: 'video/webm' }]) {
-      const fake = fakeClient({ 'sheet.file': served(whole, 'video/mp4', ({ offset }) => (offset === 2 * PAGE ? change : {})) });
+    const whole = bytesOf(40, MP4_HEAD);
+    for (const change of [{ bytes: 41 }, { kind: 'video/webm' }]) {
+      const fake = fakeClient({ 'sheet.file': served(whole, 'video/mp4', ({ offset }) => (offset === 32 ? change : {}), 16) });
       expect(await read(appSheetHost(SHOWN, fake.client), VIDEO, 'video/mp4')).toEqual({ ok: false, why: 'failed' });
       expect(fake.invoked('sheet.file')).toHaveLength(3);
     }
@@ -97,22 +98,22 @@ describe('the app’s host reads a video through sheet.file', () => {
   });
 
   it('asks for no further page once its signal ends, a page still out on the wire, and lets that page’s answer go: failed, no URL', async () => {
-    const whole = bytesOf(2 * PAGE + 10, MP4_HEAD);
+    const whole = bytesOf(40, MP4_HEAD);
     const fake = fakeClient();
     const ended = new AbortController();
     const load = read(appSheetHost(SHOWN, fake.client), VIDEO, 'video/mp4', ended.signal);
-    await fake.reply('sheet.file', served(whole)({ offset: 0, length: PAGE }));
+    await fake.reply('sheet.file', served(whole, 'video/mp4', () => ({}), 16)({ offset: 0, length: PAGE }));
     expect(fake.pending('sheet.file'), 'the second page, held').toBe(1);
     ended.abort();
     expect(await load).toEqual({ ok: false, why: 'failed' });
-    await fake.reply('sheet.file', served(whole)({ offset: PAGE, length: PAGE }));
+    await fake.reply('sheet.file', served(whole, 'video/mp4', () => ({}), 16)({ offset: 16, length: PAGE }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(fake.invoked('sheet.file')).toHaveLength(2);
     expect(made).toEqual([]);
   });
 
   it('asks nothing for a read whose signal ended before it began', async () => {
-    const fake = fakeClient({ 'sheet.file': served(bytesOf(10, MP4_HEAD)) });
+    const fake = fakeClient({ 'sheet.file': served(bytesOf(20, MP4_HEAD)) });
     const ended = new AbortController();
     ended.abort();
     expect(await read(appSheetHost(SHOWN, fake.client), VIDEO, 'video/mp4', ended.signal)).toEqual({ ok: false, why: 'failed' });
