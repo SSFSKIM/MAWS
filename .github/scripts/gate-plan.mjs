@@ -389,11 +389,12 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   // and 40631172347 (terminal) took 2m51s and 4m11s; the original spike's slowest groups took 14m.
   // Keep each group's own budget, adding 15 minutes for that overhead, also for the peer's second build.
   const HOSTED_MARGIN_MINUTES = 15;
-  // The bare suite's shards on a hosted Mac, each within 30 + HOSTED_MARGIN_MINUTES. Two (gate-offload Decision Log 154)
+  // The bare suite's shards on a hosted Mac, each within 30 + HOSTED_MARGIN_MINUTES (gate-offload Decision Log 164). Two
   // outgrew it by 2026-12-07: each half ran 28-36 min serially (workers: 1), and with setup (2.5-4 min) and the app's
-  // build (4.4-10 min) packaged 1/2 was cut at 45 min with no test failed (runs 47769950859, 47788614775; 43.6 and
-  // 44.1 min on 12-05, 47547189413). Three leave each job about 30-38 min.
-  const PACKAGED_HOSTED_SHARDS = 3;
+  // build (4.4-10 min) packaged 1/2 was cut at 45 min with no test failed (runs 47769950859, 47788614775). The job
+  // splits the files by the tests the list does not skip (packaged-shard.mjs); on 12-07's suite four shards run 67 to
+  // 122 tests, 12 to 24 min (the 372 took about 70 min in all), so each job about 20-38 min.
+  const PACKAGED_HOSTED_SHARDS = 4;
   // A peer group's minutes: the peer's fetch, install and build, this tree's build and the spec's two crossings, which
   // took 3 min 22 s on the mini (run 40495960740: the peer 47 s, this tree's build 40 s, the crossings 1.4 min), four
   // times over for a cold store or a slow Mac.
