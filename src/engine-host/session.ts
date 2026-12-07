@@ -31,7 +31,7 @@ import { PermissionBroker } from './broker';
 import { appInitialize } from '@shared/engine/initialize';
 import { cancelAsyncMessage, endSession, getContextUsage, getStatus, initialize, interrupt, mcpStatus, REQUEST_TIMEOUT_MS, requestClassOf, setMaxThinkingTokens, setPermissionMode } from './controls';
 import { EMPTY_GRANTS, reapply, recordFromResponse, type GrantSnapshot } from './grants';
-import { ENGINE_COMPAT_NOTICE_KEY, EngineCompatWatch } from './engine-compat'; // W13
+import { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, EngineCompatWatch, ModFloorWatch } from './engine-compat'; // W13; board ticket 1115: the mod floor
 import { HostHookRegistry, isStopCallbackId, registerStopHook } from './host-hooks';
 import type { BrowserEntry, LaunchKind } from './work-state'; // P5 O2 M2; P5 O17 M7: the browser entry
 import { DurableCronSource, type ReadTextFile } from './durable-crons'; // P5 O2 M2
@@ -274,6 +274,7 @@ export class EngineSession {
   private readonly ladder: TerminationLadder;
   private readonly clearAndImplement: ClearAndImplementSequence;
   private readonly compat = new EngineCompatWatch(); // W13: one notice per session process
+  private readonly modFloor = new ModFloorWatch(); // board ticket 1115: one notice per session process
   readonly surface: SessionSurface; // R2: the remote surface MAWS attaches as
   private readonly maws: SessionMaws; // E1: the `maws` tool server, its bridges and the asks (session-maws.ts)
   private readonly observed: ObservedFactsRecorder | null; // P2-A (X17)
@@ -1201,6 +1202,9 @@ export class EngineSession {
       // after what raised it (the running version is init's, else the probe's at spawn)
       const compat = direction === 'in' ? this.compat.observe(events, this.tracker.engineVersion ?? this.plan.engineVersion) : null;
       if (compat !== null) this.notice(ENGINE_COMPAT_NOTICE_KEY, compat);
+      // board ticket 1115: an engine too old for the built-in mod says so once, after the init that names it
+      const floor = direction === 'in' ? this.modFloor.observe(events) : null;
+      if (floor !== null) this.notice(ENGINE_MOD_FLOOR_NOTICE_KEY, floor);
     }
     for (const end of quiet) this.quietTurnEnded(end);
     return row;
@@ -1727,6 +1731,8 @@ export class EngineSession {
         this.noteMessage(row);
         const events = this.normalizer.push(row);
         for (const end of this.normalizer.takeQuietEnds()) for (const uuid of end.userMessageUuids) ended.add(uuid); // the question sheet's C5, M5: a ring's end that published no turn
+        this.compat.restore(events); // the engine notices the old manager posted are this process's
+        this.modFloor.restore(events);
         this.pendingWarnings.length = 0; // journaled, once, by the old manager
         this.durableCrons.note(this.normalizer.state.sessionId);
         if (events.length > 0) this.lastEventSeq = row.seq;

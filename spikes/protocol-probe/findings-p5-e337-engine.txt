@@ -2,7 +2,7 @@ P5-E337: MAWS's tested engine moves from Claude Code 2.1.312 to 2.1.337, the lat
 D-1 as amended 2026-10-01, W13; P5-E312, spikes/protocol-probe/findings-p5-e312-engine.txt, is the template). This
 file holds the ticket's steps: the bundle delta, the replays and the mappings (1 to 3), the probes on 2.1.337 (4;
 docs/doperpowers/evidence/p5-e337/probes.txt), the live groups on the mini (5; live-mini.txt there), the pin and the
-tracker rows (6), and the built-in mods' floor (7), whose notice is residue 4.
+tracker rows (6), and the built-in mods' floor (7), whose notice is built ("The mod floor", below).
 
 Question. TESTED_ENGINE_VERSION is 2.1.312, and MAWS's own built-in mod no longer loads there: maws-tell fails with
 `"tool.offer" is not an event`, and the sminos mod (not MAWS's, but the question sheet's) throws in `session.start`.
@@ -145,6 +145,14 @@ The mod floor: 2.1.328.
   the 2.1.326 binary's call list). `$.plugin.root` is not new: the plugin API declares `plugin: { name, root }` in 2.1.283
   and 2.1.312 alike. So on 2.1.312 the sminos mod fails on `$.process.hookEnv`, not on `$.plugin.root`.
   Step 7's floor for MAWS's built-in mods is therefore 2.1.328; a session on an older engine runs without maws-tell.
+  Built (step 7): MOD_FLOOR_ENGINE_VERSION is 2.1.328 (src/engine-host/engine-compat.ts, beside TESTED_ENGINE_VERSION).
+  Once per session process, the first init that lists maws-tell with a `claude_code_version` below it posts a warning
+  notice through the "newer than tested" notice's path, "Messaging a subagent directly needs Claude Code 2.1.328 or later
+  (this session runs 2.1.327); update Claude Code to turn it on", whose row opens Settings › Engine, where Claude Code is
+  updated. Nothing is refused; an init with no version or one that does not parse raises nothing, and an adoption does
+  not post it again. Tested on the floor arm's two recordings (engine-compat.test.ts) and across an adoption
+  (holder/adopted-session.test.ts). The two engine notices cannot meet in one process: one needs a version below 2.1.328,
+  the other one above 2.1.337.
 
 Replays (counts and versions only).
   MAWS's own journals: 26 journals recorded on releases newer than 2.1.312, in three of the five profiles, 449,919 rows
@@ -276,9 +284,9 @@ Residue (rows; the architect writes the tracker at landing):
   2. `session_writes_lost` came when the session was ended with end_session, as MAWS ends one; ended by closing stdin on
      the same full disk, the engine sent nothing, so a session that ends any other way loses its writes without a word.
   3. The anonymous transcript records no scan saw (above) would each produce a transcript frame.unknown when written.
-  4. Step 7: below 2.1.328 MAWS should say once that its built-in mod needs a newer engine instead of letting maws-tell
-     fail closed (#1114 is the question sheet's own part, whose floor the sminos mod sets: 2.1.326 at least, by
-     `$.process.hookEnv`).
+  4. Step 7 is built ("The mod floor", above): below 2.1.328 a session says once that messaging a subagent directly needs
+     a newer Claude Code. #1114 is still the question sheet's own part, whose floor the sminos mod sets: 2.1.326 at
+     least, by `$.process.hookEnv`.
   5. MAWS answers plugin_install_join itself when its own reload already loaded the plugin (board ticket 1120); until
      then a sheet install asks again in every open session, and plugins-live's rerun waits on it.
   6. A durable scheduled job stays session-only for a session whose organization the engine cannot tell (an API key);
