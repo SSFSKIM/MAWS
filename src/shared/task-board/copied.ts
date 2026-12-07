@@ -4,13 +4,13 @@
 // a `BoardPart`; no component imports it but for a type, since it may import the protocol package's values
 // (test/support/protocol-guard.test.ts).
 //
-// A body is H3's `TaskBody` (src/shared/task-store/records.ts): its `task` is read by MAWS's model of a task, as a
+// A body is H3's `TaskBody` (src/shared/task-store/body.ts): its `task` is read by MAWS's model of a task, as a
 // board read's tasks are; a stub (`StoreStub`) is a row of its own, blocking where its envelope keeps the notice H3
 // gives an open blocking task. One record this build cannot read fails no board: it is counted in `unread`, which the
 // part's line says. A copy carries no `seq` of the store, so a card's `seq` is its task's `agentSeq` (S11), and the
 // reads' is the largest of those.
 import { isStoreStub, type StoreRead } from 'org-protocol';
-import type { TaskBody } from '@shared/task-store/records';
+import type { TaskBody } from '@shared/task-store/body';
 import { BoardTaskSchema, readTakesFiles, setTakesDefer, setTakesDismiss, type BoardRead, type BoardTask } from './model';
 import type { BoardStub } from './presses';
 

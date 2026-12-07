@@ -140,8 +140,9 @@ const SCENES: Record<string, Scene> = {
       applied: () => work!.host.fixture.fate(receipt(work!.host, 't4', { verdict: 'applied', task: 't4', revision: LATER_DUE.revision + 1, state: 'done', outcome: 't4.9', told: 'now' })),
     }),
   },
-  // 6, 7: a Done pressed on studio's t1, answered `stale` once the task changed under it (6), or refused `read-only` by
-  // a Mac set read-only since (6); a deferral answered `until-past` (7)
+  // 6, 7, 13: a Done pressed on studio's t1, answered `stale` once the task changed under it (6), refused `read-only`
+  // by a Mac set read-only since (6), or answered by a receipt this version cannot read (13); a deferral answered
+  // `until-past` (7)
   answered: {
     parts: () => [studio(), loft()],
     chosen: studioT1,
@@ -156,6 +157,8 @@ const SCENES: Record<string, Scene> = {
         studioPart!.host.fixture.fate({ key, state: 'answered', at: ago(2), refusal: 'read-only' });
       },
       'until-past': () => studioPart!.host.fixture.fate(receipt(studioPart!.host, 't1', { verdict: 'refused', reason: 'until-past' })),
+      // 13 (M3): a receipt whose verdict this version does not know, which may have applied the Done
+      unreadable: () => studioPart!.host.fixture.fate(receipt(studioPart!.host, 't1', { verdict: 'exploded', task: 't1' })),
     }),
   },
   // 7: Later from a copy whose set takes deferrals

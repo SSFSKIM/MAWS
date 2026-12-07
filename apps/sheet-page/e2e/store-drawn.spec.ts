@@ -141,6 +141,13 @@ async function open(page: Page, width: Width, scene: string, { look = 'light', l
 
 const shot = (page: Page, width: Width, look: Look, n: number, subject: string) =>
   page.screenshot({ path: join(test.info().project.outputDir, 'h7-pictures', `${width}-${look}-${n}-${subject}.png`), animations: 'disabled', caret: 'hide' });
+/** The same, of a state a person's press led to, with the pointer moved off and the focus let go: the state, not the hover
+ *  or the focus ring the press left on the control it last touched, as the pictures the owner approved show it. */
+async function shotAtRest(page: Page, width: Width, look: Look, n: number, subject: string) {
+  await page.mouse.move(1, WIDTHS[width].height - 1);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await shot(page, width, look, n, subject);
+}
 
 const STUDIO = 'studio-0000000000a1';
 const LOFT = 'loft-00000000000000b2';
@@ -292,14 +299,14 @@ for (const width of ['wide', 'narrow'] as const) {
         await waitingCard(page, false);
         if (wide) {
           await waitingRow(page, WAITING);
-          await shot(page, width, look, 3, 'waiting-done');
+          await shotAtRest(page, width, look, 3, 'waiting-done');
           continue;
         }
-        await shot(page, width, look, 3, 'waiting-done-card');
+        await shotAtRest(page, width, look, 3, 'waiting-done-card');
         if (look === 'dark') continue;
         await toList(page);
         await waitingRow(page, WAITING);
-        await shot(page, width, 'light', 3, 'waiting-done-row');
+        await shotAtRest(page, width, 'light', 3, 'waiting-done-row');
       }
     });
 
@@ -356,13 +363,13 @@ for (const width of ['wide', 'narrow'] as const) {
       await waitingCard(page, true);
       if (wide) {
         await waitingRow(page, HANDED);
-        await shot(page, width, 'light', 4, 'handed-done');
+        await shotAtRest(page, width, 'light', 4, 'handed-done');
         return;
       }
-      await shot(page, width, 'light', 4, 'handed-done-card');
+      await shotAtRest(page, width, 'light', 4, 'handed-done-card');
       await toList(page);
       await waitingRow(page, HANDED);
-      await shot(page, width, 'light', 4, 'handed-done-row');
+      await shotAtRest(page, width, 'light', 4, 'handed-done-row');
     });
 
     /** 5 to 7: a row whose press still needs the owner says so in its age's place, in the accent. */
@@ -385,11 +392,11 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(card(page)).not.toContainText('Not sent');
       if (wide) await expect(openTab(page)).toHaveText('Open5'); // still the owner's to do
       await into(line);
-      await shot(page, width, 'light', 5, wide ? 'arrival-not-known' : 'arrival-not-known-card');
+      await shotAtRest(page, width, 'light', 5, wide ? 'arrival-not-known' : 'arrival-not-known-card');
       if (wide) return;
       await toList(page);
       await flagged(page, 'Not confirmed');
-      await shot(page, width, 'light', 5, 'arrival-not-known-row');
+      await shotAtRest(page, width, 'light', 5, 'arrival-not-known-row');
     });
 
     /** 6, 7: a press not applied as a note above the task, with its reason, what was sent where the field does not hold
@@ -420,11 +427,11 @@ for (const width of ['wide', 'narrow'] as const) {
         await step(page, 'stale'); // the task changed on studio before the Done arrived
         await notApplied(page, STALE_DONE, null, DONE_NOTE);
         await expect(card(page)).toContainText(CHANGED_BODY); // the task as it now reads, under the note
-        await shot(page, width, look, 6, 'stale-note-given-back');
+        await shotAtRest(page, width, look, 6, 'stale-note-given-back');
         if (wide || look === 'dark') continue;
         await toList(page);
         await flagged(page, 'Not applied');
-        await shot(page, width, 'light', 6, 'stale-row');
+        await shotAtRest(page, width, 'light', 6, 'stale-row');
       }
       await open(page, width, 'answered');
       await pressAct(page, 'Done', DONE_NOTE);
@@ -432,7 +439,7 @@ for (const width of ['wide', 'narrow'] as const) {
       await step(page, 'stale');
       await notApplied(page, STALE_DONE, `Done ${DONE_NOTE}`, 'The console asks for a second factor now.');
       await expect(card(page)).toContainText(CHANGED_BODY);
-      await shot(page, width, 'light', 6, 'stale-other-words-in-field');
+      await shotAtRest(page, width, 'light', 6, 'stale-other-words-in-field');
 
       // refused read-only, and set read-only since: state 9's card under the note, no field, so what was sent is shown
       await open(page, width, 'answered');
@@ -446,7 +453,7 @@ for (const width of ['wide', 'narrow'] as const) {
       for (const name of ['Done', 'Decline', 'Defer', 'Comment']) await expect(cardButton(page, name)).toHaveCount(0);
       await expect(card(page).locator('textarea')).toHaveCount(0);
       await into(shown);
-      await shot(page, width, 'light', 6, 'refused-read-only');
+      await shotAtRest(page, width, 'light', 6, 'refused-read-only');
     });
 
     test('7: a deferral refused until-past, and Later from a copy', async ({ page }) => {
@@ -455,7 +462,7 @@ for (const width of ['wide', 'narrow'] as const) {
       await step(page, 'until-past'); // the Mac woke after that day
       // the day the Defer named, as the app writes a date; the field holds the note, so the sent line is not drawn
       await notApplied(page, /^Not applied: \S.* has already come\. Pick a later day\.$/, null, 'After the printer reopens.');
-      await shot(page, width, 'light', 7, 'defer-refused-until-past');
+      await shotAtRest(page, width, 'light', 7, 'defer-refused-until-past');
 
       await open(page, width, 'later', { list: !wide });
       const later = page.getByRole('tab', { name: /^Later/ });
@@ -468,6 +475,21 @@ for (const width of ['wide', 'narrow'] as const) {
         await expect(cardButton(page, 'Move to Open')).toBeVisible();
       }
       await shot(page, width, 'light', 7, 'later-from-a-copy');
+    });
+
+    test('13 (M3): a Done answered by a receipt this version cannot read: the row says its answer is unread, the card why', async ({ page }) => {
+      await open(page, width, 'answered');
+      await pressAct(page, 'Done', DONE_NOTE);
+      await step(page, 'unreadable');
+      const shown = card(page).locator('[data-task-press-note]');
+      await expect(shown).toContainText('studio answered, and this version cannot read the answer. The task below is as studio has it.');
+      if (wide) await flagged(page, 'Answer unread');
+      await into(shown);
+      await shotAtRest(page, width, 'light', 13, wide ? 'answer-unread' : 'answer-unread-card');
+      if (wide) return;
+      await toList(page);
+      await flagged(page, 'Answer unread');
+      await shotAtRest(page, width, 'light', 13, 'answer-unread-row');
     });
 
     test('8: a stub’s row and card, a blocking one’s among them', async ({ page }) => {
@@ -515,11 +537,11 @@ for (const width of ['wide', 'narrow'] as const) {
 
   test.describe(`${width}: the sheet and the overview`, () => {
     /** 10, 11: the owner answers `id` with `pick` (and `text`) on the sheet and sends it, as a person does. */
-    const answer = async (page: Page, id: string, pick: string, text?: string) => {
+    const answer = async (page: Page, id: string, pick: string, text?: string, send = true) => {
       const asked = question(page, id);
       await asked.getByRole('radio', { name: pick, exact: true }).click();
       if (text !== undefined) await asked.locator('textarea').fill(text);
-      await page.getByRole('button', { name: /^Send/ }).click();
+      if (send) await page.getByRole('button', { name: /^Send/ }).click();
     };
     /** 10: the answer to q2 drawn from its press, F4's words (or its Mac's, handed) in the place of "Queued…", Take back
      *  and no Edit. */
@@ -537,16 +559,16 @@ for (const width of ['wide', 'narrow'] as const) {
         await open(page, width, 'sheet-answer', { look });
         await answer(page, 'q2', 'No', 'Not before the backup finishes.');
         await sheetWaiting(page, WAITING);
-        await shot(page, width, look, 10, 'sheet-answer-waiting');
+        await shotAtRest(page, width, look, 10, 'sheet-answer-waiting');
         if (look === 'dark') continue;
         await step(page, 'handed');
         await sheetWaiting(page, HANDED);
-        await shot(page, width, 'light', 10, 'sheet-answer-handed');
+        await shotAtRest(page, width, 'light', 10, 'sheet-answer-handed');
       }
     });
 
     test('11: a sheet’s answer not applied, and one that waits for its session’s next start', async ({ page }) => {
-      await open(page, width, 'sheet-closed');
+      await open(page, width, 'sheet-both');
       await answer(page, 'q1', 'OAuth');
       await expect(question(page, 'q1')).toContainText(WAITING);
       await step(page, 'closed'); // another page's answer to q1 was applied first, and q1 left the sheet
@@ -555,7 +577,7 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(shown.locator('[data-sheet-sent-answer]')).toHaveText('Auth method → OAuth'); // the question named
       await expect(question(page, 'q1')).toHaveCount(0);
       await expect(question(page, 'q2')).toBeVisible();
-      await shot(page, width, 'light', 11, 'sheet-answer-not-applied');
+      await shotAtRest(page, width, 'light', 11, 'sheet-answer-not-applied');
 
       await open(page, width, 'sheet-answer');
       await answer(page, 'q2', 'No', 'Not before the backup finishes.');
@@ -564,7 +586,33 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(q2).toContainText('Queued · waits for this session’s next start on studio.');
       await expect(q2.getByRole('button', { name: 'Take back' })).toBeVisible();
       await into(q2);
-      await shot(page, width, 'light', 11, 'sheet-answer-waits-next-start');
+      await shotAtRest(page, width, 'light', 11, 'sheet-answer-waits-next-start');
+    });
+
+    test('14 (M4): Take back of one answer of a waiting Send of two says first that the other goes back with it', async ({ page }) => {
+      await open(page, width, 'sheet-both');
+      await answer(page, 'q1', 'OAuth', undefined, false);
+      await answer(page, 'q2', 'No', 'Not before the backup finishes.');
+      await expect(question(page, 'q1')).toContainText(WAITING);
+      const q2 = question(page, 'q2');
+      await expect(q2).toContainText(WAITING);
+      await q2.getByRole('button', { name: 'Take back' }).click();
+      await expect(q2).toContainText('This was sent with 1 other answer, which goes back with it.');
+      await expect(q2.getByRole('button', { name: 'Take back all' })).toBeVisible();
+      await expect(q2.getByRole('button', { name: 'Keep' })).toBeVisible();
+      await into(q2);
+      await shotAtRest(page, width, 'light', 14, 'sheet-take-back-of-two');
+    });
+
+    test('15 (M4): a Send answered fell-back links the session the conversation moved to', async ({ page }) => {
+      await open(page, width, 'sheet-both');
+      await answer(page, 'q1', 'OAuth');
+      await step(page, 'fell-back');
+      const shown = page.locator('[data-sheet-note]');
+      await expect(shown).toContainText('Not sent: the conversation moved to another session.');
+      await expect(shown.locator('[data-sheet-successor]')).toHaveAttribute('href', `/machines/${STUDIO}/s/5eed0000-0000-4000-8000-0000000000ab`);
+      await expect(shown.locator('[data-sheet-successor]')).toHaveText('Open the sheet it moved to');
+      await shotAtRest(page, width, 'light', 15, 'sheet-moved-on');
     });
 
     test('12: the overview of two machines, a stub’s row among it', async ({ page }) => {
