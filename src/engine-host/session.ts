@@ -28,7 +28,7 @@ import type { ControlRequestFrame } from '@shared/wire/frames';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
 import { BashMode } from './bash-mode';
 import { PermissionBroker } from './broker';
-import { pluginJoinOf, type PluginJoinQuestion } from './plugin-join'; // board ticket 1120
+import { JOIN_GRACE_MS, pluginJoinOf, type PluginJoinQuestion } from './plugin-join'; // board ticket 1120
 import { appInitialize } from '@shared/engine/initialize';
 import { cancelAsyncMessage, endSession, getContextUsage, getStatus, initialize, interrupt, mcpStatus, REQUEST_TIMEOUT_MS, requestClassOf, setMaxThinkingTokens, setPermissionMode } from './controls';
 import { EMPTY_GRANTS, reapply, recordFromResponse, type GrantSnapshot } from './grants';
@@ -1076,25 +1076,24 @@ export class EngineSession {
   // question, whether to turn on a plugin another process installed while the session was open, MAWS's plugin sheet
   // included, though MAWS's reload after the install loaded it. The person's act on the sheet, or their own Reload
   // plugins, already chose to load it, so MAWS answers "Turn it on" when every plugin the question names is in this
-  // process's latest successful, not-held reload_plugins answer: at intake, listed nowhere, or at a later such answer
-  // for a question already drawn. "Not now" is never written for the person (the engine reads it as plugins to refresh).
-  // Only the reload answers count: they are MAWS's acts, and a system/init lists what loaded at its turn's start (the
-  // version an update clause replaces, and never a plugin the engine asks about, which is missing from its own load).
+  // process's latest successful, not-held reload_plugins answer: at intake, listed nowhere; else held, listed nowhere,
+  // for JOIN_GRACE_MS (the sheet's CLI may still run, or MAWS's reload not have answered) and answered by such an answer
+  // within it, or drawn at its end; and a later such answer still answers it once drawn. "Not now" is never written for
+  // the person (the engine reads it as plugins to refresh). Only the reload answers count: they are MAWS's acts, and a
+  // system/init lists what loaded at its turn's start (the version an update clause replaces, and never a plugin the
+  // engine asks about, which is missing from its own load).
   private noteLoaded(answer: ReloadPluginsResponse): void {
     if (answer.held === true) return; // nothing was reloaded: the earlier answer still says what is loaded
     this.loadedPlugins = new Set(answer.plugins.flatMap((plugin) => (typeof plugin.source === 'string' ? [plugin.source] : [])));
-    for (const item of this.broker.snapshot()) {
-      if (item.state !== 'pending' || item.kind !== 'question' || item.request.requestId === null) continue;
-      const join = this.loadedJoin(this.broker.item(item.request.requestId)?.request);
-      if (join !== null) void this.answerJoin(item.request.requestId, join);
+    for (const item of this.broker.pending()) {
+      const join = pluginJoinOf(item.request.request);
+      if (join !== null && this.isLoaded(join)) void this.answerJoin(item.request.request_id as RequestId, join);
     }
   }
 
-  // The engine's join question whose plugins are all loaded, else null.
-  private loadedJoin(req: ControlRequestFrame | undefined): PluginJoinQuestion | null {
-    const join = req === undefined ? null : pluginJoinOf(req.request);
+  private isLoaded(join: PluginJoinQuestion): boolean {
     const loaded = this.loadedPlugins;
-    return join !== null && loaded !== null && join.plugins.every((id) => loaded.has(id)) ? join : null;
+    return loaded !== null && join.plugins.every((id) => loaded.has(id));
   }
 
   // Through the broker's answer path, journaled with its reason just before it; never the person's use of the session.
@@ -1532,6 +1531,7 @@ export class EngineSession {
     }
     this.frozen = true;
     this.held.length = 0;
+    this.broker.endHolds(); // board ticket 1120: a held join question is the successor's to list (its fold restores it)
     // fix wave 1: the adopted handshake's gate is dropped with it: a held request was journaled, so the successor's fold
     // finds it outstanding and disposes of it by its table; nothing here dispatches it
     if (this.handshakeHeld !== null) this.handshakeHeld = [];
@@ -2298,9 +2298,12 @@ export class EngineSession {
         void this.runHook(req);
         return;
       case 'can_use_tool': {
-        const join = this.loadedJoin(req); // board ticket 1120: answered here, before any list names it
-        this.broker.accept(req, { quiet: join !== null });
-        if (join !== null) void this.answerJoin(req.request_id as RequestId, join);
+        // board ticket 1120: the engine's join question is answered here when its plugins are loaded, before any list
+        // names it, and otherwise held from every list for its grace
+        const join = pluginJoinOf(req.request);
+        const loaded = join !== null && this.isLoaded(join);
+        this.broker.accept(req, join === null ? {} : loaded ? { quiet: true } : { holdMs: JOIN_GRACE_MS });
+        if (loaded) void this.answerJoin(req.request_id as RequestId, join);
         return;
       }
       case 'elicitation':

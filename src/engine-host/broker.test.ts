@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AttentionItemSchema, type AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import { ControlRequestFrameSchema, type ControlRequestFrame } from '@shared/wire/frames';
@@ -424,7 +424,7 @@ describe('an engine confirm settles at its write', () => {
     broker.accept(JOIN_ONE, { quiet: true });
     expect(lists).toEqual([]);
     expect(broker.snapshot()).toEqual([]);
-    expect(broker.live).toBe(1);
+    expect(broker.live).toBe(0); // the engine host's own: no approval of the person's to lose
     expect(await broker.answer(rid('join-1'), answerOne, { preface: [{ event: 'plugin_join_answered', requestId: 'join-1', plugins: ['e8-probe@e8-scratch'] }] })).toBe('delivered');
     expect(lists).toEqual([]);
     expect(responses).toEqual([{ requestId: 'join-1', response: { behavior: 'allow', updatedInput: { ...(JOIN_ONE.request.input as object), answers: answerOne.answers } }, preface: [{ event: 'plugin_join_answered', requestId: 'join-1', plugins: ['e8-probe@e8-scratch'] }] }]);
@@ -442,6 +442,71 @@ describe('an engine confirm settles at its write', () => {
     broker.restore({ direction: 'out', at: '2026-12-06T10:00:02.000Z', frame: { type: 'control_response', response: { subtype: 'success', request_id: 'join-1', response: { behavior: 'allow' } } } });
     expect(broker.item(rid('join-1'))).toBeUndefined();
     expect(broker.retiredReason(rid('join-1'))).toBe('answered');
+  });
+});
+
+// Board ticket 1120: a held item, the join question waiting out its grace for a reload answer. It is quiet (listed
+// nowhere) until its hold ends, then listed pending as any other; its timer ends with it.
+describe('a held item', () => {
+  const answerOne = { kind: 'question' as const, answers: { [(JOIN_ONE.request.input as { questions: { question: string }[] }).questions[0]!.question]: 'Turn it on' } };
+  afterEach(() => vi.useRealTimers());
+
+  it('is listed nowhere until its hold ends, though it is pending; then it is listed pending', () => {
+    vi.useFakeTimers();
+    const { broker, lists } = setup();
+    broker.accept(JOIN_ONE, { holdMs: 15_000 });
+    expect(lists).toEqual([]);
+    expect(broker.snapshot()).toEqual([]);
+    expect(broker.pending().map((item) => item.attention.request.requestId)).toEqual(['join-1']);
+    vi.advanceTimersByTime(14_999);
+    expect(lists).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(lists).toMatchObject([[{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('answered within its hold: never listed, settled, its timer gone', async () => {
+    vi.useFakeTimers();
+    const { broker, lists } = setup();
+    broker.accept(JOIN_ONE, { holdMs: 15_000 });
+    expect(await broker.answer(rid('join-1'), answerOne)).toBe('delivered');
+    expect(broker.retiredReason(rid('join-1'))).toBe('answered');
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(15_000);
+    expect(lists).toEqual([]);
+  });
+
+  it('withdrawn by the engine within its hold: retired, its timer gone, never listed', () => {
+    vi.useFakeTimers();
+    const { broker, lists } = setup();
+    broker.accept(JOIN_ONE, { holdMs: 15_000 });
+    broker.observe({ type: 'control_cancel_request', request_id: 'join-1' });
+    expect(broker.retiredReason(rid('join-1'))).toBe('abort');
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(15_000);
+    expect(lists.every((list) => list.length === 0)).toBe(true);
+  });
+
+  it('the exit retires a quiet item and counts it lost by nobody (the person never saw it); its timer is gone', () => {
+    vi.useFakeTimers();
+    const { broker } = setup();
+    broker.accept(JOIN_ONE, { holdMs: 15_000 });
+    broker.accept(canUseTool('r1'));
+    expect(broker.live).toBe(1); // the permission; the held question is the engine host's own
+    expect(broker.processExited()).toEqual({ lost: 1 });
+    expect(broker.retiredReason(rid('join-1'))).toBe('exit');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('endHolds (the handover) stops every hold: the item stays as it is, for the successor’s fold to list', () => {
+    vi.useFakeTimers();
+    const { broker, lists } = setup();
+    broker.accept(JOIN_ONE, { holdMs: 15_000 });
+    broker.endHolds();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(15_000);
+    expect(lists).toEqual([]);
+    expect(broker.item(rid('join-1'))?.attention.state).toBe('pending');
   });
 });
 

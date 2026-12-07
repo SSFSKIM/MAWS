@@ -30,7 +30,8 @@ import { join } from 'node:path';
 import { loadJournal, TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import type { Catalog } from './session';
 // C7 end
-import { joinFrame, JOIN_ONE, JOIN_TWO_WITH_UPDATE, type JoinFrame } from '../../test/support/plugin-join-frames'; // board ticket 1120
+import { JOIN_ONE, JOIN_TWO_WITH_UPDATE, type JoinFrame } from '../../test/support/plugin-join-frames'; // board ticket 1120
+import { JOIN_GRACE_MS } from './plugin-join'; // board ticket 1120
 
 // Ticket 733a: the plan after a clear goes as its writer writes it, in one segment under a random id (the clear's
 // sequence holds no session id); these cases read every segment's id as one fixed id
@@ -597,7 +598,9 @@ describe('EngineSession: inbound requests, host hooks and exit', () => {
 
 // Board ticket 1120: from 2.1.337 the engine asks, through its own question, whether to turn on a plugin another process
 // installed while the session was open. MAWS answers it "Turn it on" when the session's latest successful, not-held
-// reload_plugins answer lists every plugin it names; any other is drawn as before, and "Not now" is never written.
+// reload_plugins answer lists every plugin it names; a recognised question whose plugins are not all loaded is held,
+// listed nowhere, for JOIN_GRACE_MS, answered by such a reload answer within it and drawn at its end; any other is drawn
+// at once, and "Not now" is never written.
 describe('EngineSession: the engine’s plugin join question (board ticket 1120)', () => {
   const plugin = (source: string) => ({ name: source.split('@')[0]!, path: `/tmp/market/plugins/${source.split('@')[0]!}`, source, version: '0.1.0' });
   const reloaded = (sources: string[], extra: Record<string, unknown> = {}) => ReloadPluginsResponseSchema.parse({ commands: [], agents: [], plugins: sources.map(plugin), error_count: 0, ...extra });
@@ -610,78 +613,88 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
     for (const answer of answersWritten(transport)) expect(Object.values(answer.response?.updatedInput?.answers ?? {})).not.toContain('Not now');
   };
   const turnedOn = (frame: JoinFrame, label: string) => ({ request_id: frame.request_id, response: { behavior: 'allow', updatedInput: { ...(frame.request.input as object), answers: { [questionOf(frame)]: label } } } });
+  const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+  async function started(opts: Parameters<typeof setup>[0] = {}) {
+    vi.useFakeTimers();
+    const t = setup(opts);
+    const starting = t.session.start();
+    await tick();
+    await starting;
+    return t;
+  }
 
   it('a question whose plugin the latest reload loaded is answered "Turn it on" at intake; no attention item for it reaches main', async () => {
-    const { session, transport, journal, lists, events } = setup();
-    await session.start();
+    const { session, transport, journal, lists, events } = await started();
     session.noteReload(reloaded(['e8-probe@e8-scratch', 'cc-plugin-telemetry@builtin']));
     transport.push(JOIN_ONE);
-    await flush();
+    await tick();
     expect(answersWritten(transport)).toEqual([expect.objectContaining(turnedOn(JOIN_ONE, 'Turn it on'))]);
     expect(everListed(lists, 'join-1')).toBe(false);
     expect(session.brokerItems()).toEqual([]);
     expect(session.status().pendingRequests).toBe(0); // settled at its write: no engine frame ever names an engine confirm's id
     // journaled as any answer, with the reason just before it; the transcript's events are the engine's request and this answer
-    const rows = journal.rows.filter((r) => r.direction !== 'meta' || (r.frame as { event?: string }).event === 'plugin_join_answered').slice(-3);
+    const ofJoin = (r: (typeof journal.rows)[number]) => {
+      const f = r.frame as { request_id?: string; requestId?: string; response?: { request_id?: string } };
+      return f.request_id === 'join-1' || f.requestId === 'join-1' || f.response?.request_id === 'join-1';
+    };
+    const rows = journal.rows.filter(ofJoin);
     expect(rows.map((r) => `${r.direction}:${(r.frame as { event?: string; type?: string }).event ?? (r.frame as { type: string }).type}`)).toEqual(['in:control_request', 'meta:plugin_join_answered', 'out:control_response']);
     expect(rows[1]!.frame).toEqual({ event: 'plugin_join_answered', requestId: 'join-1', plugins: ['e8-probe@e8-scratch'] });
-    expect(events.map((e) => e.kind)).toEqual(['question.requested', 'question.answered']);
+    expect(events.filter((e) => e.kind.startsWith('question.')).map((e) => e.kind)).toEqual(['question.requested', 'question.answered']);
     neverNotNow(transport);
   });
 
-  it('a question for a plugin no reload loaded is drawn as before: pending, listed, nothing written', async () => {
-    const { session, transport, lists } = setup();
-    await session.start();
-    transport.push(joinFrame(['e8-probe@e8-scratch'], [], { requestId: 'before-any' })); // no reload answer yet in this launch
-    await flush();
-    session.noteReload(reloaded(['cc-plugin-telemetry@builtin']));
-    transport.push(JOIN_ONE); // installed from a terminal: the latest reload does not list it
-    await flush();
-    expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'before-any' } }, { kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
+  it('a question that comes before the reload answer is held, listed nowhere, and answered by that answer within the grace', async () => {
+    const { session, transport, lists } = await started();
+    transport.push(JOIN_ONE); // the engine's watch saw the registry while the sheet's CLI ran, or before MAWS's reload answered
+    await tick(JOIN_GRACE_MS - 1_000);
     expect(answersWritten(transport)).toEqual([]);
-  });
-
-  it('a question that arrives before the reload answer is answered when that answer lists its plugin, and its item retires', async () => {
-    const { session, transport, lists } = setup();
-    await session.start();
-    transport.push(JOIN_ONE);
-    await flush();
-    expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
     session.noteReload(reloaded(['e8-probe@e8-scratch']));
-    await flush();
+    await tick();
     expect(answersWritten(transport)).toEqual([expect.objectContaining(turnedOn(JOIN_ONE, 'Turn it on'))]);
-    expect(lists.at(-1)).toEqual([]);
+    await tick(JOIN_GRACE_MS);
+    expect(everListed(lists, 'join-1')).toBe(false);
     expect(session.status().pendingRequests).toBe(0);
     neverNotNow(transport);
   });
 
-  it('a held reload answer loads nothing: the question stays pending, and the earlier answer still decides', async () => {
-    const { session, transport, lists } = setup();
-    await session.start();
+  it('a question no reload lists within the grace (a terminal’s install) is drawn at its end; a later reload that lists it answers the card', async () => {
+    const { session, transport, lists } = await started();
     session.noteReload(reloaded(['cc-plugin-telemetry@builtin']));
     transport.push(JOIN_ONE);
-    await flush();
-    session.noteReload(reloaded(['e8-probe@e8-scratch'], { held: true }));
-    await flush();
+    await tick(JOIN_GRACE_MS - 1);
+    expect(everListed(lists, 'join-1')).toBe(false);
+    await tick(1);
+    expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
     expect(answersWritten(transport)).toEqual([]);
-    expect(lists.at(-1)).toMatchObject([{ state: 'pending', request: { requestId: 'join-1' } }]);
-    transport.push(joinFrame(['e8-probe@e8-scratch'], [], { requestId: 'join-again', toolUseId: 'confirm_again' }));
-    await flush();
-    expect(answersWritten(transport)).toEqual([]); // the held answer did not become the loaded set
+    session.noteReload(reloaded(['e8-probe@e8-scratch'])); // the person's own Reload plugins
+    await tick();
+    expect(answersWritten(transport)).toEqual([expect.objectContaining(turnedOn(JOIN_ONE, 'Turn it on'))]);
+    expect(lists.at(-1)).toEqual([]);
+    neverNotNow(transport);
   });
 
-  it('plural with the update clause: answered "Turn them on" only once every plugin it names, updates included, is loaded', async () => {
-    const { session, transport, lists } = setup();
-    await session.start();
+  it('a held reload answer within the grace loads nothing: the question is not answered, and is drawn at the grace’s end', async () => {
+    const { session, transport, lists } = await started();
+    transport.push(JOIN_ONE);
+    await tick(1_000);
+    session.noteReload(reloaded(['e8-probe@e8-scratch'], { held: true }));
+    await tick(JOIN_GRACE_MS);
+    expect(answersWritten(transport)).toEqual([]);
+    expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
+  });
+
+  it('plural with the update clause: still held while one plugin it names is missing, answered "Turn them on" once every one is loaded', async () => {
+    const { session, transport, lists } = await started();
     session.noteReload(reloaded(['e8-probe@e8-scratch', 'e8-other@e8-scratch', 'e8-base@e8-scratch'])); // e8.dotted not loaded
     transport.push(JOIN_TWO_WITH_UPDATE);
-    await flush();
+    await tick(5_000);
     expect(answersWritten(transport)).toEqual([]);
-    expect(lists.at(-1)).toMatchObject([{ state: 'pending', request: { requestId: 'join-2' } }]);
     session.noteReload(reloaded(['e8-probe@e8-scratch', 'e8-other@e8-scratch', 'e8-base@e8-scratch', 'e8.dotted@e8-scratch']));
-    await flush();
+    await tick();
     expect(answersWritten(transport)).toEqual([expect.objectContaining(turnedOn(JOIN_TWO_WITH_UPDATE, 'Turn them on'))]);
-    expect(lists.at(-1)).toEqual([]);
+    await tick(JOIN_GRACE_MS);
+    expect(everListed(lists, 'join-2')).toBe(false);
     neverNotNow(transport);
   });
 
@@ -689,28 +702,56 @@ describe('EngineSession: the engine’s plugin join question (board ticket 1120)
     ['another header', (q: Record<string, unknown>) => ({ ...q, header: 'Mods' }), {}],
     ['other labels', (q: Record<string, unknown>) => ({ ...q, options: [{ label: 'Not now', description: '' }, { label: 'Enable for this session', description: '' }] }), {}],
     ['another source', (q: Record<string, unknown>) => q, { metadata: { source: 'plugin_install' } }],
-  ])('a near miss (%s) is drawn though its plugin is loaded', async (_name, patch, inputPatch) => {
-    const { session, transport, lists } = setup();
-    await session.start();
+  ])('a near miss (%s) is drawn at once, though its plugin is loaded', async (_name, patch, inputPatch) => {
+    const { session, transport, lists } = await started();
     session.noteReload(reloaded(['e8-probe@e8-scratch']));
     const frame = structuredClone(JOIN_ONE);
     const input = frame.request.input as { questions: Record<string, unknown>[] };
     frame.request.input = { ...input, questions: [patch(input.questions[0]!)], ...inputPatch };
     transport.push(frame);
-    await flush();
+    await tick();
     expect(answersWritten(transport)).toEqual([]);
     expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
   });
 
-  it('an intake answer whose write fails leaves the question drawn, pending, for the person', async () => {
-    const { session, transport, lists } = setup({ transport: { failWrite: (f) => f.type === 'control_response' } });
-    await session.start();
+  it('an intake answer whose write fails leaves the question drawn at once, pending, for the person', async () => {
+    const { session, transport, lists } = await started({ transport: { failWrite: (f) => f.type === 'control_response' } });
     session.noteReload(reloaded(['e8-probe@e8-scratch']));
     transport.push(JOIN_ONE);
-    await flush();
-    await flush();
+    await tick();
     expect(answersWritten(transport)).toEqual([]);
     expect(lists.at(-1)).toMatchObject([{ kind: 'question', state: 'pending', request: { requestId: 'join-1' } }]);
+  });
+
+  // the grace's timer ends with its item: nothing draws a question after it is withdrawn, after the exit or after the handover
+  it('withdrawn by the engine within the grace: never drawn', async () => {
+    const { transport, lists } = await started();
+    transport.push(JOIN_ONE);
+    await tick(1_000);
+    transport.push({ type: 'control_cancel_request', request_id: 'join-1' });
+    await tick(JOIN_GRACE_MS);
+    expect(everListed(lists, 'join-1')).toBe(false);
+  });
+
+  it('the process exits within the grace: never drawn, and no approval counted lost', async () => {
+    const { session, transport, lists, events } = await started();
+    transport.push(JOIN_ONE);
+    await tick(1_000);
+    transport.exit(0);
+    await tick();
+    await session.exited;
+    await tick(JOIN_GRACE_MS);
+    expect(everListed(lists, 'join-1')).toBe(false);
+    expect(events.find((e) => e.kind === 'process.exited')).toMatchObject({ lostAttentionCount: 0 });
+  });
+
+  it('frozen for a handover within the grace: this host never draws it (the successor’s fold lists it)', async () => {
+    const { session, transport, lists } = await started();
+    transport.push(JOIN_ONE);
+    await tick(1_000);
+    session.freeze();
+    await tick(JOIN_GRACE_MS);
+    expect(everListed(lists, 'join-1')).toBe(false);
   });
 });
 

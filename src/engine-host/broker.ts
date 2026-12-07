@@ -14,6 +14,7 @@ import type { RequestAnswer } from '@shared/engine/answers';
 import { CanUseToolRequestSchema, PermissionUpdateSchema, type PermissionUpdate } from '@shared/wire/control';
 import { ControlRequestFrameSchema, type ControlRequestFrame } from '@shared/wire/frames';
 import { toolCallOf } from '@shared/maws/rpc';
+import { isEngineConfirm } from '@shared/engine/engine-confirm'; // board ticket 1120: settled at its write
 import { CLEAR_AND_IMPLEMENT_MESSAGE } from './normalizer-controls';
 import type { ControlClient } from './rpc';
 
@@ -24,11 +25,6 @@ import { PLAN_NEXT_MODES } from '@shared/sessions/plan-next-mode';
 export { DECLARED_DIALOG_KINDS } from '@shared/engine/initialize';
 
 export const TOMBSTONE_LIMIT = 1_000;
-// Board ticket 1120: the engine's own question (confirmWithUser: the mods consent, pass3/mods-consent seq 7; 2.1.337's
-// plugin join question) goes out under a tool-use id the engine mints with this prefix and never reports again: no tool
-// use, no tool_result, no progress names it, so its item is settled once its answer is written.
-const ENGINE_CONFIRM_PREFIX = 'confirm_';
-export const isEngineConfirm = (toolUseId: string | null): boolean => toolUseId !== null && toolUseId.startsWith(ENGINE_CONFIRM_PREFIX);
 export const DENY_MESSAGE = 'Denied by the user in MAWS.';
 export const KEEP_PLANNING_MESSAGE = 'Keep planning.';
 
@@ -71,8 +67,10 @@ interface Entry extends BrokerItem {
   // answer, so the engine may no longer hold it; its answer is written and settles it at once (D48 Q3: the engine drops
   // an unknown id silently, so no frame would ever confirm it)
   stale?: boolean;
-  // board ticket 1120: accepted for an answer MAWS writes itself (`accept`'s `quiet`); listed nowhere unless that write fails
+  // board ticket 1120: the engine host's own, listed nowhere (`accept`'s `quiet` and `holdMs`): one MAWS answers at once,
+  // listed only if that write fails, or one held until `hold` fires (then listed pending as any other)
   quiet?: boolean;
+  hold?: ReturnType<typeof setTimeout>;
 }
 
 type Frame = Record<string, unknown> & { type?: unknown };
@@ -123,11 +121,23 @@ export class PermissionBroker {
     this.redeliveryFrom = requestId;
   }
 
-  // Pending items and delivered ones: what process exit would lose (`EngineSessionStatus.pendingRequests`).
+  // Pending items and delivered ones: what process exit would lose (`EngineSessionStatus.pendingRequests`); a quiet item
+  // is the engine host's own, never shown to the person, so no approval of theirs.
   get live(): number {
     let n = 0;
-    for (const item of this.items.values()) if (item.attention.state === 'pending' || item.attention.state === 'delivered') n += 1;
+    for (const item of this.items.values()) if ((item.attention.state === 'pending' || item.attention.state === 'delivered') && item.quiet !== true) n += 1;
     return n;
+  }
+
+  // Board ticket 1120: every pending item with no answer in flight, quiet ones included, in arrival order.
+  pending(): BrokerItem[] {
+    return [...this.items.values()].filter((entry) => entry.attention.state === 'pending' && !entry.answering);
+  }
+
+  // Board ticket 1120: the handover. Every hold stops where it is, its item left quiet: this host lists nothing more, and
+  // the successor's fold restores the request as any pending one, listed.
+  endHolds(): void {
+    for (const entry of this.items.values()) this.endHold(entry);
   }
 
   // A live item (pending, delivered or confirmed); undefined once retired.
@@ -146,8 +156,9 @@ export class PermissionBroker {
 
   // An inbound request that needs a human. Hook callbacks and unknown subtypes are not broker items; a request id
   // seen before (a re-delivery) is ignored. Board ticket 1120: `quiet`, a request MAWS answers itself at once: it is
-  // listed nowhere (no list is published for it) unless that answer's write fails, when it waits for the person as any other.
-  accept(req: ControlRequestFrame, opts: { quiet?: boolean } = {}): void {
+  // listed nowhere (no list is published for it) unless that answer's write fails, when it waits for the person as any
+  // other; `holdMs`, one waiting quietly for that long for MAWS's answer, listed pending once the hold ends unanswered.
+  accept(req: ControlRequestFrame, opts: { quiet?: boolean; holdMs?: number } = {}): void {
     if (this.items.has(req.request_id) || this.tombstones.has(req.request_id)) return;
     const shaped = shapeOf(req);
     if (!shaped) return;
@@ -160,14 +171,18 @@ export class PermissionBroker {
         request: { requestId, toolUseId: shaped.toolUseId, taskId: null, agentId }, summary: shaped.summary, createdAt: at, state: 'pending', stateChangedAt: at, expiresAt: null,
       },
       request: req, kind: shaped.kind, toolUseId: shaped.toolUseId, deliveredAt: null, confirmedAt: null, retiredReason: null, answering: false,
-      ...(opts.quiet === true ? { quiet: true } : {}),
+      ...(opts.quiet === true || opts.holdMs !== undefined ? { quiet: true } : {}),
     };
     this.items.set(requestId, entry);
     if (this.deps.isExiting?.()) {
       // the process is going away: nobody can answer this any more (C3 M3 decision); it counts among the lost
       this.retire(entry, 'exit', at);
-      this.lostAtAccept += 1;
+      if (entry.quiet !== true) this.lostAtAccept += 1;
       return;
+    }
+    if (opts.holdMs !== undefined) {
+      entry.hold = setTimeout(() => this.unhold(entry), opts.holdMs);
+      (entry.hold as { unref?: () => void }).unref?.();
     }
     if (shaped.kind === 'dialog' && !DECLARED_DIALOG_KINDS.includes(String(req.request.dialog_kind)) && this.restoringAt === null) {
       this.deps.meta({ event: 'notice', level: 'warning', key: `dialog:undeclared:${requestId}`, text: `The engine asked for a "${String(req.request.dialog_kind)}" dialog, which MAWS did not declare; it stays pending.` });
@@ -191,6 +206,7 @@ export class PermissionBroker {
     }
     const wire = toWire(entry, answer);
     entry.answering = true;
+    this.endHold(entry); // answered: a write that fails lists it at once
     // Delivered at the flushed row, before any frame the session held during the write is observed (M3 re-review).
     const flushed = () => {
       if (entry.attention.state !== 'pending') return;
@@ -299,7 +315,7 @@ export class PermissionBroker {
     let changed = false;
     for (const entry of [...this.items.values()]) {
       if (entry.attention.state === 'pending' || entry.attention.state === 'delivered') {
-        lost += 1;
+        if (entry.quiet !== true) lost += 1; // board ticket 1120: a quiet item was never the person's to lose
         changed = this.retire(entry, 'exit', at) || changed;
       } else if (entry.attention.state === 'confirmed') {
         changed = this.retire(entry, 'answered', at) || changed;
@@ -331,12 +347,28 @@ export class PermissionBroker {
 
   private retire(entry: Entry, reason: RetiredReason, at: string): boolean {
     if (!this.items.has(entry.attention.request.requestId!)) return false;
+    this.endHold(entry);
     entry.retiredReason = reason;
     this.setState(entry, 'retired', at);
     this.items.delete(entry.attention.request.requestId!);
     this.tombstones.set(entry.attention.request.requestId!, reason);
     if (this.tombstones.size > TOMBSTONE_LIMIT) this.tombstones.delete(this.tombstones.keys().next().value!);
     return true;
+  }
+
+  // Board ticket 1120: a hold ended unanswered lists its item, pending, unless an answer is in flight (whose failed write
+  // lists it) or the item is gone.
+  private unhold(entry: Entry): void {
+    entry.hold = undefined;
+    if (this.items.get(entry.attention.request.requestId!) !== entry || entry.quiet !== true || entry.answering || entry.attention.state !== 'pending') return;
+    delete entry.quiet;
+    this.emit();
+  }
+
+  private endHold(entry: Entry): void {
+    if (entry.hold === undefined) return;
+    clearTimeout(entry.hold);
+    entry.hold = undefined;
   }
 
   private setState(entry: Entry, state: AttentionItem['state'], at: string): void {
