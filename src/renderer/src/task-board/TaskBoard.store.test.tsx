@@ -940,12 +940,14 @@ describe('a linked copy from a copy (B9’s N17 and J11, through boardOfCopy)', 
 describe('the memory a mount keeps (BoardPartsProps.onMemory)', () => {
   const updated = { ...T7_STUDIO, updated: true, agentSeq: 8 };
 
-  it('refuses a useState setter at the first act whose update it defers, saying so', () => {
+  it('refuses a useState setter at the first act whose update it defers, saying so, and the update it refused changes nothing when React runs it', async () => {
     wide();
     const host = storeBoardHost();
     const parts = [part(STUDIO, () => [updated, T3], host), part(LOFT, () => [T3], storeBoardHost())];
+    const seen: BoardMemory[] = [];
     function Setter() {
       const [memory, setMemory] = useState<BoardMemory>(EMPTY_BOARD_MEMORY);
+      seen.push(memory);
       const [chosen, setChosen] = useState<TaskRef | null>(null);
       return <TaskBoard parts={parts} chosen={chosen} onChoose={setChosen} machine={null} onMachine={() => {}} view={DEFAULT_BOARD_VIEW} onView={() => {}} memory={memory} onMemory={setMemory} />;
     }
@@ -964,7 +966,11 @@ describe('the memory a mount keeps (BoardPartsProps.onMemory)', () => {
       window.removeEventListener('error', onError);
     }
     expect(String(reported[0])).toMatch(/onMemory must apply each update before it returns/);
+    await act(async () => {}); // React runs the queued updates
     expect(host.pressed).toEqual([]);
+    const now = seen.at(-1)!;
+    expect(taskMemory(now, taskKey(STUDIO.ref, 't7')).seen).toBeNull(); // the refused `seen` was not kept
+    expect(rowOf('t7', STUDIO)!.querySelector('.transcript-badge')).not.toBeNull(); // Updated still drawn
   });
 
   it('sends the same act through a store that applies at once', async () => {

@@ -179,11 +179,14 @@ export function TaskBoard(props: TaskBoardProps) {
   // leave the act claimed and unsent, so it is refused loudly instead
   function transact<T>(step: (current: BoardMemory) => { memory: BoardMemory; found: T }): T {
     const ran: { found: T }[] = [];
+    let open = true; // a run after `onMemory` returned is one the act was refused for: it leaves the memory as it is
     onMemory((current) => {
+      if (!open) return current;
       const next = step(current);
       ran.push({ found: next.found });
       return next.memory;
     });
+    open = false;
     if (ran.length === 0) throw new Error(ONMEMORY_DEFERRED);
     return ran[ran.length - 1]!.found; // the run the surface applied, its last
   }
