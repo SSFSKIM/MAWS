@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { URL, fileURLToPath } from 'node:url';
 import { filePattern, runnableByFile, shardFiles } from './packaged-shard.mjs';
 
 const script = fileURLToPath(new URL('./packaged-shard.mjs', import.meta.url));

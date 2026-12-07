@@ -48,21 +48,21 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [shard, path] = process.argv.slice(2);
   const match = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(shard ?? '');
   if (!match || Number(match[1]) > Number(match[2]) || !path) {
-    console.error('usage: packaged-shard.mjs <k>/<n> <list.json>');
+    process.stderr.write('usage: packaged-shard.mjs <k>/<n> <list.json>\n');
     process.exit(2);
   }
   const list = JSON.parse(readFileSync(path, 'utf8'));
   const rootDir = list.config?.rootDir;
   if (typeof rootDir !== 'string' || !rootDir.startsWith('/')) {
-    console.error(`packaged-shard: the list names no absolute config.rootDir (${rootDir}); its files cannot be named exactly`);
+    process.stderr.write(`packaged-shard: the list names no absolute config.rootDir (${rootDir}); its files cannot be named exactly\n`);
     process.exit(1);
   }
   const counts = runnableByFile(list);
   const files = shardFiles(counts, Number(match[1]), Number(match[2]));
   if (files.length === 0) {
-    console.error(`packaged-shard: shard ${shard} has no spec file to run (${counts.size} files listed); it would run the whole suite`);
+    process.stderr.write(`packaged-shard: shard ${shard} has no spec file to run (${counts.size} files listed); it would run the whole suite\n`);
     process.exit(1);
   }
-  console.error(`packaged-shard: shard ${shard} runs ${files.length} files, ${files.reduce((sum, file) => sum + counts.get(file), 0)} tests: ${files.join(' ')}`);
+  process.stderr.write(`packaged-shard: shard ${shard} runs ${files.length} files, ${files.reduce((sum, file) => sum + counts.get(file), 0)} tests: ${files.join(' ')}\n`);
   process.stdout.write(`${files.map((file) => filePattern(rootDir, file)).join('\n')}\n`);
 }
