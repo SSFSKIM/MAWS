@@ -207,8 +207,15 @@ describe('a part’s age (S9; KS3; clause 3)', () => {
     render(<Surface parts={[part(STUDIO, [T7_STUDIO], { copy }), part(LOFT, [T7_LOFT], { copy: fresh() })]} chosen={{ machine: STUDIO.ref, task: 't7' }} />);
     const lines = [...document.querySelectorAll('[data-task-part="behind"]')];
     expect(lines.map((line) => line.textContent)).toEqual(['studio · copy from 2h ago']);
-    expect(lines[0]!.getAttribute('title')).not.toBeNull(); // the exact time on a press
     expect(card().querySelector('[data-task-behind]')!.textContent).toBe('studio · copy from 2h ago');
+    // the exact time a press away, by pointer, touch or key, on the list's line and the card's alike
+    for (const line of [lines[0]!, card().querySelector('[data-task-behind]')!]) {
+      const toggle = within(line as HTMLElement).getByRole('button', { name: 'studio · copy from 2h ago' });
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(line.querySelector('[data-task-behind-exact]')!.textContent).toMatch(/^ · \S/);
+    }
     expect(document.querySelector('[data-task-row] [data-task-behind]')).toBeNull();
   });
 
@@ -450,5 +457,20 @@ describe('what the review asked of M2a (fix round 1)', () => {
     expect(rowOf('t7', STUDIO)).not.toBeNull();
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Closed' }));
     expect(document.querySelector('[data-task-stub="t15"]')!.textContent).toContain('A large closed one');
+  });
+
+  it('offers the Mac filter and says what it hides on a Closed known only by stubs, two machines’ and no read', async () => {
+    const studioStub: BoardStub = { id: 't15', title: 'A large closed one', state: 'done', blocking: false };
+    const loftStub: BoardStub = { id: 't16', title: 'Another large one', state: 'declined', blocking: false };
+    render(<Surface parts={[part(STUDIO, [T7_STUDIO], { stubs: [studioStub] }), part(LOFT, [T3_LOFT], { stubs: [loftStub] })]} />);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Closed' }));
+    expect(document.querySelector('[data-task-hidden]')).toBeNull();
+    const filter = document.querySelector('[data-task-view="machine"]') as HTMLElement;
+    expect(filter.textContent).toBe('All Macs');
+    await userEvent.click(filter);
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'loft' }));
+    expect(document.querySelector('[data-task-stub="t15"]')).toBeNull();
+    expect(document.querySelector('[data-task-stub="t16"]')).not.toBeNull();
+    expect(document.querySelector('[data-task-hidden]')!.textContent).toContain('1 of 2 shown');
   });
 });

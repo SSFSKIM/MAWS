@@ -91,9 +91,11 @@ export function listView(parts: readonly ViewPart[], view: BoardView, search: st
   const allOpen = rowsOf((part) => part.board, true);
 
   function tab(rows: TaskRow[], stubs: StubRow[], filters: BoardFilters, compare: (a: BoardTask, b: BoardTask) => number, reads: readonly BoardRead[], grouped: boolean): TabView {
+    const keepsTask = taskFilter(filters, search);
+    const keepsStub = stubFilter(filters, search);
     const onTab = rows.filter((row) => onMac(row.part));
-    const shownRows = onTab.filter((row) => taskFilter(filters, search)(row.task)).sort((a, b) => compare(a.task, b.task));
-    const shownStubs = stubs.filter((row) => onMac(row.part) && stubFilter(filters, search)(row.stub));
+    const shownRows = onTab.filter((row) => keepsTask(row.task)).sort((a, b) => compare(a.task, b.task));
+    const shownStubs = stubs.filter((row) => onMac(row.part) && keepsStub(row.stub));
     const shownKeys = new Set([...shownRows.map((row) => row.key), ...shownStubs.map((row) => row.key)]);
     const needs = (row: TaskRow) => row.awaiting === null;
     const headings = grouped

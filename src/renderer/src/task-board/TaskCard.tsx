@@ -68,6 +68,7 @@ import { readBody, type BodyReading } from '@shared/task-board/body';
 import type { StorePress } from '@shared/store-host/host';
 import { isCalendarDay, isDeferred, setTakesDismiss, setTakesReopen, type BoardActLine, type BoardFile, type BoardTask } from '@shared/task-board/model';
 import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from '../attached-files';
+import { CopyAge } from '../sheet';
 import { NamedGlyph } from '../ui/glyph';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
@@ -116,7 +117,7 @@ export interface TaskCardProps {
   onDetach?(ref: string): void; // B7: a file taken out of the draft
   // H7: a card of a machine's part. `mac`: its name, which the press's words say; none on a board of one
   mac?: string | null;
-  behind?: { text: string; title?: string } | null; // KS3: the part's line where its copy is behind
+  behind?: { text: string; exact?: string } | null; // KS3: the part's line where its copy is behind
   presses?: readonly StorePress<BoardActLine>[]; // the part's presses of this task (S4); none for a door's host
   markOf?(press: string): 'folded' | 'closed' | undefined; // what the memory keeps of a press, by its key at the hub (S4)
   scope?: string; // the task's key (S3): what the card's reads of files are kept under; the task's id where none is given
@@ -349,7 +350,7 @@ function PressNote({ press, memory, onNote, onClose }: { press: Extract<DrawnPre
 }
 
 /** H7's KS8: a record too large to send, a card of its title and one sentence, which offers no act. */
-export function StubCard({ stub, mac, behind = null }: { stub: BoardStub; mac: string | null; behind?: { text: string; title?: string } | null }) {
+export function StubCard({ stub, mac, behind = null }: { stub: BoardStub; mac: string | null; behind?: { text: string; exact?: string } | null }) {
   return (
     <article data-task-card={stub.id} data-task-stub-card="" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
       <div className="flex min-w-0 flex-col gap-1">
@@ -366,13 +367,9 @@ export function StubCard({ stub, mac, behind = null }: { stub: BoardStub; mac: s
 }
 
 // KS3: the part's line under a card's head, where its copy is behind; the exact time on a press
-function Behind({ behind }: { behind: { text: string; title?: string } | null }) {
+function Behind({ behind }: { behind: { text: string; exact?: string } | null }) {
   if (behind === null) return null;
-  return (
-    <p data-task-behind="" title={behind.title} className="m-0 text-ui-sm text-fg-muted">
-      {behind.text}
-    </p>
-  );
+  return <CopyAge text={behind.text} exact={behind.exact} mark="task-behind" />;
 }
 
 // A closing a reopen undid, in the history (B8's K56): "‹name› marked it done", or "You dismissed it"

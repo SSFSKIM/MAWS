@@ -32,6 +32,7 @@ import { setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-boa
 import { refOfKey } from '@shared/task-board/presses';
 import { BOARD_CLASSES, changedAt, CLOSED_SORTS, OPEN_SORTS, openSortOf, optionsOf, type BoardFilters, type BoardView, type ClosedSort, type OpenSort } from '@shared/task-board/view';
 import { listView, type Heading, type StubRow, type TaskRow } from './list-view';
+import { CopyAge } from '../sheet';
 import { NamedGlyph } from '../ui/glyph';
 import { BOARD_WORDS as W } from './copy';
 import type { BoardMemory } from './memory';
@@ -374,14 +375,14 @@ export function ReadNote(props: { read: BoardUnreadableRead } | { trouble: 'unav
 // A part's lines at the list's head (H7's KS3, KS10, S17): nothing is kept of it, or its copy is behind and its tasks
 // switched off; and, beside other parts, that the read of the shown tab's tasks failed, whether or not a read of them
 // was had before. A board of one says a failed read in the list's place instead
-function partLines(part: ListPart, many: boolean, now: number, tab: BoardTab): { ref: string; note: string; text: string; title?: string }[] {
+function partLines(part: ListPart, many: boolean, now: number, tab: BoardTab): { ref: string; note: string; text: string; exact?: string }[] {
   const { machine, copy } = part;
   if (machine === null) return [];
   const { ref, name } = machine;
-  const lines: { ref: string; note: string; text: string; title?: string }[] = [];
+  const lines: { ref: string; note: string; text: string; exact?: string }[] = [];
   if (copy !== null && copy.gone) lines.push({ ref, note: 'gone', text: W.partGone(name) });
   else if (copy !== null) {
-    if (copyBehind(copy, now)) lines.push(copy.listed === null ? { ref, note: 'behind', text: W.noCopy(name) } : { ref, note: 'behind', text: behindOf(name, copy.listed, now), title: fullOf(copy.listed) });
+    if (copyBehind(copy, now)) lines.push(copy.listed === null ? { ref, note: 'behind', text: W.noCopy(name) } : { ref, note: 'behind', text: behindOf(name, copy.listed, now), exact: fullOf(copy.listed) });
     if (!copy.on) lines.push({ ref, note: 'off', text: W.partOff(name) });
   }
   const [read, trouble] = tab === 'closed' ? [part.closed, part.closedTrouble] : [part.board, part.trouble];
@@ -534,7 +535,8 @@ export function TaskList(props: TaskListProps) {
           </Tabs.Trigger>
         </Tabs.List>
       </div>
-      {tabView.read && (
+      {/* a tab with a read, or with rows or stubs known without one (a part's stubs, its Closed unread) */}
+      {(tabView.read || tabView.total > 0) && (
         <>
           <Toolbar tab={tab} tasks={tabView.options} set={tabView.set} view={view} onView={onView} search={search} onSearch={onSearch} macs={macs} machine={machine} onMachine={onMachine} />
           {tabView.shown < tabView.total && <Hidden shown={tabView.shown} total={tabView.total} blocking={tabView.blockingHidden} onShowAll={tabView.shown > 0 ? showAll : null} />}
@@ -543,9 +545,13 @@ export function TaskList(props: TaskListProps) {
       {(second.length > 0 || troubled.length > 0 || heads.length > 0) && (
         <div className="flex flex-none flex-col gap-1.5 px-3 pb-1">
           {heads.map((line) => (
-            <p key={`${line.ref}-${line.note}`} role="status" data-task-part={line.note} data-task-machine={line.ref} title={line.title} className="m-0 text-ui-sm text-fg-muted">
-              {line.text}
-            </p>
+            line.exact === undefined ? (
+              <p key={`${line.ref}-${line.note}`} role="status" data-task-part={line.note} data-task-machine={line.ref} className="m-0 text-ui-sm text-fg-muted">
+                {line.text}
+              </p>
+            ) : (
+              <CopyAge key={`${line.ref}-${line.note}`} text={line.text} exact={line.exact} mark="task-behind" role="status" data-task-part={line.note} data-task-machine={line.ref} />
+            )
           ))}
           {troubled.map((part, index) => (
             <p key={part.machine?.ref ?? index} role="status" data-task-trouble={part.trouble!} className="m-0 rounded-sm border border-border-strong px-2.5 py-1.5 text-ui-sm text-fg-muted">

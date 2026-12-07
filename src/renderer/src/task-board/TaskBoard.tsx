@@ -426,7 +426,7 @@ export function TaskBoard(props: TaskBoardProps) {
   const behindOfPart = (part: Part) => {
     const { machine, copy } = part;
     if (machine === null || copy === null || copy.gone || !copyBehind(copy, now)) return null;
-    return copy.listed === null ? { text: W.noCopy(machine.name) } : { text: behindOf(machine.name, copy.listed, now), title: fullOf(copy.listed) };
+    return copy.listed === null ? { text: W.noCopy(machine.name) } : { text: behindOf(machine.name, copy.listed, now), exact: fullOf(copy.listed) };
   };
 
   const cardView = () => {
