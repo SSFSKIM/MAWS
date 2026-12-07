@@ -42,7 +42,7 @@ import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutc
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
-import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
+import { holdLinked, LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkedMedia, linkRecordOf, media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged; B9 M3's linked copies
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
@@ -2094,11 +2094,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const BOARD_STOPPED = { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', project: 'harbour', project_name: 'quayside' };
   const boardDir = (store: StoreFixture) => join(store.configHome, 'task-board');
   const boardHome = (store: StoreFixture) => join(boardDir(store), 'sminos');
-  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5, 7, 8 or 9 is named (FAKE_SMINOS_BOARD_SET).
+  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5, 7, 8, 9, 10 or 11 is named (FAKE_SMINOS_BOARD_SET).
   // The Task Board's B8: the date the stand-in judges a deferral's day by is the file FAKE_SMINOS_BOARD_TODAY names, the
   // machine's own while it is absent (`boardOf(c).today`). `held`: the command named is a script in front of the stand-in
   // that waits while the case holds the board (`boardOf(c).hold`), so a read started then lands only once it is let go.
-  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8 | 9; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
+  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8 | 9 | 10 | 11; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
     const dir = boardDir(store);
     mkdirSync(boardHome(store), { recursive: true });
     writeFileSync(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: opts.targets ?? BOARD_RUNNING }));
@@ -2177,7 +2177,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       },
       // B8: the set's version the stand-in plays from its next call, the date it judges a deferral's day by (null: the
       // machine's own), and the hold on a `held` board's command
-      set: (version: 5 | 6 | 7 | 8 | 9) => writeFileSync(join(dir, 'set'), `${version}\n`),
+      set: (version: 5 | 6 | 7 | 8 | 9 | 10 | 11) => writeFileSync(join(dir, 'set'), `${version}\n`),
       today: (day: string | null) => (day === null ? rmSync(join(dir, 'today'), { force: true }) : writeFileSync(join(dir, 'today'), `${day}\n`)),
       hold: (on: boolean) => (on ? writeFileSync(join(dir, 'hold'), '') : rmSync(join(dir, 'hold'), { force: true })),
       // a staged step's own line handed to the door from outside the app, as a deliverer's `sminos task act` is
@@ -4355,6 +4355,168 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await b8Picture(page, width, 'm6-8-older-sminos');
     }
     expect(dismissLines(c), 'the pictures sent nothing').toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B9, M3 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3's Proves; Q.k, Q.m, K61,
+  // N17, N22): a link's copy in the app, over the stand-in at the set's version 11. The case's session is the body's asker,
+  // so a relative path link opens the file itself in the transcript's viewer, as it is now, and K61's control beside it
+  // opens the copy, as it was; a task another session asked, which this window holds no record of, opens its relative
+  // link's copy on the link's own press. A copy's bytes are one `task file` of the stand-in's, which the service holds.
+  const B9_OTHER = '5eed0000-0000-4000-8000-0000000000b9'; // an asker this window holds no session of
+  const b9Copies = () => {
+    const pictureOf = (tail: string) => Buffer.concat([media('console.png').data, Buffer.from(tail)]);
+    return {
+      REPORT: linkedCopy('docs/report.md', LINKED_REPORT),
+      LOG: linkedCopy('run.log', LINKED_LOG),
+      PAPER: linkedCopy('paper.pdf', LINKED_PDF),
+      TODAY: linkedCopy('shots/today.png', pictureOf('today'), 'image/png'),
+      CLIP: linkedMedia('run.mp4', 'clip.mp4'),
+    };
+  };
+  const b9Seed = (c: Case) => {
+    const copies = b9Copies();
+    const { REPORT, LOG, PAPER, TODAY, CLIP } = copies;
+    // the files themselves as they are now: the report changed since its copy was made
+    mkdirSync(c.repo.path('docs'), { recursive: true });
+    writeFileSync(c.repo.path('docs/report.md'), `${LINKED_REPORT}A line added after the copy.\n`);
+    holdLinked(boardHome(c.store), [REPORT, LOG, PAPER, TODAY, CLIP]);
+    storeWithFiles(boardHome(c.store), [], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: 'Read [the report](docs/report.md#L3), and the [paper](paper.pdf). [Gone](notes/gone.md).\n\n![the console today](shots/today.png)',
+        files: [],
+        links: [REPORT, PAPER, TODAY].map((copy) => linkRecordOf(copy)),
+        comments: [{ at: '2026-12-06T14:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [], links: [linkRecordOf(CLIP)], n: 1, outcome: null, seq: 2, text: 'The [recording](clip.mp4) of the run.' }],
+      });
+      Object.assign(tasks.t2!, { askers: [{ agent: null, alias: 'elsewhere', session: B9_OTHER, thread: null }], body: 'The [log](run.log) of the run.', links: [linkRecordOf(LOG)] });
+    });
+    return copies;
+  };
+  const copyReads = (c: Case, id: string) => boardOf(c).heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
+
+  test('the Task Board’s linked copies: a relative link opens the file as it is now and its control the copy as it was; a picture’s copy placed and a recording’s playing through the files’ road; another kind saved; a writer not here opens the copy on the link’s own press (B9: Q.k)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const { REPORT, LOG, PAPER, TODAY, CLIP } = b9Seed(c);
+    // main's downloads of the window's own session, seen and cancelled: the save reaches main and asks no dialog here
+    await c.maws.app.evaluate(({ session }) => {
+      const seen: string[] = [];
+      (globalThis as unknown as { b9Downloads: string[] }).b9Downloads = seen;
+      session.defaultSession.on('will-download', (_event, item) => {
+        seen.push(item.getFilename());
+        item.cancel();
+      });
+    });
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const body = card.locator('[data-task-markdown]');
+    // the picture placed from its copy, read through the files' road
+    const placed = body.locator(`[data-attached-as="placed"][data-attached-file="${TODAY.id}"] img`);
+    await expect(placed).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(await placed.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([160, 90]);
+    expect(copyReads(c, REPORT.id), 'no copy read before a press').toBe(0);
+    // K61's control: the copy, as it was
+    const control = taskCard(page, 't1').locator('[data-task-markdown] [data-linked-copy-control]').first();
+    await expect(control).toHaveAttribute('aria-label', /^Open the copy made /, { timeout: 15_000 });
+    await control.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+    await expect(dialog).not.toContainText('A line added after the copy.');
+    await expect(dialog).toContainText(/Copied Dec [67], /);
+    expect(copyReads(c, REPORT.id)).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // another kind, through its control: saved, main's download of its name started
+    await taskCard(page, 't1').locator(`[data-task-markdown] [data-linked-copy="${PAPER.id}"]`).click();
+    await expect.poll(() => c.maws.app.evaluate(() => (globalThis as unknown as { b9Downloads: string[] }).b9Downloads), { timeout: 15_000 }).toEqual(['paper.pdf']);
+    await expect(dialog).toHaveCount(0);
+    // a comment's recording, through its control: plays, read through the files' road
+    const words = taskCard(page, 't1').locator('[data-task-event="agent"]');
+    await words.locator(`[data-linked-copy="${CLIP.id}"]`).click();
+    const video = dialog.locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    // a task another session asked: its relative link opens the copy on its own press, and no control stands beside it
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const other = taskCard(page, 't2').locator('[data-task-markdown]');
+    await expect(other.locator('[data-linked-copy-control]')).toHaveCount(0, { timeout: 15_000 });
+    const own = other.getByRole('button', { name: 'log', exact: true });
+    await expect(own).toHaveAttribute('title', /^Opens a copy made /);
+    await own.click();
+    await expect(dialog.locator('pre[data-copy-text]')).toHaveText(LINKED_LOG, { timeout: 15_000 });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // last, t1's link's own press: the file itself, as it is now, in the transcript's viewer
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await taskCard(page, 't1').locator('[data-task-markdown] [data-chip="path"][data-path="docs/report.md"]').click();
+    const viewer = page.locator('[data-file-viewer][data-path$="/docs/report.md"]');
+    await expect(viewer).toBeVisible({ timeout: 20_000 });
+    await expect(viewer).toContainText('A line added after the copy.', { timeout: 20_000 });
+    await test.info().attach('b9-app-file-itself', { body: await page.screenshot(), contentType: 'image/png' });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s linked copies over the stand-in at the set’s version 10: every link drawn as before B9, and no copy read (B9: Q.m, N17)', async () => {
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 10 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const { REPORT, PAPER, TODAY } = b9Seed(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const body = taskCard(page, 't1').locator('[data-task-markdown]');
+    await expect(body.locator('[data-chip="path"][data-path="docs/report.md"]')).toBeVisible({ timeout: 15_000 });
+    await expect(taskCard(page, 't1').locator('[data-linked-copy]')).toHaveCount(0);
+    await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
+    await page.waitForTimeout(1_000);
+    for (const copy of [REPORT, PAPER, TODAY]) expect(copyReads(c, copy.id), copy.path).toBe(0);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B9, M3's Decisions: the app's pictures of the built links for the owner's eye, in a 1440 px window,
+  // under the run's output directory in `b9-pictures/`, named `app-1440-<n>-<subject>.png`; the gate keeps them with the
+  // run's reports (gate.yml's e2e upload, under --evidence or a failure), and none is committed. What a picture shows is
+  // asserted before it is taken.
+  const b9Picture = (page: Page, subject: string) => page.screenshot({ path: join(test.info().project.outputDir, 'b9-pictures', `app-1440-${subject}.png`), animations: 'disabled', caret: 'hide' });
+
+  test('the Task Board’s pictures for the owner: K61’s control beside a link that opens the file; the reader opened from it; a picture placed from its copy; a comment’s control; a writer not here, its link opening the copy (B9: Q.n)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const { CLIP } = b9Seed(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const dialog = page.getByRole('dialog');
+    await expect(card.locator('[data-task-markdown] [data-attached-as="placed"] img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(card.locator('[data-task-markdown] [data-linked-copy-control]').first()).toBeVisible();
+    await b9Picture(page, '1-control-beside-links-and-a-placed-picture');
+    await card.locator('[data-task-markdown] [data-linked-copy-control]').first().hover();
+    await b9Picture(page, '2-control-hovered');
+    await card.locator('[data-task-markdown] [data-linked-copy-control]').first().click();
+    await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+    await b9Picture(page, '3-reader-from-the-control');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    const words = card.locator('[data-task-event="agent"]');
+    await words.scrollIntoViewIfNeeded();
+    await expect(words.locator(`[data-linked-copy="${CLIP.id}"]`)).toBeVisible();
+    await b9Picture(page, '4-comment-with-its-control');
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const own = taskCard(page, 't2').locator('[data-task-markdown]').getByRole('button', { name: 'log', exact: true });
+    await expect(own).toBeVisible({ timeout: 15_000 });
+    await b9Picture(page, '5-writer-not-here-link-opens-the-copy');
+    await own.click();
+    await expect(dialog.locator('pre[data-copy-text]')).toHaveText(LINKED_LOG, { timeout: 15_000 });
+    await b9Picture(page, '6-reader-log');
+    await page.keyboard.press('Escape');
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

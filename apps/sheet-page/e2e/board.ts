@@ -4,7 +4,7 @@
 // options; and what a spec reads of the board on the wire. `boardSet` (B6): the set's version the stand-in plays, 6
 // unless a test names 5, an older sminos as it really reads, 7, one that keeps files (B7), or 8, one that defers (B8;
 // test/support/fake-sminos-board.mjs, FAKE_SMINOS_BOARD_SET), or 9, one that says who closed a task and takes a dismissal
-// (B8's M6); `playSet` moves it while the daemon runs, which the
+// (B8's M6), or 10 and 11, the sets before and from B9's linked copies; `playSet` moves it while the daemon runs, which the
 // stand-in reads at each call. `playToday` (B8) moves the date the stand-in judges a deferral's day by
 // (FAKE_SMINOS_BOARD_TODAY), its process's own local date until a test names one.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ export { expect } from './fixtures';
 
 export const ASKER = '5eed0000-0000-4000-8000-0000000000a1'; // the pin's asker of t1 and t2
 
-export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6 | 7 | 8 | 9; played: string; playSet(set: 5 | 6 | 7 | 8 | 9): void; playToday(day: string): void; board: Mawsd }>({
+export const test = base.extend<{ boardOptions: BoardOptions; boardSet: 5 | 6 | 7 | 8 | 9 | 10 | 11; played: string; playSet(set: 5 | 6 | 7 | 8 | 9 | 10 | 11): void; playToday(day: string): void; board: Mawsd }>({
   boardOptions: [{ store: 'done-current', side: 'before', targets: { [ASKER]: { state: 'running' } } }, { option: true }],
   boardSet: [6, { option: true }],
   // the file the stand-in reads the set's version to play from, at each call; the date it judges a day by is beside it
