@@ -2,11 +2,13 @@
 // and T8's "Up"; M3): its word for linked, its stamp and the bound a stamp sets, its read and the read it holds, and its
 // `open`, over the scripted source (task-source.ts) and the endpoint's records as Fleet View's suites script them
 // (fleet-support.ts), with no engine and no hub. What reaches the hub through the engine is task-sync.test.ts'. The
-// notice key's file is the endpoint state's.
+// notice key's file is the endpoint state's. The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-
+// linked-files.md §51, J11): `open` of a linked copy reads it by the read the held read chose for it.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isStoreKey, isStoreList } from 'org-protocol';
+import { SET_LINKS } from '@shared/task-board/model';
 import { privateNoticeId, readStoreTask, taskNoticeId, type TaskBody } from '@shared/task-store/records';
 import { EndpointState } from '../../src/endpoint/state/store';
 import type { KindRead } from '../../src/endpoint/store/kind';
@@ -15,7 +17,7 @@ import { TaskLink } from '../../src/endpoint/tasks/linked';
 import { taskKind, type TaskKindDeps } from '../../src/endpoint/tasks/kind';
 import { ENROLLED, enrolledState, scratch, until } from './store-rig';
 import { FakeRecords, member, OTHER, OWNER, sid } from './fleet-support';
-import { FakeTaskSource, gate, named, printed } from './task-source';
+import { FakeTaskSource, fileIdOf, gate, named, printed } from './task-source';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -614,6 +616,49 @@ describe('open (T8, up)', () => {
     expect(fs.readdirSync(w.dir)).toHaveLength(1);
     w.kind.enrollmentChanged();
     expect(fs.readdirSync(w.dir)).toHaveLength(0);
+  });
+
+  it('reads a linked copy of text through the source’s `linked`, chosen once for every page, and a linked picture through `file` (B9, J11)', async () => {
+    const w = world();
+    w.source.set = SET_LINKS;
+    const text = Buffer.alloc(2.5 * PAGE, 'a');
+    const textId = fileIdOf(text);
+    w.source.linkedCopies.set(textId, text);
+    const picture = w.source.hold(named('view.png', 'a linked picture'));
+    const record = (id: string, kind: string, bytes: number, path: string) => ({ path, id, kind, bytes, at: '2026-12-01T10:00:00.000Z' });
+    w.source.tasks = [{ ...printed(1, { asker: sid(1) }), links: [record(textId, 'text/plain', text.length, 'run.log'), record(picture.id, 'image/png', picture.bytes, 'shots/view.png')] }];
+    await read(w.kind);
+    const pages: number[] = [];
+    w.source.onFile = (_, offset) => pages.push(offset);
+    const copy = await w.kind.open(textId as never);
+    expect(copy).not.toBeNull();
+    expect(fs.readFileSync(copy!).equals(text)).toBe(true);
+    expect([w.source.calls.linked, w.source.calls.file]).toEqual([3, 0]); // three pages, every one by `linked`
+    expect(await w.kind.open(picture.id as never)).not.toBeNull();
+    expect([w.source.calls.linked, w.source.calls.file, pages]).toEqual([3, 1, [0]]); // a linked picture goes by the file's road
+  });
+
+  it('reads a `files` entry by `file` whatever type it claims: only a `links` record selects `linked` (B9, J11)', async () => {
+    const w = world();
+    w.source.set = SET_LINKS;
+    const text = Buffer.from('a kept log, no task links it');
+    w.source.linkedCopies.set(fileIdOf(text), text); // the copy the store keeps for its day
+    const forged = { id: fileIdOf(text), kind: 'text/plain', bytes: text.length, name: 'run.log' }; // a damaged `files` entry
+    w.source.tasks = [{ ...printed(1, { asker: sid(1) }), files: [forged] }];
+    await read(w.kind);
+    expect(await w.kind.open(fileIdOf(text) as never)).toBeNull(); // `file` holds no such file
+    expect([w.source.calls.linked, w.source.calls.file]).toEqual([0, 1]);
+  });
+
+  it('names no linked copy, and opens none, from a reader before the links’ version (B9, J11)', async () => {
+    const w = world();
+    w.source.set = SET_LINKS - 1;
+    const text = Buffer.from('a log');
+    w.source.linkedCopies.set(fileIdOf(text), text);
+    w.source.tasks = [{ ...printed(1, { asker: sid(1) }), links: [{ path: 'run.log', id: fileIdOf(text), kind: 'text/plain', bytes: text.length, at: '2026-12-01T10:00:00.000Z' }] }];
+    await read(w.kind);
+    expect(await w.kind.open(fileIdOf(text) as never)).toBeNull();
+    expect(w.source.calls.linked).toBe(0);
   });
 
   it('answers null for a file no held read names, and for one the source cannot give', async () => {

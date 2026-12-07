@@ -11,15 +11,17 @@ const FIXTURES = join(__dirname, '../../../test/fixtures/task-board/set/fixtures
 const bytes = (...parts: (number[] | string)[]): Uint8Array => Buffer.concat(parts.map((part) => (typeof part === 'string' ? Buffer.from(part, 'latin1') : Buffer.from(part))));
 const ftyp = (brand: string) => bytes([0, 0, 0, 0x18], 'ftyp', brand, [0, 0, 2, 0], 'isommp42');
 
-// Every file the pin holds under a home's tasks/files/ (named <sha256>.<extension>) or a fixture's src/ and stdin.bin
+// Every file the pin holds under a home's tasks/files/ (named <sha256>.<extension>) or a fixture's src/ named with one of
+// the seven's extensions, and stdin.bin. A linked copy (`.linked`, the set's version 11) and a source of another name are
+// no attached file's: ./linked.test.ts reads them
 function pinnedFiles(): string[] {
   const out: string[] = [];
+  const named = new RegExp(`\\.(${ATTACHED_KINDS.map(extensionOf).join('|')})$`);
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir)) {
       const path = join(dir, entry);
       if (statSync(path).isDirectory()) walk(path);
-      // a `.linked` copy (the set's version 11: a file a task's words link to, B9's) is no attached file, whatever its bytes
-      else if ((/\/tasks\/files\/[0-9a-f]{64}\.[a-z]+$/.test(path) && !path.endsWith('.linked')) || /\/src\/[^/]+$/.test(path) || path.endsWith('/stdin.bin')) out.push(path);
+      else if (((/\/tasks\/files\/[0-9a-f]{64}\.[a-z]+$/.test(path) || /\/src\/[^/]+$/.test(path)) && named.test(path)) || path.endsWith('/stdin.bin')) out.push(path);
     }
   };
   walk(FIXTURES);

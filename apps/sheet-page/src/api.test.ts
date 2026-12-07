@@ -375,6 +375,43 @@ describe('a task’s file', () => {
   });
 });
 
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51; J9): a linked copy, fetched
+// with the credential as plain bytes, whose kind the page judges from them; the route's type is fixed, never the kind
+describe('a linked copy', () => {
+  const ID = 'cd'.repeat(32);
+  const HTML = new TextEncoder().encode('<script>alert(1)</script>');
+  const bytes = (status: number, type: string) => async () => new Response(HTML, { status, headers: { 'Content-Type': type } });
+
+  it('GETs /api/tasks/links/<id> with the credential and its signal, and answers the bytes alone', async () => {
+    const { api, calls, prove } = harness(bytes(200, 'application/octet-stream'));
+    prove(PAIRING);
+    const signal = new AbortController().signal;
+    expect(await api.linked(ID, signal)).toEqual({ ok: true, bytes: HTML });
+    expect(calls.map((call) => [call.url, call.init.method, headersOf(call.init).get('authorization'), call.init.signal, call.init.credentials])).toEqual([[`/api/tasks/links/${ID}`, 'GET', `Bearer ${CREDENTIAL}`, signal, 'omit']]);
+  });
+
+  it('answers gone for a 404 and for an id that is no copy’s id, which it asks nothing for', async () => {
+    const gone = harness(async () => new Response('{}', { status: 404 }));
+    gone.prove(PAIRING);
+    expect(await gone.api.linked(ID, new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    const { api, calls, prove } = harness(bytes(200, 'application/octet-stream'));
+    prove(PAIRING);
+    for (const id of ['../state.json', ID.toUpperCase(), `${ID}.linked`]) expect(await api.linked(id, new AbortController().signal), id).toEqual({ ok: false, why: 'gone' });
+    expect(calls).toEqual([]);
+  });
+
+  it('answers failed unproven (asking nothing), for a 503, an answer of another type, and a request that failed or was ended', async () => {
+    const unproven = harness(bytes(200, 'application/octet-stream'));
+    expect(await unproven.api.linked(ID, new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    expect(unproven.calls).toEqual([]);
+    for (const answer of [json(503, { why: 'failed' }), bytes(200, 'text/html'), bytes(200, 'text/plain'), async () => Promise.reject(new DOMException('aborted', 'AbortError'))]) {
+      const { api, prove } = harness(answer);
+      prove(PAIRING);
+      expect(await api.linked(ID, new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    }
+  });
+});
+
 // The Task Board's B7 (§33, §36, Y25): a sealed frame's ticket, minted with the credential for the document the page hands
 describe('a sealed frame’s ticket', () => {
   const URL_OF_FRAME = `http://sealed-frame.localhost:4123/${'A'.repeat(43)}`;

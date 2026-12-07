@@ -104,14 +104,14 @@ describe('the board’s data over the wire, as the command gives it (C.a)', () =
     seedStore(home, 'done-current', 'before'); // t1 open blocking, t2 open needed
     writeFileSync(targets, JSON.stringify({ [ASKER]: { state: 'ended' } }));
     const app = await window();
-    expect(await ask(app, 'taskBoard.board')).toEqual({ ok: true, board: printed('list', '--json'), files: true, defers: true, dismisses: true }); // B7: this service reads and stages files; B8: and judges and sends deferrals, and sends dismissals (M5)
+    expect(await ask(app, 'taskBoard.board')).toEqual({ ok: true, board: printed('list', '--json'), files: true, defers: true, dismisses: true, links: true }); // B7: this service reads and stages files; B8: and judges and sends deferrals, and sends dismissals (M5); B9: and hands on linked copies
     expect(await readState(app)).toEqual({ on: true, seq: 3, counts: { open: 2, blocking: 1 }, why: null, wakesMaws: false });
 
     replaceStore('done-current', 'after'); // t1 done
-    expect(await ask(app, 'taskBoard.closed')).toEqual({ ok: true, board: printed('list', '--closed', '--json'), files: true, defers: true, dismisses: true });
+    expect(await ask(app, 'taskBoard.closed')).toEqual({ ok: true, board: printed('list', '--closed', '--json'), files: true, defers: true, dismisses: true, links: true });
     expect(await ask(app, 'taskBoard.closed')).toMatchObject({ ok: true, board: { seq: 4, tasks: [{ id: 't1', state: 'done' }] } });
     const shown = printed('show', 't1', '--json') as { seq: number; set: number; task: unknown };
-    expect(await ask(app, 'taskBoard.task', { task: 't1' })).toEqual({ ok: true, seq: shown.seq, task: shown.task, set: shown.set, files: true, defers: true, dismisses: true }); // B6: the reader's set beside the task; B7: files; B8: deferrals
+    expect(await ask(app, 'taskBoard.task', { task: 't1' })).toEqual({ ok: true, seq: shown.seq, task: shown.task, set: shown.set, files: true, defers: true, dismisses: true, links: true }); // B6: the reader's set beside the task; B7: files; B8: deferrals; B9: linked copies
     expect(await ask(app, 'taskBoard.task', { task: 't9' })).toEqual({ ok: true, task: null });
     expect(await ask(app, 'taskBoard.task', { task: '../t1' })).toEqual({ ok: true, task: null }); // no task's form: nothing run
     expect(boardRuns().map((call) => call.argv.join(' '))).not.toContain('task show ../t1 --json');
