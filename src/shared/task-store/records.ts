@@ -14,6 +14,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { isJsonObject, isStoreBytes, STORE_KINDS, STORE_RECORD_MAX_FILES, type StoreBytes, type StoreNotice, type StoreRecord, type StoreStub } from 'org-protocol';
 import { BoardLinkSchema, isFileId, isTaskId, setTakesDefer, setTakesLinks } from '@shared/task-board/model';
+import type { TaskBody } from './body';
 
 export const TASK_KIND = STORE_KINDS.task;
 /**
@@ -28,8 +29,8 @@ export const TASK_FILES_SET = 7;
 /** What a notice's line and a stub's title are cut to (`isStoreNotice`, `isStoreStub`): UTF-16 units. */
 const LINE_MAX = 240;
 
-/** A record's body: the task as the reader printed it, and whether this machine's MAWS is set to start a session it runs. */
-export type TaskBody = { v: 1; task: Record<string, unknown>; wakesMaws: boolean };
+// A record's body, declared where a browser-only reader of a copy takes it without Node (./body.ts)
+export type { TaskBody } from './body';
 
 /** What the kind itself reads of a printed task (T3 to T5). */
 export type StoreTask = {
