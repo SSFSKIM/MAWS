@@ -3,7 +3,7 @@
 // lane is not the held one is the session leaving and arriving, so the listing under its old lane is withdrawn, once,
 // and what notify keeps of it forgotten, by `gone`'s own path. A member whose project is a declared channel's id
 // (Interfaces §D): not held, by the same path.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SessionReport } from '../../../src/endpoint/listings';
 import { Members } from '../../../src/endpoint/rl10/members';
 
@@ -257,9 +257,9 @@ describe('a member whose project is a declared channel’s id', () => {
     expect(m.members.handedOff(target)).toBe(true);
     // the app session placed as the join places it, so its next engine session is handed off too
     expect(m.members.handedOff({ lane: 'B', session: S2, appSessionId: APP })).toBe(true);
-    // ticket 851 (the prestart panel, scalpel-4#6): told at its sight, held early while the host is asked, then as before
+    // ticket 851 (the prestart panel, scalpel-4#6, and its Decision Log 21): held early while the host is asked, nothing
+    // any reading rests on moving at its sight, then as before
     expect(told).toEqual([
-      { lane: 'B', session: S1, appSessionId: '' },
       { lane: 'B', session: S1, appSessionId: '' },
       { lane: 'B', session: S1, appSessionId: APP },
     ]);
@@ -284,15 +284,20 @@ describe('a member whose project is a declared channel’s id', () => {
     }
   });
 
-  it('hands a first lane B record off and tells authorization before anything it awaits', async () => {
+  // ticket 851's panel (Decision Log 21): a first lane B record is held early while the engine host is asked whether it is
+  // a hidden prestart's, its spawner's bridge standing; the refusal hands it off once that hold settles
+  it('hands a first lane B record off and tells authorization once its early hold settles, before anything the refusal awaits', async () => {
     let open!: () => void;
     const withdrawing = new Promise<void>((resolve) => (open = resolve));
     const m = machine({ [S1]: APP }, { before: [S1], withdrawing });
     const told: unknown[] = [];
     m.members.onChange((changed) => void told.push(changed));
     const refused = m.members.member(memberFrame(S1, 'B', { project: C }));
-    expect(told).toEqual([{ lane: 'B', session: S1, appSessionId: '' }]);
+    expect(told).toEqual([]);
+    expect(m.members.handedOff({ lane: 'B', session: S1, appSessionId: APP })).toBe(false);
+    await vi.waitFor(() => expect(told).toContainEqual({ lane: 'B', session: S1, appSessionId: '' }));
     expect(m.members.handedOff({ lane: 'B', session: S1, appSessionId: APP })).toBe(true);
+    expect(m.withdrawn).toEqual([]);
     open();
     await refused;
     expect(m.withdrawn).toEqual([S1]);
