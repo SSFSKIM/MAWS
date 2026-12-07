@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PRESS_ENDS, PRESS_REFUSALS, type PressFate, type StoreRead } from 'org-protocol';
 import type { SheetLine, SheetModel, SheetQuestion } from '@shared/sheet/model';
+import { sheetTakes } from '@shared/sheet/store-host';
 import { pressLinesOf, pressUploadName, questionBody, sheetOfRecord, type QuestionBody } from '@shared/sheet/store';
 import type { QuestionDraft } from '@shared/sheet/words';
 import type { PartCopy, StorePress } from '@shared/store-host/host';
@@ -55,6 +56,7 @@ function queuedOn(model: SheetModel, line: SheetLine): SheetModel {
 // The surface: the memory kept outside the sheet, as a consumer keeps it, and what the host's copy and presses give
 let redrawn: (() => void) | null = null;
 const kept: { memory: SheetMemory } = { memory: EMPTY_MEMORY }; // the memory as the surface last kept it
+const hrefOf = (session: string) => `/machines/${STUDIO.ref}/s/${session}`;
 function Surface(props: { read: Pick<StoreRead, 'envelope' | 'body'>; presses: readonly StorePress<SheetLine>[]; host: FixtureStoreSheetHost; copy: PartCopy; memory: SheetMemory }) {
   const [memory, setMemory] = useState(props.memory);
   useEffect(() => {
@@ -62,7 +64,7 @@ function Surface(props: { read: Pick<StoreRead, 'envelope' | 'body'>; presses: r
   }, [memory]);
   const copied = sheetOfRecord(props.read, props.presses);
   if (copied?.is !== 'sheet') throw new Error('the record is no sheet');
-  return <SessionSheet model={copied.model} tooLarge={copied.tooLarge} shown={copied.shown} settling={copied.settling} presses={props.presses} memory={memory} onMemory={setMemory} host={props.host} machine={STUDIO} copy={props.copy} live />;
+  return <SessionSheet model={copied.model} tooLarge={copied.tooLarge} shown={copied.shown} settling={copied.settling} presses={props.presses} memory={memory} onMemory={setMemory} host={props.host} machine={STUDIO} copy={props.copy} sheetHref={hrefOf} live />;
 }
 
 /** Mounts a store's sheet over the body `body()` gives at each redraw, with the host's presses as they stand then (a new
@@ -230,6 +232,18 @@ describe('Take back (clause 11)', () => {
     expect(within(cardOf('q1')).getByText('Passkeys')).toBeTruthy();
   });
 
+  it('of a dismissal the copy hides whose retract’s arrival is not known, reads so on the row and sends that press again, never a second', async () => {
+    const model = pinModel('stopped-queue', 'before')!; // q2 hidden under page-1601d002
+    const host = mount(() => bodyOf(model), { host: storeSheetHost({ outcome: () => ({ unknown: 'press-unknown-02', retry: () => new Promise(() => {}) }) }) });
+    const row = () => document.querySelector<HTMLElement>('[data-sheet-hidden="q2"]')!;
+    await press(row(), 'Take back');
+    expect(row().textContent).toContain(W.notKnown);
+    expect(button(row(), 'Take back')).toBeNull();
+    await press(row(), 'Send again');
+    expect(host.fixture.agained).toEqual(['press-unknown-02']);
+    expect(host.pressed).toHaveLength(1);
+  });
+
   it('of a dismissal the copy hides, is a retract of its key', async () => {
     const model = pinModel('stopped-queue', 'before')!; // q2 hidden under page-1601d002
     const host = mount(() => bodyOf(model));
@@ -363,15 +377,29 @@ describe('a press that appended nothing (clause 11, KS12)', () => {
     expect(notes()).toEqual(words === null ? [] : [words]);
   });
 
-  it('keeps the answer on its note where the press fell back after its question left the sheet', async () => {
+  it('keeps the answer on its note, under its question’s header, where the copy without the question is read before the press’s fell-back receipt', async () => {
     let model = TWO;
     const host = mount(() => bodyOf(model), { memory: drafted([[CLASH, pick(CLASH)]]) });
     await press(document.body, 'Send 1 answer');
-    model = sheetOf([NOTICES, FIXTURE]); // q4 withdrawn
-    host.fixture.fate(answered(host, 0, {}, { sheet: 'fell-back', fallback: { why: 'asked' } }));
+    model = sheetOf([NOTICES, FIXTURE]); // q4 withdrawn, read first
     await settle();
+    expect(document.querySelector('[data-sheet-question="q4"]')).toBeNull();
+    host.fixture.fate(answered(host, 0, {}, { sheet: 'fell-back', fallback: { why: 'asked' } })); // the receipt, on a later read
     await settle();
     expect(notes()).toEqual([`${W.notApplied['fell-back']}Clash rule → ${CLASH.options[0]!.label}`]);
+    expect(document.querySelector('[data-sheet-successor]')).toBeNull(); // the receipt names no successor: nothing to open
+  });
+
+  it('links the session the conversation moved on to where the fell-back receipt names it', async () => {
+    const successor = '5eed0000-0000-4000-8000-0000000000ab';
+    const host = mount(() => bodyOf(TWO), { memory: drafted([[CLASH, pick(CLASH)]]) });
+    await press(document.body, 'Send 1 answer');
+    host.fixture.fate(answered(host, 0, {}, { sheet: 'fell-back', fallback: { why: 'today', successor } }));
+    await settle();
+    expect(notes()).toEqual([`${W.notApplied['fell-back']}${W.movedOn}`]);
+    const link = document.querySelector<HTMLAnchorElement>('[data-sheet-successor]')!;
+    expect(link.getAttribute('href')).toBe(hrefOf(successor));
+    expect(link.textContent).toBe(W.movedOn);
   });
 });
 
@@ -406,13 +434,42 @@ describe('a page that did not make the press (clause 14 on a sheet, S7)', () => 
   });
 });
 
+describe('a verdict of a press this page did not make, read from itself (M4)', () => {
+  it('marks a question whose answer another page sent stale, once: the person’s edit clears the mark and it does not come back', async () => {
+    const host = storeSheetHost();
+    host.fixture.view({ fate: { key: 'press-0096', state: 'answered', at: AT, receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'desk-0096a001': { verdict: 'stale', kind: 'answer', at: AT, id: 'q4', current: 2 } } }, kind: 'question', record: TWO.session, recorded: AT });
+    const revised = sheetOf([{ ...CLASH, revision: 2, handle: 'q4@2' }, NOTICES, FIXTURE]); // the page opens on the newer revision
+    mount(() => bodyOf(revised), { host });
+    expect(within(cardOf('q4')).getByText(SHEET_WORDS.stale)).toBeTruthy();
+    fireEvent.click(within(cardOf('q4')).getByRole('radio', { name: new RegExp(`^${CLASH.options[1]!.label}`) }));
+    await settle();
+    await settle();
+    expect(within(cardOf('q4')).queryByText(SHEET_WORDS.stale)).toBeNull();
+    expect(kept.memory.acts).toEqual([]);
+  });
+
+  it('draws an applied line the copy shows open with no queue yet as updating where the host holds no lines, with no answer to offer', async () => {
+    const host = storeSheetHost();
+    host.fixture.view({ fate: { key: 'press-0095', state: 'answered', at: AT, receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'desk-0095a001': { verdict: 'applied', kind: 'answer', at: AT, id: 'q4' } } }, kind: 'question', record: TWO.session, recorded: AT }, null);
+    mount(() => bodyOf(TWO), { host, memory: drafted([[CLASH, pick(CLASH)]]) });
+    const q4 = cardOf('q4');
+    expect(within(q4).getByText(W.appliedUpdating('studio'))).toBeTruthy();
+    expect(within(q4).queryByRole('radio')).toBeNull();
+    expect(within(q4).queryByRole('textbox')).toBeNull();
+    expect(button(q4, 'Take back')).toBeNull();
+    expect(button(q4, 'Edit')).toBeNull();
+    expect(sendButton().textContent).toBe('Send'); // the draft it stands over is not sent
+  });
+});
+
 describe('what a part takes (clause 11, S14)', () => {
   const offers = async (part: PartCopy) => {
     const model = pinModel('answer-applied', 'before')!;
     const host = mount(() => bodyOf(model), { copy: part, memory: drafted([[model.open[1]!, pick(model.open[1]!)]]) });
     const image = new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' });
     fireEvent.paste(within(cardOf('q2')).getByRole('textbox'), { clipboardData: { files: [image], types: ['Files'] } });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // a part that takes a press uploads the picture; one that takes none refuses the paste before anything is read
+    if (sheetTakes(part).takes) await waitFor(() => expect(host.images).toHaveLength(1));
     await settle();
     const found = { send: screen.queryByRole('button', { name: /^Send/ }) !== null, dismiss: button(cardOf('q2'), 'Dismiss') !== null, takeBack: button(cardOf('q1'), 'Take back') !== null, paste: host.images.length > 0 };
     cleanup();

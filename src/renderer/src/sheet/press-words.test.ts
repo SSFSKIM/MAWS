@@ -64,6 +64,14 @@ describe('cardPresses', () => {
     expect(drawn([handed, decided]).get('q2')).toMatchObject({ takeBack: true });
   });
 
+  it('draws an applied line the copy shows open with no queue as updating, with its words where the host holds them and none where it holds no lines (M4)', () => {
+    const applied = (lines: SheetLine[] | null) => press(receipt({ sheet: 'appended', lines: 1 }, { 'desk-0001': { verdict: 'applied', kind: 'answer', at, id: 'q2' } }), lines);
+    const settling = new Map([['q2', 'applied' as const]]);
+    expect(drawn([applied([Q2])], settling).get('q2')).toEqual({ key: 'desk-0001', answer: { picks: ['Yes'], text: 'and soon' }, words: W.appliedUpdating('studio'), takeBack: false, edit: false, again: null });
+    expect(drawn([applied(null)], settling).get('q2')).toEqual({ key: 'desk-0001', answer: null, words: W.appliedUpdating('studio'), takeBack: false, edit: false, again: null });
+    expect(drawn([], settling).has('q2')).toBe(false); // nothing of the line is known
+  });
+
   it('leaves an Edit’s answer standing over the queued one its retract targets (M4)', () => {
     const edit = press({ state: 'waiting' }, [retract('desk-0003', 'page-0201a001'), answer('desk-0004', 'q1', ['Passkeys'])]);
     expect(drawn([edit]).get('q1')).toMatchObject({ key: 'desk-0004', answer: { picks: ['Passkeys'], text: '' }, words: W.waitingFor('studio'), takeBack: true });

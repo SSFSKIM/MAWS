@@ -396,7 +396,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
       )}
       {pressed !== null ? (
         <>
-          {pressed.answer === 'dismiss' ? <DismissedAnswer /> : <QueuedAnswer picks={pressed.answer.picks} text={pressed.answer.text} />}
+          {pressed.answer === 'dismiss' ? <DismissedAnswer /> : pressed.answer !== null && <QueuedAnswer picks={pressed.answer.picks} text={pressed.answer.text} />}
           <div className="flex flex-wrap items-center justify-end gap-2" data-sheet-press="">
             <p className="m-0 basis-full text-ui-sm text-fg-muted">{pressed.words}</p>
             {pressed.again !== null && takes && (

@@ -33,7 +33,7 @@ const W = SHEET_WORDS.store;
  *  the press Send again names. */
 export type CardPress = {
   key: string;
-  answer: { picks: readonly string[]; text: string } | 'dismiss';
+  answer: { picks: readonly string[]; text: string } | 'dismiss' | null; // null: a line whose words this page does not hold
   words: string;
   takeBack: boolean;
   edit: boolean;
@@ -67,10 +67,11 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
   const open = new Map(model.open.map((question) => [question.id, question]));
   for (const [id, verdict] of settling) {
     const queued = open.get(id)?.queued;
-    // the copy's queued line, else (a copy older than the line's queueing) the applied line a press holds
-    const line = queued === undefined ? appliedLine(model.session, presses, id) : undefined;
-    if (queued === undefined && line === undefined) continue; // nothing of the line is drawn to say it of
-    const drawn = queued === undefined ? { key: line!.key, answer: answerOf(line!) } : { key: queued.key, answer: { picks: queued.picks, text: queued.text } };
+    // the copy's queued line, else (a copy older than the line's queueing) the applied verdict a press holds, with its
+    // line where the host holds it (a press another page made holds none once answered: the card says it updates all the same)
+    const applied = queued === undefined ? appliedVerdict(model.session, presses, id) : undefined;
+    if (queued === undefined && applied === undefined) continue; // nothing of the line is known to say it of
+    const drawn = queued === undefined ? { key: applied!.key, answer: applied!.line === undefined ? null : answerOf(applied!.line) } : { key: queued.key, answer: { picks: queued.picks, text: queued.text } };
     cards.set(id, { ...drawn, words: verdict === 'applied' ? W.appliedUpdating(mac) : W.updatingFrom(mac), takeBack: false, edit: false, again: null });
   }
   for (const press of presses) {
@@ -101,14 +102,29 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
   return cards;
 }
 
-/** An answer or a dismissal of question `id` the presses hold whose verdict is `applied`. */
-function appliedLine(session: string, presses: readonly StorePress<SheetLine>[], id: string): SheetLine | undefined {
+/** The key of a line the presses hold an `applied` verdict for that names question `id`, with the line where the host
+ *  holds it. */
+function appliedVerdict(session: string, presses: readonly StorePress<SheetLine>[], id: string): { key: string; line?: SheetLine } | undefined {
   for (const { record, standing, lines } of presses) {
     if (record !== session || standing.state !== 'answered' || !('verdicts' in standing)) continue;
-    const line = lines?.find((entry) => entry.kind !== 'retract' && entry.id === id && Object.hasOwn(standing.verdicts, entry.key) && standing.verdicts[entry.key]?.verdict === 'applied');
-    if (line !== undefined) return line;
+    const key = Object.keys(standing.verdicts).find((line) => standing.verdicts[line]?.verdict === 'applied' && standing.verdicts[line]?.id === id);
+    if (key !== undefined) return { key, line: lines?.find((entry) => entry.key === key) };
   }
   return undefined;
+}
+
+/**
+ * The question each key a retract may name stands on, in one order wherever it is read (a retract's act as it is sent,
+ * and a too-late verdict's note on a page that did not send it, so that both name the same question): an answer or a
+ * dismissal this sheet's presses carry, handed or appended before the copy lists it; a queued answer's; a queued
+ * dismissal's. A later source stands over an earlier one. A Map: a key named `__proto__` is a valid inbox key.
+ */
+export function targetsOf(model: Pick<SheetModel, 'session' | 'open' | 'hidden'>, presses: readonly StorePress<SheetLine>[]): Map<string, string> {
+  const targets = new Map<string, string>();
+  for (const press of presses) for (const line of press.lines ?? []) if (press.record === model.session && line.kind !== 'retract' && line.id !== undefined) targets.set(line.key, line.id);
+  for (const question of model.open) if (question.queued) targets.set(question.queued.key, question.id);
+  for (const hidden of model.hidden) targets.set(hidden.key, hidden.id);
+  return targets;
 }
 
 /** The targets of this sheet's retract lines still out (their press waiting, handed or of unknown arrival, or appended

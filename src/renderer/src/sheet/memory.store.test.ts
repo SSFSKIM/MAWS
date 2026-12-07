@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
 import type { PressStanding, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
-import { EMPTY_MEMORY, closeStoreNote, endPresses, notesOfVerdicts, reconcile, reconcileStore, startSend, type SheetMemory } from './memory';
+import { EMPTY_MEMORY, closeStoreNote, editDraft, endPresses, foldVerdicts, reconcile, reconcileStore, startSend, withHeaders, type SheetMemory } from './memory';
 import { CLASH, FIXTURE, NOTICES, sheetOf } from './test-support/questions';
 
 const NA = SHEET_WORDS.store.notApplied;
@@ -23,13 +23,13 @@ const pressOf = (standing: PressStanding, lines: SheetLine[] | null = LINES): St
 const ended = (fields: Record<string, unknown>) => ({ key: 'press-1', state: 'answered', at: AT, ...fields }) as PressStanding;
 
 describe('endPresses', () => {
-  it('ends each act of a press refused, its draft kept: one note for the Send, and one of its own where the question is gone, with its header', () => {
+  it('ends each act of a press refused, its draft kept: one note for the Send, and one of its own where the question is gone', () => {
     const gone: SheetModel = { ...MODEL, open: MODEL.open.filter((question) => question.id !== 'q7') };
     const memory = sent();
     const next = endPresses(memory, gone, [pressOf(ended({ refusal: 'read-only' }))], 'studio');
     expect(next.acts.map((act) => [act.key, act.state, act.note, act.draft !== null, act.header ?? null])).toEqual([
       ['desk-0001', 'failed', NA['read-only']('studio'), false, null],
-      ['desk-0003', 'failed', NA['read-only']('studio'), true, 'Fixture'],
+      ['desk-0003', 'failed', NA['read-only']('studio'), true, null], // its header is `withHeaders`'s to keep
     ]);
     expect([...next.drafts.keys()]).toEqual(['q4', 'q5', 'q7']);
     expect(endPresses(next, gone, [pressOf(ended({ refusal: 'read-only' }))], 'studio')).toBe(next);
@@ -46,27 +46,57 @@ describe('endPresses', () => {
   });
 });
 
-describe('notesOfVerdicts', () => {
-  const verdicts = ended({
-    receipt: { sheet: 'appended', lines: 4 },
-    verdicts: {
-      'desk-0101': { verdict: 'closed', kind: 'answer', at: AT, id: 'q9', how: 'answered' },
-      'desk-0102': { verdict: 'too-late', kind: 'retract', at: AT, target: 'desk-0001' },
-      'desk-0103': { verdict: 'applied', kind: 'answer', at: AT, id: 'q8' },
-      'desk-0104': { verdict: 'retracted', kind: 'answer', at: AT, id: 'q6' },
-    },
-  });
+describe('foldVerdicts', () => {
+  // what `sheetOfRecord` puts in the model's `sent` from the presses' verdicts
+  const verdicts: SheetModel = {
+    ...MODEL,
+    sent: [
+      { key: 'desk-0101', verdict: 'closed', kind: 'answer', at: AT, id: 'q9', how: 'answered', state: 'closed' },
+      { key: 'desk-0102', verdict: 'too-late', kind: 'retract', at: AT, target: 'desk-0001', state: 'too-late' },
+      { key: 'desk-0103', verdict: 'applied', kind: 'answer', at: AT, id: 'q8', state: 'accepted' },
+      { key: 'desk-0104', verdict: 'retracted', kind: 'answer', at: AT, id: 'q6', state: 'retracted' },
+      { key: 'desk-0105', verdict: 'stale', kind: 'answer', at: AT, id: 'q5', current: 2, state: 'stale' },
+    ],
+  };
+  const handed = pressOf({ state: 'handed' }, [answer('desk-0001', 'q4')]);
 
-  it('notes a closed and a too-late verdict no act holds, once, and nothing else; a closed note stays closed', () => {
-    const next = notesOfVerdicts(EMPTY_MEMORY, MODEL, [pressOf(verdicts, null), pressOf({ state: 'handed' }, [answer('desk-0001', 'q4')])], 'studio', 0);
+  it('makes a closed note, a too-late note naming the question its target stands on, and a listed question’s stale mark, once each, and nothing else', () => {
+    const next = foldVerdicts(EMPTY_MEMORY, verdicts, [handed], 'studio', 0);
     expect(next.acts.map((act) => [act.key, act.state, act.id, act.note])).toEqual([
       ['desk-0101', 'closed', 'q9', NA.closed('studio')],
       ['desk-0102', 'too-late', 'q4', SHEET_WORDS.notes.tooLate('q4')],
+      ['desk-0105', 'stale', 'q5', null],
     ]);
-    expect(notesOfVerdicts(next, MODEL, [pressOf(verdicts, null)], 'studio', 0)).toBe(next);
+    expect(foldVerdicts(next, verdicts, [handed], 'studio', 0)).toBe(next);
+    // closed by the person, or cleared by an edit, it is not made again
     const closed = closeStoreNote(next, 'desk-0101');
-    expect(notesOfVerdicts(closed, MODEL, [pressOf(verdicts, null)], 'studio', 0)).toBe(closed);
-    expect(reconcileStore(closed, MODEL, [pressOf(verdicts, null)], 'studio', 0).acts.map((act) => act.key)).toEqual(['desk-0102']);
+    const edited = editDraft(closed, NOTICES, { revision: 1, picks: ['Tidal restrictions'], text: '', images: [] });
+    expect(edited.acts.map((act) => act.key)).toEqual(['desk-0102']);
+    expect(foldVerdicts(edited, verdicts, [handed], 'studio', 0)).toBe(edited);
+  });
+
+  it('folds a verdict an act of this memory holds through `reconcile` alone, and does not make it anew once that act is cleared', () => {
+    const mine = { ...sent(), acts: sent().acts.map((act) => (act.key === 'desk-0002' ? { ...act, key: 'desk-0105' } : act)) };
+    const once = reconcileStore(mine, verdicts, [], 'studio', 0);
+    expect(once.acts.filter((act) => act.key === 'desk-0105').map((act) => [act.state, act.draft !== null])).toEqual([['stale', true]]);
+    const edited = editDraft(once, NOTICES, { revision: 1, picks: ['Bank holiday service'], text: '', images: [] });
+    expect(reconcileStore(edited, verdicts, [], 'studio', 0).acts.some((act) => act.key === 'desk-0105')).toBe(false);
+  });
+
+  it('names a too-late Take back as another page’s where no source holds its target', () => {
+    expect(foldVerdicts(EMPTY_MEMORY, verdicts, [], 'studio', 0).acts.find((act) => act.key === 'desk-0102')?.note).toBe(NA.tooLateElsewhere);
+  });
+});
+
+describe('withHeaders', () => {
+  it('keeps on each act the header of the question it names while the sheet draws it, which outlasts the question', () => {
+    const memory = sent();
+    const kept = withHeaders(memory);
+    expect(kept.acts.map((act) => act.header ?? null)).toEqual([null, null, 'Fixture']);
+    expect(withHeaders(kept)).toBe(kept);
+    const gone = reconcile(kept, { ...MODEL, open: MODEL.open.filter((question) => question.id !== 'q7') }, { mac: 'studio' });
+    expect(gone.headers.has('q7')).toBe(false);
+    expect(gone.acts.find((act) => act.id === 'q7')?.header).toBe('Fixture');
   });
 });
 

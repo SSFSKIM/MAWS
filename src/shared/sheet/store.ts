@@ -16,6 +16,7 @@ import {
   isSheetSession,
   SheetImageTypeSchema,
   SheetQuestionSchema,
+  SheetSentSchema,
   SheetSessionIdSchema,
   type SheetBody,
   type SheetImageType,
@@ -23,10 +24,11 @@ import {
   type SheetModel,
   type SheetQuestion,
   type SheetReference,
+  type SheetSent,
   type SheetSummary,
 } from './model';
 import { pressLineError, summaryOf as modelSummary } from './read';
-import { sentOfVerdicts, type SheetShown } from './store-host';
+import type { SheetShown } from './store-host';
 import { SEND_MAX_LINES } from './words';
 import { modelOfView, NEUTRAL_DOOR, SheetViewItemSchema, SheetViewPageSchema, viewItems, withdrawnOf, type SheetTooLarge, type SheetViewItem, type SheetWithdrawn } from './view';
 
@@ -34,7 +36,7 @@ export const QUESTION_KIND = 'question'; // STORE_KINDS.question
 /** The revision of what a record holds. In the stamp, so a change of the body's shape reaches a machine that synced before it. */
 export const QUESTION_PROJECTION = 1;
 /** The sheet's set a door must know to take a press: the components' own (`./store-host.ts`, H7's `sheetTakes`). */
-export { QUESTION_DOOR_SET, sentOfVerdicts } from './store-host';
+export { QUESTION_DOOR_SET } from './store-host';
 
 /** A notice's line: at most this many UTF-16 units (the envelope's guard, `isStoreNotice`). */
 const LINE_MAX = 240;
@@ -285,6 +287,24 @@ export function questionPressError(press: Press): string | null {
 // press and a copy"; S16, S18): a record of the kind as the sheet's components read it, a Send as a press signs it, an
 // overview's row, the records an address names, and a reference's bytes as the viewer takes them. A host runs these;
 // a component imports this module for a type alone.
+
+/**
+ * M4. Each line's verdict the presses hold (`fate.verdicts`, by line key), as the model's `sent` entry: the verdict's own
+ * fields with the line's key, `applied` as `accepted` and any other under its own name, through `SheetSentSchema`; one
+ * that does not parse is left out.
+ */
+export function sentOfVerdicts(presses: readonly StorePress<SheetLine>[]): SheetSent[] {
+  const sent: SheetSent[] = [];
+  for (const { standing } of presses) {
+    if (standing.state !== 'answered' || !('verdicts' in standing)) continue;
+    for (const [key, verdict] of Object.entries(standing.verdicts)) {
+      if (typeof verdict.verdict !== 'string') continue;
+      const read = SheetSentSchema.safeParse({ ...verdict, key, state: verdict.verdict === 'applied' ? 'accepted' : verdict.verdict });
+      if (read.success) sent.push(read.data);
+    }
+  }
+  return sent;
+}
 
 /** One record of kind `question` as the components read it. `session` is the envelope's id, `keeper` the envelope's
  *  `whose.session`, both there for a stub too. */

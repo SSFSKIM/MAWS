@@ -43,7 +43,7 @@ import { attach, closeNote, closeStoreNote, editDraft, putOfPressed, reconcile, 
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
 import { OutcomeCard, WithdrawnCard, movedAway } from './OutcomeCard';
 import { CopyAge } from './CopyAge';
-import { behindLine, cardPresses, hiddenSettling, retractsOut, standsOver } from './press-words';
+import { behindLine, cardPresses, hiddenSettling, retractsOut, standsOver, targetsOf } from './press-words';
 import { QuestionCard } from './QuestionCard';
 
 export interface SessionSheetProps {
@@ -62,6 +62,7 @@ export interface SessionSheetProps {
   copy?: PartCopy; // what the part's copy says of itself (KS3, S14)
   shown?: SheetShown; // what the sheet drew of the body the model was made from, handed back with a Send (S16)
   settling?: ReadonlyMap<string, 'applied' | 'other'>; // by question id: a verdict the copy does not show yet (KS11)
+  sheetHref?: (session: string) => string; // the address of another sheet of the machine, by its id (S18): a note's link to the session a conversation moved on to; absent: no link
   inView?: boolean; // C9's E11: false while the surface stays mounted unseen, which unmounts each running preview; absent: in view
 }
 
@@ -84,7 +85,7 @@ function useMinute(active: boolean): number {
   return now;
 }
 
-export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, machine, presses = NO_PRESSES, copy, shown, settling = NONE_SETTLING, inView = true }: SessionSheetProps) {
+export function SessionSheet({ model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, machine, presses = NO_PRESSES, copy, shown, settling = NONE_SETTLING, sheetHref, inView = true }: SessionSheetProps) {
   const root = useRef<HTMLElement>(null);
   const store = 'press' in host ? host : null;
   const door = 'press' in host ? null : host;
@@ -95,6 +96,8 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
   const pressed = door === null ? cardPresses(model, { presses, settling, mac, live }) : null;
   const hiddenWords = door === null ? hiddenSettling(model, settling, mac) : null;
   const retracting = door === null ? retractsOut(model.session, presses) : null;
+  // a retract of a hidden dismissal whose arrival is not known: the press Send again sends (KS6), else null
+  const retractUnknown = (key: string): string | null => retracting?.get(key) ?? null;
   const stored = store !== null;
   useEffect(() => {
     const fold = (current: SheetMemory) => (stored ? reconcileStore(current, model, presses, mac) : reconcile(current, model));
@@ -224,6 +227,11 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
               <span className="min-w-0 flex-1">
                 {act.note}
                 <SentAnswer act={goneAct(act)} />
+                {door === null && act.successor !== undefined && sheetHref !== undefined && (
+                  <a href={sheetHref(act.successor)} data-sheet-successor={act.successor} className="block text-ui-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2">
+                    {S.movedOn}
+                  </a>
+                )}
               </span>
               <NamedGlyph label={SHEET_WORDS.closeNote} onClick={() => onMemory((current) => (door === null ? closeStoreNote : closeNote)(current, act.key))} className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
                 <CloseIcon />
@@ -273,7 +281,12 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
                 →
               </span>
               <span className="shrink-0">{SHEET_WORDS.dismissed}</span>
-              <span className="min-w-0 flex-1 text-fg-faint">{hiddenWords?.get(hidden.id) ?? SHEET_WORDS.queuedWord}</span>
+              <span className="min-w-0 flex-1 text-fg-faint">{hiddenWords?.get(hidden.id) ?? (retractUnknown(hidden.key) !== null ? S.notKnown : SHEET_WORDS.queuedWord)}</span>
+              {takes.takes && retractUnknown(hidden.key) !== null && (
+                <button type="button" onClick={() => again(retractUnknown(hidden.key)!)} className={QUIET}>
+                  {SHEET_WORDS.sendAgain}
+                </button>
+              )}
               {takes.takes && !hiddenWords?.has(hidden.id) && !retracting?.has(hidden.key) && (
                 <button type="button" disabled={!free || awaiting.has(hidden.id)} onClick={() => retract(hidden.key)} className={QUIET}>
                   {SHEET_WORDS.takeBack}
@@ -320,15 +333,4 @@ function SentAnswer({ act }: { act: SentAct | null }) {
       {draft !== null && draft.picks.length > 0 && draft.text.trim() !== '' && <span className="block whitespace-pre-wrap">{draft.text}</span>}
     </span>
   );
-}
-
-// The question each key a retract may name stands on: a queued answer's, a queued dismissal's, and on a store's host an
-// answer or a dismissal its presses carry, handed or appended before the copy lists it.
-// A Map: a key named `__proto__` is a valid inbox key, kept as its own.
-function targetsOf(model: SheetModel, presses: readonly StorePress<SheetLine>[]): Map<string, string> {
-  const targets = new Map<string, string>();
-  for (const press of presses) for (const line of press.lines ?? []) if (press.record === model.session && line.kind !== 'retract' && line.id !== undefined) targets.set(line.key, line.id);
-  for (const question of model.open) if (question.queued) targets.set(question.queued.key, question.id);
-  for (const hidden of model.hidden) targets.set(hidden.key, hidden.id);
-  return targets;
 }

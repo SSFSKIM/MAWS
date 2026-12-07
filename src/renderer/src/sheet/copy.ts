@@ -111,6 +111,7 @@ export const SHEET_WORDS = {
     takeBackAll: (n: number) => `This was sent with ${plural(n - 1, 'other answer', 'other answers')}, which ${n === 2 ? 'goes' : 'go'} back with it.`,
     takeBackAllConfirm: 'Take back all', // own
     keepSent: 'Keep', // own: leaves the Send as it waits
+    movedOn: 'Open the sheet it moved to', // own (H4's table: the successor linked only where the `fell-back` receipt names it)
     // KS12, H4's table: a line appended to a running session whose last start's step cannot apply a press's line
     startWait: (mac: string) => `Queued · waits for this session’s next start on ${mac}.`,
     // KS12: why a Send was not applied, as a note at the sheet's head
