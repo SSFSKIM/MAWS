@@ -4,7 +4,9 @@
 //   writes-lost   the config home on a small filesystem filled after initialize, so the turn's transcript lines and the
 //                 run's ~/.claude.json writes fail with ENOSPC: does `system/session_writes_lost` arrive after the last
 //                 result, as the run exits 0? Once ended as MAWS ends a session (end_session), once by closing stdin.
-//                 Needs E337_FULL_DIR, a size-capped filesystem the runner mounted for it (a tmpfs of a few MiB).
+//                 Needs E337_FULL_DIR, a filesystem of its own the runner mounted for it (a tmpfs of a few MiB, e.g.
+//                 `sudo mount -t tmpfs -o size=8m tmpfs <mount>`): the arm refuses a directory that is not its own mount
+//                 or whose filesystem is over FULL_CAP, and never writes more than FULL_CAP itself.
 //   placed        a mod that calls `$.ui.place` at session start and at each turn's end, with MAWS's surface attached:
 //                 does `system/ui_placed` arrive, and what does the mod's call answer?
 //   floor         MAWS's own built-in mod (mods/maws-tell) on the engine PROBE_ENGINE names: does it load, register its
@@ -16,7 +18,8 @@
 import {launch,scratchRun,removeRun,initPayload,success,check,endAsStop,delay,ENGINE_VERSION,join,writeFileSync,mkdirSync,existsSync} from './p1-common.mjs';
 import {scratch} from '../../harness.mjs';
 import {startStubApi,textTurn} from '../../stub-api.mjs';
-import {mkdtempSync,openSync,writeSync,closeSync,rmSync,realpathSync,readdirSync,statSync} from 'node:fs';
+import {mkdtempSync,openSync,writeSync,closeSync,rmSync,realpathSync,readdirSync,statSync,statfsSync} from 'node:fs';
+import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const PROVENANCE={child:'P5-E337',pin:'e2fcc4202740061d249ed8cbc829ca08a6abfe55',document:'docs/doperpowers/plans/2026-10-27-p5-org.md',ticket:'board ticket 1115',findings:'spikes/protocol-probe/findings-p5-e337-engine.txt',spike:'normal-use frames of 2.1.337 no recording held',api:'stub-api.mjs (nothing spent)',engineVersion:ENGINE_VERSION};
@@ -42,20 +45,33 @@ function fullRun(label,fullDir){
  return {root,home,cwd,debugFile:join(root,'debug.log')};
 }
 
-// Writes zeros into one file until the filesystem refuses (ENOSPC or EDQUOT); answers what was written.
+// The arm fills whatever filesystem E337_FULL_DIR is on: were the runner's tmpfs not mounted over an existing directory,
+// that would be the machine's own volume. So the directory must be its own mount (a device other than its parent's) on
+// a filesystem of at most FULL_CAP in all, and fill() stops at FULL_CAP whatever the filesystem said of its size.
+const FULL_CAP=64*1024*1024;
+function fullDirOf(dir){
+ if(!dir||!existsSync(dir))throw new Error('writes-lost needs E337_FULL_DIR, a size-capped filesystem mounted for the run');
+ const real=realpathSync(dir);
+ if(real===dirname(real)||statSync(real).dev===statSync(dirname(real)).dev)throw new Error(`writes-lost refuses E337_FULL_DIR=${real}: it is not a mount of its own, so filling it would fill the volume it is on`);
+ const {blocks,bsize}=statfsSync(real);
+ if(blocks*bsize>FULL_CAP)throw new Error(`writes-lost refuses E337_FULL_DIR=${real}: its filesystem holds ${blocks*bsize} bytes, over the ${FULL_CAP}-byte cap`);
+ return real;
+}
+
+// Writes zeros into one file until the filesystem refuses (ENOSPC or EDQUOT), in 64 KiB chunks and then the last bytes
+// a chunk did not fit one at a time; answers what was written. Throws rather than write past FULL_CAP.
 function fill(dir){
- const file=join(dir,'filler.bin');const fd=openSync(file,'w');const chunk=Buffer.alloc(64*1024);let bytes=0,code=null;
- try{for(;;){try{bytes+=writeSync(fd,chunk);}catch(e){code=e.code;break;}}}finally{closeSync(fd);}
- // the last bytes a 64 KiB chunk did not fit, one at a time
- const fd2=openSync(file,'a');try{for(;;){try{bytes+=writeSync(fd2,Buffer.alloc(1));}catch(e){code=e.code;break;}}}finally{closeSync(fd2);}
+ const file=join(dir,'filler.bin');let bytes=0;
+ const until=(flag,size)=>{const fd=openSync(file,flag);const chunk=Buffer.alloc(size);try{while(bytes+size<=FULL_CAP){try{bytes+=writeSync(fd,chunk);}catch(e){return e.code;}}}finally{closeSync(fd);}return null;};
+ const code=until('w',64*1024)===null?null:until('a',1);
+ if(code===null)throw new Error(`writes-lost: E337_FULL_DIR took ${bytes} bytes, the cap, without refusing; stopped`);
  return {bytes,code};
 }
 
 const listing=dir=>{const out=[];const walk=(d,rel)=>{for(const n of readdirSync(d)){const p=join(d,n);const s=statSync(p);if(s.isDirectory())walk(p,rel+n+'/');else out.push({path:rel+n,size:s.size});}};try{walk(dir,'');}catch(e){return {error:e.code};}return out;};
 
 async function writesLostArm(){
- const fullDir=process.env.E337_FULL_DIR;
- if(!fullDir||!existsSync(fullDir))throw new Error('writes-lost needs E337_FULL_DIR, a size-capped filesystem mounted for the run');
+ const fullDir=fullDirOf(process.env.E337_FULL_DIR);
  const failed=[];
  for(const ending of ['end-session','eof']){
   const run=fullRun('writes-lost-'+ending,fullDir);
