@@ -194,7 +194,7 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
       out.current = null;
       setShown(next);
       if (next.as === 'media') setLook('media');
-      else if (next.state === 'text' || next.state === 'too-long') setLook('reader');
+      else if (next.as === 'reader' && (next.state === 'text' || next.state === 'too-long')) setLook('reader');
       if (quiet) setOpen(true);
     };
     if (copyHost === null) return settle({ as: 'reader', state: record === null ? 'unshown' : 'gone', bytes: link.bytes });

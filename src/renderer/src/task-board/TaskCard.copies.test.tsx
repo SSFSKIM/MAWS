@@ -284,7 +284,7 @@ describe('on a surface that opens no path (the page)', () => {
   });
 
   it('draws every fence of a Markdown copy as its code: a diagram holding a link and an image is its source, never a diagram, and nothing of it loads or links', async () => {
-    const DIAGRAM = record('docs/flow.md', 'text/plain', 12);
+    const DIAGRAM = record('docs/flow.md', 'text/plain', 21);
     const source = ['graph TD', '  A["<img src=\'https://pics.example/a.png\'>"] --> B', '  click A "https://away.example/go"'].join('\n');
     BYTES[DIAGRAM.id] = encode(`# The flow\n\n\`\`\`mermaid\n${source}\n\`\`\`\n`);
     const { host, links } = hostOf();
@@ -350,7 +350,7 @@ describe('on a surface that opens no path (the page)', () => {
   it('says a picture’s or a recording’s copy no longer held is no longer held, at its press and where it is placed (K65); a read that failed now keeps the files’ line; an attached file gone keeps K34’s', async () => {
     const OLD = record('shots/old.png', 'image/png', 15);
     const FAILING = record('shots/failing.png', 'image/png', 16);
-    const OLD_CLIP = record('runs/old.mp4', 'video/mp4', 17);
+    const OLD_CLIP = record('runs/old.mp4', 'video/mp4', 20); // 17's id would be 1's
     for (const copy of [OLD, OLD_CLIP, CONSOLE]) FILE_TROUBLE[copy.id] = 'gone';
     FILE_TROUBLE[FAILING.id] = 'failed';
     const { host, asked } = hostOf();
