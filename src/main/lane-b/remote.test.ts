@@ -539,6 +539,53 @@ describe('session.events', () => {
     expect(await l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null, before: `${APP}:L1:9:0` })).toMatchObject({ ok: true, value: { events: [], historyUnavailable: true } });
     expect(l.of('remote.historyTooLarge')).toEqual([{ appSessionId: APP, window: 'older' }]);
   });
+
+  // The machine's endpoint closes a session just started there for a moment (an engine that hasn't reported its id, or
+  // sminos's first record held early): a pane's first read refused `grade` then is read again on the record read's steps.
+  it('reads again a history read refused `grade` while a tab holds the session, on the record read’s steps', async () => {
+    const l = lab();
+    await live(l);
+    let refusals = 1;
+    l.link.answers.set('session.events', () => (refusals-- > 0 ? { ok: false, error: { code: 'grade' } } : { ok: true, output: { events: [permission], lastSeq: 3, complete: true } }));
+    let answer: CommandResult<CommandName> | null = null;
+    void l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null }).then((result) => (answer = result));
+    await vi.advanceTimersByTimeAsync(499);
+    expect(answer).toBeNull(); // the pane's Loading…, not its failure
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answer).toEqual({ ok: true, value: { events: [permission], lastSeq: 3, complete: true } });
+    expect(l.logs.filter((line) => line.includes('refused grade while the session opens'))).toHaveLength(1);
+
+    // refused on every step: the refusal stands once the steps are spent, as the record read's ladder ends
+    l.link.answers.set('session.events', () => ({ ok: false, error: { code: 'grade' } }));
+    const reads = () => l.link.calls.filter((c) => c.name === 'session.events').length;
+    const before = reads();
+    answer = null;
+    void l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null }).then((result) => (answer = result));
+    await vi.advanceTimersByTimeAsync(7_499);
+    expect(answer).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answer).toMatchObject({ ok: false, error: { code: 'internal', issues: { refusal: 'grade' } } });
+    expect(reads() - before).toBe(5);
+  });
+
+  it('lets a `grade` refusal of history stand at once for a session no tab holds, one whose record was refused as the person’s grade, and one whose stream ended', async () => {
+    const l = lab({ tabs: [], others: ['app-theirs'] });
+    l.link.answers.set('session.get', () => ({ ok: false, error: { code: 'grade' } }));
+    l.link.answers.set('session.events', () => ({ ok: false, error: { code: 'grade' } }));
+    expect(await l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
+    l.setTabs('app-theirs');
+    await vi.advanceTimersByTimeAsync(0); // its record read refused: board #525's reader's grade, said at once
+    expect(await l.cmd('session.events', { appSessionId: 'app-theirs', afterSeq: null, limit: null })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
+    expect(l.link.calls.filter((c) => c.name === 'session.events')).toHaveLength(2);
+
+    // a tab holds it, but its stream ended on the machine's `grade` after it was granted: the refusal is the machine's word
+    const m = lab();
+    const sub = await live(m);
+    sub.sink.ended('grade');
+    m.link.answers.set('session.events', () => ({ ok: false, error: { code: 'grade' } }));
+    expect(await m.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
+    expect(m.link.calls.filter((c) => c.name === 'session.events')).toHaveLength(1);
+  });
 });
 
 describe('the tabs and the links', () => {
