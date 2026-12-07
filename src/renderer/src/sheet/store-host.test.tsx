@@ -191,6 +191,26 @@ describe('a Send on a store’s host (clause 11, S16)', () => {
     expect(sendButton().textContent).toBe('Send 1 answer');
   });
 
+  it.each(['a press that waits', 'the copy’s queue'] as const)('lets go of a lost Send without a note where %s shows its line arrived, drawn as that shows it', async (evidence) => {
+    const host = storeSheetHost({ outcome: () => new Promise(() => {}) });
+    mount(() => bodyOf(TWO), { host, memory: drafted([[CLASH, pick(CLASH)]]) });
+    fireEvent.click(sendButton());
+    await act(async () => {});
+    const held = kept.memory;
+    const line = held.sending!.lines[0]!;
+    cleanup();
+    forgetAttempts();
+    if (evidence === 'a press that waits') host.fixture.summary({ key: 'press-arrived-1', kind: 'question', record: TWO.session, recorded: AT, state: 'waiting', parts: 0 }, [line]);
+    mount(() => bodyOf(evidence === 'the copy’s queue' ? queuedOn(TWO, line) : TWO), { host, memory: held });
+    await settle();
+    expect(kept.memory.sending).toBeNull();
+    expect(notes()).toEqual([]);
+    const q4 = cardOf('q4');
+    if (evidence === 'a press that waits') expect(within(q4).getByText(W.waitingFor('studio'))).toBeTruthy();
+    else expect(button(q4, 'Take back')).toBeTruthy(); // the copy's queued answer, as any
+    expect(sendButton().hasAttribute('disabled') || sendButton().textContent === 'Send 0 answers').toBe(true); // q4 is not sent again
+  });
+
   it('keeps a sent question out of Send while the presses show its press only as a summary, with no lines to draw it by', async () => {
     let shown: 'none' | 'summary' | 'whole' = 'none';
     const host = mount(() => bodyOf(TWO), {

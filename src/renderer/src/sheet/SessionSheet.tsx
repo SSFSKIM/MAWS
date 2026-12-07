@@ -39,7 +39,7 @@ import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
 import type { SheetHost, StoreSheetHost } from './host';
 import { CloseIcon } from './icons';
-import { attach, closeNote, closeStoreNote, editDraft, putOfPressed, reconcile, reconcileStore, settle, startSend, type SentAct, type SheetMemory } from './memory';
+import { attach, closeNote, closeStoreNote, editDraft, letGoLost, putOfPressed, reconcile, reconcileStore, settle, startSend, type SentAct, type SheetMemory } from './memory';
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
 import { OutcomeCard, WithdrawnCard, movedAway } from './OutcomeCard';
 import { CopyAge } from './CopyAge';
@@ -144,10 +144,17 @@ export function SessionSheet(props: SessionSheetProps) {
   // store's is let go, its drafts kept (`settle`'s refused put), since a retry would sign a new press
   const lost = held?.state === 'sending' && !isKnown(held.attempt);
   const retries = door !== null && held !== null && (held.state === 'failed' || lost);
+  // A line of it the host's presses or the copy show arrived is not lost, and is drawn as they show it
   const storeHeld = door === null && held?.state === 'sending' ? held.attempt : null;
   useEffect(() => {
-    if (storeHeld !== null && !isKnown(storeHeld)) onMemory((current) => settle(current, storeHeld, { ok: false, why: 'refused', message: S.lost }));
-  }, [storeHeld, onMemory]);
+    if (storeHeld === null || isKnown(storeHeld)) return;
+    const arrived = new Set<string>();
+    for (const press of presses) if (press.record === model.session) for (const line of press.lines ?? []) arrived.add(line.key);
+    for (const question of model.open) if (question.queued !== undefined) arrived.add(question.queued.key);
+    for (const entry of model.hidden) arrived.add(entry.key);
+    for (const entry of model.sent) arrived.add(entry.key);
+    onMemory((current) => letGoLost(current, storeHeld, arrived, S.lost));
+  }, [storeHeld, onMemory, presses, model]);
   // The call of the Send the memory holds, made once, by the first mount to show the hold.
   const heldAttempt = held?.state === 'sending' ? held.attempt : null;
   useEffect(() => {

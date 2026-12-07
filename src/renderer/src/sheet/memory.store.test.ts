@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
 import type { PressStanding, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
-import { EMPTY_MEMORY, closeStoreNote, editDraft, endPresses, foldVerdicts, reconcile, reconcileStore, seenPresses, settle, startSend, withHeaders, type SheetMemory } from './memory';
+import { EMPTY_MEMORY, closeStoreNote, editDraft, endPresses, foldVerdicts, letGoLost, reconcile, reconcileStore, seenPresses, settle, startSend, withHeaders, type SheetMemory } from './memory';
 import { CLASH, FIXTURE, NOTICES, sheetOf } from './test-support/questions';
 
 const NA = SHEET_WORDS.store.notApplied;
@@ -36,6 +36,22 @@ describe('settle’s press and seenPresses', () => {
     expect(seenPresses(seen, MODEL, [])).toBe(seen);
     expect(seenPresses(settled, MODEL, [pressOf({ state: 'waiting' }, null)])).toBe(settled); // a summary: no line to draw
     expect(settle(held, 'a-1', queued).acts.every((act) => act.press === undefined)).toBe(true); // a door's put names none
+  });
+});
+
+describe('letGoLost', () => {
+  it('keeps the acts of lines shown arrived and releases the rest under one note, their drafts kept', () => {
+    const drafts = new Map(LINES.map((line) => [line.id!, draft]));
+    const held = startSend({ ...EMPTY_MEMORY, drafts: new Map() }, LINES, 0, 'a-1', { drafts });
+    const next = letGoLost(held, 'a-1', new Set([LINES[0]!.key]), 'lost');
+    expect(next.sending).toBeNull();
+    expect(next.acts.map((act) => [act.key, act.state, act.note])).toEqual([
+      [LINES[0]!.key, 'sending', null],
+      [LINES[1]!.key, 'failed', 'Not sent: lost'],
+    ]);
+    expect([...next.drafts.keys()]).toEqual(['q5', 'q7']);
+    expect(letGoLost(held, 'a-1', new Set(LINES.map((line) => line.key)), 'lost')).toEqual({ ...held, sending: null });
+    expect(letGoLost(held, 'a-2', new Set(), 'lost')).toBe(held);
   });
 });
 

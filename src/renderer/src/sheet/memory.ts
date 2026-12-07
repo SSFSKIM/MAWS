@@ -234,6 +234,20 @@ export function settle(memory: SheetMemory, attempt: string, result: SheetPutRes
 }
 
 /**
+ * H7: a store's Send whose call this window no longer has (a reload with the memory kept), let go once. A line the host's
+ * presses or the copy show arrived (`arrived`, by key) is not lost: its act stays, for its press or the copy's queue to
+ * draw and its verdict to settle. The rest are released as `settle` releases a refused put, their drafts kept, under one
+ * note in `message`'s words. Nothing where the memory holds another attempt, or none.
+ */
+export function letGoLost(memory: SheetMemory, attempt: string, arrived: ReadonlySet<string>, message: string): SheetMemory {
+  const held = memory.sending;
+  if (held === null || held.attempt !== attempt || held.state !== 'sending') return memory;
+  const unconfirmed = held.lines.filter((line) => !arrived.has(line.key));
+  if (unconfirmed.length === 0) return { ...memory, sending: null };
+  return settle({ ...memory, sending: { ...held, lines: unconfirmed } }, attempt, { ok: false, why: 'refused', message });
+}
+
+/**
  * An image saved for a question's draft after the person pasted it: it joins the draft as it is now, at the revision
  * that draft was typed against, and confirms nothing. A draft already sent is what the person sent, so the image waits
  * in a draft of its own, which an answer released by the door joins again. Eight at most.
