@@ -255,6 +255,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
   // each forward from its admission until it is sent (then inFlight holds it), refused or given up: what a settle waits for
   const admitted = new Set<number>();
   const cut = new Set<number>(); // admitted forwards a settle gave up waiting for: refused if they reach their send
+  const CUT = 'it was still being prepared when the run settled its spend, so it was not sent on';
   let preflightOut: { bound: number; booked: boolean } | null = null; // the preflight while its answer is out
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -347,6 +348,7 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
             return refuse(`no request goes on to the real model: ${halted ?? 'its preflight failed'}`);
           }
         }
+        if (cut.delete(record.n)) return refuse(CUT); // a settle gave up on it during its preflight
         if (closing) return closed(record, res); // the run finished during its preflight: nothing more is asked
         if (!f.count) return send(f, record, res, body, out, boundOf(body, maxTokens, f.price), 'bytes');
         const tokens = await countOf(f.url, out, record.body, f.model);
@@ -370,8 +372,8 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
   // bound stay within the cap, and refused otherwise (checked and reserved in one turn, so two never pass on one margin)
   function send(f: NonNullable<ModelStubOptions['forward']>, record: ModelRequest, res: import('node:http').ServerResponse, body: string, out: Record<string, string>, bound: number, boundBy: 'count' | 'bytes'): void {
     const refuse = (message: string) => refused(record, res, message);
+    if (cut.delete(record.n)) return refuse(CUT);
     if (closing) return closed(record, res);
-    if (cut.delete(record.n)) return refuse('it was still being prepared when the run settled its spend, so it was not sent on');
     if (halted !== null) return refuse(`no request goes on to the real model: ${halted}`);
     const reserved = reservedUsd();
     // a refused request keeps its bound and how it was bounded (a dry run under a tiny cap reads both)
@@ -533,7 +535,13 @@ export async function startModelStub(text = 'ok', opts: ModelStubOptions = {}): 
       preflightOut = null;
       halted ??= `the preflight was still out when the run settled its spend ${after}; its bound of US$${pending.bound.toFixed(4)} is booked`;
     }
-    for (const n of admitted) cut.add(n);
+    // an admitted forward not yet sent (its preflight or its count still out) is cut: refused when it reaches its send,
+    // and the run's verdict fails naming it, since what it would have cost is not known
+    for (const n of admitted) {
+      if (cut.has(n)) continue;
+      cut.add(n);
+      halted ??= `request ${n} was cut: still being prepared (its preflight or its count out) when the run settled its spend ${after}`;
+    }
   }
 
   function reservedUsd(): number {
