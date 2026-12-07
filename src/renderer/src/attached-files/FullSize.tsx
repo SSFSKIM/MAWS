@@ -7,6 +7,9 @@
 //
 // The Task Board's B7c (MAWS issue 1055): the same dialog opens from a link that names a file (./AttachedFileLink.tsx), whose
 // bytes are read at its press, so it holds what the read has come to: the picture, the video playing, or a sentence.
+//
+// The Task Board's B9 (§52, K64): a caller may hand a `caption`, drawn in the head after the size (a linked copy's
+// "Copied ‹time›"); one that hands none draws what it drew.
 import { Dialog } from 'radix-ui';
 import type { ReactElement, ReactNode } from 'react';
 import type { AttachedFile } from '@shared/attached-files/kinds';
@@ -17,14 +20,15 @@ export interface FullSizeProps {
   url: string; // the picture's object URL, the surface's
   alt: string; // the picture's name for a reader that cannot see it
   words: AttachedFileWords;
+  caption?: string; // drawn in the head after the size (B9's K64)
   children: ReactElement; // the press that opens it, a button
 }
 
 const CLOSE = 'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
-export function FullSize({ file, url, alt, words, children }: FullSizeProps) {
+export function FullSize({ file, url, alt, words, caption, children }: FullSizeProps) {
   return (
-    <FullSizeDialog file={file} words={words} trigger={children}>
+    <FullSizeDialog file={file} words={words} caption={caption} trigger={children}>
       <img src={url} alt={alt} className="block max-h-[calc(100vh-80px)] max-w-[calc(100vw-34px)] object-contain" />
     </FullSizeDialog>
   );
@@ -34,12 +38,13 @@ export interface FullSizeDialogProps {
   file: AttachedFile;
   words: AttachedFileWords;
   trigger: ReactElement; // the press that opens it, a button
+  caption?: string; // drawn in the head after the size (B9's K64)
   onOpenChange?(open: boolean): void;
   children: ReactNode; // what it holds under its head
 }
 
 /** The full size's dialog: the file's name and size in its head, and what it is handed beneath. */
-export function FullSizeDialog({ file, words, trigger, onOpenChange, children }: FullSizeDialogProps) {
+export function FullSizeDialog({ file, words, trigger, caption, onOpenChange, children }: FullSizeDialogProps) {
   return (
     <Dialog.Root onOpenChange={onOpenChange}>
       <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
@@ -55,7 +60,7 @@ export function FullSizeDialog({ file, words, trigger, onOpenChange, children }:
         >
           <div className="flex min-w-0 flex-none items-center gap-2 border-b border-border py-1.5 pr-1.5 pl-3">
             <Dialog.Title className="m-0 min-w-0 truncate text-ui font-semibold">{file.name}</Dialog.Title>
-            <Dialog.Description className="m-0 flex-none text-ui-sm text-fg-muted tabular-nums">{words.size(file.bytes)}</Dialog.Description>
+            <Dialog.Description className="m-0 flex-none text-ui-sm text-fg-muted tabular-nums">{caption === undefined ? words.size(file.bytes) : `${words.size(file.bytes)} · ${caption}`}</Dialog.Description>
             <Dialog.Close aria-label={words.close} className={`${CLOSE} ml-auto`}>
               <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">
                 <path d="m3 3 6 6M9 3 3 9" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />

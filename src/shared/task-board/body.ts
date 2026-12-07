@@ -13,7 +13,9 @@
 import type { Html, Image, Root } from 'mdast';
 import type { Point, Position } from 'unist';
 import { visit } from 'unist-util-visit';
-import type { BoardFile } from './model';
+import { isAttachedKind } from '@shared/attached-files/linked';
+import { linkedPath, linkOf } from './link';
+import type { BoardFile, BoardLink } from './model';
 
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
@@ -56,7 +58,17 @@ export interface TagMark {
   element: InlineElement;
   style: Record<string, string>;
 }
-export type BodyMark = FileMark | FrameMark | TagMark;
+/**
+ * An image of the body that names no file of the task and whose source has a linked copy of a picture or a video (the
+ * Task Board's B9, N24): a mark of its own, carrying the record, since a placed file is found again by its name and two
+ * linked pictures may share a last name. It is no `file` mark: those are what the card counts for its row of files.
+ */
+export interface LinkedMark {
+  kind: 'linked';
+  node: Image;
+  link: BoardLink;
+}
+export type BodyMark = FileMark | FrameMark | TagMark | LinkedMark;
 
 /** The HTML standard's element names, `svg` and `math`: a block whose first tag opens one of them is a frame (Y28). */
 export const FRAME_ELEMENTS: ReadonlySet<string> = new Set(
@@ -156,14 +168,31 @@ function pairsIn(children: readonly unknown[], marks: BodyMark[]): void {
   }
 }
 
-/** The reading of a body over the tree the Markdown pass parsed (`tree`), for the task's files. */
-export function readBody(tree: Root, files: readonly BoardFile[]): BodyReading {
+/**
+ * The linked copy of a picture or a video a Markdown image's source names (N24): the record `linkOf` finds by the source's
+ * path, as the window's click reads it, where its kind is one of the seven; null for any other.
+ */
+export function linkOfImage(source: string, links: readonly BoardLink[]): BoardLink | null {
+  if (links.length === 0 || SCHEME.test(source)) return null;
+  const link = linkOf(linkedPath(source), links);
+  return link !== null && isAttachedKind(link.kind) ? link : null;
+}
+
+/**
+ * The reading of a body over the tree the Markdown pass parsed (`tree`), for the task's files and, where its read allows
+ * them, its linked copies (B9's N24): an image that names a file is that file's mark (B7's rule first), and one that names
+ * none and whose source has a picture's or a video's copy is a `linked` mark.
+ */
+export function readBody(tree: Root, files: readonly BoardFile[], links: readonly BoardLink[] = []): BodyReading {
   const marks: BodyMark[] = [];
-  if (files.length > 0)
+  if (files.length > 0 || links.length > 0)
     visit(tree, 'image', (node) => {
-      const file = fileOfImage(node.url, files);
       // an image with no place in the body's source cannot be drawn by its range, so its file stays in the row
-      if (file !== null && node.position?.start.offset !== undefined && node.position.end.offset !== undefined) marks.push({ kind: 'file', node, file });
+      if (node.position?.start.offset === undefined || node.position.end.offset === undefined) return;
+      const file = fileOfImage(node.url, files);
+      if (file !== null) return void marks.push({ kind: 'file', node, file });
+      const link = linkOfImage(node.url, links);
+      if (link !== null) marks.push({ kind: 'linked', node, link });
     });
   let frames = 0;
   visit(tree, (node, _index, parent) => {
@@ -260,7 +289,7 @@ export function giveBack(tree: Root, source: string, parse: (text: string) => Ro
   });
 }
 
-/** What the body places, mark by mark (the files', the frames' and the tags', each in the tree's order), and the files no mark names, in the task's order. */
+/** What the body places, mark by mark (the files', the frames', the tags' and the linked copies', each in the tree's order), and the files no mark names, in the task's order. */
 export interface BodyReading {
   marks: BodyMark[];
   unplaced: BoardFile[];

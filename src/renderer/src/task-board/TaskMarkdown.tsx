@@ -15,22 +15,30 @@
 // further block, and every block where the surface has no way to frame, is its source under "Not run here." (K37). A
 // pair of the listed tags in a sentence is that element (K36). Every other image is drawn as the transcript draws it,
 // and every other tag is its text.
+//
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §52, N17, N24, N25): a body and an
+// agent's words are handed their linked copies where the card's read allows them (`links`), and the surface's way to
+// read a copy (`linked`, `save`). Their links find a copy by its path (./TaskLink.tsx); an image of a body whose source
+// has a picture's or a video's copy is drawn in its place from its record (`data-linked-place`), as a placed file is, its
+// full size saying when the copy was made (K64); and a `file:` link with a copy is given its path form first (N25), a
+// comment's words by a pass of that stage alone.
 import { createContext, useContext, useLayoutEffect, useMemo, type ComponentProps } from 'react';
 import type { ExtraProps } from 'streamdown';
-import type { AttachedFileHost } from '@shared/attached-files/host';
+import type { AttachedFileHost, LinkedCopyHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { BodyReading, FrameMark } from '@shared/task-board/body';
-import type { BoardFile } from '@shared/task-board/model';
+import type { BoardFile, BoardLink } from '@shared/task-board/model';
 import { AttachedFile } from '../attached-files';
 import { SealedFrame, useFrameTheme } from '../sealed-frame';
 import { TranscriptImage } from '../transcript/view/markdown/Image';
 import { Markdown } from '../transcript/view/markdown/Markdown';
-import { ATTACHED_NAME_PROP, bodyInkFor, FRAME_PLACE_PROP } from './body-ink';
+import { ATTACHED_NAME_PROP, bodyInkFor, FRAME_PLACE_PROP, LINKED_PLACE_PROP, wordsInkFor } from './body-ink';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
+import { copyAsFile, madeOf } from './LinkedCopy';
 import { TaskLink, TaskLinks } from './TaskLink';
 
-const FilesContext = createContext<{ files: ReadonlyMap<string, BoardFile>; host: AttachedFileHost | null } | null>(null);
+const FilesContext = createContext<{ files: ReadonlyMap<string, BoardFile>; links: readonly BoardLink[]; host: AttachedFileHost | null } | null>(null);
 const FramesContext = createContext<{ host: SealedFrameHost | null; frameOf(n: number): FrameMark | undefined } | null>(null);
 
 /** The most frames a body draws; a further block is drawn as its source (Y31, K37). */
@@ -63,10 +71,18 @@ function TaskFrame({ n }: { n: number }) {
 // Every image of the body: a frame's place (its number in `data-task-frame`), drawn as the frame; a file the reading
 // placed (its name, distinct among the task's files, in `data-attached-name`), drawn through the host; each set by
 // ./body-ink.ts after the gates; any other as the transcript draws it
-function TaskImage(props: ComponentProps<'img'> & ExtraProps & { [ATTACHED_NAME_PROP]?: unknown; [FRAME_PLACE_PROP]?: unknown }) {
+function TaskImage(props: ComponentProps<'img'> & ExtraProps & { [ATTACHED_NAME_PROP]?: unknown; [FRAME_PLACE_PROP]?: unknown; [LINKED_PLACE_PROP]?: unknown }) {
   const placed = useContext(FilesContext);
   const frame = props[FRAME_PLACE_PROP];
   if (typeof frame === 'string') return <TaskFrame n={Number(frame)} />;
+  const linked = props[LINKED_PLACE_PROP];
+  if (typeof linked === 'string') {
+    // a linked copy the reading placed (B9's N24): its record by its place among the links the pass was made for
+    const link = placed?.links[Number(linked)];
+    const file = link === undefined ? null : copyAsFile(link);
+    if (placed === null || link === undefined || file === null) return null;
+    return <AttachedFile file={file} host={placed.host} as="placed" alt={props.alt} caption={W.copies.copied(madeOf(link))} words={W.files} />;
+  }
   const name = props[ATTACHED_NAME_PROP];
   if (typeof name !== 'string') return <TranscriptImage {...props} />;
   const file = placed?.files.get(name);
@@ -84,6 +100,12 @@ export function useFileHost(host: Partial<AttachedFileHost>): AttachedFileHost |
   return useMemo(() => (file === undefined ? null : { file }), [file]);
 }
 
+/** The surface's host as a linked copy's opening takes it, or null where it reads no linked copy (B9's K63). */
+export function useCopyHost(host: Partial<LinkedCopyHost>): LinkedCopyHost | null {
+  const { linked, save } = host;
+  return useMemo(() => (linked === undefined ? null : { linked, ...(save !== undefined && { save }) }), [linked, save]);
+}
+
 /** The surface's host as the frame component takes it, or null where it serves no frame (K37). */
 export function useFrameHost(host: Partial<SealedFrameHost>): SealedFrameHost | null {
   const { frame, open } = host;
@@ -92,19 +114,22 @@ export function useFrameHost(host: Partial<SealedFrameHost>): SealedFrameHost | 
 
 export interface TaskMarkdownProps {
   markdown: string;
-  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file' | 'frame' | 'open'>;
+  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file' | 'frame' | 'open' | 'linked' | 'save'>;
   session?: string; // the engine session that asked the task, which a path link opens for (B7c); none: ''
   files?: readonly BoardFile[]; // the task's files, where the read it is drawn from allows them (Y23); none otherwise
+  links?: readonly BoardLink[]; // B9: the task's linked copies, where the read it is drawn from allows them (N17); none otherwise
   onRead?(reading: BodyReading): void; // the reading of the body, once the pass has read it, where there are files
 }
 
 const NO_FILES: readonly BoardFile[] = [];
+const NO_LINKS: readonly BoardLink[] = [];
 
-export function TaskMarkdown({ markdown, host, session = '', files = NO_FILES, onRead }: TaskMarkdownProps) {
-  const ink = useMemo(() => bodyInkFor(files), [files]);
+export function TaskMarkdown({ markdown, host, session = '', files = NO_FILES, links = NO_LINKS, onRead }: TaskMarkdownProps) {
+  const ink = useMemo(() => bodyInkFor(files, links), [files, links]);
   const fileHost = useFileHost(host);
   const frameHost = useFrameHost(host);
-  const placed = useMemo(() => ({ files: new Map(files.map((file) => [file.name, file])), host: fileHost }), [files, fileHost]);
+  const copyHost = useCopyHost(host);
+  const placed = useMemo(() => ({ files: new Map(files.map((file) => [file.name, file])), links, host: fileHost }), [files, links, fileHost]);
   const frames = useMemo(
     () => ({ host: frameHost, frameOf: (n: number) => ink.readingOf(markdown)?.marks.find((mark): mark is FrameMark => mark.kind === 'frame' && mark.n === n) }),
     [frameHost, ink, markdown],
@@ -116,7 +141,7 @@ export function TaskMarkdown({ markdown, host, session = '', files = NO_FILES, o
   }, [files, ink, markdown, onRead]);
   return (
     <div className="min-w-0" data-task-markdown="">
-      <TaskLinks host={host} session={session} files={files} fileHost={fileHost}>
+      <TaskLinks host={host} session={session} files={files} fileHost={fileHost} links={links} copyHost={copyHost}>
         <FilesContext.Provider value={placed}>
           <FramesContext.Provider value={frames}>
             {/* not keyed: Markdown hands Streamdown a `plugins` of the pair's own, so a new list of files under the same
@@ -131,9 +156,10 @@ export function TaskMarkdown({ markdown, host, session = '', files = NO_FILES, o
 
 export interface TaskWordsProps {
   markdown: string;
-  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file'>;
+  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file' | 'linked' | 'save'>;
   session: string; // the engine session that wrote the words, which a path link opens for
   files?: readonly BoardFile[]; // the entry's own files, where the read it is drawn from allows them; none otherwise
+  links?: readonly BoardLink[]; // B9: the entry's own linked copies, where the read it is drawn from allows them; none otherwise
 }
 
 /**
@@ -141,12 +167,16 @@ export interface TaskWordsProps {
  * body's links, opened for the session that wrote them, and the entry's own files for a link to name, and nothing placed:
  * an image is a chip, and HTML its text.
  */
-export function TaskWords({ markdown, host, session, files = NO_FILES }: TaskWordsProps) {
+export function TaskWords({ markdown, host, session, files = NO_FILES, links = NO_LINKS }: TaskWordsProps) {
   const fileHost = useFileHost(host);
+  const copyHost = useCopyHost(host);
+  // N25's stage where the words have linked copies; keyed by its pair, since Streamdown's memo does not see a new pair
+  // under the same text where the words keep the transcript's parser
+  const ink = useMemo(() => (links.length === 0 ? null : wordsInkFor(links)), [links]);
   return (
     <div className="min-w-0" data-task-words="">
-      <TaskLinks host={host} session={session} files={files} fileHost={fileHost}>
-        <Markdown markdown={markdown} live={false} link={TaskLink} />
+      <TaskLinks host={host} session={session} files={files} fileHost={fileHost} links={links} copyHost={copyHost}>
+        <Markdown key={ink?.name} markdown={markdown} live={false} link={TaskLink} decorate={ink?.decorate} />
       </TaskLinks>
     </div>
   );

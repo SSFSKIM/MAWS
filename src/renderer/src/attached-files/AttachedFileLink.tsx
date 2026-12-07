@@ -4,7 +4,11 @@
 // stands in (./scope.tsx), so a link and the file's tile or placed picture share one read. A file whose bytes cannot be
 // had, a picture the engine cannot decode or a video it cannot play, and a surface with no host, say so in the dialog.
 // A button with a link's look: it goes nowhere a middle click, a menu or a drag could follow.
-import { useState, type ReactNode } from 'react';
+//
+// The Task Board's B9 (§52, K61, K64): a caller may hand a `caption`, drawn in the dialog's head after the size, and a
+// `trigger` of its own in the link's place (a small control beside a link that opens something else); one that hands
+// neither draws what it drew.
+import { useState, type ReactElement, type ReactNode } from 'react';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import { isVideo, type AttachedFile as AttachedFileRecord } from '@shared/attached-files/kinds';
 import { FullSizeDialog } from './FullSize';
@@ -15,6 +19,8 @@ export interface AttachedFileLinkProps {
   file: AttachedFileRecord;
   host: AttachedFileHost | null; // null: the surface has no way to read a file (K34)
   words: AttachedFileWords;
+  caption?: string; // drawn in the dialog's head after the size (B9's K64)
+  trigger?: ReactElement; // the press that opens it, in the link's place (B9's K61); the link's words otherwise
   children?: ReactNode; // the link's words
 }
 
@@ -26,7 +32,7 @@ export function AttachedFileLink(props: AttachedFileLinkProps) {
   return <OneLink key={`${props.file.id}/${props.file.name}`} {...props} />;
 }
 
-function OneLink({ file, host, words, children }: AttachedFileLinkProps) {
+function OneLink({ file, host, words, caption, trigger, children }: AttachedFileLinkProps) {
   const loads = useFileLoads();
   const load = useFileLoad(loads, file.id);
   const [broken, setBroken] = useState(false); // a picture the engine could not decode, or a video it could not play
@@ -49,13 +55,16 @@ function OneLink({ file, host, words, children }: AttachedFileLinkProps) {
     <FullSizeDialog
       file={file}
       words={words}
+      caption={caption}
       onOpenChange={(open) => {
         if (open && host !== null) loads.load(host, file);
       }}
       trigger={
-        <button type="button" data-attached-link={file.id} className={LINK}>
-          {children}
-        </button>
+        trigger ?? (
+          <button type="button" data-attached-link={file.id} className={LINK}>
+            {children}
+          </button>
+        )
       }
     >
       {held}

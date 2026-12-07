@@ -273,7 +273,7 @@ describe('who closed a task (B8, M6; L38, K54 to K56, K59)', () => {
     expect(historyOf(humanReopen(byItself, 40), 0, 9)).toEqual([ownClosed, { kind: 'person', seq: 40, at: at(40), act: 'reopen', text: 'not yet', outcome: null }]);
     expect(historyOf(humanReopen(dismissed, 40), 0, 9)).toEqual([dismissedEntry, { kind: 'person', seq: 40, at: at(40), act: 'reopen', text: 'not yet', outcome: null }]);
     // a session's reopen: the closing, then that session's comment, carrying its outcome where it was told (K59)
-    const gamma = { kind: 'agent', seq: 50, at: at(45), who: 'gamma', session: '5eed0000-0000-4000-8000-0000000000a3', text: 'the migration did not run', isNew: true, files: [] };
+    const gamma = { kind: 'agent', seq: 50, at: at(45), who: 'gamma', session: '5eed0000-0000-4000-8000-0000000000a3', text: 'the migration did not run', isNew: true, files: [], links: [] };
     expect(historyOf(sessionReopen(byRelay, 't1.2'), 0, 9)).toEqual([relayEntry, { ...gamma, outcome: reopenOutcome }]);
     expect(historyOf(sessionReopen(dismissed, 't1.2'), 0, 9)).toEqual([dismissedEntry, { ...gamma, outcome: reopenOutcome }]);
     // a reopen of the session's own task tells nobody: its comment names no outcome, and carries none

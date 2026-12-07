@@ -55,11 +55,20 @@
 // the page gives from the records it subscribes to: ./TaskBoardPage.tsx). A
 // Command-click's placement is handed on as the chip hands it.
 //
+// A task's linked copy (the Task Board's B9, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, §52) is
+// read over the wire's `taskBoard.linked` in pages of ATTACHED_PAGE_BYTES until its size is read, each page's size and kind
+// equal to the first's, and handed back whole with its kind judged again from the bytes (`linkedKindOf`); bytes past their
+// kind's bound are `gone`, a page that does not match or a call the wire did not carry `failed`, as a file's. A copy is
+// saved as the page saves one: an object URL of its bytes typed `application/octet-stream`, pressed through an
+// `<a download>` of its name in no document and then revoked. Main has no `will-download` of the window's own session,
+// so the engine's own download asks where to save it; no line of main's is changed for it.
+//
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
-import type { AttachedFileHost, AttachedFileLoad, AttachedStageHost } from '@shared/attached-files/host';
+import type { AttachedFileHost, AttachedFileLoad, AttachedStageHost, LinkedCopyHost, LinkedCopyLoad } from '@shared/attached-files/host';
 import type { SealedFrameHost, SealedFrameLoad } from '@shared/sealed-frame/host';
 import { inTurn, STAGE_LET_GO, type StageAnswer } from '@shared/attached-files/stage';
 import { ATTACHED_PAGE_BYTES, boundOf, type AttachedKind } from '@shared/attached-files/kinds';
+import { linkedBoundOf, linkedKindOf, type LinkedKind } from '@shared/attached-files/linked';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -163,6 +172,55 @@ async function readFile(client: MawsBridge, id: string, kind: AttachedKind, sign
   return { ok: true, url, release: () => URL.revokeObjectURL(url) };
 }
 
+// A linked copy's bytes read in pages over the wire, whole; a read its signal ends answers `failed` at once and asks for
+// no further page
+async function readLinked(client: MawsBridge, id: string, signal: AbortSignal): Promise<LinkedCopyLoad> {
+  const pages: Uint8Array<ArrayBuffer>[] = [];
+  let size: number | null = null;
+  let kind: LinkedKind | null = null;
+  let offset = 0;
+  try {
+    while (size === null || offset < size) {
+      if (signal.aborted) return { ok: false, why: 'failed' };
+      const result = await untilEnded(client.invoke('taskBoard.linked', { id, offset, length: ATTACHED_PAGE_BYTES }), signal);
+      if (result === 'ended' || !result.ok) return { ok: false, why: 'failed' };
+      const page = result.value;
+      if (!page.ok) return { ok: false, why: page.why };
+      if (size === null) {
+        if (page.bytes > linkedBoundOf(page.kind)) return { ok: false, why: 'gone' };
+        size = page.bytes;
+        kind = page.kind;
+      } else if (page.kind !== kind || page.bytes !== size) return { ok: false, why: 'failed' };
+      const bytes = bytesOf(page.content);
+      if (bytes.length === 0 && offset < size) return { ok: false, why: 'failed' }; // a page that moves nothing
+      pages.push(bytes);
+      offset += bytes.length;
+    }
+  } catch {
+    return { ok: false, why: 'failed' };
+  }
+  if (offset !== size || signal.aborted) return { ok: false, why: 'failed' };
+  const bytes = new Uint8Array(offset);
+  let at = 0;
+  for (const page of pages) {
+    bytes.set(page, at);
+    at += page.length;
+  }
+  const judged = linkedKindOf(bytes);
+  return bytes.length > linkedBoundOf(judged) ? { ok: false, why: 'gone' } : { ok: true, kind: judged, bytes };
+}
+
+/** B9's `save`: the bytes as a download under `name`, through an anchor in no document, its object URL revoked after the press. */
+export function saveCopy(name: string, bytes: Uint8Array): void {
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  anchor.rel = 'noopener';
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 // A piece's bytes as base64, the wire's `content`
 function base64(bytes: Uint8Array): string {
   let binary = '';
@@ -239,7 +297,7 @@ async function sealedFrame(client: MawsBridge, document: string): Promise<Sealed
   }
 }
 
-export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore, wait?: (ms: number) => Promise<void>): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost {
+export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore, wait?: (ms: number) => Promise<void>, save: (name: string, bytes: Uint8Array) => void = saveCopy): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost & LinkedCopyHost {
   const opening = (url: string) => {
     if (!web(url)) return;
     void client.invoke('layout.openExternal', { url }).catch(() => {});
@@ -309,6 +367,8 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     openPath: (path, line, session, options) => openTaskPath(session, path, line, client.localMachine, options),
     open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),
+    linked: (id, signal) => readLinked(client, id, signal),
+    save,
     admit,
     // a staging keeps to the admission it is handed, and always to this host's own grant besides
     stage: (file, admitted) => {

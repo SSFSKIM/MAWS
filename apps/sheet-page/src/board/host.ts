@@ -36,10 +36,18 @@
 // is current, as a done's does (the host's own rule for every line but a reopen). B8's M6 (§47, L36, L39): and with the
 // store's word that the connection takes a dismissal (`withDismisses`), which gates a `dismiss` line the same way. Each
 // gate judges the line that would go, the one kept under the key where there is one (`goingOf`), as the host's own gates do.
-import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
+//
+// The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §52, J9): a linked copy is fetched
+// with the credential from the page's own data route (`GET /api/tasks/links/<id>`, always plain bytes, an attachment) and
+// handed back whole, its kind judged from its bytes (`linkedKindOf`), never from a header; bytes past their kind's bound
+// are `gone`. A copy is saved as a download by an object URL of its bytes typed `application/octet-stream`, pressed
+// through an `<a download>` of its name that is in no document, and revoked once the press has been handed on: no
+// navigation, no tab, and no type a browser would run.
+import type { AttachedFileHost, AttachedStageHost, LinkedCopyHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { inTurn } from '@shared/attached-files/stage';
 import { boundOf } from '@shared/attached-files/kinds';
+import { linkedBoundOf, linkedKindOf } from '@shared/attached-files/linked';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { BOARD_WORDS, carriesFiles, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
 import type { BoardApi } from '../api';
@@ -53,6 +61,17 @@ const HEX = '0123456789abcdef';
 const GOING = Symbol('the line that would go');
 type Going = { readonly [GOING]?: (line: BoardActLine) => BoardActLine };
 const goingOf = (host: object, line: BoardActLine): BoardActLine => (host as Going)[GOING]?.(line) ?? line;
+
+/** B9's `save`: the bytes as a download under `name`, through an anchor in no document, its object URL revoked after the press. */
+export function saveBytes(name: string, bytes: Uint8Array): void {
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  anchor.rel = 'noopener';
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 /** A version 4 UUID in lower case, from 16 random bytes. */
 function newKey(): string {
@@ -69,7 +88,7 @@ function newKey(): string {
 const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined || (result.fileMissing?.includes(key) ?? false) : result.why === 'refused');
 
 export function pageBoardHost(deps: {
-  api: Pick<BoardApi, 'act' | 'file' | 'frame' | 'stage'>;
+  api: Pick<BoardApi, 'act' | 'file' | 'frame' | 'stage' | 'linked'>;
   current(task: string): boolean; // the board's store's P21
   pairing(): number; // the board's store's pairing, which a line is kept under
   link(): number | null; // the board's store's connection generation (its `live`), which a staging is admitted under
@@ -78,7 +97,8 @@ export function pageBoardHost(deps: {
   takesFiles(): boolean; // the board's store's word that the connection takes files (B7's Y23)
   open?: (url: string, target: string, features: string) => unknown;
   wait?: (ms: number) => Promise<void>; // a busy staging's wait; a timer by default
-}): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost {
+  save?: (name: string, bytes: Uint8Array) => void; // B9: a copy saved as a download; `saveBytes` by default
+}): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost & LinkedCopyHost {
   const opening = (url: string) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer'));
   const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
   let under = deps.pairing();
@@ -94,7 +114,7 @@ export function pageBoardHost(deps: {
     const own = admit();
     return staging(file, () => own() && (admitted?.() ?? true));
   };
-  const host: TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost = {
+  const host: TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost & LinkedCopyHost = {
     newKey,
     async act(line): Promise<BoardActResult> {
       if (deps.pairing() !== under) {
@@ -139,6 +159,14 @@ export function pageBoardHost(deps: {
       const url = URL.createObjectURL(answer.bytes.type === kind ? answer.bytes : new Blob([answer.bytes], { type: kind }));
       return { ok: true, url, release: () => URL.revokeObjectURL(url) };
     },
+    async linked(id, signal) {
+      const answer = await deps.api.linked(id, signal);
+      if (!answer.ok) return answer;
+      const kind = linkedKindOf(answer.bytes);
+      if (answer.bytes.length > linkedBoundOf(kind)) return { ok: false, why: 'gone' };
+      return { ok: true, kind, bytes: answer.bytes };
+    },
+    save: deps.save ?? saveBytes,
   };
   // what would go for a line, as `act` takes it: not enumerable, so nothing that copies the host carries it
   Object.defineProperty(host, GOING, { value: (line: BoardActLine) => (deps.pairing() === under ? (unanswered.get(line.key) ?? line) : line) });

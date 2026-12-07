@@ -24,6 +24,7 @@ export interface AttachedFileProps {
   host: AttachedFileHost | null; // null: the surface has no way to read a file (K34)
   as: 'placed' | 'tile';
   alt?: string; // a placed picture's alternative text, its name where none is written
+  caption?: string; // B9's K64: drawn in a picture's full size's head after its size (a linked copy's "Copied ‹time›")
   words: AttachedFileWords;
 }
 
@@ -69,7 +70,7 @@ export function AttachedFile(props: AttachedFileProps) {
   return <OneFile key={`${props.file.id}/${props.file.name}`} {...props} />;
 }
 
-function OneFile({ file, host, as, alt, words }: AttachedFileProps) {
+function OneFile({ file, host, as, alt, caption, words }: AttachedFileProps) {
   const loads = useFileLoads();
   const load = useFileLoad(loads, file.id);
   const video = isVideo(file.kind);
@@ -139,7 +140,7 @@ function OneFile({ file, host, as, alt, words }: AttachedFileProps) {
   return (
     <span {...kept} ref={place} className={as === 'placed' ? 'my-1 inline-block max-w-full align-top' : 'inline-flex flex-col gap-1'}>
       {ready ? (
-        <FullSize file={file} url={load.url} alt={name} words={words}>
+        <FullSize file={file} url={load.url} alt={name} words={words} caption={caption}>
           <button type="button" className={`${PRESS} block max-w-full cursor-zoom-in`}>
             <img src={load.url} alt={name} onError={() => setUndrawable(true)} className={as === 'placed' ? 'block max-h-[480px] max-w-full' : 'block h-24 w-auto max-w-[240px] rounded-sm object-contain'} />
           </button>

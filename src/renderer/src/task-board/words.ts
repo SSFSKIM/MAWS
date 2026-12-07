@@ -12,7 +12,7 @@
 // And who closed a task (B8's §47, L38, K54 to K56, K59): one function of a closing, `closerOf`, which the Closed row, a
 // closed card's head and the history's entries all ask, so the three never disagree.
 import { dateFormats, dateTimeFormat, formatClock, formatDateTime, formatDayTime, formatShortDate } from '@shared/app/date-format';
-import { setTakesReopen, type BoardCloser, type BoardFile, type BoardOutcome, type BoardTarget, type BoardTask } from '@shared/task-board/model';
+import { setTakesReopen, type BoardCloser, type BoardFile, type BoardLink, type BoardOutcome, type BoardTarget, type BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 
 /** Who asked (K5): the asker's alias as it was when it assigned, or "session" and the first eight of its id. */
@@ -114,7 +114,7 @@ export function closedHowOf(closing: { how: 'done' | 'declined' | 'withdrawn'; b
  * comment carries the outcome its comment names, another session's reopen's, which the history draws what was sent of (K59).
  */
 export type HistoryEntry =
-  | { kind: 'agent'; seq: number; at: string; who: string; session: string; text: string; isNew: boolean; files: BoardFile[]; outcome: BoardOutcome | null } // `session`: the engine session that wrote it
+  | { kind: 'agent'; seq: number; at: string; who: string; session: string; text: string; isNew: boolean; files: BoardFile[]; links: BoardLink[]; outcome: BoardOutcome | null } // `session`: the engine session that wrote it; `links`: B9's
   | { kind: 'person'; seq: number; at: string; act: BoardOutcome['kind'] | 'reopen'; text: string; outcome: BoardOutcome | null; files?: BoardFile[] } // a reopen carries none
   | { kind: 'deferred'; seq: number; at: string; until: string | null; text: string; outcome: BoardOutcome } // B8's K49: the person's deferral, by its outcome
   | { kind: 'withdrawn'; seq: number; at: string; text: string }
@@ -136,8 +136,9 @@ export type HistoryEntry =
  * that told of it, whose `by` is the closing's, and a session's own done or the person's dismissal from the task's
  * `closings`, which hold the closings that made no outcome; never from a reopen's `was`, so a closing is one entry
  * however it was undone. They are facts of a step no reader judges (L35), and are drawn whatever the read's `set`.
+ * Where the card draws linked copies (`links`: the read allows them, B9's N17), an agent's comment carries its own; elsewhere none.
  */
-export function historyOf(task: BoardTask, since: number, set?: number, files = false): HistoryEntry[] {
+export function historyOf(task: BoardTask, since: number, set?: number, files = false, links = false): HistoryEntry[] {
   const closing = closingOf(task)?.outcome?.key ?? null;
   const standing = task.closed?.seq ?? null; // the closing that stands is the card's, not the history's
   const entries: HistoryEntry[] = [];
@@ -153,7 +154,7 @@ export function historyOf(task: BoardTask, since: number, set?: number, files = 
       // another session's reopen names the outcome that told of it (B8's L42, K59); an agent's comment otherwise none
       const outcome = comment.outcome === null ? null : (task.outcomes.find((entry) => entry.key === comment.outcome) ?? null);
       if (outcome !== null) told.add(outcome.key);
-      entries.push({ kind: 'agent', seq: comment.seq, at: comment.at, who: comment.by.alias ?? W.session(comment.by.session), session: comment.by.session, text, isNew: comment.seq > since, files: filesOf(comment), outcome });
+      entries.push({ kind: 'agent', seq: comment.seq, at: comment.at, who: comment.by.alias ?? W.session(comment.by.session), session: comment.by.session, text, isNew: comment.seq > since, files: filesOf(comment), links: links ? (comment.links ?? []) : [], outcome });
     }
   }
   for (const outcome of task.outcomes) {
