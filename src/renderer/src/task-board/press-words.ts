@@ -70,7 +70,7 @@ export function notAppliedWhy(press: StorePress<BoardActLine>, mac: string, now:
 }
 
 /** The task as the copy has it, as far as an applied act is judged against it. */
-export type ShownTask = Pick<BoardTask, 'state' | 'revision' | 'outcomes' | 'deferred' | 'reopens' | 'closed' | 'closings'>;
+export type ShownTask = Pick<BoardTask, 'state' | 'revision' | 'outcomes'> & Partial<Pick<BoardTask, 'deferred' | 'reopens' | 'closed' | 'closings'>>;
 
 /**
  * Whether the copy shows what an applied verdict did, `recorded` being when the hub took its press. Where the verdict
