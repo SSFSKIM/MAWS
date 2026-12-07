@@ -12,14 +12,16 @@ export interface CopyAgeProps extends Omit<ComponentPropsWithoutRef<'p'>, 'child
 
 export function CopyAge({ text, exact, mark = 'sheet-behind', className = '', ...rest }: CopyAgeProps) {
   const [open, setOpen] = useState(false);
-  const line = { ...rest, [`data-${mark}`]: '', className: `m-0 text-ui-sm text-fg-muted ${className}` };
+  const lineMark = `data-${mark}`; // a computed key the React Compiler takes is an identifier
+  const exactMark = `data-${mark}-exact`;
+  const line = { ...rest, [lineMark]: '', className: `m-0 text-ui-sm text-fg-muted ${className}` };
   if (exact === undefined) return <p {...line}>{text}</p>;
   return (
     <p {...line}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="rounded-sm text-left outline-accent hover:text-fg focus-visible:outline-2">
         {text}
       </button>
-      {open && <span {...{ [`data-${mark}-exact`]: '' }}> · {exact}</span>}
+      {open && <span {...{ [exactMark]: '' }}> · {exact}</span>}
     </p>
   );
 }
