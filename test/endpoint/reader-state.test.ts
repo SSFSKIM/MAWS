@@ -584,7 +584,9 @@ describe('every record a member is sent carries their own reading', () => {
     const ARTIFACT_PINS = ['artifacts.create', 'artifacts.duplicate', 'artifacts.get', 'artifacts.list', 'artifacts.update', 'library.get', 'library.list'];
     expect([...outputs].filter(([, text]) => text.includes('"pinned"')).map(([name]) => name).sort()).toEqual(['session.get', 'session.reader.update', 'session.update', 'session.rename', 'session.list', ...ARTIFACT_PINS].sort());
     // Bytes (`pty.attach`'s, an artifact's state and attributions, a terminal's and a browser's frames): no reading in them.
-    expect(unreadable.sort()).toEqual(['artifacts.attributions', 'artifacts.versionState', 'browser.remote.frame', 'pty.attach', 'pty.data']);
+    // `sheet.view`: a question's video entries, each a plain object checked and taken as sent (the question sheet's C9, E1),
+    // a record's capture and no reading.
+    expect(unreadable.sort()).toEqual(['artifacts.attributions', 'artifacts.versionState', 'browser.remote.frame', 'pty.attach', 'pty.data', 'sheet.view']);
   });
 
   it('remote rows: a listing carries RL6’s five fields and no reading', async () => {
