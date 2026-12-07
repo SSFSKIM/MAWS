@@ -1,8 +1,9 @@
 // What Tasks and Questions keep beside the copy, for one session (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-
 // fleet-web.md, M7b): each machine's two store hosts, the board's memory and view, each sheet's memory, the Mac the
 // board was last filtered to, and the page's frames. A memory holds what the owner typed and pressed, which is press
-// content, so it lives in this tab's memory alone and goes with the copy: when the copy stops (a sign-out, a lost
-// session, another identity) everything here is dropped and the frames stop listening.
+// content, and a view or a filter can name what the store held, so it all lives in this tab's memory alone and goes
+// with the copy: when the copy stops (a sign-out, a lost session, another identity) everything here is dropped and the
+// frames stop listening.
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { StoreSheetHost } from '../../../../src/renderer/src/sheet';
@@ -112,9 +113,14 @@ export class PlacesState {
   #drop(): void {
     this.#frames?.stop();
     this.#frames = null;
-    const held = this.#board !== EMPTY_BOARD_MEMORY || this.#sheets.size > 0;
+    this.#boardHosts.clear();
+    this.#sheetHosts.clear();
+    // The view and the filter can name what the store held (a project, a tag, a Mac): they go too
+    const held = this.#board !== EMPTY_BOARD_MEMORY || this.#sheets.size > 0 || this.#view !== DEFAULT_BOARD_VIEW || this.#filter !== null;
     this.#board = EMPTY_BOARD_MEMORY;
     this.#sheets.clear();
+    this.#view = DEFAULT_BOARD_VIEW;
+    this.#filter = null;
     if (held) this.#changed();
   }
 

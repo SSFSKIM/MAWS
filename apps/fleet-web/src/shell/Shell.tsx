@@ -229,7 +229,7 @@ export function Shell({ router, copy, places, push, ...menu }: ShellProps) {
   const [askOpen, setAskOpen] = useState(() => !push.asked());
   const [askPressed, setAskPressed] = useState(false);
   const place = placeOf(route);
-  const record = place?.record(route) ?? null;
+  const record = place?.record(route, places) ?? null;
   const reads: ShellReads = { copy, places, go: router.go };
   // Gone once a sign-out begins: the notifications it retires are not to be turned on again under it.
   const asking = !menu.signingOut && askOpen && place === PLACES[0] && record === null && (askPressed || pushState.kind === 'off');

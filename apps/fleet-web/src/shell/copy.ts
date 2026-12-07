@@ -26,6 +26,7 @@ export const SHELL = {
     to: (place: string) => `Go to ${place}`,
   },
   allQuestions: 'All questions',
+  allTasks: 'All tasks',
   noSheet: 'This Mac holds no sheet at this address. It may have been answered and closed.',
 } as const;
 

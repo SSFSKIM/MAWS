@@ -4,8 +4,9 @@
 // prompts, as further entries. The two entries' views are the Task Board's and the sheet's own components (M7b), which
 // draw a Mac behind by H7's one rule (`copyBehind`), so the shell holds none of its own.
 import type { ComponentType } from 'react';
-import type { Route } from '../addresses';
+import { addressOf, type Route } from '../addresses';
 import { QuestionsPlace } from '../places/questions/QuestionsPlace';
+import type { PlacesState } from '../places/state';
 import { TasksPlace } from '../places/tasks/TasksPlace';
 
 /** Inside a record of a place (a task's card, a session's sheet): the address its way back goes to, and the Mac the
@@ -14,8 +15,9 @@ export type RecordContext = { back: string; machine: string };
 
 /**
  * `address`: the place's own list, where its link in the sidebar and the foot bar goes. `record`: for a route the place
- * claims, its record context, or null on the place's list. The shell asks the place and knows no route's shape: inside
- * a record the top bar's way back serves and the foot bar hides.
+ * claims, its record context, or null on the place's list, read with what the places keep for the session (a task's way
+ * back goes to the list as it was filtered). The shell asks the place and knows no route's shape: inside a record the
+ * top bar's way back serves and the foot bar hides.
  */
 export type Place = {
   id: string;
@@ -23,7 +25,7 @@ export type Place = {
   address: string;
   pushKinds: readonly string[];
   claims(route: Route): boolean;
-  record(route: Route): RecordContext | null;
+  record(route: Route, kept: Pick<PlacesState, 'taskFilter'>): RecordContext | null;
   View: ComponentType<{ route: Route }>;
 };
 
@@ -34,7 +36,7 @@ export const PLACES: Place[] = [
     address: '/tasks',
     pushKinds: ['task'],
     claims: (route) => route.at === 'tasks' || route.at === 'task',
-    record: (route) => (route.at === 'task' ? { back: '/tasks', machine: route.machine } : null),
+    record: (route, kept) => (route.at === 'task' ? { back: addressOf({ at: 'tasks', machine: kept.taskFilter() }), machine: route.machine } : null),
     View: TasksPlace,
   },
   {

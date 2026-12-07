@@ -7,7 +7,7 @@ import type { StoreIndexKind, StoreRead } from 'org-protocol';
 import { questionBody } from '@shared/sheet/store';
 import { pinModel } from '../../../../../src/renderer/src/sheet/test-support/pin';
 import type { CopiedPress, MachineCopy } from '../../store/copy';
-import { copiedSheets, sheetAt, sheetParts } from './sheets';
+import { copiedSheets, otherSheets, sheetAt, sheetParts } from './sheets';
 
 const M = 'm-0123456789abcdef';
 const MODEL = pinModel('answer-applied', 'before')!;
@@ -62,8 +62,29 @@ describe('the record an address opens', () => {
   it('waits while the copy has not read what the index lists, and names nothing once it has', () => {
     expect(sheetAt(sheets, machine(4), 3, uuid(77)).is).toBe('reading');
     expect(sheetAt(sheets, machine(0, { indexed: false, kinds: [] }), 3, uuid(77)).is).toBe('reading');
-    expect(sheetAt(sheets, undefined, 3, uuid(77)).is).toBe('reading');
     expect(sheetAt(sheets, machine(3), 3, uuid(77)).is).toBe('none');
+  });
+
+  it('waits for the record stored under the id while the index lists it and the copy does not hold it yet, rather than open the one the id keeps', () => {
+    const kept = copiedSheets(copyOf([sheet(uuid(5), both)]), M).sheets;
+    const listing = (ids: string[]) => machine(0, { kinds: [{ ...machine(0).kinds[0]!, records: ids.map((id) => ({ id, digest: 'a'.repeat(64) })) } as StoreIndexKind] });
+    expect(sheetAt(kept, listing([uuid(5), both]), 1, both).is).toBe('reading');
+    const at = sheetAt(sheets, listing([uuid(5), both]), 2, both);
+    expect(at.is === 'sheet' && at.sheet.session).toBe(both);
+    // an index that lists no record of its own: the record it keeps opens at once
+    const keeps = sheetAt(kept, listing([uuid(5), uuid(8)]), 1, both);
+    expect(keeps.is === 'sheet' && keeps.sheet.session).toBe(uuid(5));
+  });
+});
+
+describe('the conversation’s other sheets', () => {
+  it('are the id’s other records, stored, kept and formerly kept, without the one shown', () => {
+    const id = uuid(10);
+    const records = [sheet(id, id), sheet(uuid(11), id), sheet(uuid(12), uuid(13), [id]), sheet(uuid(14), uuid(15))];
+    const { sheets } = copiedSheets(copyOf(records), M);
+    expect(otherSheets(sheets, id, id).map((s) => s.session)).toEqual([uuid(11), uuid(12)]);
+    expect(otherSheets(sheets, id, uuid(11)).map((s) => s.session)).toEqual([id, uuid(12)]);
+    expect(otherSheets(sheets, uuid(14), uuid(14))).toEqual([]);
   });
 });
 

@@ -7,9 +7,12 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { TaskBoard, type TaskRef } from '../../../../../src/renderer/src/task-board';
 import { addressOf, type Route } from '../../addresses';
 import { useShell } from '../../shell/context';
+import { SHELL } from '../../shell/copy';
 import { NoMacs } from '../NoMacs';
+import { Note } from '../Note';
 import { boardParts } from './parts';
 
+const ALL: Route = { at: 'tasks', machine: null };
 const taskAddress = (task: TaskRef) => addressOf({ at: 'task', machine: task.machine, task: task.task });
 
 export function TasksPlace({ route }: { route: Route }) {
@@ -23,8 +26,13 @@ export function TasksPlace({ route }: { route: Route }) {
   useEffect(() => {
     if (route.at === 'tasks') places.setTaskFilter(listed);
   }, [route.at, listed, places]);
+  const rostered = useSyncExternalStore(copy.subscribe, copy.rostered);
+  if (!rostered) return null;
   const parts = boardParts(copy, machines, places.boardHost);
   if (parts.length === 0) return <NoMacs />;
+  // A Mac the roster does not name, or one that does not serve the store, has no board to draw a task or a list from
+  const named = route.at === 'task' ? route.machine : listed;
+  if (named !== null && !parts.some((part) => part.machine.ref === named)) return <Note text={SHELL.noneNamed} testId="no-mac" back={ALL} backText={SHELL.allTasks} />;
   const filter = route.at === 'tasks' ? listed : kept;
   const chosen: TaskRef | null = route.at === 'task' ? { machine: route.machine, task: route.task } : null;
   return (

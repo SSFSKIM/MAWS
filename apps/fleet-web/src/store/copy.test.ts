@@ -104,9 +104,12 @@ describe('a part’s presses', () => {
     state.presses = [summary('press-0005', 'waiting')];
     state.views.set('press-0005', view({ key: 'press-0005', state: 'waiting' }, [line('line-0005')]));
     copy.start();
+    expect(copy.rostered()).toBe(false); // no machine read yet: none is said to be missing
     await copy.refresh();
+    expect(copy.rostered()).toBe(true);
     copy.noteSent(M, { key: 'press-0006', kind: 'task', record: 't1', lines: [line('line-0006')], arrival: 'unknown' });
     copy.stop();
+    expect(copy.rostered()).toBe(false);
     expect(copy.presses(M, 'task')).toEqual([]);
     copy.noteSent(M, { key: 'press-0007', kind: 'task', record: 't1', lines: [line('line-0007')], arrival: 'unknown' });
     expect(copy.presses(M, 'task')).toEqual([]); // a stopped copy takes nothing

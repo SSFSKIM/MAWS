@@ -13,11 +13,12 @@ import { useShell } from '../../shell/context';
 import { SHELL } from '../../shell/copy';
 import { PageLink } from '../../shell/link';
 import { NoMacs } from '../NoMacs';
+import { Note } from '../Note';
 import { partCopyOf } from '../parts';
-import { copiedSheets, sheetAt, sheetParts } from './sheets';
+import { copiedSheets, otherSheets, sheetAt, sheetParts } from './sheets';
 
-const QUIET_LINK = 'rounded-sm text-accent underline underline-offset-2 outline-accent pointer-coarse:min-h-11 focus-visible:outline-2';
 const ALL: Route = { at: 'questions', machine: null };
+const OTHER = 'flex min-w-0 items-baseline gap-2 rounded-sm px-1.5 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2';
 
 /** Whether the page is seen (C9's E11: a sheet mounted unseen unmounts its running previews). */
 function usePageSeen(): boolean {
@@ -30,24 +31,15 @@ function usePageSeen(): boolean {
   return seen;
 }
 
-function Note({ text, testId }: { text: string; testId: string }) {
-  return (
-    <div data-testid={testId} className="flex flex-col items-start gap-2 px-4 py-6 text-fg-muted">
-      <p className="m-0">{text}</p>
-      <PageLink to={ALL} className={QUIET_LINK}>
-        {SHELL.allQuestions}
-      </PageLink>
-    </div>
-  );
-}
-
 function Overview({ machine }: { machine: string | null }) {
   const { copy, go } = useShell();
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
+  const rostered = useSyncExternalStore(copy.subscribe, copy.rostered);
+  if (!rostered) return null;
   const all = sheetParts(copy, machines);
   if (all.length === 0) return <NoMacs />;
   const parts = machine === null ? all : all.filter((part) => part.machine.ref === machine);
-  if (parts.length === 0) return <Note text={SHELL.noneNamed} testId="no-mac" />;
+  if (parts.length === 0) return <Note text={SHELL.noneNamed} testId="no-mac" back={ALL} backText={SHELL.allQuestions} />;
   return (
     <div className="h-full overflow-y-auto">
       <div className="thread-column py-4">
@@ -65,48 +57,68 @@ function Overview({ machine }: { machine: string | null }) {
 function Sheet({ route }: { route: Extract<Route, { at: 'sheet' }> }) {
   const { copy } = useShell();
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
+  const rostered = useSyncExternalStore(copy.subscribe, copy.rostered);
   const held = machines.find((m) => m.ref === route.machine);
+  // A Mac the roster does not name, or one that does not serve the store, has no sheet to wait for
+  if (held === undefined || !held.store) return rostered ? <Note text={SHELL.noneNamed} testId="no-mac" back={ALL} backText={SHELL.allQuestions} /> : null;
   const { sheets, presses } = copiedSheets(copy, route.machine);
   const at = sheetAt(sheets, held, copy.records(route.machine, 'question').length, route.id);
   if (at.is === 'reading') return null;
-  if (at.is === 'none' || held === undefined) return <Note text={SHELL.noSheet} testId="no-sheet" />;
+  if (at.is === 'none') return <Note text={SHELL.noSheet} testId="no-sheet" back={ALL} backText={SHELL.allQuestions} />;
   const machine = { ref: held.ref, name: held.name };
   const { sheet } = at;
   if (sheet.is === 'too-large') return <SheetStubView title={sheet.title} machine={machine} />;
-  if (sheet.is === 'unreadable') return <Note text={SHEET_WORDS.unreadable} testId="sheet-unreadable" />;
+  if (sheet.is === 'unreadable') return <Note text={SHEET_WORDS.unreadable} testId="sheet-unreadable" back={ALL} backText={SHELL.allQuestions} />;
   return (
     <OpenSheet
       key={`${machine.ref}\n${sheet.session}`}
+      route={route}
       sheet={sheet}
+      others={otherSheets(sheets, route.id, sheet.session)}
       machine={machine}
       copy={partCopyOf(held, 'question')}
       presses={presses.filter((press) => press.record === sheet.session)}
-      question={route.question}
     />
   );
 }
 
-function OpenSheet({ sheet, machine, copy, presses, question }: { sheet: Extract<CopiedSheet, { is: 'sheet' }>; machine: StoreMachine; copy: PartCopy; presses: readonly StorePress<SheetLine>[]; question: string | null }) {
+type OpenSheetProps = { route: Extract<Route, { at: 'sheet' }>; sheet: Extract<CopiedSheet, { is: 'sheet' }>; others: readonly CopiedSheet[]; machine: StoreMachine; copy: PartCopy; presses: readonly StorePress<SheetLine>[] };
+
+function OpenSheet({ route, sheet, others, machine, copy, presses }: OpenSheetProps) {
   const { places } = useShell();
   const session = sheet.session;
   const memory = useSyncExternalStore(places.subscribe, () => places.sheetMemory(machine.ref, session));
   const seen = usePageSeen();
+  // Each move to a question's address asks for its card again, the same address tapped twice included: the router
+  // makes a new route for every move
+  const [asked, setAsked] = useState({ route, request: 1 });
+  if (asked.route !== route) setAsked({ route, request: asked.request + 1 });
+  const sheetHref = (id: string) => addressOf({ at: 'sheet', machine: machine.ref, id, question: null });
   return (
     <div data-sheet-page="" className="relative flex h-full min-h-0">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {others.length > 0 && (
+          <nav aria-label={SHEET_WORDS.moved.others} data-sheet-others="" className="flex min-w-0 shrink-0 flex-col gap-0.5 border-b border-border px-3 py-2">
+            {others.map((other) => (
+              <PageLink key={other.session} to={{ at: 'sheet', machine: machine.ref, id: other.session, question: null }} className={OTHER}>
+                {other.is === 'too-large' ? other.title : SHEET_WORDS.overview.untitled(other.session)}
+              </PageLink>
+            ))}
+          </nav>
+        )}
         <SessionSheet
           model={sheet.model}
           memory={memory}
           onMemory={(update) => places.rememberSheet(machine.ref, session, update)}
           host={places.sheetHost(machine.ref)}
-          focus={question === null ? null : { id: question, request: 1 }}
+          focus={route.question === null ? null : { id: route.question, request: asked.request }}
           tooLarge={sheet.tooLarge}
           machine={machine}
           presses={presses}
           copy={copy}
           shown={sheet.shown}
           settling={sheet.settling}
-          sheetHref={(id) => addressOf({ at: 'sheet', machine: machine.ref, id, question: null })}
+          sheetHref={sheetHref}
           inView={seen}
         />
       </div>

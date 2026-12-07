@@ -19,14 +19,15 @@ const FENCE = '```mermaid\nflowchart LR\n  A --> B\n```';
 const BLOCK = '<div id="from-the-agent"><b>a block that runs</b></div>';
 const uuid = (n: number) => `5eed0000-0000-4000-8000-0000000f${String(n).padStart(4, '0')}`;
 
-/** Every violation of the page's policy, from before its first script. */
-async function watched(page: Page): Promise<() => Promise<unknown[]>> {
+/** Every violation of the page's policy, from before its first script, kept here across every load of the page. */
+async function watched(page: Page): Promise<() => unknown[]> {
+  const seen: unknown[] = [];
+  await page.exposeFunction('__violation', (violation: unknown) => void seen.push(violation));
   await page.addInitScript(() => {
-    const seen: unknown[] = [];
-    (window as unknown as { __violations: unknown[] }).__violations = seen;
-    document.addEventListener('securitypolicyviolation', (event) => seen.push({ directive: event.effectiveDirective, blocked: event.blockedURI }));
+    const report = (window as unknown as { __violation: (v: unknown) => void }).__violation;
+    document.addEventListener('securitypolicyviolation', (event) => report({ directive: event.effectiveDirective, blocked: event.blockedURI, at: location.pathname }));
   });
-  return () => page.evaluate(() => (window as unknown as { __violations: unknown[] }).__violations);
+  return () => seen;
 }
 
 test('Tasks and Questions draw every Mac’s copy, press for a sleeping one, open an address, and say when a copy is old', async ({ browser, admin, rig }) => {
@@ -108,10 +109,11 @@ test('Tasks and Questions draw every Mac’s copy, press for a sleeping one, ope
       await q2.getByText('No', { exact: true }).click();
       await page.getByRole('button', { name: /^Send/ }).click();
       await expect(page.getByText('Sent · waiting for studio').first()).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByRole('button', { name: 'Take back' }).first()).toBeVisible();
+      await expect(q2.getByRole('button', { name: 'Take back' })).toBeVisible();
       const handed = (await studio.handed()).find((h) => h.press.record === S1.session)!;
-      await expect(page.getByText('Sent · studio has it').first()).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByRole('button', { name: 'Take back' })).toHaveCount(0);
+      await expect(q2.getByText('Sent · studio has it')).toBeVisible({ timeout: 15_000 });
+      // unlike a task's, a handed answer is still taken back (H7's KS11): its Take back is a retract line of its own
+      await expect(q2.getByRole('button', { name: 'Take back' })).toBeVisible();
       const at = new Date().toISOString();
       const line = handed.press.lines[0]!.key;
       await studio.answer([
@@ -131,6 +133,8 @@ test('Tasks and Questions draw every Mac’s copy, press for a sleeping one, ope
       expect(await opened(S2.session)).toBe(S2.session);
       expect(await opened(J)).toBe(S2.session);
       expect(await opened(K)).toBe(K); // K stores S3 and keeps S4: the record stored under it
+      // and the conversation's other sheet, S4, is one tap away
+      await expect(page.getByRole('navigation', { name: 'Other sheets of this conversation' }).getByRole('link')).toHaveAttribute('href', `/machines/${studio.ref}/s/${S4.session}`);
     });
 
     await test.step('on a 390-pixel screen each place is one pane, with a way back', async () => {
@@ -152,7 +156,7 @@ test('Tasks and Questions draw every Mac’s copy, press for a sleeping one, ope
       await page.setViewportSize({ width: 1280, height: 800 });
     });
 
-    expect(await violations()).toEqual([]);
+    expect(violations()).toEqual([]);
 
     await test.step('a Mac silent past the bound says the time of its copy, on both places; one still calling does not', async () => {
       // loft calls again eleven minutes on; studio has not called since it answered

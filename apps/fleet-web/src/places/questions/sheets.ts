@@ -35,16 +35,35 @@ export function sheetParts(copy: Pick<StoreCopy, 'records' | 'presses'>, machine
 }
 
 /**
- * What `/machines/<ref>/s/<id>` opens (S18, the composite's writer's ruling of 2026-12-06): the record stored under the
- * id, else the one the id keeps now, else one it formerly kept. `reading` while the copy has not yet read every record
- * its index lists for the machine, so an address that will open is not said to name nothing; `none` once it has.
+ * What `/machines/<ref>/s/<id>` opens on a machine that serves the store (S18, the composite's writer's ruling of
+ * 2026-12-06): the record stored under the id, else the one the id keeps now, else one it formerly kept. `reading` while
+ * the copy has not yet read every record its index lists for the machine and either holds no sheet for the id or the
+ * index lists a record stored under it that the copy does not hold yet, so an address is neither said to name nothing
+ * nor opened on a sheet it only keeps before its own has arrived; `none` once every record is read and none answers.
  */
-export function sheetAt(sheets: readonly CopiedSheet[], machine: MachineCopy | undefined, held: number, id: string): { is: 'reading' } | { is: 'none' } | { is: 'sheet'; sheet: CopiedSheet } {
+export function sheetAt(sheets: readonly CopiedSheet[], machine: MachineCopy, held: number, id: string): { is: 'reading' } | { is: 'none' } | { is: 'sheet'; sheet: CopiedSheet } {
+  const reading = held < listedCount(machine);
+  if (reading && listsOwn(machine, id) && !sheets.some((entry) => entry.session === id)) return { is: 'reading' };
   const roles = sheetsAt(sheets, id);
   const chosen = roles.own ?? roles.keeps[0] ?? roles.kept[0] ?? null;
   const sheet = chosen === null ? undefined : sheets.find((entry) => entry.session === chosen);
   if (sheet !== undefined) return { is: 'sheet', sheet };
-  return machine === undefined || held < listedCount(machine) ? { is: 'reading' } : { is: 'none' };
+  return reading ? { is: 'reading' } : { is: 'none' };
+}
+
+/** The id's other records, the conversation's sheets besides the one shown (C8's "Other sheets of this conversation"):
+ * the one stored under it, those it keeps, those it formerly kept, in S18's order. */
+export function otherSheets(sheets: readonly CopiedSheet[], id: string, shown: string): CopiedSheet[] {
+  const roles = sheetsAt(sheets, id);
+  const ids = new Set([...(roles.own === null ? [] : [roles.own]), ...roles.keeps, ...roles.kept]);
+  ids.delete(shown);
+  return [...ids].flatMap((session) => sheets.find((sheet) => sheet.session === session) ?? []);
+}
+
+/** Whether the machine's index lists a question record stored under the id. */
+function listsOwn(machine: MachineCopy, id: string): boolean {
+  const kind = machine.kinds.find((entry) => entry.kind === QUESTION);
+  return kind?.form === 'whole' && kind.records.some((record) => record.id === id);
 }
 
 /** How many question records the machine's index lists: what the copy holds once it has read them all. */

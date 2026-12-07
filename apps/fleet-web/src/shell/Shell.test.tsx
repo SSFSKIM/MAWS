@@ -38,6 +38,7 @@ function fakeCopy(machines: MachineCopy[]) {
   let down = false;
   const copy = {
     machines: () => machines,
+    rostered: () => true,
     feedDown: () => down,
     records: () => [],
     presses: () => [],
@@ -181,6 +182,14 @@ describe('wide and narrow', () => {
     fireEvent.click(within(where).getByRole('link', { name: 'Tasks' }));
     expect(location.pathname).toBe('/tasks');
     expect(document.querySelector('[data-fleet-foot]')).not.toBeNull();
+  });
+
+  it('leads back from a task to the list as it was filtered', () => {
+    wideness(390);
+    draw({ at: `/tasks?machine=${ASLEEP.ref}` });
+    act(() => router.go({ at: 'task', machine: ASLEEP.ref, task: 't1' }));
+    const where = screen.getByRole('navigation', { name: 'Where you are' });
+    expect(within(where).getByRole('link', { name: 'Tasks' }).getAttribute('href')).toBe(`/tasks?machine=${ASLEEP.ref}`);
   });
 
   it('follows the browser’s back', () => {

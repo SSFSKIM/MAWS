@@ -41,6 +41,8 @@ export type MachineCopy = { ref: string; name: string; store: boolean; indexed: 
 
 export interface StoreCopy {
   machines(): MachineCopy[];
+  /** Whether the machines have been read since the copy started: an empty or a missing machine means none, not yet. */
+  rostered(): boolean;
   /** Whole kinds; a stream kind's records come stream by stream, in rising number (by stream is FV4's to add). */
   records(machine: string, kind: string): StoreRead[];
   fate(machine: string, key: string): PressFate | null;
@@ -123,6 +125,8 @@ export class LiveCopy implements StoreCopy {
   #tick = 0;
   /** The feed dropped, or did not open, and waits to be opened again: the page says it is not connected. */
   #down = false;
+  /** The machines were read since the copy started. */
+  #rostered = false;
 
   constructor(
     private readonly client: StoreClient,
@@ -134,6 +138,8 @@ export class LiveCopy implements StoreCopy {
   // ---- What a view reads -------------------------------------------------------------------------------------------
 
   machines = (): MachineCopy[] => this.#snapshot;
+
+  rostered = (): boolean => this.#rostered;
 
   records = (machine: string, kind: string): StoreRead[] => {
     const name = `${machine}\n${kind}`;
@@ -223,6 +229,7 @@ export class LiveCopy implements StoreCopy {
     this.#order = [];
     this.#reading.clear();
     this.#down = false;
+    this.#rostered = false;
     this.#publish();
   }
 
@@ -244,6 +251,7 @@ export class LiveCopy implements StoreCopy {
       else this.#held.set(machine.ref, { machine, index: null, whole: new Map(), streams: new Map(), fates: new Map() });
     }
     this.#order = answer.machines.map((m) => m.ref);
+    this.#rostered = true;
     this.#publish();
     // A machine the hub has never answered a store call holds no copy to read.
     await Promise.all(answer.machines.filter((m) => m.store).map((m) => this.readMachine(m.ref)));

@@ -9,6 +9,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoreIndexKind, StoreRead } from 'org-protocol';
 import { questionBody } from '@shared/sheet/store';
+import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY } from '../../../../src/renderer/src/task-board/memory';
 import { pinModel } from '../../../../src/renderer/src/sheet/test-support/pin';
 import { pinTask } from '../../../../src/renderer/src/task-board/test-support/pin';
@@ -83,6 +84,7 @@ function stand() {
   const [machines, tasks, sheets, none] = [[studio], [taskRecord], [sheetRecord], []];
   const copy = {
     machines: () => (live ? machines : none),
+    rostered: () => live,
     records: (_m: string, k: string) => (!live ? none : k === 'task' ? tasks : k === 'question' ? sheets : none),
     presses: () => none,
     bytesUrl: () => '',
@@ -140,11 +142,25 @@ describe('nothing an agent wrote is drawn as a diagram on Fleet’s origin', () 
   });
 });
 
+describe('a Mac the roster does not name', () => {
+  const ABSENT = 'm-fedcba9876543210';
+  it('is said to be no Mac of Fleet’s, with the way back to the list, by a task’s address and by a sheet’s', () => {
+    draw(TasksPlace, { at: 'task', machine: ABSENT, task: TASK.id });
+    expect(document.querySelector('[data-testid="no-mac"] a')?.getAttribute('href')).toBe('/tasks');
+    cleanup();
+    draw(QuestionsPlace, { at: 'sheet', machine: ABSENT, id: SHEET.session, question: null });
+    expect(document.querySelector('[data-testid="no-mac"] a')?.getAttribute('href')).toBe('/questions');
+  });
+});
+
 describe('what the places keep for the session', () => {
-  it('is one host of each kind a machine, and drops its memory and stops its frames when the copy stops', async () => {
+  it('is one host of each kind a machine, and drops its memory, view, filter and hosts and stops its frames when the copy stops', async () => {
     const { places, stop, frames } = stand();
-    expect(places.boardHost(M)).toBe(places.boardHost(M));
-    expect(places.sheetHost(M)).toBe(places.sheetHost(M));
+    const [board, sheet] = [places.boardHost(M), places.sheetHost(M)];
+    expect(places.boardHost(M)).toBe(board);
+    expect(places.sheetHost(M)).toBe(sheet);
+    places.setBoardView({ ...DEFAULT_BOARD_VIEW, open: { ...DEFAULT_BOARD_VIEW.open, sort: 'newest' } });
+    places.setTaskFilter(M);
     expect(frames.made).toBe(0); // made at the first frame a card asks for
     await places.boardHost(M).frame!('<p>a block</p>');
     await places.sheetHost(M).frame!('<p>a preview</p>');
@@ -156,6 +172,10 @@ describe('what the places keep for the session', () => {
     expect(places.boardMemory()).toBe(EMPTY_BOARD_MEMORY);
     expect(places.sheetMemory(M, SHEET.session).acts).toEqual([]);
     expect(frames.stopped).toBe(1);
+    expect(places.boardView()).toBe(DEFAULT_BOARD_VIEW);
+    expect(places.taskFilter()).toBeNull();
+    expect(places.boardHost(M)).not.toBe(board);
+    expect(places.sheetHost(M)).not.toBe(sheet);
     // A late update, a Send's answer after the session ended, keeps nothing
     places.rememberBoard((memory) => ({ ...memory, second: [{ task: `${M}/t1`, note: 'late' }] as never }));
     expect(places.boardMemory()).toBe(EMPTY_BOARD_MEMORY);
