@@ -35,7 +35,8 @@
 //   directory first, else the built-in list.
 // - `session.events`, offered as a call, read in pages the channel carries when one answer would be too large
 //   (./remote-history.ts): the pane's hydration of a long launch, or one holding large inline images; from M4, within the
-//   machine's byte budget when its endpoint listed `rl2.events-budget`.
+//   machine's byte budget when its endpoint listed `rl2.events-budget`. One refused `grade` while the session opens on the
+//   machine is read again on the record read's steps (`refusedWhileOpening`).
 // - P5 O7 M4: the checkout. Its writes (`files.write`, the scm acts) are `machine` acts like `session.acquire`, so the
 //   editor saves to an idle session's checkout without resuming it; `files.upload` crosses in parts, one upload at a time
 //   per session (./remote-upload.ts); `session.spawn` is a `machine` act on the machine itself that always takes step-up
@@ -1060,6 +1061,24 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
     return { ok: true, value: { models: [...BUILTIN_MODELS], source: 'builtin', at: null } } as CommandResult<CommandName>;
   }
 
+  /**
+   * A history read the machine refused `grade` while the session opens there, which a read again a moment later passes.
+   * The machine's endpoint answers `grade` to every reader, the session's spawner included, while it can't place a session
+   * whose engine has not reported its id yet (src/endpoint/targets.ts, `laneB`), and while it holds sminos's first record
+   * of it early, the record seen and not yet decided on (src/endpoint/rl10/members.ts, `#firstSight`). A pane opened on a
+   * session just started there meets either; its first read refused for good, the pane read "Couldn’t load this
+   * conversation" and drew no turn (e2e:remote's "its turn in A's pane", 2026-12-04 to 07). So a refused history read is
+   * asked again on the record read's steps (./remote-session.ts), while a tab here holds the session and the record read
+   * has neither given it up nor been refused as the person's own grade (board #525's `readRefused`, said at once there).
+   */
+  function refusedWhileOpening(link: RemoteLink, app: string, answer: CommandResult<CommandName>): boolean {
+    if (answer.ok || (answer.error.issues as { refusal?: unknown } | undefined)?.refusal !== 'grade') return false;
+    const held = machines.get(link.machine);
+    const lane = held?.link === link ? held.lanes.get(app) : undefined;
+    if (lane === undefined || !lane.open || lane.session.standing() === null) return false;
+    return lane.session.state.readRefused !== true && lane.session.state.ended !== 'unplaced';
+  }
+
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {
     if (SHEET_OVER_LINK.has(name)) return sheets.dispatch(link, name, fields); // C6.2: its own gate, before REMOTE_NEEDS' refusal below
     const deadline = now() + timing.sendPendingMs;
@@ -1102,15 +1121,23 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       const app = String(fields.appSessionId);
       const opened = fields.before === undefined && fields.seek === undefined ? opens.get(`${link.machine}/${app}`) : undefined; // M5: the open's history read
       opened?.asked();
-      const read = await readEventsInPages(link, fields, {
-        budget: peerLists(link, 'rl2.events-budget'), // P5 O7 M4: the architect's ruling, the field only to a peer that reads it
-        launch: () => lanesOf(link).get(app)?.session.state.launch ?? null,
-        gap: (launchId, at) => deps.emit(link.machine, 'remote.gap', { appSessionId: app as EventPayload<'remote.gap'>['appSessionId'], launchId, at }),
-        tooLarge: (window) => deps.emit(link.machine, 'remote.historyTooLarge', { appSessionId: app as EventPayload<'remote.historyTooLarge'>['appSessionId'], window }),
-        log: deps.log,
-      });
-      if (read.ok) opened?.rows();
-      return read;
+      const read = () =>
+        readEventsInPages(link, fields, {
+          budget: peerLists(link, 'rl2.events-budget'), // P5 O7 M4: the architect's ruling, the field only to a peer that reads it
+          launch: () => lanesOf(link).get(app)?.session.state.launch ?? null,
+          gap: (launchId, at) => deps.emit(link.machine, 'remote.gap', { appSessionId: app as EventPayload<'remote.gap'>['appSessionId'], launchId, at }),
+          tooLarge: (window) => deps.emit(link.machine, 'remote.historyTooLarge', { appSessionId: app as EventPayload<'remote.historyTooLarge'>['appSessionId'], window }),
+          log: deps.log,
+        });
+      let answer = await read();
+      for (let step = 0; step < timing.recordRetryMs.length && refusedWhileOpening(link, app, answer); step += 1) {
+        deps.log(`lane B: session.events of ${link.name}/${app} refused grade while the session opens there; read again in ${timing.recordRetryMs[step]} ms`);
+        await new Promise((resolve) => setTimeout(resolve, timing.recordRetryMs[step]));
+        if (!refusedWhileOpening(link, app, answer)) break; // the tab let it go, or the machine said the person can't read it
+        answer = await read();
+      }
+      if (answer.ok) opened?.rows();
+      return answer;
     }
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
