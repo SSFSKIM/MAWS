@@ -1,8 +1,8 @@
 P5-E337 live groups on the mini, Claude Code 2.1.337 (spikes/protocol-probe/findings-p5-e337-engine.txt; board ticket 1115)
 The mini's host through CI-opt's manual gate (one job at a time in its GUI session; no guest job), run
 5d6232530f8e-20261207T024300Z, not a GitHub run: the reports were kept beside each job's log. Every group with
-MAWS_E2E_ENGINE_BIN at the installed 2.1.337 (unmodified; each job's log names the engine it started), on Haiku through
-the mini's relay. 02:43:45Z to 03:08:04Z (24.3 min).
+MAWS_E2E_ENGINE_BIN at the installed 2.1.337 (each job's log names the engine it started), on Haiku. 02:43:45Z to
+03:08:04Z (24.3 min).
 
 == run 1: the nine live groups
 head 5d6232530 (tree 345ec373a), branch arch/engine-337

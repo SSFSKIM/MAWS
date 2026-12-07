@@ -163,6 +163,6 @@ The probe's fault, not the engine's: 2.1.337 still keeps side questions out of t
   The sleep guard (E312) refused relay-to-child's and stop-task's leading `sleep` ("Blocked: standalone sleep …"), as on
   2.1.312.
   e7-cron's durable job stayed session-only ("Session-only (not written to disk …)"), so no scheduled_tasks.json was
-  written: from 2.1.331 a durable job is saved only when the engine can tell which organization the session is signed
-  in to, which a relay's key cannot say. The committed e7-cron-durable files (2.1.291) stand.
+  written: by 2.1.331 (not in the 2.1.325 bundle) a durable job is saved only when the engine can tell which
+  organization the session is signed in to, which a relay's key cannot say. The committed e7-cron-durable files (2.1.291) stand.
   Kept as fixtures: none. No recording holds a frame kind or a path the committed fixtures and the p5-e337 four do not.
