@@ -566,6 +566,19 @@ describe('follows the leaf across a rewind', () => {
     expect(out.of('frame.unknown')).toEqual([]);
   });
 
+  // P5 E337 (spikes/protocol-probe/findings-p5-e337-engine.txt): the anonymous records 2.1.33x transcripts hold that the
+  // follower had no name for, in the key sets they were written with: a request route per session (2.1.337), and the
+  // data-flow bookkeeping with its lineage (2.1.325, where the engine's data-flow tracking is on).
+  it('keeps the engine’s request routes and data-flow records silent', async () => {
+    const { out } = await started(joined([
+      line({ type: 'api-request-route', provider: 'firstParty', credential: 'login', sessionId: SESSION }),
+      line({ type: 'data-flow-records', v: 1, sessionId: SESSION, records: [], snapshot: true }),
+      line({ type: 'data-flow-incomplete', v: 1, sessionId: SESSION, agentId: 'a0123456789abcdef', codes: [] }),
+      line({ type: 'derived-from', v: 1, sessionId: SESSION, sessions: [] }),
+    ]));
+    expect(out.of('frame.unknown')).toEqual([]);
+  });
+
   it('delivers events in batches of at most 500 and materialises everything delivered', async () => {
     const lines: string[] = [];
     let parent: string | null = null;

@@ -11,14 +11,17 @@ const FIXTURES = join(__dirname, '../../../test/fixtures/task-board/set/fixtures
 const bytes = (...parts: (number[] | string)[]): Uint8Array => Buffer.concat(parts.map((part) => (typeof part === 'string' ? Buffer.from(part, 'latin1') : Buffer.from(part))));
 const ftyp = (brand: string) => bytes([0, 0, 0, 0x18], 'ftyp', brand, [0, 0, 2, 0], 'isommp42');
 
-// Every file the pin holds under a home's tasks/files/ (named <sha256>.<extension>) or a fixture's src/ and stdin.bin
+// Every file the pin holds under a home's tasks/files/ (named <sha256>.<extension>) or a fixture's src/ named with one of
+// the seven's extensions, and stdin.bin. A linked copy (`.linked`, the set's version 11) and a source of another name are
+// no attached file's: ./linked.test.ts reads them
 function pinnedFiles(): string[] {
   const out: string[] = [];
+  const named = new RegExp(`\\.(${ATTACHED_KINDS.map(extensionOf).join('|')})$`);
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir)) {
       const path = join(dir, entry);
       if (statSync(path).isDirectory()) walk(path);
-      else if (/\/tasks\/files\/[0-9a-f]{64}\.[a-z]+$/.test(path) || /\/src\/[^/]+$/.test(path) || path.endsWith('/stdin.bin')) out.push(path);
+      else if (((/\/tasks\/files\/[0-9a-f]{64}\.[a-z]+$/.test(path) || /\/src\/[^/]+$/.test(path)) && named.test(path)) || path.endsWith('/stdin.bin')) out.push(path);
     }
   };
   walk(FIXTURES);
@@ -71,9 +74,11 @@ describe('the kinds of an attached file', () => {
     const kinds = new Set<AttachedKind>();
     for (const path of files) {
       const kind = kindOfBytes(readFileSync(path).subarray(0, ATTACHED_HEAD_BYTES));
-      const named = path.endsWith('stdin.bin') ? 'image/png' : byExtension(path); // the stage fixture's input is a PNG
+      // the stage fixture's input is a PNG; a source of no kind's extension (the set's version 11: a file a task's words
+      // link to, a text, a log or bytes of no kind) reads as none
+      const named = path.endsWith('stdin.bin') ? 'image/png' : (byExtension(path) ?? null);
       expect([path, kind]).toEqual([path, named]);
-      kinds.add(kind!);
+      if (kind !== null) kinds.add(kind);
     }
     expect([...kinds].sort()).toEqual(['image/png', 'video/mp4', 'video/quicktime']);
   });

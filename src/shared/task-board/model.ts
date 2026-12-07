@@ -37,8 +37,26 @@
 // on an outcome) and an entry of `closings` that does not read is left out, where any other malformed member still
 // fails the parse: who closed a task is never worth an unreadable board. Each is read exactly as the pin's readers read
 // it (`closer_reads`, `closing_entry`), so a store reads alike through either.
+//
+// The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, N17 to N20): from the
+// set's version 11 a task and an agent's comment carry `links`, the records of the files their words linked, each copied
+// to the board as it was then. A surface takes them only from a read whose `set` is SET_LINKS or more and whose service
+// said it reads linked copies (`links: true`), never from the field's presence: a reader older than 11 hands on the
+// `links` a newer command stored, and a daemon of before B9 drops them. A `links` that is no list is read as none and an
+// entry that does not read is left out (N20), as the pin's readers leave one out (`is_link_record`): a linked copy is
+// never worth an unreadable board.
+//
+// The Task Board's B10 (M2; docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9): from the set's version
+// 10 every reader gives each outcome its `delivery`, what became of a notice sent for it as the reader judged it at its
+// read from sminos's own record (delivered, woken, owed, not delivered, or no longer owed with nothing kept), or null
+// where nothing was sent as a notice or the machine cannot judge. It is computed at the read and never stored, so no
+// reader older than 10 hands one on and no `set` or word of the service is asked: an outcome that carries one was
+// judged. A `delivery` that does not read is read as absent, as a reader that gives none: what became of a notice is
+// never worth an unreadable board. A sent notice's `event`, the log's event it appended, is the store's and MAWS reads
+// none of it.
 import * as z from 'zod';
 import { ATTACHED_KINDS } from '@shared/attached-files/kinds';
+import { LINKED_KINDS } from '@shared/attached-files/linked';
 import { codePoints, hasLoneSurrogate } from '@shared/sheet/text';
 import { DATE, isCalendarDay } from './day';
 
@@ -111,6 +129,19 @@ export const SET_DISMISS = 9;
 /** Whether a read whose answer carried `set` is of a command that says who closed a task and takes a `dismiss`. */
 export const setTakesDismiss = (set: number | undefined): boolean => set !== undefined && set >= SET_DISMISS;
 
+/** The set's version from which the readers give a task's and an agent's comment's linked copies (`links`, B9). */
+export const SET_LINKS = 11;
+
+/** Whether a read whose answer carried `set` is of a command that copies a linked file and gives its record. */
+export const setTakesLinks = (set: number | undefined): boolean => set !== undefined && set >= SET_LINKS;
+
+/**
+ * Whether a read may be drawn with its linked copies (N17): the reader's `set` is SET_LINKS or more, and the service that
+ * answered said it reads linked copies. Nothing else decides it: a daemon of before B9 hands on the reader's `set` 11 with
+ * every `links` dropped, and knows no `taskBoard.linked`.
+ */
+export const readTakesLinks = (set: number | undefined, links: boolean | undefined): boolean => links === true && setTakesLinks(set);
+
 // A time in the store's form that the calendar and the clock have, as the pin's `_stamp_reads` reads one: year one onward,
 // a day its month has, no hour past 23 and no second past 59 (the round trip refuses each; the year is checked apart,
 // since year zero round-trips)
@@ -119,6 +150,25 @@ const isStoreTime = (value: string): boolean => {
   const at = new Date(value);
   return !Number.isNaN(at.getTime()) && at.toISOString() === value;
 };
+
+// eslint-disable-next-line no-control-regex -- the control characters are what is refused
+const LINK_PATH = /^[^\x00-\x1f\x7f-\x9f]+$/;
+/**
+ * The set's version 11: a linked copy's record (§48), read as the pin's `is_link_record` reads one: the link's path, 1 to
+ * 1,024 code points with no control character and no lone surrogate; the copy's id, 64 hex; its kind, one of the nine;
+ * its size; and when it was made, a time the calendar and the clock have.
+ */
+export const BoardLinkSchema = z.object({
+  path: text(1, 1_024).refine((path) => LINK_PATH.test(path) && !hasLoneSurrogate(path), 'a link’s path'),
+  id: FileId,
+  kind: z.enum(LINKED_KINDS),
+  bytes: Int0,
+  at: Time.refine(isStoreTime, 'a time the calendar and the clock have'),
+});
+export type BoardLink = z.infer<typeof BoardLinkSchema>;
+// A task's or a comment's `links`, where it is there: `[]` where it is no list, and every entry that does not read left
+// out (N20), as the pin's `links_of` reads them
+const Links = z.preprocess((value) => (Array.isArray(value) ? value.filter((entry) => BoardLinkSchema.safeParse(entry).success) : []), z.array(BoardLinkSchema)).optional();
 
 const AgentSchema = z.object({ id: z.string().regex(AGENT_ID), name: nullable(z.string().regex(AGENT_NAME)) });
 const AskerSchema = z.object({ thread: nullable(Uuid), session: Uuid, alias: nullable(z.string()), agent: nullable(AgentSchema) });
@@ -131,6 +181,7 @@ const CommentSchema = z.object({
   outcome: nullable(OutcomeKey),
   files: ActFiles.optional(), // the set's version 7: an agent's own, a human's those of its outcome
   wordless: z.boolean().optional(), // the set's version 7: the text is the store's "(1 file)", not the human's words (Y13)
+  links: Links, // the set's version 11: an agent's own linked copies, a human's none; read only under readTakesLinks (N17)
 });
 /**
  * The set's version 9: the session a session's done or reopen records (§43's `closer_reads`): its thread or null, the
@@ -194,6 +245,17 @@ export const BoardSendSchema = nullable(
 );
 export type BoardSend = z.infer<typeof BoardSendSchema>;
 
+/**
+ * The set's version 10: what became of the notice sent for an outcome, as the reader judged it at its read (B10's §53):
+ * its state, the time sminos's receipt or the sending's own push gives (null for one still owed or no longer owed with
+ * nothing kept), and sminos's own word for the settlement (`sent?` and `woken?` among them; null where none is kept).
+ */
+// its time one the calendar and the clock have, since the line formats it (a shape alone lets `2026-13-01T…` through to a NaN)
+export const BoardDeliverySchema = z.object({ state: z.enum(['delivered', 'woken', 'owed', 'not-delivered', 'unknown']), at: nullable(Time.refine(isStoreTime, 'a time the calendar and the clock have')), answer: nullable(z.string()) });
+export type BoardDelivery = z.infer<typeof BoardDeliverySchema>;
+// An outcome's `delivery` (the set's version 10): the reader's judgment, or null; one that does not read is read as absent
+const OutcomeDelivery = z.preprocess((value) => (value === undefined || value === null || BoardDeliverySchema.safeParse(value).success ? value : undefined), nullable(BoardDeliverySchema).optional());
+
 const OutcomeSchema = z.object({
   key: OutcomeKey,
   seq: Int1,
@@ -210,6 +272,7 @@ const OutcomeSchema = z.object({
   files: ActFiles.optional(), // the set's version 7: the files the human attached to the act
   deferred: OutcomeDeferred, // the set's version 8: a deferral's day; dropped by the service from a read under 8 (L14)
   by: OutcomeBy, // the set's version 9: who made another session's done or reopen; null for the human's and where it does not read
+  delivery: OutcomeDelivery, // the set's version 10: what became of the notice sent for it, judged at the read; absent where it does not read
 });
 export type BoardOutcome = z.infer<typeof OutcomeSchema>;
 
@@ -255,6 +318,7 @@ export const BoardTaskSchema = z.object({
   files: TaskFiles.optional(), // the set's version 7: the task's files; read only under readTakesFiles
   deferred: nullable(BoardDeferralSchema).optional(), // the set's version 8: the deferral that stands; the service drops it from a read under 8 (L14)
   closings: Closings.optional(), // the set's version 9: the closings that made no outcome, oldest first; an entry that does not read left out (L35)
+  links: Links, // the set's version 11: the body's linked copies; an entry that does not read left out (N20); read only under readTakesLinks (N17)
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
 
@@ -444,14 +508,18 @@ const takesFiles = z.literal(true).optional();
 const takesDefers = z.literal(true).optional();
 // B8's L36: the service that answered sends dismissals; absent from a service of before B8's M5
 const takesDismisses = z.literal(true).optional();
+// B9's N17: the service that answered hands on a task's and a comment's linked copies and reads their bytes; absent from a
+// service of before B9
+const takesLinks = z.literal(true).optional();
 
 /**
  * The board, or why it cannot be read. `wakesMaws`: MAWS on this machine starts a MAWS-run session an act asked to
  * wake (P12); absent in everything B2 builds, and read as no. B3's service fills it. `files` (B7): the service reads and
  * stages files. `defers` (B8): the service hands on a task's deferral only from a reader that judged it, and sends a
- * `defer` and an `undefer`. `dismisses` (B8's M5): the service sends a `dismiss`.
+ * `defer` and an `undefer`. `dismisses` (B8's M5): the service sends a `dismiss`. `links` (B9): the service hands on
+ * linked copies and reads their bytes (`taskBoard.linked`).
  */
-export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional(), files: takesFiles, defers: takesDefers, dismisses: takesDismisses }), z.object(cannot)]);
+export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional(), files: takesFiles, defers: takesDefers, dismisses: takesDismisses, links: takesLinks }), z.object(cannot)]);
 export type BoardRead = z.infer<typeof BoardReadSchema>;
 
 /**
@@ -463,7 +531,7 @@ export type BoardRead = z.infer<typeof BoardReadSchema>;
 export const showsLater = (read: BoardRead | null): boolean => read !== null && read.ok && read.defers === true && setTakesDefer(read.board.set);
 
 /** One task, none (the store holds no such task), or why it cannot be read. */
-export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional(), files: takesFiles, defers: takesDefers, dismisses: takesDismisses }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
+export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional(), files: takesFiles, defers: takesDefers, dismisses: takesDismisses, links: takesLinks }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
 export type TaskRead = z.infer<typeof TaskReadSchema>;
 
 /**
@@ -493,6 +561,15 @@ export const BoardFileReadSchema = z.union([
   z.object({ ok: z.literal(false), why: z.enum(['gone', 'failed']) }),
 ]);
 export type BoardFileRead = z.infer<typeof BoardFileReadSchema>;
+
+// B9's §51: a page of a linked copy's bytes, as the service read them through `sminos task file` and holds them, or why
+// it has none: as a file's page, but of any of the nine kinds, read from the bytes. `gone`: no such copy, or bytes past
+// their kind's bound; `failed`: it could not be read now.
+export const BoardLinkedReadSchema = z.union([
+  z.object({ ok: z.literal(true), kind: z.enum(LINKED_KINDS), bytes: Int0, content: z.string() }),
+  z.object({ ok: z.literal(false), why: z.enum(['gone', 'failed']) }),
+]);
+export type BoardLinkedRead = z.infer<typeof BoardLinkedReadSchema>;
 
 /** Why a step of a staging was refused (§32): each with a sentence a card can show, holding no path. */
 export const BoardStageRefusalSchema = z.object({ ok: z.literal(false), why: z.enum(['busy', 'gone', 'too-large', 'kind', 'full', 'old-sminos', 'failed']), message: z.string() });

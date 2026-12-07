@@ -20,7 +20,9 @@
 //   tool puts through MAWS's question path (`question.requested`, a subagent's too), for a session whose question tool is
 //   the engine's, is a `question` with its options' labels, and each answer (`question.answered`, keyed by the question's
 //   text, as the engine takes it) an `answered`, keyed by the request and a digest of the question's text (`digestOf`) as
-//   an ask's are by its id.
+//   an ask's are by its id; but not the engine's plugin join question (board ticket 1120, `joinQuestionOf`) nor its
+//   answer, whoever gave it, since it never holds the session: the engine asks it only while the session is idle, and a
+//   turn waits at most 10 s for it and goes on (2.1.337's `aheadOfTurn`), so leaving it out hides no stuck session.
 // - the question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F25, §Z): each entry a
 //   live call of the sheet's form added (`isSheetCall`, `callEntries`: the result's first line, the grammar's sentences),
 //   a subagent's too, is a `question` with its options' labels; a revise, a refused entry and a call whose first line is
@@ -53,6 +55,7 @@ import { callEntries, isSheetCall } from '@shared/sheet/call';
 import type { SheetModel } from '@shared/sheet/model';
 import type { SheetListener } from '../sheet/service';
 import { CHANNEL_BOUNDS } from './journal';
+import { joinQuestionOf } from '@shared/engine/engine-confirm'; // board ticket 1120
 
 export { sheetSrc };
 
@@ -114,6 +117,7 @@ interface SheetQuestion {
 export class LaneBSource {
   private readonly pending = new Map<AppSessionId, Map<string, ToolUse>>();
   private readonly unstated = new Map<string, true>(); // `<appSessionId>/<toolUseId>`: an ask call with no `blocking`
+  private readonly joinQuestions = new Set<string>(); // `<appSessionId>/<requestId>`: a plugin join question, whose answer is skipped too (board ticket 1120)
   private readonly fates = new Map<string, { appSessionId: AppSessionId; event: AskOpened }>(); // the asks waiting for their fate, by the same key
   private held: Held[] = [];
   private readonly heldKeys = new Set<string>(); // `<appSessionId>/<anchor>`: a replay or a state stated again holds nothing more
@@ -178,6 +182,11 @@ export class LaneBSource {
         continue;
       }
       if (event.kind === 'question.requested') {
+        if (joinQuestionOf(event.toolUseId, event.questions) !== null) {
+          this.joinQuestions.add(pathOf(appSessionId, event.requestId)); // kept, so a replayed answer is skipped too
+          if (this.joinQuestions.size > PENDING_MAX) this.joinQuestions.delete(this.joinQuestions.values().next().value!);
+          continue;
+        }
         for (const question of event.questions) {
           const choices = question.options.map((option) => option.label);
           this.add(appSessionId, event.sessionId, { kind: 'question', text: question.question, at: event.at, ...(choices.length > 0 ? { choices } : {}) }, pathOf('question', event.requestId, digestOf(question.question)));
@@ -185,6 +194,7 @@ export class LaneBSource {
         continue;
       }
       if (event.kind === 'question.answered') {
+        if (this.joinQuestions.has(pathOf(appSessionId, event.requestId))) continue;
         for (const [question, answer] of Object.entries(event.answers)) {
           this.add(appSessionId, event.sessionId, { kind: 'answered', text: answer, at: event.at }, pathOf('question', event.requestId, digestOf(question), 'answered'), pathOf('question', event.requestId, digestOf(question)));
         }

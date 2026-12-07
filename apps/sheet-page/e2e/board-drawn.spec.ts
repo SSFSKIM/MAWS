@@ -12,6 +12,7 @@ import { media, PLACING_BODY, pinStaged, recordOf, storeWithFiles } from '../../
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE, TO_HUMAN } from '../../../test/support/task-board-html';
 import { httpServer, httpsServer } from './sealed-frame';
 import { drawnToolbar, toolbarRowsProblems } from '../../../test/support/task-toolbar';
+import { deliveredTo, DELIVERY_STEP, MASTER_LINES, PIN_WHO, pictureLines, pictureStore, pinDeliveries, pinLines, waitingLine } from '../../../test/support/task-board-delivery';
 import { BAR } from './fixtures';
 import { ASKER, boardRead, expect, test } from './board';
 import type { Mawsd } from './rig';
@@ -3103,4 +3104,97 @@ test.describe('the pictures for the owner (B8, M6)', () => {
       await shot(page, width, '8-older-sminos');
     });
   }
+});
+
+// The Task Board's B10, M2 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md §54, T9, K68 to K72; C.g,
+// A18): the line under an act says what became of its notice, as the reader's `delivery` gives it, over the pin's
+// `show-delivery` store, whose t1 holds one notice of each row of the readers' rule, the stand-in printing each delivery
+// as the pin's reader did (test/support/task-board-delivery.ts). A delivery moves no `seq` and writes no store: the page's
+// own reads find it.
+test.describe('what became of a notice (B10, M2)', () => {
+  test.use({ boardSet: 11, boardOptions: { store: DELIVERY_STEP, side: 'before', targets: { [ASKER]: RUNNING } } });
+  // what each line reads: the one table both suites share (test/support/task-board-delivery.ts)
+  const lines = (page: Page, id: string) => card(page, id).locator('[data-task-event="person"] [data-task-sent]');
+  /** The store put in place as the door replaces it. */
+  const seedText = (mawsd: Mawsd, text: string) => {
+    mkdirSync(join(mawsd.home, 'tasks'), { recursive: true });
+    const path = join(mawsd.home, 'tasks', 'state.json');
+    writeFileSync(`${path}.next`, text);
+    renameSync(`${path}.next`, path);
+  };
+  const pin = pinDeliveries();
+
+  test('each act’s line says what the reader’s `delivery` gives: delivered and woken with the time, not delivered, no longer waiting, waiting; and what it said before where the read carries none (C.g)', async ({ page, board, playReceipts }) => {
+    playReceipts(pin);
+    await open(page, board, '/tasks/t1');
+    await expect(lines(page, 't1')).toHaveCount(9, { timeout: 20_000 });
+    for (const [i, line] of pinLines(pin).entries()) await expect(lines(page, 't1').nth(i), `t1.${i + 1}`).toHaveText(line);
+  });
+
+  test('a notice not delivered whose act a start has shown says the start showed it; delivered and woken still say so with a start beside them', async ({ page, board, playReceipts }) => {
+    const pictures = pictureStore(Date.now());
+    seedText(board, pictures.store);
+    playReceipts(pictures.receipts);
+    await open(page, board, '/tasks/t2');
+    await expect(lines(page, 't2')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of pictureLines(pictures.receipts).t2.entries()) await expect(lines(page, 't2').nth(i), `t2.${i + 1}`).toHaveText(line);
+  });
+
+  test('a notice owed reads waiting; once the receipt says delivered, the line says so with its time within the page’s reading interval, with no press and no request but the page’s own reads (C.g, A18)', async ({ page, board, playReceipts }) => {
+    playReceipts(pin);
+    await open(page, board, '/tasks/t1');
+    const owed = lines(page, 't1').nth(6); // t1.7: an event not settled
+    await expect(owed).toHaveText(waitingLine(PIN_WHO), { timeout: 20_000 });
+    const acts = board.board.acts().length;
+    const store = board.board.store();
+    const sent: string[] = [];
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url());
+      if (request.method() !== 'GET' && pathname.startsWith('/api/')) sent.push(`${request.method()} ${pathname}`);
+    });
+    const at = new Date(Date.now() - 30_000).toISOString().replace(/\.\d{3}Z$/, '.000Z');
+    playReceipts({ ...pin, 't1.7': { state: 'delivered', at, answer: 'sent' } });
+    // a liveness bound, not a measurement: the page's reading interval (4 s) and a read's own time
+    await expect(owed, 'redrawn at a read of the page’s, with no press').toHaveText(deliveredTo(PIN_WHO, at), { timeout: 10_000 });
+    expect(sent, 'no request but the page’s own reads').toEqual([]);
+    expect(board.board.acts().length, 'nothing sent to the door').toBe(acts);
+    expect(board.board.store(), 'the store as it was: a delivery writes none').toBe(store);
+  });
+
+  test.describe('over a sminos of before the delivery version', () => {
+    test.use({ boardSet: 9 });
+
+    test('every line is what master draws for the same store: no `delivery` is printed, whatever sminos’s receipts say (C.g)', async ({ page, board, playReceipts }) => {
+      playReceipts(pin);
+      await open(page, board, '/tasks/t1');
+      await expect(lines(page, 't1')).toHaveCount(9, { timeout: 20_000 });
+      for (const [i, line] of MASTER_LINES.entries()) await expect(lines(page, 't1').nth(i), `t1.${i + 1}`).toHaveText(line);
+    });
+  });
+
+  // M2's Decisions: the page's two pictures for the owner's eye, at a phone's 480 px (the card in the list's place): a
+  // card whose acts' lines read K68, K69 and the start that showed one, and a card whose lines read K70, K71 and K72.
+  // Each is written under the suite's output directory, in `b10-pictures/`; the gate keeps it with the run's reports
+  // (gate.yml's e2e upload, under --evidence or a failure), and none is committed. What a picture shows is asserted
+  // before it is taken.
+  test('the pictures for the owner: delivered, woken and shown at a start; waiting, not delivered and no longer waiting (M2)', async ({ page, board, playReceipts }) => {
+    const pictures = pictureStore(Date.now());
+    seedText(board, pictures.store);
+    playReceipts(pictures.receipts);
+    const shot = (name: string) => page.screenshot({ path: join(test.info().project.outputDir, 'b10-pictures', `page-narrow-${name}.png`), animations: 'disabled', caret: 'hide' });
+    // paired over the list, then narrowed: at a phone's width a card stands in the list's place
+    await open(page, board, '/tasks');
+    await page.setViewportSize({ width: 480, height: 900 });
+    await page.goto(`${board.url}/tasks/t2`);
+    const want = pictureLines(pictures.receipts);
+    await expect(lines(page, 't2')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of want.t2.entries()) await expect(lines(page, 't2').nth(i), `t2.${i + 1}`).toHaveText(line);
+    await card(page, 't2').locator('[data-task-event="person"]').first().scrollIntoViewIfNeeded();
+    await shot('1-delivered-woken-shown');
+    await page.goto(`${board.url}/tasks/t3`);
+    await expect(lines(page, 't3')).toHaveCount(3, { timeout: 20_000 });
+    for (const [i, line] of want.t3.entries()) await expect(lines(page, 't3').nth(i), `t3.${i + 1}`).toHaveText(line);
+    await card(page, 't3').locator('[data-task-event="person"]').first().scrollIntoViewIfNeeded();
+    await shot('2-waiting-not-delivered-no-longer-waiting');
+  });
 });

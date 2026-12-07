@@ -156,9 +156,14 @@ export function daemon(dir: string, hub: StoreHub, kinds: StoreKind[], options: 
   };
 }
 
-/** A scratch directory, removed by `cleanup`. */
+/**
+ * A scratch directory, removed by `cleanup`. The removal is retried: a daemon's pass can still be writing under it (the
+ * answered file lands after the hub took the answers a test awaits, and a killed daemon's pass is left going on purpose),
+ * and a file it adds mid-removal fails the rmdir with ENOTEMPTY (hosted Linux unit, 2026-12-07). A write after the
+ * removal is refused and logged by the pass, as a full disk's would be.
+ */
 export function scratch(cleanups: Array<() => void>, prefix = 'maws-store-'): string {
   const dir = fs.mkdtempSync(join(tmpdir(), prefix));
-  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
   return dir;
 }

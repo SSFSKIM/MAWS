@@ -13,6 +13,8 @@
 // The question sheet's C9 takes the frame's call for its HTML previews: it is the sheet's as well as the board's (`FrameApi`).
 // And a file staged (§33, §37, J1 b): its bytes as they were chosen, the body of `POST /api/tasks/files`, answered with
 // the id, kind and size the service staged it under, or why not: `busy` while another staging of this browser's is read.
+// And a linked copy (the Task Board's B9, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51; the
+// holder's J9): its bytes as plain data, `application/octet-stream`, whose kind the page judges from the bytes itself.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import type * as z from 'zod';
@@ -45,6 +47,10 @@ export type FileAnswer = { ok: true; kind: AttachedKind; bytes: Blob } | { ok: f
 // it declared or declared none, or a read ended by its signal). The kind is the caller's to read from the bytes.
 export type SheetFileOf = { ref: string } | { video: string };
 export type BytesAnswer = { ok: true; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
+// A linked copy's bytes (B9), whose kind the caller judges from them, or `gone` (no such copy, or one no listed task
+// names, 404), or `failed` (no proven connection, a failure, an answer of another type or none, or a read ended by its
+// signal)
+export type LinkedAnswer = { ok: true; bytes: Uint8Array } | { ok: false; why: 'gone' | 'failed' };
 // A sealed frame's address on the frame host, or `failed`
 export type FrameAnswer = { ok: true; url: string } | { ok: false; why: 'failed' };
 
@@ -70,6 +76,7 @@ export interface BoardApi extends FrameApi {
   task(id: string): Promise<TaskAnswer>; // one task; an id that is no task's id is no such task, and nothing is asked
   act(lines: readonly BoardActLine[]): Promise<BoardActResult>; // not made, a failure, a 5xx or no answer in time: `failed`
   file(id: string, signal: AbortSignal): Promise<FileAnswer>; // a task's file's bytes; an id that is no file's id is `gone`, and nothing is asked
+  linked(id: string, signal: AbortSignal): Promise<LinkedAnswer>; // B9: a linked copy's bytes; an id that is no copy's id is `gone`, and nothing is asked
   stage(file: Blob): Promise<StageAnswer>; // a file's bytes staged; past VIDEO_MAX `too-large` and nothing is sent
 }
 
@@ -264,6 +271,19 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
         const kind = response.headers.get('Content-Type');
         if (response.status !== 200 || !ATTACHED_KINDS.includes(kind as AttachedKind)) return { ok: false, why: 'failed' };
         return { ok: true, kind: kind as AttachedKind, bytes: await response.blob() };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    },
+
+    async linked(id, signal) {
+      if (!isFileId(id)) return { ok: false, why: 'gone' };
+      try {
+        const response = await authorized(`/api/tasks/links/${id}`, { method: 'GET', signal });
+        if (response === 'unproven') return { ok: false, why: 'failed' };
+        if (response.status === 404) return { ok: false, why: 'gone' };
+        if (response.status !== 200 || response.headers.get('Content-Type') !== 'application/octet-stream') return { ok: false, why: 'failed' };
+        return { ok: true, bytes: new Uint8Array(await response.arrayBuffer()) };
       } catch {
         return { ok: false, why: 'failed' };
       }

@@ -1,6 +1,6 @@
 // The board's seam (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T1, T2, T6; M2's Decisions; Interfaces,
 // "The machine's side"): the `TaskSource` the endpoint's board kind reads the machine through. The calls that run a
-// command (`whole`, `doorSet`, `hand`, `file`) load the spine as an event (`spine.ensure('event')`, which wakes no engine
+// command (`whole`, `doorSet`, `hand`, `file`, and B9's `linked`) load the spine as an event (`spine.ensure('event')`, which wakes no engine
 // host), as store-seam.ts and fleet-seam.ts do, and answer a failure, never a throw, while the spine cannot be loaded or
 // the board's service fails. The calls the engine makes while nothing moves (`on`, `wakes`, `stamp`, `statNow`, `watch`)
 // load no spine and run no command: they are made from what the daemon knows of the sminos home and of the login shell's
@@ -14,6 +14,9 @@
 //
 // Types alone from the services library's spine and from the endpoint's side: an unenrolled daemon loads none of the
 // endpoint chunk's imports (endpoint-seam.ts's header). stamp.ts and store-watch.ts are Node builtins and the watch.
+//
+// The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): `linked` forwards a
+// linked copy's page to the service's `linked()` behind the guard `file` has, the same home or nothing.
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TaskSource, TaskStoreOptions } from '@shared/task-store/source';
@@ -123,6 +126,12 @@ export function taskSource(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn): 
       const service = await board();
       if (service === undefined || service === 'moved') return { ok: false as const, why: 'failed' as const };
       return (await service.file(id, offset, length).catch(() => null)) ?? { ok: false as const, why: 'failed' as const };
+    },
+
+    async linked(id, offset, length) {
+      const service = await board();
+      if (service === undefined || service === 'moved') return { ok: false as const, why: 'failed' as const };
+      return (await service.linked(id, offset, length).catch(() => null)) ?? { ok: false as const, why: 'failed' as const };
     },
   };
 }

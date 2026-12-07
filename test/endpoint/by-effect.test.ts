@@ -46,6 +46,8 @@ describe('the table', () => {
     for (const name of ['taskBoard.state', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.task', 'taskBoard.act']) expect(BY_EFFECT[name], name).toBe(NO_RULE);
     // the Task Board's B7 M2 (J4): a file's bytes and a staging, likewise
     for (const name of ['taskBoard.file', 'taskBoard.stage']) expect(BY_EFFECT[name], name).toBe(NO_RULE);
+    // the Task Board's B9 M2 (J10): a linked copy's bytes, likewise
+    expect(BY_EFFECT['taskBoard.linked']).toBe(NO_RULE);
   });
 
   // The question sheet's C9, Track V (E4, §I2): a video's bytes are a window's of this machine alone. Graded as a body is

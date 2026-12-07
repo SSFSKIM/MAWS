@@ -15,4 +15,6 @@ export const grades = {
   // B7 (§32): a file's bytes are a read; a staging writes on the machine as an act does
   'taskBoard.file': { floor: 'view', byEffect: true },
   'taskBoard.stage': { floor: 'approve', byEffect: true },
+  // B9 (§51): a linked copy's bytes are a read, as a file's
+  'taskBoard.linked': { floor: 'view', byEffect: true },
 } as const satisfies CommandGrades<'taskBoard'>;
