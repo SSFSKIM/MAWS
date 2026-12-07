@@ -281,7 +281,7 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
                 →
               </span>
               <span className="shrink-0">{SHEET_WORDS.dismissed}</span>
-              <span className="min-w-0 flex-1 text-fg-faint">{hiddenWords?.get(hidden.id) ?? (retractUnknown(hidden.key) !== null ? S.notKnown : SHEET_WORDS.queuedWord)}</span>
+              <span className="min-w-0 flex-1 text-fg-faint">{retractUnknown(hidden.key) !== null ? S.notKnown : (hiddenWords?.get(hidden.id) ?? SHEET_WORDS.queuedWord)}</span>
               {takes.takes && retractUnknown(hidden.key) !== null && (
                 <button type="button" onClick={() => again(retractUnknown(hidden.key)!)} className={QUIET}>
                   {SHEET_WORDS.sendAgain}

@@ -66,7 +66,8 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
   const cards = new Map<string, CardPress>();
   const open = new Map(model.open.map((question) => [question.id, question]));
   for (const [id, verdict] of settling) {
-    const queued = open.get(id)?.queued;
+    if (!open.has(id)) continue; // a hidden row's: `hiddenSettling` says it
+    const queued = open.get(id)!.queued;
     // the copy's queued line, else (a copy older than the line's queueing) the applied verdict a press holds, with its
     // line where the host holds it (a press another page made holds none once answered: the card says it updates all the same)
     const applied = queued === undefined ? appliedVerdict(model.session, presses, id) : undefined;

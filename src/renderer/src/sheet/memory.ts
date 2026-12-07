@@ -4,7 +4,7 @@
 // be shown by two mounts at once, or by none, so every change below is a function of the memory as it is when applied,
 // and a Send in flight is named by its attempt and settled only against that attempt. `reconcile` is the one place a new
 // model changes it; the acts below are the person's.
-import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion, SheetSent, SheetSentState } from '@shared/sheet/model';
+import { isSheetSession, type SheetLine, type SheetModel, type SheetPutResult, type SheetQuestion, type SheetSent, type SheetSentState } from '@shared/sheet/model';
 import { hasAnswer, type QuestionDraft } from '@shared/sheet/words';
 import type { Pressed, PressStanding, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
@@ -269,11 +269,13 @@ function endWords(standing: Answered, mac: string): string | null | undefined {
   return NA.unreadable(mac);
 }
 
-/** The successor a `fell-back` receipt names, where it names one. */
+/** The session a `fell-back` receipt names as the one the conversation moved on to, where it names a sheet's session;
+ *  no other receipt names one (H4's table: the successor is linked only where the `fell-back` receipt names it). */
 function successorOf(receipt: Record<string, unknown>): string | undefined {
+  if (receipt.sheet !== 'fell-back') return undefined;
   const { fallback } = receipt;
   const successor = typeof fallback === 'object' && fallback !== null ? (fallback as Record<string, unknown>).successor : undefined;
-  return typeof successor === 'string' && successor !== '' ? successor : undefined;
+  return typeof successor === 'string' && isSheetSession(successor) ? successor : undefined;
 }
 
 /** Each act that names a question the sheet still draws keeps that question's header, which a note names later. */

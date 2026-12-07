@@ -70,6 +70,9 @@ describe('cardPresses', () => {
     expect(drawn([applied([Q2])], settling).get('q2')).toEqual({ key: 'desk-0001', answer: { picks: ['Yes'], text: 'and soon' }, words: W.appliedUpdating('studio'), takeBack: false, edit: false, again: null });
     expect(drawn([applied(null)], settling).get('q2')).toEqual({ key: 'desk-0001', answer: null, words: W.appliedUpdating('studio'), takeBack: false, edit: false, again: null });
     expect(drawn([], settling).has('q2')).toBe(false); // nothing of the line is known
+    // a hidden row's verdict is no card's, whatever the presses hold of it
+    const dismissed = press(receipt({ sheet: 'appended', lines: 1 }, { 'desk-0002': { verdict: 'applied', kind: 'dismiss', at, id: 'q9' } }), [dismiss('desk-0002', 'q9')]);
+    expect(drawn([dismissed], new Map([['q9', 'applied' as const]])).has('q9')).toBe(false);
   });
 
   it('leaves an Edit’s answer standing over the queued one its retract targets (M4)', () => {

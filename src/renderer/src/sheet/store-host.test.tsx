@@ -244,6 +244,19 @@ describe('Take back (clause 11)', () => {
     expect(host.pressed).toHaveLength(1);
   });
 
+  it('of a dismissal the copy hides, its retract’s arrival not known, says so over the dismissal’s own verdict, which the copy does not show yet', async () => {
+    const model = pinModel('stopped-queue', 'before')!; // q2 hidden under page-1601d002
+    const host = storeSheetHost({ outcome: () => ({ unknown: 'press-unknown-03', retry: () => new Promise(() => {}) }) });
+    mount(() => bodyOf(model), { host });
+    const row = () => document.querySelector<HTMLElement>('[data-sheet-hidden="q2"]')!;
+    await press(row(), 'Take back');
+    host.fixture.view({ fate: { key: 'press-1601', state: 'answered', at: AT, receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'page-1601d002': { verdict: 'applied', kind: 'dismiss', at: AT, id: 'q2' } } }, kind: 'question', record: model.session, recorded: AT });
+    await settle();
+    expect(row().textContent).toContain(W.notKnown);
+    expect(row().textContent).not.toContain(W.updatingFrom('studio'));
+    expect(button(row(), 'Send again')).toBeTruthy();
+  });
+
   it('of a dismissal the copy hides, is a retract of its key', async () => {
     const model = pinModel('stopped-queue', 'before')!; // q2 hidden under page-1601d002
     const host = mount(() => bodyOf(model));
@@ -400,6 +413,19 @@ describe('a press that appended nothing (clause 11, KS12)', () => {
     const link = document.querySelector<HTMLAnchorElement>('[data-sheet-successor]')!;
     expect(link.getAttribute('href')).toBe(hrefOf(successor));
     expect(link.textContent).toBe(W.movedOn);
+  });
+
+  it.each([
+    ['a receipt this build cannot read that carries a successor-shaped field', { sheet: 'later', fallback: { why: 'today', successor: '5eed0000-0000-4000-8000-0000000000ab' } }],
+    ['a receipt `none` that carries one', { sheet: 'none', fallback: { why: 'today', successor: '5eed0000-0000-4000-8000-0000000000ab' } }],
+    ['a fell-back receipt whose successor is no sheet’s session', { sheet: 'fell-back', fallback: { why: 'today', successor: '../elsewhere' } }],
+  ])('links nothing for %s', async (_what, receipt) => {
+    const host = mount(() => bodyOf(TWO), { memory: drafted([[CLASH, pick(CLASH)]]) });
+    await press(document.body, 'Send 1 answer');
+    host.fixture.fate(answered(host, 0, {}, receipt));
+    await settle();
+    expect(notes()).toHaveLength(1);
+    expect(document.querySelector('[data-sheet-successor]')).toBeNull();
   });
 });
 
