@@ -207,10 +207,10 @@ This changes how one thing in use is drawn: a Markdown image naming an image ref
 
   Track H's run is estimated at US$0.08 and Track V's at US$0.10; the sminos side's two live cases at US$0.08. The owner approved **US$0.50 for all of this child's live runs together** (2026-12-06), and that is the only bound. Each track's worst case:
 
-  - **Track H, about US$0.27:** the sminos side's live case spent US$0.009, and each of the two scenes is capped at US$0.04. Add one reroute at +US$0.18. That would happen only if the gateway moved to a dearer model after the guard's preflight confirmed the served one, and the guard caps what is in flight at US$0.02 (`IN_FLIGHT_CAP_USD`). On 2026-12-06 the gateway refused rather than falling back, which is evidence against a silent reroute, but the cap does not rely on it.
+  - **Track H, about US$0.23:** the sminos side's live case spent US$0.009. The terminal scene spent US$0.004 on 2026-12-06, every answer served by the model the price is for. That leaves the MAWS scene's cap of US$0.04, plus one reroute at +US$0.18. A reroute would happen only if the gateway moved to a dearer model after the guard's preflight confirmed the served one; the guard caps what is in flight at US$0.02 (`IN_FLIGHT_CAP_USD`). The scenes run one at a time, and each scene's charge and served model are read before the next is paid for, so a reroute is counted once: one seen in a scene stops the child's remaining paid runs. On 2026-12-06 the gateway refused rather than falling back, which is evidence against a silent reroute, but the cap does not rely on it.
   - **Track V, US$0.10:** its meter's cap is its worst case.
 
-  Together that is about US$0.38, under the owner's US$0.50. Everything else is proven without a model, on a record the test seeds.
+  Together that is about US$0.33, under the owner's US$0.50. Everything else is proven without a model, on a record the test seeds.
 
 **E17 · Two landings a track.** Each track's first landing is its pin, with for Track V the model, the service and the wire: it draws nothing, is safe alone, and lets the pin move before other work piles onto it. Each track's second landing draws, and waits for the owner's look. Between a sminos release and the MAWS landing that draws for it, a marked preview is drawn as its text and a question with a video without it, which is what the surfaces of the build before do with that plugin.
 
