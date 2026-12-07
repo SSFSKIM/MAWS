@@ -91,8 +91,8 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
           <span className="flex min-w-0 flex-[1_1_0] font-mono">
             <span className="min-w-0 truncate text-fg">{reference.path}</span>
             {range && <span className="shrink-0">{range}</span>}
-            {video && <span className="ml-1.5 shrink-0 font-sans">{SHEET_WORDS.video}</span>}
           </span>
+          {video && <span className="shrink-0 whitespace-nowrap">{SHEET_WORDS.video}</span>}
           {reference.changed === true && (
             <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
               <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />

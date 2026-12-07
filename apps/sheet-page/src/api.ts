@@ -87,6 +87,7 @@ function isTicketAddress(url: string, port: string): boolean {
 }
 
 const sheetPath = (session: string) => `/api/sheets/${encodeURIComponent(session)}`;
+const HASH = /^[0-9a-f]{64}$/;
 const bodyQuery = (of: SheetBodyRequest) => ('ref' in of ? `ref=${of.ref}` : 'text' in of ? `text=${of.text}` : `upload=${encodeURIComponent(of.upload.slice('uploads/'.length))}`);
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
 
@@ -233,7 +234,22 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
       return { ok: false, why: typeof body.why === 'string' ? body.why : SEND.imageNotSaved };
     },
 
-    bodyBytes: async () => ({ ok: false, why: 'failed' }), // RED: not yet
+    async bodyBytes(session, of, signal) {
+      const hash = 'video' in of ? of.video : of.ref;
+      if (!HASH.test(hash)) return { ok: false, why: 'gone' };
+      try {
+        const response = await authorized(`${sheetPath(session)}/body?${'video' in of ? 'video' : 'ref'}=${hash}`, { method: 'GET', signal });
+        if (response === 'unproven') return { ok: false, why: 'failed' };
+        if (response.status === 404) return { ok: false, why: 'gone' };
+        const length = Number(response.headers.get('Content-Length') ?? Number.NaN);
+        if (response.status !== 200 || !Number.isSafeInteger(length)) return { ok: false, why: 'failed' };
+        const bytes = await response.blob();
+        // a body cut short of the length it declared is no file: the route ends an answer that failed so
+        return bytes.size === length ? { ok: true, bytes } : { ok: false, why: 'failed' };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    },
 
     board: () => boardGet('/api/tasks', BoardReadSchema),
     closed: () => boardGet('/api/tasks/closed', BoardReadSchema),

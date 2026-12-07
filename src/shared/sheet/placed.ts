@@ -5,12 +5,17 @@
 // nothing on disk, and only a picture of the four raster types or a video is placed: a text named by an image keeps the
 // chip it is today, as does every destination with a scheme (a web image loads nothing; a `data:image/` one is the
 // transcript's own). The sheet's own reading, not the board's (`fileOfImage` reads a task's distinct names).
-import type { AttachedKind } from '@shared/attached-files/kinds';
+import { ATTACHED_KINDS, isVideo, type AttachedKind } from '@shared/attached-files/kinds';
 import type { SheetFile } from './model';
 
+const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
 /** The kind a placed file is drawn as: an image of the four raster types or a video, by its stored type; null for any other file. */
-export function placedKindOf(_file: SheetFile): AttachedKind | null {
-  return null; // RED: not yet
+export function placedKindOf(file: SheetFile): AttachedKind | null {
+  if (file.kind === 'text') return null;
+  const kind = ATTACHED_KINDS.find((known) => known === file.mediaType);
+  if (kind === undefined) return null;
+  return isVideo(kind) === (file.kind === 'video') ? kind : null;
 }
 
 /** A file's name: its path's last part. */
@@ -21,6 +26,20 @@ export const nameOf = (file: Pick<SheetFile, 'path'>): string => file.path.slice
  * and a leading `./` dropped, equal to a file's `path` or `abs`; else, holding no `/`, the name of exactly one file's
  * `path`. A destination with a scheme names nothing, and a file that is no picture or video (`placedKindOf`) is not placed.
  */
-export function placedOf(_destination: string, _files: readonly SheetFile[]): SheetFile | null {
-  return null; // RED: not yet
+export function placedOf(destination: string, files: readonly SheetFile[]): SheetFile | null {
+  if (destination === '' || SCHEME.test(destination)) return null;
+  let decoded = destination;
+  try {
+    decoded = decodeURIComponent(destination);
+  } catch {
+    // a malformed escape: the destination as written
+  }
+  const named = decoded.startsWith('./') ? decoded.slice(2) : decoded;
+  if (named === '') return null;
+  let file = files.find((entry) => entry.path === named || entry.abs === named);
+  if (file === undefined && !named.includes('/')) {
+    const ending = files.filter((entry) => nameOf(entry) === named);
+    if (ending.length === 1) file = ending[0];
+  }
+  return file !== undefined && placedKindOf(file) !== null ? file : null;
 }

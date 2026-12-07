@@ -236,7 +236,7 @@ describe('a question’s file', () => {
   const S = '5eed0000-0000-4000-8000-0000000000c9';
   const HASH = 'ab'.repeat(32);
   const MP4 = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 1, 2, 3, 4]);
-  const answered = (status: number, body: Uint8Array | string, headers: Record<string, string>) => async () => new Response(body, { status, headers });
+  const answered = (status: number, body: BodyInit, headers: Record<string, string>) => async () => new Response(body, { status, headers });
   const whole = answered(200, MP4, { 'Content-Type': 'video/mp4', 'Content-Length': String(MP4.length) });
 
   it('GETs a video by `video=` and a picture by `ref=` with the credential and its signal, and answers the bytes whole', async () => {

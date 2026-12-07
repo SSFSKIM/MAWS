@@ -19,6 +19,7 @@
 // kind asked and their length is within its bound: anything else is `gone`, whatever type the answer declared. A read its
 // signal ended, or a body that ended short of its length, makes no URL.
 import type { AttachedFileLoad } from '@shared/attached-files/host';
+import { ATTACHED_HEAD_BYTES, boundOf, isVideo, kindOfBytes } from '@shared/attached-files/kinds';
 import type { SheetImageType, SheetPutResult } from '@shared/sheet/model';
 import { downscaleImage } from '../../../src/renderer/src/composer/editor/attachments';
 import type { SheetHost } from '../../../src/renderer/src/sheet';
@@ -66,7 +67,17 @@ export function pageSheetHost(deps: {
       const answer = await api.frame(document);
       return answer.ok ? { ok: true, url: answer.url, release: () => {} } : { ok: false };
     },
-    file: async (): Promise<AttachedFileLoad> => ({ ok: false, why: 'failed' }), // RED: not yet
+    async file(session, { sha256, kind }, signal): Promise<AttachedFileLoad> {
+      const answer = await api.bodyBytes(session, isVideo(kind) ? { video: sha256 } : { ref: sha256 }, signal);
+      if (signal.aborted) return { ok: false, why: 'failed' };
+      if (!answer.ok) return answer;
+      if (answer.bytes.size > boundOf(kind)) return { ok: false, why: 'gone' };
+      const head = new Uint8Array(await answer.bytes.slice(0, ATTACHED_HEAD_BYTES).arrayBuffer());
+      if (kindOfBytes(head) !== kind) return { ok: false, why: 'gone' };
+      if (signal.aborted) return { ok: false, why: 'failed' };
+      const url = URL.createObjectURL(new Blob([answer.bytes], { type: kind }));
+      return { ok: true, url, release: () => URL.revokeObjectURL(url) };
+    },
     async saveImage(session, image) {
       let scaled: { mediaType: string; data: string };
       try {
