@@ -1,33 +1,38 @@
 // test/support/load-memory.ts (MAWS #1048, the load diagnostics' memory section): footprint's table parsed by its own
-// column line into footprint's fixed categories, a table cut short refused; the role's process taken only as the one
-// that wrote its line, its start kept and read again after each reading; a tool that failed refused whatever it printed;
-// the probe's reply matched to its request by id; the idle collector's lines as numbers; a point's record holding no
-// text, footprint's own text going to the raw sink alone. No test here runs the real footprint: a stand-in script prints
-// its documented format. `ps` is the real one where the process read is this one, a stand-in where a test sets starts.
+// column line into fixed buckets, a table cut short refused; the role's process taken only as the one that wrote its line,
+// in an earlier second, its start kept and read again after each reading; a tool that failed refused whatever it printed;
+// the probe's reply matched to its request by id and kept as its known numbers; the idle collector's lines as numbers; a
+// point's record holding no text of the tools', which goes to the raw sink alone, and a sink that fails stopping nothing.
+// No test here runs the real footprint: a stand-in script prints its documented format. `ps` is the real one where the
+// process read is this one, a stand-in where a test sets starts.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startLoadProbe, stopLoadProbe } from '../../src/shared/perf/load-probe';
-import { fixedCategory, idleCollections, liveProcess, memoryPoint, parseRegions, regionReading, requestMemory, type Regions } from './load-memory';
+import { bucketOf, idleCollections, liveProcess, memoryPoint, parseRegions, projectReply, regionReading, requestMemory, type Regions } from './load-memory';
 
 const MIB = 1_048_576;
-// `footprint -f bytes --swapped -p <pid>`'s section, as `man footprint` documents its columns and auxiliary data
+// `footprint -f bytes --swapped -p <pid>`'s section, as `man footprint` documents its columns and auxiliary data; the
+// app-specific tags as the system's symbolication spells them (`App-Specific Tag <n>`, tag 239 + n), others `Memory Tag <n>`
 const section = (pid: number | string, { total = true, ledger = true } = {}) =>
   [
     '======================================================================',
-    `node [${pid}]: 64-bit    Footprint: ${300 * MIB} B (16384 bytes per page)`,
+    `node [${pid}]: 64-bit    Footprint: ${301 * MIB} B (16384 bytes per page)`,
     '======================================================================',
     '',
     '  Dirty    Swapped      Clean  Reclaimable    Regions    Category',
     '    ---        ---        ---          ---        ---    ---',
-    ` ${250 * MIB} B ${210 * MIB} B        0 B          0 B        412    Memory Tag 255`,
-    ` ${25 * MIB} B ${5 * MIB} B        0 B          0 B         38    Memory Tag 253`,
-    ` ${20 * MIB} B        0 B   ${MIB} B      16384 B         21    MALLOC_SMALL`,
-    ` ${4 * MIB} B        0 B ${40 * MIB} B          0 B          9    __DATA /var/folders/zz/scene/Electron Framework.framework/Versions/A/Electron Framework`,
+    ` ${250 * MIB} B ${210 * MIB} B        0 B          0 B        412    App-Specific Tag 16`,
+    ` ${25 * MIB} B ${5 * MIB} B        0 B          0 B         38    App-Specific Tag 14`,
+    ` ${2 * MIB} B        0 B        0 B          0 B          3    Memory Tag 241`,
+    ` ${18 * MIB} B        0 B   ${MIB} B      16384 B         21    MALLOC_SMALL`,
+    ` ${2 * MIB} B        0 B        0 B          0 B          4    MALLOC_TINY`,
+    ` ${2 * MIB} B        0 B ${40 * MIB} B          0 B          9    __DATA /var/folders/zz/scene/Electron Framework.framework/Versions/A/Electron Framework`,
     ` ${MIB} B        0 B ${MIB} B          0 B          2    __DATA libnode.dylib`,
+    ` ${MIB} B        0 B        0 B          0 B          1    __OWNER_SECRET_SEG somebody's tool`,
     `        0 B        0 B   ${MIB} B          0 B          1    mapped file /var/folders/zz/scene/ud/store.sqlite`,
-    ...(total ? ['    ---        ---        ---          ---        ---    ---', ` ${300 * MIB} B ${215 * MIB} B ${43 * MIB} B      16384 B        483    TOTAL`] : []),
+    ...(total ? ['    ---        ---        ---          ---        ---    ---', ` ${301 * MIB} B ${215 * MIB} B ${43 * MIB} B      16384 B        491    TOTAL`] : []),
     '',
     ...(ledger ? ['Auxiliary data:', `    phys_footprint: ${301 * MIB} B`, `    phys_footprint_peak: ${420 * MIB} B`] : []),
     '',
@@ -53,11 +58,15 @@ function script(body: string): string {
   return path;
 }
 
-/** A stand-in for footprint: prints `text` with PID replaced by the pid after `-p` (its fifth argument), then `after`. */
+/**
+ * A stand-in for footprint: prints `text` with PID replaced by the pid after `-p` (its fifth argument), then `after`.
+ * The text is beside the script as `<script>.txt`, which the shell reaches through its own path ($0), never through a
+ * path written into the script.
+ */
 function standIn(text: string, after = 'exit 0'): string {
-  const file = join(root, `text-${(scripts += 1)}.txt`);
-  writeFileSync(file, text);
-  return script(`sed "s/PID/$5/g" "${file}"\n${after}`);
+  const path = script(`sed "s/PID/$5/g" "$0.txt"\n${after}`);
+  writeFileSync(`${path}.txt`, text);
+  return path;
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -73,18 +82,36 @@ const psOf = (starts: Record<number, number>) => script(`cat <<'EOF'\n${Object.e
 const second = (ms: number) => Math.floor(ms / 1_000) * 1_000; // what ps can say of a start
 
 describe("footprint's table", () => {
-  it("is parsed by its own column line into footprint's fixed categories: a row's path or binary name dropped, rows of one category summed", () => {
+  // review: a category list let a binary's own segment name (any `__…`) through to the upload
+  it('is parsed by its own column line into fixed buckets, each row summed into one, and keeps no text of the tool\'s', () => {
     const parsed = parseRegions(section(41), 41) as Regions;
-    expect(parsed).toMatchObject({ footprint: 300 * MIB, columns: ['dirty', 'swapped', 'clean', 'reclaimable', 'regions'], unparsed: 0, rowsAgree: true });
-    expect(parsed.categories).toEqual([
-      { category: 'Memory Tag 255', rows: 1, dirty: 250 * MIB, swapped: 210 * MIB, clean: 0, reclaimable: 0, regions: 412 },
-      { category: 'Memory Tag 253', rows: 1, dirty: 25 * MIB, swapped: 5 * MIB, clean: 0, reclaimable: 0, regions: 38 },
-      { category: 'MALLOC_SMALL', rows: 1, dirty: 20 * MIB, swapped: 0, clean: MIB, reclaimable: 16_384, regions: 21 },
-      { category: '__DATA', rows: 2, dirty: 5 * MIB, swapped: 0, clean: 41 * MIB, reclaimable: 0, regions: 11 },
-      { category: 'mapped file', rows: 1, dirty: 0, swapped: 0, clean: MIB, reclaimable: 0, regions: 1 },
-    ]);
-    expect(parsed.total).toEqual({ dirty: 300 * MIB, swapped: 215 * MIB, clean: 43 * MIB, reclaimable: 16_384, regions: 483 });
-    expect(parsed.auxiliary).toEqual({ phys_footprint: 301 * MIB, phys_footprint_peak: 420 * MIB });
+    const bucket = (dirty: number, swapped: number, clean: number, reclaimable: number, regions: number, rows: number) => ({ dirty, swapped, clean, reclaimable, regions, rows });
+    expect(parsed).toEqual({
+      footprint: 301 * MIB,
+      buckets: {
+        v8: bucket(250 * MIB, 210 * MIB, 0, 0, 412, 1),
+        partitionAlloc: bucket(25 * MIB, 5 * MIB, 0, 0, 38, 1),
+        otherAppTags: bucket(2 * MIB, 0, 0, 0, 3, 1),
+        malloc: bucket(20 * MIB, 0, MIB, 16_384, 25, 2),
+        images: bucket(4 * MIB, 0, 41 * MIB, 0, 12, 3),
+        other: bucket(0, 0, MIB, 0, 1, 1),
+      },
+      total: { dirty: 301 * MIB, swapped: 215 * MIB, clean: 43 * MIB, reclaimable: 16_384, regions: 491 },
+      physFootprint: 301 * MIB,
+      physFootprintPeak: 420 * MIB,
+      unparsed: 0,
+      rowsAgree: true,
+    });
+    expect(JSON.stringify(parsed)).not.toMatch(/Tag \d|MALLOC|__|mapped|var\/folders|sqlite|Electron|libnode|OWNER|somebody|TOTAL|phys_footprint/);
+  });
+
+  it('buckets VM tag 255 as v8 and 253 as partitionAlloc in each spelling, other app-specific tags apart, malloc and images by name', () => {
+    for (const v8 of ['App-Specific Tag 16', 'Memory Tag 255', 'Tag 255', 'VM_MEMORY_APPLICATION_SPECIFIC_16', 'APPLICATION_SPECIFIC_16', 'Application Specific 16', 'app-specific tag 16 (nofootprint)']) expect(bucketOf(v8), v8).toBe('v8');
+    for (const pa of ['App-Specific Tag 14', 'Memory Tag 253', 'VM_MEMORY_APPLICATION_SPECIFIC_14']) expect(bucketOf(pa), pa).toBe('partitionAlloc');
+    for (const app of ['App-Specific Tag 1', 'Memory Tag 240', 'Memory Tag 254', 'VM_MEMORY_APPLICATION_SPECIFIC_15']) expect(bucketOf(app), app).toBe('otherAppTags');
+    for (const malloc of ['MALLOC_SMALL', 'MALLOC_NANO (empty)', 'MALLOC metadata', 'MALLOC guard page']) expect(bucketOf(malloc), malloc).toBe('malloc');
+    for (const image of ['__TEXT /usr/lib/dyld', '__DATA_CONST', '__LINKEDIT Electron Framework', '__OWNER_SECRET_SEG x']) expect(bucketOf(image), image).toBe('images');
+    for (const other of ['Memory Tag 12', 'App-Specific Tag 17', 'mapped file /x/y', 'untagged ("VM_ALLOCATE")', 'dyld private memory', 'TAG 2550']) expect(bucketOf(other), other).toBe('other');
   });
 
   // review: a table cut short (a timeout, a kill, a full buffer) parsed one row and passed as a reading
@@ -100,17 +127,6 @@ describe("footprint's table", () => {
     const parsed = parseRegions(section(7) + section(41).replace(` ${25 * MIB} B ${5 * MIB} B`, ` ${25 * MIB} B  n/a`), 41) as Regions;
     expect(parsed.unparsed).toBe(1);
     expect(parsed.rowsAgree).toBe(false);
-  });
-
-  it("names a row by footprint's fixed category alone", () => {
-    expect(fixedCategory('mapped file /var/folders/zz/a b/store.sqlite')).toBe('mapped file');
-    expect(fixedCategory('mapped file store.sqlite')).toBe('mapped file');
-    expect(fixedCategory('__TEXT /usr/lib/dyld')).toBe('__TEXT');
-    expect(fixedCategory('__LINKEDIT Electron Framework')).toBe('__LINKEDIT');
-    expect(fixedCategory('untagged ("VM_ALLOCATE")')).toBe('untagged ("VM_ALLOCATE")');
-    expect(fixedCategory('Owned physical footprint (unmapped) (graphics)')).toBe('Owned physical footprint (unmapped) (graphics)');
-    expect(fixedCategory('/opt/x/y')).toBe('other');
-    expect(fixedCategory('nameé <weird>')).toBe('other');
   });
 });
 
@@ -132,10 +148,19 @@ describe("the role's process", () => {
     expect(await liveProcess(root, 'pty-host', { ps: psOf(starts), now })).toEqual({ failed: 'no-probe-line' });
   });
 
+  // review: ps reads a start to the whole second, so a start in its line's own second may be a process begun after it
+  it('is taken only once a line of its came in a later second than its start', async () => {
+    const base = second(Date.now()) - 20_000;
+    lineAt('mawsd-60.jsonl', base + 900); // the start's own second: which came first cannot be told
+    expect(await liveProcess(root, 'mawsd', { ps: psOf({ 60: base }), now: base + 1_000 })).toEqual({ failed: 'unverified' });
+    lineAt('mawsd-60.jsonl', base + 1_000); // its next line, a second on
+    expect(await liveProcess(root, 'mawsd', { ps: psOf({ 60: base }), now: base + 1_500 })).toEqual({ pid: 60, start: base });
+  });
+
   it('is read again after each reading: a reading whose process ended or changed under it is refused, its start kept', async () => {
     const start = second(Date.now() - 60_000);
     const tool = standIn(section('PID'));
-    expect(await regionReading({ pid: 41, start }, { footprint: tool, ps: psOf({ 41: start }) })).toMatchObject({ pid: 41, start, regions: { footprint: 300 * MIB } });
+    expect(await regionReading({ pid: 41, start }, { footprint: tool, ps: psOf({ 41: start }) })).toMatchObject({ pid: 41, start, regions: { footprint: 301 * MIB } });
     expect(await regionReading({ pid: 41, start }, { footprint: tool, ps: psOf({ 41: start + 5_000 }) })).toEqual(expect.objectContaining({ pid: 41, start, failed: 'process-changed' }));
     expect(await regionReading({ pid: 41, start }, { footprint: tool, ps: psOf({}) })).toEqual(expect.objectContaining({ failed: 'process-changed' }));
     expect(await regionReading({ failed: 'unverified' }, { footprint: tool })).toEqual({ at: expect.any(Number), pid: null, start: null, failed: 'unverified' });
@@ -149,8 +174,8 @@ describe('a region reading', () => {
   it("keeps no text: footprint's own text, its paths and stderr in it, goes to the raw sink alone", async () => {
     const raw: [string, string][] = [];
     const step = await regionReading({ pid: 41, start }, { footprint: standIn(section('PID'), "echo 'a note on /var/folders/zz' >&2"), ps: ps() }, (header, body) => raw.push([header, body]));
-    expect(step).toMatchObject({ pid: 41, start, exit: 0, signal: null, ms: expect.any(Number), regions: { total: { dirty: 300 * MIB } } });
-    expect(JSON.stringify(step)).not.toMatch(/var\/folders|store\.sqlite|Electron Framework|libnode|a note/);
+    expect(step).toMatchObject({ pid: 41, start, exit: 0, signal: null, ms: expect.any(Number), regions: { total: { dirty: 301 * MIB } } });
+    expect(JSON.stringify(step)).not.toMatch(/var\/folders|store\.sqlite|Electron|libnode|a note|Tag \d|MALLOC|__|mapped/);
     expect(raw).toHaveLength(1);
     expect(raw[0]![0]).toMatch(/^pid 41, start \S+Z, at \S+Z, \d+ ms, exit 0, signal none$/);
     expect(raw[0]![1]).toContain('mapped file /var/folders/zz/scene/ud/store.sqlite'); // the raw text whole
@@ -165,7 +190,7 @@ describe('a region reading', () => {
     expect(await regionReading({ pid: 41, start }, tools(standIn(section('PID'), 'exit 1')), sink)).toEqual(expect.objectContaining({ exit: 1, failed: 'tool-exit' }));
     const cut = section('PID').split('\n').slice(0, 8).join('\n');
     expect(await regionReading({ pid: 41, start }, tools(standIn(cut, 'exec sleep 5'), { timeoutMs: 300 }), sink)).toEqual(expect.objectContaining({ signal: 'SIGTERM', failed: 'tool-timeout' }));
-    expect(raw[1]).toContain('Memory Tag 255'); // the partial table, kept where it can be read
+    expect(raw[1]).toContain('App-Specific Tag 16'); // the partial table, kept where it can be read
     expect(await regionReading({ pid: 41, start }, tools(standIn(cut, 'kill -9 $$')), sink)).toEqual(expect.objectContaining({ signal: 'SIGKILL', failed: 'tool-signal' }));
     expect(await regionReading({ pid: 41, start }, tools(standIn(section('PID')), { maxBytes: 100 }), sink)).toEqual(expect.objectContaining({ failed: 'output-too-large' }));
     expect(await regionReading({ pid: 41, start }, tools(standIn(cut)), sink)).toEqual(expect.objectContaining({ exit: 0, failed: 'no-total' }));
@@ -175,16 +200,30 @@ describe('a region reading', () => {
 });
 
 describe("the probe's memory reading, asked for", () => {
-  it("is the artifact the role's probe publishes for this request's id, whole, with the pid that wrote it", async () => {
+  it("is the artifact the role's probe publishes for this request's id, its known numbers kept and the whole to the raw sink", async () => {
     const out = join(root, 'probe');
     startLoadProbe('pty-host', { env: { MAWS_LOAD_PROBE_DIR: out, MAWS_LOAD_PROBE_MS: '40' }, memoryLateMs: 100 });
-    const step = await requestMemory(out, 'pty-host', { timeoutMs: 10_000, pollMs: 20 });
-    expect(step).toMatchObject({ id: expect.stringMatching(/^[A-Za-z0-9_-]+$/), pid: process.pid, artifact: { role: 'pty-host', pid: process.pid, request: step.id, before: { at: expect.any(Number) }, collect: { ms: expect.any(Number) }, after: { at: expect.any(Number) }, late: { at: expect.any(Number) } } });
+    const raw: string[] = [];
+    const step = await requestMemory(out, 'pty-host', { timeoutMs: 10_000, pollMs: 20, raw: (body) => raw.push(body) });
+    const reading = { at: expect.any(Number), memoryUsage: { rss: expect.any(Number) }, heap: { total_physical_size: expect.any(Number) }, spaces: expect.arrayContaining([expect.objectContaining({ space_name: 'old_space', physical_space_size: expect.any(Number) })]), code: { code_and_metadata_size: expect.any(Number) } };
+    expect(step).toMatchObject({ id: expect.stringMatching(/^[A-Za-z0-9_-]+$/), pid: process.pid, reading: { proc: Math.round(performance.timeOrigin), before: reading, collect: { ms: expect.any(Number) }, after: reading, late: reading } });
+    expect(JSON.stringify(step)).not.toMatch(/versions|"run"|"role"|"request"/);
+    expect(raw.join('')).toMatch(/"versions"/); // the whole artifact, on the machine that ran it
     expect(step.at! - step.requestedAt).toBeGreaterThanOrEqual(100);
     const again = await requestMemory(out, 'pty-host', { timeoutMs: 10_000, pollMs: 20 });
+    expect(again).toMatchObject({ pid: process.pid, reading: { before: reading } });
     expect(again.id).not.toBe(step.id);
-    expect((again.artifact as { request: string }).request).toBe(again.id);
   }, 30_000);
+
+  // review: the reply went into the record whole, its strings and an exception's text with it
+  it("keeps of a reply its known numbers alone: V8's fields, its spaces by their fixed names, a failed collection as a code", () => {
+    const reading = { at: 5, memoryUsage: { rss: 1, heapTotal: 2, heapUsed: 3, external: 4, arrayBuffers: 5, note: 'x' }, heap: { total_physical_size: 6, used_heap_size: 7, does_zap_garbage: 0, made_up: 8, heap_size_limit: 'big' }, spaces: [{ space_name: 'old_space', space_size: 8, space_used_size: 9, space_available_size: 10, physical_space_size: 11, extra: 1 }, { space_name: '/home/someone', space_size: 1, space_used_size: 1, space_available_size: 1, physical_space_size: 1 }], code: { code_and_metadata_size: 12, path: '/x' } };
+    const kept = { at: 5, memoryUsage: { rss: 1, heapTotal: 2, heapUsed: 3, external: 4, arrayBuffers: 5 }, heap: { total_physical_size: 6, used_heap_size: 7, does_zap_garbage: 0 }, spaces: [{ space_name: 'old_space', space_size: 8, space_used_size: 9, space_available_size: 10, physical_space_size: 11 }, { space_name: 'other', space_size: 1, space_used_size: 1, space_available_size: 1, physical_space_size: 1 }], code: { code_and_metadata_size: 12 } };
+    const projected = projectReply({ role: 'mawsd', pid: 7, proc: 99, run: '99:1', request: 'id', versions: { node: 'v' }, before: reading, collect: { failed: 'gc threw at /home/someone/x' }, after: reading, late: 'nonsense' });
+    expect(projected).toEqual({ proc: 99, before: kept, collect: { failed: 'collect-failed' }, after: kept, late: null });
+    expect(JSON.stringify(projected)).not.toMatch(/someone|made_up|note|versions|path|gc threw|big/);
+    expect(projectReply({ collect: { ms: 12.5 } })).toEqual({ proc: null, before: null, collect: { ms: 12.5 }, after: null, late: null });
+  });
 
   // review: a request that timed out can be answered while the next one waits, and was taken as that one's reply
   it("never takes the reply to a request that timed out as the next one's", async () => {
@@ -207,7 +246,8 @@ describe("the probe's memory reading, asked for", () => {
       expect(first).toMatchObject({ failed: 'claimed-no-reply' });
       const next = await requestMemory(dir, 'mawsd', { timeoutMs: 5_000, pollMs: 10 });
       expect(readdirSync(dir).filter((name) => name.includes(first.id))).toHaveLength(1); // the first's reply came meanwhile
-      expect(next).toMatchObject({ pid: 77, artifact: { request: next.id } });
+      expect(next).toMatchObject({ pid: 77, reading: { proc: null } });
+      expect(next.failed).toBeUndefined();
       expect(next.id).not.toBe(first.id);
     } finally {
       clearInterval(slow);
@@ -255,7 +295,8 @@ describe('a point of the memory section', () => {
     const start = host.before.start;
     expect(start).toBeLessThanOrEqual(Date.now());
     for (const step of [host.before, host.after, host.late]) expect(step).toMatchObject({ pid: process.pid, start, exit: 0, regions: { rowsAgree: true } });
-    expect(host.request).toMatchObject({ pid: process.pid, artifact: { pid: process.pid, request: host.request.id } });
+    expect(host.request).toMatchObject({ pid: process.pid, reading: { proc: Math.round(performance.timeOrigin), collect: { ms: expect.any(Number) } } });
+    expect(point.raw).toBe('written');
     expect(host.before.at).toBeLessThanOrEqual(host.request.requestedAt);
     expect(host.after.at).toBeGreaterThanOrEqual(host.request.at!);
     expect(host.late.at - host.after.at).toBeGreaterThanOrEqual(300);
@@ -266,9 +307,23 @@ describe('a point of the memory section', () => {
     expect(missing.request).toMatchObject({ failed: 'not-claimed' });
     expect(missing.late).toMatchObject({ pid: null, failed: 'no-probe-line' });
     // DL-12: the record holds no path, file or binary name, and no line of anyone's text; the raw sink has it all
-    expect(JSON.stringify(point)).not.toMatch(/var\/folders|store\.sqlite|Electron Framework|libnode|node \[|supervisor/);
-    expect(raw.filter((entry) => entry.startsWith('=== diag fresh pty-host '))).toHaveLength(4); // three readings and the idle lines
+    expect(JSON.stringify(point)).not.toMatch(/var\/folders|store\.sqlite|Electron|libnode|node \[|supervisor|Tag \d|MALLOC|__|mapped|versions/);
+    expect(raw.filter((entry) => entry.startsWith('=== diag fresh pty-host '))).toHaveLength(5); // three readings, the reply and the idle lines
     expect(raw.join('')).toContain('mapped file /var/folders/zz/scene/ud/store.sqlite');
     expect(raw.join('')).toContain('[supervisor] idle: collected in 9 ms');
+  }, 30_000);
+
+  // review: a raw file that could not be opened or written would have stopped the diagnostic's other sections
+  it('goes on when its raw sink fails, and says so in its record', async () => {
+    const out = join(root, 'probe');
+    startLoadProbe('pty-host', { env: { MAWS_LOAD_PROBE_DIR: out, MAWS_LOAD_PROBE_MS: '40' }, memoryLateMs: 50 });
+    const point = await memoryPoint({ point: 'fresh', launch: 'diag', probeDir: out, logs: {}, roles: ['pty-host'], tools: { footprint: standIn(section('PID')) }, lateMs: 100, requestTimeoutMs: 5_000, pollMs: 20, raw: () => {
+      throw new Error('no space left on the device');
+    } });
+    expect(point.raw).toBe('raw-unwritable');
+    const host = point.roles['pty-host']!;
+    for (const step of [host.before, host.after, host.late]) expect(step).toMatchObject({ pid: process.pid, regions: { rowsAgree: true } });
+    expect(host.request).toMatchObject({ pid: process.pid, reading: { before: { at: expect.any(Number) } } });
+    expect(JSON.stringify(point)).not.toMatch(/no space/);
   }, 30_000);
 });
