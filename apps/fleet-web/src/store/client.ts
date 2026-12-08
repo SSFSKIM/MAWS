@@ -21,9 +21,11 @@ import {
   isStoreStreamRead,
   STORE_MEMBER_PATHS,
   storeCancelPath,
+  storeFilePath,
   storeIndexPath,
   storeMarksPath,
   storePressesPath,
+  storePressLinesPath,
   storePressPath,
   storeRecordsPath,
   storeStreamPath,
@@ -188,6 +190,21 @@ export class StoreClient {
     return this.#call(storePressPath(ref, key), {}, isStorePressView);
   }
 
+  /** A press of the member's read by its key with its lines, which the hub gives while it waits or is handed (MAWS
+   * issue 1087, built as 1090); a hub of before, or an answered press, answers without them. Only this read asks for them. */
+  pressLines(ref: string, key: string): Promise<StorePressView> {
+    return this.#call(storePressLinesPath(ref, key), {}, isStorePressView);
+  }
+
+  /** The bytes a record names, read whole from the store's bytes route for that record: for the page to decode itself
+   * (a sheet's reference), never to draw as a document. A picture or a video is drawn from the route's address. */
+  async fileBytes(ref: string, sha256: Hex64, at: { kind: string; record: string }): Promise<Uint8Array> {
+    const path = storeFilePath(ref, sha256, at);
+    const response = await this.#answer(path, {}, {});
+    if (!response.ok) throw await this.#refused(path, response, {});
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
   cancel(ref: string, key: string): Promise<StorePressView> {
     return this.#call(storeCancelPath(ref, key), { method: 'POST' }, isStorePressView);
   }
@@ -220,7 +237,17 @@ export class StoreClient {
   }
 
   async #ask<T>(path: string, init: RequestInit, guard: (value: unknown) => value is T, how: Asking = {}): Promise<{ value: T; status: number }> {
-    const tell = (lost: Lost) => void (how.quiet ? undefined : this.#tell(lost));
+    const response = await this.#answer(path, init, how);
+    if (response.ok) {
+      const body: unknown = await response.json().catch(() => undefined);
+      if (!guard(body)) throw new StoreUnreachable(`${path}: the answer is not its shape`);
+      return { value: body, status: response.status };
+    }
+    throw await this.#refused(path, response, how);
+  }
+
+  /** The site's answer to one request, a redirect into Access's sign-in told and thrown. */
+  async #answer(path: string, init: RequestInit, how: Asking): Promise<Response> {
     let response: Response;
     try {
       response = await this.transport.fetch(path, init);
@@ -228,24 +255,26 @@ export class StoreClient {
       throw new StoreUnreachable(`${path}: the site did not answer (${error instanceof Error ? error.message : String(error)})`);
     }
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-      tell('access');
+      if (!how.quiet) this.#tell('access');
       throw new AccessEnded(`${path}: Access's sign-in has ended`);
     }
+    return response;
+  }
+
+  /** What an answer that is not ok is, any loss it says told first. */
+  async #refused(path: string, response: Response, how: Asking): Promise<Error> {
+    const tell = (lost: Lost) => void (how.quiet ? undefined : this.#tell(lost));
     const body: unknown = await response.json().catch(() => undefined);
-    if (response.ok) {
-      if (!guard(body)) throw new StoreUnreachable(`${path}: the answer is not its shape`);
-      return { value: body, status: response.status };
-    }
     const refused = refusalOf(body);
-    if (refused === null || response.status >= 500) throw new StoreUnreachable(`${path}: ${response.status}${refused === null ? '' : ` ${refused.error}`}`);
+    if (refused === null || response.status >= 500) return new StoreUnreachable(`${path}: ${response.status}${refused === null ? '' : ` ${refused.error}`}`);
     // The site's own refusal of an assertion that does not verify: Access is no longer in front of this browser's session.
     if (response.status === 403 && refused.error === 'access') {
       tell('access');
-      throw new AccessEnded(`${path}: Access refused the request`);
+      return new AccessEnded(`${path}: Access refused the request`);
     }
     if (response.status === 403 && refused.error === 'not-a-member') tell('not-a-member');
     if (response.status === 401 && refused.error === 'no-session' && !how.signIn) tell(readLost(refused.detail));
-    throw new StoreRefused(response.status, refused.error, refused.detail, refused.refusal, refused.message);
+    return new StoreRefused(response.status, refused.error, refused.detail, refused.refusal, refused.message);
   }
 }
 

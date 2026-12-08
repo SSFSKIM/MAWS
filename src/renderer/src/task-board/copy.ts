@@ -185,6 +185,71 @@ export const BOARD_WORDS = {
   dismissedIt: 'dismissed it', // own (K56), after "You": a dismissal a reopen undid
   keptAnySession: 'Any session can reopen it. It is kept for 30 days.', // K58, after the owner's R49: a done card that offers no Reopen, over the set's version 9
   dismissNotRead: 'Reading the board again before a Dismiss can be sent.', // own: a host that no longer knows the door takes one, at the press (L36)
+  // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS1 to KS10): a
+  // board of several machines, drawn from copies. Words the composite or an owner's answer fixed are marked by their
+  // source; the rest are that document's own, for the owner to see at its pictures (M2). A sentence that names a Mac takes
+  // its name; the words above that say "this Mac" stay for a board of one with no machine (S15)
+  allMacs: 'All Macs', // own (KS2): the Mac filter's first choice, and the control's words while it chooses none
+  mac: 'Mac', // own: the Mac filter's name, in its accessible name once a Mac is chosen
+  copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
+  copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
+  noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's tasks
+  waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS4, KS5: the owner's F4
+  handedTo: (mac: string) => `Sent · ${mac} has it`, // KS4, KS5: the owner's ruling of 2026-12-07 (ux-wave's proposal): a press its Mac has taken and not answered
+  appliedUpdating: (mac: string) => `Applied on ${mac} · updating`, // own (KS4): an applied act the copy does not show yet
+  // KS4 on a row, the same words in three parts: where the row has no room, the Mac's part is left out first and whole
+  // (ux-wave), and the rest is never cut; the row names its Mac already
+  waitingRow: (mac: string) => ({ lead: 'Sent · waiting', mac: ` for ${mac}`, tail: '' }),
+  handedRow: (mac: string) => ({ lead: 'Sent', mac: ` · ${mac} has it`, tail: '' }),
+  notAppliedRow: 'Not applied', // own (ux-wave): a row whose press was not applied, its note not closed yet
+  notConfirmedRow: 'Not confirmed', // own (ux-wave): a row whose press's arrival is not known
+  answerUnreadRow: 'Answer unread', // own: a row whose press's answer this version cannot read, which may have applied it
+  appliedRow: (mac: string) => ({ lead: 'Applied', mac: ` on ${mac}`, tail: ' · updating' }),
+  cancel: 'Take back', // own (KS5; ux-wave, the sheet's word for the same act): a press that waits at the hub
+  movedToOpen: 'moved it to Open', // own (KS5), after "You": a Move to Open that waits, in the history
+  notKnown: 'The connection dropped, so it is not known whether this was sent. Sending again is safe.', // KS6, ux-wave's (the same signed press again, under its key: never a second)
+  putBack: 'Use this note', // own (KS7; ux-wave): the sent note in the field's words' place, on the sent line
+  fieldComment: 'A comment', // own (KS5; ux-wave): the field's words while a done or a decline waits, when Comment is its one act
+  filesNotKept: 'Its files were not kept: attach them again.', // own (KS7)
+  stub: (mac: string) => `Too large to show here. Open it on ${mac}.`, // own (KS8)
+  stubRow: 'too large to show here', // own (KS8; ux-wave): a stub row's second line, after its Mac
+  stubRowAlone: 'Too large to show here', // own (KS8): the same, on a board with no Mac to name
+  stubsHeading: 'Too large to show', // own (KS8; ux-wave): the heading of the stubs that are no blocking task's, after the class headings
+  privateMore: (count: number, mac: string) => `${count} more on ${mac}, from private sessions`, // KS9: the composite's section 6
+  unreadOn: (count: number, mac: string) => `${count} ${count === 1 ? 'task' : 'tasks'} on ${mac} can’t be shown here. Open ${count === 1 ? 'it' : 'them'} on ${mac}.`, // own (KS9; ux-wave)
+  partReadOnly: (mac: string) => `Nothing can be sent to ${mac} from here: it is set read-only.`, // own (KS10)
+  partOff: (mac: string) => `Tasks are switched off on ${mac}.`, // own (KS10)
+  partGone: (mac: string) => `${mac} is not shown: not heard from for 30 days. It is shown again once ${mac} is on and online.`, // own (KS10; ux-wave)
+  partUnreadable: (mac: string) => `The tasks of ${mac} could not be read.`, // own: a part whose read failed, beside parts that read
+  // KS7: why a press was not applied. A door's verdict keeps the card's words for it (above), "this Mac" given the Mac's name
+  // Each leads with "Not applied:" (ux-wave), so a door's verdict reads in the store's own words here, not the card's
+  notApplied: {
+    closed: (mac: string) => `Not applied: already answered at ${mac}`, // the owner's F4
+    unknownTask: (mac: string) => `Not applied: this task is no longer on ${mac}’s board.`, // own: `unknownTask` with the Mac's name
+    stale: {
+      done: 'Not applied: the task changed before your Done arrived. Your note is kept. Read the task again, then choose Done.',
+      decline: 'Not applied: the task changed before your Decline arrived. Your reason is kept. Read the task again, then choose Decline.',
+      reopen: 'Not applied: the task changed before your Reopen arrived. Read the task again, then choose Reopen.',
+      defer: 'Not applied: the task changed before your Defer arrived. Read the task again, then choose Defer.',
+      dismiss: 'Not applied: the task changed before your Dismiss arrived. Your note is kept. Read the task again, then choose Dismiss.',
+    }, // own, after the card's (ux-wave: "Read the task again")
+    open: (id: string) => `Not applied: ${id} was already reopened.`, // own, after B6's K28
+    keyReused: 'Not applied: press it again to send it anew.', // own
+    tooManyOpen: 'Not applied: the board holds its most open tasks. Close one, then reopen this.', // own, after K28
+    fileMissing: 'Not applied: a file was no longer held. Attach it again, then choose again.', // own, after K39
+    untilPast: (day: string | null) => (day === null ? 'Not applied: that day has already come. Pick a later day.' : `Not applied: ${day} has already come. Pick a later day.`), // own (ux-wave): the day the press named, where its line is held
+    'read-only': (mac: string) => `Not applied: ${mac} is set read-only.`, // own
+    'switched-off': (mac: string) => `Not applied: tasks are switched off on ${mac}.`, // own
+    'no-record': (mac: string) => `Not applied: ${mac} no longer shares this task.`, // own: `switched-off` with the detail `no-record`
+    'old-door': (mac: string) => `Not applied: sminos on ${mac} needs an update to take this from here.`, // own
+    'not-theirs': (mac: string) => `Not applied: you are no longer an owner of ${mac}.`, // own
+    'not-proven': (mac: string) => `Not applied: ${mac} does not list this device. Pair it again at a Mac.`, // own
+    'too-old': (mac: string) => `Not applied: ${mac} was not reached within 30 days.`, // own: a machine's `too-old`, and the hub's `expired`
+    'machine-gone': (mac: string) => `Not applied: ${mac} has not been heard from for 30 days.`, // own: the hub's end
+    unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
+    unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer. The task below is as ${mac} has it.`, // own: a receipt this build cannot read
+    cancelled: 'Not applied: taken back.', // own: the hub's `cancelled`, where the sent note could not go back into the field by itself
+  },
   // The Task Board's B9 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, "The look", K60 to K66): a
   // link's copy, its control in the app and the reader, all the plan's own, for the owner to see in its pictures (M3).
   // `made` is the copy's time as the board writes one with its day (formatDayTime)

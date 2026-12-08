@@ -22,6 +22,10 @@
 // name and the sentence. An image inside a link's text is drawn just after the link. What a pass placed is reported
 // (`onPlaced`) as the drawn files mount and unmount, by what decides placement and not by object, so the card's list of
 // references is drawn from what the context placed and not from a second reading of its text.
+//
+// The hosted store's H7 (S19; docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md): whether a closed `mermaid`
+// fence is drawn as a diagram is the host's (`markdown.diagrams`), handed to the Markdown; a host that says none draws
+// one as before. The Markdown reads only what both a door's host and a store's host give.
 import { createContext, useContext, useLayoutEffect, useMemo, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import type { ExtraProps } from 'streamdown';
 import type { AttachedFileHost } from '@shared/attached-files/host';
@@ -82,6 +86,9 @@ export function sheetLinkAction(url: string, references: readonly SheetReference
   return reference ? { kind: 'reference', reference } : null;
 }
 
+/** What the sheet's Markdown reads of a host, which a door's host and a store's host both give. */
+type MarkdownHost = Pick<SheetHost, 'openLink' | 'openPath' | 'sessionHeld' | 'markdown'>;
+
 // The files a pass has drawn where they stand, each counted by the places that draw it under what decides its placement
 // (`fileKeyOf`); told to the one listening as they change, and whole when it starts to listen (after the pass's first
 // drawing, whose places mount first)
@@ -119,7 +126,7 @@ interface LinkScope {
   files: readonly SheetFile[];
   fileHost: AttachedFileHost | null;
   placed: PlacedFiles;
-  host: SheetHost;
+  host: MarkdownHost;
   onReference(file: SheetFile): void;
 }
 const LinkScopeContext = createContext<LinkScope | null>(null);
@@ -254,7 +261,7 @@ function SheetLink({ href, children }: ComponentProps<'a'> & ExtraProps): ReactN
 export interface SheetMarkdownProps {
   markdown: string;
   references: readonly SheetReference[];
-  host: SheetHost;
+  host: MarkdownHost;
   onReference(file: SheetFile): void; // a reference, or (C9) a video, a link or a chip names
   agent?: string; // MAWS issue 1073: the subagent that asked the question, whose text a path link stands in; absent: the session
   conversation?: string; // with `agent`: the engine session it asked in (the sheet's own), whose subagent's transcript names the link
@@ -293,10 +300,10 @@ export function SheetMarkdown({ markdown, references, host, onReference, agent, 
       <LinkScopeContext.Provider value={scope}>
         <OwnTranscriptActionsProvider actions={actions}>
           {ink === null ? (
-            <Markdown markdown={markdown} live={false} link={SheetLink} />
+            <Markdown markdown={markdown} live={false} link={SheetLink} diagrams={host.markdown?.diagrams ?? true} />
           ) : (
             // keyed by its pair: a pair made for other files is a pass of its own, which Streamdown would not run again under the same text
-            <Markdown key={ink.name} markdown={markdown} live={false} link={SheetLink} image={SheetImage} decorate={ink.decorate} />
+            <Markdown key={ink.name} markdown={markdown} live={false} link={SheetLink} image={SheetImage} decorate={ink.decorate} diagrams={host.markdown?.diagrams ?? true} />
           )}
         </OwnTranscriptActionsProvider>
       </LinkScopeContext.Provider>

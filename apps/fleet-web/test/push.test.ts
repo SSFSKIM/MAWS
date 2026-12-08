@@ -13,7 +13,7 @@ import { decrypt, userAgent, type UserAgent } from '../../desk-hub/test/support/
 import { TestOrg } from '../../desk-hub/test/support/rl1';
 import { StoreMachine, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
-import { FleetController, type FleetView } from '../src/fleet';
+import { FleetController, type FleetDeps, type FleetView, type LeaveNote } from '../src/fleet';
 import type { StoreTransport } from '../src/store/client';
 import { memoryPushMarks, type PushEnv, type PushMarks } from '../src/push/push';
 import { memoryDeviceStore, type DeviceStore } from '../src/session/device';
@@ -139,8 +139,9 @@ const held = (at: Phone, hold: Hold): StoreTransport => ({
   },
 });
 
-async function load(at: Phone, member: StoreMember, transport: StoreTransport = at.browser.transport): Promise<FleetController> {
+async function load(at: Phone, member: StoreMember, transport: StoreTransport = at.browser.transport, document: Pick<FleetDeps, 'leave' | 'left'> = {}): Promise<FleetController> {
   const controller = new FleetController({
+    ...document,
     transport,
     sessions: at.sessions,
     devices: at.devices,
@@ -167,8 +168,8 @@ const signedInView = (controller: FleetController) => {
 };
 
 /** The page in `at` (a fresh browser of `member`'s, by default), signed in through the site's Worker. */
-async function signedIn(member: StoreMember, at: Phone = phone(member, 'phone'), transport?: StoreTransport) {
-  const controller = await load(at, member, transport);
+async function signedIn(member: StoreMember, at: Phone = phone(member, 'phone'), transport?: StoreTransport, document: Pick<FleetDeps, 'leave' | 'left'> = {}) {
+  const controller = await load(at, member, transport, document);
   if (controller.view().at === 'gate') await controller.signIn();
   return { ...at, controller, view: signedInView(controller) };
 }
@@ -612,6 +613,44 @@ describe('signing out', () => {
     await controller.signOut();
     expect(controller.view()).toMatchObject({ at: 'gate', pushNote: false });
     expect(at.push.held()).toBeNull();
+  });
+
+  it('leaves the document that drew the store once the subscription is dropped and the badge cleared, and the next one says what the gate said', async () => {
+    const member = await StoreMember.join(org, 'push-out-reload@example.com');
+    const at = phone(member, 'signing-out-reload');
+    let badges = 0;
+    at.push.clearBadge = async () => void (badges += 1);
+    const left: Array<{ note: LeaveNote; badges: number; dropAsked: boolean }> = [];
+    const leave = (note: LeaveNote) => void left.push({ note, badges, dropAsked: at.browser.asked.some((a) => a.method === 'DELETE' && a.path === '/api/store/push') });
+    const { controller, view } = await signedIn(member, at, undefined, { leave });
+    await view.push.enable();
+    at.push.letGoWith(async () => false);
+    at.browser.unreachable = (a) => a.method === 'DELETE' && a.path === '/api/store/push';
+    await controller.signOut();
+    await until(() => left.length > 0, 'the document left');
+    // Never the gate in this document: it goes once the drop has been asked and the badge cleared
+    expect(controller.view().at).toBe('loading');
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatchObject({ note: { pushNote: true, notEnded: false }, dropAsked: true });
+    expect(left[0]!.badges).toBeGreaterThan(0);
+    expect(view.copy.machines()).toEqual([]);
+    at.browser.unreachable = null;
+    // The next document, at the page's start, says what this one's gate would have
+    const next = await load(at, member, undefined, { leave, left: left[0]!.note });
+    expect(next.view()).toMatchObject({ at: 'gate', pushNote: true });
+  });
+
+  it('keeps its own note when the session had already ended at the hub: the ending’s 401 does not take the sign-out over', async () => {
+    const member = await StoreMember.join(org, 'push-out-ended@example.com');
+    const at = phone(member, 'signing-out-ended');
+    const left: LeaveNote[] = [];
+    const { controller, view } = await signedIn(member, at, undefined, { leave: (note) => void left.push(note) });
+    await view.push.enable();
+    at.push.letGoWith(async () => false);
+    await member.browserFetch('/api/store/session', { method: 'DELETE', cookie: at.browser.session! });
+    await controller.signOut();
+    await until(() => left.length > 0, 'the document left');
+    expect(left).toEqual([{ pushNote: true, notEnded: false }]);
   });
 
   it('says notifications may still arrive where neither the browser nor the hub let the subscription go, and draws none of their content', async () => {

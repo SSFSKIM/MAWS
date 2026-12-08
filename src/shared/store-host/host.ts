@@ -44,3 +44,14 @@ export type PartCopy = {
   set: number | null; // the version of the kind's published set the machine's door takes; null: not known
   private: number; // records of private sessions that wait there, as the index counts them for this member
 };
+
+/** S9: how long a machine may make no store call before its part says how old its copy is. The bound Fleet Web's shell
+ *  draws a quiet machine by, so the list and the shell never disagree on one page. */
+export const COPY_BEHIND_MS = 10 * 60_000;
+
+/** S9: whether a part's copy is drawn as behind: its machine's last store call (`heard`) is more than COPY_BEHIND_MS
+ *  before `now`, or it was never heard from. Never by the copy's own time: a machine sends a list only when something
+ *  changed, so an untouched board on a Mac that is awake has an old `listed`. */
+export function copyBehind(copy: Pick<PartCopy, 'heard'>, now: number): boolean {
+  return copy.heard === null || now - Date.parse(copy.heard) > COPY_BEHIND_MS;
+}

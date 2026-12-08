@@ -26,8 +26,8 @@ import { VideoFrame } from './VideoFrame';
 export interface ReferenceViewProps {
   session: string;
   reference: SheetFile; // C9: a video among them
-  host: SheetHost;
-  fileHost?: AttachedFileHost | null; // C9: the file part's host for the session (`useSheetFileHost`), which a video's tile reads through; absent or null: none
+  host: Pick<SheetHost, 'body' | 'openFile'>; // what both a door's and a store's host give (the hosted store's H7)
+  fileHost?: AttachedFileHost | null; // C9: the file part's host for the session (`useCardFiles`), which a video's tile reads through; absent or null: none
   open?: boolean; // controlled by the card, which opens a reference its Markdown links to
   onOpenChange?: (open: boolean) => void;
 }

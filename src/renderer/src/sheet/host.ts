@@ -34,6 +34,9 @@ export interface SheetHost {
   // MAWS issue 1073: whether the window holds the sheet's session, against whose folder a relative path resolves; false: a
   // relative path link is drawn refused, its title saying so, and an absolute one still opens. Absent: held.
   sessionHeld?: boolean;
+  // The hosted store's H7 (S19): whether the sheet's Markdown draws a closed `mermaid` fence as a diagram. `{ diagrams:
+  // false }`: as code, the diagram's module never requested (a page on Fleet Web's origin). Absent: diagrams draw
+  readonly markdown?: { diagrams: boolean };
   // C9: an address that serves a frame's document as it is handed, under the sealed frame's policy, with its release; one a
   // call, none kept. Absent: this surface runs no HTML preview.
   frame?(document: string): Promise<SealedFrameLoad>;
@@ -49,7 +52,9 @@ export interface SheetHost {
 // the two by `'press' in host`. What each member holds to on a store's host is that document's table under "The sheet".
 export interface StoreSheetHost extends Omit<SheetHost, 'send'>, PressHost {
   /** One Send: one press of these lines, which the door appends together. `session` is the record's storage session;
-   *  `shown` is what the sheet drew, and every bound the press signs is read from it (S16). */
+   *  `shown` is what the sheet drew, and every bound the press signs is read from it (S16). It resolves for every
+   *  outcome of a Send that left the page: a Send whose arrival is not known is `unknown` with its key, which only
+   *  `again` sends again (Z2). A rejection says nothing left the page; the sheet keeps the drafts and offers no retry. */
   press(session: string, lines: SheetLine[], shown: SheetShown): Promise<Pressed>;
 }
 

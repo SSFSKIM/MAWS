@@ -1,9 +1,38 @@
 /* The page's styles: MAWS's tokens and Tailwind theme as they stand, light only (the composite's R32), as
-   apps/sheet-page/src/styles/app.css imports them, and this app's own directory named for Tailwind. M7 adds the
-   stylesheets and the `@source` lines the Task Board's and the sheet's components ask of a consumer. */
+   apps/sheet-page/src/styles/app.css imports them; the Markdown's two stylesheets the Task Board's and the sheet's
+   components ask of a consumer (M7b); and this app's directory and the renderer directories the page draws from named
+   for Tailwind, which scans only this app's own directory unless told. */
 @import "../../../../src/renderer/src/styles/app.css";
+/* Markdown's prose styles (`transcript-prose`, and the badge a card's "Updated" wears), and Streamdown's own */
+@import "../../../../src/renderer/src/transcript/view/transcript.css";
+@import "streamdown/styles.css";
 
 @source "../";
+@source "../../../../src/renderer/src/ui";
+@source "../../../../src/renderer/src/sheet";
+@source "../../../../src/renderer/src/task-board";
+@source "../../../../src/renderer/src/attached-files";
+@source "../../../../src/renderer/src/sealed-frame";
+@source "../../../../src/renderer/src/request-card";
+@source "../../../../src/renderer/src/transcript/view/markdown";
+
+/* How Questions widens the sheet, as the local page does (apps/sheet-page/src/styles/app.css): the section takes the
+   place's whole width and height, so its foot's band and its scrollbar reach the edge, while the cards and the foot's
+   content stay one column of the transcript's measure, centred by inline padding. Reached by the attributes the sheet's
+   full-density markup carries. */
+[data-sheet-page] [data-sheet-session] {
+  flex: 1 1 0;
+  min-height: 0;
+}
+[data-sheet-page] [data-sheet-scroll] {
+  padding-inline: max(0px, calc((100% - var(--measure)) / 2));
+  scrollbar-gutter: stable;
+}
+[data-sheet-page] [data-sheet-foot] {
+  padding-inline: calc(max(0px, calc((100% - var(--measure)) / 2)) + 12px);
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
 
 /* The shell's touch rule (ux-wave's answer 9): at the narrow width under a coarse pointer every input and textarea is
    16 px, below which iOS zooms the page on focus (`--text-ui` is 13). By the shell's rule, never the token's; 899.98 px

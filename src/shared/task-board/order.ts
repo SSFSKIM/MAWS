@@ -22,10 +22,16 @@ export function byNumber(a: string, b: string): number {
 
 const dueOf = (task: Ordered): string => (task.class === 'needed' ? (task.due ?? UNDATED) : '');
 
+/** Two tasks in the board's order. */
+export const boardCompare = (a: Ordered, b: Ordered): number => RANK[a.class] - RANK[b.class] || (dueOf(a) < dueOf(b) ? -1 : dueOf(a) > dueOf(b) ? 1 : 0) || byNumber(a.id, b.id);
+
 /** The tasks in the board's order, as a new array. */
 export function boardOrder<T extends Ordered>(tasks: readonly T[]): T[] {
-  return [...tasks].sort((a, b) => RANK[a.class] - RANK[b.class] || (dueOf(a) < dueOf(b) ? -1 : dueOf(a) > dueOf(b) ? 1 : 0) || byNumber(a.id, b.id));
+  return [...tasks].sort(boardCompare);
 }
 
+/** Two closed tasks, the more recently closed first (B2's K6): by the closing's `seq`; a tie keeps the reader's order. */
+export const closedCompare = (a: Closed, b: Closed): number => (b.closed?.seq ?? 0) - (a.closed?.seq ?? 0);
+
 /** The closed tasks, most recently closed first (B2's K6): by the closing's `seq`, the reader's order kept for a tie. */
-export const closedOrder = <T extends Closed>(tasks: readonly T[]): T[] => [...tasks].sort((a, b) => (b.closed?.seq ?? 0) - (a.closed?.seq ?? 0));
+export const closedOrder = <T extends Closed>(tasks: readonly T[]): T[] => [...tasks].sort(closedCompare);
