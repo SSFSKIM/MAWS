@@ -366,8 +366,12 @@ test('the fleet and the inbox: leads and the way back, acts and replies for a si
     });
 
     await test.step('a reply the hub let go after 30 days reads its end, and never “Not delivered”', async () => {
+      // from the second browser, whose clock is the hub's: the first one's runs eleven minutes ahead, and the hub takes
+      // no press signed ahead of it (`too-new`)
+      const page = await contexts[1]!.newPage();
+      await page.goto(`${SITE}/machines/${berg.ref}/messages/${SB1}`);
       const text = 'Still on it?';
-      await page.getByRole('textbox', { name: 'Reply to ux-wave' }).fill(text);
+      await page.getByRole('textbox', { name: 'Reply to ux-wave' }).fill(text, { timeout: 20_000 });
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       const sent = page.locator('[data-fleet-reply]').filter({ hasText: text });
       await expect(sent).toContainText('Sent · waiting for berg', { timeout: 15_000 });
