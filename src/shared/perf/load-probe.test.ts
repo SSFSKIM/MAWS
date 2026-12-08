@@ -378,7 +378,7 @@ describe('a started probe', () => {
 // MAWS #1048: what V8's own statistics count beside the process's footprint, and what its last-resort collection gives back
 describe('a memory reading', () => {
   type Reading = { at: number; memoryUsage: Record<string, number>; heap: Record<string, number>; spaces: { space_name: string }[]; code: Record<string, number> };
-  type Memory = { role: string; pid: number; proc: number; run: string; versions: Record<string, unknown>; before: Reading; collect: { ms: number } | { failed: string }; after: Reading; late: Reading };
+  type Memory = { role: string; pid: number; proc: number; run: string; request: string | null; versions: Record<string, unknown>; before: Reading; collect: { ms: number } | { failed: string }; after: Reading; late: Reading };
   const memoryFiles = () => readdirSync(out).filter((name) => name.endsWith('.memory.json')).sort();
   const memoryOf = (name: string) => JSON.parse(readFileSync(join(out, name), 'utf8')) as Memory;
 
@@ -442,6 +442,31 @@ describe('a memory reading', () => {
     stopLoadProbe();
     await new Promise((resolve) => setTimeout(resolve, 700));
     expect(readdirSync(out).filter((name) => name.includes('.memory.json'))).toEqual([]);
+  });
+
+  // review of MAWS #1048's diagnostic: an asker tells its reply from an older request's by the id its request carries,
+  // and a probe armed again, its count back at one, still publishes beside its earlier readings
+  it('carries the id its request held, in its name and its body; a probe armed again still publishes', async () => {
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 50 });
+    writeFileSync(join(out, 'memory-request-pty-host'), 'r-a_1\n');
+    const first = `pty-host-${process.pid}-1.r-a_1.memory.json`;
+    await vi.waitFor(() => expect(memoryFiles()).toEqual([first]), { timeout: 5_000, interval: 20 });
+    expect(memoryOf(first)).toMatchObject({ request: 'r-a_1', pid: process.pid });
+    stopLoadProbe();
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 50 });
+    writeFileSync(join(out, 'memory-request-pty-host'), 'r-b');
+    await vi.waitFor(() => expect(memoryFiles()).toEqual([first, `pty-host-${process.pid}-1.r-b.memory.json`]), { timeout: 5_000, interval: 20 });
+    expect(memoryOf(`pty-host-${process.pid}-1.r-b.memory.json`).request).toBe('r-b');
+  });
+
+  it('serves a request with no usable id unnamed: none, a path, or one too long', async () => {
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 20 });
+    for (const [n, body] of ['', '../x', 'a'.repeat(65)].entries()) {
+      writeFileSync(join(out, 'memory-request-pty-host'), body);
+      const name = `pty-host-${process.pid}-${n + 1}.memory.json`;
+      await vi.waitFor(() => expect(memoryFiles()).toContain(name), { timeout: 5_000, interval: 20 });
+      expect(memoryOf(name).request).toBeNull();
+    }
   });
 });
 

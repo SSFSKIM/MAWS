@@ -31,9 +31,11 @@
 // A memory reading (MAWS #1048: what V8's own statistics count beside the process's footprint, and what its last-resort
 // collection gives back) is three readings, each `process.memoryUsage()` with V8's heap, space and code statistics whole:
 // one before V8's last-resort collection (timed), one right after it, and one MEMORY_LATE_MS later, since V8 releases
-// some pages on a background task; published after the last as `<role>-<pid>-<n>.memory.json`. Nothing else that
-// forces a collection is served while one is under way: a snapshot request (a snapshot collects first) and another
-// memory request wait for it.
+// some pages on a background task; published after the last as `<role>-<pid>-<n>.memory.json`. A request file may hold
+// an id (MEMORY_REQUEST_ID), which names the reading `<role>-<pid>-<n>.<id>.memory.json` and is its body's `request`, so
+// its asker tells its reply from one to an older request, and a probe armed again, its count back at one, publishes
+// beside its earlier readings. Nothing else that forces a collection is served while one is under way: a snapshot
+// request (a snapshot collects first) and another memory request wait for it.
 //
 // mawsd's line adds, about once a minute, the `machine` field: every MAWS process by role with its physical footprint,
 // and the memory pressure (./footprint.ts reads them; this file schedules and publishes).
@@ -61,6 +63,7 @@ export const PROBE_PERIOD_MS = 5_000;
 export const PROFILE_MS = 30_000;
 export const MACHINE_MS = 60_000;
 export const MEMORY_LATE_MS = 10_000; // a memory reading's last reading, after its collection
+export const MEMORY_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/; // what a memory request's file may hold (its text, trimmed)
 export const SWITCH_MAX_BYTES = 4_096; // the switch file is a line of JSON: anything longer is not one
 
 export interface LoadProbeOptions {
@@ -185,7 +188,7 @@ function switchHolds(dir: string, until: number | null, now = Date.now()): boole
 
 function readSwitch(profileDir: string | null, now: number): { dir: string; until: number } | null {
   if (profileDir === null) return null;
-  const text = readSwitchText(join(profileDir, SWITCH_FILE));
+  const text = readOwnText(join(profileDir, SWITCH_FILE), SWITCH_MAX_BYTES);
   if (text === null) return null;
   let body: unknown;
   try {
@@ -198,10 +201,10 @@ function readSwitch(profileDir: string | null, now: number): { dir: string; unti
   return until > now && until <= now + SWITCH_MAX_AHEAD_MS ? { dir, until } : null;
 }
 
-// The switch file's text, read only as this user's own regular file of at most SWITCH_MAX_BYTES: opened without following
-// a symlink and without blocking (a named pipe there would otherwise hold the process's start until a writer came), and
-// read with a bound. Null for anything else, or none.
-function readSwitchText(path: string): string | null {
+// A file's text (the switch file's, a memory request's), read only as this user's own regular file of at most `maxBytes`:
+// opened without following a symlink and without blocking (a named pipe there would otherwise hold the process's start
+// until a writer came), and read with a bound. Null for anything else, or none.
+function readOwnText(path: string, maxBytes: number): string | null {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -210,10 +213,10 @@ function readSwitchText(path: string): string | null {
   }
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || (process.getuid !== undefined && stat.uid !== process.getuid()) || stat.size > SWITCH_MAX_BYTES) return null;
-    const buffer = Buffer.alloc(SWITCH_MAX_BYTES + 1);
+    if (!stat.isFile() || (process.getuid !== undefined && stat.uid !== process.getuid()) || stat.size > maxBytes) return null;
+    const buffer = Buffer.alloc(maxBytes + 1);
     const read = readSync(fd, buffer, 0, buffer.length, 0);
-    return read > SWITCH_MAX_BYTES ? null : buffer.subarray(0, read).toString('utf8');
+    return read > maxBytes ? null : buffer.subarray(0, read).toString('utf8');
   } catch {
     return null;
   } finally {
@@ -381,10 +384,19 @@ const claim = (path: string): boolean => {
   }
 };
 
+// A memory request claimed, with the id its file held (null for none, or for anything MEMORY_REQUEST_ID refuses); null
+// when there is none to claim. Read before the claim: the process that removes it serves it.
+function claimMemory(path: string): { id: string | null } | null {
+  if (!existsSync(path)) return null;
+  const text = (readOwnText(path, 256) ?? '').trim();
+  return claim(path) ? { id: MEMORY_REQUEST_ID.test(text) ? text : null } : null;
+}
+
 function serveRequests(probe: Running, { role, profileMs, memoryLateMs, memoryCollect }: Config): void {
   const named = (extension: string) => join(probe.dir, `${role}-${process.pid}-${++probe.served}.${extension}`);
   // a memory reading first, and no snapshot while one is under way: a snapshot's own collection would land inside it
-  if (probe.memory === null && claim(join(probe.dir, `memory-request-${role}`))) memory(probe, role, named('memory.json'), memoryLateMs, memoryCollect);
+  const asked = probe.memory === null ? claimMemory(join(probe.dir, `memory-request-${role}`)) : null;
+  if (asked !== null) memory(probe, role, asked.id, named(asked.id === null ? 'memory.json' : `${asked.id}.memory.json`), memoryLateMs, memoryCollect);
   if (probe.memory === null && claim(join(probe.dir, `snapshot-request-${role}`))) snapshot(probe, named('heapsnapshot'));
   if (probe.capture === null && claim(join(probe.dir, `profile-request-${role}`))) profile(probe, named('cpuprofile'), profileMs);
 }
@@ -520,7 +532,7 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
 // A memory reading (see the header), owned by `probe`: its first two readings and the collection between them now, its
 // last `lateMs` later, published then if `probe` is still current. A collection that fails is written as failed, with
 // its reason, between readings taken all the same.
-function memory(probe: Running, role: LoadProbeRole, path: string, lateMs: number, collector?: () => void): void {
+function memory(probe: Running, role: LoadProbeRole, request: string | null, path: string, lateMs: number, collector?: () => void): void {
   if (!current(probe)) return;
   let collect: (() => void) | { failed: string };
   try {
@@ -550,7 +562,7 @@ function memory(probe: Running, role: LoadProbeRole, path: string, lateMs: numbe
     const versions = { node: process.versions.node, v8: process.versions.v8, electron: process.versions.electron ?? null };
     let whole = false;
     try {
-      writeFileSync(staged.fd, JSON.stringify({ role, pid: process.pid, proc: processStart(), run: probe.run, versions, before, collect: collected, after, late }));
+      writeFileSync(staged.fd, JSON.stringify({ role, pid: process.pid, proc: processStart(), run: probe.run, request, versions, before, collect: collected, after, late }));
       whole = true;
     } catch {
       // unwritable: nothing is published
