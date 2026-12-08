@@ -7,7 +7,13 @@ import type { PlacesState } from '../places/state';
 import type { StoreCopy } from '../store/copy';
 import type { CameFrom } from './router';
 
-export type ShellReads = { copy: StoreCopy; places: PlacesState; go(to: Route | string, from?: CameFrom): void };
+export type ShellReads = {
+  copy: StoreCopy;
+  places: PlacesState;
+  go(to: Route | string, from?: CameFrom): void;
+  /** Where this entry was reached from, where a lead said so (FV4's G3). */
+  cameFrom?(): CameFrom | null;
+};
 
 export const ShellContext = createContext<ShellReads | null>(null);
 

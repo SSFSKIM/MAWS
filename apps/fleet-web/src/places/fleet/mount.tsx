@@ -78,7 +78,9 @@ export function FleetMount({ children }: { children: ReactNode }) {
       ),
     newKey: () => crypto.randomUUID(),
     href: (lead) => addressOf(routeOf(lead)),
-    go: (lead, from) => go(routeOf(lead), from === undefined ? undefined : { address: addressOf(routeOf(from.lead)), label: from.label }),
+    // the entry keeps where it came from and none of its words: a channel's name is the signed-in member's, and the
+    // entry outlives a sign-out (the shell reads the words from the copy, `backLabelOf`)
+    go: (lead, from) => go(routeOf(lead), from === undefined ? undefined : { address: addressOf(routeOf(from.lead)), label: '' }),
     setDraft: places.setDraft,
     markdown: { diagrams: false }, // V6: no diagram's markup from an agent's text on Fleet's origin (H7's S19)
   };

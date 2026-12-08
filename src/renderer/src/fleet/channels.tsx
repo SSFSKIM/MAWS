@@ -119,8 +119,9 @@ export function ChannelPage({ id }: { id: string }) {
       const line = press.machine === session.machine.ref && press.kind === 'channel' ? actLineOf(press) : null;
       return line !== null && line.act === 'add' && line.channel === id && line.thread === session.thread && line.session === session.session;
     });
-    const add = newest(adds);
-    return add === null || actSettled(actStanding(add, requestsOf)) ? [] : [{ session, add }];
+    // an add still on its way, of unknown arrival among them, is drawn before any settled one
+    const add = newest(adds.filter((press) => !actSettled(actStanding(press, requestsOf))));
+    return add === null ? [] : [{ session, add }];
   });
   return (
     <section data-fleet-channel-page={channel.name} className="flex flex-col gap-1 py-3">
@@ -181,6 +182,11 @@ function Machines({ channel }: { channel: FleetChannelView }) {
   const line = `${FLEET.onMachines} ${channel.machines.map((m) => machineWords(m, data.now)).join(', ')}`;
   const named = new Set(channel.machines.map((m) => m.name.toLowerCase()));
   const others = data.parts.filter((part) => !named.has(sminosNameOf(part).toLowerCase()) && !named.has(part.machine.name.toLowerCase()));
+  // a member's Mac is listed by its name in the roster; sminos names it as its sessions' records do
+  const sminosNameFor = (name: string) => {
+    const part = data.parts.find((p) => p.machine.name.toLowerCase() === name.toLowerCase() || sminosNameOf(p).toLowerCase() === name.toLowerCase());
+    return part === undefined ? name : sminosNameOf(part);
+  };
   const pinPresses = presses.filter((press) => {
     const act = actLineOf(press);
     return press.kind === 'channel' && act !== null && (act.act === 'pin' || act.act === 'unpin') && act.channel === channel.id;
@@ -209,7 +215,7 @@ function Machines({ channel }: { channel: FleetChannelView }) {
                 </button>
               ) : (
                 // a member's Mac, or a host listed unpinned: pinned, it stays listed once its last thread leaves
-                <button type="button" className={TEXT_BUTTON} onClick={() => void pin('pin', machine.name, pinTarget(channel, machine.name))}>
+                <button type="button" className={TEXT_BUTTON} onClick={() => void pin('pin', sminosNameFor(machine.name), pinTarget(channel, sminosNameFor(machine.name)))}>
                   {FLEET.pin}
                 </button>
               )}

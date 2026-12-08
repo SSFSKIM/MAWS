@@ -26,6 +26,7 @@ export type ActStanding =
   | { is: 'pending' } // the request is written and not carried out yet
   | { is: 'superseded' }
   | { is: 'request-refused'; reason: string | null } // the request settled refused at the thread's machine
+  | { is: 'not-carried'; why: 'duplicate' | 'withheld' } // settled, carried by no Mac: another request took its id, or its target never read it
   | { is: 'aged-out' } // pending, and the copy no longer lists its request: unknown
   | { is: 'unreadable' }; // a receipt that is no verdict of the set
 
@@ -73,9 +74,8 @@ export function actStanding(press: FleetPress, requests: (channel: string) => Ch
     case 'refused':
       return request.reason === 'superseded' ? { is: 'superseded' } : { is: 'request-refused', reason: request.reason };
     case 'duplicate':
-      return { is: 'request-refused', reason: request.reason ?? 'duplicate' };
     case 'withheld':
-      return { is: 'request-refused', reason: request.reason ?? 'withheld' };
+      return { is: 'not-carried', why: request.state };
     case 'pending':
       return { is: 'pending' };
   }

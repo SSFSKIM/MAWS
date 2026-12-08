@@ -4,7 +4,7 @@
 // (or the fleet's root), its address the same. The page restores no last place.
 import { useEffect, useRef } from 'react';
 import { ChannelList, ChannelPage, Picker, UnchanneledPage, useReadings } from '../../../../../src/renderer/src/fleet';
-import type { Route } from '../../addresses';
+import { parseRoute, type Route } from '../../addresses';
 import { useShell } from '../../shell/context';
 import { useWide } from '../../shell/wide';
 
@@ -16,48 +16,69 @@ function FleetRoot() {
   return first === undefined ? <UnchanneledPage /> : <ChannelPage id={first.id} />;
 }
 
-/** The picker over the view it was opened from; Escape, the close button or a press outside it goes back there. */
-function PickerDialog({ channel }: { channel: string | null }) {
+/** The picker over the view it was opened from, a modal dialog (the platform's own: what is under it is inert). Escape,
+ * Close or a press outside it goes back to that view: the entry before, where a lead opened it, else its channel. */
+function PickerDialog({ channel, origin }: { channel: string | null; origin: boolean }) {
   const { go } = useShell();
-  const box = useRef<HTMLDivElement>(null);
-  const close = () => go(channel === null ? { at: 'fleet' } : { at: 'channel', id: channel });
-  const closing = useRef(close);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const close = () => (origin ? history.back() : go(channel === null ? { at: 'fleet' } : { at: 'channel', id: channel }));
   useEffect(() => {
-    closing.current = close;
-  });
-  useEffect(() => {
-    const was = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    box.current?.querySelector<HTMLElement>('input, button')?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closing.current();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      was?.focus();
-    };
+    const shown = dialog.current;
+    if (shown !== null && !shown.open && typeof shown.showModal === 'function') shown.showModal();
+    return () => shown?.close();
   }, []);
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/30 pt-[10vh]" onClick={(event) => event.target === event.currentTarget && close()}>
-      <div ref={box} role="dialog" aria-modal="true" aria-label={channel === null ? 'Find a session' : 'Add a thread'} className="max-h-[75vh] w-full max-w-[640px] overflow-y-auto rounded-xl border border-border bg-bg shadow-lg">
-        <div className="flex justify-end px-2 pt-2">
-          <button type="button" onClick={close} className="rounded-md px-2 py-1 text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2">
-            Close
-          </button>
-        </div>
-        <Picker channel={channel} />
+    <dialog
+      ref={dialog}
+      aria-label={channel === null ? 'Find a session' : 'Add a thread'}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      onClick={(event) => event.target === event.currentTarget && close()}
+      className="m-auto mt-[10vh] max-h-[75vh] w-full max-w-[640px] overflow-y-auto rounded-xl border border-border bg-bg p-0 text-fg shadow-lg backdrop:bg-black/30"
+    >
+      <div className="flex justify-end px-2 pt-2">
+        <button type="button" onClick={close} className="rounded-md px-2 py-1 text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2">
+          Close
+        </button>
       </div>
-    </div>
+      <Picker channel={channel} />
+    </dialog>
   );
+}
+
+/** The view a wide picker opens over: the place its lead came from, else its channel, else the fleet's root. */
+function Under({ origin, channel }: { origin: string | null; channel: string | null }) {
+  const at = origin === null ? -1 : origin.indexOf('?');
+  const from = origin === null ? null : at === -1 ? parseRoute(origin, '') : parseRoute(origin.slice(0, at), origin.slice(at));
+  if (from?.at === 'unchanneled') return <UnchanneledPage />;
+  const id = from?.at === 'channel' ? from.id : channel;
+  return id === null ? <FleetRoot /> : <ChannelPage id={id} />;
 }
 
 export function FleetPlace({ route }: { route: Route }) {
   const wide = useWide();
-  const under = route.at === 'channel' ? <ChannelPage id={route.id} /> : route.at === 'unchanneled' ? <UnchanneledPage /> : route.at === 'find' && wide && route.channel !== null ? <ChannelPage id={route.channel} /> : <FleetRoot />;
+  const { cameFrom } = useShell();
+  const origin = route.at === 'find' ? (cameFrom?.() ?? null) : null;
   return (
     <div data-fleet-place="" className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[960px]">{route.at === 'find' && !wide ? <Picker channel={route.channel} /> : under}</div>
-      {route.at === 'find' && wide && <PickerDialog channel={route.channel} />}
+      <div className="mx-auto w-full max-w-[960px]">
+        {route.at === 'channel' ? (
+          <ChannelPage id={route.id} />
+        ) : route.at === 'unchanneled' ? (
+          <UnchanneledPage />
+        ) : route.at === 'find' ? (
+          wide ? (
+            <Under origin={origin?.address ?? null} channel={route.channel} />
+          ) : (
+            <Picker channel={route.channel} />
+          )
+        ) : (
+          <FleetRoot />
+        )}
+      </div>
+      {route.at === 'find' && wide && <PickerDialog channel={route.channel} origin={origin !== null} />}
     </div>
   );
 }

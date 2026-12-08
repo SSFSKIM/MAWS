@@ -294,7 +294,7 @@ function useSeen(c: Conversation, scroller: RefObject<HTMLDivElement | null>) {
 }
 
 function ReplyView({ reply, conversation: c }: { reply: ReplyEntry; conversation: Conversation }) {
-  const { data, send, host } = useFleet();
+  const { data, send, host, presses } = useFleet();
   const { inbox } = useReadings();
   const [said, setSaid] = useState<string | null>(null);
   const alias = c.record?.alias ?? c.name;
@@ -314,17 +314,21 @@ function ReplyView({ reply, conversation: c }: { reply: ReplyEntry; conversation
       ? fleetSessions(data.parts).filter((s) => s.machine.ref === c.machine.ref && s.thread === c.record!.thread && s.session !== c.session)
       : [];
   const moved = holding.length === 1 ? holding[0]! : null;
-  const [resent, setResent] = useState<'no' | 'sending' | 'sent'>('no');
+  // the new press once made: its key and whom it named, so its own fate is drawn here, its conversation or none
+  const [resent, setResent] = useState<{ key: string; alias: string; sending: boolean } | null>(null);
   const sendHere = async () => {
-    if (moved === null || reply.text === null || resent !== 'no') return;
-    const line = replyLine(host.newKey(), moved.session, reply.text);
+    if (moved === null || reply.text === null || resent !== null) return;
+    const key = host.newKey();
+    const line = replyLine(key, moved.session, reply.text);
     if (line === null) return setSaid('that session cannot be named to its Mac');
     const anchor = inbox.find((other) => other.machine.ref === moved.machine.ref && other.session === moved.session)?.messages.at(-1)?.id ?? null;
-    setResent('sending');
+    setResent({ key, alias: moved.alias, sending: true });
     const no = await send(moved.part, 'message', line, anchor);
-    setResent(no === null ? 'sent' : 'no');
+    setResent(no === null ? { key, alias: moved.alias, sending: false } : null);
     setSaid(no);
   };
+  const resentPress = resent === null ? null : (presses.find((p) => p.kind === 'message' && p.machine === c.machine.ref && p.key === resent.key) ?? null);
+  const resentStanding = resentPress === null ? null : replyStanding(resentPress);
   return (
     <li data-fleet-reply={reply.key} data-fleet-reply-state={standing === null ? 'kept' : standing.is === 'answered' ? `${standing.verdict.verdict}${standing.verdict.verdict === 'applied' ? `-${standing.verdict.delivery}` : ''}` : standing.is} className="flex list-none flex-col items-end gap-1">
       <div className="max-w-[85%] rounded-2xl bg-bg-hover px-4 py-2 text-fg">
@@ -341,12 +345,22 @@ function ReplyView({ reply, conversation: c }: { reply: ReplyEntry; conversation
           {FLEET.sendAgain}
         </button>
       )}
-      {moved !== null && resent !== 'sent' && (
-        <button type="button" disabled={resent === 'sending'} className={TEXT_BUTTON} onClick={() => void sendHere()}>
+      {moved !== null && resent === null && (
+        <button type="button" className={TEXT_BUTTON} onClick={() => void sendHere()}>
           {FLEET.sendHere(moved.alias)}
         </button>
       )}
-      {moved !== null && resent === 'sent' && <p className="m-0 text-ui-sm text-fg-muted">{FLEET.sentHere(moved.alias)}</p>}
+      {resent !== null && (
+        <p data-fleet-resent="" className="m-0 max-w-[85%] text-right text-ui-sm text-fg-muted">
+          {`${FLEET.sentHere(resent.alias)} `}
+          {resentStanding === null ? (resent.sending ? '' : FLEET.sentHereListed) : replyWords(resentStanding, { mac, alias: resent.alias })}
+        </p>
+      )}
+      {resentStanding?.is === 'unknown' && resentPress !== null && (
+        <button type="button" className={TEXT_BUTTON} onClick={() => host.again(resentPress.machine, resentPress.key)}>
+          {FLEET.sendAgain}
+        </button>
+      )}
       {said !== null && <p role="alert" className="m-0 text-ui-sm text-danger">{FLEET.notSent(said)}</p>}
     </li>
   );

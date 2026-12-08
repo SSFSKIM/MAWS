@@ -125,8 +125,8 @@ export function placeOf(route: Route): Place | null {
 
 /** What the way back to `address` is called: a channel's name as this copy holds it, else the place's own. */
 export function backLabelOf(address: string, channelName: (id: string) => string | null): string {
-  const url = new URL(address, 'https://fleet.invalid');
-  const route = parseRoute(url.pathname, url.search);
+  const at = address.indexOf('?');
+  const route = at === -1 ? parseRoute(address, '') : parseRoute(address.slice(0, at), address.slice(at));
   if (route.at === 'channel') return channelName(route.id) ?? 'Channel';
   if (route.at === 'unchanneled') return 'Unchanneled';
   return placeOf(route)?.title ?? 'Back';

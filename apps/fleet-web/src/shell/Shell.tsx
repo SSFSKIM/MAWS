@@ -241,7 +241,7 @@ function Elsewhere() {
 
 export function Shell(props: ShellProps) {
   const { router, copy, places } = props;
-  const reads: ShellReads = { copy, places, go: router.go };
+  const reads: ShellReads = { copy, places, go: router.go, cameFrom: router.from };
   return (
     <ShellContext.Provider value={reads}>
       <FleetMount>

@@ -121,6 +121,7 @@ export function ThreadRow({ thread, channel, from, open, onOpen }: RowProps) {
     const line = actLineOf(press);
     if (line === null || !acts || lineThread === null) return;
     if (line.act === 'add' || line.act === 'remove') void act({ act: line.act, channel: line.channel, thread: lineThread, session });
+    else if (line.act === 'create') void act({ act: 'create', name: line.name, thread: lineThread, session });
     else if (line.act === 'retire') void act({ act: 'retire', thread: lineThread, session });
   };
   const head = (

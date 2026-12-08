@@ -109,7 +109,8 @@ export const FLEET = {
   replyBroken: 'This reply holds a character that cannot be sent. Retype the last characters.',
   youReplied: (time: string) => `You replied · ${time}`,
   sendHere: (alias: string) => `Send to the session ${alias} holds now`,
-  sentHere: (alias: string) => `Sent to the session ${alias} holds now. Its conversation shows what becomes of it.`,
+  sentHere: (alias: string) => `To the session ${alias} held:`,
+  sentHereListed: 'sent; its standing comes with the next read.',
   allMessages: 'All messages',
   cutTo: (what: string, channel: string) => `${what} of ${channel}’s threads`,
   showAll: (what: string) => `All ${what}`,
@@ -135,6 +136,8 @@ export function actWords(act: string, standing: ActStanding, at: { mac: string; 
       return `Not ${done}. ${at.mac} says: “${standing.words}”`;
     case 'request-refused':
       return `Not ${done}. ${at.mac} refused the request${standing.reason === null ? '' : ` (${standing.reason})`}.`;
+    case 'not-carried':
+      return standing.why === 'duplicate' ? `Not ${done}: another request in this channel used its id first.` : `Not ${done}: the request never reached the thread’s Mac.`;
     case 'superseded':
       return `Not ${done}: a later act for ${at.alias}${at.channel === null ? '' : ` in ${at.channel}`} overtook this one.`;
     case 'aged-out':
