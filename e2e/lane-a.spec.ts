@@ -2103,6 +2103,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // The Task Board's B8: the date the stand-in judges a deferral's day by is the file FAKE_SMINOS_BOARD_TODAY names, the
   // machine's own while it is absent (`boardOf(c).today`). `held`: the command named is a script in front of the stand-in
   // that waits while the case holds the board (`boardOf(c).hold`), so a read started then lands only once it is let go.
+  // A version for the next connection is set once the old daemon is gone, the hold on (`hold`, `daemonRestarted`, then
+  // `set`): a call the old daemon started just before the hold reads the version's file only once the stand-in is up, and
+  // would carry the new version to the window on the old connection, ahead of the held first read the case judges.
   const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8 | 9 | 10 | 11; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
     const dir = boardDir(store);
     mkdirSync(boardHome(store), { recursive: true });
@@ -4153,8 +4156,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
     // the daemon restarted with the stand-in at 7, its first read held, then released
     board.hold(true);
-    board.set(7);
     await daemonRestarted(c);
+    board.set(7);
     await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0, { timeout: 10_000 });
     await expect.poll(() => boardTabs(page), { timeout: 10_000, message: 'the read drawn still carries deferrals' }).toEqual(['Open1', 'Later1', 'Closed']);
     board.hold(false);
@@ -4476,8 +4479,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
     // the daemon restarted with the stand-in at 8: no Dismiss, the row of acts the four of B8a
     board.hold(true);
-    board.set(8);
     await daemonRestarted(c);
+    board.set(8);
     board.hold(false);
     await expect(cardButton(page, 't2', 'Done')).toBeEnabled({ timeout: 20_000 });
     await expect(cardButton(page, 't2', 'Dismiss')).toHaveCount(0, { timeout: 15_000 });
@@ -4817,8 +4820,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // dropped and made again over the stand-in at the set's version before B9's, its first read held: the card kept as it was
     // drawn, its reader closed and nothing of a copy offered
     board.hold(true);
-    board.set(10);
     await daemonRestarted(c);
+    board.set(10);
     await expect(dialog).toHaveCount(0, { timeout: 10_000 });
     await expect(body, 'the card kept through the drop').toBeVisible();
     await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
