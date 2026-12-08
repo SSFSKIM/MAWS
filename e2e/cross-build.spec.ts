@@ -154,13 +154,13 @@
 // --peer-exact beside this group in --gates. No minor is crossed then: the assertions that hold a crossing of one (OX1's
 // additive rule, the hello and welcome at each end's minor, the gap's `unknown_command`) are skipped, each said in the
 // report as a skipped check naming the wire (skipWireSkew), and everything else runs, the stored forms read both ways first.
-import { execFileSync } from 'node:child_process'; // UX wave U8c-2: git and the index, read as a person would
+import { execFile, execFileSync } from 'node:child_process'; // UX wave U8c-2: git and the index, read as a person would; board ticket 1136: execFile, the peer's desk-web build
 import { createHash, randomUUID } from 'node:crypto'; // UX wave U6e: createHash, the files service's content hash
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'; // UX wave U6f: mkdtempSync, realpathSync
 import { tmpdir } from 'node:os'; // UX wave U6f: the two-machine scene's scratch
 import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { chromium, expect, test, type Browser, type Locator, type Page } from '@playwright/test'; // board ticket 1136: chromium, the earlier phone page's browser
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { HostStatus } from '@shared/ipc/schema/host';
@@ -216,7 +216,7 @@ import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY } from '../src/shared/files/outs
 import { exchangeJournal } from './support/to-human-replay'; // UX wave U2b: the live launch's turn (the cross-build scenes' fix)
 import { zoomOfPage, zoomTo } from './support/zoom'; // UX wave U6b-5b: the window's zoom
 import { expectNewChatInFront } from './support/screen-reader-only';
-import { seedRecord } from '../test/support/sheet-records'; // the question sheet's C9 M7: a record seeded with its files
+import { FAKE_SMINOS, seedRecord } from '../test/support/sheet-records'; // the question sheet's C9 M7: a record seeded with its files; board ticket 1136: the stand-in door
 import { PATHS, PLACED, placedFiles, placedQuestion, SHEET_MEDIA } from '../test/support/sheet-files'; // the question sheet's C9 M7
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C9 M7: the file part's sentence
 import { ATTACHED_PAGE_BYTES } from '../src/shared/attached-files/kinds'; // the question sheet's C9 M7: a page of sheet.file
@@ -4738,6 +4738,19 @@ test('(the sheet’s capability, the peer as that machine) this build’s app, w
 //                                          RL2. B's view holds the recordings with no `changed`; A's card, whose host for
 //                                          B reads no file, draws each as its name and the sentence and the picture as
 //                                          its chip, whose opened row draws its body from B.
+// Board ticket 1136 adds the two directions a release also meets, an earlier app and an earlier phone page each reading
+// this build, with §I6's rows 24 and 25 as their first scenes. Each runs beside any peer that has the surface it drives,
+// and draws the recordings as the peer's own build draws one: as a build before Track V does (the sminos side's rows 9
+// and 10: no recording drawn, a Markdown image naming one a path link) where the peer's manifest names no `sheet.file`,
+// else as a Track V build does on a surface that reads no file (its name and the sentence).
+//   (a video, the peer's app for this build's machine)  row 24. Row 23's two machines the other way round: B is a
+//                                          private `mawsd` of this build, A the peer's app. A's reader takes B's view
+//                                          whole, `videos` and all; its card draws the question and the picture's chip
+//                                          whose row draws its body from B, and a Send from it reaches B's door.
+//   (a video, the peer's phone page)       row 25. desk-web built at the peer (its own `build` script, in the peer's
+//                                          checkout) is the page the browser loads from the hub, which with the machine is
+//                                          this build's (apps/desk-web/test/local/endpoint.ts). The page draws the
+//                                          question from this build's cards, and a Send under the passkey reaches the door.
 const servesSheetFile = (build: Build) => commandOf(build, 'sheet.file') !== undefined;
 const servesSheetFileWhy = (peer: Build) => `the peer (wire ${wireOf(peer)}) names sheet.file in its wire manifest: a build of C9's Track V or later, so no daemon before the question's recordings is crossed; the run of record is --peer e2fcc4202`;
 const servesSheetView = (build: Build) => commandOf(build, 'sheet.view') !== undefined;
@@ -4809,23 +4822,40 @@ test('(a video, on the peer’s daemon) this build’s window on the peer’s un
 
 const C9_PEER_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000c9';
 const C9_PEER_ASK = 'Show me the recordings on B.';
+const sheetFeedWhy = (peer: Build) => `the peer (wire ${wireOf(peer)}) names no \`sheet\` machine feed: a build before the question sheet's C6.1 serves no sheet to another Mac`;
+// Whether the peer's app reads another Mac's sheet: its device lists `rl2.sheet` to a machine (C6.2's M1), or why not
+const remoteSheetAppWhy = (peer: Build): string | null => {
+  const listed = join(peer.root ?? REPO_ROOT, 'src/main/machines/remote/capabilities.ts');
+  return existsSync(listed) && readFileSync(listed, 'utf8').includes("'rl2.sheet'") ? null : `the peer's app lists no rl2.sheet to a machine (its src/main/machines/remote/capabilities.ts): a build before the question sheet's C6.2 draws no other Mac's sheet`;
+};
 
-test('(a video, the peer as that machine) this build’s app reaches a mawsd of the peer’s build as B: B’s view holds the recordings with no `changed`; A’s card draws each as its name and the sentence and the placed picture as its chip, whose row draws its body from B', async () => {
-  const { here, peer } = builds();
-  test.skip(servesSheetFile(peer), servesSheetFileWhy(peer));
-  const knows = sheetFeedPeer(peer);
-  test.skip(knows === null, `the peer (wire ${wireOf(peer)}) names no \`sheet\` machine feed: a build before the question sheet's C6.1 serves no sheet to another Mac`);
-  test.setTimeout(480_000);
+/** Rows 23 and 24's two machines, once A's link to B is up and B's session's question waits. */
+interface RecordingsOnB {
+  sc: RemoteScene;
+  b: RemoteScene['b'];
+  app: string; // B's app session, whose engine session is C9_PEER_SESSION
+  a: MawsLaunch;
+  /** B's door's lines in the session's record (its inbox), as the stand-in appended them. */
+  inbox(): { kind: string; id?: string; by: string; picks?: string[] }[];
+  /** A's main log, as it stands. */
+  aLog(): string;
+}
+
+// Machine B, a private `mawsd` of `bBuild` holding a session MAWS runs on a replay, its door the stand-in and its record
+// the placed question's, seeded once the session is B's (as remote.spec.ts's case 7 seeds one); A, `aBuild`'s app,
+// reaches it over RL2. B's log is attached for a failure; both machines' processes end on every way out.
+async function recordingsOnB(bBuild: Build, aBuild: Build, body: (scene: RecordingsOnB) => Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-xb-c9-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-xb-c9-a-'));
   const [checkout, journals, bHome] = ['b-checkout', 'journals', 'b-home'].map((name) => join(root, name)) as [string, string, string];
   for (const dir of [checkout, journals, bHome]) mkdirSync(dir);
+  const door = join(root, 'sminos');
+  writeFileSync(door, `#!/bin/sh\nexec '${process.execPath}' '${FAKE_SMINOS}' "$@"\n`, { mode: 0o755 });
   const journal = new SideJournal(C9_PEER_SESSION, checkout);
   const prompt = journal.prompt();
   journal.reply(prompt, 'The recordings are on your sheet.');
   journal.completed(prompt);
   const fixture = journal.write(journals, 'b-recordings');
-  const said = [`${here.label} (wire ${wireOf(here)}) as A; ${peer.label} (wire ${wireOf(peer)}) as machine B, which names no sheet.file`];
   let scene: RemoteScene | null = null;
   let passed = false;
   let a: MawsLaunch | null = null;
@@ -4835,8 +4865,8 @@ test('(a video, the peer as that machine) this build’s app reaches a mawsd of 
       aUserData,
       b: {
         root: '/tmp', // the replay writes the session's transcript only into a config home that is its own real path
-        buildRoot: peer.root!,
-        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', HOME: bHome },
+        ...(bBuild.root !== undefined && { buildRoot: bBuild.root }),
+        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', HOME: bHome, MAWS_SMINOS_CLI: door },
         prepare: ({ claudeConfigDir }) => {
           writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
           writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
@@ -4866,24 +4896,55 @@ test('(a video, the peer as that machine) this build’s app reaches a mawsd of 
 
     // listed before A starts, so A's first snapshot of B finds the row
     await sc.sminos.list({ engine: C9_PEER_SESSION, app, owners: [sc.member], project: machineProjectId((await sc.org.chain()).org, B_NAME), title: C9_SESSION_TITLE, cwd: checkout });
-    const launched = (a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: sc.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+    const launched = (a = await launchMaws({ userData: aUserData, ...(aBuild.root !== undefined && { root: aBuild.root }), env: { MAWS_DEV_ORG: sc.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
     const { page } = launched;
     type Machine = { ref: string; state: string; capabilities?: string[] };
     const machineB = async () => (value(await invoke(page, 'machines.list', undefined)).machines as Machine[]).find((m) => m.ref === b.ref);
     await expect.poll(async () => (await machineB())?.state ?? null, { timeout: 60_000, message: 'A’s link to B comes up over the relay' }).toBe('up');
     expect((await machineB())?.capabilities ?? [], 'B’s endpoint lists rl2.sheet').toContain('rl2.sheet');
+    const inboxFile = join(b.sminosHome, 'sheet', C9_PEER_SESSION, 'inbox.jsonl');
+    await body({
+      sc,
+      b,
+      app,
+      a: launched,
+      inbox: () => (existsSync(inboxFile) ? readFileSync(inboxFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as ReturnType<RecordingsOnB['inbox']>[number]) : []),
+      aLog: () => ['main.log.1', 'main.log'].map((name) => join(aUserData, 'logs', name)).filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8')).join(''),
+    });
+    passed = true;
+  } finally {
+    if (scene !== null && !passed) await test.info().attach('b.log', { body: scene.b.log(), contentType: 'text/plain' }); // B's own words, for a failure
+    await a?.cleanup();
+    await scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 
+/** The open questions of a sheet.view page, as the reader that took it passed them. */
+const viewedQuestions = (viewed: unknown) =>
+  (viewed as { value: { items: { part: string; question?: { videos?: Record<string, unknown>[] } }[] } }).value.items.flatMap((item) => (item.part === 'open' && item.question !== undefined ? [item.question] : []));
+const viewOf = (page: Page, b: RemoteScene['b']) => page.evaluate(([session, machine]) => window.maws.invoke('sheet.view' as never, { session, page: 0 } as never, machine as never), [C9_PEER_SESSION, b.ref] as const);
+const needsYouOnB = (page: Page, b: RemoteScene['b'], app: string) => sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`button[data-needs-you="${addressOf(b.ref, app)}"]`);
+
+test('(a video, the peer as that machine) this build’s app reaches a mawsd of the peer’s build as B: B’s view holds the recordings with no `changed`; A’s card draws each as its name and the sentence and the placed picture as its chip, whose row draws its body from B', async () => {
+  const { here, peer } = builds();
+  test.skip(servesSheetFile(peer), servesSheetFileWhy(peer));
+  test.skip(sheetFeedPeer(peer) === null, sheetFeedWhy(peer));
+  test.setTimeout(480_000);
+  const said = [`${here.label} (wire ${wireOf(here)}) as A; ${peer.label} (wire ${wireOf(peer)}) as machine B, which names no sheet.file`];
+  await recordingsOnB(peer, here, async ({ b, app, a }) => {
+    const { page } = a;
     // B's view, as A reads it: the recordings as B's reader copied them, with no `changed`
-    const viewed = await page.evaluate(([session, machine]) => window.maws.invoke('sheet.view' as never, { session, page: 0 } as never, machine as never), [C9_PEER_SESSION, b.ref] as const);
+    const viewed = await viewOf(page, b);
     expect((viewed as { ok: boolean }).ok, `B's sheet.view: ${JSON.stringify(viewed)}`).toBe(true);
-    const items = (viewed as { value: { items: { part: string; question?: { videos?: Record<string, unknown>[] } }[] } }).value.items;
-    const sent = videosOf(items.flatMap((item) => (item.part === 'open' && item.question !== undefined ? [item.question] : [])));
+    const sent = videosOf(viewedQuestions(viewed));
     expect(sent.map((video) => video.sha256), 'B’s view holds both recordings').toEqual([SHEET_MEDIA.mp4.id, SHEET_MEDIA.webm.id]);
     expect(sent.filter((video) => 'changed' in video), 'none with `changed`').toEqual([]);
     said.push(`  B's view: ${sent.length} recordings, none with changed`);
 
     // A's card, from B's session's waiting row
-    const row = sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`button[data-needs-you="${addressOf(b.ref, app)}"]`);
+    const row = needsYouOnB(page, b, app);
     await expect(row, `B's question in A's Needs you\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 90_000 });
     await row.click();
     const card = page.locator('[data-sheet-tool] [data-sheet-question="q1"]');
@@ -4902,16 +4963,214 @@ test('(a video, the peer as that machine) this build’s app reaches a mawsd of 
     await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth]), { timeout: 10_000 }).toEqual([true, 160]);
     await expect(card.locator('video')).toHaveCount(0);
     expect(b.log().split('\n').filter((line) => SHEET_REFUSED.test(line)), 'B refuses nothing A sent').toEqual([]);
-    expect(launched.consoleErrors()).toEqual([]);
+    expect(a.consoleErrors()).toEqual([]);
     said.push('  A: each recording its name and the sentence; the picture its chip, whose row drew its body from B');
+  });
+  record(said);
+});
+
+test('(a video, the peer’s app for this build’s machine) the peer’s app reaches a mawsd of this build as B: it takes B’s view with the recordings, draws the question with each recording as its own build draws one and the picture’s chip, whose row draws its body from B, and a Send of it reaches B’s door; nothing refused', async () => {
+  const { here, peer } = builds();
+  const why = remoteSheetAppWhy(peer);
+  test.skip(why !== null, why ?? '');
+  test.setTimeout(480_000);
+  const knowsRecordings = servesSheetFile(peer);
+  const said = [`${peer.label} (wire ${wireOf(peer)}) as A, ${knowsRecordings ? 'a build that knows a recording' : 'a build before the question’s recordings'}; ${here.label} (wire ${wireOf(here)}) as machine B`];
+  await recordingsOnB(here, peer, async ({ b, app, a, inbox, aLog }) => {
+    const { page } = a;
+    // B's view, as the peer's app reads it: taken whole, the recordings in it (the open question is a loose object there)
+    const viewed = await viewOf(page, b);
+    expect((viewed as { ok: boolean }).ok, `B's sheet.view, read by ${peer.label}'s app: ${JSON.stringify(viewed)}`).toBe(true);
+    const sent = videosOf(viewedQuestions(viewed));
+    expect(sent.map((video) => video.sha256), 'the view the peer’s app took holds both recordings').toEqual([SHEET_MEDIA.mp4.id, SHEET_MEDIA.webm.id]);
+    said.push(`  B's view, taken by ${peer.label}'s app: ${sent.length} recordings`);
+
+    // the peer's card, from B's session's waiting row
+    const row = needsYouOnB(page, b, app);
+    await expect(row, `B's question in the peer's Needs you\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 90_000 });
+    await row.click();
+    const card = page.locator('[data-sheet-tool] [data-sheet-question="q1"]');
+    await expect(card).toBeVisible({ timeout: 60_000 });
+    const context = card.locator('[data-sheet-markdown]');
+    const chip = context.locator('[data-chip="path"]', { hasText: PLACED.picture });
+    await expect(chip, 'the placed picture: its chip').toBeVisible();
+    await expect(card.locator('img, video, button[aria-label^="Play"]'), 'nothing drawn from bytes').toHaveCount(0);
+    if (knowsRecordings) {
+      // a Track V build, whose host for another Mac reads no file: each recording its name and the sentence (row 23's)
+      await expect(context.locator(`[data-attached-file="${SHEET_MEDIA.mp4.id}"] [data-attached-cannot]`), 'the placed recording: its name and the sentence').toContainText('run.mp4');
+      const listed = card.locator(`[data-sheet-reference="${SHEET_MEDIA.webm.id}"]`);
+      await listed.getByRole('button').first().click();
+      await expect(listed.locator('[data-attached-cannot]'), 'the listed recording, opened').toContainText('run.webm');
+      said.push('  the peer: each recording its name and the sentence');
+    } else {
+      // a build before Track V (the sminos side's rows 9 and 10): no recording drawn; the Markdown image naming the placed
+      // one is a path link, its alt text, as that build draws one (a chip, or refused where the window holds no session)
+      const link = context.locator('[data-chip="image"], [data-link-refused]', { hasText: PLACED.recording });
+      await expect(link, 'the placed recording: its alt text, a path link').toBeVisible();
+      await expect(context.locator('[data-attached-file]'), 'nothing of the file part').toHaveCount(0);
+      await expect(card.locator(`[data-sheet-reference="${SHEET_MEDIA.mp4.id}"], [data-sheet-reference="${SHEET_MEDIA.webm.id}"]`), 'no recording listed').toHaveCount(0);
+      said.push(`  the peer: the placed recording its alt text in a path link (${(await link.getAttribute('data-chip')) === null ? 'refused' : 'a chip'}), the listed one not drawn`);
+    }
+    await chip.click();
+    const picture = card.locator(`[data-sheet-reference="${SHEET_MEDIA.picture.id}"] img[data-reference-body="image"]`);
+    await expect(picture, `the picture's row, its body from B\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth]), { timeout: 10_000 }).toEqual([true, 160]);
+    await expect(card.locator('video')).toHaveCount(0);
+
+    // answered as any question: a Send of it reaches B's door
+    const before = inbox().length;
+    await card.getByRole('radio', { name: /^Something is off/ }).click();
+    await page.locator('[data-sheet-tool]').getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
+    await expect.poll(() => inbox().length, { timeout: 60_000, message: `B's inbox holds the answer\n${b.log().slice(-3000)}` }).toBe(before + 1);
+    expect(inbox().slice(before).map((line) => [line.kind, line.id, line.by, line.picks])).toEqual([['answer', 'q1', 'maws', ['Something is off']]]);
+    await expect(card.getByText(SHEET_WORDS.queued).or(card.getByText(SHEET_WORDS.queuedStopped)), 'the card reads its answer queued').toBeVisible({ timeout: 60_000 });
+
+    expect(aLog().split('\n').filter((line) => MAIN_REFUSES.test(line) || SHEET_REFUSED.test(line)), `${peer.label}'s main refuses nothing B answered`).toEqual([]);
+    expect(b.log().split('\n').filter((line) => SHEET_REFUSED.test(line)), `B refuses nothing ${peer.label}'s app sent`).toEqual([]);
+    expect(a.consoleErrors()).toEqual([]);
+    said.push('  the picture’s row drew its body from B; a Send reached B’s door; nothing refused');
+  });
+  record(said);
+});
+
+// The earlier phone page (board ticket 1136, §I6 row 25): desk-web as the peer built it, its own `build` script run in
+// the peer's checkout once a run (gate-peer.sh builds out/ alone there), loaded by the browser from the hub's origin with
+// every request but the hub's own (/api, /machine) answered from the peer's dist/, and paired as cards-sheet.spec.ts pairs
+// it. The hub and the machine are this build's: desk-web's harness (apps/desk-web/test/local/endpoint.ts, loaded through
+// Vite's module runner as the desk's suites load it). The browser is the desk's: Chrome on a Mac (ci-kit.yml).
+const sheetCardsPageWhy = (peer: Build): string | null => {
+  const client = join(peer.root ?? REPO_ROOT, 'apps/desk-web/src/cards/client.ts');
+  return existsSync(client) && readFileSync(client, 'utf8').includes("'rl2.sheet-cards'") ? null : `the peer's phone page lists no rl2.sheet-cards (its apps/desk-web/src/cards/client.ts): a build before the question sheet's C6.3 draws no sheet on its cards`;
+};
+let peerPageBuilt: { root: string; ms: Promise<number> } | null = null;
+function peerPage(peer: Build): Promise<number> {
+  const root = peer.root!;
+  if (peerPageBuilt?.root !== root) {
+    const started = Date.now();
+    const ms = new Promise<number>((done, fail) =>
+      execFile('pnpm', ['--filter', 'desk-web', 'build'], { cwd: root, timeout: 300_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) =>
+        error === null ? done(Date.now() - started) : fail(new Error(`the peer's desk-web build failed: ${error.message}\n${stdout.slice(-3000)}\n${stderr.slice(-3000)}`)),
+      ),
+    );
+    peerPageBuilt = { root, ms };
+  }
+  return peerPageBuilt.ms;
+}
+// What the scene asks of the harness's world (apps/desk-web/test/local/endpoint.ts's World), which the e2e project does not compile
+interface DeskWorld {
+  url: string;
+  ref: string;
+  sheet: { home: string; asked: string[] };
+  sminos: { s: { send(frame: Record<string, unknown>): void } };
+  pairing(): Promise<{ code: string; approve(): Promise<void> }>;
+  stop(): Promise<void>;
+}
+async function startDeskWorld(): Promise<DeskWorld> {
+  const { runnerImport } = await import('vite');
+  const { module } = await runnerImport<{ startWorld(options: { localhost: boolean }): Promise<DeskWorld> }>(join(REPO_ROOT, 'apps/desk-web/test/local/endpoint.ts'), {
+    configFile: false,
+    logLevel: 'error',
+    resolve: { alias: { '@shared': join(REPO_ROOT, 'src/shared'), '@artifacts': join(REPO_ROOT, 'src/artifacts') } },
+  });
+  return module.startWorld({ localhost: true }); // a passkey's relying party is `localhost`, never an address
+}
+/** A browser on the hub's origin whose page is the peer's desk-web, paired as the owner's phone. */
+async function pairedPeerPage(browser: Browser, world: DeskWorld, dist: string): Promise<Page> {
+  const context = await browser.newContext({ serviceWorkers: 'block' }); // the worker draws pushes, none here, and would be the hub's
+  const origin = new URL(world.url).origin;
+  await context.route(
+    (url) => url.origin === origin && !/^\/(?:api|machine)\//.test(url.pathname),
+    (route) => {
+      const file = join(dist, decodeURIComponent(new URL(route.request().url()).pathname));
+      return route.fulfill({ path: file.startsWith(`${dist}/`) && existsSync(file) && statSync(file).isFile() ? file : join(dist, 'index.html') }); // the hub's single-page fallback
+    },
+  );
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await page.goto(world.url);
+  await expect(page.getByTestId('grid-status')).toContainText('Live', { timeout: 30_000 });
+  const pairing = await world.pairing();
+  await page.getByRole('button', { name: 'Device', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Device' });
+  await panel.getByLabel('Pairing code').fill(pairing.code);
+  await panel.getByRole('button', { name: 'Pair this device' }).click();
+  await expect(panel.getByTestId('device-state')).toContainText(/waiting for approval/i, { timeout: 10_000 });
+  await pairing.approve();
+  await expect(panel.getByTestId('device-state')).toHaveText(/Listed, version \d+/, { timeout: 10_000 });
+  await page.keyboard.press('Escape');
+  return page;
+}
+const C9_PAGE_SESSION = '5eed0000-0000-4000-8000-0000000000c9';
+const C9_PAGE_PROJECT = 'proj-m8'; // the harness's sminos project (test/endpoint/sub-harness.ts)
+
+test('(a video, the peer’s phone page) the peer’s desk-web, paired to a machine of this build, draws the question from this build’s cards with each recording as its own build draws one and the picture’s chip, asks no recording’s bytes, and a Send under the passkey reaches the door', async () => {
+  const { here, peer } = builds();
+  const why = sheetCardsPageWhy(peer);
+  test.skip(why !== null, why ?? '');
+  test.setTimeout(480_000);
+  const knowsRecordings = servesSheetFile(peer);
+  const said = [`${peer.label}'s phone page (wire ${wireOf(peer)}), ${knowsRecordings ? 'a build that knows a recording' : 'a build before the question’s recordings'}; ${here.label}'s hub and machine (wire ${wireOf(here)})`];
+  const built = await peerPage(peer);
+  said.push(`  ${peer.label}'s desk-web built in its checkout in ${Math.round(built / 1000)} s`);
+  let world: DeskWorld | null = null;
+  let browser: Browser | null = null;
+  try {
+    world = await startDeskWorld();
+    seedRecord(world.sheet.home, 'two-surfaces', 'before', C9_PAGE_SESSION, (state) => ({ ...state, questions: [placedQuestion(1, 'run.webm')], nextId: 2 }), placedFiles());
+    world.sminos.s.send({ t: 'hello', project: C9_PAGE_PROJECT, name: 'cards', have: {} });
+    world.sminos.s.send({ t: 'member', session: C9_PAGE_SESSION, alias: 'recordings', project: C9_PAGE_PROJECT, lane: 'A', state: 'idle', title: C9_SESSION_TITLE, cwd: '/work/m8', launch: 'L-c9', owners: ['@machine'], ownersProof: [], origin: { kind: 'terminal' } });
+    browser = await chromium.launch({ channel: process.env.DESK_E2E_CHANNEL ?? (process.platform === 'darwin' ? 'chrome' : undefined), headless: true });
+    const page = await pairedPeerPage(browser, world, join(peer.root!, 'apps/desk-web/dist'));
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const w = world;
+    const files = () => w.sheet.asked.filter((name) => name === 'machine sheet.file').length;
+
+    await page.goto(`${world.url}/cards/${encodeURIComponent(world.ref)}/${encodeURIComponent(C9_PAGE_SESSION)}`);
+    await expect(page.getByTestId('channel-cards-list')).toHaveAttribute('data-connected', 'true', { timeout: 20_000 });
+    const sheet = page.getByTestId('channel-sheet');
+    const card = sheet.locator('[data-sheet-question="q1"]');
+    await expect(card, 'the question, from this build’s cards').toBeVisible({ timeout: 20_000 });
+    const context = card.locator('[data-sheet-markdown]');
+    const chip = context.locator('[data-chip="path"]', { hasText: PLACED.picture });
+    await expect(chip, 'the placed picture: its chip').toBeVisible();
+    await expect(card.locator('img, video, iframe, button[aria-label^="Play"]'), 'nothing drawn from bytes').toHaveCount(0);
+    if (knowsRecordings) {
+      // a Track V page, whose host reads no file: each recording its name and the sentence (M7's E8)
+      await expect(context.locator(`[data-attached-file="${SHEET_MEDIA.webm.id}"] [data-attached-cannot]`), 'the placed recording: its name and the sentence').toContainText('run.webm');
+      const listed = card.locator(`[data-sheet-reference="${SHEET_MEDIA.mp4.id}"]`);
+      await listed.getByRole('button').first().click();
+      await expect(listed.locator('[data-attached-cannot]'), 'the listed recording, opened').toContainText('run.mp4');
+      said.push('  the page: each recording its name and the sentence');
+    } else {
+      // a page before Track V (the sminos side's rows 9 and 10): the placed recording its alt text in a link it refuses, with
+      // no destination; the listed one not drawn at all
+      const refused = context.locator('[data-link-refused]', { hasText: PLACED.recording });
+      await expect(refused, 'the placed recording: its alt text in a refused link').toBeVisible();
+      await expect(refused, 'a refused link carries no destination').not.toHaveAttribute('href');
+      await expect(context.locator('[data-attached-file]'), 'nothing of the file part').toHaveCount(0);
+      await expect(card.locator(`[data-sheet-reference="${SHEET_MEDIA.mp4.id}"], [data-sheet-reference="${SHEET_MEDIA.webm.id}"]`), 'no recording listed').toHaveCount(0);
+      said.push('  the page: the placed recording its alt text in a refused link, the listed one not drawn');
+    }
+    expect(files(), 'no page of a recording asked of the machine').toBe(0);
+
+    // answered as any question: a Send under the passkey reaches the door
+    const inboxFile = join(world.sheet.home, 'sheet', C9_PAGE_SESSION, 'inbox.jsonl');
+    const inbox = () => (existsSync(inboxFile) ? readFileSync(inboxFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { kind: string; id?: string; by: string; picks?: string[] }) : []);
+    const before = inbox().length;
+    await card.getByRole('radio', { name: /^Something is off/ }).click();
+    await sheet.locator('[data-sheet-foot]').getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
+    await expect.poll(() => inbox().length, { timeout: 30_000, message: 'the door holds the answer' }).toBe(before + 1);
+    expect(inbox().slice(before).map((line) => [line.kind, line.id, line.by, line.picks])).toEqual([['answer', 'q1', 'desk', ['Something is off']]]);
+    await expect(card.getByText(SHEET_WORDS.queued), 'the card reads its answer queued').toBeVisible({ timeout: 20_000 });
+    expect(errors, 'the page threw nothing').toEqual([]);
+    said.push('  a Send under the passkey reached the door; nothing thrown');
     record(said);
-    passed = true;
   } finally {
-    if (scene !== null && !passed) await test.info().attach('b.log', { body: scene.b.log(), contentType: 'text/plain' }); // B's own words, for a failure
-    await a?.cleanup();
-    await scene?.stop();
-    rmSync(aUserData, { recursive: true, force: true });
-    rmSync(root, { recursive: true, force: true });
+    await browser?.close();
+    await world?.stop();
   }
 });
 
