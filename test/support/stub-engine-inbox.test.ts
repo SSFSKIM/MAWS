@@ -41,7 +41,8 @@ it('keeps a record of its inbox while it runs, and each line delivered there wit
       socket.on('error', reject);
     });
     const received = join(inbox, 'received.jsonl');
-    await until(() => existsSync(received), 'the delivery');
+    // appendFileSync creates the file before it writes the line: wait for the whole line, not the file.
+    await until(() => existsSync(received) && readFileSync(received, 'utf8').endsWith('\n'), 'the delivery');
     expect(readFileSync(received, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([{ session: SESSION, frame: { key: 'peer/w:4', kind: 'say' } }]);
   } finally {
     engine.stdin!.end(); // the engine ends with its input
