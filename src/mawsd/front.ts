@@ -569,7 +569,8 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
         const { id, name, input, client } = request.value;
         const ref = refs.refFor(client);
         owners.set(ref, { client: this, id: client ?? null });
-        const end = options.work?.(name); // P5 Decision Log 273: until the answer settles, the connection gone or not
+        // P5 Decision Log 273: until the answer settles, the connection gone or not; labelled by a registered name alone
+        const end = options.work?.(codec.isCommandName(name) ? name : 'unknown');
         const fromWindow = client !== undefined && this.facts.capabilities.includes(MACHINE_SPINE_CAPABILITY); // main's window bridge
         void answer(name, input, { client: ref }, false, this, fromWindow).then((result) => {
           if (this.port === port) port.postMessage({ t: 'res', id, ...result });

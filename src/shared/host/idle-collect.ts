@@ -44,8 +44,10 @@
 // nothing. A run that does not collect says which guard held it (the work open by its source, the caller's own facts
 // behind `quiet` or `settled`, or the I/O a period was given up on), and the quiet clock's own early firing says, once
 // DIAGNOSE_AFTER_MS passed with no collection, which sources of activity kept every period from running out. Each
-// source is the caller's label at `activity` or `work`, counted from the last collection; one line of either kind at
-// most every DIAGNOSE_EVERY_MS, so a process busy for good adds about two lines an hour.
+// source is the caller's label at `activity` or `work`, counted from the last collection, held to a safe character set
+// and a length, and past LABELS_MAX distinct labels counted under one; one line of either kind at most every
+// DIAGNOSE_EVERY_MS, so a process busy for good adds about two lines an hour. A process that does not opt in reads no
+// clock for it.
 import { getHeapStatistics, setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
@@ -73,6 +75,12 @@ export const DIAGNOSE_AFTER_MS = 30 * 60_000;
 export const DIAGNOSE_EVERY_MS = 30 * 60_000;
 const DIAGNOSE_TOP = 5; // the sources named, the most active first
 const UNNAMED = 'unnamed';
+// A label as counted: these characters (anything else `_`), at most LABEL_MAX of them, and at most LABELS_MAX labels a
+// map, the rest under OVERFLOW, so a caller's varied or hostile strings never grow a map or split a line
+const LABEL_MAX = 64;
+const LABELS_MAX = 64;
+const OVERFLOW = 'other';
+const UNSAFE = /[^A-Za-z0-9 ._:/()-]/g;
 
 // The kinds of libuv request `process.getActiveResourcesInfo()` lists while I/O is in flight: a file system request, a
 // file handle's, a socket write or shutdown not yet flushed, a DNS lookup. Handles (sockets, servers, timers) are the
@@ -241,9 +249,16 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
   const diagnose = options.diagnose;
   const sources = new Map<string, number>();
   const openBy = new Map<string, number>();
-  const startedAt = now();
+  const startedAt = diagnose === undefined ? 0 : now(); // the clock read only for a process that opts in
   let collectedAt: number | null = null;
   let saidAt = -Infinity;
+  // `source` as counted in `counts`: a key there is a safe label already, which keeps the common case to one lookup
+  const labelIn = (counts: ReadonlyMap<string, number>, source: string | undefined): string => {
+    if (source === undefined) return UNNAMED;
+    if (counts.has(source)) return source;
+    const safe = source.slice(0, LABEL_MAX).replace(UNSAFE, '_');
+    return counts.has(safe) || counts.size < LABELS_MAX ? safe : OVERFLOW;
+  };
   const add = (counts: Map<string, number>, source: string, by: number) => {
     const n = (counts.get(source) ?? 0) + by;
     if (n > 0) counts.set(source, n);
@@ -338,8 +353,8 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
       if (stopped) return;
       const left = lastActivity + quietMs - now();
       if (left > 0) {
-        unquiet();
-        return arm(left);
+        arm(left); // the deadline first: writing the line never moves it
+        return unquiet();
       }
       ranOut = now();
       queue('quiet');
@@ -347,7 +362,7 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
   };
   const activity = (source?: string) => {
     if (stopped || options.activity === undefined) return;
-    if (diagnose !== undefined) add(sources, source ?? UNNAMED, 1);
+    if (diagnose !== undefined) add(sources, labelIn(sources, source), 1);
     lastActivity = now();
     retries = 0;
     if (cancel === null) arm(quietMs);
@@ -361,7 +376,7 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
     activity,
     work(source) {
       if (stopped || options.activity === undefined) return () => {};
-      const named = source ?? UNNAMED;
+      const named = diagnose === undefined ? UNNAMED : labelIn(openBy, source);
       open += 1;
       if (diagnose !== undefined) add(openBy, named, 1);
       activity(source);

@@ -205,6 +205,9 @@ export const ADOPTIONS_WAIT_MS = 60_000;
 const ADOPTIONS_POLL_MS = 250;
 const MAX_INTEREST = 10_000; // host.interest's bound
 const interestCodec = codecOf(REGISTRY); // perf-under-load M12: the tolerant reader (unknown keys dropped, known ones checked)
+// The idle diagnosis's labels name registered commands and events alone: a peer's own names are `unknown`
+const commandLabel = (name: unknown): string => (interestCodec.isCommandName(name) ? name : 'unknown');
+const eventLabel = (name: unknown): string => (interestCodec.isEventName(name) ? name : 'unknown');
 
 export interface DaemonOptions {
   kind: 'unit' | 'private';
@@ -910,7 +913,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const engineRelay = new Relay({
     owner: 'engine-host',
     hosts,
-    work: (name) => idle.work(`engine-host.sock ${name}`), // P5 Decision Log 273
+    work: (name) => idle.work(`engine-host.sock ${commandLabel(name)}`), // P5 Decision Log 273
     log: (line) => log(`engine-host.sock: ${line}`),
     startedAt: (pid) => lockStartedAt(join(profileDir, 'supervisor'), pid),
     // P5 O3-D M5a (D44(3)): a post-D app's request the spine intercepts goes through it, the spine loaded for it if cold;
@@ -1065,7 +1068,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const ptyRelay = new Relay({
     owner: 'pty-host',
     hosts,
-    work: (name) => idle.work(`pty-host.sock ${name}`), // P5 Decision Log 273
+    work: (name) => idle.work(`pty-host.sock ${commandLabel(name)}`), // P5 Decision Log 273
     log: (line) => log(`pty-host.sock: ${line}`),
     startedAt: (pid) => lockStartedAt(paths.ptyHost, pid),
     refuseHello: (peer, appPid) => refuseConnectorless('pty-host.sock', peer, appPid), // P5 O4 M4 (D45): no socket for a refused app
@@ -1140,7 +1143,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }
   });
   hosts.onRaw('engine-host', (message) => {
-    if (engineNews.news(message.name, message.payload)) idle.activity(`engine ${message.name}`); // P5 Decision Log 273: a change of state, not a periodic sample
+    if (engineNews.news(message.name, message.payload)) idle.activity(`engine ${eventLabel(message.name)}`); // P5 Decision Log 273: a change of state, not a periodic sample
     if (render.event(message.name, message.payload)) return; // P5 O5 M4: the render seam answers it, no client hears it
     if (message.name === 'host.browserIdle') return browserIdle(message.payload); // P5 O17 M3, M5: mawsd's own, no app hears it
     if (message.name === 'session.status') engineSeen(message.payload); // P5 O5 M5: the cua socket's peer check
@@ -1154,7 +1157,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     ptyRelay.dropApp(`the pty host is ${state.state}`);
   });
   hosts.onRaw('pty-host', (message) => {
-    idle.activity(`pty ${message.name}`); // P5 Decision Log 273
+    idle.activity(`pty ${eventLabel(message.name)}`); // P5 Decision Log 273
     ptyRelay.deliver(message);
     each(eventListeners, 'pty-host', message);
     const payload = message.payload as { ptyId?: unknown; offset?: unknown; data?: unknown } | null;
@@ -1761,7 +1764,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // P5 Decision Log 273: the endpoint's dispatches are work until they settle, and its document frames activity
   const untrackedDispatch = services.dispatch.bind(services);
   services.dispatch = (...args) => {
-    const end = idle.work(`endpoint ${String(args[1])}`);
+    const end = idle.work(`endpoint ${commandLabel(args[1])}`);
     return untrackedDispatch(...args).finally(end);
   };
   const untrackedFrame = services.documents.frame.bind(services.documents);
