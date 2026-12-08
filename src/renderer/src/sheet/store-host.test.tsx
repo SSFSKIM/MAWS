@@ -186,7 +186,7 @@ describe('a Send on a store’s host (clause 11, S16)', () => {
     mount(() => bodyOf(TWO), { host, memory: held });
     await settle();
     expect(kept.memory.sending).toBeNull();
-    expect(notes()).toEqual([`Not sent: ${W.lost}`]);
+    expect(notes()).toEqual([W.lost]);
     expect(screen.queryByRole('button', { name: SHEET_WORDS.sendAgain })).toBeNull();
     expect(sendButton().textContent).toBe('Send 1 answer');
   });

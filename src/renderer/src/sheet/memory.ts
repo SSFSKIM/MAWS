@@ -244,7 +244,10 @@ export function letGoLost(memory: SheetMemory, attempt: string, arrived: Readonl
   if (held === null || held.attempt !== attempt || held.state !== 'sending') return memory;
   const unconfirmed = held.lines.filter((line) => !arrived.has(line.key));
   if (unconfirmed.length === 0) return { ...memory, sending: null };
-  return settle({ ...memory, sending: { ...held, lines: unconfirmed } }, attempt, { ok: false, why: 'refused', message });
+  const keys = new Set(unconfirmed.map((line) => line.key));
+  const settled = settle({ ...memory, sending: { ...held, lines: unconfirmed } }, attempt, { ok: false, why: 'refused', message });
+  // the note is `message` whole: it does not say the Send failed, since it may have arrived
+  return { ...settled, acts: settled.acts.map((act) => (keys.has(act.key) && act.state === 'failed' ? { ...act, note: message } : act)) };
 }
 
 /**

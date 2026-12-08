@@ -47,7 +47,7 @@ describe('letGoLost', () => {
     expect(next.sending).toBeNull();
     expect(next.acts.map((act) => [act.key, act.state, act.note])).toEqual([
       [LINES[0]!.key, 'sending', null],
-      [LINES[1]!.key, 'failed', 'Not sent: lost'],
+      [LINES[1]!.key, 'failed', 'lost'],
     ]);
     expect([...next.drafts.keys()]).toEqual(['q5', 'q7']);
     expect(letGoLost(held, 'a-1', new Set(LINES.map((line) => line.key)), 'lost')).toEqual({ ...held, sending: null });
