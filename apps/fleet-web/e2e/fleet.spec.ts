@@ -244,6 +244,8 @@ test('the fleet and the inbox: leads and the way back, acts and replies for a si
     const verdict = (handed: { press: { key: string; lines: Array<{ key: string }> } }, more: Record<string, unknown>) =>
       berg.answer([{ v: 1, key: handed.press.key, at: new Date().toISOString(), part: 'receipt', receipt: { v: 1, key: handed.press.lines[0]!.key, act: 'reply', ...more } }]);
     const running = { key: '', text: 'Looks right; carry on.' };
+    const waking = { key: '', text: 'Wake up and check the audit.' };
+    const held = { key: '', text: 'Check the config first.' };
 
     await test.step('a reply to ux-wave, stopped on berg, waits, and reads G9’s line for running, waking and held', async () => {
       await page.goto(`${SITE}/machines/${berg.ref}/messages/${SB1}`);
@@ -252,10 +254,12 @@ test('the fleet and the inbox: leads and the way back, acts and replies for a si
       running.key = first.handed.press.key;
       await verdict(first.handed, { verdict: 'applied', delivery: 'running', words: 'delivered' });
       await expect(first.reply).toContainText('berg took it. ux-wave was running.', { timeout: 15_000 });
-      const second = await replyTo('Wake up and check the audit.');
+      const second = await replyTo(waking.text);
+      waking.key = second.handed.press.key;
       await verdict(second.handed, { verdict: 'applied', delivery: 'waking', words: 'waking' });
       await expect(second.reply).toContainText('berg took it and is waking ux-wave.', { timeout: 15_000 });
-      const third = await replyTo('Check the config first.');
+      const third = await replyTo(held.text);
+      held.key = third.handed.press.key;
       await verdict(third.handed, { verdict: 'applied', delivery: 'held', hold: 'config', words: 'its config is open' });
       await expect(third.reply).toContainText('berg took it and holds it: “its config is open”. ux-wave gets it when it next runs.', { timeout: 15_000 });
     });
@@ -272,8 +276,11 @@ test('the fleet and the inbox: leads and the way back, acts and replies for a si
 
     await test.step('after a reload, a reply the door took shows its words from the store’s kept entry, and its stream makes no row unread', async () => {
       bergMessages.push(
+        // the endpoint keeps each reply its door took (H5's MS17): an answered press carries its lines no more
         { project: 'maws', session: SB1, seq: 1, text: running.text, reply: running.key },
-        { project: 'maws', session: SB1, seq: 2, text: 'An earlier reply, kept.', reply: 'kept-only-0001', at: new Date(Date.now() - 3_600_000).toISOString() },
+        { project: 'maws', session: SB1, seq: 2, text: waking.text, reply: waking.key },
+        { project: 'maws', session: SB1, seq: 3, text: held.text, reply: held.key },
+        { project: 'maws', session: SB1, seq: 4, text: 'An earlier reply, kept.', reply: 'kept-only-0001', at: new Date(Date.now() - 3_600_000).toISOString() },
       );
       await berg.messages(bergMessages);
       await page.reload();
@@ -351,19 +358,21 @@ test('the fleet and the inbox: leads and the way back, acts and replies for a si
 
     await test.step('a waking reply does not age while berg is behind, and reads “No answer from ux-wave yet” once its copy is fresh', async () => {
       await page.goto(`${SITE}/machines/${berg.ref}/messages/${SB1}`);
-      const waking = page.locator('[data-fleet-reply]').filter({ hasText: 'Wake up and check the audit.' });
-      await expect(waking).toContainText('berg took it and is waking ux-wave.', { timeout: 20_000 });
+      const wakingReply = page.locator(`[data-fleet-reply="${waking.key}"]`);
+      await expect(wakingReply).toContainText('berg took it and is waking ux-wave.', { timeout: 20_000 });
       await berg.clockOn(SILENT_MS);
       await berg.sessions([uxWave, { ...uxWave, session: SB3, state: 'idle', state_age: 5 }]);
-      await expect(waking).toContainText('No answer from ux-wave yet', { timeout: 60_000 });
+      await expect(wakingReply).toContainText('No answer from ux-wave yet', { timeout: 60_000 });
     });
 
     await test.step('a reply the hub let go after 30 days reads its end, and never “Not delivered”', async () => {
       const text = 'Still on it?';
       await page.getByRole('textbox', { name: 'Reply to ux-wave' }).fill(text);
       await page.getByRole('button', { name: 'Send', exact: true }).click();
-      const reply = page.locator('[data-fleet-reply]').filter({ hasText: text });
-      await expect(reply).toContainText('Sent · waiting for berg', { timeout: 15_000 });
+      const sent = page.locator('[data-fleet-reply]').filter({ hasText: text });
+      await expect(sent).toContainText('Sent · waiting for berg', { timeout: 15_000 });
+      // by its key: an ended press carries its lines no more, and the words are this page's alone (G8)
+      const reply = page.locator(`[data-fleet-reply="${await sent.getAttribute('data-fleet-reply')}"]`);
       // berg calls again thirty days on: the hub ends the press it never fetched. Its messages have lapsed by then, so
       // the call carries one written then, which keeps the conversation in the copy.
       await berg.clockOn(PRESS_KEPT_MS);
