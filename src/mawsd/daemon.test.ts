@@ -90,6 +90,32 @@ describe('the idle collection (P5 Decision Log 124)', () => {
     channel();
   });
 
+  it('says which holds held a quiet period off, and which sources of activity kept every period from running out (log-only)', async () => {
+    let services: DaemonServices | null = null;
+    const endpoint: EndpointModule = { start: async (started) => void (services = started), stop: async () => {}, status: () => null, enrollment: () => null, cli: async () => ({ code: 0, out: '' }) };
+    let grown = 0;
+    await scene.start({ endpoint, idleQuiet: { quietMs: 150, heap: () => ({ used: (grown += 2) * GROWTH_BYTES, physical: grown * GROWTH_BYTES }), diagnose: { afterMs: 400, everyMs: 0 } } });
+    await until(() => scene.collect.mock.calls.length === 1, 5_000, 'the start’s collection');
+    const app = await scene.app('machine');
+    const channel = services!.hold('channel', true);
+    const op = services!.hold('op');
+    const held = "idle: a quiet period's collection held off: not settled (clients 1; holds: channel (standing), op)";
+    await until(() => scene.logs.includes(held), 5_000, 'the held-off line naming the holds');
+    op();
+    let busy = true;
+    const requests = (async () => {
+      while (busy) {
+        await app.request('daemon.status');
+        await sleep(30);
+      }
+    })();
+    await until(() => scene.logs.some((line) => line.startsWith('idle: no collection in ')), 5_000, 'the line on activity that never let a period run out');
+    busy = false;
+    await requests;
+    expect(scene.logs.find((line) => line.startsWith('idle: no collection in '))).toMatch(/^idle: no collection in \d+ min; activity since: (.*, )?machine\.sock daemon\.status \d+/);
+    channel();
+  });
+
   it('collects over no loaded spine’s work in flight, and the work’s settling arms the next quiet period (P5 Decision Log 273)', async () => {
     const root = { busy: false, settle: () => {} };
     const load = async (): Promise<SpineEntry> => ({
