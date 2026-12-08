@@ -11,8 +11,9 @@ After FV4 the owner opens Fleet on a phone and lands on their channels: each cha
 ## Progress
 
 - [x] (2026-12-06) Written under the composite's approval, with the owner's look (R35 to R38) and their three answers of the same day (G6, G8, G9); one architectural review (`doperpowers:adversarial-reviewer`, nine findings, all folded).
-- [ ] M1, the fleet. M2, the inbox.
-- [ ] M3, the sitting and the switch-on; whole-branch review.
+- [x] (2026-12-07) M1, the fleet. M2, the inbox. Built on branch `fleet-view-fv4`; the package suite (`src/renderer/src/fleet/fleet.test.tsx`), the pure readings (`src/shared/fleet/readings.test.ts`) and the browser walk (`apps/fleet-web/e2e/fleet.spec.ts`).
+- [x] (2026-12-07) Of M3: the sitting's steps in `apps/fleet-web/deploy/README.md`; each accepted limit in `docs/tech-debt-tracker.md`; the whole-branch review at high and its one re-review, their fix-now findings fixed.
+- [ ] M3's rest, the owner's: staging deployed, the sitting (Acceptance 9), then the switch-on.
 
 ## Design
 
@@ -127,4 +128,10 @@ On Fleet Web in a browser, narrow and wide, with machine A calling and machine B
 
 ## Outcomes & Retrospective
 
-Pending.
+**What landed (2026-12-07).** The package `src/renderer/src/fleet/` with its pure readings in `src/shared/fleet/` (the fleet, the inbox, an act's and a reply's standing, the lines the page signs), mounted on Fleet Web by `apps/fleet-web/src/places/fleet/` with the shell's new order, trail and way back, the channel cuts of Tasks and Questions, the numbers, the badge (`apps/fleet-web/src/push/badge.ts`) and `message` among the push kinds. Acceptance 1 to 7 are walked in the browser at 390 and 1280 pixels against two scripted machines; 8 is the package suite with a local part beside a store part and its no-`apps/` import check; 9, the sitting, is the owner's and open. Neither switch was turned on and nothing was deployed.
+
+**What the build settled that this document left open.** An inbox row draws "Needs you" and no severity mark. The root of every place draws no trail. A channel's words count its questions, its unread conversations and its open tasks, with the blocking mark where one blocks. A pin goes to the machine that carries the channel's log where it is the pinned one, else to a member's; pins need a door of any set, thread acts set 3 (G10). The composer refuses a reply of whitespace alone, stricter than the door. Where no diagram is drawn, no math is drawn either: KaTeX's output is markup (G7, found by the branch review). sminos's `duplicate` and `withheld` request states read as not carried out, in their own words.
+
+**Review.** The whole-branch review at high found six P1s and sixteen P2s; its re-review three P1s and eight P2s on the fixes. All were fixed but four, shipped and logged in the tracker with their reasons. The accepted limits of G5 to G10 are there too.
+
+**Retrospective.** Two of the review's P1s were the spec's own words carried further than the build first carried them (G7's "any other extension"; G9's evidence for a new send), and one was a contract read without its producer: the meaning of a request's `duplicate` lives in sminos's channel words, not in FV2's schema.
