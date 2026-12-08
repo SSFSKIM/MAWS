@@ -182,6 +182,28 @@ describe('mermaid fences', () => {
     expect(mermaidCode(container)).toBe(1);
   });
 
+  // The hosted store's H7, S19: a surface whose host says no diagram is drawn (`diagrams` off) shows every fence as code
+  it('with diagrams off, draws a closed fence as its code and never requests the module', async () => {
+    const Markdown = await freshMarkdown();
+    const { container } = render(<Markdown markdown={CLOSED} live={false} diagrams={false} />);
+    await settle();
+    expect(loaded).not.toHaveBeenCalled();
+    expect(diagrams(container)).toBe(0);
+    expect(mermaidCode(container)).toBe(1);
+    expect(container.querySelector('.transcript-mermaid-diagram')).toBeNull();
+  });
+
+  it('with diagrams off, draws a closed fence as code even once another Markdown on the page has loaded the module', async () => {
+    const Markdown = await freshMarkdown();
+    const first = render(<Markdown markdown={CLOSED} live={false} />);
+    await waitFor(() => expect(diagrams(first.container)).toBe(1));
+    const { container } = render(<Markdown markdown={CLOSED.replace('A --> B', 'G --> H')} live={false} diagrams={false} />);
+    await settle();
+    expect(diagrams(container)).toBe(0);
+    expect(mermaidCode(container)).toBe(1);
+    expect(rendered.some((source) => source.includes('G --> H'))).toBe(false);
+  });
+
   it('draws every fence as its code where a surface asks for code alone (fences: code): no module loaded, no diagram, even after another has drawn one', async () => {
     const Markdown = await freshMarkdown();
     const { container } = render(<Markdown markdown={CLOSED} live={false} fences="code" />);

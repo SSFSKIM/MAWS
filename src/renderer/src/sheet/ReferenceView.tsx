@@ -15,7 +15,7 @@ import { Chevron, OpenIcon } from './icons';
 export interface ReferenceViewProps {
   session: string;
   reference: SheetReference;
-  host: SheetHost;
+  host: Pick<SheetHost, 'body' | 'openFile'>; // what both a door's and a store's host give (the hosted store's H7)
   open?: boolean; // controlled by the card, which opens a reference its Markdown links to
   onOpenChange?: (open: boolean) => void;
 }

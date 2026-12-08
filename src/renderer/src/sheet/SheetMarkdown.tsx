@@ -14,6 +14,10 @@
 // meets the same gates as that link in the transcript; elsewhere it is refused, its title saying it opens in the app. A
 // relative path where the window does not hold that session (`sessionHeld`) is refused too, its title saying so: it
 // resolves against that session's folder alone. A link naming a reference opens the captured copy in the card, as before.
+//
+// The hosted store's H7 (S19; docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md): whether a closed `mermaid`
+// fence is drawn as a diagram is the host's (`markdown.diagrams`), handed to the Markdown; a host that says none draws
+// one as before. The Markdown reads only what both a door's host and a store's host give.
 import { createContext, useContext, useMemo, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import type { SheetReference } from '@shared/sheet/model';
 import { Markdown } from '../transcript/view/markdown/Markdown';
@@ -60,9 +64,12 @@ export function sheetLinkAction(url: string, references: readonly SheetReference
   return reference ? { kind: 'reference', reference } : null;
 }
 
+/** What the sheet's Markdown reads of a host, which a door's host and a store's host both give. */
+type MarkdownHost = Pick<SheetHost, 'openLink' | 'openPath' | 'sessionHeld' | 'markdown'>;
+
 interface LinkScope {
   references: readonly SheetReference[];
-  host: SheetHost;
+  host: MarkdownHost;
   onReference(reference: SheetReference): void;
 }
 const LinkScopeContext = createContext<LinkScope | null>(null);
@@ -141,7 +148,7 @@ function SheetLink({ href, children }: ComponentProps<'a'>): ReactNode {
 export interface SheetMarkdownProps {
   markdown: string;
   references: readonly SheetReference[];
-  host: SheetHost;
+  host: MarkdownHost;
   onReference(reference: SheetReference): void;
   agent?: string; // MAWS issue 1073: the subagent that asked the question, whose text a path link stands in; absent: the session
   conversation?: string; // with `agent`: the engine session it asked in (the sheet's own), whose subagent's transcript names the link
@@ -161,7 +168,7 @@ export function SheetMarkdown({ markdown, references, host, onReference, agent, 
     <div className="min-w-0" data-sheet-markdown="">
       <LinkScopeContext.Provider value={scope}>
         <OwnTranscriptActionsProvider actions={actions}>
-          <Markdown markdown={markdown} live={false} link={SheetLink} />
+          <Markdown markdown={markdown} live={false} link={SheetLink} diagrams={host.markdown?.diagrams ?? true} />
         </OwnTranscriptActionsProvider>
       </LinkScopeContext.Provider>
     </div>
