@@ -100,18 +100,21 @@ describe('a region reading', () => {
 });
 
 describe("the role's live process", () => {
-  it('is the pid of its most recently written line file whose process is alive', () => {
-    const at = (name: string, seconds: number) => {
+  it('is the pid of its most recently written line file whose process is alive, of those written in the last 10 s', () => {
+    const now = Date.now();
+    const at = (name: string, agoMs: number) => {
       writeFileSync(join(root, name), '');
-      utimesSync(join(root, name), seconds, seconds);
+      utimesSync(join(root, name), (now - agoMs) / 1_000, (now - agoMs) / 1_000);
     };
-    at('mawsd-10.jsonl', 100);
-    at('mawsd-20.jsonl', 300); // the newest, but gone
-    at('mawsd-30.jsonl', 200);
-    at('engine-host-40.jsonl', 400); // another role's
-    expect(livePid(root, 'mawsd', (pid) => pid !== 20)).toBe(30);
-    expect(livePid(root, 'mawsd', () => false)).toBeNull();
-    expect(livePid(root, 'pty-host', () => true)).toBeNull();
+    at('mawsd-10.jsonl', 5_000);
+    at('mawsd-20.jsonl', 1_000); // the newest, but gone
+    at('mawsd-30.jsonl', 3_000);
+    at('mawsd-50.jsonl', 60_000); // its pid alive, but its probe long silent: another program's now
+    at('engine-host-40.jsonl', 0); // another role's
+    expect(livePid(root, 'mawsd', (pid) => pid !== 20, now)).toBe(30);
+    expect(livePid(root, 'mawsd', (pid) => pid === 10 || pid === 50, now)).toBe(10);
+    expect(livePid(root, 'mawsd', (pid) => pid === 50, now)).toBeNull();
+    expect(livePid(root, 'pty-host', () => true, now)).toBeNull();
   });
 });
 

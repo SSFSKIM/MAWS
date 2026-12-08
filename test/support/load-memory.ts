@@ -22,6 +22,7 @@ export const MEMORY_ROLES = ['mawsd', 'engine-host'] as const;
 export const REGION_LATE_MS = 60_000;
 export const REQUEST_TIMEOUT_MS = 60_000; // the probe's period, its collection and its 10 s late reading, with room
 export const IDLE_LINES_BEFORE_MS = 120_000; // the idle collector's lines kept from this long before a point begins
+export const LIVE_WITHIN_MS = 10_000; // a line file written this recently is a running probe's (the diagnostics' period is 1 s)
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -145,14 +146,17 @@ const isAlive = (pid: number): boolean => {
   }
 };
 
-/** The role's process now: the pid of its most recently written line file (`<role>-<pid>.jsonl`) whose process is alive. */
-export function livePid(probeDir: string, role: string, alive: (pid: number) => boolean = isAlive): number | null {
+/**
+ * The role's process now: the pid of its most recently written line file (`<role>-<pid>.jsonl`) whose process is alive,
+ * among those written within LIVE_WITHIN_MS (an older file's pid may be another program's by now).
+ */
+export function livePid(probeDir: string, role: string, alive: (pid: number) => boolean = isAlive, now = Date.now()): number | null {
   const pattern = new RegExp(`^${role}-(\\d+)\\.jsonl$`);
   const files = readdirSync(probeDir).flatMap((name) => {
     const match = pattern.exec(name);
     return match === null ? [] : [{ pid: Number(match[1]), written: statSync(join(probeDir, name)).mtimeMs }];
   });
-  return files.sort((a, b) => b.written - a.written).find((file) => alive(file.pid))?.pid ?? null;
+  return files.filter((file) => now - file.written <= LIVE_WITHIN_MS).sort((a, b) => b.written - a.written).find((file) => alive(file.pid))?.pid ?? null;
 }
 
 /** The probe's memory reading of a role: when it was asked for, and its artifact whole with the pid that wrote it. */
