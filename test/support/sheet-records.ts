@@ -2,7 +2,7 @@
 // the pinned set seeded under a scratch sminos home, and a fixture's outcome staged for the stand-in door
 // (test/support/fake-sminos-cli.mjs) to replay. The fixtures are read in place and never edited.
 import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export const SHEET_FIXTURES = join(__dirname, '../fixtures/sheet/set/fixtures');
 export const FAKE_SMINOS = join(__dirname, 'fake-sminos-cli.mjs');
@@ -26,9 +26,11 @@ export function readerModel(name: string, side: 'before' | 'after'): unknown {
  * A seeded record: a fixture's `before` record under `<home>/sheet/`, its inbox cut to the offset its `state.json`
  * records. A fixture's `before` holds the inbox lines its step is about to apply; copied whole, those answers would
  * already stand queued. `as` seeds it as another session's record (its directory and its `state.json`'s `session`), so
- * one fixture can stand for two sessions of a launch. Answers the record's session.
+ * one fixture can stand for two sessions of a launch. Answers the record's session. `files` (the question sheet's C9,
+ * Track V): bytes written into the record by their path in it (`refs/<sha256>`, `videos/<sha256>`) before any reader sees
+ * the record, so a file its state names is there when the state is.
  */
-export function seedRecord(home: string, name: string, side: 'before' | 'after' = 'before', as?: string, edit?: (state: StoredState) => StoredState): string {
+export function seedRecord(home: string, name: string, side: 'before' | 'after' = 'before', as?: string, edit?: (state: StoredState) => StoredState, files: Record<string, Buffer> = {}): string {
   const fixture = fixtureSession(name);
   const session = as ?? fixture;
   const from = join(SHEET_FIXTURES, name, side, 'sheet', fixture);
@@ -36,8 +38,12 @@ export function seedRecord(home: string, name: string, side: 'before' | 'after' 
   mkdirSync(join(home, 'sheet'), { recursive: true });
   // `edit` (the question sheet's C5, M5): the record is made whole beside its place, its `state.json` the edit's, and
   // moved there in one rename, so no reader sees the fixture's own state first
-  const made = edit === undefined ? record : join(home, 'sheet', `${session}.seed`);
+  const made = edit === undefined && Object.keys(files).length === 0 ? record : join(home, 'sheet', `${session}.seed`);
   cpSync(from, made, { recursive: true });
+  for (const [path, bytes] of Object.entries(files)) {
+    mkdirSync(dirname(join(made, path)), { recursive: true });
+    writeFileSync(join(made, path), bytes);
+  }
   const state = readJson(join(made, 'state.json')) as StoredState & { inbox: { offset: number } };
   if (as !== undefined || edit !== undefined) writeFileSync(join(made, 'state.json'), JSON.stringify((edit ?? ((same: StoredState) => same))({ ...state, session })));
   const { inbox } = state;

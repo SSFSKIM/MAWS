@@ -50,10 +50,10 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-12-06) **Track V.** The sminos side's probe ran (outcome B) and the owner ruled it; that side's storage is revised to it. Of this side only what the outcome touches moved: when M5 may start, what the live run asks of the engine's build and of where its recording lies (M8), and entry 31, on a MAWS-run session's added folders.
 - [x] (2026-12-06) **Track V.** The one narrow review of the revision (five P1, six P2, on the sminos side's `844130273` and this side's `125ba8ef0`) folded. On this side: a directory given at launch counts only where the settings' read names it (M8, entry 31); the probe's rerun command has a landing of its own here (Edges); and a file the plugin copies is held to what it saw when it decided, which changes nothing this side reads.
 - [x] (2026-12-06) **Track V.** That hold removed again on the sminos side, on the composite's holder's ruling that the composite's §2.3 stands: permission is on a path, and a file rewritten in place is kept as the bytes then read. It changes nothing this side reads either: a video's stored `size` and `mtimeMs` are the plugin's copy's, and `SheetVideo` (§I1) is as it was.
-- [ ] **Track V.** M5 — the pin at version 6; the model, the reader, the service and the wire carry a video; the two sealed entrances refuse it; the page's route. Track V's first landing.
-- [ ] **Track V.** M6 — the card draws a placed file, with B7's part; the app's host and the page's.
-- [ ] **Track V.** M7 — desk-web and another Mac; the mixes.
-- [ ] **Track V.** M8 — the pictures and the owner's look; the live run; the track's acceptance. Then Track V's second landing (M6 to M8; one pull request).
+- [x] (2026-12-07) **Track V.** M5 — the pin at version 6; the model, the reader, the service and the wire carry a video; the two sealed entrances refuse it; the page's route. Track V's first landing. Pinned from doperpowers #795's merge `38c9ce630` (sminos 1.95.0, version 6, digest `78c07a59…70f5`), with the same bytes as the rehearsal's copy. WIRE_MINOR is 82, after B8's 81. `sheet.file` is answered only to main's window bridge. Task review and landing review: their findings fixed; the narrow re-review was clean.
+- [x] (2026-12-07) **Track V.** M6 — the card draws a placed file, with B7's part; the app's host and the page's. Task review: two rounds, its findings fixed. On the composite's holder's ruling, a link to a placed file brings it into view.
+- [x] (2026-12-07) **Track V.** M7 — desk-web and another Mac; the mixes. Rows 22 and 23 were seen beside peer `e2fcc4202`. Row 24 is not run-verified: no gate puts an earlier app on the remote link, and the earlier build's source takes a model carrying `videos`. Row 25's earlier page is read from the source.
+- [x] (2026-12-07) **Track V.** M8 — the pictures and the owner's look; the live run; the track's acceptance. The pictures of §I7 10 to 14 are taken. Both `[c9-video]` scenes passed live on 2026-12-07 at `81e7875bc` (engine 2.1.337, plugin `38c9ce630`) for US$0.0087 together. The branch review (medium) found five P2s, all fixed. (2026-12-07) The owner ruled the placed video's look: a compact tile before the press, and the recording at its own size when it plays, never scaled up.
 
 ## Words this document adds
 
@@ -317,7 +317,7 @@ The sminos side's §S8 has the record's rows, 1 to 17. These are the builds' own
 | 22 | this app, a `mawsd` of the build before Track V | the model it is sent holds `videos` as stored, with no `changed`: the wire takes it unchanged and the adapter keeps each video (E1). `sheet.file` is not answered, so a video says it cannot be shown here. |
 | 23 | this app for a session on another Mac whose MAWS is of the build before | the view carries `videos`, with no `changed`: the same two stages, and the video is its name. |
 | 24 | an app of the build before for a session on a Mac of this build | the sminos side's row 10. |
-| 25 | the phone's page, of this build or the one before | its cards carry `videos` as sent; the video is its name. |
+| 25 | the phone's page, of this build or the one before | its cards carry `videos` as sent; the video is its name (an earlier page draws a placed one as the sminos side's row 9 does, its alt text in a link it refuses, and a listed one not at all). |
 
 ### §I7 · The pictures (M4; M8)
 
@@ -344,7 +344,7 @@ With them goes one figure: the time from picking an option to its frame's first 
 13. picture 10 on the local page, in a browser;
 14. the same question on desk-web at 390 by 844: the video as its name.
 
-They come from the steps the gates already assert. The app's are steps of `e2e/support/sheet-look.ts`, which `e2e:lane-a` runs and which attach their pictures, so `--evidence` yields them. The page's are `apps/sheet-page/e2e/shots.spec.ts`'s, which writes only where `SHEET_SHOTS` names a directory, and desk-web's are `apps/desk-web/e2e-hub/cards-sheet.shots.ts`'s; both are run on the second Mac.
+They come from the steps the gates already assert. The app's are steps of `e2e/support/sheet-look.ts`, which `e2e:lane-a` runs and which attach their pictures, so `--evidence` yields them. Track H's page pictures are `apps/sheet-page/e2e/shots.spec.ts`'s, which writes only where `SHEET_SHOTS` names a directory, and its desk-web ones are `apps/desk-web/e2e-hub/cards-sheet.shots.ts`'s; both are run on the second Mac. Track V's 13 and 14 come from `placed-files.spec.ts` and `cards-sheet.spec.ts`, which the gates run, so `--evidence` yields them (Concrete Steps).
 
 ## The acceptance, by clause
 
@@ -638,17 +638,24 @@ Expect `success` and the transcript's line naming the peer it resolved. A call t
 
 **The pictures (M4; M8).**
 
-    scripts/ci-gate.sh <worktree> --gates e2e:lane-a,e2e:sheet-page --evidence
+    scripts/ci-gate.sh <worktree> --gates e2e:lane-a,e2e:sheet-page,e2e:desk-web-hub --evidence
 
-keeps a green run's reports, which hold the app's pictures. The page's and desk-web's are written only where a directory is named, so they are taken on the second Mac:
+keeps a green run's reports. Track H's app pictures and Track V's 10 to 12 are attached by `e2e/support/sheet-look.ts`'s steps in `e2e:lane-a`'s report. Track V's 13 is written by `apps/sheet-page/e2e/placed-files.spec.ts`'s "the built look" (`c9-13-page-placed.png`, `c9-13-page-playing.png`) under `apps/sheet-page/test-results/`, and 14 by `apps/desk-web/e2e-hub/cards-sheet.spec.ts`'s "a question with recordings" (`c9-14-desk-web-390.png`) under `apps/desk-web/test-results/`; each group's report keeps its `test-results/`. On a Mac instead:
+
+    pnpm --filter sheet-page exec playwright test e2e/placed-files.spec.ts -g 'the built look'                                         # 13: apps/sheet-page/test-results/
+    pnpm --filter desk-web exec playwright test -c playwright.hub.config.ts e2e-hub/cards-sheet.spec.ts -g 'a question with recordings'   # 14: apps/desk-web/test-results/
+
+Track H's page and desk-web pictures are written only where a directory is named, so they are taken on the second Mac:
 
     SHEET_SHOTS=<a directory> pnpm --filter sheet-page exec playwright test e2e/shots.spec.ts
     SHOTS_OUT=<a directory> pnpm --filter desk-web exec playwright test -c playwright.sheet-shots.config.ts
 
 **The live run (M4; M8).** On the second Mac, with the model gateway's keys in the environment, a doperpowers checkout at the merge commit that released the track's plugin, and the track's share of the owner's cap. Two sessions, each a scene chosen by its tag, `[c9-html]` for Track H and `[c9-video]` for Track V:
 
-    SHEET_LIVE_C9=1 SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-live.config.ts           # a terminal session: the app, then the page
-    SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-maws-live.config.ts -g '\[c9-html\]'    # a MAWS-run session: the app, then the page
+    SHEET_LIVE_C9=html SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-live.config.ts        # Track H, a terminal session: the app, then the page (`1` names it too)
+    SHEET_LIVE_C9=video SHEET_LIVE_CLAUDE=<an engine of a listed build> SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-live.config.ts   # Track V's `[c9-video]`
+    SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-maws-live.config.ts -g '\[c9-html\]'    # Track H, a MAWS-run session: the app, then the page
+    SHEET_LIVE_ENGINE=<an engine of a listed build> SHEET_LIVE_CAP_USD=<left> pnpm exec playwright test --config e2e/sheet-maws-live.config.ts -g '\[c9-video\]'   # Track V's `[c9-video]`
 
 Each prints the plugin's commit and the budget it was given before its first request, and for `[c9-video]` the engine's build and that the released plugin accepts it. Expect the scene's steps each passed, both surfaces among them, and the spend each prints under what it was given. A run that stops at its budget names the request it did not send; one that stops at the engine's build has sent none. As built (M4), the guard confirms the served model by a preflight before its first forward, holds the requests in flight together to US$0.02, and books what is still in flight at the end; a scene spends at most its cap, or up to about US$0.18 more only if the gateway reroutes to Haiku 4.5 after the preflight (`GUARD_BOUND` in `e2e/support/sheet-live.ts`). The afternoon of 2026-12-06, when the gateway answered every Haiku 5.5 request with 429 for half an hour rather than falling back to another model, is evidence against such a silent reroute, but the in-flight cap does not depend on it.
 
@@ -690,6 +697,38 @@ Left, with reasons:
 What would be done differently:
 - A live rig's first request should prove the session can do what the run pays for before the run spends anything: two lines went to a bare preflight and to an engine too old for the plugin.
 - A picture that goes to the owner is taken only once its subject is drawn. One was taken the instant a word appeared, and caught a frame mid-repaint.
+
+**Track V (2026-12-07).** A question's video, which sminos 1.95.0 copies into the record, is carried through the model, the reader, the service and the wire (M5, #1117).
+- **The card:** a Markdown image in the context or a preview places a picture or a video where it is written. It is drawn through B7's part with the card's scoped reads. A video is read and plays only on its press, and a file not placed keeps its row.
+- **desk-web and another Mac:** a video is drawn as its name and the sentence (E8).
+- **The tile:** (2026-12-07) The owner ruled the placed video's look: a compact tile before the press, and the recording at its own size when it plays, never scaled up.
+- **Live:** both `[c9-video]` scenes passed on 2026-12-07 at `81e7875bc`, on engine 2.1.337 with plugin `38c9ce630`: US$0.00455 (terminal) and US$0.0041 (MAWS-run). Track V's live spend, with the sminos side's case, is about US$0.0175.
+- **Mixed builds:**
+  - Rows 22 and 23 were seen beside the peer `e2fcc4202`.
+  - Row 24 is not run-verified. The earlier build's source keeps `videos` on a loose question schema behind the tolerant reader, and its card reads only the context and the references.
+  - Row 25's earlier page comes from reading the source (the sminos side's row 9), not from a run.
+
+What the reviews changed:
+- The task review (two rounds):
+  - rows are kept across a refresh;
+  - a preview-only picture is read once;
+  - placement is decided from the image as written, so neither a `file:` image nor a `maws-image:` link places a file;
+  - a revise resets a placed player;
+  - a link to a placed file brings it into view;
+  - an aborted picture read asks for nothing.
+- The branch review (medium):
+  - `./` spellings place;
+  - a read that failed during a reconnect is retried;
+  - open rows are kept by identity;
+  - the live build check compares the whole version.
+
+Left, with reasons:
+- the jump to a placed file is by hash alone;
+- reference-style images are not placed;
+- desk-web's `@source` misses directories outside the sheet (before C9);
+- the packaged gate is shipped with: master's own time limit and its asar read.
+
+What would be done differently: a live runner should be checked under the shell it will run in, and launched by the session that holds the go. One line lost minutes to both.
 
 ## For the composite's writer
 

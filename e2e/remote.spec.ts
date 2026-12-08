@@ -109,6 +109,7 @@ import type { AttentionItem } from '../src/shared/graph/attention'; // the quest
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C6.2
 import { FAKE_SMINOS, asked, closedAnswered, oneCall, rewriteState, seedRecord, withdrawn } from '../test/support/sheet-records'; // the question sheet's C6.2
 import { dashboardQuestion, MOCKUP_RAN, settingsQuestion } from '../test/support/sheet-html'; // the question sheet's C9 M3
+import { PLACED, PATHS, placedFiles, placedQuestion, SHEET_MEDIA } from '../test/support/sheet-files'; // the question sheet's C9 M7
 import { withNativeClipboard } from './support/clipboard'; // the UX wave, U9 (A4)
 import { remoteSessionActions, SESSION_ACTIONS } from '../src/renderer/src/app/session-actions'; // the UX wave, U9 (the architect's ruling of 2026-11-13)
 import { sendNowJournal, steerStopJournal } from './support/c7-replay'; // the UX wave, U4b: U4a's journals, run on B
@@ -4947,7 +4948,7 @@ test('U6f: with B’s endpoint listing no rl2.outside-files, Open File… is dis
 // from; the scene checks every session's before A is launched, and a case checks again what it seeds and what a restart
 // of B leaves (the restart returns once B lists every restated session again).
 //
-// Cases 1 to 3 run once for each kind, in one scene per kind with a session per case; 4, 7 and 8 for the terminal session
+// Cases 1 to 3 run once for each kind, in one scene per kind with a session per case; 4, 7, 8 and 9 for the terminal session
 // alone; 5 and 6 hold a session of each kind in a scene of their own, B restarted in place (`b.restart`). Notices are
 // read as the window hears them (`attention.notified`, the way e2e/c12-prerun.spec.ts collects them), A's window in front
 // from before A first hears of B: a sheet question of another machine is told in-app only, and only while the app is
@@ -5207,7 +5208,8 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
       const resend = sheetSession(kind, 5, `${kind} sheet resend`);
       const large = sheetSession(kind, 7, `${kind} sheet large`);
       const framed = sheetSession(kind, 6, `${kind} sheet framed`); // C9 M3
-      const sessions = kind === 'terminal' ? [one, row, cold, lost, resend, large, framed] : [one, row, cold, lost];
+      const recorded = sheetSession(kind, 8, `${kind} sheet recordings`); // C9 M7
+      const sessions = kind === 'terminal' ? [one, row, cold, lost, resend, large, framed, recorded] : [one, row, cold, lost];
       const held: TerminalHeld = { scene: null, a: null };
       const dirs: string[] = [];
       let s: SheetScene;
@@ -5437,6 +5439,43 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
           await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
           await quoting(expect.poll(() => inboxOnB(b, framed.engine).length, { timeout: 60_000, message: 'B’s inbox holds the answer' }).toBe(1), s.said);
           expect(inboxOnB(b, framed.engine).map((l) => [l.kind, l.id, l.by, l.picks])).toEqual([['answer', 'q1', 'maws', ['Tabs']]]);
+          await quoting(expect(card.getByText(SHEET_QUEUED), 'the card reads its answer queued').toBeVisible({ timeout: 60_000 }), s.said);
+          expect(s.a.consoleErrors()).toEqual([]);
+        });
+
+        // The question sheet's C9, M7 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M7's Proves; E8, §I4, §I6;
+        // L11): B's view carries the question's recordings, and A's host for B's session reads no file, so a recording is
+        // its name and the sentence wherever it stands and nothing of it is asked of B; the picture placed beside it is the
+        // chip whose row is the one thing that asks B for a body. The record is seeded in the case, with its files' bytes.
+        test(`case 9 (C9: recordings of B’s), ${which}: a recording placed or listed is its name and the sentence, the placed picture its chip whose opened row draws its body from B; a Send of it reaches B’s door`, async () => {
+          const { page, b } = s;
+          seedRecord(b.sminosHome, 'two-surfaces', 'before', recorded.engine, (state) => ({ ...state, questions: [placedQuestion(1, 'run.mp4')], nextId: 2 }), placedFiles());
+          await sheetOnB(b, recorded.engine, ['q1']);
+          const needs = needsYouRow(page, s.address(recorded));
+          await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
+          await needs.click();
+          const sheet = sheetToolOf(page);
+          const card = sheet.locator('[data-sheet-question="q1"]');
+          await quoting(expect(card).toBeFocused({ timeout: 60_000 }), s.said);
+          const context = card.locator('[data-sheet-markdown]');
+          await expect(context.locator(`[data-attached-file="${SHEET_MEDIA.mp4.id}"] [data-attached-cannot]`), 'the placed recording: its name and the sentence').toHaveText(`run.mp4${SHEET_WORDS.files.cannotShow}`);
+          const chip = context.locator('[data-chip="path"]', { hasText: PLACED.picture });
+          await expect(chip, 'the placed picture: its chip').toBeVisible();
+          await expect(card.locator('img, video, button[aria-label^="Play"]'), 'nothing drawn from bytes').toHaveCount(0);
+          const listed = card.locator(`[data-sheet-reference="${SHEET_MEDIA.webm.id}"]`);
+          await expect(listed.getByRole('button').first()).toContainText(PATHS.recording('run.webm'));
+          await listed.getByRole('button').first().click();
+          await expect(listed.locator('[data-attached-cannot]'), 'the listed recording, opened').toHaveText(`run.webm${SHEET_WORDS.files.cannotShow}`);
+          await chip.click();
+          const picture = card.locator(`[data-sheet-reference="${SHEET_MEDIA.picture.id}"] img[data-reference-body="image"]`);
+          await quoting(expect(picture, 'the picture’s row, its body from B').toBeVisible({ timeout: 30_000 }), s.said);
+          await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth]), { timeout: 10_000 }).toEqual([true, 160]);
+          await expect(card.locator('video')).toHaveCount(0);
+
+          await card.getByRole('radio', { name: /^Something is off/ }).click();
+          await sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true }).click();
+          await quoting(expect.poll(() => inboxOnB(b, recorded.engine).length, { timeout: 60_000, message: 'B’s inbox holds the answer' }).toBe(1), s.said);
+          expect(inboxOnB(b, recorded.engine).map((l) => [l.kind, l.id, l.by, l.picks])).toEqual([['answer', 'q1', 'maws', ['Something is off']]]);
           await quoting(expect(card.getByText(SHEET_QUEUED), 'the card reads its answer queued').toBeVisible({ timeout: 60_000 }), s.said);
           expect(s.a.consoleErrors()).toEqual([]);
         });
