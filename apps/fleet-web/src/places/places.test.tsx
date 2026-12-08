@@ -100,7 +100,7 @@ function stand(questions: StoreRead[] = [sheetRecord], pressed: (places: PlacesS
   const places: PlacesState = new PlacesState({
     copy: copy as unknown as LiveCopy,
     acts: { press: async (): Promise<Pressed> => (pressed(places), { sent: 'no', message: 'not in this suite' }), again: () => {}, cancelPress: async () => ({}) as never, upload: async () => 'a'.repeat(64) as never },
-    client: { fileBytes: async () => new Uint8Array() },
+    client: { fileBytes: async () => new Uint8Array(), mark: async () => ({}) as never },
     frameOrigin: 'https://frames.test',
     frames: () => {
       frames.made += 1;

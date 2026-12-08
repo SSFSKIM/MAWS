@@ -6,7 +6,8 @@
 // one whose request the copy stops listing; the mark, from one browser to another, held where G6 holds it, and Mark
 // all read; a fence and a stub; replies and each fate the words door gives; the places' numbers and the icon's count,
 // none written for a null answer or for a read a sign-out overtook; and last, with the page's clock moved on, berg
-// silent past H7's bound at a cold open on a phone, and a `waking` reply that ages only with berg's copy fresh.
+// silent past H7's bound at a cold open on a phone, a `waking` reply that ages only with berg's copy fresh, and a reply
+// the hub let go thirty days on.
 import type { BrowserContext, Locator, Page } from '@playwright/test';
 import type { ChannelBody } from '@shared/fleet/records';
 import { expect, test } from './fixtures';
@@ -16,6 +17,7 @@ import { loadScripted } from './scripted-load';
 import { signedIn } from './signed';
 
 const SILENT_MS = 11 * 60_000; // past H7's COPY_BEHIND_MS and G9's ten minutes of `waking`
+const PRESS_KEPT_MS = 30 * 86_400_000 + 60_000; // past the hub's PRESS_OPEN_MS, thirty days from a press's signing
 const uuid = (n: number) => `5eed0000-0000-4000-8000-0000000f${String(n).padStart(4, '0')}`;
 const C1 = 'c0ffee00-0000-8000-8001-000000000000'; // a channel id as sminos makes one
 const REQUEST = 'a'.repeat(32);
@@ -186,7 +188,7 @@ test('the fleet and the inbox: leads and the way back, acts and replies for a si
       const there = second.page.locator('[data-fleet-inbox-list] [data-fleet-conversation="lead-a"]');
       await expect(there).toHaveAttribute('data-fleet-unread', '', { timeout: 20_000 });
 
-      const marked = page.waitForResponse((response) => response.url().includes('/api/store/') && response.request().method() === 'POST' && /mark/.test(response.url()));
+      const marked = page.waitForResponse((response) => response.request().method() === 'PUT' && response.url().endsWith('/marks'));
       await page.goto(`${SITE}/machines/${atlas.ref}/messages/${SA1}`);
       await expect(page.locator('[data-fleet-conversation-page="lead-a"]')).toContainText('Ready for the next step.', { timeout: 20_000 });
       expect((await marked).ok()).toBe(true);
@@ -354,6 +356,20 @@ test('the fleet and the inbox: leads and the way back, acts and replies for a si
       await berg.clockOn(SILENT_MS);
       await berg.sessions([uxWave, { ...uxWave, session: SB3, state: 'idle', state_age: 5 }]);
       await expect(waking).toContainText('No answer from ux-wave yet', { timeout: 60_000 });
+    });
+
+    await test.step('a reply the hub let go after 30 days reads its end, and never “Not delivered”', async () => {
+      const text = 'Still on it?';
+      await page.getByRole('textbox', { name: 'Reply to ux-wave' }).fill(text);
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      const reply = page.locator('[data-fleet-reply]').filter({ hasText: text });
+      await expect(reply).toContainText('Sent · waiting for berg', { timeout: 15_000 });
+      // berg calls again thirty days on: the hub ends the press it never fetched. Its messages have lapsed by then, so
+      // the call carries one written then, which keeps the conversation in the copy.
+      await berg.clockOn(PRESS_KEPT_MS);
+      await berg.messages([{ project: 'maws', session: SB1, seq: 3, text: 'Back after a long while.', from: 'ux-wave', at: new Date(Date.now() + PRESS_KEPT_MS + SILENT_MS).toISOString() }]);
+      await expect(reply).toContainText('berg did not confirm it: the hub kept it 30 days and let it go. Check the conversation before sending it again.', { timeout: 30_000 });
+      await expect(reply).not.toContainText('Not delivered');
     });
   } finally {
     for (const context of contexts) await context.close();
