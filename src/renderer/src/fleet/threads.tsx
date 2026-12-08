@@ -115,6 +115,15 @@ export function ThreadRow({ thread, channel, from, open, onOpen }: RowProps) {
     tasks: waiting.task === null ? ({ to: 'tasks', channel: channel?.id ?? null } as const) : ({ to: 'task', machine: thread.machine.ref, task: waiting.task } as const),
     messages: { to: 'conversation', machine: thread.machine.ref, session } as const,
   };
+  /** The same act again, as a new press, where its request aged out. */
+  const againOf = (press: FleetPress) => {
+    const line = actLineOf(press);
+    if (line === null) return;
+    const fields: Record<string, unknown> = { ...line };
+    delete fields.v;
+    delete fields.key;
+    void act(fields as Parameters<typeof actLine>[0]);
+  };
   const head = (
     <div className="flex min-w-0 items-baseline gap-2">
       <StateMark session={thread} behind={behind} />
@@ -223,11 +232,4 @@ export function ThreadRow({ thread, channel, from, open, onOpen }: RowProps) {
     </li>
   );
 
-  /** The same act again, as a new press, where its request aged out. */
-  function againOf(press: FleetPress) {
-    const line = actLineOf(press);
-    if (line === null) return;
-    const { v: _v, key: _key, ...fields } = line;
-    void act(fields as Parameters<typeof actLine>[0]);
-  }
 }

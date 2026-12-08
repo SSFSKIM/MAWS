@@ -4,7 +4,6 @@
 // names the channel and leads to the whole place. Where the copy lists a Mac that does not sync a kind, the foot of that
 // place's list names it, since its items are neither there nor in the icon's count.
 import { useSyncExternalStore } from 'react';
-import { useReadings } from '../../../../src/renderer/src/fleet';
 import { useShell } from '../shell/context';
 import { PageLink } from '../shell/link';
 import type { Route } from '../addresses';
@@ -14,16 +13,10 @@ const QUIET_LINK = 'rounded-sm text-accent underline underline-offset-2 outline-
 
 /** A channel's present member sessions, by machine; null where no channel is named, empty for one the copy lacks. */
 export function useChannelCut(channel: string | null | undefined): { name: string; sessions: ReadonlyMap<string, ReadonlySet<string>> } | null {
-  const { fleet } = useReadings();
+  const { copy } = useShell();
+  const machines = useSyncExternalStore(copy.subscribe, copy.machines);
   if (channel === null || channel === undefined) return null;
-  const found = fleet.channels.find((c) => c.id === channel);
-  const sessions = new Map<string, Set<string>>();
-  for (const thread of found?.threads ?? []) {
-    const held = sessions.get(thread.machine.ref) ?? new Set<string>();
-    held.add(thread.session);
-    sessions.set(thread.machine.ref, held);
-  }
-  return { name: found?.name ?? channel, sessions };
+  return fleetReading(copy, machines).channels.get(channel) ?? { name: channel, sessions: new Map() };
 }
 
 /** The one line over a cut place: whose it is, and the way to the whole place. */

@@ -174,6 +174,14 @@ test('a tap moves the open page to the address in place, as the worker tells it,
   await expect(page).toHaveURL(`${SITE}${url}`);
   await expect(page.getByRole('navigation', { name: 'Where you are' })).toHaveText(`Tasks/${REF}`);
   expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
+  // A message's notification opens its conversation, in place (FV4's G4, acceptance 7)
+  await sw.worker.evaluate(async (to) => {
+    const clients = (self as unknown as { clients: { matchAll(o: object): Promise<Array<{ postMessage(m: unknown): void }>> } }).clients;
+    for (const client of await clients.matchAll({ type: 'window', includeUncontrolled: true })) client.postMessage({ type: 'fleet-open', url: to });
+  }, `/machines/${REF}/messages/sess-m`);
+  await expect(page).toHaveURL(`${SITE}/machines/${REF}/messages/sess-m`);
+  await expect(page.getByRole('navigation', { name: 'Where you are' })).toHaveText('Messages/Conversation');
+  expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
 
   // No window open: the tap opens one at the address, which lands there once signed in.
   const cold = await context.newPage();

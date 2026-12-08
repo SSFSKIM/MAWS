@@ -7,6 +7,7 @@ import { STORE_KINDS, type StoreIndexKind } from 'org-protocol';
 import { readInbox, unreadConversations } from '@shared/fleet/inbox';
 import { NOTHING_WAITS, type FleetPart, type FleetPress, type FleetStream, type Waiting } from '@shared/fleet/parts';
 import { CHANNEL_KIND, SESSION_KIND } from '@shared/fleet/records';
+import { readFleet } from '@shared/fleet/view';
 import { MESSAGE_KIND } from '@shared/message-store/records';
 import { boardCounts } from '@shared/task-board/counts';
 import { isDeferred, type BoardTask } from '@shared/task-board/model';
@@ -33,6 +34,8 @@ export type FleetReading = {
   counts: { questions: number; tasks: number; messages: number };
   /** The Macs the copy lists that do not sync a kind to Fleet, by kind (G4). */
   unsynced: { task: string[]; question: string[] };
+  /** Each channel's name and present member sessions, by machine: what Tasks, Questions and Messages are cut to (G2). */
+  channels: ReadonlyMap<string, { name: string; sessions: ReadonlyMap<string, ReadonlySet<string>> }>;
 };
 
 const readings = new WeakMap<readonly MachineCopy[], FleetReading>();
@@ -87,6 +90,16 @@ export function fleetReading(copy: Copy, machines: readonly MachineCopy[]): Flee
       for (const session of new Set(task.askers.map((a) => a.session))) add(m.ref, session, { tasks: 1, task: task.id, blocking: task.class === 'blocking' });
     }
   }
+  const channels = new Map<string, { name: string; sessions: Map<string, Set<string>> }>();
+  for (const channel of readFleet(parts, Date.now()).channels) {
+    const sessions = new Map<string, Set<string>>();
+    for (const thread of channel.threads) {
+      const held = sessions.get(thread.machine.ref) ?? new Set<string>();
+      held.add(thread.session);
+      sessions.set(thread.machine.ref, held);
+    }
+    channels.set(channel.id, { name: channel.name, sessions });
+  }
   const unsyncedOf = (kind: string) => serving.filter((m) => m.indexed && !partCopyOf(m, kind).on).map((m) => m.name);
   const reading: FleetReading = {
     parts,
@@ -94,6 +107,7 @@ export function fleetReading(copy: Copy, machines: readonly MachineCopy[]): Flee
     waiting,
     counts: { questions, tasks: blocking, messages: unreadConversations(readInbox(parts)) },
     unsynced: { task: unsyncedOf(STORE_KINDS.task), question: unsyncedOf(STORE_KINDS.question) },
+    channels,
   };
   readings.set(machines, reading);
   return reading;

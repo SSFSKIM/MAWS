@@ -312,7 +312,7 @@ function ReplyView({ reply, conversation: c }: { reply: ReplyEntry; conversation
   return (
     <li data-fleet-reply={reply.key} data-fleet-reply-state={standing === null ? 'kept' : standing.is === 'answered' ? `${standing.verdict.verdict}${standing.verdict.verdict === 'applied' ? `-${standing.verdict.delivery}` : ''}` : standing.is} className="flex list-none flex-col items-end gap-1">
       <div className="max-w-[85%] rounded-2xl bg-bg-hover px-4 py-2 text-fg">
-        {reply.text !== null ? <span className="whitespace-pre-wrap">{reply.text}</span> : <span className="text-fg-muted">{FLEET.youReplied(formatDateTime(new Date(reply.at)))}</span>}
+        {reply.text !== null ? <span className="whitespace-pre-wrap">{reply.text}</span> : <span className="text-fg-muted">{FLEET.youReplied(formatDateTime(Date.parse(reply.at)))}</span>}
       </div>
       {fate !== null && <p className="m-0 max-w-[85%] text-right text-ui-sm text-fg-muted">{fate}</p>}
       {standing?.is === 'waiting' && !standing.handed && reply.press !== null && (

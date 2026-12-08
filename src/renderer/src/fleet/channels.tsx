@@ -26,7 +26,7 @@ function useWaitingOf(threads: readonly FleetSession[]) {
     const waits = data.waiting(thread.machine.ref, thread.session);
     questions += waits.questions;
     tasks += waits.tasks;
-    blocking ||= waits.blocking;
+    if (waits.blocking) blocking = true;
     if ((inbox.find((c) => c.machine.ref === thread.machine.ref && c.session === thread.session)?.unread ?? 0) > 0) messages += 1;
   }
   return { questions, tasks, blocking, messages };

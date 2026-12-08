@@ -29,7 +29,7 @@ export type Draft = { machine: string; session: string; anchor: string | null; t
 
 export interface FleetHost {
   /** One of the owner's acts as a press of `kind` (a store part's), its one line as written, `record` what it names. */
-  press(machine: string, kind: 'channel' | 'message', line: Record<string, unknown>, record: string | null): Promise<Pressed>;
+  press(machine: string, kind: 'channel' | 'message', line: Record<string, unknown> & { key: string }, record: string | null): Promise<Pressed>;
   /** A press of unknown arrival sent again: the same bytes under the same key (D11). */
   again(machine: string, key: string): void;
   /** A waiting press taken back; one already handed stays as it stands. */
