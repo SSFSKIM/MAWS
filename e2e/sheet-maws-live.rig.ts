@@ -11,7 +11,7 @@
 //   SHEET_LIVE_ENGINE=<the engine the owner runs> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_FEATURES=<a feature-gate cache for the scratch config>] [SHEET_LIVE_GATEWAY=<the real model's Messages API,
 //   else the relay's loopback address>] SHEET_LIVE_CAP_USD=<the run's budget, at most 0.5> [SHEET_LIVE_KEEP=1] \
-//     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts [-g '\[c9-html\]']
+//     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts [-g '\[c9-html\]' | -g '\[c9-video\]']
 //
 // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16) adds the `[c9-html]` scene, a
 // session of its own on the real model that rests on no scene before it: `-g '\[c9-html\]'` runs it alone (the world
@@ -19,6 +19,9 @@
 // in the app and then on a page paired to the same scratch machine, which needs `pnpm --filter sheet-page build` and
 // Playwright's Chromium. Before its first paid request a preflight shows the gateway serves the model the guard's price is
 // for (e2e/support/sheet-live.ts's GUARD_BOUND says what the cap then bounds), and a request the guard refuses fails it.
+// Track V's M8 adds the `[c9-video]` scene, likewise a session of its own (`-g '\[c9-video\]'` runs it alone): before its
+// first paid request it reads SHEET_LIVE_ENGINE's build and the loaded plugin's VIDEO_ROUTE_BUILDS (2.1.337 its first),
+// and stops, having spent nothing, where the build is not on the list.
 //
 // Every scene but 12 and 13 is answered by the scripted model (e2e/support/model-stub.ts's script, below), so it spends
 // nothing and every request the model was sent is on record; 12 and 13 go on to the gateway's real model under the
@@ -58,10 +61,11 @@ import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/s
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
-  columnsPictured, commitOf, deliveriesIn, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
-  settingsOfSpawn, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
+  columnsPictured, commitOf, deliveriesIn, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, lastUserText, liveGuard, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, placedRead, previewsRead, recordState, ringLines, ringRows,
+  settingsOfSpawn, sheetCalls, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
   type MawsScratch, type RecordState, type Scratch,
 } from './support/sheet-live';
+import { LIVE_HTML, liveHtmlShape, liveVideoShape, refusalsShape, videoSetup, withBroadRead, type LiveQuestion } from './support/sheet-live-c9';
 
 const TURN_MS = 180_000; // a scripted turn and what follows it on a loaded Mac
 const STAMP_SLACK_MS = 25; // two journal stamps compared against a wait the host armed between them
@@ -1605,5 +1609,84 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
     await w.stub.settle(SETTLE_MS);
     note('settled', { ...spend(w), preflight: w.stub.preflighted(), halted: w.stub.halted() });
     refusals();
+  });
+});
+
+// The question sheet's C9, Track V's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M8 and E16): a
+// MAWS-run session on the real model, in a folder of its own, asks Acceptance 21's one question (e2e/support/
+// sheet-live-c9.ts's LIVE_VIDEO): a picture and a recording placed in its context, a second recording not placed, two HTML
+// previews and a Markdown one. Before its first paid request it reads the engine's build and the loaded plugin's
+// VIDEO_ROUTE_BUILDS and stops, having spent nothing, where the build is not on it; then it writes the files into the
+// folder the session is launched in (videoSetup, which test/support/sheet-live-c9.test.ts runs in the unit gate). The
+// app's side sheet and then a page paired to the same scratch machine read the question by the same steps, in the
+// acceptance's order (placedRead, then previewsRead); then a second turn asks for a recording outside that folder and a
+// text under a video's name, each refused, with nothing of either under the sheet's directory. It rests on no scene
+// before it.
+test('scene c9v: [c9-video] real model: a MAWS-run session asks one question with a picture and a recording placed in its context, a recording not placed and two HTML previews, read in the app and on the page; a recording outside its folder and a text under a video’s name are refused (C9: L1, Acceptance 21)', async ({ w, browser }) => {
+  await scene(w, 'c9-video', async (note) => {
+    const folder = w.s.projects[18]!;
+    // before its first request: the engine's build on the plugin's list (else stopped, nothing spent), the plugin's
+    // commit, what it was given; then the question's files where the session is launched, the refused ones beside
+    const setup = videoSetup({ engine: w.cfg.engine, plugin: w.s.plugins.main, work: folder, outsideDir: join(w.s.root, 'outside'), tool: SHEET_TOOL });
+    const given = { doperpowers: commitOf(w.cfg.doperpowers), sminos: pluginVersion(w.s.plugins.main), engine: setup.build, videoRouteBuilds: setup.builds, capUsd: w.cfg.capUsd };
+    console.log(`[sheet-maws-live c9-video] plugin ${given.doperpowers}, engine ${setup.build} (the plugin's VIDEO_ROUTE_BUILDS: ${setup.builds.join(', ')}), cap US$${given.capUsd}`);
+    note('given', { ...given, bound: GUARD_BOUND, ...spend(w) });
+    // a recording outside is the plugin's to refuse, not the permission's ask; the world's settings put back after
+    const restore = withBroadRead(join(w.s.config, 'settings.json'));
+    try {
+      // every request from here is the scene's: one the guard refused, or its halt, fails it, naming it, through each
+      // turn's end and before the scene passes
+      const ours = w.stub.requests.length;
+      const refusals = () => guardClean(w.stub, w.stub.requests.slice(ours));
+      w.real.add(folder);
+      const v = await startSession(w, 'C9V', 19, setup.ask);
+      await until('C9V asked', TURN_MS, () => {
+        refusals();
+        return state(w, v).questions.length >= 1 || null;
+      });
+      await idle(w, v);
+      refusals();
+      const question = state(w, v).questions[0]! as LiveQuestion;
+      const shape = liveVideoShape(question);
+      note('asked', { ...spend(w), question: question.id, shape: shape.shape });
+      expect(shape.ok, `the picture and the recording placed, the other recording listed, each the file written, and the previews as given: ${JSON.stringify(shape.shape)}`).toBe(true);
+
+      await openCard(w, v, question.id);
+      const files = await placedRead(sheetTool(w.page), question.id);
+      const previews = await previewsRead(w.page, sheetTool(w.page), question.id, 'app');
+      const appPicture = await columnsPictured(w.page, cardOf(w.page, question.id), join(w.cfg.out, 'c9-video-app.png'));
+      note('app', { files, previews, picture: appPicture, ...spend(w) });
+
+      await releasing(async (own) => {
+        const daemon = await pageDaemon({ ...w.s, sminos: join(w.cfg.doperpowers, 'sminos/bin/sminos') }, own);
+        const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+        own('the page’s browser context', () => context.close());
+        const page = await context.newPage();
+        await daemon.open(page, v.sid);
+        const onPage = await placedRead(page.locator('body'), question.id);
+        const read = await previewsRead(page, page.locator('body'), question.id, 'page');
+        const picture = await columnsPictured(page, page.locator(`article[data-sheet-question="${question.id}"]`), join(w.cfg.out, 'c9-video-page.png'));
+        note('page', { files: onPage, previews: read, picture, ...spend(w) });
+      });
+
+      const before = state(w, v).questions;
+      const calls = sheetCalls(transcript(w, v)).length;
+      await say(w, v, setup.refuse);
+      const call = await until('C9V refused', TURN_MS, () => {
+        refusals();
+        return sheetCalls(transcript(w, v)).slice(calls).find((c) => c.result !== null) ?? null;
+      });
+      await idle(w, v);
+      refusals();
+      const read = refusalsShape({ result: call.result, files: setup.files, outsideClause: setup.outsideClause, sheetDir: join(w.s.sminosHome, 'sheet'), before, after: state(w, v).questions });
+      note('refused', { result: call.result, ...(read.shape as Record<string, unknown>), ...spend(w) });
+      expect(read.ok, `nothing done; the recording outside refused with the plugin's reason, the text under a video's name with its own; the record as it was; nothing of either under the sheet: ${JSON.stringify(read.shape)}`).toBe(true);
+      // what the scene's session still has in flight is booked before its verdict (a paid side request among it)
+      await w.stub.settle(SETTLE_MS);
+      note('settled', { ...spend(w), preflight: w.stub.preflighted(), halted: w.stub.halted() });
+      refusals();
+    } finally {
+      restore();
+    }
   });
 });

@@ -48,6 +48,7 @@ import { deliveredTo, DELIVERY_STEP, MASTER_LINES, PIN_WHO, pictureLines, pictur
 import { holdLinked, LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkedMedia, linkRecordOf, media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged; B9 M3's linked copies
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
 import { AGAIN_PATH, AGAIN_SENT, dashboardQuestion, MARKDOWN_BLOCK, MOCKUP_RAN, MOCKUP_TITLES, longQuestion, reportingPreview, reportingQuestion, settingsQuestion } from '../test/support/sheet-html'; // the question sheet's C9 M2 and M4
+import { onDisk, PLACED, placedFiles, placedQuestion, SHEET_MEDIA } from '../test/support/sheet-files'; // the question sheet's C9 M6
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { dateTimeFormat, formatShortDate } from '../src/shared/app/date-format'; // the Task Board's B8 M3: a deferral's day in the app's words
@@ -3104,6 +3105,61 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     }
   });
 
+  // The question sheet's C9, M6 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M6's Proves; L1, L9; E7, E12):
+  // a question's files on the side sheet's card, over a record the case seeds as the pin's `two-surfaces` session's with
+  // the files' bytes in it (test/support/sheet-files.ts): a picture and a recording placed in the context, read by the
+  // app's host over `sheet.body` and `sheet.file` and drawn from object URLs, and a second recording in the list. Electron
+  // plays the MP4.
+  test('the question sheet’s placed files: a picture placed in the context is drawn in the text from a blob: address, the recording placed beside it is a tile that plays at its press, and the recording not placed has its row, which plays too (C9: L1, L9)', async () => {
+    test.setTimeout(120_000);
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    const { page } = c;
+    await wideWindows(c);
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions: [placedQuestion(1, 'run.mp4')], nextId: 2 }), placedFiles());
+    await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await (await needsYouRow(page, c)).click();
+    const card = sheetOf(page).locator('[data-sheet-question="q1"]');
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    const context = card.locator('[data-sheet-markdown]');
+    // the picture, where it stands in the text (a paragraph of its own, which Streamdown draws as the picture alone), at its own size, from an address the app made
+    const picture = context.locator('[data-attached-as="placed"] img');
+    await expect(picture).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(picture).toHaveAttribute('alt', PLACED.picture);
+    await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth, image.naturalHeight]), { timeout: 10_000 }).toEqual([true, 160, 90]);
+    // the placed files have no row; the recording not placed has its row, saying video
+    const rows = card.locator('[data-sheet-reference]');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAttribute('data-sheet-reference', SHEET_MEDIA.webm.id);
+    await expect(rows.getByRole('button').first()).toHaveText(/recordings\/run\.webm\s*video/);
+    // the placed recording: a tile in the sentence, read at its press and played in its place from an address the app made
+    const tile = context.getByRole('button', { name: `Play ${PLACED.recording}` });
+    await expect(tile).toContainText('run.mp4');
+    await expect(context.locator('video')).toHaveCount(0);
+    // compact before its press (the owner's ruling, "Compact, own size"): at most 320 px wide, 16:9
+    const box = (await tile.boundingBox())!;
+    expect(box.width).toBeLessThanOrEqual(320);
+    expect(box.width / box.height).toBeCloseTo(16 / 9, 1);
+    await tile.click();
+    const video = context.locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(await video.evaluate((element: HTMLVideoElement) => element.querySelectorAll('source').length)).toBe(0);
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState), { timeout: 10_000, message: 'the recording decoded' }).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000, message: 'the recording plays' }).toBeGreaterThan(0);
+    // playing at its own size: the recording's natural width (160 px, narrower than the card), its aspect kept
+    const drawn = await video.evaluate((element: HTMLVideoElement) => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height, natural: element.videoWidth, naturalHeight: element.videoHeight }));
+    expect(drawn.natural).toBe(160);
+    expect(Math.abs(drawn.width - drawn.natural)).toBeLessThanOrEqual(1);
+    expect(drawn.width / drawn.height).toBeCloseTo(drawn.natural / drawn.naturalHeight, 1);
+    // the row's recording, opened and pressed, plays in the row
+    await rows.getByRole('button').first().click();
+    await rows.getByRole('button', { name: 'Play run.webm' }).click();
+    const inRow = rows.locator('video');
+    await expect(inRow).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect.poll(() => inRow.evaluate((element: HTMLVideoElement) => element.readyState), { timeout: 10_000, message: 'the row’s recording decoded' }).toBeGreaterThanOrEqual(2);
+    await test.info().attach('c9-placed-files', { body: await card.screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
   // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md §I7, pictures 1 to 6, and the
   // figure): the built card with two HTML previews, as the owner is shown it, each state reached by the steps of
   // e2e/support/sheet-look.ts, asserted, and attached as the look's rig takes a picture (the window at its size); and the
@@ -3159,6 +3215,40 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     test.info().annotations.push({ type: 'C9: from a pick to its frame’s first height in the app, ms (median of five)', description: JSON.stringify(figure) });
     await test.info().attach('c9-frame-times-app', { body: JSON.stringify(figure, null, 1), contentType: 'application/json' });
     for (const values of Object.values(figure.times)) expect(values).toHaveLength(5);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The question sheet's C9, M8 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md §I7, pictures 10 to 12, and E19):
+  // the built card with a picture and a recording placed in its context and a second recording in its list (M6's seeded
+  // question, test/support/sheet-files.ts), as the owner is shown it: each state reached by the steps of
+  // e2e/support/sheet-look.ts, asserted, and attached as the look's rig takes a picture (the window at its size). Every
+  // word and path is invented.
+  test('the question sheet’s placed files, the built look: a wide card with a picture and a recording placed in its context, the recording before its press and playing, and the recording not placed with its row opened (C9: §I7 10 to 12, E19)', async () => {
+    test.setTimeout(180_000);
+    // the pictures go to the owner: the machine's name an invented one, not the runner's
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: (store) => ({ ...sheetDoor()(store), MAWS_MACHINE_NAME: 'studio' }) });
+    const { page, maws } = c;
+    await wideWindows(c);
+    // its files where the record says they are, so no row reads as changed since asked
+    const question = onDisk(placedQuestion(1, 'run.mp4'), join(c.maws.sminosHome, 'c9-look-work'));
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions: [question], nextId: 2 }), placedFiles());
+    await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await (await needsYouRow(page, c)).click();
+    await expect(look.cardOf(page, 'q1')).toBeVisible({ timeout: 10_000 });
+    await look.asTheRigDraws(maws);
+    await look.closeNotices(page);
+    const picture = async (name: string) => test.info().attach(name, { body: await look.lookShot(page), contentType: 'image/png' });
+
+    // 10: a wide card, the picture in the text and the recording a tile where each was placed
+    await look.cardWidth(page, 'q1', 'wide');
+    await look.placedAtRest(page, 'q1');
+    await picture('c9-10-wide-placed');
+    // 11: the recording pressed, playing in its place
+    await look.placedPlaying(page, 'q1');
+    await picture('c9-11-wide-playing');
+    // 12: the recording not placed, its row opened
+    await look.listedOpened(page, 'q1');
+    await picture('c9-12-wide-row-opened');
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

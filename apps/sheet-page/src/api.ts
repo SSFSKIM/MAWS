@@ -41,6 +41,12 @@ export type TaskAnswer = { ok: true; read: TaskRead } | { ok: false; why: 'unpro
 // A task's file: its bytes and the kind the service read from them, or `gone` (no such file, 404), or `failed` (no proven
 // connection, a failure, an answer of another kind or none, or a read ended by its signal)
 export type FileAnswer = { ok: true; kind: AttachedKind; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
+// The question sheet's C9, Track V (its MAWS plan's E5, §I3): a question's file by its hash, a picture as a reference's
+// body (`ref=`) or a video by its own name (`video=`); its bytes whole as the body route sent them, or `gone` (no such
+// file, 404, or a hash that is none), or `failed` (no proven connection, a failure, a body that did not run to the length
+// it declared or declared none, or a read ended by its signal). The kind is the caller's to read from the bytes.
+export type SheetFileOf = { ref: string } | { video: string };
+export type BytesAnswer = { ok: true; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
 // A linked copy's bytes (B9), whose kind the caller judges from them, or `gone` (no such copy, or one no listed task
 // names, 404), or `failed` (no proven connection, a failure, an answer of another type or none, or a read ended by its
 // signal)
@@ -60,6 +66,7 @@ export interface Api extends FrameApi {
   put(session: string, lines: SheetLine[]): Promise<SheetPutResult>; // not made, a failure, a 5xx or no answer in time: `failed`
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>; // rejects where it could not be asked or read
   upload(session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }): Promise<UploadAnswer>;
+  bodyBytes(session: string, of: SheetFileOf, signal: AbortSignal): Promise<BytesAnswer>; // C9, Track V: a question's file, whole
 }
 
 // The Task Board's requests, made by the same createApi
@@ -87,6 +94,7 @@ function isTicketAddress(url: string, port: string): boolean {
 }
 
 const sheetPath = (session: string) => `/api/sheets/${encodeURIComponent(session)}`;
+const HASH = /^[0-9a-f]{64}$/;
 const bodyQuery = (of: SheetBodyRequest) => ('ref' in of ? `ref=${of.ref}` : 'text' in of ? `text=${of.text}` : `upload=${encodeURIComponent(of.upload.slice('uploads/'.length))}`);
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
 
@@ -231,6 +239,23 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
       const body = await read(response);
       if (body.ok === true && typeof body.path === 'string') return { ok: true, path: body.path };
       return { ok: false, why: typeof body.why === 'string' ? body.why : SEND.imageNotSaved };
+    },
+
+    async bodyBytes(session, of, signal) {
+      const hash = 'video' in of ? of.video : of.ref;
+      if (!HASH.test(hash)) return { ok: false, why: 'gone' };
+      try {
+        const response = await authorized(`${sheetPath(session)}/body?${'video' in of ? 'video' : 'ref'}=${hash}`, { method: 'GET', signal });
+        if (response === 'unproven') return { ok: false, why: 'failed' };
+        if (response.status === 404) return { ok: false, why: 'gone' };
+        const length = Number(response.headers.get('Content-Length') ?? Number.NaN);
+        if (response.status !== 200 || !Number.isSafeInteger(length)) return { ok: false, why: 'failed' };
+        const bytes = await response.blob();
+        // a body cut short of the length it declared is no file: the route ends an answer that failed so
+        return bytes.size === length ? { ok: true, bytes } : { ok: false, why: 'failed' };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
     },
 
     board: () => boardGet('/api/tasks', BoardReadSchema),

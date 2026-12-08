@@ -10,7 +10,7 @@
 //   SHEET_LIVE_DOPERPOWERS=<a doperpowers checkout at C2's merge> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_CLAUDE=<the terminal's claude, else the one on PATH>] [SHEET_LIVE_MODEL=haiku] [SHEET_LIVE_KEEP=1] \
 //   SHEET_LIVE_CAP_USD=<the run's budget, at most 0.5> ANTHROPIC_BASE_URL=<the gateway's http address> ANTHROPIC_AUTH_TOKEN=… \
-//   [SHEET_LIVE_C9=1] pnpm exec playwright test --config e2e/sheet-live.config.ts
+//   [SHEET_LIVE_C9=html|video] pnpm exec playwright test --config e2e/sheet-live.config.ts
 //
 // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16): the terminal reaches the
 // model through the run's guard (e2e/support/sheet-live.ts's liveGuard), its ANTHROPIC_BASE_URL the guard's, which sends
@@ -19,8 +19,11 @@
 // model the price is for (sheet-live.ts's GUARD_BOUND says what the cap then bounds). The `[c9-html]` scene is a test of
 // its own: a session of its own asks one question whose two options' previews are HTML, read in the app and then on a
 // page paired to the same scratch machine (a private mawsd of the run's; the page needs `pnpm --filter sheet-page build`
-// and Playwright's Chromium). A run is one scene, under one SHEET_LIVE_OUT and one cap: SHEET_LIVE_C9=1 runs the
-// `[c9-html]` scene alone, and pays for nothing else; without it the run is C3's check alone.
+// and Playwright's Chromium). A run is one scene, under one SHEET_LIVE_OUT and one cap: SHEET_LIVE_C9=html (or 1, as
+// Track H's run named it) runs the `[c9-html]` scene alone, SHEET_LIVE_C9=video Track V's `[c9-video]` (M8) alone, and
+// either pays for nothing else; without it the run is C3's check alone. `[c9-video]` needs SHEET_LIVE_CLAUDE to be an
+// engine whose build the plugin's VIDEO_ROUTE_BUILDS names (2.1.337 its first): before its first paid request it reads
+// both and stops, having spent nothing, where the build is not on the list.
 //
 // The terminal is set up as C2's live check sets its sessions up (e2e/support/sheet-live.ts): scratch homes under /tmp,
 // the checkout's plugin by --plugin-dir, function hooks and SMINOS_QUESTION_SHEET on, C2's stand-in surface running; the
@@ -44,9 +47,10 @@ import { asTheRigDraws, cardOf, closeNotices, needsYouRow, openLookSession, open
 import type { ModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
 import {
-  README, commitOf, envelopes, guardClean, guarded, GUARD_BOUND, SETTLE_MS, hasRecord, idle, inboxLines, keepRecord, columnsPictured, LIVE_HTML, liveConfig, liveGuard, liveHtmlShape, messagesAfter, pageDaemon, previewsRead, recordState, recordTranscript, removeScratch,
+  README, commitOf, envelopes, guardClean, guarded, GUARD_BOUND, SETTLE_MS, hasRecord, idle, inboxLines, keepRecord, columnsPictured, liveConfig, liveGuard, messagesAfter, pageDaemon, placedRead, previewsRead, recordState, recordTranscript, removeScratch,
   scratchRoot, processIdentity, SHEET_TOOL, sheetCalls, show, spawnSurface, stopSurface, surfaceRegistered, Terminals, transcriptRows, until, writeScratch, type LiveConfig, type Scratch, type TranscriptRow,
 } from './support/sheet-live';
+import { c9SceneOf, LIVE_HTML, liveHtmlShape, liveVideoShape, refusalsShape, videoSetup, withBroadRead, type LiveQuestion, type VideoSetup } from './support/sheet-live-c9';
 
 const TURN_MS = 240_000; // one model turn, a call of the tool and what follows it
 const BARRIER = join(REPO_ROOT, 'test/support/sminos-barrier.sh');
@@ -70,11 +74,11 @@ const named = (entry: Entry) => entry.header ?? questionSentence(entry.question)
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
-// One scene a run: each writes SHEET_LIVE_OUT afresh and spends the run's cap (SHEET_LIVE_C9=1 chooses C9's). The other
-// is not declared, so nothing of it is set up (C9's browser among it)
-const C9_RUN = process.env.SHEET_LIVE_C9 === '1';
+// One scene a run: each writes SHEET_LIVE_OUT afresh and spends the run's cap (SHEET_LIVE_C9 chooses one of C9's,
+// html or video). The others are not declared, so nothing of them is set up (C9's browser among it)
+const C9 = c9SceneOf(process.env);
 
-if (!C9_RUN) test('the question sheet live: a terminal session asks on its sheet and is answered in MAWS (G2.a to G2.g)', async () => {
+if (C9 === null) test('the question sheet live: a terminal session asks on its sheet and is answered in MAWS (G2.a to G2.g)', async () => {
   test.setTimeout(35 * 60_000);
   // Teardown: each resource's release registered as it is acquired, run in reverse whatever happened; a release that
   // fails fails the run, after the others have run.
@@ -472,7 +476,7 @@ function guardRecord(guard: ModelStub): Record<string, unknown> {
 // app's side sheet runs each in a frame and draws the Markdown preview's and the context's blocks as text; then a page
 // paired to the same scratch machine does the same, by the same steps (previewsRead). Its evidence is SHEET_LIVE_OUT's
 // steps.jsonl (each step, the guard's spend), a picture of each surface, the record and the scrubbed transcript.
-if (C9_RUN) test('[c9-html] the question sheet live: a terminal session asks with two HTML previews; each runs in a frame in the app and on the page (C9: L2, Acceptance 21)', async ({ browser }) => {
+if (C9 === 'html') test('[c9-html] the question sheet live: a terminal session asks with two HTML previews; each runs in a frame in the app and on the page (C9: L2, Acceptance 21)', async ({ browser }) => {
   test.setTimeout(20 * 60_000);
   const releases: { what: string; run: () => unknown }[] = [];
   const own = (what: string, run: () => unknown) => releases.push({ what, run });
@@ -587,6 +591,164 @@ if (C9_RUN) test('[c9-html] the question sheet live: a terminal session asks wit
     }
     const verdict = guard && verdictOf(guard);
     log('c9-html/teardown', { ok: failed.length === 0 && recording === null && !verdict, failed, recording: recording === null ? null : String(recording), ...(verdict && { verdict: String(verdict) }), ...(guard && guardRecord(guard)) });
+    if (failure === null && verdict) failure = verdict;
+    if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
+    if (failure === null && recording !== null) failure = recording;
+  }
+  if (failure !== null) throw failure;
+});
+
+// The question sheet's C9, Track V's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M8 and E16), in
+// a scratch, a terminal and an app of its own, so it rests on nothing above. Before its first paid request it reads the
+// terminal's engine's build (SHEET_LIVE_CLAUDE) and the loaded plugin's VIDEO_ROUTE_BUILDS, and stops, having spent
+// nothing, where the build is not on it; then it writes the question's files into the folder the session is launched in
+// (e2e/support/sheet-live-c9.ts's videoSetup, which test/support/sheet-live-c9.test.ts runs in the unit gate). The
+// session asks Acceptance 21's one question: a picture and a recording placed in its context, a second recording not
+// placed, two HTML previews and a Markdown one. The app's side sheet and then a page paired to the same scratch machine
+// read it by the same steps, in the acceptance's order (placedRead, then previewsRead); then a second turn asks for a
+// recording outside the session's folder and a text under a video's name, each refused, with nothing of either under the
+// sheet's directory. Its evidence is SHEET_LIVE_OUT's steps.jsonl (each step, the guard's spend and its record of each
+// request, the engine's build beside the plugin's commit), a picture of each surface, the record and the transcript.
+if (C9 === 'video') test('[c9-video] the question sheet live: a terminal session asks one question with a picture and a recording placed in its context, a recording not placed and two HTML previews, read in the app and on the page; a recording outside its folder and a text under a video’s name are refused (C9: L1, Acceptance 21)', async ({ browser }) => {
+  test.setTimeout(25 * 60_000);
+  const releases: { what: string; run: () => unknown }[] = [];
+  const own = (what: string, run: () => unknown) => releases.push({ what, run });
+  let failure: unknown = null;
+  let cfg: LiveConfig | null = null;
+  let s: Scratch | null = null;
+  let guard: ModelStub | null = null;
+  let sid = '';
+  const log = (step: string, evidence: Record<string, unknown>) => cfg && appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step, ...evidence, ...(guard && { spentUsd: Number(guard.spentUsd().toFixed(5)) }) })}\n`);
+  try {
+    cfg = liveConfig();
+    mkdirSync(cfg.out, { recursive: true });
+    const config = cfg;
+    const given = { doperpowers: commitOf(config.doperpowers), capUsd: config.capUsd, model: config.model, admissionLoad: loadavg().map((n) => n.toFixed(2)) };
+    const started = (guard = await liveGuard(config.gateway.ANTHROPIC_BASE_URL!, config.capUsd));
+    own('the guard', async () => {
+      await started.finish(SETTLE_MS); // what is in flight booked before the verdict and the spend are written
+      await started.close();
+    });
+    const root = scratchRoot();
+    own('the scratch root', () => removeScratch(root, config.keep));
+    const scratch = (s = writeScratch(guarded(config, started), root));
+    // before its first request: the engine's build on the plugin's list (else stopped, nothing spent), the plugin's
+    // commit, what it was given; then the question's files where the session is launched, the refused ones beside
+    let setup: VideoSetup;
+    try {
+      setup = videoSetup({ engine: config.claude, plugin: scratch.plugin, work: scratch.work, outsideDir: join(root, 'outside'), tool: SHEET_TOOL });
+    } catch (error) {
+      log('c9-video/given', { ok: false, ...given, notRun: String(error) });
+      throw error;
+    }
+    console.log(`[sheet-live c9-video] plugin ${given.doperpowers}, engine ${setup.build} (the plugin's VIDEO_ROUTE_BUILDS: ${setup.builds.join(', ')}), cap US$${given.capUsd}`);
+    log('c9-video/given', { ok: true, ...given, engine: setup.build, videoRouteBuilds: setup.builds });
+    withBroadRead(join(scratch.config, 'settings.json')); // the scratch's own: a recording outside is the plugin's to refuse, not the permission's ask
+    const terminals = new Terminals(config, scratch);
+    own('the terminals', () => terminals.closeAll());
+    const surface = spawnSurface(config, scratch);
+    own('the stand-in surface', () => stopSurface(surface));
+    await surfaceRegistered(scratch);
+    const step = async (name: string, body: () => Promise<Record<string, unknown>>) => {
+      try {
+        log(`c9-video/${name}`, { ok: true, ...(await test.step(name, body)) });
+      } catch (error) {
+        log(`c9-video/${name}`, { ok: false, error: String(error).slice(0, 4_000) });
+        writeFileSync(join(config.out, `c9-video-${name}-FAILED-pane.txt`), terminals.pane('c9v'));
+        if (sid !== '' && hasRecord(scratch, sid)) keepRecord(scratch, sid, join(config.out, `c9-video-${name}-FAILED-record`));
+        throw error;
+      }
+    };
+    // a request the guard refused, or its halt, stops the scene at once, naming it (the teardown checks once more)
+    const result = (what: string, settled: (call: ReturnType<typeof sheetCalls>[number]) => boolean) =>
+      until(what, 240_000, () => {
+        guardClean(started);
+        return sheetCalls(transcriptRows(scratch, sid)).find((c) => c.result !== null && settled(c)) ?? null;
+      }, () => terminals.pane('c9v'));
+
+    let maws: MawsLaunch | null = null;
+    let id = '';
+    let first = '';
+    await step('asked', async () => {
+      // its pictures go to the owner: the machine's name an invented one, not the runner's
+      const launched = await launchMaws({ env: { CLAUDE_CONFIG_DIR: scratch.config, SMINOS_HOME: scratch.sminosHome, MAWS_SMINOS_CLI: scratch.sminos, MAWS_MACHINE_NAME: 'studio' } });
+      own('the app', () => launched.cleanup());
+      maws = launched;
+      await asTheRigDraws(launched);
+      ({ sid } = await terminals.open('c9v'));
+      await terminals.say('c9v', setup.ask);
+      const call = await result('the call', () => true);
+      await idle(scratch, sid);
+      guardClean(started);
+      first = call.id;
+      const question = recordState(scratch, sid).questions.find((q) => q.callId === call.id) as LiveQuestion | undefined;
+      expect(question, `the call added a question (its result: ${call.result})`).toBeDefined();
+      id = question!.id;
+      const shape = liveVideoShape(question!);
+      keepRecord(scratch, sid, join(config.out, 'c9-video-record'));
+      expect(shape.ok, `the picture and the recording placed, the other recording listed, each the file written, and the previews as given: ${JSON.stringify(shape.shape)}`).toBe(true);
+      return { result: call.result, question: id, shape: shape.shape };
+    });
+
+    await step('app', async () => {
+      const page = maws!.page;
+      await closeNotices(page);
+      await openLookSession(page, await appIdOf(page, sid));
+      const row = sheetRows(page).last();
+      await expect(row, 'the call’s row').toBeVisible({ timeout: 15_000 });
+      await row.getByRole('button', { name: SHEET_ROW.openName(id), exact: true }).click();
+      await expect(cardOf(page, id), `the side sheet at ${id}`).toBeFocused({ timeout: 10_000 });
+      const files = await placedRead(sheetTool(page), id);
+      const previews = await previewsRead(page, sheetTool(page), id, 'app');
+      const picture = await columnsPictured(page, cardOf(page, id), join(config.out, 'c9-video-app.png'));
+      expect(maws!.consoleErrors(), 'no console errors in the app').toEqual([]);
+      return { files, previews, picture };
+    });
+
+    await step('page', async () => {
+      const daemon = await pageDaemon(scratch, own);
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      own('the page’s browser context', () => context.close());
+      const page = await context.newPage();
+      await daemon.open(page, sid);
+      const files = await placedRead(page.locator('body'), id);
+      const previews = await previewsRead(page, page.locator('body'), id, 'page');
+      const picture = await columnsPictured(page, page.locator(`article[data-sheet-question="${id}"]`), join(config.out, 'c9-video-page.png'));
+      return { files, previews, picture };
+    });
+
+    await step('refused', async () => {
+      const before = recordState(scratch, sid).questions;
+      await terminals.say('c9v', setup.refuse);
+      const call = await result('the second call', (c) => c.id !== first);
+      await idle(scratch, sid);
+      guardClean(started);
+      const read = refusalsShape({ result: call.result, files: setup.files, outsideClause: setup.outsideClause, sheetDir: join(scratch.sminosHome, 'sheet'), before, after: recordState(scratch, sid).questions });
+      keepRecord(scratch, sid, join(config.out, 'c9-video-record-refused'));
+      expect(read.ok, `nothing done; the recording outside refused with the plugin's reason, the text under a video's name with its own; the record as it was; nothing of either under the sheet: ${JSON.stringify(read.shape)}`).toBe(true);
+      return { result: call.result, ...(read.shape as Record<string, unknown>) };
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    let recording: unknown = null;
+    if (cfg && s && sid !== '') {
+      try {
+        recordTranscript(s, sid, join(cfg.out, 'c9-video-transcript'));
+      } catch (error) {
+        recording = error;
+      }
+    }
+    const failed: string[] = [];
+    for (const { what, run } of releases.reverse()) {
+      try {
+        await run();
+      } catch (error) {
+        failed.push(`${what}: ${String(error)}`);
+      }
+    }
+    const verdict = guard && verdictOf(guard);
+    log('c9-video/teardown', { ok: failed.length === 0 && recording === null && !verdict, failed, recording: recording === null ? null : String(recording), ...(verdict && { verdict: String(verdict) }), ...(guard && guardRecord(guard)) });
     if (failure === null && verdict) failure = verdict;
     if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
     if (failure === null && recording !== null) failure = recording;
