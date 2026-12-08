@@ -53,10 +53,13 @@
 //               idle collector's own collections around them from each one's log. Once after the settle, before the first
 //               replay (`fresh`); once after retention (`loaded`: the same processes, unless one was replaced, which the
 //               pid and process start on every step show); once at the end of the follow-release launch. Every step read
-//               is kept, a failed one with a code, and nothing is asserted. memory.json holds numbers, footprint's fixed
-//               category names and codes alone (DL-12); footprint's text and the idle collector's lines, whole, go to
-//               MEMORY_RAW at the checkout's root, which no upload of the gate's takes (none reaches past test-results/,
-//               playwright-report/ and the build caches) and git ignores (*.log): for reading on the machine that ran it
+//               is kept, a failed one with a code, and nothing is asserted. memory.json holds numbers and codes alone
+//               (DL-12): footprint's rows summed into fixed buckets (v8, VM tag 255; partitionAlloc, 253; otherAppTags;
+//               malloc; images; other) and the probe's reply as its known numbers. footprint's text, the reply and the
+//               idle collector's lines, whole, go to MEMORY_RAW at the checkout's root, which no upload of the gate's
+//               takes (none reaches past test-results/, playwright-report/ and the build caches) and git ignores (*.log),
+//               for reading on the machine that ran it. It is best-effort: a point whose entries it could not take says
+//               so (`raw`), and the run goes on
 //
 // Only summaries leave: names of classes, functions, counters, phases and processes with sizes, times and counts, never
 // strings, paths or contents (DL-12). Snapshots are deleted as they are read.
@@ -497,18 +500,25 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
   const scene = await launchScene({ config: o.config, root: o.root, label: 'diag', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples.jsonl'), arm: 0, retention: true });
   const write = (name: string, body: unknown) => writeFileSync(join(o.out, `${name}.json`), `${JSON.stringify({ driver: o.driver, ...((body as object) ?? {}) }, null, 2)}\n`);
   // memory (MAWS #1048): each point written as soon as it is read, so a later failure of the run loses none of them; the
-  // raw text to MEMORY_RAW alone (see the header)
+  // raw text to MEMORY_RAW alone, begun afresh at the run's first entry, inside the scene's guard (a write that fails is
+  // said in the point's `raw` by memoryPoint, and stops nothing)
   const memory: MemoryPoint[] = [];
-  writeFileSync(MEMORY_RAW, `# the load diagnostics' memory section, raw: driver ${o.driver}, begun ${new Date().toISOString()}\n`);
+  let rawBegun = false;
+  const raw = (entry: string) => {
+    if (!rawBegun) {
+      writeFileSync(MEMORY_RAW, `# the load diagnostics' memory section, raw: driver ${o.driver}, begun ${new Date().toISOString()}\n`);
+      rawBegun = true;
+    }
+    appendFileSync(MEMORY_RAW, entry);
+  };
   const memoryAt = async (of: Scene, point: string, launch: string) => {
     const mawsdLog = daemonPaths(of.userData).log;
     const hostLog = join(of.userData, 'supervisor', 'host.log');
-    const raw = (entry: string) => appendFileSync(MEMORY_RAW, entry);
     memory.push(await memoryPoint({ point, launch, probeDir: of.probeDir, logs: { mawsd: [`${mawsdLog}.1`, mawsdLog], 'engine-host': [`${hostLog}.1`, hostLog] }, raw }));
     write('memory', {
       unit: 'bytes; at, startedAt, endedAt, requestedAt, start: ms since the epoch (start, a process\'s, in whole seconds); ms: milliseconds',
       command: `footprint ${regionArgs(0).slice(0, -1).join(' ')} <pid>`,
-      steps: `per role: before, its regions; request, the probe's memory reading under its id (V8's statistics before, right after and 10 s after its last-resort collection); after, the regions as soon as that reading appeared; late, the regions ${REGION_LATE_MS / 1_000} s after that; idleCollections, the idle collector's own lines from its log, from 120 s before the point to its end. A region reading's categories are footprint's fixed names, a row's path or binary name dropped and rows of one category summed; its text is in the raw file on the machine that ran it`,
+      steps: `per role: before, its regions; request, the probe's memory reading under its id (V8's statistics before, right after and 10 s after its last-resort collection, its known numbers); after, the regions as soon as that reading appeared; late, the regions ${REGION_LATE_MS / 1_000} s after that; idleCollections, the idle collector's own lines from its log, from 120 s before the point to its end, as numbers. A region reading's rows are summed into fixed buckets: v8 (VM tag 255), partitionAlloc (253), otherAppTags (the rest of 240 to 255), malloc, images (the segments of mapped binaries) and other, each with its rows counted; footprint's own names, and every text, are in the raw file on the machine that ran it`,
       points: memory,
     });
   };
