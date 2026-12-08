@@ -4,7 +4,7 @@
 // released plugin's list and stops, having spent nothing, where the build is not on it; and then writes the files the
 // question names into the folder the session is launched in. The readers judge the record the session wrote. Pure but
 // for the files it writes and the engine's `--version`, so test/support/sheet-live-c9.test.ts runs all of it as the
-// scenes do (the e2e/support/sheet-live.ts readers of a surface are Playwright's, and not here).
+// scenes do (its readers of a surface are Playwright's, e2e/support/sheet-live-c9-surfaces.ts, and not here).
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';

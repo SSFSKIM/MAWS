@@ -100,7 +100,7 @@ import { processesNaming } from './support/processes';
 import type { MawsLaunch } from './support/launch';
 import { holdOne, startModelStub, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
-import { mawsJournal, metaRows, outUsers, spawnRows } from './support/sheet-live';
+import { mawsJournal, metaRows, outUsers, spawnRows } from './support/sheet-live-maws';
 import { activeMainTab, backToTabs, mainTabs, pageTitle, showSessionCards } from './support/shell';
 import { addressed } from './support/address';
 import { newChatIn, sidebarOf, sidebarRow } from './support/sidebar';

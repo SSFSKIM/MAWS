@@ -25,7 +25,7 @@
 // engine whose build the plugin's VIDEO_ROUTE_BUILDS names (2.1.337 its first): before its first paid request it reads
 // both and stops, having spent nothing, where the build is not on the list.
 //
-// The terminal is set up as C2's live check sets its sessions up (e2e/support/sheet-live.ts): scratch homes under /tmp,
+// The terminal is set up as C2's live check sets its sessions up (e2e/support/sheet-live-terminal.ts): scratch homes under /tmp,
 // the checkout's plugin by --plugin-dir, function hooks and SMINOS_QUESTION_SHEET on, C2's stand-in surface running; the
 // app shares the scratch config directory and sminos home, with MAWS_SMINOS_CLI naming the checkout's `sminos` (step 8:
 // test/support/sminos-barrier.sh in front of it). Each step asserts what the record says (state.json, inbox.jsonl,
@@ -47,9 +47,11 @@ import { asTheRigDraws, cardOf, closeNotices, needsYouRow, openLookSession, open
 import type { ModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
 import {
-  README, commitOf, envelopes, guardClean, guarded, GUARD_BOUND, SETTLE_MS, hasRecord, idle, inboxLines, keepRecord, columnsPictured, liveConfig, liveGuard, messagesAfter, pageDaemon, placedRead, previewsRead, recordState, recordTranscript, removeScratch,
-  scratchRoot, processIdentity, SHEET_TOOL, sheetCalls, show, spawnSurface, stopSurface, surfaceRegistered, Terminals, transcriptRows, until, writeScratch, type LiveConfig, type Scratch, type TranscriptRow,
+  commitOf, guardClean, GUARD_BOUND, SETTLE_MS, inboxLines, liveGuard, recordState, removeScratch, processIdentity, SHEET_TOOL, sheetCalls, spawnSurface, stopSurface, surfaceRegistered, Terminals, transcriptRows,
+  until, type LiveConfig, type Scratch, type TranscriptRow,
 } from './support/sheet-live';
+import { README, envelopes, guarded, hasRecord, idle, keepRecord, liveConfig, messagesAfter, recordTranscript, scratchRoot, show, writeScratch } from './support/sheet-live-terminal';
+import { columnsPictured, pageDaemon, placedRead, previewsRead } from './support/sheet-live-c9-surfaces';
 import { c9SceneOf, LIVE_HTML, liveHtmlShape, liveVideoShape, refusalsShape, videoSetup, withBroadRead, type LiveQuestion, type VideoSetup } from './support/sheet-live-c9';
 
 const TURN_MS = 240_000; // one model turn, a call of the tool and what follows it
@@ -472,7 +474,7 @@ function guardRecord(guard: ModelStub): Record<string, unknown> {
 
 // The question sheet's C9, Track H's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4 and E16), in
 // a scratch, a terminal and an app of its own, so it rests on nothing above: a terminal session asks one question whose
-// two options' previews are HTML (e2e/support/sheet-live.ts's LIVE_HTML); the record keeps the marker on the two; the
+// two options' previews are HTML (e2e/support/sheet-live-c9.ts's LIVE_HTML); the record keeps the marker on the two; the
 // app's side sheet runs each in a frame and draws the Markdown preview's and the context's blocks as text; then a page
 // paired to the same scratch machine does the same, by the same steps (previewsRead). Its evidence is SHEET_LIVE_OUT's
 // steps.jsonl (each step, the guard's spend), a picture of each surface, the record and the scrubbed transcript.

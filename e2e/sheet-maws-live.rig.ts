@@ -61,10 +61,14 @@ import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/s
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import {
-  columnsPictured, commitOf, deliveriesIn, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, lastUserText, liveGuard, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, placedRead, previewsRead, recordState, ringLines, ringRows,
-  settingsOfSpawn, sheetCalls, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
-  type MawsScratch, type RecordState, type Scratch,
+  commitOf, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, liveGuard, recordState, sheetCalls, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, SHEET_TOOL, Terminals,
+  type LiveConfig, type RecordState, type Scratch,
 } from './support/sheet-live';
+import {
+  deliveriesIn, lastUserText, mawsJournal, mawsLiveConfig, mawsScratchRoot, messagesOf, metaRows, outUsers, removeMawsScratch, ringLines, ringRows, settingsOfSpawn, spawnRows, textsOf, writeMawsScratch,
+  type JournalRow, type MawsLiveConfig, type MawsScratch,
+} from './support/sheet-live-maws';
+import { columnsPictured, pageDaemon, placedRead, previewsRead } from './support/sheet-live-c9-surfaces';
 import { LIVE_HTML, liveHtmlShape, liveVideoShape, refusalsShape, videoSetup, withBroadRead, type LiveQuestion } from './support/sheet-live-c9';
 
 const TURN_MS = 180_000; // a scripted turn and what follows it on a loaded Mac
@@ -273,64 +277,69 @@ const test = base.extend<{ w: World }, { worldW: World }>({
     async ({}, use) => {
       const cfg = mawsLiveConfig();
       mkdirSync(cfg.out, { recursive: true });
-      const s = writeMawsScratch(cfg);
-      // the real model's requests through the run's guard: the smallest model, each priced from its own usage numbers,
-      // its prompt bounded by the gateway's count (e2e/support/sheet-live.ts's liveGuard)
-      const stub = await liveGuard(cfg.gateway, cfg.capUsd, script);
-      const launch = () =>
-        launchMaws({
-          userData: s.userData,
-          keepConfigHome: true,
-          defaultRoute: 'gateway',
-          env: {
-            CLAUDE_CONFIG_DIR: s.config,
-            SMINOS_HOME: s.sminosHome,
-            MAWS_SMINOS_CLI: join(cfg.doperpowers, 'sminos/bin/sminos'),
-            MAWS_E2E_ENGINE_BIN: s.engine,
-            MAWS_RELAY_URL: stub.url,
-            MAWS_E2E_PRESTART: '1',
-            MAWS_SHEET_PAGE: '0',
-            MAWS_MACHINE_NAME: 'studio', // a picture names no runner
-            MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS),
-            MAWS_SPINE_QUIET_MS: String(3 * 60 * 60_000), // the spine stays loaded through the run, as an owner's does while a session runs
+      // MAWS issue 1124: the scratch root is removed however the run ends, a setup that failed included, once everything
+      // that could still write under it has ended (removeMawsScratch); the run's own failure is the one reported first
+      await releasing(async (own) => {
+        const root = mawsScratchRoot();
+        own('the scratch root', () => removeMawsScratch(root, cfg.keep));
+        const s = writeMawsScratch(cfg, root);
+        // the real model's requests through the run's guard: the smallest model, each priced from its own usage numbers,
+        // its prompt bounded by the gateway's count (e2e/support/sheet-live.ts's liveGuard)
+        const stub = await liveGuard(cfg.gateway, cfg.capUsd, script);
+        const launch = () =>
+          launchMaws({
+            userData: s.userData,
+            keepConfigHome: true,
+            defaultRoute: 'gateway',
+            env: {
+              CLAUDE_CONFIG_DIR: s.config,
+              SMINOS_HOME: s.sminosHome,
+              MAWS_SMINOS_CLI: join(cfg.doperpowers, 'sminos/bin/sminos'),
+              MAWS_E2E_ENGINE_BIN: s.engine,
+              MAWS_RELAY_URL: stub.url,
+              MAWS_E2E_PRESTART: '1',
+              MAWS_SHEET_PAGE: '0',
+              MAWS_MACHINE_NAME: 'studio', // a picture names no runner
+              MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS),
+              MAWS_SPINE_QUIET_MS: String(3 * 60 * 60_000), // the spine stays loaded through the run, as an owner's does while a session runs
+            },
+            prepare: ({ userData }) => {
+              // "Default" is every new chat's question tool unless a scene says otherwise (scene 17)
+              if (!existsSync(join(userData, 'machine-session-defaults.json'))) writeFileSync(join(userData, 'machine-session-defaults.json'), JSON.stringify({ version: 1, mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }));
+            },
+          });
+        const maws = await launch();
+        const w: World = {
+          cfg, s, stub, maws, page: maws.page, sessions: new Map(), holds: new Map(), real: new Set(), gates: s.gates,
+          // the launch's cleanup ends the profile's processes (mawsd and its hosts among them) and keeps the given profile
+          async relaunch() {
+            await w.maws.cleanup();
+            w.maws = await launch();
+            w.page = w.maws.page;
           },
-          prepare: ({ userData }) => {
-            // "Default" is every new chat's question tool unless a scene says otherwise (scene 17)
-            if (!existsSync(join(userData, 'machine-session-defaults.json'))) writeFileSync(join(userData, 'machine-session-defaults.json'), JSON.stringify({ version: 1, mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }));
-          },
-        });
-      const maws = await launch();
-      const w: World = {
-        cfg, s, stub, maws, page: maws.page, sessions: new Map(), holds: new Map(), real: new Set(), gates: s.gates,
-        // the launch's cleanup ends the profile's processes (mawsd and its hosts among them) and keeps the given profile
-        async relaunch() {
-          await w.maws.cleanup();
-          w.maws = await launch();
-          w.page = w.maws.page;
-        },
-      };
-      world = w;
-      log('setup', { ok: true, admissionLoad: loadavg().map((n) => n.toFixed(2)), engine: versionOf(cfg.engine), sminos: pluginVersion(s.plugins.main), sminosOld: pluginVersion(s.plugins.old), root: '<scratch>' });
-      let unkept: unknown = null;
-      try {
-        await use(w);
-      } finally {
-        // the evidence before anything ends; a run whose evidence cannot be written fails, after its cleanup
+        };
+        world = w;
+        log('setup', { ok: true, admissionLoad: loadavg().map((n) => n.toFixed(2)), engine: versionOf(cfg.engine), sminos: pluginVersion(s.plugins.main), sminosOld: pluginVersion(s.plugins.old), root: '<scratch>' });
+        let unkept: unknown = null;
         try {
-          keepEvidence(w);
-        } catch (error) {
-          unkept = error;
+          await use(w);
+        } finally {
+          // the evidence before anything ends; a run whose evidence cannot be written fails, after its cleanup
+          try {
+            keepEvidence(w);
+          } catch (error) {
+            unkept = error;
+          }
+          for (const hold of w.holds.values()) hold.release();
+          await w.maws.cleanup().catch((error: unknown) => console.error('[sheet-maws-live] the app’s cleanup', error));
+          await stub.finish(SETTLE_MS); // what is in flight booked before the spend is written
+          await stub.close();
+          log('teardown', { ok: unkept === null, spentUsd: stub.spentUsd(), reservedUsd: stub.reservedUsd(), forwarded: stub.requests.filter((r) => r.answered === 'forwarded').length, refused: stub.requests.filter((r) => r.answered === 'refused').length, ...(unkept !== null && { evidence: String(unkept) }) });
+          world = null;
         }
-        for (const hold of w.holds.values()) hold.release();
-        await w.maws.cleanup().catch((error: unknown) => console.error('[sheet-maws-live] the app’s cleanup', error));
-        await stub.finish(SETTLE_MS); // what is in flight booked before the spend is written
-        await stub.close();
-        log('teardown', { ok: unkept === null, spentUsd: stub.spentUsd(), reservedUsd: stub.reservedUsd(), forwarded: stub.requests.filter((r) => r.answered === 'forwarded').length, refused: stub.requests.filter((r) => r.answered === 'refused').length, ...(unkept !== null && { evidence: String(unkept) }) });
-        world = null;
-        if (!cfg.keep) execFileSync('/bin/rm', ['-rf', s.root]);
-      }
-      if (unkept !== null) throw new Error(`the run’s evidence could not be kept: ${String(unkept)}`);
-      guardClean(stub); // the guard's whole verdict once it has finished: a halt, or any request it refused
+        if (unkept !== null) throw new Error(`the run’s evidence could not be kept: ${String(unkept)}`);
+        guardClean(stub); // the guard's whole verdict once it has finished: a halt, or any request it refused
+      });
     },
     { scope: 'worker', timeout: 5 * 60_000 },
   ],
@@ -1563,7 +1572,7 @@ test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS
 });
 
 // The question sheet's C9, Track H's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4 and E16): a
-// MAWS-run session on the real model asks one question whose two options' previews are HTML (e2e/support/sheet-live.ts's
+// MAWS-run session on the real model asks one question whose two options' previews are HTML (e2e/support/sheet-live-c9.ts's
 // LIVE_HTML), in a folder of its own; the record keeps the marker on the two; the app's side sheet runs each in a frame
 // and draws the Markdown preview's and the context's blocks as text; then a page paired to the same scratch machine does
 // the same, by the same steps (previewsRead). It rests on no scene before it.
