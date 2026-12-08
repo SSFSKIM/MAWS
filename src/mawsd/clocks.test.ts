@@ -7,12 +7,12 @@ import { DaemonClocks, DEFAULT_IDLE_EXIT_MS } from './clocks';
 
 const MIN = 60_000;
 const action = () => vi.fn<(why?: 'idle' | 'discovery') => boolean>(() => true);
-let actions: { armEnginePark: ReturnType<typeof action>; disarmEnginePark: ReturnType<typeof action>; exitDaemon: ReturnType<typeof action>; quiet: ReturnType<typeof vi.fn<(quiet: boolean) => void>>; activity: ReturnType<typeof action> };
+let actions: { armEnginePark: ReturnType<typeof action>; disarmEnginePark: ReturnType<typeof action>; exitDaemon: ReturnType<typeof action>; quiet: ReturnType<typeof vi.fn<(quiet: boolean) => void>>; activity: ReturnType<typeof vi.fn<(source: string) => void>> };
 const made: DaemonClocks[] = [];
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-10-27T10:00:00.000Z') });
-  actions = { armEnginePark: action(), disarmEnginePark: action(), exitDaemon: action(), quiet: vi.fn<(quiet: boolean) => void>(), activity: action() };
+  actions = { armEnginePark: action(), disarmEnginePark: action(), exitDaemon: action(), quiet: vi.fn<(quiet: boolean) => void>(), activity: vi.fn<(source: string) => void>() };
 });
 afterEach(() => {
   for (const clocks of made.splice(0)) clocks.stop();
@@ -509,13 +509,25 @@ describe('the daemon’s settled', () => {
     expect(c.settled()).toBe(false);
   });
 
-  it('tells activity as a hold or an engine request begins and ends', () => {
+  it('tells activity as a hold or an engine request begins and ends, by the label the diagnosis counts', () => {
     const c = clocks();
     c.served();
-    c.holds(1);
+    c.holds(1, 1, 'hold op');
     c.holds(0);
     c.engineRequests(1);
     c.engineRequests(0);
-    expect(actions.activity).toHaveBeenCalledTimes(4);
+    expect(actions.activity.mock.calls).toEqual([['hold op'], ['hold'], ['engine request'], ['engine request']]);
+  });
+
+  it('names for the diagnosis the facts not at rest behind its quiet and its settled', () => {
+    const c = clocks();
+    expect(c.diagnosis()).toEqual(['not serving']);
+    c.served();
+    expect(c.diagnosis()).toEqual([]);
+    c.clients(2);
+    c.relaysBetween(true);
+    c.interest(false);
+    c.engineRequests(3, 1);
+    expect(c.diagnosis()).toEqual(['clients 2', 'an app between its socket and the count', 'interest held', 'engine requests 3 (operations 1)']);
   });
 });
