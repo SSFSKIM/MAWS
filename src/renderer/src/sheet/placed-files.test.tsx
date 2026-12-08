@@ -73,6 +73,7 @@ describe('a file placed in the context (E7)', () => {
     const tile = within(context()).getByRole('button', { name: 'Play as built' });
     expect(tile.textContent).toContain('run.mp4');
     expect(tile.textContent).toContain('4 KB');
+    expect(tile.closest('[data-sheet-video]')).not.toBeNull(); // the card's compact frame (the e2e measure it)
     expect(context().querySelector('video')).toBeNull();
     await waitFor(() => expect(asked(host, SHOT.sha256)).toHaveLength(1)); // the picture beside it was read: the card is drawn
     expect(asked(host, RUN.sha256)).toEqual([]);
@@ -428,6 +429,7 @@ describe('a surface with no `file` (E8)', () => {
     card(LOGIN, host);
     const placed = context().querySelector<HTMLElement>(`[data-attached-file="${RUN.sha256}"]`)!;
     expect(placed.querySelector('[data-attached-cannot]')!.textContent).toBe(`run.mp4${SHEET_WORDS.files.cannotShow}`);
+    expect(placed.closest('[data-sheet-video]')).toBeNull(); // its name and the sentence, as before: no frame
     expect(context().querySelector('button[aria-label^="Play"], video')).toBeNull();
     fireEvent.click(document.querySelector(`[data-sheet-reference="${OTHER.sha256}"] button`)!);
     const row = document.querySelector<HTMLElement>(`[data-sheet-reference="${OTHER.sha256}"]`)!;

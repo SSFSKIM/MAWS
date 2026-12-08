@@ -81,6 +81,10 @@ test('a picture placed in the context is drawn in the text from a blob: address 
   // the recording: a tile, nothing of it asked for before its press
   const tile = context(page).getByRole('button', { name: `Play ${PLACED.recording}` });
   await expect(tile).toContainText('run.webm');
+  // compact (the owner's ruling, "Compact, own size"): at most 320 px wide, 16:9
+  const box = (await tile.boundingBox())!;
+  expect(box.width).toBeLessThanOrEqual(320);
+  expect(box.width / box.height).toBeCloseTo(16 / 9, 1);
   await page.waitForTimeout(500); // a read the page would make for a file it drew
   expect(asked.filter((entry) => entry.query.startsWith('?video='))).toEqual([]);
   await tile.click();
@@ -89,6 +93,11 @@ test('a picture placed in the context is drawn in the text from a blob: address 
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState), { timeout: 10_000, message: 'the recording decoded' }).toBeGreaterThanOrEqual(2);
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000, message: 'the recording plays' }).toBeGreaterThan(0);
   expect(asked.filter((entry) => entry.query.startsWith('?video='))).toEqual([{ query: `?video=${SHEET_MEDIA.webm.id}`, authorized: true }]);
+  // playing at its own size: the recording's natural width (160 px, narrower than the card), its aspect kept
+  const drawn = await video.evaluate((element: HTMLVideoElement) => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height, natural: element.videoWidth, naturalHeight: element.videoHeight }));
+  expect(drawn.natural).toBe(160);
+  expect(Math.abs(drawn.width - drawn.natural)).toBeLessThanOrEqual(1);
+  expect(drawn.width / drawn.height).toBeCloseTo(drawn.natural / drawn.naturalHeight, 1);
 
   // the player's one source is the one address the page made of the recording's bytes, typed as stored
   const source = await video.evaluate((element: HTMLVideoElement) => ({ src: element.getAttribute('src'), current: element.currentSrc, sources: element.querySelectorAll('source').length }));

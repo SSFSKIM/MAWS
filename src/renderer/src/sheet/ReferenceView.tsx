@@ -21,6 +21,7 @@ import { SHEET_WORDS } from './copy';
 import { attachedOf, useSheetFiles } from './files';
 import type { SheetHost } from './host';
 import { Chevron, OpenIcon } from './icons';
+import { VideoFrame } from './VideoFrame';
 
 export interface ReferenceViewProps {
   session: string;
@@ -90,6 +91,7 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
     onOpenChange?.(!open);
   };
   const range = reference.kind === 'video' ? null : rangeOf(reference);
+  const file = part === null ? null : <AttachedFile key={generation} file={attachedOf(reference, part, idOf(reference.sha256))} host={fileHost} as="placed" {...(!video && { alt: reference.path })} words={SHEET_WORDS.files} />;
   const startLine = reference.kind === 'text' ? reference.startLine : null;
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-sheet-reference={reference.sha256}>
@@ -117,7 +119,11 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
       {open &&
         (part !== null ? (
           <div className="pl-[18px]" data-reference-body={video ? 'video' : 'image'}>
-            <AttachedFile key={generation} file={attachedOf(reference, part, idOf(reference.sha256))} host={fileHost} as="placed" {...(!video && { alt: reference.path })} words={SHEET_WORDS.files} />
+            {video && fileHost !== null ? (
+              <VideoFrame>{file}</VideoFrame>
+            ) : (
+              file
+            )}
           </div>
         ) : reference.kind === 'video' ? null : (
           <Body body={body} reference={reference} />

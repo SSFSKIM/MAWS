@@ -3132,12 +3132,21 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const tile = context.getByRole('button', { name: `Play ${PLACED.recording}` });
     await expect(tile).toContainText('run.mp4');
     await expect(context.locator('video')).toHaveCount(0);
+    // compact before its press (the owner's ruling, "Compact, own size"): at most 320 px wide, 16:9
+    const box = (await tile.boundingBox())!;
+    expect(box.width).toBeLessThanOrEqual(320);
+    expect(box.width / box.height).toBeCloseTo(16 / 9, 1);
     await tile.click();
     const video = context.locator('video');
     await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
     expect(await video.evaluate((element: HTMLVideoElement) => element.querySelectorAll('source').length)).toBe(0);
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState), { timeout: 10_000, message: 'the recording decoded' }).toBeGreaterThanOrEqual(2);
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000, message: 'the recording plays' }).toBeGreaterThan(0);
+    // playing at its own size: the recording's natural width (160 px, narrower than the card), its aspect kept
+    const drawn = await video.evaluate((element: HTMLVideoElement) => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height, natural: element.videoWidth, naturalHeight: element.videoHeight }));
+    expect(drawn.natural).toBe(160);
+    expect(Math.abs(drawn.width - drawn.natural)).toBeLessThanOrEqual(1);
+    expect(drawn.width / drawn.height).toBeCloseTo(drawn.natural / drawn.naturalHeight, 1);
     // the row's recording, opened and pressed, plays in the row
     await rows.getByRole('button').first().click();
     await rows.getByRole('button', { name: 'Play run.webm' }).click();
