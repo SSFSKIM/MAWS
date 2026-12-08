@@ -3037,6 +3037,44 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
+  // MAWS issue 1123 (C9's E11): the sheet in place, on the Overview's card, tells its card whether it is on screen, as the
+  // side sheet does. Under the switches Playwright's Electron loader adds, a hidden or minimized window's document may
+  // still read visible (e2e/support/connector-scene.ts), so the case gives the document the hiding Chromium gives it: its
+  // `hidden` and its `visibilitychange`.
+  test('the question sheet’s in-place card: its HTML preview on the Overview stops while the window is hidden, and is made again under a new token when it shows (#1123)', async () => {
+    test.setTimeout(120_000);
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    const { page } = c;
+    await wideWindows(c);
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions: [settingsQuestion(1)], nextId: 2 }));
+    await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await c.maws.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('tab.overview')?.click());
+    const overview = main(page).getByRole('dialog', { name: 'Overview' });
+    const card = overview.locator(`[data-card="${await addressed(page, c.appId)}"] [data-sheet-in-place] [data-sheet-question="q1"]`);
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await card.getByRole('button', { expanded: false }).first().click(); // the compact card, folded to its line, opened
+    const frame = card.locator('[data-sheet-preview] iframe');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+    const first = await frame.getAttribute('src');
+    const hide = (hidden: boolean) =>
+      page.evaluate((hidden) => {
+        if (hidden) Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        else delete (document as { hidden?: unknown }).hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, hidden);
+    await hide(true);
+    await expect(frame, 'no frame while the window is hidden').toHaveCount(0, { timeout: 10_000 });
+    await expect(card.locator('[data-sheet-preview]'), 'the preview’s place kept').toHaveAttribute('data-sheet-preview', 'Sidebar');
+    await hide(false);
+    await expect(frame).toHaveCount(1, { timeout: 10_000 });
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame).not.toHaveAttribute('src', first!);
+    await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
   test('the question sheet’s HTML preview, the seal from a card: the frame reaches the public web over https and nothing of the app; its loopback fetch is refused by main and its plain http by its policy; one press on a web link opens it once in the browser, and the other links, an unasked post and a second post after the press open nothing (C9: L3, L5)', async () => {
     test.skip(Boolean(process.env.MAWS_E2E_EXECUTABLE), 'its main hook is a requireFirst, which a packaged app.asar cannot load; the unpackaged sets run it');
     test.setTimeout(150_000);
