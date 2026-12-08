@@ -136,8 +136,8 @@ test('the signed-in page asks nothing of any origin but its own, and runs under 
     const violations = await watched(page);
     await page.reload();
     await expect(page.locator('[data-fleet-shell]')).toBeVisible({ timeout: 15_000 });
-    // Tasks drawn: the board of the Macs places.spec.ts listed, or the line that none serves the store
-    await expect(page.locator('[data-fleet-tasks], [data-testid="no-macs"]').first()).toBeVisible();
+    // the fleet drawn at the landing (FV4's G2): the first channel's page wide, else Unchanneled
+    await expect(page.locator('[data-fleet-channel-page], [data-fleet-unchanneled]').first()).toBeVisible();
     await page.waitForLoadState('networkidle');
     expect(await violations()).toEqual([]);
     expect(asked.some((url) => url === 'wss://site.test/api/store/socket')).toBe(true);
@@ -197,7 +197,7 @@ test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390
     const { page } = phone;
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     const foot = page.locator('[data-fleet-foot] a');
-    await expect(foot).toHaveText(['Tasks', 'Questions']);
+    await expect(foot).toHaveText([/^Channels$/, /^Questions\d*$/, /^Tasks\d*$/, /^Messages\d*$/]); // R35's order, each with its number where it has one
     for (const box of await foot.evaluateAll((links) => links.map((a) => a.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
     expect(await page.getByRole('button', { name: 'Menu' }).evaluate((b) => b.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
     // Inside a record the foot bar hides, and the bar's way back serves.

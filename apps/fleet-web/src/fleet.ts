@@ -25,6 +25,10 @@ import { PlacesState } from './places/state';
 import { pressing, type Pressing } from './store/press';
 import { closeShown, memoryPushMarks, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
 import { memoryGrants, type GrantStore } from './sw/grant';
+import { keepBadge, type BadgeKeeper } from './push/badge';
+
+/** A browser with no push pieces sets no badge. */
+const NO_BADGE: Pick<PushEnv, 'drawing' | 'setBadge'> = { drawing: (work) => work(), setBadge: async () => {} };
 
 export type Failure = 'signed-out' | 'not-a-member' | 'unavailable' | 'refused' | 'site';
 
@@ -232,7 +236,11 @@ export class FleetController {
     }
     switch (atStart.kind) {
       case 'signed-in': {
-        const copy = new LiveCopy(ready.client, { ended: () => this.#lost('ended'), log: this.deps.log });
+        // The badge is read again when the copy hears anything (FV4's G4): bound to this copy's life, and to the
+        // retirement epoch this session began in once whatever retirement its start began has settled
+        let badge: BadgeKeeper | null = null;
+        const copy = new LiveCopy(ready.client, { ended: () => this.#lost('ended'), heard: () => badge?.read(), log: this.deps.log });
+        badge = keepBadge({ client: ready.client, env: this.deps.push ?? NO_BADGE, grants: this.#grants, live: copy.live, before: this.#pushRetired, log: this.deps.log });
         const acts = pressing({ client: ready.client, session: atStart.session, copy });
         // Goes with the copy: when it stops, what the places keep is dropped.
         const places = new PlacesState({ copy, acts, client: ready.client, frameOrigin: ready.site.frames });

@@ -19,6 +19,7 @@ import {
   isStoreRecordsReadAnswer,
   isStoreSession,
   isStoreStreamRead,
+  isStoreWaiting,
   STORE_MEMBER_PATHS,
   storeCancelPath,
   storeFilePath,
@@ -43,6 +44,7 @@ import {
   type StoreSession,
   type StoreSessionCall,
   type StoreStreamRead,
+  type StoreWaiting,
 } from 'org-protocol';
 import { PUSH_KEY_PATH, type PushKey } from 'desk-hub/protocol';
 
@@ -168,6 +170,11 @@ export class StoreClient {
 
   stream(ref: string, at: { kind: string; project: string; writer: string; after: number }): Promise<StoreStreamRead> {
     return this.#call(storeStreamPath(ref, at), {}, isStoreStreamRead);
+  }
+
+  /** The member's own count, what a push to them would carry now (H5's MS14): the icon's badge. */
+  waiting(): Promise<StoreWaiting> {
+    return this.#call(STORE_MEMBER_PATHS.waiting, {}, isStoreWaiting);
   }
 
   mark(ref: string, call: StoreMarkCall): Promise<StoreMark> {
