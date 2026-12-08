@@ -106,8 +106,9 @@ export const SHEET_WORDS = {
     appliedUpdating: (mac: string) => `Applied on ${mac} · updating`, // own (KS11): an applied line the copy does not show yet
     updatingFrom: (mac: string) => `Updating from ${mac}`, // own (KS11): a hidden row whose dismissal has a verdict the copy does not show yet
     notKnown: 'The connection dropped, so it is not known whether this was sent. Sending again is safe.', // KS6, ux-wave's, as the board's
-    // own: a Send whose call this page no longer has (a reload while it was out); its press, if it arrived, shows on its card
-    lost: 'this page lost track of it. If it arrived, its card says so.',
+    // the owner's (2026-12-07): a Send whose call this page no longer has (a reload while it was out), drawn whole and not as
+    // "Not sent", since it may have arrived; its press, if it did, shows on its card
+    lost: 'This page lost track of it, so it is not known whether it was sent. If it arrived, its card will say so.',
     // own (M4; the composite's writer's 9): a Take back of a waiting Send of several answers cancels the Send whole, which
     // the card says before it does
     takeBackAll: (n: number) => `This was sent with ${plural(n - 1, 'other answer', 'other answers')}, which ${n === 2 ? 'goes' : 'go'} back with it.`,
