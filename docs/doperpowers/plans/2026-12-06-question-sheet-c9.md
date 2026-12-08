@@ -53,7 +53,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-12-07) **Track V.** M5 — the pin at version 6; the model, the reader, the service and the wire carry a video; the two sealed entrances refuse it; the page's route. Track V's first landing. Pinned from doperpowers #795's merge `38c9ce630` (sminos 1.95.0, version 6, digest `78c07a59…70f5`), with the same bytes as the rehearsal's copy. WIRE_MINOR is 82, after B8's 81. `sheet.file` is answered only to main's window bridge. Task review and landing review: their findings fixed; the narrow re-review was clean.
 - [x] (2026-12-07) **Track V.** M6 — the card draws a placed file, with B7's part; the app's host and the page's. Task review: two rounds, its findings fixed. On the composite's holder's ruling, a link to a placed file brings it into view.
 - [x] (2026-12-07) **Track V.** M7 — desk-web and another Mac; the mixes. Rows 22 and 23 were seen beside peer `e2fcc4202`. Row 24 is not run-verified: no gate puts an earlier app on the remote link, and the earlier build's source takes a model carrying `videos`. Row 25's earlier page is read from the source.
-- [x] (2026-12-07) **Track V.** M8 — the pictures and the owner's look; the live run; the track's acceptance. The pictures of §I7 10 to 14 are taken. Both `[c9-video]` scenes passed live on 2026-12-07 at `81e7875bc` (engine 2.1.337, plugin `38c9ce630`) for US$0.0087 together. The branch review (medium) found five P2s, all fixed. The tile is built full width; the owner's look (E19) and the tile question are open at hand-over.
+- [x] (2026-12-07) **Track V.** M8 — the pictures and the owner's look; the live run; the track's acceptance. The pictures of §I7 10 to 14 are taken. Both `[c9-video]` scenes passed live on 2026-12-07 at `81e7875bc` (engine 2.1.337, plugin `38c9ce630`) for US$0.0087 together. The branch review (medium) found five P2s, all fixed. (2026-12-07) The owner ruled the placed video's look: a compact tile before the press, and the recording at its own size when it plays, never scaled up.
 
 ## Words this document adds
 
@@ -701,7 +701,7 @@ What would be done differently:
 **Track V (2026-12-07).** A question's video, which sminos 1.95.0 copies into the record, is carried through the model, the reader, the service and the wire (M5, #1117).
 - **The card:** a Markdown image in the context or a preview places a picture or a video where it is written. It is drawn through B7's part with the card's scoped reads. A video is read and plays only on its press, and a file not placed keeps its row.
 - **desk-web and another Mac:** a video is drawn as its name and the sentence (E8).
-- **The tile:** built full width. The owner's look (E19) and the tile question are open at hand-over.
+- **The tile:** (2026-12-07) The owner ruled the placed video's look: a compact tile before the press, and the recording at its own size when it plays, never scaled up.
 - **Live:** both `[c9-video]` scenes passed on 2026-12-07 at `81e7875bc`, on engine 2.1.337 with plugin `38c9ce630`: US$0.00455 (terminal) and US$0.0041 (MAWS-run). Track V's live spend, with the sminos side's case, is about US$0.0175.
 - **Mixed builds:**
   - Rows 22 and 23 were seen beside the peer `e2fcc4202`.
