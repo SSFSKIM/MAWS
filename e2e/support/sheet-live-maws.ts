@@ -92,11 +92,15 @@ export function mawsScratchRoot(): string {
  * removed (C3's `removeScratch`, which fails the run naming anything that comes back). The app's cleanup ends what
  * names its profile, and an engine names the root only by its plugin and its debug file and works in a project: an
  * engine still exiting, or anything else of the run still running, writes under the root again after it is removed. So
- * every process naming a path under the root or working in it is ended first (processes.ts's `endProfileProcesses`).
+ * before a removal every process naming a path under the root or working in it is ended (processes.ts's
+ * `endProfileProcesses`); a root kept for inspection is left as it is, with whatever works in it. A sweep that fails
+ * does not keep the root from being removed: both are tried, and what failed is thrown together.
  */
 export async function removeMawsScratch(root: string, keep: boolean): Promise<void> {
-  await endProfileProcesses(root);
-  await removeScratch(root, keep);
+  const failed: string[] = [];
+  if (!keep) await endProfileProcesses(root).catch((error: unknown) => failed.push(`its processes: ${String(error)}`));
+  await removeScratch(root, keep).catch((error: unknown) => failed.push(String(error)));
+  if (failed.length > 0) throw new Error(`the scratch root ${root}: ${failed.join('; ')}`);
 }
 
 export function writeMawsScratch(cfg: MawsLiveConfig, root: string): MawsScratch {

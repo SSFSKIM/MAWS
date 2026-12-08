@@ -319,9 +319,10 @@ const test = base.extend<{ w: World }, { worldW: World }>({
           },
         };
         world = w;
-        log('setup', { ok: true, admissionLoad: loadavg().map((n) => n.toFixed(2)), engine: versionOf(cfg.engine), sminos: pluginVersion(s.plugins.main), sminosOld: pluginVersion(s.plugins.old), root: '<scratch>' });
         let unkept: unknown = null;
         try {
+          // within the teardown's reach: a setup that fails once the app runs ends it before the root is removed
+          log('setup', { ok: true, admissionLoad: loadavg().map((n) => n.toFixed(2)), engine: versionOf(cfg.engine), sminos: pluginVersion(s.plugins.main), sminosOld: pluginVersion(s.plugins.old), root: '<scratch>' });
           await use(w);
         } finally {
           // the evidence before anything ends; a run whose evidence cannot be written fails, after its cleanup
