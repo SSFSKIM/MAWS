@@ -11,7 +11,7 @@ import { revokedDevice } from '../../desk-hub/test/support/org';
 import { TestOrg } from '../../desk-hub/test/support/rl1';
 import { StoreMachine, streamRecord, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
-import { FleetController, type FleetView } from '../src/fleet';
+import { FleetController, type FleetDeps, type FleetView, type LeaveNote } from '../src/fleet';
 import { memoryDeviceStore, type DeviceStore } from '../src/session/device';
 import { memorySessionStore, type SessionStore } from '../src/session/sign-in';
 import { StoreClient, type Lost, type StoreTransport } from '../src/store/client';
@@ -44,9 +44,11 @@ afterAll(async () => {
 type Page = { controller: FleetController; browser: SuiteBrowser; sessions: SessionStore; devices: DeviceStore; certified: PressCertificate[]; logged: string[]; reloads: number };
 
 /** The page in `browser`, for `member` (whose software passkey answers the sign-in), over the stores given or fresh ones. */
-function page(browser: SuiteBrowser, member: StoreMember, stores: { sessions?: SessionStore; devices?: DeviceStore; transport?: StoreTransport } = {}): Page {
+function page(browser: SuiteBrowser, member: StoreMember, stores: { sessions?: SessionStore; devices?: DeviceStore; transport?: StoreTransport } & Pick<FleetDeps, 'leave' | 'left'> = {}): Page {
   const made: Page = { controller: null!, browser, sessions: stores.sessions ?? memorySessionStore(), devices: stores.devices ?? memoryDeviceStore(), certified: [], logged: [], reloads: 0 };
   made.controller = new FleetController({
+    leave: stores.leave,
+    left: stores.left,
     transport: stores.transport ?? browser.transport,
     sessions: made.sessions,
     devices: made.devices,
@@ -283,6 +285,76 @@ describe('a session never outlives the browser’s record of it', () => {
       expect(await devices.load(ORG), why).toMatchObject({ deviceId: owner.browser.device.id, state: { kind: 'listed' } });
       await until(() => gate.pairing.view().loaded, 'the gate');
       expect(gate.pairing.view().record?.state).toEqual({ kind: 'listed' });
+    }
+  });
+});
+
+describe('a page that drew the store, leaving its signed-in state', () => {
+  it('replaces its document at a sign-out the hub could not take, and the next says it is not ended while the hub is out of reach', async () => {
+    const browser = new SuiteBrowser(hub, owner.email);
+    const stores = { sessions: memorySessionStore(), devices: memoryDeviceStore() };
+    const left: LeaveNote[] = [];
+    const view = await signedIn(page(browser, owner, { ...stores, leave: (note) => void left.push(note) }));
+    await until(() => view.copy.records(machine.ref, 'task').length > 0, 'the task');
+    browser.unreachable = (a) => a.method === 'DELETE';
+    await pages[0]!.signOut();
+    await until(() => left.length > 0, 'the document left');
+    expect(left).toEqual([{ pushNote: false, notEnded: true }]);
+    expect(pages[0]!.view().at).toBe('loading');
+    expect(view.copy.machines()).toEqual([]);
+    // The next document: every route of the store out of reach, the sign-out still owed
+    browser.unreachable = (a) => a.path.startsWith('/api/store/');
+    const next = page(browser, owner, { ...stores, left: left[0] });
+    await next.controller.start();
+    expect(next.controller.view().at).toBe('not-ended');
+    browser.unreachable = null;
+    await next.controller.endAgain();
+    expect(next.controller.view().at).toBe('gate');
+  });
+
+  it('ends a sign-out still owed at the next start, though the record could not be marked as ending and the hub reads the session', async () => {
+    const browser = new SuiteBrowser(hub, owner.email);
+    const kept = memorySessionStore();
+    let refuseSaves = false;
+    const sessions: SessionStore = { load: (o) => kept.load(o), forget: (o) => kept.forget(o), save: (o, r) => (refuseSaves ? Promise.reject(new Error('the write failed')) : kept.save(o, r)) };
+    const stores = { sessions, devices: memoryDeviceStore() };
+    const left: LeaveNote[] = [];
+    await signedIn(page(browser, owner, { ...stores, leave: (note) => void left.push(note) }));
+    const cookie = browser.session!;
+    refuseSaves = true;
+    browser.unreachable = (a) => a.method === 'DELETE';
+    await pages[0]!.signOut();
+    await until(() => left.length > 0, 'the document left');
+    expect(left).toEqual([{ pushNote: false, notEnded: true }]);
+    expect(await kept.load(ORG)).toMatchObject({ confirmed: true });
+    browser.unreachable = null;
+    refuseSaves = false;
+    const next = page(browser, owner, { ...stores, left: left[0] });
+    await next.controller.start();
+    expect(next.controller.view().at).toBe('gate');
+    expect(await owner.browserFetch('/api/store/machines', { cookie })).toMatchObject({ status: 401 });
+  });
+
+  it('replaces its document at a session ended or another identity’s, and the next start reads each again', async () => {
+    const other = await StoreMember.join(org, 'leaving-second@example.com');
+    for (const [why, lose, then] of [
+      ['ended', (b: SuiteBrowser) => owner.browserFetch('/api/store/session', { method: 'DELETE', cookie: b.session! }), 'gate'],
+      ['not-yours', (b: SuiteBrowser) => void (b.as = other.email), 'another-identity'],
+    ] as const) {
+      const browser = new SuiteBrowser(hub, owner.email);
+      const stores = { sessions: memorySessionStore(), devices: memoryDeviceStore() };
+      const left: LeaveNote[] = [];
+      const view = await signedIn(page(browser, owner, { ...stores, leave: (note) => void left.push(note) }));
+      await until(() => view.copy.records(machine.ref, 'task').length > 0, 'the task');
+      await lose(browser);
+      await view.copy.refresh();
+      await until(() => left.length > 0, `the document left at ${why}`);
+      expect(left, why).toEqual([{ pushNote: false, notEnded: false }]);
+      expect(view.copy.machines(), why).toEqual([]);
+      const next = page(browser, owner, { ...stores, left: left[0] });
+      await next.controller.start();
+      expect(next.controller.view().at, why).toBe(then);
+      pages.splice(0).forEach((c) => c.stop());
     }
   });
 });

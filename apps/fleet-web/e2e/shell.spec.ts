@@ -136,7 +136,8 @@ test('the signed-in page asks nothing of any origin but its own, and runs under 
     const violations = await watched(page);
     await page.reload();
     await expect(page.locator('[data-fleet-shell]')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('No Mac shares its tasks and questions with Fleet yet.')).toBeVisible();
+    // Tasks drawn: the board of the Macs places.spec.ts listed, or the line that none serves the store
+    await expect(page.locator('[data-fleet-tasks], [data-testid="no-macs"]').first()).toBeVisible();
     await page.waitForLoadState('networkidle');
     expect(await violations()).toEqual([]);
     expect(asked.some((url) => url === 'wss://site.test/api/store/socket')).toBe(true);
@@ -208,10 +209,15 @@ test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390
     await expect(page.locator('[data-fleet-foot]')).toBeVisible();
     // An input's text is 16 pixels by the shell's rule alone (the field itself says `text-ui`, 13): the gate's, signed
     // out, after the sign-out's confirmation.
+    // The sign-out leaves the document that drew the store for a new one at the page's start (fleet.ts): what this one
+    // marks on its window is gone after it.
+    await page.evaluate(() => void ((window as unknown as { drewTheStore: boolean }).drewTheStore = true));
     await page.getByRole('button', { name: 'Menu' }).click();
     await page.getByRole('menuitem', { name: 'Sign out' }).click();
     await page.getByTestId('sign-out-confirm').getByRole('button', { name: 'Sign out' }).click();
     await expect(page.getByRole('heading', { name: 'Paired' })).toBeVisible();
+    await expect(page).toHaveURL(`${SITE}/`);
+    expect(await page.evaluate(() => (window as unknown as { drewTheStore?: boolean }).drewTheStore ?? false)).toBe(false);
     await page.getByRole('button', { name: 'Forget this pairing' }).click();
     const field = page.getByLabel('Pairing code');
     await expect(field).toBeVisible();

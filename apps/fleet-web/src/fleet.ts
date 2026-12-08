@@ -6,6 +6,12 @@
 // Any `401 no-session` from a route of the store, and the feed's `4403`, leave the signed-in page at once: the copy is
 // emptied before anything else, and what shows instead is read from the `detail` (`not-yours`: another identity's; any
 // other: signed out, the paired device kept). A redirect to Access's sign-in reloads the page once, into Access.
+//
+// A page that has drawn the store never leaves its signed-in state in place where it is given `leave` (the browser's
+// page always is): once a sign-out, an ended session, another identity or a member the org no longer holds has taken it
+// out, and the subscription's retirement (the badge cleared with it) has settled, the document is replaced by a new one
+// at the page's start. What the drawing left in the document's module caches (the components' Markdown among them) goes
+// with it, and the new start reads where the browser stands again; only a `LeaveNote`'s flags cross, nothing of the store.
 import type { CertifiedKey, Passkey, PressCertificate } from 'org-protocol';
 import type { DeviceStore } from './session/device';
 import { HubError, siteHub, type Me, type PairingHub } from './session/hub';
@@ -15,6 +21,7 @@ import type { SiteInfo } from '../worker/site-info';
 import { readSiteInfo } from './site';
 import { AccessEnded, StoreClient, StoreRefused, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
 import { LiveCopy } from './store/copy';
+import { PlacesState } from './places/state';
 import { pressing, type Pressing } from './store/press';
 import { closeShown, memoryPushMarks, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
 import { memoryGrants, type GrantStore } from './sw/grant';
@@ -26,9 +33,14 @@ export type FleetView =
   | { at: 'failed'; reason: Failure }
   /** `pushNote`: a sign-out could not drop this browser's notifications at the hub, so some may still arrive. */
   | { at: 'gate'; me: Me; pairing: PairingController; signingIn: boolean; refusal: SignInError | null; pushNote: boolean }
-  | { at: 'signed-in'; me: Me; session: FleetSession; copy: LiveCopy; acts: Pressing; push: PushController; signingOut: boolean }
+  | { at: 'signed-in'; me: Me; session: FleetSession; copy: LiveCopy; acts: Pressing; places: PlacesState; push: PushController; signingOut: boolean }
   | { at: 'not-ended'; me: Me; trying: boolean }
   | { at: 'another-identity'; me: Me };
+
+/** What crosses the document's replacement (`FleetDeps.leave`): what the state left would have said that the next
+ * start cannot read again. `pushNote`: the gate's note that notifications may still arrive; `notEnded`: a sign-out the
+ * hub could not be reached to take, so a start that cannot reach it either says the session is not ended. */
+export type LeaveNote = { pushNote: boolean; notEnded: boolean };
 
 export type FleetDeps = {
   transport: StoreTransport;
@@ -42,6 +54,11 @@ export type FleetDeps = {
   rpId: string;
   /** A navigation to the page again, which Access takes over when its own session has ended. */
   reload: () => void;
+  /** Replaces the document with a new one at the page's start, `note` carried to it (App.tsx). Not given (the suites),
+   * a signed-in page is left in place. */
+  leave?: (note: LeaveNote) => void;
+  /** The note the document before this one left, for this one's first start. */
+  left?: LeaveNote | null;
   /** The browser's push pieces (none: a browser with no Web Push), and the kinds the page's places name (M5). */
   push?: PushEnv;
   pushKinds?: readonly string[];
@@ -60,9 +77,15 @@ export class FleetController {
   #ready: Ready | null = null;
   #stopped = false;
   #reloaded = false;
+  /** The document is being replaced (`leave`): asked once. Apart from `#reloaded`, which Access's reload may decline. */
+  #replaced = false;
   #unlisten: Array<() => void> = [];
   /** Raised by every boot, so an older one's answer lands nowhere. */
   #boot = 0;
+  /** The store has been drawn in this document: a signed-in state is left by replacing it (`leave`). */
+  #drew = false;
+  /** The note of the document before this one, until the first start has read it. */
+  #left: LeaveNote | null;
 
   /** The retirement of a subscription a start or a loss began: a session's push controller waits for it. */
   #pushRetired: Promise<unknown> = Promise.resolve();
@@ -74,6 +97,7 @@ export class FleetController {
   constructor(private readonly deps: FleetDeps) {
     this.#marks = deps.pushMarks ?? memoryPushMarks();
     this.#grants = deps.pushGrants ?? memoryGrants();
+    this.#left = deps.left ?? null;
   }
 
   view = (): FleetView => this.#view;
@@ -87,6 +111,8 @@ export class FleetController {
   async start(): Promise<void> {
     const boot = ++this.#boot;
     this.#stopped = false;
+    // Kept until a start has read where the session stands: a start that failed before then leaves it for the next
+    const left = this.#left;
     this.#leave();
     this.#set({ at: 'loading' });
     const { transport } = this.deps;
@@ -122,12 +148,23 @@ export class FleetController {
     } catch (error) {
       const reason = error instanceof AccessEnded ? 'signed-out' : error instanceof StoreRefused && error.error === 'not-a-member' ? 'not-a-member' : 'unavailable';
       if (reason === 'not-a-member') this.#retireHeld();
-      if (boot === this.#boot) this.#set({ at: 'failed', reason });
+      if (boot !== this.#boot) return;
+      // The sign-out the document before this one could not get to the hub is still not ended while it is out of reach
+      if (reason === 'unavailable' && left?.notEnded === true) {
+        this.#left = null;
+        this.#ready = ready;
+        return this.#set({ at: 'not-ended', me, trying: false });
+      }
+      this.#set({ at: 'failed', reason });
       return;
     }
     if (boot !== this.#boot) return;
+    this.#left = null;
     this.#ready = ready;
-    await this.#enter(atStart);
+    // A sign-out still owed is made before anything is drawn, though the record could not be marked as ending
+    if (atStart.kind === 'signed-in' && left?.notEnded === true) atStart = await endSession(ready.session);
+    if (boot !== this.#boot) return;
+    await this.#enter(atStart, left?.pushNote ?? false);
   }
 
   /** The sign-in from the gate: the paired passkey where the browser holds its record, any of the member's where not. */
@@ -189,10 +226,16 @@ export class FleetController {
     const ready = this.#ready!;
     const { me } = ready;
     this.#leave();
+    if (atStart.kind !== 'signed-in' && this.#drew && this.deps.leave !== undefined) {
+      if (atStart.kind === 'another-identity') this.#retireHeld();
+      return this.#replaceDocument({ pushNote, notEnded: atStart.kind === 'not-ended' });
+    }
     switch (atStart.kind) {
       case 'signed-in': {
         const copy = new LiveCopy(ready.client, { ended: () => this.#lost('ended'), log: this.deps.log });
         const acts = pressing({ client: ready.client, session: atStart.session, copy });
+        // Goes with the copy: when it stops, what the places keep is dropped.
+        const places = new PlacesState({ copy, acts, client: ready.client, frameOrigin: ready.site.frames });
         // Registered only under a session, at each start of one (D11).
         const push = new PushController({
           env: this.deps.push,
@@ -204,7 +247,8 @@ export class FleetController {
           before: this.#pushRetired,
           log: this.deps.log,
         });
-        this.#set({ at: 'signed-in', me, session: atStart.session, copy, acts, push, signingOut: false });
+        this.#drew = true;
+        this.#set({ at: 'signed-in', me, session: atStart.session, copy, acts, places, push, signingOut: false });
         copy.start();
         void push.start();
         return;
@@ -243,12 +287,15 @@ export class FleetController {
       view.copy.stop();
       view.push.stop();
     }
+    // A sign-out under way owns what follows: its ending's own 401 lands here first, and its retirement and its note
+    // are still to come
+    if (view.at === 'signed-in' && view.signingOut && lost !== 'access') return;
     if (lost === 'access') {
       if (view.at === 'signed-in') this.#set({ at: 'failed', reason: 'signed-out' });
       return this.#accessEnded();
     }
     if (view.at !== 'signed-in' || this.#ready === null) return;
-    if (lost === 'not-a-member') return this.#set({ at: 'failed', reason: 'not-a-member' });
+    if (lost === 'not-a-member') return this.deps.leave === undefined ? this.#set({ at: 'failed', reason: 'not-a-member' }) : void this.#replaceDocument({ pushNote: false, notEnded: false });
     if (lost === 'not-yours') return void this.#enter({ kind: 'another-identity' });
     const ready = this.#ready;
     void ready.session.store
@@ -280,6 +327,16 @@ export class FleetController {
       (this.deps.log ?? defaultLog)('reading the grant', error);
     }
     return this.#retireHeld();
+  }
+
+  /** Leaves the document for a new one at the page's start once the subscription's retirement has settled (D11's order:
+   * the subscription dropped and the badge cleared before anything else), nothing of the store shown meanwhile. */
+  async #replaceDocument(note: LeaveNote): Promise<void> {
+    this.#set({ at: 'loading' });
+    await this.#pushRetired.catch(() => undefined);
+    if (this.#stopped || this.#replaced) return;
+    this.#replaced = true;
+    this.deps.leave!(note);
   }
 
   #accessEnded(): void {
