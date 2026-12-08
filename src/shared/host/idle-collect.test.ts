@@ -170,7 +170,7 @@ describe('the idle collector', () => {
 });
 
 // A process whose idle predicate stays false (clients connected), with a clock of its own and the timers it armed.
-function quietRig(extra: Partial<IdleCollectorOptions> = {}) {
+function quietRig(extra: Partial<IdleCollectorOptions> = {}, logMs = 0 /* how long writing a line takes */) {
   const heap: HeapSize = { used: 20 * MIB, physical: 40 * MIB };
   const queued: (() => void)[] = [];
   const lines: string[] = [];
@@ -179,7 +179,7 @@ function quietRig(extra: Partial<IdleCollectorOptions> = {}) {
   const timers: { at: number; run: () => void; cleared: boolean }[] = [];
   const collect = vi.fn(() => void Object.assign(heap, { used: 5 * MIB, physical: 10 * MIB }));
   const collector = idleCollector({
-    log: (line) => lines.push(line), collect, heap: () => ({ ...heap }), defer: (run) => queued.push(run), now: () => clock, quiet: () => live.quiet,
+    log: (line) => void (lines.push(line), (clock += logMs)), collect, heap: () => ({ ...heap }), defer: (run) => queued.push(run), now: () => clock, quiet: () => live.quiet,
     activity: { settled: () => live.settled },
     io: () => live.io,
     timer: (run, ms) => {
@@ -510,6 +510,38 @@ describe('the diagnosis (log-only, for a process that opts in)', () => {
     }
     expect(lines.length).toBeGreaterThanOrEqual(2);
     expect(lines.length).toBeLessThanOrEqual(3);
+  });
+
+  it('bounds its labels: a safe character set, a length, and a number of them past which the rest share one', () => {
+    const odd = quietRig({ diagnose: {} });
+    odd.collector.work('a name\nidle: collected in 0 ms');
+    odd.collector.work('x'.repeat(200));
+    odd.advance(ACTIVITY_QUIET_MS);
+    expect(odd.lines).toEqual([`idle: a quiet period's collection held off: work open (a name_idle: collected in 0 ms 1, ${'x'.repeat(64)} 1)`]);
+
+    const many = quietRig({ diagnose: {} });
+    for (let n = 0; n < 200; n += 1) many.collector.work(`source ${n}`);
+    many.advance(ACTIVITY_QUIET_MS);
+    expect(many.lines).toEqual(["idle: a quiet period's collection held off: work open (other 136, source 0 1, source 1 1, source 2 1, source 3 1, 60 more)"]);
+  });
+
+  it('arms the quiet period’s deadline before it writes its line, so the writing never moves it', () => {
+    const { collector, collect, lines, advance } = quietRig({ diagnose: { afterMs: 0, everyMs: 0 } }, 5_000);
+    collector.activity('machine.sock');
+    advance(10_000);
+    collector.activity('machine.sock'); // the period now runs out at 40 s
+    advance(ACTIVITY_QUIET_MS); // the clock fires early at 30 s and says so, the line taking 5 s
+    expect(lines[0]).toMatch(/^idle: no collection in 1 min; activity since: machine\.sock 2$/);
+    expect(collect).toHaveBeenCalledOnce(); // at 40 s, not 45
+  });
+
+  it('touches no clock for a process that did not opt in', () => {
+    const now = vi.fn(() => 0);
+    idleCollector({ log: () => {}, quiet: () => true, now });
+    idleCollector({ log: () => {}, quiet: () => false, activity: { settled: () => true }, now, timer: () => () => {} });
+    expect(now).not.toHaveBeenCalled();
+    idleCollector({ log: () => {}, quiet: () => false, activity: { settled: () => true }, diagnose: {}, now, timer: () => () => {} });
+    expect(now).toHaveBeenCalledOnce();
   });
 
   it('says nothing for a process that did not opt in', () => {
