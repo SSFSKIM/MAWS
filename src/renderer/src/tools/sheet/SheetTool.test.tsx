@@ -955,11 +955,11 @@ describe('the host of a session on another machine', () => {
     const offActions = registerTranscriptActions({ openFile });
     try {
       const host = appSheetHost(REMOTE, fake.client);
-      host.openFile!('/Users/studio/work/README.md', 12);
-      host.openFile!('/Users/studio/work/shot.png', null);
+      host.openFile!('/Users/me/work/README.md', 12);
+      host.openFile!('/Users/me/work/shot.png', null);
       expect(openFile.mock.calls).toEqual([
-        ['/Users/studio/work/README.md', 12, REMOTE],
-        ['/Users/studio/work/shot.png', undefined, REMOTE],
+        ['/Users/me/work/README.md', 12, REMOTE],
+        ['/Users/me/work/shot.png', undefined, REMOTE],
       ]);
     } finally {
       offActions();
