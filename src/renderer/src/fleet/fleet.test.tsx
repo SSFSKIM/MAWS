@@ -198,7 +198,7 @@ describe('the inbox', () => {
     expect(calls).toEqual([`mark ${STUDIO} ${W} 3`]);
   });
 
-  it('opens a conversation: read messages folded, a diagram’s fence, math and HTML as text, a file link as its name, a stub in its place, the kept reply', () => {
+  it('opens a conversation: read messages folded, a diagram’s fence and HTML as text, math drawn, a file link as its name, a stub in its place, the kept reply', () => {
     draw(<Inbox channel={null} open={{ machine: STUDIO, session: S(1) }} wide={false} />);
     const first = document.querySelector('[data-fleet-message$="/1"]')!;
     expect(first.hasAttribute('data-fleet-read')).toBe(true);
@@ -208,8 +208,7 @@ describe('the inbox', () => {
     expect(second.querySelector('[data-streamdown="code-block"][data-language="mermaid"]')).not.toBeNull();
     expect(document.querySelector('.transcript-mermaid-diagram, svg[aria-roledescription]')).toBeNull();
     expect(second.querySelector('b')).toBeNull();
-    expect(second.querySelector('.katex, math')).toBeNull(); // no math's markup either (G7)
-    expect(second.textContent).toContain('x^2');
+    expect(second.querySelector('.katex')).not.toBeNull(); // math is drawn: KaTeX's output reaches the page as elements, never as an HTML sink (G7)
     expect(second.textContent).toContain('<b>bold</b>');
     expect(second.querySelector('[data-fleet-file-link]')?.textContent).toBe('the plan');
     expect(second.querySelector('a[href="https://example.test/pr/1"]')).not.toBeNull();

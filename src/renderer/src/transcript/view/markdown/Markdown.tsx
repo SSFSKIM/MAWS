@@ -38,12 +38,6 @@ const OFFSCREEN_PLUGINS = { math, renderers: RENDERERS };
 // a `mermaid` fence is its source, highlighted as any, and nothing of it becomes a diagram's markup
 const CODE_PLUGINS = { code, math };
 const OFFSCREEN_CODE_PLUGINS = { math };
-// A surface that draws no diagram (`diagrams={false}`, Fleet's origin: FV4's G7) draws no math either: KaTeX's output is
-// markup the pipeline parses as HTML, so a formula stays its source text, as a `mermaid` fence stays its code
-const NO_MARKUP = { code, renderers: RENDERERS };
-const OFFSCREEN_NO_MARKUP = { renderers: RENDERERS };
-const NO_MARKUP_CODE = { code };
-const OFFSCREEN_NO_MARKUP_CODE = {};
 
 // The transcript's remark stages with CommonMark's HTML constructs left on (J8's `html: 'constructs'`)
 const KEEPING_HTML = STREAMDOWN_OPTIONS.remarkPlugins.filter((plugin) => plugin !== remarkLiteralHtml);
@@ -56,7 +50,7 @@ export interface MarkdownProps {
   image?: ComponentType<ComponentProps<'img'> & ExtraProps>; // draws every image in place of TranscriptImage; the transcript passes none
   html?: 'constructs'; // the parser keeps CommonMark's HTML block and inline HTML for the caller's `decorate`; the transcript passes none
   cache?: boolean; // the text is finished and will not change: keep its parse (ignored while live, and where `html` is passed)
-  diagrams?: boolean; // false: a closed `mermaid` fence is drawn as code and mermaid is never loaded for it (S19), and no math is drawn (FV4's G7); default on
+  diagrams?: boolean; // false: a closed `mermaid` fence is drawn as code and mermaid is never loaded for it (S19); default on
   fences?: 'code'; // every fence drawn as code, a `mermaid` one among them, never as a diagram; the transcript passes none
 }
 
@@ -85,21 +79,7 @@ export function Markdown({ markdown: text, live, decorate, link, image, html, ca
   // Streamdown's own memo compares `plugins` by identity and not the remark or rehype stages: a caller that reads HTML of
   // its own hands each new `decorate` pair with a `plugins` of its own, so the pass runs again under the same text and
   // nothing below it is remounted. The transcript (no `html`) keeps the shared objects, as it always has.
-  const shown = diagrams
-    ? fences === 'code'
-      ? offscreen
-        ? OFFSCREEN_CODE_PLUGINS
-        : CODE_PLUGINS
-      : offscreen
-        ? OFFSCREEN_PLUGINS
-        : PLUGINS
-    : fences === 'code'
-      ? offscreen
-        ? OFFSCREEN_NO_MARKUP_CODE
-        : NO_MARKUP_CODE
-      : offscreen
-        ? OFFSCREEN_NO_MARKUP
-        : NO_MARKUP;
+  const shown = fences === 'code' ? (offscreen ? OFFSCREEN_CODE_PLUGINS : CODE_PLUGINS) : offscreen ? OFFSCREEN_PLUGINS : PLUGINS;
   const plugins = useMemo(() => (html === 'constructs' && decorate ? { ...shown } : shown), [shown, html, decorate]);
   return (
     <DiagramsContext.Provider value={diagrams}>
