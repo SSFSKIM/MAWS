@@ -17,9 +17,10 @@
 // asynchronous write would be I/O in flight for the idle collector), its `proc` the process's start and its `run` this
 // arming, `<proc>:<n>` (a probe stopped and started again, or a successor that reused the pid, appends to the same file
 // with counters from zero), and serves a request file found
-// then: `<dir>/snapshot-request-<role>` a heap snapshot, `<dir>/profile-request-<role>` 30 s of CPU profile (files, not
-// a signal: the hosts run with --disable-sigusr1). A CPU profile belongs to the probe that started it: a stop or an
-// expiry ends it, and nothing is written once the probe is gone or past its expiry. The directory is the owner's alone:
+// then: `<dir>/snapshot-request-<role>` a heap snapshot, `<dir>/profile-request-<role>` 30 s of CPU profile,
+// `<dir>/memory-request-<role>` a memory reading (files, not a signal: the hosts run with --disable-sigusr1). A CPU
+// profile or a memory reading belongs to the probe that started it: a stop or an expiry ends it, and nothing is written
+// once the probe is gone or past its expiry. The directory is the owner's alone:
 // one the probe makes is 0700, and an existing one is taken only if it is already this user's 0700 directory and not a
 // symlink, else refused untouched; on macOS either is refused if it carries an ACL entry. The switch file is read only
 // as this user's own regular file of a few KiB, never through a symlink and never blocking on a named pipe. Every file
@@ -27,11 +28,22 @@
 // under its name only once whole, never over a file already there; a snapshot or profile the probe stops or expires
 // under is deleted, so a reader never meets a part of one.
 //
+// A memory reading (MAWS #1048: what V8's own statistics count beside the process's footprint, and what its last-resort
+// collection gives back) is three readings, each `process.memoryUsage()` with V8's heap, space and code statistics whole:
+// one before V8's last-resort collection (timed), one right after it, and one MEMORY_LATE_MS later, since V8 releases
+// some pages on a background task; published after the last as `<role>-<pid>-<n>.memory.json`. A request file may hold
+// an id (MEMORY_REQUEST_ID), which names the reading `<role>-<pid>-<n>.<id>.memory.json` and is its body's `request`, so
+// its asker tells its reply from one to an older request, and a probe armed again, its count back at one, publishes
+// beside its earlier readings. Nothing else that forces a collection is served while one is under way: a snapshot
+// request (a snapshot collects first) and another memory request wait for it.
+//
 // mawsd's line adds, about once a minute, the `machine` field: every MAWS process by role with its physical footprint,
 // and the memory pressure (./footprint.ts reads them; this file schedules and publishes).
 //
 // Off, the probe loads nothing it would only need on (acceptance 14's idle bound): `node:perf_hooks` and the global
-// `performance` are asked for when it arms, `node:inspector` when a CPU profile is requested. Builtins, through
+// `performance` are asked for when it arms, `node:inspector` when a CPU profile is requested, `node:vm` when a memory
+// reading is (its collection's gc, made here as ../host/idle-collect.ts makes it: importing that module would bring its
+// `node:vm` to the start of main and the render host, which run no idle collector). Builtins, through
 // process.getBuiltinModule rather than a deferred import(), which the guarded-entry rule refuses for anything but a chunk
 // beside the entry (test/support/guarded-entry.ts).
 import { execFileSync } from 'node:child_process';
@@ -39,7 +51,7 @@ import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lin
 import type { Session } from 'node:inspector';
 import { isAbsolute, join } from 'node:path';
 import type { monitorEventLoopDelay } from 'node:perf_hooks';
-import { getHeapSnapshot } from 'node:v8';
+import { getHeapCodeStatistics, getHeapSnapshot, getHeapSpaceStatistics, getHeapStatistics, setFlagsFromString } from 'node:v8';
 import { gauge, holdProbe, lineField, readProbe, type LoadProbeRole } from './counters';
 import { FOOTPRINT_TOOL, sampleMachine } from './footprint';
 
@@ -50,6 +62,8 @@ export const SWITCH_MAX_AHEAD_MS = 26 * 3_600_000;
 export const PROBE_PERIOD_MS = 5_000;
 export const PROFILE_MS = 30_000;
 export const MACHINE_MS = 60_000;
+export const MEMORY_LATE_MS = 10_000; // a memory reading's last reading, after its collection
+export const MEMORY_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/; // what a memory request's file may hold (its text, trimmed)
 export const SWITCH_MAX_BYTES = 4_096; // the switch file is a line of JSON: anything longer is not one
 
 export interface LoadProbeOptions {
@@ -60,6 +74,8 @@ export interface LoadProbeOptions {
   platform?: NodeJS.Platform; // default process.platform (tests)
   footprintTool?: string; // default FOOTPRINT_TOOL (tests)
   psTool?: string; // the machine reading's start-time reader; default footprint.ts's PS_TOOL (tests)
+  memoryLateMs?: number; // a memory reading's last reading, after its collection; default MEMORY_LATE_MS
+  memoryCollect?: () => void; // a memory reading's collection; default V8's last-resort collection (tests)
 }
 
 interface Config {
@@ -72,6 +88,8 @@ interface Config {
   platform: NodeJS.Platform;
   footprintTool: string;
   psTool?: string;
+  memoryLateMs: number;
+  memoryCollect?: () => void;
 }
 
 interface Capture {
@@ -88,8 +106,9 @@ interface Running {
   loop: LoopHistogram | null;
   release: () => void;
   run: string; // `<process start>:<arming>`, on each line: its counters start from zero with it
-  served: number; // snapshots and profiles written, numbering the next
+  served: number; // artifacts begun, numbering the next
   capture: Capture | null; // the CPU profile under way
+  memory: ReturnType<typeof setTimeout> | null; // the memory reading under way: its last reading's timer
   machineAt: number; // when mawsd's machine reading last started
   machine: unknown; // mawsd's last machine reading, not yet in a line
 }
@@ -128,6 +147,8 @@ export function startLoadProbe(role: LoadProbeRole, options: LoadProbeOptions = 
     platform: options.platform ?? process.platform,
     footprintTool: options.footprintTool ?? FOOTPRINT_TOOL,
     ...(options.psTool !== undefined && { psTool: options.psTool }),
+    memoryLateMs: options.memoryLateMs ?? MEMORY_LATE_MS,
+    ...(options.memoryCollect !== undefined && { memoryCollect: options.memoryCollect }),
   };
   if (!listening) {
     process.on('SIGUSR2', reread);
@@ -167,7 +188,7 @@ function switchHolds(dir: string, until: number | null, now = Date.now()): boole
 
 function readSwitch(profileDir: string | null, now: number): { dir: string; until: number } | null {
   if (profileDir === null) return null;
-  const text = readSwitchText(join(profileDir, SWITCH_FILE));
+  const text = readOwnText(join(profileDir, SWITCH_FILE), SWITCH_MAX_BYTES);
   if (text === null) return null;
   let body: unknown;
   try {
@@ -180,10 +201,10 @@ function readSwitch(profileDir: string | null, now: number): { dir: string; unti
   return until > now && until <= now + SWITCH_MAX_AHEAD_MS ? { dir, until } : null;
 }
 
-// The switch file's text, read only as this user's own regular file of at most SWITCH_MAX_BYTES: opened without following
-// a symlink and without blocking (a named pipe there would otherwise hold the process's start until a writer came), and
-// read with a bound. Null for anything else, or none.
-function readSwitchText(path: string): string | null {
+// A file's text (the switch file's, a memory request's), read only as this user's own regular file of at most `maxBytes`:
+// opened without following a symlink and without blocking (a named pipe there would otherwise hold the process's start
+// until a writer came), and read with a bound. Null for anything else, or none.
+function readOwnText(path: string, maxBytes: number): string | null {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -192,10 +213,10 @@ function readSwitchText(path: string): string | null {
   }
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || (process.getuid !== undefined && stat.uid !== process.getuid()) || stat.size > SWITCH_MAX_BYTES) return null;
-    const buffer = Buffer.alloc(SWITCH_MAX_BYTES + 1);
+    if (!stat.isFile() || (process.getuid !== undefined && stat.uid !== process.getuid()) || stat.size > maxBytes) return null;
+    const buffer = Buffer.alloc(maxBytes + 1);
     const read = readSync(fd, buffer, 0, buffer.length, 0);
-    return read > SWITCH_MAX_BYTES ? null : buffer.subarray(0, read).toString('utf8');
+    return read > maxBytes ? null : buffer.subarray(0, read).toString('utf8');
   } catch {
     return null;
   } finally {
@@ -293,7 +314,7 @@ function start(dir: string, until: number | null, source: Running['source']): vo
   }
   const timer = setInterval(tick, periodMs);
   timer.unref();
-  running = { source, dir, until, fd, timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), run: `${processStart()}:${++armings}`, served: 0, capture: null, machineAt: -Infinity, machine: undefined };
+  running = { source, dir, until, fd, timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), run: `${processStart()}:${++armings}`, served: 0, capture: null, memory: null, machineAt: -Infinity, machine: undefined };
 }
 
 function stopRunning(): void {
@@ -303,6 +324,7 @@ function stopRunning(): void {
   clearInterval(probe.timer);
   probe.loop?.disable();
   endCapture(probe);
+  if (probe.memory !== null) clearTimeout(probe.memory);
   probe.release();
   closeSync(probe.fd);
 }
@@ -362,9 +384,20 @@ const claim = (path: string): boolean => {
   }
 };
 
-function serveRequests(probe: Running, { role, profileMs }: Config): void {
+// A memory request claimed, with the id its file held (null for none, or for anything MEMORY_REQUEST_ID refuses); null
+// when there is none to claim. Read before the claim: the process that removes it serves it.
+function claimMemory(path: string): { id: string | null } | null {
+  if (!existsSync(path)) return null;
+  const text = (readOwnText(path, 256) ?? '').trim();
+  return claim(path) ? { id: MEMORY_REQUEST_ID.test(text) ? text : null } : null;
+}
+
+function serveRequests(probe: Running, { role, profileMs, memoryLateMs, memoryCollect }: Config): void {
   const named = (extension: string) => join(probe.dir, `${role}-${process.pid}-${++probe.served}.${extension}`);
-  if (claim(join(probe.dir, `snapshot-request-${role}`))) snapshot(probe, named('heapsnapshot'));
+  // a memory reading first, and no snapshot while one is under way: a snapshot's own collection would land inside it
+  const asked = probe.memory === null ? claimMemory(join(probe.dir, `memory-request-${role}`)) : null;
+  if (asked !== null) memory(probe, role, asked.id, named(asked.id === null ? 'memory.json' : `${asked.id}.memory.json`), memoryLateMs, memoryCollect);
+  if (probe.memory === null && claim(join(probe.dir, `snapshot-request-${role}`))) snapshot(probe, named('heapsnapshot'));
   if (probe.capture === null && claim(join(probe.dir, `profile-request-${role}`))) profile(probe, named('cpuprofile'), profileMs);
 }
 
@@ -467,6 +500,76 @@ function profile(probe: Running, path: string, length: number): void {
       capture.timer.unref();
     });
   });
+}
+
+type GcExtension = (options: { type: 'major'; execution: 'sync'; flavor: 'last-resort' }) => void;
+let gcExtension: GcExtension | null = null;
+
+// V8's last-resort collection as ../host/idle-collect.ts's lastResortCollect runs it, its gc extension made once (in a
+// fresh context of its own, with --expose-gc on only while that context is created) or a process's own --expose-gc
+// one used. Answers the collection to run: made before a memory reading's first reading, so the extension's own context
+// is in all three.
+function lastResort(): () => void {
+  if (gcExtension === null) {
+    const started = (globalThis as { gc?: GcExtension }).gc;
+    if (typeof started === 'function') gcExtension = started;
+    else {
+      setFlagsFromString('--expose-gc');
+      try {
+        gcExtension = process.getBuiltinModule('node:vm').runInNewContext('gc') as GcExtension;
+      } finally {
+        setFlagsFromString('--no-expose-gc');
+      }
+    }
+  }
+  const gc = gcExtension;
+  return () => gc({ type: 'major', execution: 'sync', flavor: 'last-resort' });
+}
+
+const memoryReading = () => ({ at: Date.now(), memoryUsage: process.memoryUsage(), heap: getHeapStatistics(), spaces: getHeapSpaceStatistics(), code: getHeapCodeStatistics() });
+const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+// A memory reading (see the header), owned by `probe`: its first two readings and the collection between them now, its
+// last `lateMs` later, published then if `probe` is still current. A collection that fails is written as failed, with
+// its reason, between readings taken all the same.
+function memory(probe: Running, role: LoadProbeRole, request: string | null, path: string, lateMs: number, collector?: () => void): void {
+  if (!current(probe)) return;
+  let collect: (() => void) | { failed: string };
+  try {
+    collect = collector ?? lastResort();
+  } catch (error) {
+    collect = { failed: reason(error) };
+  }
+  const before = memoryReading();
+  let collected: { ms: number } | { failed: string };
+  if (typeof collect !== 'function') collected = collect;
+  else {
+    const started = performance.now();
+    try {
+      collect();
+      collected = { ms: Math.round((performance.now() - started) * 100) / 100 };
+    } catch (error) {
+      collected = { failed: reason(error) };
+    }
+  }
+  const after = memoryReading();
+  probe.memory = setTimeout(() => {
+    probe.memory = null;
+    if (!current(probe)) return;
+    const late = memoryReading();
+    const staged = stage(path);
+    if (staged === null) return;
+    const versions = { node: process.versions.node, v8: process.versions.v8, electron: process.versions.electron ?? null };
+    let whole = false;
+    try {
+      writeFileSync(staged.fd, JSON.stringify({ role, pid: process.pid, proc: processStart(), run: probe.run, request, versions, before, collect: collected, after, late }));
+      whole = true;
+    } catch {
+      // unwritable: nothing is published
+    }
+    settle(staged, whole && current(probe));
+  }, lateMs);
+  probe.memory.unref();
 }
 
 // Ends `probe`'s capture (or only `which`, if it is still the one under way): its timer cleared, its session closed.

@@ -47,18 +47,33 @@
 //               the first release and 30 s after it, in a cycle with no heap snapshot, both read from the host that released;
 //               and the engine host's heap owners before and after the second, `QuietFollow` and `Follow` as rows of their
 //               own, both snapshots from that host. A cycle whose engine host changed pid (a restart) is invalid and says so
+//   memory      MAWS #1048, whether mawsd and the engine host give physical memory back (test/support/load-memory.ts):
+//               for each at once, footprint's regions by category, then the probe's memory reading (V8's statistics
+//               around its last-resort collection), the regions again as that reading appears and 60 s later, with the
+//               idle collector's own collections around them from each one's log. Once after the settle, before the first
+//               replay (`fresh`); once after retention (`loaded`: the same processes, unless one was replaced, which the
+//               pid and process start on every step show); once at the end of the follow-release launch. Every step read
+//               is kept, a failed one with a code, and nothing is asserted. memory.json holds numbers and codes alone
+//               (DL-12): footprint's rows summed into fixed buckets (v8, VM tag 255; partitionAlloc, 253; otherAppTags;
+//               malloc; images; other) and the probe's reply as its known numbers. footprint's text, the reply and the
+//               idle collector's lines, whole, go to MEMORY_RAW at the checkout's root, which no upload of the gate's
+//               takes (none reaches past test-results/, playwright-report/ and the build caches) and git ignores (*.log),
+//               for reading on the machine that ran it. It is best-effort: a point whose entries it could not take says
+//               so (`raw`), and the run goes on
 //
 // Only summaries leave: names of classes, functions, counters, phases and processes with sizes, times and counts, never
 // strings, paths or contents (DL-12). Snapshots are deleted as they are read.
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { daemonPaths } from '@shared/daemon/files';
 import { declaredNames } from '../../scripts/heap-owners.mjs';
 import { heapSummary, type HeapSummary } from '../../test/support/heap-summary';
 import { longTasksIn, probeDelta, windowMetrics, type LoadConfig, type StubCounts } from '../../test/support/load';
 import { contrastOf, countsMoved, deliveredDeltas, idleReading, probeCost, stretchValidity, type IdleStretch, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts, type Moved } from '../../test/support/load-diag-math';
 import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/support/load-profile.mjs';
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
+import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
 import { FOLLOW_CLASSES, followRows, footprintAround, ownersHostChange, readThroughAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
@@ -75,6 +90,8 @@ import { sidebarRow } from './sidebar';
 
 const SEC = 1_000;
 const SWITCHES = 20;
+// the memory section's raw text (footprint's, the idle collector's lines): see the header
+const MEMORY_RAW = join(REPO_ROOT, 'load-diag-memory.log');
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
 const role = (scene: Scene, r: SceneSession['role']) => scene.sessions.find((s) => s.role === r)!;
@@ -482,6 +499,29 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
 export async function runDiagnostics(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; out: string; driver: string }): Promise<void> {
   const scene = await launchScene({ config: o.config, root: o.root, label: 'diag', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples.jsonl'), arm: 0, retention: true });
   const write = (name: string, body: unknown) => writeFileSync(join(o.out, `${name}.json`), `${JSON.stringify({ driver: o.driver, ...((body as object) ?? {}) }, null, 2)}\n`);
+  // memory (MAWS #1048): each point written as soon as it is read, so a later failure of the run loses none of them; the
+  // raw text to MEMORY_RAW alone, begun afresh at the run's first entry, inside the scene's guard (a write that fails is
+  // said in the point's `raw` by memoryPoint, and stops nothing)
+  const memory: MemoryPoint[] = [];
+  let rawBegun = false;
+  const raw = (entry: string) => {
+    if (!rawBegun) {
+      writeFileSync(MEMORY_RAW, `# the load diagnostics' memory section, raw: driver ${o.driver}, begun ${new Date().toISOString()}\n`);
+      rawBegun = true;
+    }
+    appendFileSync(MEMORY_RAW, entry);
+  };
+  const memoryAt = async (of: Scene, point: string, launch: string) => {
+    const mawsdLog = daemonPaths(of.userData).log;
+    const hostLog = join(of.userData, 'supervisor', 'host.log');
+    memory.push(await memoryPoint({ point, launch, probeDir: of.probeDir, logs: { mawsd: [`${mawsdLog}.1`, mawsdLog], 'engine-host': [`${hostLog}.1`, hostLog] }, raw }));
+    write('memory', {
+      unit: 'bytes; at, startedAt, endedAt, requestedAt, start: ms since the epoch (start, a process\'s, in whole seconds); ms: milliseconds',
+      command: `footprint ${regionArgs(0).slice(0, -1).join(' ')} <pid>`,
+      steps: `per role: before, its regions; request, the probe's memory reading under its id (V8's statistics before, right after and 10 s after its last-resort collection, its known numbers); after, the regions as soon as that reading appeared; late, the regions ${REGION_LATE_MS / 1_000} s after that; idleCollections, the idle collector's own lines from its log, from 120 s before the point to its end, as numbers. A region reading's rows are summed into fixed buckets: v8 (VM tag 255), partitionAlloc (253), otherAppTags (the rest of 240 to 255), malloc, images (the segments of mapped binaries) and other, each with its rows counted; footprint's own names, and every text, are in the raw file on the machine that ran it`,
+      points: memory,
+    });
+  };
   let leftover: unknown;
   let probeOn: IdleStretch | undefined;
   try {
@@ -493,6 +533,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     const all = ['shown', 'background', 'untabbed'] as const;
     // a settle before the first replay, nothing streaming; its outside readings are probeCost's probe-on side (M12)
     probeOn = await idleStretch(scene);
+    await memoryAt(scene, 'fresh', 'diag'); // after the settle, before any replay
 
     // cadence: the shown session alone, then with the two unshown ones
     write('cadence', await contrast(
@@ -657,6 +698,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
       perDelta: { points: perDelta.map((p) => ({ deltas: p.x, heapMiB: round(p.y) })), slope: slope(toBytes(perDelta)) },
       perSession: { points: perSession.map((p) => ({ sessions: p.x, heapMiB: round(p.y) })), slope: slope(toBytes(perSession)) },
     });
+    await memoryAt(scene, 'loaded', 'diag'); // the replays and retention done, in the processes `fresh` read
 
     // prices: each counted form in the checkout, three loops of 20 runs
     const prices = Object.fromEntries(Object.entries(PRICE_FORMS).map(([name, forms]) => [name, priceName(scene.checkout, forms)]));
@@ -706,6 +748,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     await buildLoad(release, o);
     await sleep(60 * SEC); // a settle, as the main launch's
     await followRelease(release, write);
+    await memoryAt(release, 'after-follow-release', 'diag-release');
   } finally {
     leftover = await release.close();
   }

@@ -1,12 +1,13 @@
 // The load probe (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M0, Interfaces §A): off it counts and writes
 // nothing; switched on by the environment or by the profile's switch file it appends one line per period carrying every
-// field of §A; request files make it write a heap snapshot or a CPU profile; the switch file's expiry stops it; a running
-// process starts on SIGUSR2; the histograms and the per-second rows hold known sequences.
+// field of §A; request files make it write a heap snapshot, a CPU profile or a memory reading; the switch file's expiry
+// stops it; a running process starts on SIGUSR2; the histograms and the per-second rows hold known sequences.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { PassThrough, type Readable } from 'node:stream';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getHeapCodeStatistics, getHeapSpaceStatistics, getHeapStatistics } from 'node:v8';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { machineProcesses, machineReading, parseStarts } from './footprint';
 import { aclListed, appProcesses, bucketOf, extensionPids, collectCounts, count, gauge, lineEntry, lineField, observe, observePerSecond, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
@@ -97,21 +98,26 @@ describe('switched off', () => {
     stop();
   });
 
-  // Acceptance 14: an idle process whose probe is off loads neither builtin; arming asks for node:perf_hooks, and only a
-  // requested CPU profile for node:inspector
-  it('asks for node:perf_hooks only once it arms, and node:inspector only for a CPU profile', async () => {
+  // Acceptance 14: an idle process whose probe is off loads none of these builtins; arming asks for node:perf_hooks, only
+  // a requested CPU profile for node:inspector, and only a requested memory reading for node:vm (its collection's gc;
+  // the first memory reading in this file, so the gc is made here)
+  it('asks for node:perf_hooks only once it arms, node:inspector only for a CPU profile, node:vm only for a memory reading', async () => {
     const asked = vi.spyOn(process, 'getBuiltinModule');
-    const builtins = () => asked.mock.calls.map(([id]) => id).filter((id) => id === 'node:perf_hooks' || id === 'node:inspector');
+    const builtins = () => asked.mock.calls.map(([id]) => id).filter((id) => id === 'node:perf_hooks' || id === 'node:inspector' || id === 'node:vm');
     try {
-      startLoadProbe('pty-host', { env: env(), profileMs: 100 });
+      startLoadProbe('pty-host', { env: env(), profileMs: 100, memoryLateMs: 50 });
       process.emit('SIGUSR2', 'SIGUSR2'); // a signal with no switch file changes nothing
       expect(builtins()).toEqual([]);
-      startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), profileMs: 100 });
+      startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), profileMs: 100, memoryLateMs: 50 });
       expect(probing()).toBe(true);
       expect(builtins()).toEqual(['node:perf_hooks']);
       writeFileSync(join(out, 'profile-request-pty-host'), '');
       await vi.waitFor(() => expect(readdirSync(out).some((name) => name.endsWith('.cpuprofile'))).toBe(true), { timeout: 10_000, interval: 50 });
       expect(builtins()).toEqual(['node:perf_hooks', 'node:inspector']);
+      writeFileSync(join(out, 'memory-request-pty-host'), '');
+      await vi.waitFor(() => expect(readdirSync(out).some((name) => name.endsWith('.memory.json'))).toBe(true), { timeout: 10_000, interval: 20 });
+      // a process started with --expose-gc has a gc of its own to use, and asks for nothing
+      expect(builtins()).toEqual(['node:perf_hooks', 'node:inspector', ...(typeof (globalThis as { gc?: unknown }).gc === 'function' ? [] : ['node:vm'])]);
     } finally {
       asked.mockRestore();
     }
@@ -366,6 +372,101 @@ describe('a started probe', () => {
     await vi.waitFor(() => expect(probing()).toBe(false), { timeout: 3_000 });
     await new Promise((resolve) => setTimeout(resolve, 800));
     expect(readdirSync(out).filter((name) => name.includes('.cpuprofile'))).toEqual([]);
+  });
+});
+
+// MAWS #1048: what V8's own statistics count beside the process's footprint, and what its last-resort collection gives back
+describe('a memory reading', () => {
+  type Reading = { at: number; memoryUsage: Record<string, number>; heap: Record<string, number>; spaces: { space_name: string }[]; code: Record<string, number> };
+  type Memory = { role: string; pid: number; proc: number; run: string; request: string | null; versions: Record<string, unknown>; before: Reading; collect: { ms: number } | { failed: string }; after: Reading; late: Reading };
+  const memoryFiles = () => readdirSync(out).filter((name) => name.endsWith('.memory.json')).sort();
+  const memoryOf = (name: string) => JSON.parse(readFileSync(join(out, name), 'utf8')) as Memory;
+
+  it('is published as <role>-<pid>-<n>.memory.json: a reading, the last-resort collection timed, a reading right after it and one later, V8\'s statistics whole', async () => {
+    // garbage the collection has to take: held until the probe's period builds its line, then dropped, so it is in the
+    // heap at the first reading and gone at the second
+    let garbage: unknown[] | null = Array.from({ length: 64 }, () => Array.from({ length: 4_096 }, (_, i) => ({ i, s: `x${i}` })));
+    lineField('test.garbage', () => void (garbage = null));
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 300 });
+    writeFileSync(join(out, 'memory-request-pty-host'), '');
+    writeFileSync(join(out, 'memory-request-mawsd'), ''); // another role's: left for it
+    const name = `pty-host-${process.pid}-1.memory.json`;
+    await vi.waitFor(() => expect(readdirSync(out)).toContain(name), { timeout: 5_000, interval: 20 });
+    const body = memoryOf(name);
+    const reading = { at: expect.any(Number), memoryUsage: { rss: expect.any(Number), heapTotal: expect.any(Number), heapUsed: expect.any(Number), external: expect.any(Number), arrayBuffers: expect.any(Number) } };
+    expect(body).toMatchObject({ role: 'pty-host', pid: process.pid, proc: Math.round(performance.timeOrigin), run: expect.stringMatching(/^\d+:\d+$/), versions: { node: process.versions.node, v8: process.versions.v8 }, before: reading, collect: { ms: expect.any(Number) }, after: reading, late: reading });
+    for (const r of [body.before, body.after, body.late]) {
+      expect(Object.keys(r.heap).sort()).toEqual(Object.keys(getHeapStatistics()).sort());
+      expect(Object.keys(r.code).sort()).toEqual(Object.keys(getHeapCodeStatistics()).sort());
+      expect(r.spaces.map((s) => s.space_name)).toEqual(getHeapSpaceStatistics().map((s) => s.space_name));
+    }
+    expect(garbage).toBeNull();
+    expect(body.before.heap.used_heap_size! - body.after.heap.used_heap_size!).toBeGreaterThan(8 * 1_048_576); // collected between the two
+    expect(body.before.at).toBeLessThanOrEqual(body.after.at);
+    expect(body.late.at - body.after.at).toBeGreaterThanOrEqual(300);
+    const names = readdirSync(out);
+    expect(names).not.toContain('memory-request-pty-host');
+    expect(names).toContain('memory-request-mawsd');
+    expect(names.filter((n) => n.endsWith('.partial'))).toEqual([]); // staged, then published whole
+    expect(mode(join(out, name))).toBe(0o600);
+  });
+
+  it('says why its collection failed, and keeps its readings', async () => {
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 50, memoryCollect: () => { throw new Error('no gc here'); } });
+    writeFileSync(join(out, 'memory-request-pty-host'), '');
+    await vi.waitFor(() => expect(memoryFiles()).toHaveLength(1), { timeout: 5_000, interval: 20 });
+    const body = memoryOf(memoryFiles()[0]!);
+    expect(body.collect).toEqual({ failed: 'no gc here' });
+    for (const r of [body.before, body.after, body.late]) expect(r.heap.total_physical_size).toEqual(expect.any(Number));
+  });
+
+  it('holds a snapshot request, and another memory request, while one is under way: no other forced collection lands inside it', async () => {
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 600 });
+    writeFileSync(join(out, 'memory-request-pty-host'), '');
+    await vi.waitFor(() => expect(existsSync(join(out, 'memory-request-pty-host'))).toBe(false), { timeout: 3_000, interval: 10 }); // claimed
+    writeFileSync(join(out, 'snapshot-request-pty-host'), '');
+    writeFileSync(join(out, 'memory-request-pty-host'), '');
+    await new Promise((resolve) => setTimeout(resolve, 200)); // periods of 40 ms pass with the first under way
+    expect(readdirSync(out)).toEqual(expect.arrayContaining(['snapshot-request-pty-host', 'memory-request-pty-host']));
+    expect(memoryFiles()).toEqual([]);
+    await vi.waitFor(() => {
+      expect(memoryFiles()).toEqual([`pty-host-${process.pid}-1.memory.json`, `pty-host-${process.pid}-2.memory.json`]);
+      expect(readdirSync(out)).toContain(`pty-host-${process.pid}-3.heapsnapshot`); // served once the second was written
+    }, { timeout: 20_000, interval: 50 });
+  });
+
+  it('one the probe stops under, before its last reading, is never written', async () => {
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 400 });
+    writeFileSync(join(out, 'memory-request-pty-host'), '');
+    await vi.waitFor(() => expect(existsSync(join(out, 'memory-request-pty-host'))).toBe(false), { timeout: 3_000, interval: 10 }); // claimed: under way
+    stopLoadProbe();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(readdirSync(out).filter((name) => name.includes('.memory.json'))).toEqual([]);
+  });
+
+  // review of MAWS #1048's diagnostic: an asker tells its reply from an older request's by the id its request carries,
+  // and a probe armed again, its count back at one, still publishes beside its earlier readings
+  it('carries the id its request held, in its name and its body; a probe armed again still publishes', async () => {
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 50 });
+    writeFileSync(join(out, 'memory-request-pty-host'), 'r-a_1\n');
+    const first = `pty-host-${process.pid}-1.r-a_1.memory.json`;
+    await vi.waitFor(() => expect(memoryFiles()).toEqual([first]), { timeout: 5_000, interval: 20 });
+    expect(memoryOf(first)).toMatchObject({ request: 'r-a_1', pid: process.pid });
+    stopLoadProbe();
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 50 });
+    writeFileSync(join(out, 'memory-request-pty-host'), 'r-b');
+    await vi.waitFor(() => expect(memoryFiles()).toEqual([first, `pty-host-${process.pid}-1.r-b.memory.json`]), { timeout: 5_000, interval: 20 });
+    expect(memoryOf(`pty-host-${process.pid}-1.r-b.memory.json`).request).toBe('r-b');
+  });
+
+  it('serves a request with no usable id unnamed: none, a path, or one too long', async () => {
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }), memoryLateMs: 20 });
+    for (const [n, body] of ['', '../x', 'a'.repeat(65)].entries()) {
+      writeFileSync(join(out, 'memory-request-pty-host'), body);
+      const name = `pty-host-${process.pid}-${n + 1}.memory.json`;
+      await vi.waitFor(() => expect(memoryFiles()).toContain(name), { timeout: 5_000, interval: 20 });
+      expect(memoryOf(name).request).toBeNull();
+    }
   });
 });
 
