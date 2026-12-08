@@ -27,3 +27,17 @@ export function boardParts(copy: Pick<StoreCopy, 'records' | 'presses'>, machine
     };
   });
 }
+
+/**
+ * The parts cut to a channel's present member sessions (FV4's G2): each board's tasks those a member session asked,
+ * open and closed alike, and nothing else of a machine with no member. The board's components are handed the cut parts
+ * and draw them as any.
+ */
+export function cutBoardParts(parts: readonly BoardPart[], sessions: ReadonlyMap<string, ReadonlySet<string>>): BoardPart[] {
+  return parts.map((part) => {
+    const members = sessions.get(part.machine.ref) ?? new Set<string>();
+    const cut = (read: BoardPart['board']): BoardPart['board'] =>
+      read === null || !read.ok ? read : { ...read, board: { ...read.board, tasks: read.board.tasks.filter((task) => task.askers.some((asker) => members.has(asker.session))) } };
+    return { ...part, board: cut(part.board), closed: cut(part.closed), stubs: [] };
+  });
+}

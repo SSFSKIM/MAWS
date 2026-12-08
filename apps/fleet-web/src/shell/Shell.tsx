@@ -6,28 +6,31 @@
 // narrow, a bar at the foot does, hidden inside a record, where the top bar's way back serves. The notifications' ask is
 // a row shown once at the top of the first place's list. Both bars are padded by the safe area's insets, for the
 // installed app; one breakpoint, on the window (`SHELL_WIDE_PX`).
+//
+// FV4 (docs/doperpowers/specs/2026-12-06-fleet-view-fv4-fleet-and-inbox-design.md, G2 to G4): the places in R35's order,
+// each with its number (R36, none at zero); wide, the sidebar lists Questions, Tasks and Messages above the channels
+// (Fleet View's package), with a Mac behind said once at its foot. The trail names the channel or the thread, and its way
+// back is where the entry was reached from where a lead said so (G3). A channel's page is a list: the foot bar stays.
 import { AlertDialog, DropdownMenu } from 'radix-ui';
 import { useState, useSyncExternalStore } from 'react';
+import { BehindLines, ChannelList, useReadings } from '../../../../src/renderer/src/fleet';
+import { FleetMount } from '../places/fleet/mount';
+import { fleetReading } from '../places/fleet/data';
 import { GLYPH_BUTTON, NamedGlyph } from '../../../../src/renderer/src/ui/glyph';
 import type { PlacesState } from '../places/state';
 import type { PushController, PushState } from '../push/push';
 import type { LiveCopy } from '../store/copy';
+import type { Route } from '../addresses';
 import { ShellContext, type ShellReads } from './context';
 import { NOTIFY, SHELL } from './copy';
 import { MenuIcon } from './icons';
 import { PageLink } from './link';
-import { PLACES, placeOf, SHELL_WIDE_PX, type Place, type RecordContext } from './places';
+import { channelAt, PLACES, placeOf, type Counts, type Place, type RecordContext } from './places';
 import type { Router } from './router';
+import { useWide } from './wide';
 
 export type ShellProps = { router: Router; copy: LiveCopy; places: PlacesState; push: PushController; email: string; signingOut: boolean; onSignOut(): void };
 
-const WIDE = `(min-width: ${SHELL_WIDE_PX}px)`;
-const subscribeWide = (changed: () => void) => {
-  const query = matchMedia(WIDE);
-  query.addEventListener('change', changed);
-  return () => query.removeEventListener('change', changed);
-};
-const isWide = () => matchMedia(WIDE).matches;
 
 const MENU = 'z-50 min-w-56 max-w-[calc(100vw-16px)] rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const MENU_ITEM = 'flex min-h-(--row-h) cursor-default items-center rounded-sm px-2.5 py-1 outline-none select-none pointer-coarse:min-h-11 data-disabled:text-fg-muted data-highlighted:bg-bg-hover';
@@ -102,7 +105,7 @@ function Menu({ email, push, signingOut, onSignOut }: Pick<ShellProps, 'email' |
 
 function Bar({ place, record, copy, ...menu }: { place: Place | null; record: RecordContext | null; copy: LiveCopy } & Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
-  const machineName = record === null ? null : (machines.find((m) => m.ref === record.machine)?.name ?? record.machine);
+  const here = record === null ? null : 'name' in record.here ? record.here.name : (machines.find((m) => m.ref === (record.here as { machine: string }).machine)?.name ?? record.here.machine);
   return (
     <header
       data-fleet-bar=""
@@ -113,15 +116,16 @@ function Bar({ place, record, copy, ...menu }: { place: Place | null; record: Re
         {record !== null && place !== null ? (
           <>
             <PageLink to={record.back} className={QUIET_LINK}>
-              {place.title}
+              {record.backTitle}
             </PageLink>
             <span aria-hidden className="flex-none text-fg-faint">
               /
             </span>
-            <span className="min-w-0 truncate text-fg">{machineName}</span>
+            <span className="min-w-0 truncate text-fg">{here}</span>
           </>
         ) : (
-          <span>{place?.title ?? SHELL.elsewhere.heading}</span>
+          // No trail at a place's root (ux-wave): the foot bar and the sidebar say which place
+          place === null && <span>{SHELL.elsewhere.heading}</span>
         )}
       </nav>
       <Menu {...menu} />
@@ -141,24 +145,39 @@ function Band() {
   );
 }
 
-function Sidebar({ current }: { current: Place | null }) {
+/** A place's number (R36): quiet, no colour, none at zero. */
+function Count({ place, counts }: { place: Place; counts: Counts }) {
+  const n = place.count(counts);
+  return n > 0 ? <span data-fleet-count={place.id} className="ml-1.5 text-fg-faint tabular-nums">{n}</span> : null;
+}
+
+/** Wide: Questions, Tasks and Messages, then the channels, and a Mac behind at the foot. */
+function Sidebar({ current, counts, route }: { current: Place | null; counts: Counts; route: Route }) {
   return (
-    <nav aria-label={SHELL.places} data-fleet-sidebar="" className="flex w-(--sidebar-w) flex-none flex-col gap-0.5 border-r border-border p-2">
-      {PLACES.map((place) => (
+    <nav aria-label={SHELL.places} data-fleet-sidebar="" className="flex w-[272px] flex-none flex-col gap-0.5 overflow-y-auto border-r border-border p-2">
+      {PLACES.filter((place) => place !== PLACES[0]).map((place) => (
         <PageLink key={place.id} to={place.address} current={place === current} className={`${PLACE_ROW} h-(--row-h) pointer-coarse:h-11`}>
           {place.title}
+          <span className="ml-auto">
+            <Count place={place} counts={counts} />
+          </span>
         </PageLink>
       ))}
+      <ChannelList compact current={channelAt(route)} />
+      <div className="mt-auto">
+        <BehindLines />
+      </div>
     </nav>
   );
 }
 
-function FootBar({ current }: { current: Place | null }) {
+function FootBar({ current, counts }: { current: Place | null; counts: Counts }) {
   return (
     <nav aria-label={SHELL.places} data-fleet-foot="" className="flex flex-none gap-1 border-t border-border bg-bg px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
       {PLACES.map((place) => (
         <PageLink key={place.id} to={place.address} current={place === current} className={`${PLACE_ROW} h-11 flex-1 justify-center`}>
           {place.title}
+          <Count place={place} counts={counts} />
         </PageLink>
       ))}
     </nav>
@@ -220,9 +239,25 @@ function Elsewhere() {
   );
 }
 
-export function Shell({ router, copy, places, push, ...menu }: ShellProps) {
+export function Shell(props: ShellProps) {
+  const { router, copy, places } = props;
+  const reads: ShellReads = { copy, places, go: router.go };
+  return (
+    <ShellContext.Provider value={reads}>
+      <FleetMount>
+        <Page {...props} />
+      </FleetMount>
+    </ShellContext.Provider>
+  );
+}
+
+function Page({ router, copy, places, push, ...menu }: ShellProps) {
   const route = useSyncExternalStore(router.subscribe, router.route);
-  const wide = useSyncExternalStore(subscribeWide, isWide);
+  const from = useSyncExternalStore(router.subscribe, router.from);
+  const wide = useWide();
+  const machines = useSyncExternalStore(copy.subscribe, copy.machines);
+  const { counts } = fleetReading(copy, machines);
+  const { fleet, inbox } = useReadings();
   const down = useSyncExternalStore(copy.subscribe, copy.feedDown);
   const pushState = useSyncExternalStore(push.subscribe, push.state);
   // Read once, as the shell is drawn: an ask pressed here stays until its outcome is "on" or it is closed.
@@ -231,24 +266,29 @@ export function Shell({ router, copy, places, push, ...menu }: ShellProps) {
   const place = placeOf(route);
   // The list's filter can change beside an open task (the wide board's Mac picker), and the way back follows it
   const taskFilter = useSyncExternalStore(places.subscribe, places.taskFilter);
-  const record = place?.record(route, { taskFilter }) ?? null;
-  const reads: ShellReads = { copy, places, go: router.go };
+  const record =
+    place?.record(route, {
+      taskFilter,
+      from,
+      channelName: (id) => fleet.channels.find((c) => c.id === id)?.name ?? null,
+      conversationName: (machine, session) => inbox.find((c) => c.machine.ref === machine && c.session === session)?.name ?? null,
+    }) ?? null;
   // Gone once a sign-out begins: the notifications it retires are not to be turned on again under it.
   const asking = !menu.signingOut && askOpen && place === PLACES[0] && record === null && (askPressed || pushState.kind === 'off');
   return (
-    <ShellContext.Provider value={reads}>
+    <>
       <div data-fleet-page="" data-fleet-shell={wide ? 'wide' : 'narrow'} data-place={place?.id ?? 'elsewhere'} className="flex h-full flex-col bg-bg text-ui text-fg">
         <Bar place={place} record={record} copy={copy} push={push} {...menu} />
         {down && <Band />}
         <div className="flex min-h-0 flex-1">
-          {wide && <Sidebar current={place} />}
+          {wide && <Sidebar current={place} counts={counts} route={route} />}
           <main className="min-h-0 min-w-0 flex-1 overflow-auto pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
             {asking && <Ask push={push} pressed={askPressed} onPress={() => setAskPressed(true)} onClose={() => setAskOpen(false)} />}
             {place === null ? <Elsewhere /> : <place.View route={route} />}
           </main>
         </div>
-        {!wide && record === null && <FootBar current={place} />}
+        {!wide && (record === null || record.foot) && <FootBar current={place} counts={counts} />}
       </div>
-    </ShellContext.Provider>
+    </>
   );
 }

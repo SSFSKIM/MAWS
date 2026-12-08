@@ -2,7 +2,8 @@
 // The shell (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5, M7b; ux-wave's answers 1, 2, 4 to 6
 // and 10), drawn over a stand-in copy: Tasks is the Task Board of every Mac serving the store and Questions the sheet's
 // overview, each drawing a Mac behind by H7's rule; one sidebar wide and a foot bar narrow, hidden inside a record,
-// where the bar's way back serves; an address no place claims leads to Tasks; the Band says only that the page is not
+// where the bar's way back serves, or where a lead came from (FV4's G3); an address no place claims leads to the
+// channels; the Band says only that the page is not
 // connected; the notifications' ask is a row shown once; a notification's tap moves the open page to its address. The
 // breakpoint and the touch rules are measured in a browser (e2e/shell.spec.ts), the places with a hub's copy in
 // e2e/places.spec.ts.
@@ -159,10 +160,13 @@ describe('wide and narrow', () => {
     draw({ at: '/questions' });
     const sidebar = screen.getByRole('navigation', { name: 'Places' });
     expect(sidebar.hasAttribute('data-fleet-sidebar')).toBe(true);
-    expect(within(sidebar).getAllByRole('link').map((l) => [l.textContent, l.getAttribute('href'), l.getAttribute('aria-current')])).toEqual([
-      ['Tasks', '/tasks', null],
+    // R35's order, less Channels, whose channels the sidebar lists below them (FV4)
+    expect(within(sidebar).getAllByRole('link').slice(0, 3).map((l) => [l.textContent, l.getAttribute('href'), l.getAttribute('aria-current')])).toEqual([
       ['Questions', '/questions', 'page'],
+      ['Tasks', '/tasks', null],
+      ['Messages', '/messages', null],
     ]);
+    expect(within(sidebar).getByRole('navigation', { name: 'Channels' })).toBeTruthy();
     expect(document.querySelector('[data-fleet-foot]')).toBeNull();
   });
 
@@ -173,7 +177,9 @@ describe('wide and narrow', () => {
     const foot = screen.getByRole('navigation', { name: 'Places' });
     fireEvent.click(within(foot).getByRole('link', { name: 'Questions' }));
     expect(location.pathname).toBe('/questions');
-    expect(screen.getByRole('navigation', { name: 'Where you are' }).textContent).toBe('Questions');
+    // no trail at a place's root (FV4, ux-wave): the foot bar says which place
+    expect(screen.getByRole('navigation', { name: 'Where you are' }).textContent).toBe('');
+    expect(within(foot).getAllByRole('link').map((l) => l.textContent)).toEqual(['Channels', 'Questions', 'Tasks', 'Messages']);
     act(() => router.go({ at: 'task', machine: ASLEEP.ref, task: 'a/b' }));
     expect(location.pathname).toBe(`/machines/${ASLEEP.ref}/tasks/a%2Fb`);
     expect(document.querySelector('[data-fleet-foot]')).toBeNull();
@@ -211,17 +217,42 @@ describe('wide and narrow', () => {
 });
 
 describe('an address no place claims', () => {
-  it('says nothing is there and leads to Tasks', () => {
-    draw({ at: '/channels/c-1' });
+  it('says nothing is there and leads to the channels', () => {
+    draw({ at: '/machines/mini/prompts/r-1' });
     expect(screen.getByTestId('elsewhere').textContent).toContain('Nothing at this address');
-    fireEvent.click(screen.getByRole('link', { name: 'Go to Tasks' }));
-    expect(location.pathname).toBe('/tasks');
-    expect(document.querySelector('[data-task-board]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Go to Channels' }));
+    expect(location.pathname).toBe('/');
+    expect(document.querySelector('[data-place]')?.getAttribute('data-place')).toBe('fleet');
   });
 
-  it('reads `/` as Tasks', () => {
+  it('reads `/` as the fleet (R35: a cold open lands on the channels)', () => {
     draw({ at: '/' });
-    expect(document.querySelector('[data-place]')?.getAttribute('data-place')).toBe('tasks');
+    expect(document.querySelector('[data-place]')?.getAttribute('data-place')).toBe('fleet');
+  });
+});
+
+describe('the way back (FV4’s G3)', () => {
+  it('goes where a lead came from, kept in the history entry, else to the place’s list', () => {
+    wideness(390);
+    draw({ at: '/' });
+    act(() => router.go({ at: 'questions', machine: null, channel: 'c-1' }, { address: '/channels/c-1', label: 'MAWS' }));
+    act(() => router.go({ at: 'sheet', machine: ASLEEP.ref, id: 's-1', question: null }, { address: '/channels/c-1', label: 'MAWS' }));
+    const where = screen.getByRole('navigation', { name: 'Where you are' });
+    expect(where.textContent).toBe('MAWS/laptop');
+    expect(within(where).getByRole('link', { name: 'MAWS' }).getAttribute('href')).toBe('/channels/c-1');
+    expect(location.search).toBe('');
+    // the same address opened cold has no entry to read: its way back is its place's list
+    cleanup();
+    draw({ at: `/machines/${ASLEEP.ref}/s/s-1` });
+    expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getByRole('link', { name: 'Questions' }).getAttribute('href')).toBe('/questions');
+  });
+});
+
+describe('the numbers (R36)', () => {
+  it('are on no place at zero, and never on Channels', () => {
+    wideness(390);
+    draw({ at: '/' });
+    expect(document.querySelectorAll('[data-fleet-count]')).toHaveLength(0);
   });
 });
 
@@ -240,34 +271,34 @@ describe('the Band', () => {
 
 describe('the notifications’ ask', () => {
   it('is a row at the top of the first place’s list while they are off, and nowhere else', () => {
-    draw({ at: '/tasks', push: { kind: 'off' } });
+    draw({ at: '/', push: { kind: 'off' } });
     expect(screen.getByTestId('notifications-ask').textContent).toContain(NOTIFY.ask.what);
     act(() => router.go('/questions'));
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
     cleanup();
-    draw({ at: '/tasks', push: { kind: 'needs-install' } });
+    draw({ at: '/', push: { kind: 'needs-install' } });
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
   });
 
   it('turns them on from the tap, and is not shown again', () => {
-    const { push } = draw({ at: '/tasks', push: { kind: 'off' } });
+    const { push } = draw({ at: '/', push: { kind: 'off' } });
     fireEvent.click(screen.getByRole('button', { name: 'Turn on notifications' }));
     expect(push.asked).toEqual(['enable']);
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
   });
 
   it('is shown once: Not now keeps it gone in this browser', () => {
-    const { push } = draw({ at: '/tasks', push: { kind: 'off' } });
+    const { push } = draw({ at: '/', push: { kind: 'off' } });
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
     expect(push.asked).toEqual([]);
     cleanup();
-    draw({ at: '/tasks', push: { kind: 'off' } });
+    draw({ at: '/', push: { kind: 'off' } });
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
   });
 
   it('says where the ask was why turning them on did not, with a way to try again', async () => {
-    draw({ at: '/tasks', push: { kind: 'off' }, outcome: { kind: 'unsynced', why: 'refused', said: 'a member keeps at most 20 subscriptions; drop one first' } });
+    draw({ at: '/', push: { kind: 'off' }, outcome: { kind: 'unsynced', why: 'refused', said: 'a member keeps at most 20 subscriptions; drop one first' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn on notifications' })));
     const ask = screen.getByTestId('notifications-ask');
     expect(within(ask).getByRole('alert').textContent).toBe('Notifications: the hub refused (a member keeps at most 20 subscriptions; drop one first) · Try again');
@@ -326,6 +357,6 @@ describe('the shell', () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const source = readFileSync(join(import.meta.dirname, 'Shell.tsx'), 'utf8');
-    expect(source).not.toMatch(/['"](task|sheet|tasks|questions)['"]/);
+    expect(source).not.toMatch(/['"](task|sheet|tasks|questions|fleet|channel|unchanneled|find|messages|conversation)['"]/);
   });
 });

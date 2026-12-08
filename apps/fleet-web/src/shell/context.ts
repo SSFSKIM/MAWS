@@ -5,8 +5,9 @@ import { createContext, useContext } from 'react';
 import type { Route } from '../addresses';
 import type { PlacesState } from '../places/state';
 import type { StoreCopy } from '../store/copy';
+import type { CameFrom } from './router';
 
-export type ShellReads = { copy: StoreCopy; places: PlacesState; go(to: Route | string): void };
+export type ShellReads = { copy: StoreCopy; places: PlacesState; go(to: Route | string, from?: CameFrom): void };
 
 export const ShellContext = createContext<ShellReads | null>(null);
 

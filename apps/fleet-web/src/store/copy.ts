@@ -87,6 +87,9 @@ type Noted = { fate: PressFate; parts: number; tick: number; kind: string; recor
 export type CopyOptions = {
   /** The feed closed `4403`: what admitted it ended, which the page reads as a session that ended. */
   ended?: () => void;
+  /** Told at each feed frame and at each whole re-read, as it begins: when the page reads the member's count again (FV4's
+   * G4), since a change of a kind's waits alone sends no frame. */
+  heard?: () => void;
   reReadMs?: number;
   feedRetryMs?: number;
   log?: (line: string, error?: unknown) => void;
@@ -112,6 +115,9 @@ export class LiveCopy implements StoreCopy {
   #linesAsked = new Set<string>();
   /** Presses this page sent, by machine and key, with their machine. */
   #sent = new Map<string, SentPress & { machine: string }>();
+  /** Marks the member moved from this page, by machine, kind and stream: an index read before the hub held one does not
+   * lower it. */
+  #marks = new Map<string, number>();
   /** Raised at every stop: a read that began before it writes nothing after it. */
   #generation = 0;
   #running = false;
@@ -226,6 +232,7 @@ export class LiveCopy implements StoreCopy {
     this.#lines.clear();
     this.#linesAsked.clear();
     this.#sent.clear();
+    this.#marks.clear();
     this.#order = [];
     this.#reading.clear();
     this.#down = false;
@@ -233,8 +240,19 @@ export class LiveCopy implements StoreCopy {
     this.#publish();
   }
 
+  /** A stream's read mark the member moved (FV4's G6), held at once so the page reads it read before the index is read
+   * again; the hub keeps the highest, and so does this. */
+  noteMark(ref: string, kind: string, stream: { project: string; writer: string }, seq: number): void {
+    if (!this.#running) return;
+    const name = `${ref}\n${kind}\n${stream.project}\n${stream.writer}`;
+    if ((this.#marks.get(name) ?? 0) >= seq) return;
+    this.#marks.set(name, seq);
+    this.#publish();
+  }
+
   /** Reads the machines, then each machine's index and what it names. A read that fails leaves the copy as it was. */
   async refresh(): Promise<void> {
+    this.options.heard?.();
     const generation = this.#generation;
     let answer;
     try {
@@ -513,6 +531,8 @@ export class LiveCopy implements StoreCopy {
       return; // `pong`
     }
     if (!isStoreFeedFrame(frame)) return;
+    // A refresh tells it as it begins
+    if (this.#held.has(frame.machine)) this.options.heard?.();
     if (!this.#held.has(frame.machine)) void this.refresh();
     else if (frame.t === 'store') void this.readMachine(frame.machine);
     else void this.readFate(frame.machine, frame.key);
@@ -532,6 +552,19 @@ export class LiveCopy implements StoreCopy {
     for (const listener of [...this.#listeners]) listener();
   }
 
+  /** A machine's kinds with each stream's mark at least the one this page wrote. */
+  #marked(ref: string, kinds: StoreIndexKind[]): StoreIndexKind[] {
+    if (this.#marks.size === 0) return kinds;
+    return kinds.map((entry) => {
+      if (entry.form !== 'streams') return entry;
+      const streams = entry.streams.map((s) => {
+        const mine = this.#marks.get(`${ref}\n${entry.kind}\n${s.project}\n${s.writer}`);
+        return mine !== undefined && mine > (s.mark ?? 0) ? { ...s, mark: mine } : s;
+      });
+      return { ...entry, streams };
+    });
+  }
+
   #publish(): void {
     this.#records.clear();
     this.#presses.clear();
@@ -539,7 +572,7 @@ export class LiveCopy implements StoreCopy {
       const held = this.#held.get(ref);
       if (held === undefined) return [];
       const { machine, index } = held;
-      return [{ ...machine, indexed: index !== null, heard: index?.heard ?? null, silent: index?.silent ?? false, kinds: index?.kinds ?? [], presses: index?.presses ?? [] }];
+      return [{ ...machine, indexed: index !== null, heard: index?.heard ?? null, silent: index?.silent ?? false, kinds: this.#marked(ref, index?.kinds ?? []), presses: index?.presses ?? [] }];
     });
     for (const listener of [...this.#listeners]) listener();
   }

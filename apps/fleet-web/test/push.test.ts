@@ -108,6 +108,7 @@ function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): TestPush
     shown,
     closeShown: async () => void shown.splice(0),
     clearBadge: async () => {},
+    setBadge: async () => {},
     exclusive: lockOf(),
     drawing: lockOf(),
   };
