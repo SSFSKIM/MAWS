@@ -4,7 +4,7 @@
 // row per machine where one is pinned or unpinned; and Unchanneled, by project. A thread in two channels counts in each
 // channel's words and once in a place's number (D12), so the words do not add up to the places'.
 import { useState } from 'react';
-import { actLineOf } from '@shared/fleet/standing';
+import { actLineOf, actSettled, actStanding } from '@shared/fleet/standing';
 import { actLine, takesPins } from '@shared/fleet/lines';
 import type { FleetPart } from '@shared/fleet/parts';
 import { sminosNameOf, type ChannelMachine, type FleetChannelView, type FleetSession } from '@shared/fleet/view';
@@ -12,7 +12,7 @@ import { useFleet } from './context';
 import { ageOf, FLEET } from './copy';
 import type { CameFrom, Lead } from './host';
 import { LeadLink, TEXT_BUTTON, useReadings, WaitingWords } from './parts';
-import { ActFate, channelSetOf, ThreadRow } from './threads';
+import { ActFate, channelSetOf, newest, ThreadRow, useRequests } from './threads';
 
 /** What waits for a set of threads, each thread counted once. */
 function useWaitingOf(threads: readonly FleetSession[]) {
@@ -103,6 +103,7 @@ export function ChannelList({ current, compact = false }: { current?: string | n
 export function ChannelPage({ id }: { id: string }) {
   const { fleet } = useReadings();
   const { presses } = useFleet();
+  const { requestsOf } = useRequests();
   const [opened, setOpened] = useState<string | null>(null);
   const channel = fleet.channels.find((c) => c.id === id);
   if (channel === undefined) {
@@ -110,13 +111,16 @@ export function ChannelPage({ id }: { id: string }) {
     return <p data-testid="no-channel" className="m-0 px-4 py-6 text-fg-muted">{FLEET.noChannel}</p>;
   }
   const from: CameFrom = { lead: { to: 'channel', id }, label: channel.name };
+  // the newest add of each session not yet a member, while it is still on its way or unsettled: an old add that
+  // settled (applied, then dropped since; or cancelled, refused, aged out) draws no joining row
   const joining = fleet.sessions.flatMap((session) => {
     if (session.thread === null || channel.threads.some((t) => t.thread === session.thread)) return [];
-    const add = presses.find((press) => {
+    const adds = presses.filter((press) => {
       const line = press.machine === session.machine.ref && press.kind === 'channel' ? actLineOf(press) : null;
-      return line !== null && line.act === 'add' && line.channel === id && line.thread === session.thread;
+      return line !== null && line.act === 'add' && line.channel === id && line.thread === session.thread && line.session === session.session;
     });
-    return add === undefined ? [] : [{ session, add }];
+    const add = newest(adds);
+    return add === null || actSettled(actStanding(add, requestsOf)) ? [] : [{ session, add }];
   });
   return (
     <section data-fleet-channel-page={channel.name} className="flex flex-col gap-1 py-3">
@@ -147,7 +151,15 @@ export function ChannelPage({ id }: { id: string }) {
   );
 }
 
-const money = (spent: number | null, currency: string | null) => (spent === null ? null : new Intl.NumberFormat('en', { style: 'currency', currency: currency ?? 'USD', maximumFractionDigits: 0 }).format(spent));
+/** A VM's spend in its currency; a currency the platform cannot format (the record's text is free) shows beside the number. */
+function money(spent: number | null, currency: string | null): string | null {
+  if (spent === null) return null;
+  try {
+    return new Intl.NumberFormat('en', { style: 'currency', currency: currency ?? 'USD', maximumFractionDigits: 0 }).format(spent);
+  } catch {
+    return `${Math.round(spent)}${currency === null ? '' : ` ${currency}`}`;
+  }
+}
 
 function machineWords(machine: ChannelMachine, now: number): string {
   const behind = machine.behind === null || machine.behind === '' ? '' : ` (copy from ${ageOf(machine.behind, now)} ago)`;
@@ -191,9 +203,14 @@ function Machines({ channel }: { channel: FleetChannelView }) {
             <li key={machine.name} data-fleet-machine-row={machine.name} className="flex list-none flex-wrap items-baseline gap-2 text-fg">
               <span>{machineWords(machine, data.now)}</span>
               {machine.pinned && <span className="text-fg-faint">{FLEET.pinned}</span>}
-              {machine.pinned && (
+              {machine.pinned ? (
                 <button type="button" className={TEXT_BUTTON} onClick={() => void pin('unpin', machine.name, pinTarget(channel, machine.name))}>
                   {FLEET.unpin}
+                </button>
+              ) : (
+                // a member's Mac, or a host listed unpinned: pinned, it stays listed once its last thread leaves
+                <button type="button" className={TEXT_BUTTON} onClick={() => void pin('pin', machine.name, pinTarget(channel, machine.name))}>
+                  {FLEET.pin}
                 </button>
               )}
             </li>

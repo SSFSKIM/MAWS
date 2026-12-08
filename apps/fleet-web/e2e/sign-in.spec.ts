@@ -146,8 +146,10 @@ test('signs a browser whose storage was emptied whole in again with its passkey,
   expect(device).toEqual(expect.any(String));
   await context.clearCookies();
   await deleteDatabase();
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
+  // the page may meet the lost cookie first (a read of the copy or of the icon's count) and leave for its start itself,
+  // which aborts this reload: either way the next document is the page's start
+  await page.reload().catch(() => page.waitForLoadState('load'));
+  await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Paired already? Sign in with your passkey' }).click();
   await signedIn();
   expect(await sessionRecord(org)).toMatchObject({ confirmed: true, device });

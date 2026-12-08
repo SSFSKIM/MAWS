@@ -33,14 +33,18 @@ export function keepBadge(deps: BadgeDeps): BadgeKeeper {
   const log = deps.log ?? ((line: string, error?: unknown) => console.warn(`fleet: ${line}`, error ?? ''));
   let running: Promise<void> | null = null;
   let again = false;
+  // The epoch this copy's session runs under, read once, after the retirement its start began: a later read never adopts
+  // an epoch another tab's sign-out raised, which would let it paint a count back onto the icon that sign-out cleared.
+  let bound: Promise<number> | null = null;
 
   const once = async (): Promise<void> => {
     await deps.before?.catch(() => undefined);
     if (!deps.live()) return;
     let epoch: number;
     try {
-      epoch = await deps.grants.epoch();
+      epoch = await (bound ??= deps.grants.epoch());
     } catch (error) {
+      bound = null;
       return log('reading the retirement epoch for the badge', error);
     }
     let waiting: number | null;

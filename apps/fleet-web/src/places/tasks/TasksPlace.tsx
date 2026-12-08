@@ -44,11 +44,11 @@ export function TasksPlace({ route }: { route: Route }) {
       <TaskBoard
         parts={parts}
         chosen={chosen}
-        onChoose={(task) => go(task === null ? { at: 'tasks', machine: filter } : { at: 'task', machine: task.machine, task: task.task })}
+        onChoose={(task) => go(task === null ? { at: 'tasks', machine: filter, channel: route.at === 'tasks' ? (route.channel ?? null) : null } : { at: 'task', machine: task.machine, task: task.task })}
         machine={filter}
         onMachine={(machine) => {
           places.setTaskFilter(machine);
-          if (route.at === 'tasks') go({ at: 'tasks', machine });
+          if (route.at === 'tasks') go({ at: 'tasks', machine, channel: route.channel ?? null }); // the cut stays
         }}
         hrefOf={taskAddress}
         view={view}

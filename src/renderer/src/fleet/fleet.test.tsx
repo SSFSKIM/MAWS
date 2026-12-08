@@ -32,7 +32,10 @@ function testHost() {
     },
     again: (machine, key) => void calls.push(`again ${machine} ${key}`),
     cancel: (machine, key) => void calls.push(`cancel ${machine} ${key}`),
-    mark: (machine, stream, seq) => void calls.push(`mark ${machine} ${stream.writer} ${seq}`),
+    mark: async (machine, stream, seq) => {
+      calls.push(`mark ${machine} ${stream.writer} ${seq}`);
+      return true;
+    },
     newKey: (() => {
       let n = 0;
       return () => uuid(700 + (n += 1));
@@ -56,7 +59,7 @@ function parts(): FleetPart[] {
       channels: [channelRecord({ id: C, name: 'MAWS', lead: { thread: T(2), cut: false, ts: '2026-12-06T10:00:00Z', seq: 1 } })],
       messages: [
         messageRecord({ project: 'MAWS', writer: W, seq: 1, session: S(1), text: 'U7’s rows are in', time: NOW - 5 * 86_400_000 }),
-        messageRecord({ project: 'MAWS', writer: W, seq: 2, session: S(1), text: 'Say which: ***build groups or drop them***.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nSee [the plan](/Users/someone/plan.md) and <b>bold</b> and [the PR](https://example.test/pr/1).', time: NOW - 2 * 86_400_000 }),
+        messageRecord({ project: 'MAWS', writer: W, seq: 2, session: S(1), text: 'Say which: ***build groups or drop them***.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nSee [the plan](notes/plan.md) and <b>bold</b> and $$x^2$$ and [the PR](https://example.test/pr/1).', time: NOW - 2 * 86_400_000 }),
         stubRecord({ project: 'MAWS', writer: W, seq: 3, session: S(1), title: 'A long report', time: NOW - 86_400_000 }),
         replyRecord({ project: 'MAWS', writer: `${W}~dd`, seq: NOW - 3 * 86_400_000, session: S(1), key: uuid(800), text: 'Good. Take U13a next.', time: NOW - 3 * 86_400_000 }),
       ],
@@ -195,7 +198,7 @@ describe('the inbox', () => {
     expect(calls).toEqual([`mark ${STUDIO} ${W} 3`]);
   });
 
-  it('opens a conversation: read messages folded, a diagram’s fence and HTML as text, a file link as its name, a stub in its place, the kept reply', () => {
+  it('opens a conversation: read messages folded, a diagram’s fence, math and HTML as text, a file link as its name, a stub in its place, the kept reply', () => {
     draw(<Inbox channel={null} open={{ machine: STUDIO, session: S(1) }} wide={false} />);
     const first = document.querySelector('[data-fleet-message$="/1"]')!;
     expect(first.hasAttribute('data-fleet-read')).toBe(true);
@@ -205,6 +208,8 @@ describe('the inbox', () => {
     expect(second.querySelector('[data-streamdown="code-block"][data-language="mermaid"]')).not.toBeNull();
     expect(document.querySelector('.transcript-mermaid-diagram, svg[aria-roledescription]')).toBeNull();
     expect(second.querySelector('b')).toBeNull();
+    expect(second.querySelector('.katex, math')).toBeNull(); // no math's markup either (G7)
+    expect(second.textContent).toContain('x^2');
     expect(second.textContent).toContain('<b>bold</b>');
     expect(second.querySelector('[data-fleet-file-link]')?.textContent).toBe('the plan');
     expect(second.querySelector('a[href="https://example.test/pr/1"]')).not.toBeNull();

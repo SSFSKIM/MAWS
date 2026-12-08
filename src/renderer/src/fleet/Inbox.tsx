@@ -57,7 +57,7 @@ function InboxList({ conversations, channel, current }: { conversations: Convers
   const name = channel === null ? null : (fleet.channels.find((c) => c.id === channel)?.name ?? null);
   const markAll = () => {
     setMenu(false);
-    for (const mark of marksForAll(conversations)) host.mark(mark.machine, { project: mark.project, writer: mark.writer }, mark.seq);
+    for (const mark of marksForAll(conversations)) void host.mark(mark.machine, { project: mark.project, writer: mark.writer }, mark.seq);
   };
   const privates = data.parts.flatMap((part) => (part.sort === 'store' && part.copy.message.private > 0 ? [{ machine: part.machine, count: part.copy.message.private }] : []));
   return (
@@ -136,7 +136,9 @@ function repliesOf(conversation: Conversation, presses: readonly FleetPress[], n
   const ids = new Set(conversation.messages.map((m) => m.id));
   const mine = presses.filter((p) => p.kind === 'message' && p.machine === conversation.machine.ref && (pressWords(p)?.session === conversation.session || (p.record !== null && ids.has(p.record))));
   const kept = new Map<string, KeptReply>(conversation.replies.map((r) => [r.key, r]));
-  const out: ReplyEntry[] = conversation.replies.map((r) => ({ at: r.at, key: r.key, text: r.text, press: mine.find((p) => p.key === r.key) ?? null, kept: true }));
+  // a kept reply names its press's key: its fate is that press's wherever the press's lines and anchor have gone
+  const byKey = (key: string) => presses.find((p) => p.kind === 'message' && p.machine === conversation.machine.ref && p.key === key) ?? null;
+  const out: ReplyEntry[] = conversation.replies.map((r) => ({ at: r.at, key: r.key, text: r.text, press: byKey(r.key), kept: true }));
   for (const press of mine) {
     if (kept.has(press.key)) continue;
     const at = press.recorded ?? ('at' in press.standing ? press.standing.at : new Date(now).toISOString());
@@ -149,6 +151,8 @@ export function ConversationView({ conversation: c }: { conversation: Conversati
   const { data, presses, host } = useFleet();
   const scroller = useRef<HTMLDivElement>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  // G6 folds the messages read before this visit; one read while it is on screen stays open under the owner's eyes
+  const [readBefore] = useState<ReadonlySet<string>>(() => new Set(c.messages.filter((m) => !m.unread).map((m) => m.id)));
   const replies = repliesOf(c, presses, data.now);
   const entries: Entry[] = [...c.messages.map((message): Entry => ({ is: 'message', at: message.at, message })), ...replies.map((reply): Entry => ({ is: 'reply', at: reply.at, reply }))].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const firstUnread = c.messages.find((m) => m.unread)?.id ?? null;
@@ -177,7 +181,7 @@ export function ConversationView({ conversation: c }: { conversation: Conversati
                 key={entry.message.id}
                 message={entry.message}
                 first={entry.message.id === firstUnread}
-                folded={!entry.message.unread && !unfolded.has(entry.message.id)}
+                folded={readBefore.has(entry.message.id) && !unfolded.has(entry.message.id)}
                 onUnfold={() => setUnfolded(new Set([...unfolded, entry.message.id]))}
               />
             ) : (
@@ -228,23 +232,34 @@ function useSeen(c: Conversation, scroller: RefObject<HTMLDivElement | null>) {
   const { host } = useFleet();
   const seen = useRef(new Set<string>());
   const onScreen = useRef(new Set<string>());
+  // each stream's mark as the hub took it, and the one on its way: a write that failed leaves the first where it was, so
+  // the next look writes it again
   const written = useRef(new Map<string, number>());
+  const sending = useRef(new Map<string, number>());
   const latest = useRef(c);
+  const marker = useRef(host);
   useEffect(() => {
     latest.current = c;
-  }, [c]);
+    marker.current = host;
+  }, [c, host]);
+  const write = useRef((machine: string, marks: ReturnType<typeof marksToWrite>) => {
+    for (const mark of marks) {
+      const name = `${mark.project}\n${mark.writer}`;
+      if ((written.current.get(name) ?? 0) >= mark.seq || (sending.current.get(name) ?? 0) >= mark.seq) continue;
+      sending.current.set(name, mark.seq);
+      void marker.current.mark(machine, { project: mark.project, writer: mark.writer }, mark.seq).then((took) => {
+        if (sending.current.get(name) === mark.seq) sending.current.delete(name);
+        if (took) written.current.set(name, Math.max(written.current.get(name) ?? 0, mark.seq));
+      });
+    }
+  });
   useEffect(() => {
     const root = scroller.current;
     if (root === null || typeof IntersectionObserver === 'undefined') return;
     const flush = () => {
       if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
       for (const id of onScreen.current) seen.current.add(id);
-      for (const mark of marksToWrite(latest.current, seen.current)) {
-        const name = `${mark.project}\n${mark.writer}`;
-        if ((written.current.get(name) ?? 0) >= mark.seq) continue;
-        written.current.set(name, mark.seq);
-        host.mark(latest.current.machine.ref, { project: mark.project, writer: mark.writer }, mark.seq);
-      }
+      write.current(latest.current.machine.ref, marksToWrite(latest.current, seen.current));
     };
     const observer = new IntersectionObserver(
       (changes) => {
@@ -270,17 +285,12 @@ function useSeen(c: Conversation, scroller: RefObject<HTMLDivElement | null>) {
       window.removeEventListener('focus', flush);
       document.removeEventListener('visibilitychange', flush);
     };
-  }, [host, scroller]);
+  }, [scroller]);
   // A message newly arrived, or a mark the copy moved, is judged again by what is on screen now
   useEffect(() => {
     if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
-    for (const mark of marksToWrite(c, new Set([...seen.current, ...onScreen.current]))) {
-      const name = `${mark.project}\n${mark.writer}`;
-      if ((written.current.get(name) ?? 0) >= mark.seq) continue;
-      written.current.set(name, mark.seq);
-      host.mark(c.machine.ref, { project: mark.project, writer: mark.writer }, mark.seq);
-    }
-  }, [c, host]);
+    write.current(c.machine.ref, marksToWrite(c, new Set([...seen.current, ...onScreen.current])));
+  }, [c]);
 }
 
 function ReplyView({ reply, conversation: c }: { reply: ReplyEntry; conversation: Conversation }) {
@@ -297,17 +307,23 @@ function ReplyView({ reply, conversation: c }: { reply: ReplyEntry; conversation
     const later = c.messages.some((m) => Date.parse(m.at) > since);
     if (data.now - since > WAKING_AGES_MS && behindOf(c.part, data.now) === null && c.record !== null && c.record.state === 'stopped' && !later) fate = noAnswerYet(alias);
   }
-  // A new send needs evidence (G9): drawn under a thread, that thread now in another session on that Mac, the words held
-  const moved =
+  // A new send needs evidence (G9): drawn under a thread, that thread now in one other session on that Mac, the words
+  // held. Two or more other sessions of the thread prove no successor, so none is offered.
+  const holding =
     standing?.is === 'machine-refused' && standing.refusal === 'not-theirs' && reply.text !== null && c.record?.thread != null
-      ? (fleetSessions(data.parts).find((s) => s.machine.ref === c.machine.ref && s.thread === c.record!.thread && s.session !== c.session) ?? null)
-      : null;
+      ? fleetSessions(data.parts).filter((s) => s.machine.ref === c.machine.ref && s.thread === c.record!.thread && s.session !== c.session)
+      : [];
+  const moved = holding.length === 1 ? holding[0]! : null;
+  const [resent, setResent] = useState<'no' | 'sending' | 'sent'>('no');
   const sendHere = async () => {
-    if (moved === null || reply.text === null) return;
+    if (moved === null || reply.text === null || resent !== 'no') return;
     const line = replyLine(host.newKey(), moved.session, reply.text);
-    if (line === null) return;
+    if (line === null) return setSaid('that session cannot be named to its Mac');
     const anchor = inbox.find((other) => other.machine.ref === moved.machine.ref && other.session === moved.session)?.messages.at(-1)?.id ?? null;
-    setSaid(await send(moved.part, 'message', line, anchor));
+    setResent('sending');
+    const no = await send(moved.part, 'message', line, anchor);
+    setResent(no === null ? 'sent' : 'no');
+    setSaid(no);
   };
   return (
     <li data-fleet-reply={reply.key} data-fleet-reply-state={standing === null ? 'kept' : standing.is === 'answered' ? `${standing.verdict.verdict}${standing.verdict.verdict === 'applied' ? `-${standing.verdict.delivery}` : ''}` : standing.is} className="flex list-none flex-col items-end gap-1">
@@ -325,11 +341,12 @@ function ReplyView({ reply, conversation: c }: { reply: ReplyEntry; conversation
           {FLEET.sendAgain}
         </button>
       )}
-      {moved !== null && (
-        <button type="button" className={TEXT_BUTTON} onClick={() => void sendHere()}>
+      {moved !== null && resent !== 'sent' && (
+        <button type="button" disabled={resent === 'sending'} className={TEXT_BUTTON} onClick={() => void sendHere()}>
           {FLEET.sendHere(moved.alias)}
         </button>
       )}
+      {moved !== null && resent === 'sent' && <p className="m-0 text-ui-sm text-fg-muted">{FLEET.sentHere(moved.alias)}</p>}
       {said !== null && <p role="alert" className="m-0 text-ui-sm text-danger">{FLEET.notSent(said)}</p>}
     </li>
   );
@@ -353,7 +370,7 @@ function Composer({ conversation: c }: { conversation: Conversation }) {
   const submit = async () => {
     if (draft === null || refusal !== null || sending) return;
     const line = replyLine(host.newKey(), draft.session, draft.text);
-    if (line === null) return;
+    if (line === null) return setSaid('this conversation’s session cannot be named to its Mac');
     setSending(true);
     const no = await send(c.part, 'message', line, draft.anchor);
     setSending(false);
@@ -370,7 +387,7 @@ function Composer({ conversation: c }: { conversation: Conversation }) {
       }}
     >
       <div className="flex items-end gap-2">
-        <textarea aria-label={FLEET.replyTo(alias)} placeholder={FLEET.replyTo(alias)} value={text} rows={2} onChange={(event) => write(event.target.value)} className="min-h-11 min-w-0 flex-1 resize-y rounded-xl border border-border-strong bg-bg px-3 py-2 text-fg outline-accent focus-visible:outline-2" />
+        <textarea aria-label={FLEET.replyTo(alias)} placeholder={FLEET.replyTo(alias)} value={text} rows={2} readOnly={sending} onChange={(event) => write(event.target.value)} className="min-h-11 min-w-0 flex-1 resize-y rounded-xl border border-border-strong bg-bg px-3 py-2 text-fg outline-accent focus-visible:outline-2" />
         <button type="submit" disabled={refusal !== null || sending} className={BUTTON}>
           {FLEET.send}
         </button>

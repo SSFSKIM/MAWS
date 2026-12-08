@@ -72,7 +72,7 @@ const isText = (value: unknown): value is string => {
 };
 
 /** Whether `value` is the set's line less `press`, in its exact shape. */
-function isReplyLine(value: unknown): value is ReplyLine {
+export function isReplyLine(value: unknown): value is ReplyLine {
   return (
     isObject(value) &&
     exactly(value, REPLY_FIELDS) &&

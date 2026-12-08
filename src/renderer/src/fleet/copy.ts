@@ -109,6 +109,7 @@ export const FLEET = {
   replyBroken: 'This reply holds a character that cannot be sent. Retype the last characters.',
   youReplied: (time: string) => `You replied · ${time}`,
   sendHere: (alias: string) => `Send to the session ${alias} holds now`,
+  sentHere: (alias: string) => `Sent to the session ${alias} holds now. Its conversation shows what becomes of it.`,
   allMessages: 'All messages',
   cutTo: (what: string, channel: string) => `${what} of ${channel}’s threads`,
   showAll: (what: string) => `All ${what}`,

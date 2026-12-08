@@ -2,10 +2,9 @@
 // a lead as a real link the host moves by, a thread's state mark, the words of what waits, and the readings memoized on
 // the parts. ux-wave's look: an ambient state carries no accent (working a filled muted dot, idle and stopped a ring),
 // the accent being kept for what needs the owner and for links; a Mac behind keeps each state's shape without its colour.
-import { useMemo, type MouseEvent, type ReactNode } from 'react';
-import { readInbox, type Conversation } from '@shared/fleet/inbox';
-import { readFleet, type FleetSession, type FleetView } from '@shared/fleet/view';
-import { useFleet } from './context';
+import type { MouseEvent, ReactNode } from 'react';
+import type { FleetSession } from '@shared/fleet/view';
+import { useFleet, type Readings } from './context';
 import { FLEET } from './copy';
 import type { CameFrom, Lead } from './host';
 
@@ -41,15 +40,9 @@ export function StateMark({ session, behind }: { session: Pick<FleetSession, 'st
   return <span aria-hidden data-fleet-state={session.state} className={`mt-[0.45em] inline-block size-2 flex-none rounded-full border ${working ? colour : `${colour.split(' ')[0]} bg-transparent`}`} />;
 }
 
-/** The fleet and the inbox, read once a set of parts. */
-export function useReadings(): { fleet: FleetView; inbox: Conversation[] } {
-  const { data } = useFleet();
-  const { parts, now } = data;
-  // The ages a Mac's copy is drawn behind by move with `now` a minute at a time; the rest only with the parts.
-  const minute = Math.floor(now / 60_000);
-  const fleet = useMemo(() => readFleet(parts, minute * 60_000), [parts, minute]);
-  const inbox = useMemo(() => readInbox(parts), [parts]);
-  return { fleet, inbox };
+/** The fleet and the inbox, read once a set of parts by the provider. */
+export function useReadings(): Readings {
+  return useFleet().readings;
 }
 
 /** The words of what waits for a set of sessions, each a lead: "2 questions · 3 messages · □ 1 task". */

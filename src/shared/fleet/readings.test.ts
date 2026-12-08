@@ -88,6 +88,9 @@ describe('where an act stands (G10’s order: the press, the door, the request)'
     expect(at(answered(key, pending), [{ id, state: 'applied', reason: null }])).toEqual({ is: 'applied' });
     expect(at(answered(key, pending), [{ id, state: 'refused', reason: 'superseded' }])).toEqual({ is: 'superseded' });
     expect(at(answered(key, pending), [{ id, state: 'refused', reason: 'bound' }])).toEqual({ is: 'request-refused', reason: 'bound' });
+    // sminos's `duplicate` and `withheld` are settled, and neither was carried out
+    expect(at(answered(key, pending), [{ id, state: 'duplicate', reason: null }])).toEqual({ is: 'request-refused', reason: 'duplicate' });
+    expect(at(answered(key, pending), [{ id, state: 'withheld', reason: 'audience' }])).toEqual({ is: 'request-refused', reason: 'audience' });
     expect(at(answered(key, pending), [])).toEqual({ is: 'aged-out' });
   });
 });

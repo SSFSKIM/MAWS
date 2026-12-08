@@ -5,6 +5,7 @@
 // with the reason; private sessions are a count.
 import { useState, type ReactNode } from 'react';
 import { actLine, takesThreadActs } from '@shared/fleet/lines';
+import type { FleetPress } from '@shared/fleet/parts';
 import { actLineOf } from '@shared/fleet/standing';
 import type { FleetSession } from '@shared/fleet/view';
 import { useFleet } from './context';
@@ -122,8 +123,13 @@ function PickerRow({ session, query, channel }: { session: FleetSession; query: 
   const takes = takesThreadActs(channelSetOf(session.part));
   const mine = presses.filter((press) => {
     const line = press.kind === 'channel' && press.machine === session.machine.ref ? actLineOf(press) : null;
-    return line !== null && 'thread' in line && line.thread === thread && (line.act === 'add' || line.act === 'create');
+    return line !== null && 'thread' in line && line.thread === thread && line.session === session.session && (line.act === 'add' || line.act === 'create');
   });
+  // a fate names the channel its line signed, whatever channel the picker was opened for
+  const signedTo = (press: FleetPress): string | null => {
+    const line = actLineOf(press);
+    return line !== null && line.act === 'add' ? (fleet.channels.find((c) => c.id === line.channel)?.name ?? null) : null;
+  };
   const act = async (fields: Parameters<typeof actLine>[0]) => {
     const line = actLine(fields, host.newKey());
     if (line === null) return setSaid(FLEET.notSent('these words cannot name a channel'));
@@ -142,7 +148,7 @@ function PickerRow({ session, query, channel }: { session: FleetSession; query: 
         {offered && !takes && <span className="text-ui-sm text-fg-muted">{FLEET.tooOld(session.machine.name)}</span>}
         {mine.map((press) => (
           <div key={press.key} className="text-ui-sm">
-            <ActFate press={press} mac={session.machine.name} channel={channel?.name ?? null} alias={session.alias} />
+            <ActFate press={press} mac={session.machine.name} channel={signedTo(press)} alias={session.alias} />
           </div>
         ))}
         {said !== null && <span role="alert" className="text-ui-sm text-danger">{FLEET.notSent(said)}</span>}

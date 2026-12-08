@@ -26,7 +26,7 @@ export function pressesOn(presses: readonly FleetPress[], thread: FleetSession, 
   });
 }
 
-const newest = (presses: readonly FleetPress[]) => [...presses].sort((a, b) => (a.recorded === null ? 1 : b.recorded === null ? -1 : Date.parse(b.recorded) - Date.parse(a.recorded)))[0] ?? null;
+export const newest = (presses: readonly FleetPress[]) => [...presses].sort((a, b) => (a.recorded === null ? 1 : b.recorded === null ? -1 : Date.parse(b.recorded) - Date.parse(a.recorded)))[0] ?? null;
 
 /** What a press's act is, for its words. */
 const actOf = (press: FleetPress) => actLineOf(press)?.act ?? 'act';
@@ -115,14 +115,13 @@ export function ThreadRow({ thread, channel, from, open, onOpen }: RowProps) {
     tasks: waiting.task === null ? ({ to: 'tasks', channel: channel?.id ?? null } as const) : ({ to: 'task', machine: thread.machine.ref, task: waiting.task } as const),
     messages: { to: 'conversation', machine: thread.machine.ref, session } as const,
   };
-  /** The same act again, as a new press, where its request aged out. */
+  /** The act again where its request aged out: a new press, made as the row would make it now (its session, and only
+   *  where its Mac's door takes an act on a thread), never a copy of the old line's session. */
   const againOf = (press: FleetPress) => {
     const line = actLineOf(press);
-    if (line === null) return;
-    const fields: Record<string, unknown> = { ...line };
-    delete fields.v;
-    delete fields.key;
-    void act(fields as Parameters<typeof actLine>[0]);
+    if (line === null || !acts || lineThread === null) return;
+    if (line.act === 'add' || line.act === 'remove') void act({ act: line.act, channel: line.channel, thread: lineThread, session });
+    else if (line.act === 'retire') void act({ act: 'retire', thread: lineThread, session });
   };
   const head = (
     <div className="flex min-w-0 items-baseline gap-2">

@@ -68,7 +68,14 @@ export function FleetMount({ children }: { children: ReactNode }) {
     press: (machine, kind, line, record) => acts.press({ machine, kind, record, bound: null, lines: [line], bytes: [] }),
     again: (_machine, key) => acts.again(key),
     cancel: (machine, key) => void acts.cancelPress(machine, key).catch((error: unknown) => log(`cancelling ${key}`, error)),
-    mark: (machine, stream, seq) => void places.markRead(machine, stream, seq).catch((error: unknown) => log(`marking ${stream.writer} read`, error)),
+    mark: (machine, stream, seq) =>
+      places.markRead(machine, stream, seq).then(
+        () => true,
+        (error: unknown) => {
+          log(`marking ${stream.writer} read`, error);
+          return false;
+        },
+      ),
     newKey: () => crypto.randomUUID(),
     href: (lead) => addressOf(routeOf(lead)),
     go: (lead, from) => go(routeOf(lead), from === undefined ? undefined : { address: addressOf(routeOf(from.lead)), label: from.label }),

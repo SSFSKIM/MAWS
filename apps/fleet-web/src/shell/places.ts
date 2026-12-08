@@ -5,7 +5,7 @@
 // Channels and Messages Fleet View's package (FV4); each draws a Mac behind by H7's one rule (`copyBehind`), so the
 // shell holds none of its own.
 import type { ComponentType } from 'react';
-import { addressOf, type Route } from '../addresses';
+import { addressOf, parseRoute, type Route } from '../addresses';
 import { FleetPlace } from '../places/fleet/FleetPlace';
 import { MessagesPlace } from '../places/messages/MessagesPlace';
 import { QuestionsPlace } from '../places/questions/QuestionsPlace';
@@ -121,4 +121,13 @@ export const PLACE_KINDS: readonly string[] = [...new Set(PLACES.flatMap((place)
 /** The place that claims `route`, or null for an address no place claims. */
 export function placeOf(route: Route): Place | null {
   return PLACES.find((place) => place.claims(route)) ?? null;
+}
+
+/** What the way back to `address` is called: a channel's name as this copy holds it, else the place's own. */
+export function backLabelOf(address: string, channelName: (id: string) => string | null): string {
+  const url = new URL(address, 'https://fleet.invalid');
+  const route = parseRoute(url.pathname, url.search);
+  if (route.at === 'channel') return channelName(route.id) ?? 'Channel';
+  if (route.at === 'unchanneled') return 'Unchanneled';
+  return placeOf(route)?.title ?? 'Back';
 }

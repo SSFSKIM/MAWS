@@ -238,8 +238,10 @@ describe('the way back (FV4’s G3)', () => {
     act(() => router.go({ at: 'questions', machine: null, channel: 'c-1' }, { address: '/channels/c-1', label: 'MAWS' }));
     act(() => router.go({ at: 'sheet', machine: ASLEEP.ref, id: 's-1', question: null }, { address: '/channels/c-1', label: 'MAWS' }));
     const where = screen.getByRole('navigation', { name: 'Where you are' });
-    expect(where.textContent).toBe('MAWS/laptop');
-    expect(within(where).getByRole('link', { name: 'MAWS' }).getAttribute('href')).toBe('/channels/c-1');
+    // the words are read from the address against this copy, which holds no channel c-1: never the entry's own label,
+    // which outlives a sign-out
+    expect(where.textContent).toBe('Channel/laptop');
+    expect(within(where).getByRole('link', { name: 'Channel' }).getAttribute('href')).toBe('/channels/c-1');
     expect(location.search).toBe('');
     // the same address opened cold has no entry to read: its way back is its place's list
     cleanup();

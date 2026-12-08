@@ -25,7 +25,7 @@ import { ShellContext, type ShellReads } from './context';
 import { NOTIFY, SHELL } from './copy';
 import { MenuIcon } from './icons';
 import { PageLink } from './link';
-import { channelAt, PLACES, placeOf, type Counts, type Place, type RecordContext } from './places';
+import { backLabelOf, channelAt, PLACES, placeOf, type Counts, type Place, type RecordContext } from './places';
 import type { Router } from './router';
 import { useWide } from './wide';
 
@@ -266,11 +266,15 @@ function Page({ router, copy, places, push, ...menu }: ShellProps) {
   const place = placeOf(route);
   // The list's filter can change beside an open task (the wide board's Mac picker), and the way back follows it
   const taskFilter = useSyncExternalStore(places.subscribe, places.taskFilter);
+  const channelName = (id: string) => fleet.channels.find((c) => c.id === id)?.name ?? null;
+  // The way back's words are read from its address against this member's copy, never from history: an entry's state
+  // outlives a sign-out, and a channel's name is a record of the member who was signed in then
+  const cameFrom = from === null ? null : { address: from.address, label: backLabelOf(from.address, channelName) };
   const record =
     place?.record(route, {
       taskFilter,
-      from,
-      channelName: (id) => fleet.channels.find((c) => c.id === id)?.name ?? null,
+      from: cameFrom,
+      channelName,
       conversationName: (machine, session) => inbox.find((c) => c.machine.ref === machine && c.session === session)?.name ?? null,
     }) ?? null;
   // Gone once a sign-out begins: the notifications it retires are not to be turned on again under it.

@@ -34,8 +34,9 @@ export interface FleetHost {
   again(machine: string, key: string): void;
   /** A waiting press taken back; one already handed stays as it stands. */
   cancel(machine: string, key: string): void;
-  /** The member's read mark of one message stream moved to `seq`; never lowered. */
-  mark(machine: string, stream: { project: string; writer: string }, seq: number): void;
+  /** The member's read mark of one message stream moved to `seq`; never lowered. Settles true once the hub took it,
+   *  false where it did not (the host has said why), so the view writes it again. */
+  mark(machine: string, stream: { project: string; writer: string }, seq: number): Promise<boolean>;
   /** A fresh key for one press, a lower-case UUID. */
   newKey(): string;
   href(lead: Lead): string;

@@ -64,13 +64,19 @@ export function actStanding(press: FleetPress, requests: (channel: string) => Ch
   // `pending`: the request the verdict names, in the channel's record as the copy merges it
   const request = verdict.channel === undefined || verdict.request === undefined ? undefined : requests(verdict.channel)?.find((r) => r.id === verdict.request);
   if (request === undefined) return { is: 'aged-out' };
+  // sminos's words for a request's states (`sminos_channels.py`): `duplicate` is "not carried out: another request in
+  // this channel used its id first"; `withheld`, the hub withheld it or its target's endpoint refused its stream, so its
+  // target never read it. Both are settled and neither was carried out.
   switch (request.state) {
     case 'applied':
-    case 'duplicate':
       return { is: 'applied' };
     case 'refused':
       return request.reason === 'superseded' ? { is: 'superseded' } : { is: 'request-refused', reason: request.reason };
-    default:
+    case 'duplicate':
+      return { is: 'request-refused', reason: request.reason ?? 'duplicate' };
+    case 'withheld':
+      return { is: 'request-refused', reason: request.reason ?? 'withheld' };
+    case 'pending':
       return { is: 'pending' };
   }
 }

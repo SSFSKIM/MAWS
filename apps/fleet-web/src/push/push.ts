@@ -102,12 +102,14 @@ const KINDS_WAIT_MS = 3000;
 
 /** The Badging API's own call, where the browser has it; nothing where it has none. */
 const badgeTo = async (count: number): Promise<void> => (navigator as Navigator & { setAppBadge?: (count: number) => Promise<void> }).setAppBadge?.(count);
+/** Its clearing, where the browser has it: a browser that can set a count and has no push clears it all the same. */
+const badgeCleared = async (): Promise<void> => (navigator as Navigator & { clearAppBadge?: () => Promise<void> }).clearAppBadge?.();
 
 /** This browser's push pieces; `registration` is the service worker's, null where none was registered. */
 export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> | null): PushEnv {
   const nav = navigator as Navigator & { standalone?: boolean };
   const standalone = typeof nav.standalone === 'boolean' ? nav.standalone : null;
-  if (registration === null || typeof Notification === 'undefined' || typeof PushManager === 'undefined') return { ...NO_PUSH, standalone, setBadge: badgeTo, exclusive: webLock(LOCK), drawing: webLock(DRAW_LOCK) };
+  if (registration === null || typeof Notification === 'undefined' || typeof PushManager === 'undefined') return { ...NO_PUSH, standalone, setBadge: badgeTo, clearBadge: badgeCleared, exclusive: webLock(LOCK), drawing: webLock(DRAW_LOCK) };
   // Through the worker that is active, never the registration as `register` resolved it: on a first install its worker
   // may still be installing, and subscribing then fails. The registration is awaited first, so one that failed rejects
   // rather than waiting on `ready` for good.
@@ -141,7 +143,7 @@ export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> 
       for (const shown of await (await ready()).getNotifications()) shown.close();
     },
     // Not through the worker's registration: the badge is there whether or not this page's worker registered.
-    clearBadge: async () => (navigator as Navigator & { clearAppBadge?: () => Promise<void> }).clearAppBadge?.(),
+    clearBadge: badgeCleared,
     setBadge: badgeTo,
     exclusive: webLock(LOCK),
     drawing: webLock(DRAW_LOCK),
