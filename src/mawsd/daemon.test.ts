@@ -106,13 +106,17 @@ describe('the idle collection (P5 Decision Log 124)', () => {
     const requests = (async () => {
       while (busy) {
         await app.request('daemon.status');
+        await app.request('not.a.command\nidle: collected' as never); // a client's own name is never a label
         await sleep(30);
       }
     })();
     await until(() => scene.logs.some((line) => line.startsWith('idle: no collection in ')), 5_000, 'the line on activity that never let a period run out');
     busy = false;
     await requests;
-    expect(scene.logs.find((line) => line.startsWith('idle: no collection in '))).toMatch(/^idle: no collection in \d+ min; activity since: (.*, )?machine\.sock daemon\.status \d+/);
+    const said = scene.logs.find((line) => line.startsWith('idle: no collection in '))!;
+    expect(said).toMatch(/^idle: no collection in \d+ min; activity since: (.*, )?machine\.sock daemon\.status \d+/);
+    expect(said).toContain('machine.sock unknown');
+    expect(said).not.toContain('not.a.command');
     channel();
   });
 

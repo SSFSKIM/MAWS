@@ -83,6 +83,15 @@ function front(over: Partial<FrontOptions> = {}) {
 }
 
 describe('the services front', () => {
+  it('labels each request’s work with its registered name, any other as `unknown` (the idle diagnosis’s labels)', async () => {
+    const labels: string[] = [];
+    const { client } = front({ work: (name) => (labels.push(name), () => {}) });
+    const c = client();
+    await c.request('machine.identity');
+    await c.request('no.such.command\nidle: collected' as never);
+    expect(labels).toEqual(['machine.identity', 'unknown']);
+  });
+
   it('answers machine.identity and the daemon namespace cold, with no load', async () => {
     const { client, ensure } = front();
     const c = client();
