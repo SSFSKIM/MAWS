@@ -39,6 +39,13 @@
 // pause of that work per quiet period, about 50 ms (48 to 54 ms measured on the mini), behind the growth guard, never a
 // lost or wrong result; the rule that keeps it rare is that a new kind of long-running work (an operation that answers
 // before it ends, a background loop) takes a work lifetime where it is created.
+//
+// The diagnosis, for a process that opts in with `diagnose`, is log-only: it changes no guard, arms no timer and wakes
+// nothing. A run that does not collect says which guard held it (the work open by its source, the caller's own facts
+// behind `quiet` or `settled`, or the I/O a period was given up on), and the quiet clock's own early firing says, once
+// DIAGNOSE_AFTER_MS passed with no collection, which sources of activity kept every period from running out. Each
+// source is the caller's label at `activity` or `work`, counted from the last collection; one line of either kind at
+// most every DIAGNOSE_EVERY_MS, so a process busy for good adds about two lines an hour.
 import { getHeapStatistics, setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
@@ -60,14 +67,26 @@ export const ACTIVITY_QUIET_MS = 30_000;
 export const IO_RETRY_MS = 1_000;
 export const IO_RETRIES = 5;
 
+// The diagnosis: activity that kept every quiet period from running out is said once this long passed with no
+// collection (or none since the start), and no line of either kind follows another sooner than DIAGNOSE_EVERY_MS.
+export const DIAGNOSE_AFTER_MS = 30 * 60_000;
+export const DIAGNOSE_EVERY_MS = 30 * 60_000;
+const DIAGNOSE_TOP = 5; // the sources named, the most active first
+const UNNAMED = 'unnamed';
+
 // The kinds of libuv request `process.getActiveResourcesInfo()` lists while I/O is in flight: a file system request, a
 // file handle's, a socket write or shutdown not yet flushed, a DNS lookup. Handles (sockets, servers, timers) are the
 // process's standing state, not work, and are not among them.
 const IO_REQUEST = /^(FSReq|FileHandle)|(WriteWrap|ShutdownWrap|GetAddrInfoReqWrap|GetNameInfoReqWrap|QueryWrap)$/;
 
-/** Whether any of the process's own I/O is in flight now (the quiet entry's last check before it collects). */
+/** The process's own I/O requests in flight now, by their kind (the quiet entry's last check before it collects). */
+export function requestsInFlight(resources: readonly string[] = process.getActiveResourcesInfo()): string[] {
+  return resources.filter((type) => IO_REQUEST.test(type));
+}
+
+/** Whether any of the process's own I/O is in flight now. */
 export function ioInFlight(resources: readonly string[] = process.getActiveResourcesInfo()): boolean {
-  return resources.some((type) => IO_REQUEST.test(type));
+  return requestsInFlight(resources).length > 0;
 }
 
 // The events a periodic sample re-sends: each one's subject and its reading with the telemetry left out (the engine host's
@@ -158,13 +177,16 @@ export interface IdleCollectorOptions {
   // connected): `settled` is its live state's answer to "nothing in flight or running now", asked at the moment of
   // collecting; without it `activity()` does nothing
   activity?: { settled(): boolean; quietMs?: number /* ACTIVITY_QUIET_MS */ };
+  // The diagnosis (log-only, the header's): `explain` is the caller's facts behind `quiet` and `settled` as they read now
+  // (what it holds, what it has in flight), asked only for a line about to be said; the times are a test's
+  diagnose?: { explain?(): string; afterMs?: number /* DIAGNOSE_AFTER_MS */; everyMs?: number /* DIAGNOSE_EVERY_MS */ };
   // test seams
   collect?: Collect; // lastResortCollect
   heap?(): HeapSize; // getHeapStatistics()
   defer?(run: () => void): void; // setImmediate: the entry's caller finishes its turn first
   now?(): number; // performance.now()
   timer?(run: () => void, ms: number): () => void; // an unref'd setTimeout, and its clear
-  io?(): boolean; // ioInFlight
+  io?(): boolean | readonly string[]; // requestsInFlight: the requests in flight, or whether any is
 }
 
 export interface IdleCollector {
@@ -175,14 +197,14 @@ export interface IdleCollector {
   set(idle: boolean): void;
   /**
    * Something happened (a command handled, an event passed on, work begun or ended): the quiet period starts again from
-   * now, and its clock is armed if none is. Cheap, for every message.
+   * now, and its clock is armed if none is. Cheap, for every message. `source`, a short label the diagnosis counts it by.
    */
-  activity(): void;
+  activity(source?: string): void;
   /**
    * Work that runs past a request or outside one begins: activity now, the quiet entry held off while it is open, and
-   * activity again at its end (the returned call, which a second time does nothing).
+   * activity again at its end (the returned call, which a second time does nothing). `source`, as `activity`'s.
    */
-  work(): () => void;
+  work(source?: string): () => void;
   /** A holding was dropped while idle (a session released, a process ended): its garbage is collected, past the guard. */
   dropped(): void;
   /** The process is exiting: nothing collects from now on, a collection already queued included. */
@@ -203,7 +225,7 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
     return () => clearTimeout(handle);
   });
   const quietMs = options.activity?.quietMs ?? ACTIVITY_QUIET_MS;
-  const io = options.io ?? (() => ioInFlight());
+  const io = options.io ?? (() => requestsInFlight());
   let idle: boolean | null = null;
   let deferred = false;
   let entry: 'idle' | 'quiet' | null = null; // what the queued run answers: an idle entry outranks a quiet one
@@ -215,6 +237,42 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
   let ranOut = 0; // when the last quiet period ran out: activity after it holds its collection off
   let open = 0; // work lifetimes begun and not ended
   let retries = 0; // this period's asks again, held off by I/O alone
+  // The diagnosis (the header's): activity by source since the last collection, the work open by source, and its clocks
+  const diagnose = options.diagnose;
+  const sources = new Map<string, number>();
+  const openBy = new Map<string, number>();
+  const startedAt = now();
+  let collectedAt: number | null = null;
+  let saidAt = -Infinity;
+  const add = (counts: Map<string, number>, source: string, by: number) => {
+    const n = (counts.get(source) ?? 0) + by;
+    if (n > 0) counts.set(source, n);
+    else counts.delete(source);
+  };
+  const tally = (counts: ReadonlyMap<string, number>, top = Infinity) => {
+    const sorted = [...counts].sort((a, b) => b[1] - a[1]);
+    const named = sorted.slice(0, top).map(([source, n]) => `${source} ${n}`);
+    return sorted.length > top ? [...named, `${sorted.length - top} more`].join(', ') : named.join(', ');
+  };
+  const facts = () => {
+    const told = diagnose?.explain?.() ?? '';
+    return told === '' ? '' : ` (${told})`;
+  };
+  // One line at most every `everyMs`, worked out only when it is said
+  const say = (line: () => string) => {
+    if (diagnose === undefined) return;
+    const at = now();
+    if (at - saidAt < (diagnose.everyMs ?? DIAGNOSE_EVERY_MS)) return;
+    saidAt = at;
+    options.log(`idle: ${line()}`);
+  };
+  // The quiet clock fired early (activity came meanwhile): past `afterMs` with no collection, the sources that kept it so
+  const unquiet = () => {
+    if (diagnose === undefined) return;
+    const since = now() - (collectedAt ?? startedAt);
+    if (since < (diagnose.afterMs ?? DIAGNOSE_AFTER_MS)) return;
+    say(() => `no collection in ${Math.round(since / 60_000)} min; activity since: ${tally(sources, DIAGNOSE_TOP)}`);
+  };
   const mib = (bytes: number) => (bytes / 1_048_576).toFixed(1);
   // An entry that finds neither size grown by GROWTH_BYTES since the last collection has nothing to give back.
   const grown = (before: HeapSize) => floor === null || before.used >= floor.used + GROWTH_BYTES || before.physical >= floor.physical + GROWTH_BYTES;
@@ -227,14 +285,24 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
       if (idle !== true) return; // busy again before the loop turned
       if (!options.quiet()) {
         idle = false; // busy by its live state, told or not yet: the next reading that finds it quiet is an entry
+        say(() => `an idle entry's collection held off: not quiet${facts()}`);
         return;
       }
     } else {
-      if (lastActivity >= ranOut || open > 0 || !options.activity!.settled()) return; // the work's end is activity: the next period answers it
-      if (io()) {
+      // held off by activity since it ran out, open work or a caller not settled: what ends each is activity, and the
+      // next period answers it
+      if (lastActivity >= ranOut) return;
+      if (open > 0) return say(() => `a quiet period's collection held off: work open (${tally(openBy, DIAGNOSE_TOP)})`);
+      if (!options.activity!.settled()) return say(() => `a quiet period's collection held off: not settled${facts()}`);
+      const inFlight = io();
+      if (Array.isArray(inFlight) ? inFlight.length > 0 : inFlight === true) {
         if (retries < IO_RETRIES && cancel === null) {
           retries += 1;
           arm(IO_RETRY_MS); // asked again unless activity comes first, which moves the period on
+        } else if (cancel === null) {
+          const kinds = new Map<string, number>();
+          if (Array.isArray(inFlight)) for (const kind of inFlight as readonly string[]) add(kinds, kind, 1);
+          say(() => `a quiet period given up: I/O in flight (${kinds.size === 0 ? UNNAMED : tally(kinds)})`);
         }
         return;
       }
@@ -250,6 +318,8 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
       return;
     }
     floor = heap();
+    collectedAt = now();
+    sources.clear();
     options.log(`idle: collected in ${Math.round(now() - started)} ms, heap ${mib(before.physical)} to ${mib(floor.physical)} MiB (used ${mib(before.used)} to ${mib(floor.used)})${kind === 'quiet' ? `, after ${Math.round(quietMs / 1000)} s with no activity` : ''}`);
   };
   const queue = (kind: 'idle' | 'quiet') => {
@@ -267,13 +337,17 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
       cancel = null;
       if (stopped) return;
       const left = lastActivity + quietMs - now();
-      if (left > 0) return arm(left);
+      if (left > 0) {
+        unquiet();
+        return arm(left);
+      }
       ranOut = now();
       queue('quiet');
     }, ms);
   };
-  const activity = () => {
+  const activity = (source?: string) => {
     if (stopped || options.activity === undefined) return;
+    if (diagnose !== undefined) add(sources, source ?? UNNAMED, 1);
     lastActivity = now();
     retries = 0;
     if (cancel === null) arm(quietMs);
@@ -285,16 +359,19 @@ export function idleCollector(options: IdleCollectorOptions): IdleCollector {
       if (entered) queue('idle');
     },
     activity,
-    work() {
+    work(source) {
       if (stopped || options.activity === undefined) return () => {};
+      const named = source ?? UNNAMED;
       open += 1;
-      activity();
+      if (diagnose !== undefined) add(openBy, named, 1);
+      activity(source);
       let ended = false;
       return () => {
         if (ended) return;
         ended = true;
         open -= 1;
-        activity();
+        if (diagnose !== undefined) add(openBy, named, -1);
+        activity(source);
       };
     },
     dropped() {
