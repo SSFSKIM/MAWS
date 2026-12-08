@@ -205,6 +205,7 @@
     "test/support/load-prices.ts", // perf-under-load M1: the price list of the spawned forms
     "test/support/load-failure.ts", // perf-under-load M1: a failed reading by step and code (DL-12)
     "test/support/load-diag-math.ts", // perf-under-load M1: the diagnostics' arithmetic
+    "test/support/load-memory.ts", // MAWS #1048: the diagnostics' memory section
     "test/support/heap-summary.ts", // perf-under-load M1: the owners diagnostic's heap summary
     "test/support/load-release.ts", // perf-under-load M12: the follow-release diagnostic's arithmetic
     "test/support/profile-summary.ts", // perf-under-load M12: main's idle CPU profile by function
