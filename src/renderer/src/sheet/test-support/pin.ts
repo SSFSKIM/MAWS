@@ -40,6 +40,20 @@ export function pinModel(name: string, side: PinSide): SheetModel | null {
   return found[side];
 }
 
+const EARLIERS = import.meta.glob<string>('../../../../../test/fixtures/sheet/set/fixtures/*/earlier.*.json', { query: '?raw', import: 'default', eager: true });
+
+/**
+ * A fixture's side as a reader of the set's version before computes it (its `earlier.*`, the set's V15): the model a build
+ * of before sends this one. C9, Track V (its MAWS plan's E1, §I6 rows 22, 23, 25): a version 6 case's question holds its
+ * `videos` as stored, none with `changed`, which this build's schema takes as sent. Read for a case that publishes one.
+ */
+export function pinEarlier(name: string, side: PinSide): SheetModel | null {
+  const raw = Object.entries(EARLIERS).find(([path]) => path.endsWith(`/fixtures/${name}/earlier.${side}.json`))?.[1];
+  if (raw === undefined) throw new Error(`no earlier.${side}.json for ${name} in the pin`);
+  const parsed: unknown = JSON.parse(raw);
+  return parsed === null ? null : SheetModelSchema.parse(parsed);
+}
+
 const base64 = (bytes: Uint8Array): string => {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);

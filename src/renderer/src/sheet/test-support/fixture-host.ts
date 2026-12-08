@@ -2,6 +2,10 @@
 // `#sheet` page and desk-web's suite draw the components over it. Each answer can be replaced: a test makes a Send fail,
 // or never answer, or a body arrive late. The question sheet's C9 (§I4): with `frame`, a frame's document is minted an
 // address of its own, recorded with whether it was released; the address is never loaded (a suite's DOM does not navigate).
+// Track V (§I4): with `file`, each file asked is recorded, and answered an address of its own recorded with whether it
+// was released, or what the test's function answers.
+import type { AttachedFileLoad } from '@shared/attached-files/host';
+import type { AttachedKind } from '@shared/attached-files/kinds';
 import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { SheetBodyRequest, SheetLine, SheetPutResult } from '@shared/sheet/model';
 import type { RemoteSheetBody } from '@shared/sheet/view';
@@ -16,6 +20,8 @@ export interface RecordingHost extends SheetHost {
   readonly images: { session: string; mediaType: string; bytes: Uint8Array }[];
   readonly frames: { document: string; url: string; released: boolean }[]; // C9: each address minted, in order
   readonly frameAsks: string[]; // C9: each document a frame was asked for, minted or not
+  readonly fileAsks: { session: string; sha256: string; kind: AttachedKind }[]; // C9, Track V: each file asked for, in order
+  readonly fileUrls: { sha256: string; url: string; released: boolean }[]; // C9, Track V: each address `file: true` made
 }
 
 export interface FixtureHostOptions {
@@ -29,6 +35,8 @@ export interface FixtureHostOptions {
   // C9: serve a frame's document. `true`: every ask is minted `https://frame.test/<n>`; a function: its answer, in turn
   // (`'mint'` for such an address, `'none'` for no address, a promise for an answer the test gives later)
   frame?: true | ((document: string) => 'mint' | 'none' | Promise<SealedFrameLoad>);
+  // C9, Track V: read a question's files. `true`: every ask is answered `blob:fixture/<n>`; a function: its answer
+  file?: true | ((session: string, file: { sha256: string; kind: AttachedKind }, signal: AbortSignal) => Promise<AttachedFileLoad>);
 }
 
 /** Every line queued, as the door answers a stopped session's Send. */
@@ -43,6 +51,8 @@ export function fixtureHost(options: FixtureHostOptions = {}): RecordingHost {
   const images: RecordingHost['images'] = [];
   const frames: RecordingHost['frames'] = [];
   const frameAsks: string[] = [];
+  const fileAsks: RecordingHost['fileAsks'] = [];
+  const fileUrls: RecordingHost['fileUrls'] = [];
   let keys = 0;
   const host: RecordingHost = {
     by: options.by ?? 'maws',
@@ -54,6 +64,8 @@ export function fixtureHost(options: FixtureHostOptions = {}): RecordingHost {
     images,
     frames,
     frameAsks,
+    fileAsks,
+    fileUrls,
     newKey: () => `maws-fixture-${String((keys += 1)).padStart(4, '0')}`,
     send: (session, lines) => {
       sent.push({ session, lines });
@@ -85,6 +97,16 @@ export function fixtureHost(options: FixtureHostOptions = {}): RecordingHost {
       frameAsks.push(document);
       const given = answer(document);
       return given === 'mint' ? Promise.resolve(mint(document)) : given === 'none' ? Promise.resolve({ ok: false }) : given;
+    };
+  }
+  if (options.file !== undefined) {
+    const given = options.file;
+    host.file = (session, file, signal) => {
+      fileAsks.push({ session, sha256: file.sha256, kind: file.kind });
+      if (given !== true) return given(session, file, signal);
+      const entry = { sha256: file.sha256, url: `blob:fixture/${fileUrls.length + 1}`, released: false };
+      fileUrls.push(entry);
+      return Promise.resolve({ ok: true, url: entry.url, release: () => void (entry.released = true) });
     };
   }
   return host;

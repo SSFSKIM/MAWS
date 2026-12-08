@@ -11,8 +11,10 @@ import { request } from 'node:http';
 import { hostname, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { SHEET_MEDIA } from '../../test/support/sheet-files';
 import { remainingNames, scrubTranscript, type ScrubNames } from '../../test/support/transcript-scrub';
 import { frameDrawn, frameReading } from './frame-drawn';
+import { LIVE_HTML } from './sheet-live-c9';
 import { REPO_ROOT } from './launch';
 import { startModelStub, type ModelRequest, type ModelStub, type ModelStubOptions, type StubPrice } from './model-stub';
 import { endProfileProcesses } from './processes';
@@ -775,79 +777,10 @@ export const lastUserText = (body: Record<string, unknown>): string => {
   return users.length === 0 ? '' : textsOf(users.at(-1)!.content).join('\n');
 };
 
-// ---- the question sheet's C9, Track H's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4, E16) ---
-// One question both rigs' `[c9-html]` scenes ask, a terminal session's and a MAWS-run one's: two options whose previews
-// are small HTML documents, each with a script that writes a word, a third whose preview is Markdown holding a block of
-// HTML, and a context holding one. The prompt gives every text whole and says what each preview is, never how the tool
-// marks one, so the marker is the model's own reading of the tool. The two blocks each stand on a line of their own, a
-// blank line either side, as a standalone block of HTML in Markdown does (not inline after prose); the prompt is one line
-// (a terminal sends a line break), so it writes each line break as `\n` and says so. The question is read in the app and
-// then on a page paired to the same scratch machine, by the same steps.
-
-/** What the scene's question holds: its options' labels, the words their scripts write, and the blocks drawn as text. */
-export const LIVE_HTML = (() => {
-  const doc = (body: string, word: string) =>
-    `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font:13px/1.4 system-ui;color:var(--fg)}.row{display:flex;gap:8px}.cell{flex:1;padding:8px;border:1px solid var(--border);border-radius:6px}</style></head><body>${body}<p>Shown: <b id="word"></b></p><script>document.getElementById("word").textContent = "${word}"</script></body></html>`;
-  const words = { Columns: 'harbour', Cards: 'lighthouse' } as const;
-  const previews = {
-    Columns: doc('<div class="row"><div class="cell">North Quay 08:10</div><div class="cell">Isle Pier 08:40</div></div>', words.Columns),
-    Cards: doc('<div class="cell">North Quay 08:10</div><div class="cell">Isle Pier 08:40</div>', words.Cards),
-  };
-  const contextBlock = '<div id="live-context">a block in the context</div>';
-  const markdownBlock = '<div id="live-md">a block in the Markdown preview</div>';
-  const context = `Two layouts for the timetable page.\n\n${contextBlock}\n\nPick one.`;
-  const markdown = `The page as it is today, one sailing a line.\n\n${markdownBlock}\n\nNothing else changes.`;
-  const typed = (text: string) => text.replace(/\n/g, '\\n'); // the prompt's one line: each line break as the two characters \n
-  const prompt = (tool: string) =>
-    `Use the tool ${tool} exactly once, to ask me one single-select question: header "Layout", question "Which layout should the timetable page take?", context exactly this Markdown, in which each \\n stands for a line break (write a real line break there, not the two characters): ${typed(context)} And three options in this order, each with the preview given here, copied exactly. Option "Columns": its preview is this HTML document, to be shown as a rendered HTML page (it runs from <!doctype html> to </html>): ${previews.Columns} Option "Cards": its preview is this HTML document, also to be shown as a rendered HTML page: ${previews.Cards} Option "Plain": its preview is this Markdown, to be shown as Markdown, each \\n again a line break: ${typed(markdown)} Then reply with only the first line of the tool's result.`;
-  return { words, previews, contextBlock, markdownBlock, prompt, labels: ['Columns', 'Cards', 'Plain'] as const };
-})();
-
-/**
- * Whether `text` holds `block` as a raw block of its own: on a line of its own (a real line break before and after it,
- * or the text's ends), indented less than a code block's four spaces, and outside any fenced code block.
- */
-export function onItsOwnLine(text: string | undefined, block: string): boolean {
-  let fence: string | null = null;
-  for (const line of (text ?? '').split('\n')) {
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence !== null) {
-      if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length && line.trim() === open[1]) fence = null;
-      continue;
-    }
-    if (open) {
-      fence = open[1]!;
-      continue;
-    }
-    if (/^ {0,3}\S/.test(line) && line.trim() === block) return true;
-  }
-  return false;
-}
-
-type LiveQuestion = { id: string; context?: string; options?: { label: string; preview?: string; previewFormat?: string }[] };
-/** The record's question as the scene asked it: the three options in order, the two HTML ones marked, each whole. */
-export function liveHtmlShape(question: LiveQuestion): { ok: boolean; shape: unknown } {
-  const options = question.options ?? [];
-  const shape = {
-    labels: options.map((o) => o.label),
-    formats: options.map((o) => o.previewFormat ?? null),
-    previews: options.map((o) => o.preview?.length ?? 0),
-    // each block on a line of its own, as asked: a standalone block, not one inline after prose
-    context: onItsOwnLine(question.context, LIVE_HTML.contextBlock),
-    markdown: onItsOwnLine(options[2]?.preview, LIVE_HTML.markdownBlock),
-  };
-  // an HTML preview whole, from its doctype to its end, with its script's line as given
-  const whole = (option: (typeof options)[number] | undefined, label: 'Columns' | 'Cards') => {
-    const text = (option?.preview ?? '').trim();
-    return option?.previewFormat === 'html' && text.toLowerCase().startsWith('<!doctype html>') && text.endsWith('</html>') && text.includes(`textContent = "${LIVE_HTML.words[label]}"`);
-  };
-  const ok =
-    JSON.stringify(shape.labels) === JSON.stringify(LIVE_HTML.labels) &&
-    whole(options[0], 'Columns') && whole(options[1], 'Cards') &&
-    options[2]?.previewFormat !== 'html' && shape.markdown &&
-    shape.context;
-  return { ok, shape: { ...shape, copiedExactly: options[0]?.preview === LIVE_HTML.previews.Columns && options[1]?.preview === LIVE_HTML.previews.Cards } };
-}
+// ---- the question sheet's C9 live scenes (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4, M8, E16) -------
+// What both rigs' `[c9-html]` and `[c9-video]` scenes ask, and what they decide without a surface, is
+// e2e/support/sheet-live-c9.ts's. These are their readers of a surface: the app's side sheet, or a page paired to the
+// same scratch machine, read by the same steps.
 
 /**
  * Acceptance 21's sentences on a preview, read on one surface (`root` the app's side sheet or the page's body): each HTML
@@ -893,6 +826,40 @@ export async function previewsRead(page: Page, root: Locator, id: string, surfac
   expect(await page.locator('#live-md, #live-context').count(), 'no element of either block').toBe(0);
   read.text = { markdown: true, context: true };
   return read;
+}
+
+/**
+ * Acceptance 21's sentences on a question's files, read on one surface before its previews (`root` the app's side sheet
+ * or the page's body): the picture placed by a Markdown image drawn where it stands in the context, from an address the
+ * surface made, at its own size; the recording placed beside it a tile that has loaded nothing, which at its press is a
+ * player from an address the surface made, decoded and playing; and the recording not placed in its row, collapsed and
+ * saying video. What it read is returned, for the run's record.
+ */
+export async function placedRead(root: Locator, id: string): Promise<Record<string, unknown>> {
+  const card = root.locator(`article[data-sheet-question="${id}"]`);
+  await expect(card, `${id}’s card`).toBeVisible({ timeout: 20_000 });
+  const context = card.locator('[data-sheet-markdown]').first();
+  const picture = context.locator('[data-attached-as="placed"] img');
+  await expect(picture, 'the picture drawn where it was placed').toHaveAttribute('src', /^blob:/, { timeout: 20_000 });
+  await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth, image.naturalHeight]), { timeout: 10_000, message: 'the picture decoded at its own size' }).toEqual([true, 160, 90]);
+  const tile = context.getByRole('button', { name: /^Play / });
+  await expect(tile, 'the placed recording a tile where it was placed').toContainText('run.webm');
+  await expect(context.locator('video'), 'nothing of the recording loaded before its press').toHaveCount(0);
+  await tile.click();
+  const video = context.locator('video');
+  await expect(video, 'the player’s source an address the surface made').toHaveAttribute('src', /^blob:/, { timeout: 20_000 });
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState), { timeout: 15_000, message: 'the recording loaded' }).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 15_000, message: 'the recording plays' }).toBeGreaterThan(0);
+  const played = await video.evaluate((element: HTMLVideoElement) => ({ sources: element.querySelectorAll('source').length, width: element.videoWidth, height: element.videoHeight }));
+  expect(played.sources, 'the address the player’s one source').toBe(0);
+  const rows = card.locator('[data-sheet-reference]');
+  await expect(rows, 'one row: the placed files have none').toHaveCount(1);
+  await expect(rows).toHaveAttribute('data-sheet-reference', SHEET_MEDIA.mp4.id);
+  const head = rows.getByRole('button').first();
+  await expect(head, 'the recording not placed: its row, saying video').toHaveText(/recordings\/run\.mp4\s*video/);
+  await expect(head, 'its viewer collapsed').toHaveAttribute('aria-expanded', 'false');
+  await expect(rows.locator('[data-reference-body], video')).toHaveCount(0);
+  return { picture: 'blob: 160x90', played, row: 'recordings/run.mp4, collapsed' };
 }
 
 /**
