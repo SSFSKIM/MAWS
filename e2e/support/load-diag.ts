@@ -52,12 +52,15 @@
 //               around its last-resort collection), the regions again as that reading appears and 60 s later, with the
 //               idle collector's own collections around them from each one's log. Once after the settle, before the first
 //               replay (`fresh`); once after retention (`loaded`: the same processes, unless one was replaced, which the
-//               pid on every step shows); once at the end of the follow-release launch. Every step read is kept, a failed
-//               one with its reason, and nothing is asserted; footprint's text is kept with its paths cut (DL-12)
+//               pid and process start on every step show); once at the end of the follow-release launch. Every step read
+//               is kept, a failed one with a code, and nothing is asserted. memory.json holds numbers, footprint's fixed
+//               category names and codes alone (DL-12); footprint's text and the idle collector's lines, whole, go to
+//               MEMORY_RAW at the checkout's root, which no upload of the gate's takes (none reaches past test-results/,
+//               playwright-report/ and the build caches) and git ignores (*.log): for reading on the machine that ran it
 //
 // Only summaries leave: names of classes, functions, counters, phases and processes with sizes, times and counts, never
 // strings, paths or contents (DL-12). Snapshots are deleted as they are read.
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { daemonPaths } from '@shared/daemon/files';
@@ -84,6 +87,8 @@ import { sidebarRow } from './sidebar';
 
 const SEC = 1_000;
 const SWITCHES = 20;
+// the memory section's raw text (footprint's, the idle collector's lines): see the header
+const MEMORY_RAW = join(REPO_ROOT, 'load-diag-memory.log');
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
 const role = (scene: Scene, r: SceneSession['role']) => scene.sessions.find((s) => s.role === r)!;
@@ -491,16 +496,19 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
 export async function runDiagnostics(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; out: string; driver: string }): Promise<void> {
   const scene = await launchScene({ config: o.config, root: o.root, label: 'diag', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples.jsonl'), arm: 0, retention: true });
   const write = (name: string, body: unknown) => writeFileSync(join(o.out, `${name}.json`), `${JSON.stringify({ driver: o.driver, ...((body as object) ?? {}) }, null, 2)}\n`);
-  // memory (MAWS #1048): each point written as soon as it is read, so a later failure of the run loses none of them
+  // memory (MAWS #1048): each point written as soon as it is read, so a later failure of the run loses none of them; the
+  // raw text to MEMORY_RAW alone (see the header)
   const memory: MemoryPoint[] = [];
+  writeFileSync(MEMORY_RAW, `# the load diagnostics' memory section, raw: driver ${o.driver}, begun ${new Date().toISOString()}\n`);
   const memoryAt = async (of: Scene, point: string, launch: string) => {
     const mawsdLog = daemonPaths(of.userData).log;
     const hostLog = join(of.userData, 'supervisor', 'host.log');
-    memory.push(await memoryPoint({ point, launch, probeDir: of.probeDir, logs: { mawsd: [`${mawsdLog}.1`, mawsdLog], 'engine-host': [`${hostLog}.1`, hostLog] } }));
+    const raw = (entry: string) => appendFileSync(MEMORY_RAW, entry);
+    memory.push(await memoryPoint({ point, launch, probeDir: of.probeDir, logs: { mawsd: [`${mawsdLog}.1`, mawsdLog], 'engine-host': [`${hostLog}.1`, hostLog] }, raw }));
     write('memory', {
-      unit: 'bytes; at, startedAt, endedAt, requestedAt: ms since the epoch; ms: milliseconds',
+      unit: 'bytes; at, startedAt, endedAt, requestedAt, start: ms since the epoch (start, a process\'s, in whole seconds); ms: milliseconds',
       command: `footprint ${regionArgs(0).slice(0, -1).join(' ')} <pid>`,
-      steps: `per role: before, its regions; request, the probe's memory reading (V8's statistics before, right after and 10 s after its last-resort collection); after, the regions as soon as that reading appeared; late, the regions ${REGION_LATE_MS / 1_000} s after that; idleCollections, the idle collector's own collections from its log, from 120 s before the point to its end`,
+      steps: `per role: before, its regions; request, the probe's memory reading under its id (V8's statistics before, right after and 10 s after its last-resort collection); after, the regions as soon as that reading appeared; late, the regions ${REGION_LATE_MS / 1_000} s after that; idleCollections, the idle collector's own lines from its log, from 120 s before the point to its end. A region reading's categories are footprint's fixed names, a row's path or binary name dropped and rows of one category summed; its text is in the raw file on the machine that ran it`,
       points: memory,
     });
   };
