@@ -9,9 +9,9 @@ import { SITE } from './rig';
 export type Signed = { context: BrowserContext; page: Page };
 
 /** `watch` is handed the context before its first page opens, to observe it from the start. */
-export async function signedIn(browser: Browser, admin: Admin, options: BrowserContextOptions = {}, watch?: (context: BrowserContext) => void): Promise<Signed> {
+export async function signedIn(browser: Browser, admin: Admin, options: BrowserContextOptions = {}, watch?: (context: BrowserContext) => void | Promise<void>): Promise<Signed> {
   const context = await browser.newContext(options);
-  watch?.(context);
+  await watch?.(context);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');

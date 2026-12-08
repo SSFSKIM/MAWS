@@ -58,7 +58,7 @@ test('Tasks and Questions draw every Mac’s copy, press for a sleeping one, ope
   const { context, page } = await signedIn(browser, admin);
   try {
     const violations = await watched(page);
-    await page.reload();
+    await page.goto(`${SITE}/tasks`); // the landing is the fleet (FV4); Tasks is a place of its own
 
     await test.step('Tasks shows both machines’ open tasks, and their closed ones under Closed', async () => {
       await expect(page.getByText('Log in to the cloud console').first()).toBeVisible({ timeout: 20_000 });

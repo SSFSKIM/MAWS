@@ -104,6 +104,7 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
       log.push(`close shown ${shown.splice(0).join(', ')}`);
     },
     clearBadge: async () => { badges += 1; },
+    setBadge: async () => {},
     exclusive: lockOf(),
     drawing: lockOf(),
   };

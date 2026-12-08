@@ -69,6 +69,9 @@ export type PushEnv = {
    * notifications takes it off with what is shown (H5's MS1), whatever came of the rest.
    */
   clearBadge(): Promise<void>;
+  /** Sets the app's badge to `count` (the Badging API, where the browser has it): the member's count while the page is
+   * open (FV4's G4, badge.ts). */
+  setBadge(count: number): Promise<void>;
   /**
    * Runs `work` holding the lock this origin's tabs share for the subscription (Web Locks), waiting `waitMs` at most to
    * take it; where the browser has no Web Locks, at once.
@@ -80,7 +83,7 @@ export type PushEnv = {
 
 export type PushStoreClient = Pick<StoreClient, 'pushKey' | 'keepPush' | 'dropPush'>;
 
-const NO_PUSH: PushEnv = { notifications: null, pushManager: null, standalone: null, kindsDrawn: async () => [], onWorkerChange: () => () => {}, closeShown: async () => {}, clearBadge: async () => {}, exclusive: (work) => work(), drawing: (work) => work() };
+const NO_PUSH: PushEnv = { notifications: null, pushManager: null, standalone: null, kindsDrawn: async () => [], onWorkerChange: () => () => {}, closeShown: async () => {}, clearBadge: async () => {}, setBadge: async () => {}, exclusive: (work) => work(), drawing: (work) => work() };
 
 /** The registration's lock, as Web Locks names it: a subscription's registration and retirement hold it. */
 const LOCK = 'fleet-push';
@@ -97,11 +100,16 @@ function webLock(name: string) {
 /** How long the active worker has to say which kinds it draws. */
 const KINDS_WAIT_MS = 3000;
 
+/** The Badging API's own call, where the browser has it; nothing where it has none. */
+const badgeTo = async (count: number): Promise<void> => (navigator as Navigator & { setAppBadge?: (count: number) => Promise<void> }).setAppBadge?.(count);
+/** Its clearing, where the browser has it: a browser that can set a count and has no push clears it all the same. */
+const badgeCleared = async (): Promise<void> => (navigator as Navigator & { clearAppBadge?: () => Promise<void> }).clearAppBadge?.();
+
 /** This browser's push pieces; `registration` is the service worker's, null where none was registered. */
 export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> | null): PushEnv {
   const nav = navigator as Navigator & { standalone?: boolean };
   const standalone = typeof nav.standalone === 'boolean' ? nav.standalone : null;
-  if (registration === null || typeof Notification === 'undefined' || typeof PushManager === 'undefined') return { ...NO_PUSH, standalone, exclusive: webLock(LOCK), drawing: webLock(DRAW_LOCK) };
+  if (registration === null || typeof Notification === 'undefined' || typeof PushManager === 'undefined') return { ...NO_PUSH, standalone, setBadge: badgeTo, clearBadge: badgeCleared, exclusive: webLock(LOCK), drawing: webLock(DRAW_LOCK) };
   // Through the worker that is active, never the registration as `register` resolved it: on a first install its worker
   // may still be installing, and subscribing then fails. The registration is awaited first, so one that failed rejects
   // rather than waiting on `ready` for good.
@@ -135,7 +143,8 @@ export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> 
       for (const shown of await (await ready()).getNotifications()) shown.close();
     },
     // Not through the worker's registration: the badge is there whether or not this page's worker registered.
-    clearBadge: async () => (navigator as Navigator & { clearAppBadge?: () => Promise<void> }).clearAppBadge?.(),
+    clearBadge: badgeCleared,
+    setBadge: badgeTo,
     exclusive: webLock(LOCK),
     drawing: webLock(DRAW_LOCK),
   };
