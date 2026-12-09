@@ -5034,10 +5034,11 @@ test('(a video, the peer’s app for this build’s machine) the peer’s app re
 });
 
 // The earlier phone page (board ticket 1136, §I6 row 25): desk-web as the peer built it, its own `build` script run in
-// the peer's checkout once a run (gate-peer.sh builds out/ alone there), loaded by the browser from the hub's origin with
-// every request but the hub's own (/api, /machine) answered from the peer's dist/, and paired as cards-sheet.spec.ts pairs
-// it. The hub and the machine are this build's: desk-web's harness (apps/desk-web/test/local/endpoint.ts, loaded through
-// Vite's module runner as the desk's suites load it). The browser is the desk's: Chrome on a Mac (ci-kit.yml).
+// the peer's checkout once a run (gate-peer.sh builds out/ alone there), served as the hub's static assets as the deployed
+// hub serves the page (the local runner's DESK_HUB_ASSETS), and paired as cards-sheet.spec.ts pairs it. The hub and the
+// machine are this build's: desk-web's harness (apps/desk-web/test/local/endpoint.ts, loaded through Vite's module runner
+// as the desk's suites load it). The browser is the desk's: Chrome on a Mac (ci-kit.yml). Served by the hub, not answered
+// from disk by the browser's own routing: a page so answered never opened its socket to the hub (run 48034375505).
 const sheetCardsPageWhy = (peer: Build): string | null => {
   const client = join(peer.root ?? REPO_ROOT, 'apps/desk-web/src/cards/client.ts');
   return existsSync(client) && readFileSync(client, 'utf8').includes("'rl2.sheet-cards'") ? null : `the peer's phone page lists no rl2.sheet-cards (its apps/desk-web/src/cards/client.ts): a build before the question sheet's C6.3 draws no sheet on its cards`;
@@ -5065,32 +5066,43 @@ interface DeskWorld {
   pairing(): Promise<{ code: string; approve(): Promise<void> }>;
   stop(): Promise<void>;
 }
-async function startDeskWorld(): Promise<DeskWorld> {
+/** desk-web's harness, its hub serving `assets` (a built desk-web) as the page. */
+async function startDeskWorld(assets: string): Promise<DeskWorld> {
   const { runnerImport } = await import('vite');
   const { module } = await runnerImport<{ startWorld(options: { localhost: boolean }): Promise<DeskWorld> }>(join(REPO_ROOT, 'apps/desk-web/test/local/endpoint.ts'), {
     configFile: false,
     logLevel: 'error',
     resolve: { alias: { '@shared': join(REPO_ROOT, 'src/shared'), '@artifacts': join(REPO_ROOT, 'src/artifacts') } },
   });
-  return module.startWorld({ localhost: true }); // a passkey's relying party is `localhost`, never an address
+  const was = process.env.DESK_HUB_ASSETS;
+  process.env.DESK_HUB_ASSETS = assets; // read by the local runner the world spawns, at its start
+  try {
+    return await module.startWorld({ localhost: true }); // a passkey's relying party is `localhost`, never an address
+  } finally {
+    if (was === undefined) delete process.env.DESK_HUB_ASSETS;
+    else process.env.DESK_HUB_ASSETS = was;
+  }
 }
-/** A browser on the hub's origin whose page is the peer's desk-web, paired as the owner's phone. */
-async function pairedPeerPage(browser: Browser, world: DeskWorld, dist: string): Promise<Page> {
-  const context = await browser.newContext({ serviceWorkers: 'block' }); // the worker draws pushes, none here, and would be the hub's
-  const origin = new URL(world.url).origin;
-  await context.route(
-    (url) => url.origin === origin && !/^\/(?:api|machine)\//.test(url.pathname),
-    (route) => {
-      const file = join(dist, decodeURIComponent(new URL(route.request().url()).pathname));
-      return route.fulfill({ path: file.startsWith(`${dist}/`) && existsSync(file) && statSync(file).isFile() ? file : join(dist, 'index.html') }); // the hub's single-page fallback
-    },
-  );
+/** A browser on the hub's origin, its page the one the hub serves, paired as the owner's phone. */
+async function pairedPage(browser: Browser, world: DeskWorld): Promise<Page> {
+  const context = await browser.newContext();
   const page = await context.newPage();
+  const said: string[] = []; // the page's own words and its sockets, for a link that does not come up
+  page.on('console', (message) => said.push(`${message.type()}: ${message.text()}`));
+  page.on('websocket', (socket) => {
+    said.push(`socket ${socket.url()}`);
+    socket.on('close', () => said.push(`closed ${socket.url()}`));
+  });
+  page.on('requestfailed', (request) => said.push(`failed ${request.url()}: ${request.failure()?.errorText ?? ''}`));
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
   await page.goto(world.url);
-  await expect(page.getByTestId('grid-status')).toContainText('Live', { timeout: 30_000 });
+  await expect(page.getByTestId('grid-status'))
+    .toContainText('Live', { timeout: 30_000 })
+    .catch((error: Error) => {
+      throw new Error(`${error.message}\nthe page's last words:\n${said.slice(-30).join('\n')}`);
+    });
   const pairing = await world.pairing();
   await page.getByRole('button', { name: 'Device', exact: true }).click();
   const panel = page.getByRole('dialog', { name: 'Device' });
@@ -5117,12 +5129,12 @@ test('(a video, the peer’s phone page) the peer’s desk-web, paired to a mach
   let world: DeskWorld | null = null;
   let browser: Browser | null = null;
   try {
-    world = await startDeskWorld();
+    world = await startDeskWorld(join(peer.root!, 'apps/desk-web/dist'));
     seedRecord(world.sheet.home, 'two-surfaces', 'before', C9_PAGE_SESSION, (state) => ({ ...state, questions: [placedQuestion(1, 'run.webm')], nextId: 2 }), placedFiles());
     world.sminos.s.send({ t: 'hello', project: C9_PAGE_PROJECT, name: 'cards', have: {} });
     world.sminos.s.send({ t: 'member', session: C9_PAGE_SESSION, alias: 'recordings', project: C9_PAGE_PROJECT, lane: 'A', state: 'idle', title: C9_SESSION_TITLE, cwd: '/work/m8', launch: 'L-c9', owners: ['@machine'], ownersProof: [], origin: { kind: 'terminal' } });
     browser = await chromium.launch({ channel: process.env.DESK_E2E_CHANNEL ?? (process.platform === 'darwin' ? 'chrome' : undefined), headless: true });
-    const page = await pairedPeerPage(browser, world, join(peer.root!, 'apps/desk-web/dist'));
+    const page = await pairedPage(browser, world);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const w = world;
