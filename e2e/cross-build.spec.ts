@@ -5086,11 +5086,12 @@ function peerPage(peer: Build): Promise<number> {
     const started = Date.now();
     const ms = new Promise<number>((done, fail) => {
       const child = spawnChild('pnpm', ['--filter', 'desk-web', 'build'], { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      // the whole group, whatever its leader did: a descendant can outlive pnpm
       const stop = () => {
         try {
-          if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid!, 'SIGKILL');
+          process.kill(-child.pid!, 'SIGKILL');
         } catch {
-          // already gone
+          // the group is gone
         }
       };
       let output = '';
@@ -5103,6 +5104,7 @@ function peerPage(peer: Build): Promise<number> {
       });
       child.once('exit', (code, signal) => {
         clearTimeout(timer);
+        stop(); // anything of the build still running once pnpm has ended
         process.off('exit', stop);
         if (code === 0) done(Date.now() - started);
         else fail(new Error(`the peer's desk-web build ended ${signal ?? `with ${code}`}:\n${output}`));
@@ -5193,21 +5195,30 @@ test('(a video, the peer’s phone page) the peer’s desk-web, paired to a mach
     world.sminos.s.send({ t: 'member', session: C9_PAGE_SESSION, alias: 'recordings', project: C9_PAGE_PROJECT, lane: 'A', state: 'idle', title: C9_SESSION_TITLE, cwd: '/work/m8', launch: 'L-c9', owners: ['@machine'], ownersProof: [], origin: { kind: 'terminal' } });
 
     // row 25's premise, which a page before Track V draws nothing of: the session's cards, as this build's machine sends
-    // them to a subscriber listing rl2.sheet-cards as the earlier page lists it, carry both recordings. Read by the
-    // harness's own device, this build's client, on a channel of its own.
-    type SheetBody = { sheet?: { state?: string; items?: { part: string; question?: { videos?: Record<string, unknown>[] } }[] } };
-    const { subscribeCards } = await deskModule<{ subscribeCards(channel: unknown, session: { lane: 'A'; id: string }, listener: { cards(set: unknown[]): void; ended(reason: string): void; sheet(body: unknown): void }): { close(): void } }>('apps/desk-web/src/cards/client.ts');
-    const channel = await world.phone.open();
-    try {
-      const bodies: SheetBody[] = [];
-      const subscription = subscribeCards(channel, { lane: 'A', id: C9_PAGE_SESSION }, { cards: () => {}, ended: () => {}, sheet: (body) => bodies.push(body as SheetBody) });
-      const carried = () => videosOf((bodies.findLast((body) => body.sheet?.state === 'page')?.sheet?.items ?? []).flatMap((item) => (item.part === 'open' && item.question !== undefined ? [item.question] : []))).map((video) => video.sha256);
-      await expect.poll(carried, { timeout: 30_000, message: 'the cards this build sends carry both recordings' }).toEqual([SHEET_MEDIA.webm.id, SHEET_MEDIA.mp4.id]);
-      subscription.close();
-    } finally {
-      channel.close('done');
+    // them to a subscriber listing what the earlier page lists, carry both recordings. Read by the harness's own device,
+    // this build's client, on a channel of its own; where the peer's page lists other sheet capabilities than that
+    // device, the endpoint would project the sheet otherwise for it, so the probe is skipped, saying so.
+    const lists = (root: string) => /capabilities:\s*(\[[^\]]*\])/.exec(readFileSync(join(root, 'apps/desk-web/src/cards/client.ts'), 'utf8'))?.[1]?.replace(/\s+/g, '') ?? null;
+    const [pageLists, deviceLists] = [lists(peer.root!), lists(REPO_ROOT)];
+    if (pageLists !== null && pageLists === deviceLists) {
+      type SheetBody = { sheet?: { state?: string; page?: { items?: { part: string; question?: { videos?: Record<string, unknown>[] } }[] } } };
+      const { subscribeCards } = await deskModule<{ subscribeCards(channel: unknown, session: { lane: 'A'; id: string }, listener: { cards(set: unknown[]): void; ended(reason: string): void; sheet(body: unknown): void }): { close(): void } }>('apps/desk-web/src/cards/client.ts');
+      const channel = await world.phone.open();
+      try {
+        const bodies: SheetBody[] = [];
+        const subscription = subscribeCards(channel, { lane: 'A', id: C9_PAGE_SESSION }, { cards: () => {}, ended: () => {}, sheet: (body) => bodies.push(body as SheetBody) });
+        const shown = () => bodies.findLast((body) => body.sheet?.state === 'page')?.sheet?.page?.items ?? [];
+        const carried = () => videosOf(shown().flatMap((item) => (item.part === 'open' && item.question !== undefined ? [item.question] : []))).map((video) => video.sha256);
+        await expect.poll(carried, { timeout: 30_000, message: `the cards this build sends carry both recordings (the last sheet part: ${JSON.stringify(bodies.at(-1) ?? null).slice(0, 2000)})` }).toEqual([SHEET_MEDIA.webm.id, SHEET_MEDIA.mp4.id]);
+        subscription.close();
+      } finally {
+        channel.close('done');
+      }
+      said.push('  this build’s cards for the session: both recordings');
+    } else {
+      test.info().annotations.push({ type: 'skipped check', description: `the cards' recordings: the peer's page lists ${pageLists ?? 'nothing readable'} and the harness's device ${deviceLists ?? 'nothing readable'}, so the endpoint would project the sheet otherwise for it` });
+      said.push('  this build’s cards for the session: not probed (the peer’s page lists other capabilities)');
     }
-    said.push('  this build’s cards for the session: both recordings');
 
     browser = await chromium.launch({ channel: process.env.DESK_E2E_CHANNEL ?? (process.platform === 'darwin' ? 'chrome' : undefined), headless: true });
     const page = await pairedPage(browser, world);
