@@ -16,7 +16,7 @@ talks to it, and it launches ChatGPT.app's own `cua_repl` server exactly as Code
 ## Install
 
 ```sh
-claude plugin marketplace add SSFSKIM/cua
+claude plugin marketplace add SSFSKIM/cua#dist
 claude plugin install cua@cua
 ```
 
