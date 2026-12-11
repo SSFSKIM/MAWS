@@ -13,7 +13,7 @@ import type { UnitSpec } from './unit';
 const SPEC: UnitSpec = {
   label: 'dev.maws.mawsd',
   profileDir: '/Users/u/Library/Application Support/MAWS',
-  program: { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js' },
+  program: { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js', electron: true },
 };
 
 const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
@@ -26,6 +26,7 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 \t<array>
 \t\t<string>/Applications/MAWS.app/Contents/MacOS/MAWS</string>
 \t\t<string>--disable-sigusr1</string>
+\t\t<string>--no-memory-pool</string>
 \t\t<string>/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js</string>
 \t\t<string>run</string>
 \t\t<string>--unit</string>
@@ -65,6 +66,15 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 describe('the LaunchAgent’s text', () => {
   it('is exactly the Interfaces block for a profile, a label and a program', () => {
     expect(launchdPlist(SPEC)).toBe(PLIST);
+  });
+
+  // MAWS #1048: the app binary as Node takes the option before the script; a plain Node would refuse to start on it
+  it('puts --no-memory-pool beside --disable-sigusr1 for Electron’s runtime alone, never for a plain Node', () => {
+    const args = (text: string) => text.split('<key>ProgramArguments</key>')[1]!.split('</array>')[0]!.match(/<string>[^<]*<\/string>/g);
+    expect(args(launchdPlist(SPEC))!.slice(0, 3)).toEqual([`<string>${SPEC.program.runtime}</string>`, '<string>--disable-sigusr1</string>', '<string>--no-memory-pool</string>']);
+    const node = launchdPlist({ ...SPEC, program: { runtime: '/opt/node/bin/node', entry: '/opt/maws/out/main/mawsd.js', electron: false } });
+    expect(args(node)!.slice(0, 3)).toEqual(['<string>/opt/node/bin/node</string>', '<string>--disable-sigusr1</string>', '<string>/opt/maws/out/main/mawsd.js</string>']);
+    expect(node).not.toContain('--no-memory-pool');
   });
 
   it('escapes what XML would read as markup, under any label', () => {
@@ -115,13 +125,25 @@ describe('the LaunchAgent through a fake launchctl', () => {
 
   it('rewrites a stale program path and restarts the daemon: bootout, then bootstrap once the job is gone', async () => {
     const unit = launchdUnit(SPEC.label, deps());
-    await unit.apply(launchdPlist({ ...SPEC, program: { runtime: '/old/MAWS.app/Contents/MacOS/MAWS', entry: '/old/mawsd.js' } }));
+    await unit.apply(launchdPlist({ ...SPEC, program: { runtime: '/old/MAWS.app/Contents/MacOS/MAWS', entry: '/old/mawsd.js', electron: true } }));
     managers.calls.length = 0;
     managers.bootoutLingers = 2; // launchd finds the job twice more after its bootout
     await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'updated' });
     expect(readFileSync(plistPath(), 'utf8')).toBe(PLIST);
     expect(managers.changes()).toEqual(['launchctl bootout gui/501/dev.maws.mawsd', `launchctl bootstrap gui/501 ${plistPath()}`]);
     expect(managers.calls.filter((call) => call.startsWith('launchctl print')).length).toBe(4); // before, and three after the bootout
+  });
+
+  // MAWS #1048: an older build's plist is this one's without the option; launchd reads it only at a bootstrap
+  it('rewrites a loaded agent an older build wrote without --no-memory-pool, and restarts the daemon on it', async () => {
+    const unit = launchdUnit(SPEC.label, deps());
+    const older = launchdPlist({ ...SPEC, program: { ...SPEC.program, electron: false } });
+    expect(older).toBe(PLIST.replace('\t\t<string>--no-memory-pool</string>\n', ''));
+    await unit.apply(older);
+    managers.calls.length = 0;
+    await expect(unit.apply(launchdPlist(SPEC))).resolves.toEqual({ change: 'updated', fresh: true });
+    expect(readFileSync(plistPath(), 'utf8')).toBe(PLIST);
+    expect(managers.changes()).toEqual(['launchctl bootout gui/501/dev.maws.mawsd', `launchctl bootstrap gui/501 ${plistPath()}`]);
   });
 
   it('bootstraps an agent whose file is current but which is not loaded', async () => {
@@ -135,14 +157,14 @@ describe('the LaunchAgent through a fake launchctl', () => {
 
   it('fails, naming launchctl’s answer, when the job outlives its bootout', async () => {
     const unit = launchdUnit(SPEC.label, deps());
-    await unit.apply(launchdPlist({ ...SPEC, label: SPEC.label, program: { runtime: '/old', entry: '/old.js' } }));
+    await unit.apply(launchdPlist({ ...SPEC, label: SPEC.label, program: { runtime: '/old', entry: '/old.js', electron: true } }));
     managers.bootoutLingers = 10_000;
     await expect(unit.apply(launchdPlist(SPEC))).rejects.toThrow(/still loaded .* after its bootout/);
   });
 
   it('retries a bootstrap that fails with 5 after the bootout, once print no longer finds the job', async () => {
     const unit = launchdUnit(SPEC.label, deps());
-    await unit.apply(launchdPlist({ ...SPEC, program: { runtime: '/old', entry: '/old.js' } }));
+    await unit.apply(launchdPlist({ ...SPEC, program: { runtime: '/old', entry: '/old.js', electron: true } }));
     managers.calls.length = 0;
     managers.script('launchctl bootstrap', { status: 5, stderr: 'Bootstrap failed: 5: Input/output error' }, 2);
     await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'updated' });
@@ -163,7 +185,7 @@ describe('the LaunchAgent through a fake launchctl', () => {
   });
 
   it('a failed update leaves the old file, so the retry completes it rather than reading it as unchanged', async () => {
-    const old = launchdPlist({ ...SPEC, program: { runtime: '/old', entry: '/old.js' } });
+    const old = launchdPlist({ ...SPEC, program: { runtime: '/old', entry: '/old.js', electron: true } });
     const unit = launchdUnit(SPEC.label, deps());
     await unit.apply(old);
     managers.script('launchctl bootstrap', { status: 1, stderr: 'Bootstrap failed: 1: Operation not permitted' });

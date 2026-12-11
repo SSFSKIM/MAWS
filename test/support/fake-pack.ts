@@ -35,5 +35,6 @@ export function fakePack(where: string, commit: string, { runtime = true, conten
   return root;
 }
 
-// The program a command line run from `root` is: its runtime (the pack's own, where it has one) and its entry.
-export const packProgram = (root: string) => ({ runtime: join(root, 'runtime', 'bin', 'node'), entry: join(root, 'out', 'main', 'mawsd.js') });
+// The program a command line run from `root` is: its runtime (the pack's own, where it has one: a plain Node) and its
+// entry.
+export const packProgram = (root: string) => ({ runtime: join(root, 'runtime', 'bin', 'node'), entry: join(root, 'out', 'main', 'mawsd.js'), electron: false });

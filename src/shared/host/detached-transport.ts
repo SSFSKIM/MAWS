@@ -45,6 +45,7 @@ import * as fs from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isElectronRuntime, memoryPoolFlags } from './launch-flags'; // MAWS #1048
 import { makePrivateDirectory } from './private-listen'; // P5 O2 M3
 import { assertPrivateDirectory, assertPrivateSocket, PrivatePathError } from './private-path'; // P5 O2 M3
 import { SocketPort } from './socket-port';
@@ -141,6 +142,9 @@ export interface DetachedTransportOptions {
   packaged(): boolean;
   env?(): NodeJS.ProcessEnv; // main's environment at the spawn (default process.env)
   spawn?(command: string, args: string[], options: SpawnOptions): SupervisorChild;
+  // MAWS #1048: whether this process's binary, which the default spawn runs, is Electron's (launch-flags.ts's
+  // isElectronRuntime unless a caller or test says)
+  electron?: boolean;
   isAlive?(pid: number): boolean;
   procStartOf?(pid: number): string | null;
   kill?(pid: number, signal: NodeJS.Signals): void;
@@ -675,13 +679,15 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
         logFd = fs.openSync(join(dir, files.log), 'a', 0o600);
         fs.fchmodSync(logFd, 0o600);
         // `--disable-sigusr1`: a same-user SIGUSR1 opens no Node inspector in the supervisor from exec on, before its
-        // entry's listener runs (cua spec 2026-10-09-maws-socket-peer-auth-design.md, Decision Log 2026-10-10)
+        // entry's listener runs (cua spec 2026-10-09-maws-socket-peer-auth-design.md, Decision Log 2026-10-10).
+        // MAWS #1048: `--no-memory-pool` beside it where this process's binary, which the supervisor runs, is
+        // Electron's
         const how =
           strategy?.kind === 'spawn'
             ? strategy
             : {
                 command: process.execPath,
-                args: ['--disable-sigusr1', options.modulePath, '--detached', dir],
+                args: ['--disable-sigusr1', ...memoryPoolFlags(options.electron ?? isElectronRuntime()), options.modulePath, '--detached', dir],
                 env: supervisorEnv(options.env?.() ?? process.env, { userData: options.userData(), packaged: options.packaged() }),
                 argv0: 'maws-supervisor',
               };
