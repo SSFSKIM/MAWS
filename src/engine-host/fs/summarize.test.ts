@@ -1,13 +1,19 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { consentMessage, readArrivals } from '@shared/engine/arrival';
 import { GRANT_ONE, GRANT_OPENING, neutraliseGrant } from '@shared/engine/grant';
 import { SHEET_RING_DROP } from '@shared/maws/sheet-ring';
-import { previewLine } from '@shared/owner/preview';
-import { currentChain } from '@shared/wire/transcript';
+import type { SessionEvent } from '@shared/graph/events';
+import type { SessionId } from '@shared/graph/ids';
+import { marksOf } from '@shared/owner/marks';
+import { messageLine, previewLine } from '@shared/owner/preview';
+import { finishedTextOf } from '@shared/owner/to-human-items';
+import { TRANSCRIPT_MARKS_MAX } from '@shared/wire/store';
+import { currentChain, type TranscriptRecord } from '@shared/wire/transcript';
 import { FIXTURE_DIR, loadJournal, loadTranscriptFixture, TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { recordedJoin } from '../../../test/support/recorded-joins'; // ticket 704
+import { createBackfillContext, recordToEvents } from './backfill';
 import { headCwd, HEAD_TAIL_BYTES, lineCwd, summarize } from './summarize';
 
 const PARENT_FIXTURE = join(TEST_FIXTURE_DIR, 'transcripts/subagent-parent.jsonl');
@@ -650,5 +656,126 @@ describe('the continued-in row', () => {
     expect(of(before).continuedIn).toBe(Y);
     expect(continued(of(after))).toEqual({ continuedIn: undefined, continuedAt: undefined, continuedThenWrote: undefined });
     expect(of(after).leafUuid).toBe(of(before).leafUuid); // the case the leaf cannot settle: the exact reads do
+  });
+});
+
+// MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): what the tail window says needs
+// the person, read from the rows a process other than MAWS's own wrote, for a session whose events no follow delivers.
+describe('what the window says needs the person (#1047)', () => {
+  const S = '1047b000-0000-4000-8000-000000000001' as SessionId;
+  const API_ERROR = 'API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.';
+  let parent: string | null = null;
+  let second = 0;
+  const at = () => `2026-12-11T10:00:${String(second++).padStart(2, '0')}.000Z`;
+  const row = (uuid: string, fields: Record<string, unknown>, entrypoint = 'cli') => {
+    const record = { parentUuid: parent, isSidechain: false, cwd: '/w', sessionId: S, version: '2.1.322', entrypoint, timestamp: at(), uuid, ...fields };
+    parent = uuid;
+    return record;
+  };
+  const prompt = (uuid: string, text: string, entrypoint?: string) => row(uuid, { type: 'user', message: { role: 'user', content: text } }, entrypoint);
+  const said = (uuid: string, content: unknown[], extra: Record<string, unknown> = {}, entrypoint?: string) =>
+    row(uuid, { type: 'assistant', message: { id: `msg-${uuid}`, role: 'assistant', model: 'claude-test', content }, ...extra }, entrypoint);
+  const text = (t: string) => ({ type: 'text', text: t });
+  const failed = (uuid: string, entrypoint?: string) => said(uuid, [text(API_ERROR)], { isApiErrorMessage: true, error: 'server_error' }, entrypoint);
+  const ended = (uuid: string, entrypoint?: string) => row(uuid, { type: 'system', subtype: 'turn_duration', durationMs: 1000, isMeta: false }, entrypoint);
+  const result = (uuid: string, toolUseId: string) => row(uuid, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'ok' }] } });
+  const of = (...records: object[]) => {
+    const bytes = Buffer.from(records.map(line).join(''), 'utf8');
+    return summarize(bytes, bytes, { size: bytes.length, mtimeMs: 1, birthtimeMs: 0 }, `/p/${S}.jsonl`, '-p');
+  };
+  beforeEach(() => {
+    parent = null;
+    second = 0;
+  });
+
+  it('a terminal’s turn that ended on an API error: its turn_duration row and time, the engine’s words, and the prompt that opened it', () => {
+    const asked = prompt('p1', 'Deploy it.');
+    const end = ended('e1');
+    expect(of(asked, said('a1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }]), result('r1', 't1'), failed('x1'), row('h1', { type: 'system', subtype: 'stop_hook_summary' }), end).attention).toEqual({
+      promptAt: asked.timestamp,
+      turnError: { uuid: 'e1', at: end.timestamp, apiError: messageLine(API_ERROR, 200) },
+      marks: [],
+    });
+  });
+
+  it('a prompt of the person’s after the failed turn ends its error; a newer turn end decides, ended well or not', () => {
+    const later = (...after: object[]) => of(prompt('p1', 'Deploy it.'), failed('x1'), ended('e1'), ...after).attention;
+    const retry = prompt('p2', 'Try again.');
+    expect(later(retry)).toEqual({ promptAt: retry.timestamp, turnError: null, marks: [] });
+    parent = null;
+    expect(later(prompt('p2', 'Try again.'), said('a2', [text('Deployed.')]), ended('e2'))?.turnError).toBeNull();
+    parent = null;
+    const end = ended('e2');
+    expect(later(prompt('p2', 'Try again.'), failed('x2'), end)?.turnError).toEqual({ uuid: 'e2', at: end.timestamp, apiError: messageLine(API_ERROR, 200) });
+  });
+
+  it('a turn that ended well raises nothing, nor an error a later prompt opened another turn past', () => {
+    expect(of(prompt('p1', 'Deploy it.'), said('a1', [text('Deployed.')]), ended('e1')).attention?.turnError).toBeNull();
+    parent = null;
+    // the error before a prompt that ran nothing is that turn's no longer: the prompt opened another
+    expect(of(prompt('p1', 'Deploy it.'), failed('x1'), prompt('p2', '/model'), ended('e1')).attention?.turnError).toBeNull();
+  });
+
+  it('MAWS’s own rows say nothing, its engine delivering its turns live; its prompt after a terminal’s failure still ends it', () => {
+    expect(of(prompt('p1', 'Deploy it.', 'sdk-ts'), failed('x1', 'sdk-ts'), ended('e1', 'sdk-ts')).attention).toBeUndefined();
+    parent = null;
+    expect(of(prompt('p1', 'Deploy it.', 'sdk-ts'), failed('x1', 'sdk-ts'), ended('e1')).attention).toBeUndefined(); // the error is MAWS's
+    parent = null;
+    const asked = prompt('p1', 'Deploy it.');
+    expect(of(asked, failed('x1'), ended('e1'), prompt('p2', 'Try again.', 'sdk-ts')).attention).toEqual({ promptAt: asked.timestamp, turnError: null, marks: [] });
+  });
+
+  it('the questions and essentials of the terminal’s finished main-loop text blocks, at their rows; none of an API error, an agent’s row or MAWS’s', () => {
+    const reply = said('a1', [text('Rotated.\n<essential>The old key stops working tonight.</essential>'), { type: 'tool_use', id: 't1', name: 'Bash', input: {} }, text('<need-input>Which region first?\n<choice>eu</choice>\n<choice>us</choice>\n</need-input>')]);
+    const split = said('a2', [text('<essential>Second block of a split message.</essential>')], { apiBlockIndex: 3 });
+    const summary = of(
+      prompt('p1', 'Rotate the key.'),
+      reply,
+      split,
+      said('s1', [text('<essential>An agent’s.</essential>')], { isSidechain: true }),
+      said('m1', [text('<essential>MAWS’s own.</essential>')], {}, 'sdk-ts'),
+      said('x1', [text('<essential>Not a reply.</essential>')], { isApiErrorMessage: true }),
+      ended('e1'),
+    );
+    expect(summary.attention?.marks).toEqual([
+      { kind: 'essential', messageUuid: 'a1', blockIndex: 0, span: 0, head: 'The old key stops working tonight.', at: reply.timestamp },
+      { kind: 'need-input', messageUuid: 'a1', blockIndex: 2, span: 0, head: 'Which region first?', at: reply.timestamp },
+      { kind: 'essential', messageUuid: 'a2', blockIndex: 3, span: 0, head: 'Second block of a split message.', at: split.timestamp },
+    ]);
+  });
+
+  it('keeps the newest marks up to its bound', () => {
+    const many = Array.from({ length: TRANSCRIPT_MARKS_MAX + 6 }, (_, i) => `<essential>Note ${i}.</essential>`).join('\n');
+    const marks = of(prompt('p1', 'Notes?'), said('a1', [text(many)]), ended('e1')).attention?.marks ?? [];
+    expect(marks).toHaveLength(TRANSCRIPT_MARKS_MAX);
+    expect(marks[0]).toMatchObject({ span: 6, head: 'Note 6.' });
+    expect(marks.at(-1)).toMatchObject({ span: TRANSCRIPT_MARKS_MAX + 5 });
+  });
+
+  // The summary's facts name the rows a follow's events name, so the two routes raise one item: the failed `turn.ended`
+  // (its id, its time, its words) and each mark's anchor, as the backfill maps the same rows.
+  it('names what a follow’s events name for the same rows', () => {
+    const records = [
+      prompt('p1', 'Rotate the key.'),
+      said('a1', [text('Rotated.\n<essential>The old key stops working tonight.</essential>'), text('<need-input>Which region first?</need-input>')], { apiBlockIndex: 0 }),
+      ended('e1'),
+      prompt('p2', 'Now deploy it.'),
+      failed('x2'),
+      row('h2', { type: 'system', subtype: 'stop_hook_summary' }),
+      ended('e2'),
+    ];
+    const ctx = createBackfillContext({ sessionId: S, agent: null });
+    const events = records.flatMap((record) => recordToEvents(record as unknown as TranscriptRecord, ctx));
+    const failure = events.find((event) => event.kind === 'turn.ended' && event.isError);
+    const apiError = events.findLast((event): event is Extract<SessionEvent, { kind: 'assistant.block.complete' }> => event.kind === 'assistant.block.complete' && event.isApiErrorMessage === true);
+    const marks = events.flatMap((event) => {
+      const finished = finishedTextOf(event);
+      return finished === null ? [] : marksOf(finished.text, finished).map((mark) => ({ kind: mark.kind, ...mark.anchor, head: mark.head, at: event.at }));
+    });
+    expect(of(...records).attention).toEqual({
+      promptAt: records[3]!.timestamp,
+      turnError: { uuid: failure?.id, at: failure?.at, apiError: messageLine(String(apiError?.block.text), 200) },
+      marks,
+    });
   });
 });

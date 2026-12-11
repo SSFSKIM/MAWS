@@ -795,6 +795,25 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     expect(events('fs.sessionChanged')[0].appSessionId).toBe(A1);
   });
 
+  // MAWS #1047: the summary's `attention` is an object, compared by what it says, so a transcript read again unchanged is
+  // not told again for it (a summary compared field by field by identity would be told at every read)
+  it('a transcript read again unchanged is not told again, what its window says needs the person included', async () => {
+    await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
+    let projects: ((event: string, filename: string | null) => void) | null = null;
+    const watch: WatchFn = (path, _options, listener) => {
+      if (path === fixture.paths.projects) projects = listener;
+      return Object.assign(new EventEmitter(), { close: vi.fn() });
+    };
+    await start(watch);
+    const changed = () => projects!('change', relative(fixture.paths.projects, fixture.transcriptPath(S1)));
+    changed();
+    await expect.poll(() => events('fs.sessionChanged').length, { timeout: 2_000 }).toBe(1);
+    expect(events('fs.sessionChanged')[0].summary.attention).toEqual({ promptAt: '2026-09-28T10:00:00.000Z', turnError: null, marks: [] });
+    changed();
+    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 150));
+    expect(events('fs.sessionChanged')).toHaveLength(1);
+  });
+
   it('a transcript that vanishes is reported removed', async () => {
     await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
     const fs = await start();

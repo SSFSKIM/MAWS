@@ -34,15 +34,21 @@
 // record non-bare, refusing it a bind, and would meet its own id in the store's table when its task moves to its
 // target's successor), so never restored (the next load's first read projects it again), retired by no turn, with no
 // request view, and every item silent: a new task is the asker's mod's to announce, never MAWS's.
+// MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session in a tab whose events
+// no follow delivers (a terminal's, not shown) is told of through its transcript's summary (`transcriptTurn`, only for a
+// session in interest: the index source's filter, src/services/index/source.ts `onTranscriptAttention`): its newest
+// failed turn is derived as the follow's `turn.ended` for the same row would be, under the same id, and the newest prompt
+// of the person's retires what came before it as a prompt read back from disk does.
 import type { AttentionItem } from '@shared/graph/attention';
 import { waits } from '@shared/attention/kinds';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, AttentionId, RequestId, ToolUseId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId, RequestId, SessionId, ToolUseId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { CommandInput, CommandName, CommandOutput, EventName, EventPayload } from '@shared/ipc/schema';
 import type { IpcError } from '@shared/ipc/errors';
 import { HostCommandError } from '@shared/host/runtime';
 import { messageLine } from '@shared/owner/preview';
+import type { TranscriptAttention } from '@shared/wire/store'; // MAWS #1047
 import type { AttentionStore } from './store';
 import type { Settling } from '../work'; // P5 O3-D M2
 import type { HostSupervisor } from '@shared/host/host-supervisor';
@@ -144,6 +150,9 @@ export interface AttentionService {
   setBoardItems(appSessionId: AppSessionId, items: AttentionItem[]): void;
   // The session was seen up to `at` (ms; its last-seen mark moved): its errors raised at or before then retire for good.
   seen(appSessionId: AppSessionId, at: number): void;
+  // MAWS #1047: what the session's transcript (engine session `sessionId`) says of its turns, from the index's summary of
+  // it: the newest prompt of the person's retires what was raised before it, then the newest failed turn is derived.
+  transcriptTurn(appSessionId: AppSessionId, sessionId: SessionId, said: Pick<TranscriptAttention, 'promptAt' | 'turnError'>): void;
   settled(): Promise<void>; // every change so far has reached the store
   // P5 O3-D M2 (Interfaces §A, D27): a write pass is queued or running once the persisted items are read (what the root's
   // `settled` waits for before a release; a pass owed before the load writes nothing until it, and `stop` writes nothing
@@ -432,6 +441,16 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
     for (const item of covered) state.derived.set(item.id, retired(item));
     changed(id, state);
   };
+  // MAWS #1047: the transcript's word, as the follow's events for the same rows: the prompt as a `turn.started` read back
+  // from disk (`origin` null, retiring by its time), the failure as the `turn_duration` row's `turn.ended` (no terminal
+  // reason, no errors on disk), in the API error's words when the summary carries them. An archived record is never told
+  // (the index's filter), so one unarchived in this run is told again, as its follow's events would be.
+  const transcriptTurn = (id: AppSessionId, sessionId: SessionId, { promptAt, turnError }: Pick<TranscriptAttention, 'promptAt' | 'turnError'>) => {
+    const state = stateOf(id);
+    if (promptAt !== null) retireDerived(state, RETIRED_BY_NEXT_TURN, promptAt);
+    if (turnError !== null) derive(id, state, turnError.uuid, { kind: 'error', sessionId, createdAt: turnError.at, summary: turnError.apiError ?? failedTurnSummary('error_during_execution', null, undefined) });
+    changed(id, state);
+  };
   deps.register('attention.request', async ({ appSessionId, requestId }) => {
     const laneA = sessions.get(appSessionId as AppSessionId)?.laneA.find((e) => e.item.request.requestId === (requestId as RequestId)); // P5 O9 M6
     if (laneA) return { event: laneA.request };
@@ -547,6 +566,7 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
     setSheetItems, // the question sheet's C3 M4
     setBoardItems, // the Task Board's B3
     seen,
+    transcriptTurn, // MAWS #1047
     settled: async () => {
       await attempt;
       if (!loadedOk) throw loadError;

@@ -1873,8 +1873,11 @@ function countSlugs(files: Iterable<ListedTranscript>): number {
   return slugs.size;
 }
 
+// Every field either holds, an optional one present on one side only included; MAWS #1047: an object field (`attention`)
+// by what it says, not by identity, which a summary read again never shares
 function sameSummary(a: TranscriptSummary, b: TranscriptSummary): boolean {
-  return (Object.keys(a) as (keyof TranscriptSummary)[]).every((key) => a[key] === b[key]);
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof TranscriptSummary)[]);
+  return [...keys].every((key) => a[key] === b[key] || (typeof a[key] === 'object' && a[key] !== null && JSON.stringify(a[key]) === JSON.stringify(b[key])));
 }
 
 function logScanFailure(error: unknown): void {
