@@ -443,10 +443,9 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
   };
   // MAWS #1047: the transcript's word, as the follow's events for the same rows: the prompt as a `turn.started` read back
   // from disk (`origin` null, retiring by its time), the failure as the `turn_duration` row's `turn.ended` (no terminal
-  // reason, no errors on disk), in the API error's words when the summary carries them. A session archived in this run
-  // takes nothing.
+  // reason, no errors on disk), in the API error's words when the summary carries them. An archived record is never told
+  // (the index's filter), so one unarchived in this run is told again, as its follow's events would be.
   const transcriptTurn = (id: AppSessionId, sessionId: SessionId, { promptAt, turnError }: Pick<TranscriptAttention, 'promptAt' | 'turnError'>) => {
-    if (forgotten.has(id)) return;
     const state = stateOf(id);
     if (promptAt !== null) retireDerived(state, RETIRED_BY_NEXT_TURN, promptAt);
     if (turnError !== null) derive(id, state, turnError.uuid, { kind: 'error', sessionId, createdAt: turnError.at, summary: turnError.apiError ?? failedTurnSummary('error_during_execution', null, undefined) });

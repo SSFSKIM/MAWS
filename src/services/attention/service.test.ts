@@ -836,13 +836,6 @@ describe('what a transcript\u2019s summary says of its turns (#1047)', () => {
     service.transcriptTurn(APP, SID as SessionId, said({ promptAt: '2026-12-11T10:05:00.000Z', turnError: null }));
     expect(last()).toEqual([]);
   });
-
-  it('says nothing of a session archived in this run', () => {
-    const { service, fire } = setup({ seenAt: () => null });
-    fire('session.forgotten', { appSessionId: APP });
-    service.transcriptTurn(APP, SID as SessionId, said());
-    expect(service.list()).toEqual([]);
-  });
 });
 
 // M5 review (Important 5): nothing is treated as saved that was not.
