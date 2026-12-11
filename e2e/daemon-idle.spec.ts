@@ -103,6 +103,7 @@ import { expect, test } from '@playwright/test';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { daemonPaths } from '@shared/daemon/files';
+import { NO_MEMORY_POOL } from '@shared/host/launch-flags'; // MAWS #1048: each launch here is the Electron binary's, as production's
 import { machineSettingsDefaults } from '@shared/settings/defaults';
 import { activityDelta, activityLine, categoriesLine, mawsdSpineLine, boundMisses, busyShare, cpuSeconds, cpuTimes, DAEMON_IDLE_BOUND, ENROLLED_INCREMENT_BUDGET_KIB, enrolledLine, floorLine, IDLE_RUN, idleLine, invalidReasons, loadPair, mawsdLine, measured, median, readerMismatches, readFootprints, readMemoryCategories, readProcessTable, readTopMem, readVmPaging, SESSION_HOST_BOUND_KIB, SESSION_HOST_RUN, sessionHostLine, sessionHostMisses, sessionHosts, SPINE_RELEASED_RUN, spineLine, topOutside, type CpuTimes, type MeasuredProcess, type ProcessActivity, type ProcessRow, type ReaderMachine, type ShapeReading, type SpineWindow, type TopMem, type TopProcess, type VmPaging } from '../test/support/daemon-idle';
 import { writeSpineFixture } from '../test/support/spine-fixture';
@@ -199,7 +200,7 @@ async function startUnitDaemon(userData: string, held: Held, extraEnv: Record<st
   let ending = false;
   held.endUnit = () => void (ending = true);
   const run = () => {
-    const child = spawn(binary, ['--disable-sigusr1', script, 'run', '--unit', '--dir', join(userData, 'mawsd')], { env, stdio: 'ignore', argv0: MAWSD_ARGV0 });
+    const child = spawn(binary, ['--disable-sigusr1', NO_MEMORY_POOL, script, 'run', '--unit', '--dir', join(userData, 'mawsd')], { env, stdio: 'ignore', argv0: MAWSD_ARGV0 });
     held.daemon = child.pid ?? null;
     child.once('exit', (code) => void (code === 75 && !ending && run()));
   };
@@ -515,11 +516,12 @@ test('daemon idle session host: the physical footprint and CPU of one session ho
   if (leftover !== null) throw leftover;
 });
 
-// The runtime floor (P5 Decision Logs 54 and 57, a diagnostic): what `mawsd` runs on, before any of its code. The Electron binary the engine
-// host runs, as Node (ELECTRON_RUN_AS_NODE=1, `--disable-sigusr1` as the supervisor is spawned), on an empty script that
-// stays alive, with an environment of its own (no NODE_OPTIONS or loader from the test runner). Its argv names the
-// scratch root, so the window finds it and the cleanup kills it. The same settle, window, readers and load rule.
-// `pnpm e2e:daemon-idle-floor` runs this case alone; `pnpm e2e:daemon-idle` runs the other alone.
+// The runtime floor (P5 Decision Logs 54 and 57, a diagnostic): what `mawsd` runs on, before any of its code. The
+// Electron binary the engine host runs, as Node (ELECTRON_RUN_AS_NODE=1, `--disable-sigusr1 --no-memory-pool` as the
+// supervisor is spawned), on an empty script that stays alive, with an environment of its own (no NODE_OPTIONS or
+// loader from the test runner). Its argv names the scratch root, so the window finds it and the cleanup kills it. The
+// same settle, window, readers and load rule. `pnpm e2e:daemon-idle-floor` runs this case alone; `pnpm e2e:daemon-idle`
+// runs the other alone.
 test('daemon idle runtime floor: the physical footprint and CPU of the bare Electron runtime as Node holding an empty script alive', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-dif-')));
   const script = join(root, 'floor.js');
@@ -530,7 +532,7 @@ test('daemon idle runtime floor: the physical footprint and CPU of the bare Elec
   let floor: ChildProcess | null = null;
   let leftover: unknown = null;
   try {
-    floor = spawn(binary, ['--disable-sigusr1', script], { env, stdio: 'ignore', argv0: FLOOR_ARGV0 });
+    floor = spawn(binary, ['--disable-sigusr1', NO_MEMORY_POOL, script], { env, stdio: 'ignore', argv0: FLOOR_ARGV0 });
     await sleep(IDLE_RUN.settleS * 1_000);
     const procs = measured(processesNaming(root), root, [FLOOR_ARGV0]);
     expect(procs.map((p) => p.pid), 'the bare runtime is what is measured').toEqual([floor.pid]);
@@ -550,9 +552,10 @@ test('daemon idle runtime floor: the physical footprint and CPU of the bare Elec
 
 // P5 O2 M5, Decision Log 57's early check: `mawsd` alone, idle, with no hosts and no app, as the unit runs it (a unit
 // mawsd never exits by itself; a private one would after its 10 minutes). The built out/main/mawsd.js under the same
-// Electron binary as Node, `--disable-sigusr1`, argv0 `mawsd`, on a scratch profile with an environment of its own; no
-// client ever connects, so neither host is woken. The same settle, window, readers and load rule; it writes
-// test-results/daemon-idle-mawsd.json. `pnpm e2e:daemon-idle-mawsd` runs this case alone (it needs the plain build).
+// Electron binary as Node, `--disable-sigusr1 --no-memory-pool`, argv0 `mawsd`, on a scratch profile with an
+// environment of its own; no client ever connects, so neither host is woken. The same settle, window, readers and load
+// rule; it writes test-results/daemon-idle-mawsd.json. `pnpm e2e:daemon-idle-mawsd` runs this case alone (it needs the
+// plain build).
 test('daemon idle mawsd alone: the physical footprint and CPU of mawsd idle with no hosts and no app', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-dim-')));
   const profile = join(root, 'ud');
@@ -565,7 +568,7 @@ test('daemon idle mawsd alone: the physical footprint and CPU of mawsd idle with
   let mawsd: ChildProcess | null = null;
   let leftover: unknown = null;
   try {
-    mawsd = spawn(binary, ['--disable-sigusr1', script, 'run', '--unit', '--dir', join(profile, 'mawsd')], { env, stdio: 'ignore', argv0: MAWSD_ARGV0 });
+    mawsd = spawn(binary, ['--disable-sigusr1', NO_MEMORY_POOL, script, 'run', '--unit', '--dir', join(profile, 'mawsd')], { env, stdio: 'ignore', argv0: MAWSD_ARGV0 });
     await expect.poll(() => log().includes(' serving; engine host parked, pty host parked'), { timeout: 20_000, message: `mawsd serves with both hosts parked:\n${log()}` }).toBe(true);
     await sleep(IDLE_RUN.settleS * 1_000);
     const procs = measured(processesNaming(root), root, [MAWSD_ARGV0]);
@@ -651,13 +654,14 @@ test('daemon idle enrolled endpoint: the footprint and CPU an enrolled, listed e
 // P5 O3-C M5 (D18, D19; O3 §11's diagnostic reading): the spine alone, O3-D's starting point. The profile-sized fixture
 // (test/support/spine-fixture.ts: 5,000 sessions over 50 project folders, attention, library rows, drafts and the
 // prompt history) written into a scratch profile, then the built out/main/services.js's idleReading run by a wrapper
-// under the same Electron binary as Node, `--disable-sigusr1 --expose-gc`, argv0 `maws-spine`, with an environment of
-// its own (HOME the scratch root, MAWS_USER_DATA the profile). It composes the spine with no host, no client and no
-// interest, and says what it read. The loaded window is IDLE_RUN's settle and window; then SIGUSR2 stops the root and
-// releases its data (V8's last-resort collection since P5 O3-D M2), and the released window is SPINE_RELEASED_RUN's. The
-// same readers and validity rule over each window, which the line names with the fixture's counts and what the
-// collection gave back; it asserts no bound and writes test-results/daemon-idle-spine.json. `pnpm e2e:daemon-idle-spine` runs this case alone (it needs
-// the plain build; about 20 minutes: two settles and two windows).
+// under the same Electron binary as Node, `--disable-sigusr1 --no-memory-pool --expose-gc`, argv0 `maws-spine`, with an
+// environment of its own (HOME the scratch root, MAWS_USER_DATA the profile). It composes the spine with no host, no
+// client and no interest, and says what it read. The loaded window is IDLE_RUN's settle and window; then SIGUSR2 stops
+// the root and releases its data (V8's last-resort collection since P5 O3-D M2), and the released window is
+// SPINE_RELEASED_RUN's. The same readers and validity rule over each window, which the line names with the fixture's
+// counts and what the collection gave back; it asserts no bound and writes test-results/daemon-idle-spine.json.
+// `pnpm e2e:daemon-idle-spine` runs this case alone (it needs the plain build; about 20 minutes: two settles and two
+// windows).
 test('daemon idle spine alone: the physical footprint and CPU of the spine composed alone over a profile-sized fixture, idle while loaded and after its data is released', async () => {
   test.setTimeout(35 * 60_000);
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-dis-')));
@@ -679,7 +683,7 @@ test('daemon idle spine alone: the physical footprint and CPU of the spine compo
       "idleReading({ profile: process.env.MAWS_USER_DATA, build: 'daemon-idle-spine', log: (line) => console.log(line) })",
       '  .catch((error) => { console.error(error); process.exit(1); });',
     ].join('\n'));
-    spine = spawn(binary, ['--disable-sigusr1', '--expose-gc', wrapper], { env, stdio: ['ignore', 'pipe', 'pipe'], argv0: SPINE_ARGV0 });
+    spine = spawn(binary, ['--disable-sigusr1', NO_MEMORY_POOL, '--expose-gc', wrapper], { env, stdio: ['ignore', 'pipe', 'pipe'], argv0: SPINE_ARGV0 });
     spine.stdout!.on('data', (chunk) => (output += String(chunk)));
     spine.stderr!.on('data', (chunk) => (output += String(chunk)));
     await expect.poll(() => output, { timeout: 60_000, message: 'the spine composes over the fixture' }).toMatch(/^spine idle: composed: /m); // a miss prints what it said
@@ -710,27 +714,28 @@ test('daemon idle spine alone: the physical footprint and CPU of the spine compo
   if (leftover !== null) throw leftover;
 });
 
-// P5 O3-D M2 (Interfaces §K; D5, D6): mawsd with the spine, §11's mechanism measured. The fixture of the spine-alone case
-// in a scratch profile whose machine-settings.json sets `supervisor.idleExitMinutes: null` (no park, no idle exit), and
-// the built out/main/mawsd.js under the same Electron binary as Node, `--disable-sigusr1`, argv0 `mawsd`, with an
-// environment of its own: MAWS_SPINE_QUIET_MS=60000 (the measured seam of D6: the product's quiet is the idle time) and
-// MAWS_ENGINE_REPLAY=1, so the engine host the spine's start wakes runs no engine. Two daemons in sequence, since a
-// released unit daemon exits at once (D5) and a private one never re-executes (D6): (1) `run --private`, the spine
-// loaded by a bare machine.sock client's session.list (the fixture's sessions read back) that holds its connection, read
-// LOADED; the client closes, the quiet passes, the log reads `[spine] released`, read RELEASED; the daemon is stopped
-// (SIGTERM). (2) `run --unit` with MAWS_SPINE_REEXECUTE=1 (re-execution is off by default, D38), restarted here on exit 75 as launchd would, following the new pid: the client loads the
-// spine and closes, the quiet passes, the log reads `exited (spine released, code 75)`, the restart serves, read
-// RE-EXECUTED. P5 O3-D M6 (fix round 1, the architect's ruling (a)): each load's bare session.list finds the engine
-// host parked, so it wakes the host for its discovery pass (daemon.ts's discovery wake) and the host is asked to park
-// again once the pass is heard. The fixture writes the transcripts its index rows name (CLAUDE_CONFIG_DIR is the
-// profile's claude-config), each row the file's own stat and its text stamped ready, so the scan finds nothing to do:
-// the case asserts the index unchanged by it (no removal, addition or re-index) and the host parked again before the
-// LOADED window's settle ends, and annotates both; the RELEASED and RE-EXECUTED windows run with the host parked
-// (asserted). M2's LOADED readings followed no wake, so they and these are not one-to-one comparable. Each window is SPINE_RELEASED_RUN's (120 s settle, 300 s, 11 samples, the load rule), over the
-// processes of MEASURED's names found once the window's daemon is stable. The line (mawsdSpineLine) names the three
-// medians for mawsd and the engine host, the peak load and its pair, each window's validity and D5's verdict; it
-// asserts no bound and writes test-results/daemon-idle-mawsd-spine.json. `pnpm e2e:daemon-idle-mawsd-spine` runs this
-// case alone (it needs the plain build; about 24 minutes).
+// P5 O3-D M2 (Interfaces §K; D5, D6): mawsd with the spine, §11's mechanism measured. The fixture of the spine-alone
+// case in a scratch profile whose machine-settings.json sets `supervisor.idleExitMinutes: null` (no park, no idle
+// exit), and the built out/main/mawsd.js under the same Electron binary as Node, `--disable-sigusr1 --no-memory-pool`,
+// argv0 `mawsd`, with an environment of its own: MAWS_SPINE_QUIET_MS=60000 (the measured seam of D6: the product's
+// quiet is the idle time) and MAWS_ENGINE_REPLAY=1, so the engine host the spine's start wakes runs no engine. Two
+// daemons in sequence, since a released unit daemon exits at once (D5) and a private one never re-executes (D6): (1)
+// `run --private`, the spine loaded by a bare machine.sock client's session.list (the fixture's sessions read back)
+// that holds its connection, read LOADED; the client closes, the quiet passes, the log reads `[spine] released`, read
+// RELEASED; the daemon is stopped (SIGTERM). (2) `run --unit` with MAWS_SPINE_REEXECUTE=1 (re-execution is off by
+// default, D38), restarted here on exit 75 as launchd would, following the new pid: the client loads the spine and
+// closes, the quiet passes, the log reads `exited (spine released, code 75)`, the restart serves, read RE-EXECUTED. P5
+// O3-D M6 (fix round 1, the architect's ruling (a)): each load's bare session.list finds the engine host parked, so it
+// wakes the host for its discovery pass (daemon.ts's discovery wake) and the host is asked to park again once the pass
+// is heard. The fixture writes the transcripts its index rows name (CLAUDE_CONFIG_DIR is the profile's claude-config),
+// each row the file's own stat and its text stamped ready, so the scan finds nothing to do: the case asserts the index
+// unchanged by it (no removal, addition or re-index) and the host parked again before the LOADED window's settle ends,
+// and annotates both; the RELEASED and RE-EXECUTED windows run with the host parked (asserted). M2's LOADED readings
+// followed no wake, so they and these are not one-to-one comparable. Each window is SPINE_RELEASED_RUN's (120 s settle,
+// 300 s, 11 samples, the load rule), over the processes of MEASURED's names found once the window's daemon is stable.
+// The line (mawsdSpineLine) names the three medians for mawsd and the engine host, the peak load and its pair, each
+// window's validity and D5's verdict; it asserts no bound and writes test-results/daemon-idle-mawsd-spine.json.
+// `pnpm e2e:daemon-idle-mawsd-spine` runs this case alone (it needs the plain build; about 24 minutes).
 test('daemon idle mawsd with the spine: loaded, released, re-executed', async () => {
   test.setTimeout(27 * 60_000);
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-dims-')));
@@ -749,7 +754,7 @@ test('daemon idle mawsd with the spine: loaded, released, re-executed', async ()
   const run = (kind: 'private' | 'unit'): ChildProcess => {
     // D38: re-execution is off by default; the unit daemon turns it on for itself so the scene reads the re-executed state
     const own = kind === 'unit' ? { ...env, MAWS_SPINE_REEXECUTE: '1' } : env;
-    const child = spawn(binary, ['--disable-sigusr1', script, 'run', `--${kind}`, '--dir', join(profile, 'mawsd')], { env: own, stdio: 'ignore', argv0: MAWSD_ARGV0 });
+    const child = spawn(binary, ['--disable-sigusr1', NO_MEMORY_POOL, script, 'run', `--${kind}`, '--dir', join(profile, 'mawsd')], { env: own, stdio: 'ignore', argv0: MAWSD_ARGV0 });
     daemons.push(child);
     if (kind === 'unit') child.once('exit', (code) => void (code === 75 && !ending && run('unit'))); // launchd's restart on 75
     return child;
