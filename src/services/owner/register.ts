@@ -49,8 +49,8 @@ export interface OwnerChannelDeps {
   foldSummariesChanged: () => void; // UX wave U2b (panel finding 3): `mods.foldSummariesChanged`, after the switch's write
   onSettings: (listener: () => void) => () => void;
   // M4 end
-  // MAWS #1047: what a transcript's summary says needs the person (the index source's), whose marks a session no follow
-  // delivers reaches the owner channel by; absent, only the event batches carry marks
+  // MAWS #1047: what a transcript's summary says needs the person (the index source's, for a session in a tab only), whose
+  // marks a session in a tab that no follow delivers reaches the owner channel by; absent, only the event batches carry marks
   onTranscriptAttention?: (listener: (record: SessionRecord, said: TranscriptAttention) => void) => () => void;
   modRoute?: boolean; // UX wave U2b, the tests' seam: the cutover's switch (TO_HUMAN_MOD_ROUTE)
 }

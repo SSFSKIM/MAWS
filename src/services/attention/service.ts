@@ -34,8 +34,9 @@
 // record non-bare, refusing it a bind, and would meet its own id in the store's table when its task moves to its
 // target's successor), so never restored (the next load's first read projects it again), retired by no turn, with no
 // request view, and every item silent: a new task is the asker's mod's to announce, never MAWS's.
-// MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session whose events no follow
-// delivers (a terminal's, in a tab not shown) is told of through its transcript's summary (`transcriptTurn`): its newest
+// MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session in a tab whose events
+// no follow delivers (a terminal's, not shown) is told of through its transcript's summary (`transcriptTurn`, only for a
+// session in interest: the index source's filter, src/services/index/source.ts `onTranscriptAttention`): its newest
 // failed turn is derived as the follow's `turn.ended` for the same row would be, under the same id, and the newest prompt
 // of the person's retires what came before it as a prompt read back from disk does.
 import type { AttentionItem } from '@shared/graph/attention';

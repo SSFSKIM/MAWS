@@ -57,6 +57,9 @@ export interface SourceOptions {
   warmLinkedWorktrees?: (directories: string[]) => Promise<void>; // projects.ts's; a test holds the warm-up open
   scanRetryMs?: readonly number[]; // SCAN_RETRY_MS
   successorHoldMs?: number; // board 940: SUCCESSOR_HOLD_MS
+  // MAWS #1047: the sessions some client holds in a tab, shown or not (the machine's interest union, host.interest's
+  // `sessions`), read when what a summary says needs the person is told; absent, no session is in one, so none is told
+  interest?: () => ReadonlySet<AppSessionId>;
 }
 
 // Board 940: how long a successor's summary waits with its fact, past the later of its arrival and the registry's fold,
@@ -291,9 +294,12 @@ export class IndexSessionSource implements SessionSource {
 
   // MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): what a summary says needs the
   // person (`TranscriptSummary.attention`), told for each summary that moved an unarchived record's own transcript on
-  // (its last record advanced), once the write that applied it is done; this is how a session no follow delivers reaches
-  // attention and the owner channel. Never for the summary that makes a record: a cold index reads every transcript's
-  // history at once, and none of it happened while MAWS listened. A listener's failure is logged, never the write's.
+  // (its last record advanced), once the write that applied it is done, while the record is in interest then (a tab
+  // holds it, shown or not: `SourceOptions.interest`); this is how a session in a tab that no follow delivers reaches
+  // attention and the owner channel. A session in no tab is told nothing, as before (whether Needs-you covers those is
+  // the owner's call, not this ticket's); one a tab opens on is told from its next advance. Never for the summary that
+  // makes a record: a cold index reads every transcript's history at once, and none of it happened while MAWS listened.
+  // A listener's failure is logged, never the write's.
   onTranscriptAttention(listener: (record: SessionRecord, said: TranscriptAttention) => void): () => void {
     this.attentionListeners.add(listener);
     return () => void this.attentionListeners.delete(listener);
@@ -575,6 +581,7 @@ export class IndexSessionSource implements SessionSource {
     const said = summary.attention;
     if (said === undefined || this.attentionListeners.size === 0 || record.archived || record.engineSessionId !== summary.sessionId) return;
     queueMicrotask(() => {
+      if (this.options.interest?.().has(record.appId) !== true) return; // in no tab: as before
       for (const listener of [...this.attentionListeners]) {
         try {
           listener(record, said);

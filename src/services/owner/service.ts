@@ -27,8 +27,8 @@
 //   prompt it is cannot be known yet: the prompt is held and read once the read is folded.
 // - Projection. While the lane is on, the stored marks project into the attention service (Design §5's table): a restart,
 //   a change of holder and a lane switch re-project silently. The marks table is the one truth.
-// - MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session no follow delivers is
-//   told of through its transcript's summary, whose marks are anchored as a follow's blocks are (`transcriptMarks`). They
+// - MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session in a tab that no follow
+//   delivers (in interest: the index source tells only of those) is told of through its transcript's summary, whose marks are anchored as a follow's blocks are (`transcriptMarks`). They
 //   are stored as a block read back from disk is: once by their id, never live.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';

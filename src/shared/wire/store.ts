@@ -105,8 +105,9 @@ export type SubagentMeta = z.infer<typeof SubagentMetaSchema>;
 
 // MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): what the tail window says needs
 // the person, read from the rows a process other than MAWS's own wrote (a terminal's, a background job's). MAWS's own
-// engine delivers its turns live; a session no follow reads reaches the app through this alone. Each fact names the row
-// a follow's events would name for it (engine-host/fs/backfill.ts), so the two routes raise one item.
+// engine delivers its turns live; a session in a tab that no follow reads reaches the app through this alone (the index
+// tells it on for a session in interest only). Each fact names the row a follow's events would name for it
+// (engine-host/fs/backfill.ts), so the two routes raise one item.
 export const TRANSCRIPT_MARKS_MAX = 64;
 export const TranscriptAttentionSchema = z.strictObject({
   // the newest prompt of the person's those rows hold: a turn of the person's began then, which ends what came before it

@@ -304,7 +304,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const setupGuard: SetupGuard = { where: { home: deps.home, platform: process.platform } };
   registerIndexHandlers(index, bus, setupGuard);
   registerFolders(bus.register, setupGuard); // P5 O7 M9: "+ Session"'s folder list on this machine
-  const indexSource = new IndexSessionSource(index, hosts, { emit: bus.emit });
+  const indexSource = new IndexSessionSource(index, hosts, { emit: bus.emit, interest: deps.interest }); // MAWS #1047: interest
   // C3's attention service over the index (its fallback file only when the index cannot be read); none when refused
   const attention = spineRuns
     ? startIndexAttention(index, {
@@ -327,9 +327,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const replays = spineRuns ? registerReplayHandlers(index, hosts, bus, seedFixtures) : null;
   if (replays) parts.push(['replays', () => replays.dispose()]);
   if (replays) releasers.push(['replays', () => replays.release()]);
-  // MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session no follow delivers (a
-  // terminal's, in a tab not shown) has its failed turns told from its transcript's summary; its marks reach the owner
-  // channel the same way (below)
+  // MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session in a tab that no follow
+  // delivers (a terminal's, not shown) has its failed turns told from its transcript's summary; its marks reach the owner
+  // channel the same way (below). The index source tells only of sessions in interest (`deps.interest`)
   if (attention) parts.push(['transcript attention', indexSource.onTranscriptAttention((record, said) => attention.transcriptTurn(record.appId, record.engineSessionId!, said))]);
   if (attention) parts.push(['attention', () => attention.stop()]);
   if (attention) settling.push(attention.writing);
