@@ -9,11 +9,10 @@
 // what that service emits, through the fake engine host's production codec. Only the socket between them is left out.
 import { EventEmitter } from 'node:events';
 import { mkdirSync } from 'node:fs';
-import { relative } from 'node:path';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
-import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import type { SessionId } from '@shared/graph/ids';
 import { NO_CLIENT, type ClientPort } from '@shared/client/port';
 import type { EventName } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
@@ -135,6 +134,13 @@ describe('attention for a session no follow delivers (#1047)', () => {
       { kind: 'error', summary: API_ERROR },
       { kind: 'essential_unread', summary: 'Must read — The old key stops working tonight.' },
     ]);
+
+    // The person tries again in the terminal: the failed turn's item goes, as the follow's next human turn would take it;
+    // the essential stays until it is read
+    await store.appendLines(path, [prompt('t-9', '2026-12-11T10:03:00.000Z', 'Try the deploy again.')]);
+    projects!('change', relative(store.paths.projects, path));
+    await expect.poll(async () => (await items()).map(({ kind }) => kind), { timeout: 8_000 }).toEqual(['essential_unread']);
+
     // the premise: nothing followed the session, so no event of it was sent
     expect(emitted).not.toContain('session.eventBatch');
     expect(emitted).toContain('fs.sessionChanged');

@@ -327,6 +327,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const replays = spineRuns ? registerReplayHandlers(index, hosts, bus, seedFixtures) : null;
   if (replays) parts.push(['replays', () => replays.dispose()]);
   if (replays) releasers.push(['replays', () => replays.release()]);
+  // MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session no follow delivers (a
+  // terminal's, in a tab not shown) has its failed turns told from its transcript's summary; its marks reach the owner
+  // channel the same way (below)
+  if (attention) parts.push(['transcript attention', indexSource.onTranscriptAttention((record, said) => attention.transcriptTurn(record.appId, record.engineSessionId!, said))]);
   if (attention) parts.push(['attention', () => attention.stop()]);
   if (attention) settling.push(attention.writing);
 
@@ -646,6 +650,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       attention: attention!, dispatch: hosts.dispatch, onHostState: (listener) => hosts.onState('engine-host', listener), onStreaming: (listener) => hosts.onStreaming('engine-host', listener),
       streaming: () => hosts.streaming('engine-host'), emit: (name, payload) => void bus.emit(name, payload), onSettings: (listener) => machineSettings.onChange(() => listener()),
       foldSummariesChanged: () => void bus.emit('mods.foldSummariesChanged', {}), // UX wave U2b (panel finding 3)
+      onTranscriptAttention: (listener) => indexSource.onTranscriptAttention(listener), // MAWS #1047
       ...(deps.env.MAWS_E2E === '1' && deps.env.MAWS_E2E_TO_HUMAN_MOD_ROUTE === '1' && { modRoute: true }), // board ticket 850: the e2e seam that turns the mod's route on, for the scenes that prove it
     });
     parts.push(['owner channel', ownerChannel.stop]);

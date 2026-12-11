@@ -12,6 +12,8 @@
 // answers the runs of the to-human mod's file for a session (./folds.ts); `mods.setFoldSummaries` writes the switch.
 import { homedir } from 'node:os';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
+import type { TranscriptAttention } from '@shared/wire/store'; // MAWS #1047
 import type { HostState } from '@shared/ipc/schema';
 import type { MachineSettings } from '@shared/ipc/schema/settings';
 import type { AttentionService } from '../attention/service';
@@ -47,6 +49,9 @@ export interface OwnerChannelDeps {
   foldSummariesChanged: () => void; // UX wave U2b (panel finding 3): `mods.foldSummariesChanged`, after the switch's write
   onSettings: (listener: () => void) => () => void;
   // M4 end
+  // MAWS #1047: what a transcript's summary says needs the person (the index source's), whose marks a session no follow
+  // delivers reaches the owner channel by; absent, only the event batches carry marks
+  onTranscriptAttention?: (listener: (record: SessionRecord, said: TranscriptAttention) => void) => () => void;
   modRoute?: boolean; // UX wave U2b, the tests' seam: the cutover's switch (TO_HUMAN_MOD_ROUTE)
 }
 
@@ -141,6 +146,7 @@ export function startOwnerChannel(deps: OwnerChannelDeps): OwnerChannel {
     let enabled = appEnabled();
     offs.push(
       deps.onEvent('session.eventBatch', ({ appSessionId, events }) => service.onEvents(appSessionId as AppSessionId, events)),
+      deps.onTranscriptAttention?.((record, said) => service.transcriptMarks(record.appId, said.marks)) ?? (() => {}), // MAWS #1047
       deps.onEvent('session.queue', ({ appSessionId, entries }) => service.queueShown(appSessionId as AppSessionId, entries)), // an answer's entry edited
       deps.onHostState((state) => {
         if (state.state !== 'ready') service.hostDown();

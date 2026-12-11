@@ -12,7 +12,7 @@ import type { SearchCheckpoint } from '@shared/ipc/schema/fs';
 import type { CommandName, CommandResult, EventName, EventPayload, HostState } from '@shared/ipc/schema';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
-import type { Holder, TranscriptSummary } from '@shared/wire/store';
+import type { Holder, TranscriptAttention, TranscriptSummary } from '@shared/wire/store';
 import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { registerFs } from '../../engine-host/fs/register';
@@ -1398,6 +1398,45 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       await pause(400);
       expect(scans()).toBe(4);
     });
+  });
+
+  // MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): what a summary says needs the
+  // person is told on for a record whose own transcript it moved on, once the write is done: never for a record the
+  // summary makes (a cold index reads every transcript's history for the first time), nor for one that did not advance
+  // (a transcript read again), nor for an archived record, nor for a summary that says nothing.
+  it('tells what a summary says needs the person for a live record whose own transcript it advanced, after the write', async () => {
+    const fake = scriptedHost();
+    begin(fake.host);
+    const told: [AppSessionId, SessionId, TranscriptAttention][] = [];
+    source!.onTranscriptAttention((record, said) => void told.push([record.appId, record.engineSessionId!, said]));
+    const said: TranscriptAttention = { promptAt: '2026-09-28T10:00:00.000Z', turnError: { uuid: 'e1' as MessageUuid, at: '2026-09-28T10:00:02.000Z', apiError: null }, marks: [] };
+    const first = summary({ lastRecordAt: '2026-09-28T10:00:00.000Z', attention: said });
+    fake.fire('fs.sessionChanged', { summary: first, appSessionId: null }); // makes the record: not told
+    await applied();
+    await settle();
+    expect(told).toEqual([]);
+    const id = index.sessions.getByEngineId(first.sessionId)!.appId;
+    fake.fire('fs.sessionChanged', { summary: { ...first, size: 200 }, appSessionId: id }); // read again, no advance: not told
+    await applied();
+    await settle();
+    expect(told).toEqual([]);
+    const advanced = { ...first, size: 300, lastRecordAt: '2026-09-28T10:00:02.000Z' };
+    let during: number | null = null;
+    source!.onTranscriptAttention(() => void (during = index.sessions.get(id)!.unread ? 1 : 0)); // the write is done when told
+    fake.fire('fs.sessionChanged', { summary: advanced, appSessionId: id });
+    await until(() => expect(told).toEqual([[id, first.sessionId, said]]));
+    expect(during).toBe(1);
+    const silent: TranscriptSummary = { ...advanced, size: 400, lastRecordAt: '2026-09-28T10:00:03.000Z' };
+    delete silent.attention;
+    fake.fire('fs.sessionChanged', { summary: silent, appSessionId: id }); // says nothing: not told
+    await applied();
+    await settle();
+    expect(told).toHaveLength(1);
+    index.sessions.update(id, { archived: true });
+    fake.fire('fs.sessionChanged', { summary: { ...advanced, size: 500, lastRecordAt: '2026-09-28T10:00:04.000Z' }, appSessionId: id }); // archived: not told
+    await applied();
+    await settle();
+    expect(told).toHaveLength(1);
   });
 
   it('stop unsubscribes from the host and the index', async () => {
