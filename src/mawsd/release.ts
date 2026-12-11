@@ -32,10 +32,11 @@ const KEEP_PREVIOUS = 2;
 
 export const releasesRoot = (home: string): string => join(home, '.local', 'share', 'maws', 'mawsd');
 
-// The program the canonical Linux unit runs: current's runtime and entry.
+// The program the canonical Linux unit runs: current's runtime, the pinned plain Node (MAWS #1048: no Electron V8
+// option), and entry.
 export function releaseProgram(home: string): UnitProgram {
   const current = join(releasesRoot(home), 'current');
-  return { runtime: join(current, 'runtime', 'bin', 'node'), entry: join(current, 'out', 'main', 'mawsd.js') };
+  return { runtime: join(current, 'runtime', 'bin', 'node'), entry: join(current, 'out', 'main', 'mawsd.js'), electron: false };
 }
 
 export interface Pack {

@@ -18,6 +18,7 @@ import ptyHostPath from '../pty-host/index?modulePath';
 import { startDaemon, type RunningDaemon } from './daemon';
 import { LOG_ROTATE_BYTES, openSupervisorLog } from '../engine-host/supervisor-log';
 import { DAEMON_FILES } from '@shared/daemon/files';
+import { isElectronRuntime } from '@shared/host/launch-flags';
 import { buildIdOf } from '../engine-host/supervisor-files';
 import { nodeFloorProblem } from './node-floor';
 import { parseRun, USAGE, type RunArgs } from './run-args';
@@ -141,7 +142,7 @@ function commandLine(argv: readonly string[]): void {
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
-    self: { runtime: process.execPath, entry: realpathSync(self) },
+    self: { runtime: process.execPath, entry: realpathSync(self), electron: isElectronRuntime() }, // MAWS #1048: this runtime's own
     build: buildIdOf(self),
     follow: { signal: stop.signal },
   })).then((code) => {

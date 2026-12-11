@@ -16,6 +16,7 @@ import { runCli, sessionHostsLine, type CliDeps } from './cli';
 import { LazyEndpoint, NO_ENDPOINT_MODULE, type EndpointModule } from './endpoint-seam';
 import { LockTimeout, type FileLock } from './file-lock';
 import { REQUEST_TIMEOUT_MS } from './machine-client';
+import type { UnitProgram } from './units/unit';
 import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets';
 
 let scene: MawsdScene;
@@ -59,7 +60,7 @@ async function cli(argv: string[], extra: Partial<CliDeps> = {}): Promise<Ran> {
     run: managers.run,
     sleep: async () => {},
     now: () => Date.now(),
-    self: { runtime: '/opt/maws/node', entry: '/opt/maws/out/main/mawsd.js' },
+    self: { runtime: '/opt/maws/node', entry: '/opt/maws/out/main/mawsd.js', electron: false },
     build: 'cli-test',
     installLock: new MemoryLock().lock, // board ticket 934: a Linux pack install's lock, flock(1) in a real one
     ...extra,
@@ -576,6 +577,25 @@ describe('mawsd install and uninstall', () => {
     expect((await cli(['install', '--label', label, '--runtime', 'node'])).code).toBe(1); // a relative path
   });
 
+  // MAWS #1048: the unit and the wrappers run its runtime as this program says it is; a runtime --runtime names is
+  // taken as the plain Node the usage asks for (a V8 option it lacked would refuse the daemon's start), unless it is
+  // this program's own
+  it('runs --no-memory-pool where the unit’s runtime is this Electron’s, and nowhere for a runtime --runtime names', async () => {
+    const label = 'dev.maws.mawsd.e2e-8';
+    const self = { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/opt/maws/out/main/mawsd.js', electron: true };
+    const plist = join(scene.root, 'home', 'Library', 'LaunchAgents', `${label}.plist`);
+    const written = () => [plist, join(scene.root, 'mawsd', 'bin', 'mawsd'), join(scene.root, 'mawsd', 'bin', 'maws')].map((file) => readFileSync(file, 'utf8'));
+    expect((await cli(['install', '--label', label], { self })).code).toBe(0);
+    expect(readFileSync(plist, 'utf8')).toContain('<string>--disable-sigusr1</string>\n\t\t<string>--no-memory-pool</string>\n\t\t<string>/opt/maws/out/main/mawsd.js</string>');
+    for (const text of written().slice(1)) expect(text).toContain(`--disable-sigusr1 --no-memory-pool '/opt/maws/out/main/mawsd.js'`);
+    expect((await cli(['install', '--label', label, '--runtime', self.runtime], { self })).code).toBe(0); // its own, named
+    for (const text of written()) expect(text).toContain('--no-memory-pool');
+    expect((await cli(['install', '--label', label, '--runtime', '/rel/node'], { self })).code).toBe(0);
+    for (const text of written()) expect(text).not.toContain('--no-memory-pool');
+    expect((await cli(['install', '--label', label])).code).toBe(0); // the suite's plain Node
+    for (const text of written()) expect(text).not.toContain('--no-memory-pool');
+  });
+
   it('refuses a non-default profile with no label, and a malformed delegation id', async () => {
     const unlabelled = await cli(['install']);
     expect(unlabelled.code).toBe(1);
@@ -604,7 +624,7 @@ describe('mawsd install and uninstall', () => {
     expect(refused.code).toBe(1);
     expect(refused.err).toContain("/opt/maws/out/main/mawsd.js is not inside a packaged app's app.asar");
     expect(managers.calls).toEqual([]);
-    const packaged = await cli(['install'], { env: {}, self: { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js' } });
+    const packaged = await cli(['install'], { env: {}, self: { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js', electron: true } });
     expect(packaged.code).toBe(0);
     expect(packaged.out).toContain('unit dev.maws.mawsd loaded');
     const linux = await cli(['install'], { env: {}, platform: 'linux' }); // not a pack
@@ -638,10 +658,10 @@ describe('mawsd install and uninstall', () => {
 // a refusal included, and the exit codes kept
 describe('mawsd install --json, --if-newer and --unprivileged', () => {
   const home = () => join(scene.root, 'home');
-  const linux = (self: { runtime: string; entry: string }) => ({ env: {}, platform: 'linux' as const, self });
+  const linux = (self: UnitProgram) => ({ env: {}, platform: 'linux' as const, self });
   const packed = (commit: string, order: number | null | undefined) => packProgram(fakePack(join(scene.root, 'packs', commit), commit, order === undefined ? {} : { identity: { order } }));
   const FLAGS = ['install', '--json', '--unprivileged', '--if-newer'];
-  const json = async (argv: string[], self: { runtime: string; entry: string }) => {
+  const json = async (argv: string[], self: UnitProgram) => {
     const ran = await cli(argv, linux(self));
     expect(ran.out.endsWith('\n') && ran.out.trimEnd().split('\n').length === 1, ran.out).toBe(true);
     return { code: ran.code, err: ran.err, answer: JSON.parse(ran.out) as Record<string, unknown> };

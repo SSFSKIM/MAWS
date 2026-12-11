@@ -12,7 +12,7 @@ import type { UnitSpec } from './unit';
 const SPEC: UnitSpec = {
   label: 'dev.maws.mawsd',
   profileDir: '/home/user/.config/MAWS',
-  program: { runtime: '/home/user/.local/share/maws/mawsd/current/runtime/bin/node', entry: '/home/user/.local/share/maws/mawsd/current/out/main/mawsd.js' },
+  program: { runtime: '/home/user/.local/share/maws/mawsd/current/runtime/bin/node', entry: '/home/user/.local/share/maws/mawsd/current/out/main/mawsd.js', electron: false },
 };
 
 const UNIT = `[Unit]
@@ -40,9 +40,17 @@ describe('the systemd user unit’s text', () => {
   });
 
   it('quotes a path with a space and escapes what systemd would expand', () => {
-    const text = systemdUnitText({ ...SPEC, profileDir: '/home/u/My Profile 100%', program: { runtime: '/opt/n"ode', entry: '/opt/$x/mawsd.js' } });
+    const text = systemdUnitText({ ...SPEC, profileDir: '/home/u/My Profile 100%', program: { runtime: '/opt/n"ode', entry: '/opt/$x/mawsd.js', electron: false } });
     expect(text).toContain('ExecStart="/opt/n\\"ode" --disable-sigusr1 /opt/$$x/mawsd.js run --unit --dir "/home/u/My Profile 100%%/mawsd"\n');
     expect(text).toContain('Environment="MAWS_USER_DATA=/home/u/My Profile 100%%"\n');
+  });
+
+  // MAWS #1048: decided from the runtime, not the platform: the pinned Node (every release's) refuses the option, an
+  // Electron binary run as Node under a unit of its own label takes it beside --disable-sigusr1
+  it('carries --no-memory-pool only when its runtime is Electron’s binary', () => {
+    expect(systemdUnitText(SPEC)).not.toContain('--no-memory-pool');
+    const electron = systemdUnitText({ ...SPEC, label: 'dev.maws.mawsd.e2e-4', program: { runtime: '/opt/maws/maws', entry: '/opt/maws/resources/app.asar/out/main/mawsd.js', electron: true } });
+    expect(electron).toContain('ExecStart=/opt/maws/maws --disable-sigusr1 --no-memory-pool /opt/maws/resources/app.asar/out/main/mawsd.js run --unit --dir /home/user/.config/MAWS/mawsd\n');
   });
 });
 
@@ -82,7 +90,7 @@ describe('the systemd user unit through fake managers', () => {
 
   it('rewrites a stale program path and restarts the daemon', async () => {
     const unit = systemdUnit(SPEC.label, deps());
-    await unit.apply(systemdUnitText({ ...SPEC, program: { runtime: '/old/node', entry: '/old/mawsd.js' } }));
+    await unit.apply(systemdUnitText({ ...SPEC, program: { runtime: '/old/node', entry: '/old/mawsd.js', electron: false } }));
     managers.calls.length = 0;
     await expect(unit.apply(systemdUnitText(SPEC))).resolves.toEqual({ change: 'updated', fresh: true });
     expect(readFileSync(unitPath(), 'utf8')).toBe(UNIT);
@@ -90,7 +98,7 @@ describe('the systemd user unit through fake managers', () => {
   });
 
   it('a failed restart puts the old file back and reloads it, so the retry completes the update', async () => {
-    const old = systemdUnitText({ ...SPEC, program: { runtime: '/old/node', entry: '/old/mawsd.js' } });
+    const old = systemdUnitText({ ...SPEC, program: { runtime: '/old/node', entry: '/old/mawsd.js', electron: false } });
     const unit = systemdUnit(SPEC.label, deps());
     await unit.apply(old);
     managers.calls.length = 0;
@@ -136,7 +144,7 @@ describe('the systemd user unit through fake managers', () => {
     expect(managers.changes().filter((call) => call.startsWith('systemctl'))).not.toContainEqual(expect.stringMatching(/enable|start|restart/));
 
     managers.sudoAllowed = true;
-    const old = systemdUnitText({ ...SPEC, program: { runtime: '/old/node', entry: '/old/mawsd.js' } });
+    const old = systemdUnitText({ ...SPEC, program: { runtime: '/old/node', entry: '/old/mawsd.js', electron: false } });
     await unit.apply(old);
     managers.linger = false;
     managers.sudoAllowed = false;

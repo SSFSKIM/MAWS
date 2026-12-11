@@ -12,6 +12,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DAEMON_FILES } from '@shared/daemon/files';
 import { configHome } from '@shared/daemon/profile';
+import { memoryPoolFlags } from '@shared/host/launch-flags';
 import { DEFAULT_LABEL, LingerError, must, readIfPresent, restoreFile, UnitError, writeWhole, type Unit, type UnitDeps, type UnitSpec } from './unit';
 
 export function systemdUnitName(label: string): string {
@@ -27,7 +28,8 @@ function word(value: string, expandsVariables: boolean): string {
 }
 
 export function systemdUnitText({ profileDir, program }: UnitSpec): string {
-  const exec = [program.runtime, '--disable-sigusr1', program.entry, 'run', '--unit', '--dir', join(profileDir, DAEMON_FILES.dir)];
+  // MAWS #1048: none for a release's pinned Node, which would refuse it; the runtime decides, not the platform
+  const exec = [program.runtime, '--disable-sigusr1', ...memoryPoolFlags(program.electron), program.entry, 'run', '--unit', '--dir', join(profileDir, DAEMON_FILES.dir)];
   return [
     '[Unit]',
     'Description=MAWS machine daemon (mawsd)',

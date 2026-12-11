@@ -5,11 +5,13 @@
 //
 // A changed file takes a bootout and a fresh bootstrap, since launchd reads a job's plist only at its bootstrap; the
 // bootout ends `mawsd` alone (its hosts run in sessions of their own), and the bootstrap waits, within a bound, for
-// launchd to have torn the old job down. AssociatedBundleIdentifiers only groups the job under MAWS in Login Items until
-// M8's TCC probe decides more.
+// launchd to have torn the old job down (MAWS #1048: so a plist an older build wrote without `--no-memory-pool` takes
+// it at the next packaged launch, whose install applies this file). AssociatedBundleIdentifiers only groups the job
+// under MAWS in Login Items until M8's TCC probe decides more.
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DAEMON_FILES } from '@shared/daemon/files';
+import { memoryPoolFlags } from '@shared/host/launch-flags';
 import { must, readIfPresent, restoreFile, UnitError, within, writeWhole, type Unit, type UnitDeps, type UnitSpec } from './unit';
 
 const APP_BUNDLE_ID = 'dev.maws.app'; // electron-builder.yml's appId
@@ -37,7 +39,7 @@ export function launchdPlist({ label, profileDir, program }: UnitSpec): string {
     string(label),
     key('ProgramArguments'),
     '\t<array>',
-    ...[program.runtime, '--disable-sigusr1', program.entry, 'run', '--unit', '--dir', dir].map((arg) => string(arg, '\t\t')),
+    ...[program.runtime, '--disable-sigusr1', ...memoryPoolFlags(program.electron), program.entry, 'run', '--unit', '--dir', dir].map((arg) => string(arg, '\t\t')),
     '\t</array>',
     key('EnvironmentVariables'),
     '\t<dict>',

@@ -108,6 +108,7 @@ import { createHostSupervisor, ENGINE_HOST_BUDGETS_MS, type HostSupervisor } fro
 import { supervisorEnv, type DetachedTransportOptions } from '@shared/host/detached-transport';
 import type { RelayPort } from '@shared/host/doc-relay';
 import { appIdentity } from '@shared/host/identity';
+import { isElectronRuntime, memoryPoolFlags } from '@shared/host/launch-flags'; // MAWS #1048
 import { cuaSocketDir, renderCuaSocketDir } from '@shared/daemon/files'; // P5 O5 M5; P5 O17 M5: the render host's sockets
 import { daemonCuaSocketPath } from '@shared/browser/cua-socket';
 import { BrowserRefused, type BrowserFeed } from '@shared/browser/screencast'; // P5 O17 M6
@@ -231,6 +232,7 @@ export interface DaemonOptions {
   role?: MachineRole;
   tmp?: string;
   execPath?: string;
+  electron?: boolean; // MAWS #1048: whether the runtime both hosts run is Electron's (isElectronRuntime() unless a test says)
   halfOpen?: boolean; // engine-host.sock's server allows half-open (default true; a test shows the drain needs it)
   departureBoundMs?: number;
   helloHoldMs?: number;
@@ -352,6 +354,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const role = options.role ?? readMachineRole(env);
   const packaged = /\.asar[/\\]/.test(options.modules.self);
   const execPath = options.execPath ?? process.execPath;
+  // MAWS #1048: Electron's binary as Node (a Mac) gives both hosts `--no-memory-pool`; Linux's pinned Node would
+  // refuse it
+  const electron = options.electron ?? isElectronRuntime();
   const identity: SupervisorIdentity = { protocol: SOCKET_PROTOCOL, minor: WIRE_MINOR, buildId, capabilities: PEER_CAPABILITIES.daemon, wire: wireFingerprint(), pid: process.pid, startedAt }; // P5 O3-D: its own list
   // P5 O3-D M3: `host.attachment` declared only with the permanent client on, since a declaring client must send it;
   // P5 O4 M2 (Interfaces §D): `host.connectors` with it, since only a connection that outlives every app owns the
@@ -476,14 +481,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
           buildPolicy: 'replace',
           files: ptyHostFiles(paths.ptyHost),
           identity: appIdentity(options.modules.ptyHost, env, 'utility', PEER_CAPABILITIES.daemonToPtyHost), // never the e2e seams, which are the engine host's
-          start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },
+          start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', ...memoryPoolFlags(electron), options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },
         },
       },
     },
     emit: () => true, // every event is relayed as received (onRaw), none through this build's schemas
     userData: () => profileDir,
     packaged: () => packaged,
-    detached: { env: () => env, log: (line) => log(`[hosts] ${line}`), beforeSpawn: bundleReplaced, ...options.detached },
+    detached: { env: () => env, log: (line) => log(`[hosts] ${line}`), beforeSpawn: bundleReplaced, electron, ...options.detached }, // electron: the engine host's default spawn
     restartBackoffMs: options.restartBackoffMs,
     onReplaced: (host) => {
       // an embedded-shape app took the engine host: stop reaching it and exit 0, so no unit restarts into a tug of war
