@@ -580,20 +580,20 @@ describe('mawsd install and uninstall', () => {
   // MAWS #1048: the unit and the wrappers run its runtime as this program says it is; a runtime --runtime names is
   // taken as the plain Node the usage asks for (a V8 option it lacked would refuse the daemon's start), unless it is
   // this program's own
-  it('runs --no-memory-pool where the unit’s runtime is this Electron’s, and nowhere for a runtime --runtime names', async () => {
+  it('runs --no-memory-pool and --max-semi-space-size=8 where the unit’s runtime is this Electron’s, and nowhere for a runtime --runtime names', async () => {
     const label = 'dev.maws.mawsd.e2e-8';
     const self = { runtime: '/Applications/MAWS.app/Contents/MacOS/MAWS', entry: '/opt/maws/out/main/mawsd.js', electron: true };
     const plist = join(scene.root, 'home', 'Library', 'LaunchAgents', `${label}.plist`);
     const written = () => [plist, join(scene.root, 'mawsd', 'bin', 'mawsd'), join(scene.root, 'mawsd', 'bin', 'maws')].map((file) => readFileSync(file, 'utf8'));
     expect((await cli(['install', '--label', label], { self })).code).toBe(0);
-    expect(readFileSync(plist, 'utf8')).toContain('<string>--disable-sigusr1</string>\n\t\t<string>--no-memory-pool</string>\n\t\t<string>/opt/maws/out/main/mawsd.js</string>');
-    for (const text of written().slice(1)) expect(text).toContain(`--disable-sigusr1 --no-memory-pool '/opt/maws/out/main/mawsd.js'`);
+    expect(readFileSync(plist, 'utf8')).toContain('<string>--disable-sigusr1</string>\n\t\t<string>--no-memory-pool</string>\n\t\t<string>--max-semi-space-size=8</string>\n\t\t<string>/opt/maws/out/main/mawsd.js</string>');
+    for (const text of written().slice(1)) expect(text).toContain(`--disable-sigusr1 --no-memory-pool --max-semi-space-size=8 '/opt/maws/out/main/mawsd.js'`);
     expect((await cli(['install', '--label', label, '--runtime', self.runtime], { self })).code).toBe(0); // its own, named
-    for (const text of written()) expect(text).toContain('--no-memory-pool');
+    for (const text of written()) expect(text).toMatch(/--no-memory-pool(<\/string>\n\t\t<string>| )--max-semi-space-size=8/);
     expect((await cli(['install', '--label', label, '--runtime', '/rel/node'], { self })).code).toBe(0);
-    for (const text of written()) expect(text).not.toContain('--no-memory-pool');
+    for (const text of written()) for (const flag of ['--no-memory-pool', '--max-semi-space-size']) expect(text).not.toContain(flag);
     expect((await cli(['install', '--label', label])).code).toBe(0); // the suite's plain Node
-    for (const text of written()) expect(text).not.toContain('--no-memory-pool');
+    for (const text of written()) for (const flag of ['--no-memory-pool', '--max-semi-space-size']) expect(text).not.toContain(flag);
   });
 
   it('refuses a non-default profile with no label, and a malformed delegation id', async () => {

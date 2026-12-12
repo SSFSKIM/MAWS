@@ -214,7 +214,7 @@ describe('the detached transport: connecting', () => {
     expect(spawn).toHaveBeenCalledOnce();
     const [command, args, options] = spawn.mock.calls[0];
     expect(command).toBe(process.execPath);
-    // no inspector on SIGUSR1, from exec on; no --no-memory-pool, this suite's runtime being a plain Node (MAWS #1048)
+    // no inspector on SIGUSR1, from exec on; no --no-memory-pool or --max-semi-space-size=8, this suite's runtime being a plain Node (MAWS #1048)
     expect(args).toEqual(['--disable-sigusr1', profile.modulePath, '--detached', profile.dir]);
     expect(options).toMatchObject({ detached: true, cwd: process.cwd(), argv0: 'maws-supervisor' });
     const stdio = options.stdio as unknown[];
@@ -230,15 +230,15 @@ describe('the detached transport: connecting', () => {
   });
 
   // MAWS #1048: the spawn runs this process's own binary, so this process's runtime decides: Electron's (main, or
-  // mawsd on a Mac) takes --no-memory-pool beside --disable-sigusr1; a plain Node (mawsd on Linux) would refuse to
+  // mawsd on a Mac) takes --no-memory-pool and --max-semi-space-size=8 beside --disable-sigusr1; a plain Node (mawsd on Linux) would refuse to
   // start on it
   for (const electron of [true, false]) {
-    it(`starts the supervisor ${electron ? 'with --no-memory-pool beside --disable-sigusr1 when this runtime is Electron’s' : 'without --no-memory-pool on a plain Node'}`, async () => {
+    it(`starts the supervisor ${electron ? 'with --no-memory-pool and --max-semi-space-size=8 beside --disable-sigusr1 when this runtime is Electron’s' : 'without either V8 option on a plain Node'}`, async () => {
       supervisor.stop();
       supervisor = makeSupervisor(false, {}, { electron });
       await supervisor.start();
       expect(spawn).toHaveBeenCalledOnce();
-      expect(spawn.mock.calls[0][1]).toEqual(['--disable-sigusr1', ...(electron ? ['--no-memory-pool'] : []), profile.modulePath, '--detached', profile.dir]);
+      expect(spawn.mock.calls[0][1]).toEqual(['--disable-sigusr1', ...(electron ? ['--no-memory-pool', '--max-semi-space-size=8'] : []), profile.modulePath, '--detached', profile.dir]);
     });
   }
 

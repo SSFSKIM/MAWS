@@ -664,7 +664,7 @@ async function install(context: Context, args: readonly string[]): Promise<numbe
   };
   const runtime = path('--runtime', deps.self.runtime);
   // MAWS #1048: a runtime --runtime names is taken as the plain Node the usage asks for, unless it is this program's
-  // own: the Electron V8 option would refuse a Node's start, and the option missing costs only memory
+  // own: the Electron V8 options would refuse a Node's start, and the options missing cost only memory
   const program = { runtime, entry: path('--entry', deps.self.entry), electron: runtime === deps.self.runtime && deps.self.electron };
   const delegation = given.get('--delegation-id');
   const json = given.has('--json');

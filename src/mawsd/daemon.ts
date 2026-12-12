@@ -108,7 +108,7 @@ import { createHostSupervisor, ENGINE_HOST_BUDGETS_MS, type HostSupervisor } fro
 import { supervisorEnv, type DetachedTransportOptions } from '@shared/host/detached-transport';
 import type { RelayPort } from '@shared/host/doc-relay';
 import { appIdentity } from '@shared/host/identity';
-import { isElectronRuntime, memoryPoolFlags } from '@shared/host/launch-flags'; // MAWS #1048
+import { daemonV8Flags, isElectronRuntime } from '@shared/host/launch-flags'; // MAWS #1048
 import { cuaSocketDir, renderCuaSocketDir } from '@shared/daemon/files'; // P5 O5 M5; P5 O17 M5: the render host's sockets
 import { daemonCuaSocketPath } from '@shared/browser/cua-socket';
 import { BrowserRefused, type BrowserFeed } from '@shared/browser/screencast'; // P5 O17 M6
@@ -354,8 +354,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const role = options.role ?? readMachineRole(env);
   const packaged = /\.asar[/\\]/.test(options.modules.self);
   const execPath = options.execPath ?? process.execPath;
-  // MAWS #1048: Electron's binary as Node (a Mac) gives both hosts `--no-memory-pool`; Linux's pinned Node would
-  // refuse it
+  // MAWS #1048: Electron's binary as Node (a Mac) gives both hosts its V8 options (@shared/host/launch-flags); Linux's
+  // pinned Node would refuse them
   const electron = options.electron ?? isElectronRuntime();
   const identity: SupervisorIdentity = { protocol: SOCKET_PROTOCOL, minor: WIRE_MINOR, buildId, capabilities: PEER_CAPABILITIES.daemon, wire: wireFingerprint(), pid: process.pid, startedAt }; // P5 O3-D: its own list
   // P5 O3-D M3: `host.attachment` declared only with the permanent client on, since a declaring client must send it;
@@ -481,7 +481,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
           buildPolicy: 'replace',
           files: ptyHostFiles(paths.ptyHost),
           identity: appIdentity(options.modules.ptyHost, env, 'utility', PEER_CAPABILITIES.daemonToPtyHost), // never the e2e seams, which are the engine host's
-          start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', ...memoryPoolFlags(electron), options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },
+          start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', ...daemonV8Flags(electron), options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },
         },
       },
     },

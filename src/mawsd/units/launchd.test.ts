@@ -27,6 +27,7 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 \t\t<string>/Applications/MAWS.app/Contents/MacOS/MAWS</string>
 \t\t<string>--disable-sigusr1</string>
 \t\t<string>--no-memory-pool</string>
+\t\t<string>--max-semi-space-size=8</string>
 \t\t<string>/Applications/MAWS.app/Contents/Resources/app.asar/out/main/mawsd.js</string>
 \t\t<string>run</string>
 \t\t<string>--unit</string>
@@ -69,12 +70,13 @@ describe('the LaunchAgent’s text', () => {
   });
 
   // MAWS #1048: the app binary as Node takes the option before the script; a plain Node would refuse to start on it
-  it('puts --no-memory-pool beside --disable-sigusr1 for Electron’s runtime alone, never for a plain Node', () => {
+  it('puts --no-memory-pool and --max-semi-space-size=8 beside --disable-sigusr1 for Electron’s runtime alone, never for a plain Node', () => {
     const args = (text: string) => text.split('<key>ProgramArguments</key>')[1]!.split('</array>')[0]!.match(/<string>[^<]*<\/string>/g);
-    expect(args(launchdPlist(SPEC))!.slice(0, 3)).toEqual([`<string>${SPEC.program.runtime}</string>`, '<string>--disable-sigusr1</string>', '<string>--no-memory-pool</string>']);
+    expect(args(launchdPlist(SPEC))!.slice(0, 4)).toEqual([`<string>${SPEC.program.runtime}</string>`, '<string>--disable-sigusr1</string>', '<string>--no-memory-pool</string>', '<string>--max-semi-space-size=8</string>']);
     const node = launchdPlist({ ...SPEC, program: { runtime: '/opt/node/bin/node', entry: '/opt/maws/out/main/mawsd.js', electron: false } });
     expect(args(node)!.slice(0, 3)).toEqual(['<string>/opt/node/bin/node</string>', '<string>--disable-sigusr1</string>', '<string>/opt/maws/out/main/mawsd.js</string>']);
     expect(node).not.toContain('--no-memory-pool');
+    expect(node).not.toContain('--max-semi-space-size');
   });
 
   it('escapes what XML would read as markup, under any label', () => {
@@ -134,16 +136,26 @@ describe('the LaunchAgent through a fake launchctl', () => {
     expect(managers.calls.filter((call) => call.startsWith('launchctl print')).length).toBe(4); // before, and three after the bootout
   });
 
-  // MAWS #1048: an older build's plist is this one's without the option; launchd reads it only at a bootstrap
-  it('rewrites a loaded agent an older build wrote without --no-memory-pool, and restarts the daemon on it', async () => {
-    const unit = launchdUnit(SPEC.label, deps());
-    const older = launchdPlist({ ...SPEC, program: { ...SPEC.program, electron: false } });
-    expect(older).toBe(PLIST.replace('\t\t<string>--no-memory-pool</string>\n', ''));
-    await unit.apply(older);
-    managers.calls.length = 0;
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toEqual({ change: 'updated', fresh: true });
-    expect(readFileSync(plistPath(), 'utf8')).toBe(PLIST);
-    expect(managers.changes()).toEqual(['launchctl bootout gui/501/dev.maws.mawsd', `launchctl bootstrap gui/501 ${plistPath()}`]);
+  // MAWS #1048: an older build's plist is this one's without the options (the builds before #1157) or without the
+  // young generation's cap (#1157's); launchd reads it only at a bootstrap
+  const OLDER = {
+    'without either option': PLIST.replace('\t\t<string>--no-memory-pool</string>\n\t\t<string>--max-semi-space-size=8</string>\n', ''),
+    'with --no-memory-pool alone': PLIST.replace('\t\t<string>--max-semi-space-size=8</string>\n', ''),
+  };
+  for (const [form, older] of Object.entries(OLDER)) {
+    it(`rewrites a loaded agent an older build wrote ${form}, and restarts the daemon on it`, async () => {
+      const unit = launchdUnit(SPEC.label, deps());
+      expect(older).not.toBe(PLIST);
+      await unit.apply(older);
+      managers.calls.length = 0;
+      await expect(unit.apply(launchdPlist(SPEC))).resolves.toEqual({ change: 'updated', fresh: true });
+      expect(readFileSync(plistPath(), 'utf8')).toBe(PLIST);
+      expect(managers.changes()).toEqual(['launchctl bootout gui/501/dev.maws.mawsd', `launchctl bootstrap gui/501 ${plistPath()}`]);
+    });
+  }
+
+  it('writes a plain Node’s plist as the builds before #1157 wrote Electron’s', () => {
+    expect(launchdPlist({ ...SPEC, program: { ...SPEC.program, electron: false } })).toBe(OLDER['without either option']);
   });
 
   it('bootstraps an agent whose file is current but which is not loaded', async () => {

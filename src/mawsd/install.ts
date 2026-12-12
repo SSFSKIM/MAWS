@@ -34,7 +34,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DAEMON_FILES } from '@shared/daemon/files';
 import { defaultProfileDir } from '@shared/daemon/profile';
 import { readUnitLines, UNIT_PROFILE_SCRIPT, unitProfileOf, unitProfileRefusal } from '@shared/daemon/unit-profile';
-import { memoryPoolFlags } from '@shared/host/launch-flags';
+import { daemonV8Flags } from '@shared/host/launch-flags';
 import { makePrivateDirectory } from '@shared/host/private-listen';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import type { MachineRef } from '@shared/machine/ref';
@@ -113,7 +113,7 @@ const sh = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 // app binary Node on a Mac and is inert under a plain Node; the runtime's V8 options are the unit's (MAWS #1048).
 export function wrapperText({ label, profileDir, program }: UnitSpec, command: Command = 'mawsd'): string {
   const what = command === 'maws' ? "maws, mawsd's project commands," : "mawsd's command line";
-  const flags = ['--disable-sigusr1', ...memoryPoolFlags(program.electron)].join(' ');
+  const flags = ['--disable-sigusr1', ...daemonV8Flags(program.electron)].join(' ');
   return [
     '#!/bin/sh',
     `# ${what} for the profile ${profileDir.replace(/\n/g, ' ')}, written by \`mawsd install\``,

@@ -47,10 +47,11 @@ describe('the systemd user unit’s text', () => {
 
   // MAWS #1048: decided from the runtime, not the platform: the pinned Node (every release's) refuses the option, an
   // Electron binary run as Node under a unit of its own label takes it beside --disable-sigusr1
-  it('carries --no-memory-pool only when its runtime is Electron’s binary', () => {
+  it('carries --no-memory-pool and --max-semi-space-size=8 only when its runtime is Electron’s binary', () => {
     expect(systemdUnitText(SPEC)).not.toContain('--no-memory-pool');
+    expect(systemdUnitText(SPEC)).not.toContain('--max-semi-space-size');
     const electron = systemdUnitText({ ...SPEC, label: 'dev.maws.mawsd.e2e-4', program: { runtime: '/opt/maws/maws', entry: '/opt/maws/resources/app.asar/out/main/mawsd.js', electron: true } });
-    expect(electron).toContain('ExecStart=/opt/maws/maws --disable-sigusr1 --no-memory-pool /opt/maws/resources/app.asar/out/main/mawsd.js run --unit --dir /home/user/.config/MAWS/mawsd\n');
+    expect(electron).toContain('ExecStart=/opt/maws/maws --disable-sigusr1 --no-memory-pool --max-semi-space-size=8 /opt/maws/resources/app.asar/out/main/mawsd.js run --unit --dir /home/user/.config/MAWS/mawsd\n');
   });
 });
 

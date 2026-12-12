@@ -10,8 +10,8 @@ export const DEFAULT_LABEL = 'dev.maws.mawsd'; // the default profile's; every o
 export interface UnitProgram {
   runtime: string;
   entry: string;
-  // MAWS #1048: `runtime` is Electron's binary, whose launch takes `--no-memory-pool` (@shared/host/launch-flags);
-  // false for a plain Node, which refuses it. Whoever names the runtime says which it is
+  // MAWS #1048: `runtime` is Electron's binary, whose launch takes the daemons' V8 options (@shared/host/launch-flags);
+  // false for a plain Node, which refuses them. Whoever names the runtime says which it is
   electron: boolean;
 }
 

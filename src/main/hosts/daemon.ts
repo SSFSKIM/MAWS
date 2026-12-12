@@ -25,7 +25,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { DAEMON_FILES, daemonHostFiles, daemonPaths, type DaemonPaths, type DaemonSocket } from '@shared/daemon/files';
 import { START_TIMEOUT_MS, supervisorEnv, type DetachedTransportOptions, type StartStrategy } from '@shared/host/detached-transport';
-import { memoryPoolFlags } from '@shared/host/launch-flags';
+import { daemonV8Flags } from '@shared/host/launch-flags';
 import type { HostOwner, HostSpec, HostSupervisor } from '@shared/host/host-supervisor';
 import { appIdentity } from '@shared/host/identity';
 import type { DaemonStatus } from '@shared/ipc/schema/daemon';
@@ -253,15 +253,15 @@ export interface StartFacts {
 }
 
 // How each of main's three transports starts `mawsd` when none answers: the unit, or a private daemon spawned as the
-// supervisor is (the Electron binary as Node, `--disable-sigusr1` and MAWS #1048's `--no-memory-pool`, in a session of
-// its own), its environment built as the supervisor's (supervisorEnv: the e2e seams pass through), argv0 `mawsd`, its
+// supervisor is (the Electron binary as Node, `--disable-sigusr1` and MAWS #1048's V8 options, in a session of its
+// own), its environment built as the supervisor's (supervisorEnv: the e2e seams pass through), argv0 `mawsd`, its
 // directory in argv.
 export function daemonStart(daemon: 'unit' | 'private', facts: StartFacts): StartStrategy {
   if (daemon === 'unit') return { kind: 'unit', start: async () => facts.unitStart() };
   return {
     kind: 'spawn',
     command: facts.execPath,
-    args: ['--disable-sigusr1', ...memoryPoolFlags(facts.electron), facts.modules.mawsd, 'run', '--private', '--dir', facts.paths.dir],
+    args: ['--disable-sigusr1', ...daemonV8Flags(facts.electron), facts.modules.mawsd, 'run', '--private', '--dir', facts.paths.dir],
     env: supervisorEnv(facts.env, { userData: facts.paths.profileDir, packaged: facts.packaged }),
     argv0: 'mawsd',
   };

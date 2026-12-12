@@ -68,17 +68,18 @@ describe('the wrapper', () => {
         "export MAWS_USER_DATA='/Users/o'\\''k/MAWS'",
         "export MAWS_MAWSD_LABEL='dev.maws.mawsd'",
         'export ELECTRON_RUN_AS_NODE=1',
-        `exec '${PROGRAM.runtime}' --disable-sigusr1 --no-memory-pool '${PROGRAM.entry}' "$@"`,
+        `exec '${PROGRAM.runtime}' --disable-sigusr1 --no-memory-pool --max-semi-space-size=8 '${PROGRAM.entry}' "$@"`,
         '',
       ].join('\n'),
     );
   });
 
   // MAWS #1048: the unit's program, so the unit's runtime decides: a plain Node would refuse the option
-  it('runs a plain Node runtime without --no-memory-pool', () => {
+  it('runs a plain Node runtime without either V8 option', () => {
     const node = { runtime: '/opt/node/bin/node', entry: '/opt/maws/out/main/mawsd.js', electron: false };
     expect(wrapperText({ label: 'dev.maws.mawsd.e2e-1', profileDir: '/p', program: node })).toContain(`exec '/opt/node/bin/node' --disable-sigusr1 '/opt/maws/out/main/mawsd.js' "$@"\n`);
-    expect(wrapperText({ label: 'dev.maws.mawsd.e2e-1', profileDir: '/p', program: node }, 'maws')).not.toContain('--no-memory-pool');
+    const maws = wrapperText({ label: 'dev.maws.mawsd.e2e-1', profileDir: '/p', program: node }, 'maws');
+    for (const flag of ['--no-memory-pool', '--max-semi-space-size']) expect(maws).not.toContain(flag);
   });
 });
 
@@ -94,7 +95,7 @@ describe('the maws wrapper', () => {
         "export MAWS_USER_DATA='/Users/me/MAWS'",
         "export MAWS_MAWSD_LABEL='dev.maws.mawsd'",
         'export ELECTRON_RUN_AS_NODE=1',
-        `exec '${PROGRAM.runtime}' --disable-sigusr1 --no-memory-pool '${PROGRAM.entry}' maws "$@"`,
+        `exec '${PROGRAM.runtime}' --disable-sigusr1 --no-memory-pool --max-semi-space-size=8 '${PROGRAM.entry}' maws "$@"`,
         '',
       ].join('\n'),
     );
@@ -195,7 +196,7 @@ describe('install and uninstall on Linux', () => {
     expect(readlinkSync(current())).toBe('releases/0.0.0-a1b2c3d4');
     expect(readFileSync(wrapperPath(profileDir), 'utf8')).toContain('export ELECTRON_RUN_AS_NODE=1');
     expect(readFileSync(wrapperPath(profileDir), 'utf8')).toContain(`exec '${current()}/runtime/bin/node' --disable-sigusr1 '${current()}/out/main/mawsd.js' "$@"`);
-    for (const file of [join(home, '.config', 'systemd', 'user', 'mawsd.service'), wrapperPath(profileDir), wrapperPath(profileDir, 'maws')]) expect(readFileSync(file, 'utf8'), file).not.toContain('--no-memory-pool'); // MAWS #1048: the pack's Node would refuse it
+    for (const file of [join(home, '.config', 'systemd', 'user', 'mawsd.service'), wrapperPath(profileDir), wrapperPath(profileDir, 'maws')]) for (const flag of ['--no-memory-pool', '--max-semi-space-size']) expect(readFileSync(file, 'utf8'), file).not.toContain(flag); // MAWS #1048: the pack's Node would refuse them
 
     managers.calls.length = 0;
     await expect(installDaemon({ profileDir, label: 'dev.maws.mawsd', program }, deps('linux'))).resolves.toMatchObject({ change: 'unchanged', release: { flipped: false } });

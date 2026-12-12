@@ -129,19 +129,26 @@ describe('the launch table', () => {
     expect(unitRunsThisApp({ profileDir: defaultProfile(), program: moved }, deps())).toBe(true);
   });
 
-  // MAWS #1048: a LaunchAgent an older build wrote, the same but for --no-memory-pool, takes it at the next packaged
-  // launch's install: launchd reads a plist only at a bootstrap, so the loaded job is booted out and bootstrapped again
-  it('packaged, main profile, a unit an older build wrote without --no-memory-pool: rewritten with it, loaded again, started', async () => {
-    await installUnit();
-    const ours = readFileSync(plistPath(), 'utf8');
-    expect(ours).toContain('<string>--disable-sigusr1</string>\n\t\t<string>--no-memory-pool</string>\n');
-    writeFileSync(plistPath(), ours.replace('\t\t<string>--no-memory-pool</string>\n', '')); // as the build before wrote it
-    expect(unitRunsThisApp({ profileDir: defaultProfile(), program: PACKAGED }, deps())).toBe(false);
-    expect(await launchMain(true)).toEqual(unit);
-    expect(managers.changes()).toEqual([`launchctl bootout gui/501/${LABEL}`, `launchctl bootstrap gui/501 ${plistPath()}`, `launchctl kickstart gui/501/${LABEL}`]);
-    expect(readFileSync(plistPath(), 'utf8')).toBe(ours);
-    expect(unitRunsThisApp({ profileDir: defaultProfile(), program: PACKAGED }, deps())).toBe(true);
-  });
+  // MAWS #1048: a LaunchAgent an older build wrote, the same but for the V8 options (the builds before #1157 wrote
+  // neither, #1157's no young generation's cap), takes them at the next packaged launch's install: launchd reads a
+  // plist only at a bootstrap, so the loaded job is booted out and bootstrapped again
+  for (const [form, drop] of [
+    ['without either V8 option', '\t\t<string>--no-memory-pool</string>\n\t\t<string>--max-semi-space-size=8</string>\n'],
+    ['with --no-memory-pool alone', '\t\t<string>--max-semi-space-size=8</string>\n'],
+  ] as const) {
+    it(`packaged, main profile, a unit an older build wrote ${form}: rewritten with both, loaded again, started`, async () => {
+      await installUnit();
+      const ours = readFileSync(plistPath(), 'utf8');
+      expect(ours).toContain('<string>--disable-sigusr1</string>\n\t\t<string>--no-memory-pool</string>\n\t\t<string>--max-semi-space-size=8</string>\n');
+      writeFileSync(plistPath(), ours.replace(drop, '')); // as the build before wrote it
+      expect(readFileSync(plistPath(), 'utf8')).not.toBe(ours);
+      expect(unitRunsThisApp({ profileDir: defaultProfile(), program: PACKAGED }, deps())).toBe(false);
+      expect(await launchMain(true)).toEqual(unit);
+      expect(managers.changes()).toEqual([`launchctl bootout gui/501/${LABEL}`, `launchctl bootstrap gui/501 ${plistPath()}`, `launchctl kickstart gui/501/${LABEL}`]);
+      expect(readFileSync(plistPath(), 'utf8')).toBe(ours);
+      expect(unitRunsThisApp({ profileDir: defaultProfile(), program: PACKAGED }, deps())).toBe(true);
+    });
+  }
 
   it('unpackaged, main profile, a unit installed and loaded: started and welcomed: unit, the unit never written', async () => {
     await installUnit();
@@ -517,14 +524,14 @@ describe('main’s hosts', () => {
     expect(start).toEqual({
       kind: 'spawn',
       command: '/app/Electron',
-      args: ['--disable-sigusr1', '--no-memory-pool', '/app/out/main/mawsd.js', 'run', '--private', '--dir', '/tmp/p/ud/mawsd'],
+      args: ['--disable-sigusr1', '--no-memory-pool', '--max-semi-space-size=8', '/app/out/main/mawsd.js', 'run', '--private', '--dir', '/tmp/p/ud/mawsd'],
       env: { PATH: '/usr/bin', MAWS_E2E: '1', MAWS_E2E_BUILD_ID: 'stale', MAWS_E2E_WIRE_MAJOR: '4', ELECTRON_RUN_AS_NODE: '1', MAWS_USER_DATA: '/tmp/p/ud' },
       argv0: 'mawsd',
     });
   });
 
-  // MAWS #1048: the option is the Electron binary's alone; a plain Node runtime would refuse to start on it
-  it('start a private mawsd on a plain Node runtime without --no-memory-pool', () => {
+  // MAWS #1048: the options are the Electron binary's alone; a plain Node runtime would refuse to start on it
+  it('start a private mawsd on a plain Node runtime without either V8 option', () => {
     const start = daemonStart('private', { paths, modules, execPath: '/opt/node/bin/node', electron: false, env, packaged: false, unitStart: () => {} });
     expect(start).toMatchObject({ kind: 'spawn', command: '/opt/node/bin/node', args: ['--disable-sigusr1', '/app/out/main/mawsd.js', 'run', '--private', '--dir', '/tmp/p/ud/mawsd'] });
   });

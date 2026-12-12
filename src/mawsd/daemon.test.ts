@@ -274,7 +274,7 @@ describe('the upstreams and machine.sock', () => {
   });
 
   // MAWS #1048: decided from mawsd's runtime, which both hosts run: Electron's binary as Node takes --no-memory-pool
-  // before the script; a plain Node (Linux's pinned runtime, and this suite's) would refuse to start on it
+  // and the young generation's cap (--max-semi-space-size=8) before the script; a plain Node (Linux's pinned runtime, and this suite's) would refuse to start on it
   const hostArgs = async (electron: boolean) => {
     await scene.start({ electron });
     expect((await scene.app('engine-host')).welcomed()).toBe(true);
@@ -283,14 +283,14 @@ describe('the upstreams and machine.sock', () => {
     return { engine: of(scene.profile.modulePath), pty: of(scene.ptyProfile.modulePath) };
   };
 
-  it('spawns both hosts with --no-memory-pool beside --disable-sigusr1 on Electron’s runtime', async () => {
+  it('spawns both hosts with --no-memory-pool and --max-semi-space-size=8 beside --disable-sigusr1 on Electron’s runtime', async () => {
     expect(await hostArgs(true)).toEqual({
-      engine: ['--disable-sigusr1', '--no-memory-pool', scene.profile.modulePath, '--detached', scene.profile.dir],
-      pty: ['--disable-sigusr1', '--no-memory-pool', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost],
+      engine: ['--disable-sigusr1', '--no-memory-pool', '--max-semi-space-size=8', scene.profile.modulePath, '--detached', scene.profile.dir],
+      pty: ['--disable-sigusr1', '--no-memory-pool', '--max-semi-space-size=8', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost],
     });
   });
 
-  it('spawns both hosts without --no-memory-pool on a plain Node', async () => {
+  it('spawns both hosts without either V8 option on a plain Node', async () => {
     expect(await hostArgs(false)).toEqual({
       engine: ['--disable-sigusr1', scene.profile.modulePath, '--detached', scene.profile.dir],
       pty: ['--disable-sigusr1', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost],
