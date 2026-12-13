@@ -67,7 +67,10 @@ function partOf(row: Row): string | null {
     case 'browser_action': return browserActionPart(row); // E4c
     case 'browser_activity': return `- ${browserActivityLine(row.activity)}`; // E13
     case 'record_fold': return null; // UX wave U2b: the to-human view's own line; the copy is the transcript's
-    case 'to_human': return `<message>${row.text}</message>`; // P4-R7: as the span it stands in for copies, verbatim
+    case 'to_human': // P4-R7; doperpowers #852
+      if (row.relayed !== undefined) return `**from subagent "${row.relayed.from}"**\n\n${row.text}`;
+      if (row.reply !== undefined) return `**you · replied to subagent "${row.reply.to}"**\n\n${row.text}`;
+      return `<message>${row.text}</message>`;
     case 'activity': return null; // UX wave U3b (decision 17): what the session does now, no part of what it said
   }
 }

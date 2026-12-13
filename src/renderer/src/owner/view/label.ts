@@ -58,7 +58,8 @@ export function keptIdsOf(row: Row, turn: TurnState | undefined): string[] {
     case 'thinking': return row.messageUuid === null ? [] : [row.messageUuid]; // `thinkingInput`: the thought's own uuid, bare
     case 'cell': return callIds(row);
     case 'group': return row.cells.flatMap(callIds);
-    case 'to_human': case 'agent_list': case 'browser_action': case 'question': return [row.toolUseId]; // `callInput`, `questionInput`
+    case 'to_human': return row.toolUseId !== null ? [row.toolUseId] : row.relayed !== undefined ? [row.relayed.messageUuid] : row.reply !== undefined ? [row.reply.messageUuid] : []; // `callInput`, or doperpowers #852 system row uuid
+    case 'agent_list': case 'browser_action': case 'question': return [row.toolUseId]; // `callInput`, `questionInput`
     case 'agent_message': {
       if (turn === undefined) return [];
       const sent = sentInput(row, turn, undefined);

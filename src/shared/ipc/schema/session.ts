@@ -932,7 +932,11 @@ export const U4A_SESSION_COMMANDS = Object.keys(u4aCommands) as (keyof typeof u4
 // not loaded). One round trip, bounded.
 const tellCommands = {
   'session.tellAgent': host(
-    input({ agentId: AgentIdSchema, text: z.string().min(1).max(TELL_TEXT_MAX) }),
+    input({
+      agentId: AgentIdSchema,
+      text: z.string().min(1).max(TELL_TEXT_MAX),
+      reply: z.strictObject({ to: z.string().min(1), replyTo: z.string().min(1) }).optional(),
+    }),
     z.discriminatedUnion('delivered', [z.strictObject({ delivered: z.literal(true) }), z.strictObject({ delivered: z.literal(false), reason: z.string() })]),
   ),
 } as const;

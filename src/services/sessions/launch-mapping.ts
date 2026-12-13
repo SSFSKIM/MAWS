@@ -12,7 +12,7 @@ import type { SetupIntent, TrustDecision } from '@shared/sessions/intent';
 import type { TrustState } from '@shared/sessions/trust';
 import { appMcpConfig, type AppMcpServer } from '@shared/engine/app-mcp-servers'; // P4-R8
 import { profileSettings, userScopeProfile, type LaunchProfile } from '@shared/engine/launch-profile'; // P4-A2
-import { NATIVE_TO_HUMAN_ENV, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_SHEET } from '@shared/owner/contract'; // P2-C (2026-10-09); board ticket 421: supplement 4; the question sheet's C5: supplement 5
+import { NATIVE_TO_HUMAN_ENV, READS_RELAYED_ENV, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_SHEET } from '@shared/owner/contract'; // P2-C (2026-10-09); board ticket 421: supplement 4; the question sheet's C5: supplement 5; doperpowers #852: READS_RELAYED_ENV
 import type { Advertisement } from '@shared/owner/draws'; // UX wave U2b
 import { FULL_MAWS_TOOL_SET, isFullSet, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { FOLD_SUMMARIES_ENV, FOLD_SUMMARIES_OFF } from '@shared/owner/folds'; // UX wave U2b
@@ -192,7 +192,11 @@ export function withOwnerChannel(spec: LaunchSpec, flags: OwnerChannelFlags): La
   const { env: callerEnv, ...settings } = extraSettings ?? {};
   const env: Record<string, unknown> = { ...(callerEnv as Record<string, unknown> | undefined) };
   delete env[NATIVE_TO_HUMAN_ENV];
-  if (flags.advertisement !== null) env[NATIVE_TO_HUMAN_ENV] = String(flags.advertisement);
+  delete env[READS_RELAYED_ENV];
+  if (flags.advertisement !== null) {
+    env[NATIVE_TO_HUMAN_ENV] = String(flags.advertisement);
+    env[READS_RELAYED_ENV] = '1';
+  }
   delete env[FOLD_SUMMARIES_ENV];
   if (flags.summariesOff) env[FOLD_SUMMARIES_ENV] = FOLD_SUMMARIES_OFF;
   const merged = { ...settings, ...(Object.keys(env).length > 0 ? { env } : {}) };

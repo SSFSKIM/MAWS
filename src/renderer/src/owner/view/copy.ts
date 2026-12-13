@@ -18,6 +18,19 @@ export const MESSAGE = {
   streaming: ' …',
 } as const;
 
+// doperpowers #852: a subagent's relayed message and the human's reply to one, matching to-human's terminal labels.
+export const SUBAGENT_MESSAGE = {
+  from: (from: string) => ` · from subagent “${from}”`,
+  replyBullet: '↳ ',
+  repliedTo: (to: string) => `you · replied to subagent “${to}”`,
+  replyAction: 'reply',
+  replyCancel: 'Cancel',
+  replySend: 'Send',
+  replyPlaceholder: (from: string) => `Reply to subagent “${from}”…`,
+  replyLabel: (from: string) => `Reply to subagent “${from}”`,
+  replyUnknown: 'Reply sent; waiting for confirmation.',
+} as const;
+
 // The switch above the composer (the band's `control`, 1957 to 1963): its dim caption, then the button that names the
 // other view, its mark after it (`isMarkLast`).
 export const SWITCH = {

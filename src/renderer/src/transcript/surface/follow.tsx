@@ -45,7 +45,7 @@ export function followsOf(rows: readonly Row[]): Map<RowId, Row> {
     if (row.kind === 'cell' && row.toolUseId !== null) holders.set(row.toolUseId, row);
     else if (row.kind === 'group') {
       for (const cell of row.cells) if (cell.toolUseId !== null) holders.set(cell.toolUseId, row);
-    } else if (row.kind === 'to_human' || row.kind === 'agent_list' || row.kind === 'browser_action') holders.set(row.toolUseId, row);
+    } else if ((row.kind === 'to_human' && row.toolUseId !== null) || row.kind === 'agent_list' || row.kind === 'browser_action') holders.set(row.toolUseId, row);
   }
   const follows = new Map<RowId, Row>();
   rows.forEach((row, i) => {
@@ -87,7 +87,8 @@ function useRowAsk(row: Row | undefined): Ask | null {
     case 'thinking': return of('AssistantMessage', thinkingInput(row, revealed));
     case 'group': return of('ToolGroup', groupInput(row, turn, state.pending, revealed));
     case 'cell': return asksAsRun(row) ? of('ToolGroup', standaloneRunInput(row, turn, state, revealed)) : of('ToolUse', toolInputs(row, turn, revealed, state)[0]); // M5's fix waves 1 and 2: a run of one asks its run's site, by its tool's table row
-    case 'to_human': case 'agent_list': case 'browser_action': return of('ToolUse', callInput(row, turn, revealed));
+    case 'to_human': return row.toolUseId === null ? null : of('ToolUse', callInput(row, turn, revealed));
+    case 'agent_list': case 'browser_action': return of('ToolUse', callInput(row, turn, revealed));
     case 'local_command': return of('CommandOutput', commandInput(row, state, revealed));
     case 'question': return row.waiting ? null : of('AskUserQuestion', questionInput(row, turn, revealed));
     case 'agent_message': return of('ToolUse', sentInput(row, turn, revealed)) ?? of('UserMessage', arrivalInput(row, turn, { revealed, expanded }));

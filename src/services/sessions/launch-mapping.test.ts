@@ -6,7 +6,7 @@ import type { TrustState } from '@shared/sessions/trust';
 import { record } from '../../../test/support/builders';
 import { bootstrapSpec, C10_SETTING_DEFAULTS, intentLaunchSpec, readSettings, resumeLaunchSpec, SMINOS_HOME_ENV, toLaunchSpec, trustMapping, type C10Settings, seedPermissionMode } from './launch-mapping'; // the question sheet's C5: SMINOS_HOME_ENV
 import { withOwnerChannel } from './launch-mapping'; // P2-C
-import { CONTRACT_HEADER, NATIVE_TO_HUMAN_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_SHEET } from '@shared/owner/contract'; // P2-C; P2-C2: the supplement; U2b: the mirror's number by name
+import { CONTRACT_HEADER, NATIVE_TO_HUMAN_ENV, READS_RELAYED_ENV, TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_SHEET } from '@shared/owner/contract'; // P2-C; P2-C2: the supplement; U2b: the mirror's number by name; doperpowers #852: READS_RELAYED_ENV
 import { FOLD_SUMMARIES_ENV } from '@shared/owner/folds'; // U2b: the summaries' value
 import { buildLaunch } from '../../engine-host/launch'; // P4-R8: the launch line a spec becomes
 import { sameLaunchSpec } from '../../engine-host/prestart'; // the question sheet's C5: the prestart's comparison
@@ -207,7 +207,7 @@ describe('launch mapping', () => {
       expect(intentLaunchSpec(intent(), { ...ctx, browserBackend: null, mawsTools: DEFAULT, sminosHome: null }).extraSettings).toBeNull();
       // the owner channel's merge keeps it beside its own variable
       const decided = withOwnerChannel(intentLaunchSpec(intent(), { ...ctx, mawsTools: DEFAULT, sminosHome: SHEET_HOME }), { advertisement: 8, append: 'supplement-sheet', snapshotOff: false, summariesOff: false });
-      expect(decided.extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: '/tmp/cua.sock', SMINOS_HOME: SHEET_HOME, [NATIVE_TO_HUMAN_ENV]: '8' } });
+      expect(decided.extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: '/tmp/cua.sock', SMINOS_HOME: SHEET_HOME, [NATIVE_TO_HUMAN_ENV]: '8', [READS_RELAYED_ENV]: '1' } });
       expect(decided.appendSystemPrompt).toBe(TO_HUMAN_SUPPLEMENT_SHEET);
     });
 
@@ -332,7 +332,7 @@ describe('withOwnerChannel', () => {
   it('advertises 8 beside the browser socket while the lane is on, appends the supplement and passes "off" as decided', () => {
     const decided = withOwnerChannel(spec({ env: { CUA_BROWSER_BACKENDS: socket }, enableWorkflows: true }), { advertisement: TO_HUMAN_MIRROR_VERSION, append: 'supplement', snapshotOff: true, summariesOff: false });
     expect(ADVERTISED).toBe('8');
-    expect(decided.extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: socket, [NATIVE_TO_HUMAN_ENV]: ADVERTISED }, enableWorkflows: true });
+    expect(decided.extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: socket, [NATIVE_TO_HUMAN_ENV]: ADVERTISED, [READS_RELAYED_ENV]: '1' }, enableWorkflows: true });
     expect(decided).toMatchObject({ appendSystemPrompt: TO_HUMAN_SUPPLEMENT, systemPromptSnapshot: 'off' });
     expect(decided.appendSystemPrompt).not.toContain(CONTRACT_HEADER(0).slice(0, -3));
     expect(LaunchSpecSchema.parse(decided)).toEqual(decided);
@@ -341,8 +341,8 @@ describe('withOwnerChannel', () => {
   it('omits the variable when the lane is off, leaving the other settings as they were', () => {
     expect(withOwnerChannel(spec(null), { advertisement: null, append: null, snapshotOff: false, summariesOff: false }).extraSettings).toBeNull();
     expect(withOwnerChannel(spec({ env: { CUA_BROWSER_BACKENDS: socket } }), { advertisement: null, append: null, snapshotOff: true, summariesOff: false })).toMatchObject({ extraSettings: { env: { CUA_BROWSER_BACKENDS: socket } }, systemPromptSnapshot: 'off' });
-    expect(withOwnerChannel(spec({ env: { [NATIVE_TO_HUMAN_ENV]: '7' } }), { advertisement: null, append: null, snapshotOff: false, summariesOff: false }).extraSettings).toBeNull(); // a retried spec
-    expect(withOwnerChannel(spec({ env: { [NATIVE_TO_HUMAN_ENV]: '7' } }), { advertisement: TO_HUMAN_MIRROR_VERSION, append: 'supplement', snapshotOff: false, summariesOff: false }).extraSettings).toEqual({ env: { [NATIVE_TO_HUMAN_ENV]: ADVERTISED } });
+    expect(withOwnerChannel(spec({ env: { [NATIVE_TO_HUMAN_ENV]: '7', [READS_RELAYED_ENV]: '1' } }), { advertisement: null, append: null, snapshotOff: false, summariesOff: false }).extraSettings).toBeNull(); // a retried spec
+    expect(withOwnerChannel(spec({ env: { [NATIVE_TO_HUMAN_ENV]: '7' } }), { advertisement: TO_HUMAN_MIRROR_VERSION, append: 'supplement', snapshotOff: false, summariesOff: false }).extraSettings).toEqual({ env: { [NATIVE_TO_HUMAN_ENV]: ADVERTISED, [READS_RELAYED_ENV]: '1' } });
   });
 
   // The UX wave, U2b (docs/doperpowers/plans/2026-11-15-ux-wave-U2b-to-human-view.md, Interfaces §A and §M): the
@@ -351,7 +351,7 @@ describe('withOwnerChannel', () => {
   it('writes the decided advertisement, 9, 8 or none, in place of a caller’s', () => {
     for (const advertisement of [9, 8, null] as const) {
       const decided = withOwnerChannel(spec({ env: { CUA_BROWSER_BACKENDS: socket, [NATIVE_TO_HUMAN_ENV]: '7' } }), { advertisement, append: null, snapshotOff: false, summariesOff: false });
-      expect(decided.extraSettings, String(advertisement)).toEqual({ env: { CUA_BROWSER_BACKENDS: socket, ...(advertisement === null ? {} : { [NATIVE_TO_HUMAN_ENV]: String(advertisement) }) } });
+      expect(decided.extraSettings, String(advertisement)).toEqual({ env: { CUA_BROWSER_BACKENDS: socket, ...(advertisement === null ? {} : { [NATIVE_TO_HUMAN_ENV]: String(advertisement), [READS_RELAYED_ENV]: '1' }) } });
     }
   });
 
@@ -359,10 +359,10 @@ describe('withOwnerChannel', () => {
     expect(FOLD_SUMMARIES_ENV).toBe('TO_HUMAN_FOLD_SUMMARIES');
     for (const advertisement of [9, 8, null] as const) {
       const off = withOwnerChannel(spec({ env: { CUA_BROWSER_BACKENDS: socket } }), { advertisement, append: null, snapshotOff: false, summariesOff: true });
-      expect(off.extraSettings, `off, ${advertisement}`).toEqual({ env: { CUA_BROWSER_BACKENDS: socket, ...(advertisement === null ? {} : { [NATIVE_TO_HUMAN_ENV]: String(advertisement) }), [FOLD_SUMMARIES_ENV]: 'off' } });
+      expect(off.extraSettings, `off, ${advertisement}`).toEqual({ env: { CUA_BROWSER_BACKENDS: socket, ...(advertisement === null ? {} : { [NATIVE_TO_HUMAN_ENV]: String(advertisement), [READS_RELAYED_ENV]: '1' }), [FOLD_SUMMARIES_ENV]: 'off' } });
       expect(LaunchSpecSchema.parse(off)).toEqual(off);
       const on = withOwnerChannel(spec({ env: { [FOLD_SUMMARIES_ENV]: 'off' } }), { advertisement, append: null, snapshotOff: false, summariesOff: false });
-      expect(on.extraSettings, `on, ${advertisement}`).toEqual(advertisement === null ? null : { env: { [NATIVE_TO_HUMAN_ENV]: String(advertisement) } });
+      expect(on.extraSettings, `on, ${advertisement}`).toEqual(advertisement === null ? null : { env: { [NATIVE_TO_HUMAN_ENV]: String(advertisement), [READS_RELAYED_ENV]: '1' } });
     }
     expect(withOwnerChannel(spec(null), { advertisement: null, append: null, snapshotOff: false, summariesOff: true }).extraSettings).toEqual({ env: { [FOLD_SUMMARIES_ENV]: 'off' } });
   });
@@ -372,7 +372,7 @@ describe('withOwnerChannel', () => {
     const caller = { SessionStart: [{ hooks: [{ type: 'command', command: 'echo own' }] }], PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo post' }] }] };
     for (const laneOn of [true, false]) {
       const decided = withOwnerChannel(spec({ hooks: caller, disableAllHooks: true }), { advertisement: laneOn ? TO_HUMAN_MIRROR_VERSION : null, append: laneOn ? 'supplement' : null, snapshotOff: false, summariesOff: false });
-      expect(decided.extraSettings).toEqual({ hooks: caller, disableAllHooks: true, ...(laneOn ? { env: { [NATIVE_TO_HUMAN_ENV]: ADVERTISED } } : {}) });
+      expect(decided.extraSettings).toEqual({ hooks: caller, disableAllHooks: true, ...(laneOn ? { env: { [NATIVE_TO_HUMAN_ENV]: ADVERTISED, [READS_RELAYED_ENV]: '1' } } : {}) });
       expect(decided.appendSystemPrompt ?? null).toBe(laneOn ? TO_HUMAN_SUPPLEMENT : null);
       expect(LaunchSpecSchema.parse(decided)).toEqual(decided);
     }
@@ -418,7 +418,7 @@ describe('the cursor label', () => {
   it('is kept through the owner channel’s merge of the environment, lane on and off', () => {
     const spec = resumed(titled('Fix the login form'), '/u/cua.sock');
     expect(withOwnerChannel(spec, { advertisement: TO_HUMAN_MIRROR_VERSION, append: 'supplement', snapshotOff: false, summariesOff: false }).extraSettings).toEqual({
-      env: { CUA_BROWSER_BACKENDS: '/u/cua.sock', CUA_CURSOR_LABEL: 'Fix the login form', [NATIVE_TO_HUMAN_ENV]: String(TO_HUMAN_MIRROR_VERSION) },
+      env: { CUA_BROWSER_BACKENDS: '/u/cua.sock', CUA_CURSOR_LABEL: 'Fix the login form', [NATIVE_TO_HUMAN_ENV]: String(TO_HUMAN_MIRROR_VERSION), [READS_RELAYED_ENV]: '1' },
     });
     expect(withOwnerChannel(spec, { advertisement: null, append: null, snapshotOff: false, summariesOff: false }).extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: '/u/cua.sock', CUA_CURSOR_LABEL: 'Fix the login form' } });
   });
@@ -499,7 +499,7 @@ describe('the launch profile', () => {
   it('under hooks none appends the supplement alone, the profile’s keys kept, and nothing with the lane off', () => {
     const off = launches(withProfile(PROFILE)).new;
     const on = withOwnerChannel(off, { advertisement: TO_HUMAN_MIRROR_VERSION, append: 'supplement', snapshotOff: true, summariesOff: false });
-    expect(on.extraSettings).toEqual({ enabledPlugins: OFF, disableAllHooks: true, env: { [NATIVE_TO_HUMAN_ENV]: String(TO_HUMAN_MIRROR_VERSION) } });
+    expect(on.extraSettings).toEqual({ enabledPlugins: OFF, disableAllHooks: true, env: { [NATIVE_TO_HUMAN_ENV]: String(TO_HUMAN_MIRROR_VERSION), [READS_RELAYED_ENV]: '1' } });
     expect(on).toMatchObject({ appendSystemPrompt: TO_HUMAN_SUPPLEMENT, systemPromptSnapshot: 'off' });
     expect(LaunchSpecSchema.parse(on)).toEqual(on);
     const laneOff = withOwnerChannel(off, { advertisement: null, append: null, snapshotOff: false, summariesOff: false });

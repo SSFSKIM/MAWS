@@ -351,3 +351,46 @@ describe('the recorded P4-R7 sessions', () => {
     }
   });
 });
+
+describe('subagent relayed messages and replies (doperpowers #852)', () => {
+  it('derives relayed and reply to_human rows both in-turn and loose without demoting main’s answer', () => {
+    const b = builder();
+    b.turn('u1', 'Check the build');
+    b.text('m1', 0, 'Main loop finished.');
+    b.emit('notice.posted', {
+      level: 'info',
+      text: 'Subagent found a warning.',
+      key: 'to-human.relayed',
+      relayed: { messageUuid: uuid('rel-1'), from: 'Check warnings', agentId: 'a-1' as never, agentType: 'Explore' },
+    });
+    b.end(['u1']);
+    // Loose reply while main is idle
+    b.emit('notice.posted', {
+      level: 'info',
+      text: 'Ignore deprecation warnings.',
+      key: 'to-human.reply',
+      subagentReply: { messageUuid: uuid('rep-1'), to: 'Check warnings', agentId: 'a-1' as never, replyTo: 'rel-1' },
+    });
+
+    const state = reduce(b.events);
+    const shown = folded(state);
+    expect(ofKind(shown, 'assistant_text')).toMatchObject([{ markdown: 'Main loop finished.', phase: 'answer' }]);
+    expect(ofKind(shown, 'to_human')).toEqual([
+      expect.objectContaining({
+        id: rowId.toHumanRelayed(uuid('rel-1')),
+        toolUseId: null,
+        text: 'Subagent found a warning.',
+        pending: false,
+        relayed: { messageUuid: uuid('rel-1'), from: 'Check warnings', agentId: 'a-1', agentType: 'Explore' },
+      }),
+      expect.objectContaining({
+        id: rowId.toHumanReply(uuid('rep-1')),
+        turnId: null,
+        toolUseId: null,
+        text: 'Ignore deprecation warnings.',
+        pending: false,
+        reply: { messageUuid: uuid('rep-1'), to: 'Check warnings', agentId: 'a-1', replyTo: 'rel-1' },
+      }),
+    ]);
+  });
+});

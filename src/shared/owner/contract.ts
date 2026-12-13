@@ -59,6 +59,7 @@ export const carriesPluginMessageTool = (declared: number | null): boolean => de
 // read by src/services/owner/declaration.ts, never a release number); 8 where MAWS draws it, the mirror, at which every
 // release of the mod steps aside and registers its tool. No launch advertises 9 while TO_HUMAN_MOD_ROUTE is off.
 export const NATIVE_TO_HUMAN_ENV = 'MAWS_NATIVE_TO_HUMAN';
+export const READS_RELAYED_ENV = 'MAWS_READS_RELAYED'; // set to '1' while the lane is on so to-human allows subagent relayed messages
 export const TO_HUMAN_CONTRACT_VERSION = 9; // advertised where the mod draws MAWS's view
 export const TO_HUMAN_MIRROR_VERSION = 8; // advertised where MAWS draws it: every installation steps aside and registers its tool
 // Off again since board ticket 850 (the owner, 2026-11-23): MAWS's mirror draws the view in every session, as it did

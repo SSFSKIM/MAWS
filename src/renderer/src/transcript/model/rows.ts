@@ -215,7 +215,16 @@ export type Row = RowBase &
     // A refused or failed call, or one whose turn closed without a result, is the engine's own cell instead. It stays
     // in view when its turn's work folds whatever the owner lane says: a message is always addressed to the human, as
     // a `<message>` span is, which the presenter draws with the lane off and so keeps (derive.ts, `isPersistentRow`).
-    | { kind: 'to_human'; toolUseId: ToolUseId; text: string; pending: boolean }
+    | {
+        kind: 'to_human';
+        toolUseId: ToolUseId | null;
+        text: string;
+        pending: boolean;
+        // doperpowers #852: a subagent's relayed message (`to-human.relayed`) or the human's reply to one (`to-human.reply` / `maws-tell.reply`).
+        // Both have `toolUseId: null`, stay in view when turns fold and in the to-human report view, and are never wrapped in `SurfaceCallRow`.
+        relayed?: { messageUuid: MessageUuid; from: string; agentId: AgentId | null; agentType: string | null };
+        reply?: { messageUuid: MessageUuid; to: string; agentId: AgentId | null; replyTo: string | null };
+      }
     // UX wave U3b (decision 17, Interfaces §E): what the session is doing now that no turn line says, at the drawn list's
     // end: placed by the view (`view/compacting.ts`), never derived and never in the store's rows; `since` when this
     // window first saw the session compacting

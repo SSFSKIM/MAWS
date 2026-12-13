@@ -383,7 +383,7 @@ export function thinkingInput(row: RowOf<'thinking'>, revealed?: RowId | CellId)
 
 /** A call a row of its own draws (a message tool's message, an agent listing, a browser action): `ToolUse` with the call's props, as a sent message's are built; no `ToolResult` is asked. */
 export function callInput(row: RowOf<'to_human'> | RowOf<'agent_list'> | RowOf<'browser_action'>, turn: TurnState | undefined, revealed?: RowId | CellId): RowInput<'ToolUse'> | null {
-  if (!turn || row.id === revealed) return null;
+  if (!turn || row.id === revealed || row.toolUseId === null) return null;
   const rec = toolRecords(turn).get(row.toolUseId);
   return rec === undefined ? null : { instanceId: rec.use.toolUseId, props: callProps(rec, cellOf(rec, turnContextOf(turn), false)) };
 }

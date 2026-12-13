@@ -790,7 +790,16 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // back from the session's retained journals, whether or not this host holds the session now
   on('session.steer.cancel', async ({ appSessionId, messageUuid }) => bounded(() => sessionOf(appSessionId).queue.cancelSteer(messageUuid as MessageUuid)));
   on('session.steer.sendNow', async ({ appSessionId, messageUuid }) => bounded(() => sessionOf(appSessionId).sendNow(messageUuid as MessageUuid))); // UX wave U4a
-  on('session.tellAgent', async ({ appSessionId, agentId, text }) => bounded(() => tellAgent(ready(appSessionId).client, agentId, text, { timeoutMs: BOUNDED_BUDGET_S * 1000 }))); // the direct tell
+  on('session.tellAgent', async ({ appSessionId, agentId, text, reply }) =>
+    bounded(async () => {
+      const { session, client } = ready(appSessionId);
+      const answer = await tellAgent(client, agentId, text, { timeoutMs: BOUNDED_BUDGET_S * 1000, ...(reply !== undefined && { reply }) });
+      if (answer.delivered && reply !== undefined) {
+        session.recordToHumanReply({ messageUuid: randomUUID() as MessageUuid, to: reply.to, agentId: agentId as AgentId, replyTo: reply.replyTo, text });
+      }
+      return answer;
+    }),
+  ); // the direct tell
   on('session.promptHistory', async ({ appSessionId, since }) => {
     assertSafeAppSessionId(appSessionId); // it names a directory
     notHidden(appSessionId); // ticket 851, M2's review

@@ -51,6 +51,7 @@ import { askQuestionId, type AskAnswer } from '@shared/maws/tools';
 import { answersOf } from '@shared/owner/answer';
 import type { OwnerChannelState } from '@shared/owner/state';
 import { finishedTextOf, messageOfCall, toHumanOfText } from '@shared/owner/to-human-items';
+import { relayedHeaderText } from '@shared/owner/relayed';
 import { callEntries, isSheetCall } from '@shared/sheet/call';
 import type { SheetModel } from '@shared/sheet/model';
 import type { SheetListener } from '../sheet/service';
@@ -206,6 +207,10 @@ export class LaneBSource {
       if (event.kind === 'tool.use' && isSheetCall(event.input)) this.noteSheetCall(appSessionId, event);
       if (event.kind === 'tool.result') this.sheetResult(appSessionId, event);
       if (event.parentToolUseId !== null) continue; // a subagent's words: drawn in its own transcript, not its parent's
+      if (event.kind === 'notice.posted' && event.relayed !== undefined) {
+        this.add(appSessionId, event.sessionId, { kind: 'message', text: relayedHeaderText(event.relayed.from, event.text), at: event.at }, pathOf('relayed', event.relayed.messageUuid));
+        continue;
+      }
       if (event.kind === 'tool.use') this.called(appSessionId, event);
       else if (event.kind === 'tool.result') {
         const calls = this.pending.get(appSessionId);

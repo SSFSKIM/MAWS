@@ -11,7 +11,7 @@ import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
 import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
 import {
-  CONTRACT_HEADER, LEGACY_CONTRACT_1, LEGACY_CONTRACT_5, LEGACY_CONTRACT_7, LEGACY_MESSAGE_TOOL_ALIAS, LEGACY_SUPPLEMENT_1, LEGACY_SUPPLEMENT_2, NATIVE_TO_HUMAN_ENV, SUPPLEMENT_HEADER,
+  CONTRACT_HEADER, LEGACY_CONTRACT_1, LEGACY_CONTRACT_5, LEGACY_CONTRACT_7, LEGACY_MESSAGE_TOOL_ALIAS, LEGACY_SUPPLEMENT_1, LEGACY_SUPPLEMENT_2, NATIVE_TO_HUMAN_ENV, READS_RELAYED_ENV, SUPPLEMENT_HEADER,
   TO_HUMAN_MIRROR_VERSION, TO_HUMAN_SUPPLEMENT, TO_HUMAN_SUPPLEMENT_ENGINE, TO_HUMAN_SUPPLEMENT_SHEET, TO_HUMAN_SUPPLEMENT_VERSION,
 } from '@shared/owner/contract';
 import { ENGINE_QUESTION_SHEET_CAPABILITY } from '@shared/host/socket-protocol'; // the question sheet's C5
@@ -209,7 +209,7 @@ describe('ownerChannelLaunch over a scratch config home', () => {
     expect(decided.appendSystemPrompt).toBe(TO_HUMAN_SUPPLEMENT);
     expect(decided.appendSystemPrompt).not.toContain(CONTRACT_HEADER(0).slice(0, -3)); // no contract of MAWS's, of any version
     expect(decided.systemPromptSnapshot ?? null).toBeNull();
-    expect(decided.extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: '/sock', [NATIVE_TO_HUMAN_ENV]: ADVERTISED } }); // no SessionStart hook any more
+    expect(decided.extraSettings).toEqual({ env: { CUA_BROWSER_BACKENDS: '/sock', [NATIVE_TO_HUMAN_ENV]: ADVERTISED, [READS_RELAYED_ENV]: '1' } }); // no SessionStart hook any more
     expect(decision).toMatchObject({ appSessionId: record, laneOn: true, desired: 'external-style-plus-supplement', recorded: 'unrecorded', appended: true, snapshotOff: false, applied: 'external-style-plus-supplement', style: PLUGIN_STYLE });
     expect(binaryCalls).toBe(0); // "off" was never wanted
     launches.launched(decision!, { launchId: 'l1', at: AT });
@@ -584,7 +584,7 @@ describe('ownerChannelLaunch over a scratch config home', () => {
       }
       launchesWith({ modRoute: false }); // the cutover's switch off
       appEnabled = true;
-      expect(envOf((await decide()).spec)).toEqual({ [NATIVE_TO_HUMAN_ENV]: '8', [FOLD_SUMMARIES_ENV]: 'off' });
+      expect(envOf((await decide()).spec)).toEqual({ [NATIVE_TO_HUMAN_ENV]: '8', [READS_RELAYED_ENV]: '1', [FOLD_SUMMARIES_ENV]: 'off' });
     });
 
     it('reads the switch once, when the launch is decided: a write while it is decided is the next launch’s', async () => {
