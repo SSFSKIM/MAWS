@@ -25,14 +25,33 @@ export interface ShadowReading {
   back: Pick<Ready, 'how' | 'cause' | 'ms' | 'bytesRead'>;
 }
 
-async function until<T>(read: () => T | null, timeoutMs: number, what: string): Promise<T> {
+async function until<T>(read: () => T | null, timeoutMs: number, what: string | (() => string)): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = read();
     if (value !== null) return value;
-    if (Date.now() > deadline) throw new Error(`the shadow launch: ${what}`);
+    if (Date.now() > deadline) throw new Error(`the shadow launch: ${typeof what === 'string' ? what : what()}`);
     await sleep(SEC);
   }
+}
+
+/**
+ * What the engine host's lines say of `session` around a wait that ran out, for its error: each release, wake, eviction
+ * and read-through by kind and seconds from `since`, its last reads, and its indexes' states on the last line. Names,
+ * kinds and times only.
+ */
+function sessionTrail(lines: readonly ReleaseLine[], session: string, since: number): string {
+  const host = lines.filter((l) => l.role === 'engine-host').sort((a, b) => a.at - b.at);
+  const s = (at: number) => `${((at - since) / SEC).toFixed(1)} s`;
+  const own = <T extends { session: string; at: number }>(field: 'releases' | 'wakes' | 'evictions' | 'backfills' | 'reads') => host.flatMap((l) => (l[field] ?? []) as unknown as T[]).filter((e) => e.session === session);
+  const releases = own<{ session: string; at: number; quiet: boolean; kept?: { dormant: boolean } | null }>('releases').map((r) => `${s(r.at)}${r.quiet ? '' : ' (not quiet)'}${r.kept?.dormant ? ' dormant' : ' stopped'}`);
+  const wakes = own<{ session: string; at: number; kind: string; cause: string | null }>('wakes').map((w) => `${s(w.at)} ${w.kind}${w.cause === null ? '' : ` (${w.cause})`}`);
+  const evictions = own<{ session: string; at: number }>('evictions').map((e) => s(e.at));
+  const backfills = own<{ session: string; at: number; ms: number; quiet: boolean }>('backfills').map((b) => `${s(b.at)} for ${b.ms} ms${b.quiet ? '' : ' (not quiet)'}`);
+  const reads = own<ReadEntry>('reads').slice(-6).map((r) => `${s(r.at)} ${r.read} ${r.page} ${r.outcome}${r.from === undefined ? '' : ` from ${r.from}`}`);
+  const last = host.at(-1);
+  const states = (last?.indexes ?? []).filter((e) => e.session === session).map((e) => `${e.role} ${e.state}`);
+  return `its releases [${releases.join(', ')}], wakes [${wakes.join(', ')}], evictions [${evictions.join(', ')}], read-throughs [${backfills.join(', ')}], last reads [${reads.join(', ')}], indexes on the last line (${last === undefined ? 'none' : s(last.at)}) [${states.join(', ')}]`;
 }
 
 /** The engine host's complete older pages of `session` read at or after `since` (each a scroll's, Design §9). */
@@ -78,7 +97,7 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
       await expect(mainTabById(scene.page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
     }).toPass({ timeout: 30 * SEC });
   };
-  const ready = (since: number) => until(() => readyAfter(hostLines(), longest.id, since - SEC), 180 * SEC, 'the 300 MiB session\'s follow was not ready within 180 s of its tab being shown');
+  const ready = (since: number) => until(() => readyAfter(hostLines(), longest.id, since - SEC), 180 * SEC, () => `the 300 MiB session's follow was not ready within 180 s of its tab being shown; ${sessionTrail(hostLines(), longest.id, since)}`);
   // pages up, each a scroll to the top and the host's complete page before the cursor waited for (a page asked while the
   // follow still reads comes back incomplete and the renderer asks again)
   const scrollPages = async (count: number) => {
@@ -92,9 +111,15 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
     return olderPagesSince(hostLines(), longest.id, from - SEC).length;
   };
 
+  // the first show: the follow made ready (woken, or read through afresh), or already awake and through, which the
+  // engine host's `indexes` field says on a line written after the show (a follow the load's build left shown)
   const from = Date.now();
   await select(longest);
-  await ready(from);
+  const following = () => {
+    const line = hostLines().filter((l) => l.role === 'engine-host' && l.at >= from + SEC && l.indexes !== undefined).at(-1);
+    return line?.indexes?.some((e) => e.session === longest.id && e.role === 'history' && e.state === 'following') ? true : null;
+  };
+  await until(() => readyAfter(hostLines(), longest.id, from - SEC) ?? following(), 180 * SEC, () => `the 300 MiB session's follow was not ready within 180 s of its tab being shown first; ${sessionTrail(hostLines(), longest.id, from)}`);
   const before = await scrollPages(2);
   // another tab in front until the release: the session stays in interest (its tab is open), so its follow sleeps
   const unshownAt = Date.now();
