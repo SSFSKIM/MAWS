@@ -387,4 +387,45 @@ withAndWithoutCache('what a read reads (acceptance 2: no read begins below the l
     await ask({ limit: 40, maxBytes: 4000 });
     follow.stop();
   });
+
+  // Acceptance 2's second bullet, after a wake: the next older pages read only the rows their placement names (the page,
+  // the turn before it, a rewind's target), as awake, and no occurrence is sized twice: the turn one page sized before
+  // itself is not sized again by the page after
+  it('after a wake, each older page reads only what its placement names, and no occurrence is sized twice', async () => {
+    const all = longTranscript(60, { cronAt: 7, rewindTo: 40, compactAt: 50 });
+    const reader = new MemoryFileReader(Buffer.from(`${all.slice(0, 55 * 5).join('\n')}\n`));
+    const budget = SHADOW_BUDGETS[0]!;
+    const follow = new Follow({ appSessionId: 'app-reads' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, shadow: 'throw', reader, sessionId: LONG_SESSION, window: budget });
+    await follow.started;
+    const follower = (follow as unknown as { follower: { rowOf(uuid: MessageUuid): RowPlace | undefined } }).follower;
+    const index = follow.transcriptIndex!;
+    expect(await follow.indexSnapshot({})).not.toBeNull();
+    expect(follow.sleep()).toBe(true);
+    reader.append(`${all.slice(55 * 5).join('\n')}\n`);
+    await follow.wake();
+    expect(follow.rest).toBe('awake');
+    let page = (await follow.indexSnapshot({}))!; // the window moved on by the appended turns
+    const sizedAt: number[] = [];
+    const keep = index.keepSizes.bind(index);
+    index.keepSizes = (p, json, utf8) => (sizedAt.push(p), keep(p, json, utf8));
+    for (let n = 0; page.earlier !== undefined && n < 6; n++) {
+      const request = { before: page.earlier };
+      const rows = [...named(follow, request, budget, LONG_SESSION)].flatMap((p) => {
+        const uuid = index.sourceOf(p);
+        return uuid === null ? [] : [follower.rowOf(uuid)!];
+      });
+      const starts = new Set(rows.map((row) => row.offset));
+      const ends = new Set(rows.map((row) => row.offset + row.length));
+      const from = reader.ranges.length;
+      page = (await follow.indexSnapshot(request))!;
+      expect(page).not.toBeNull();
+      for (const read of reader.ranges.slice(from)) {
+        expect(starts.has(read.offset)).toBe(true);
+        expect(ends.has(read.offset + read.length)).toBe(true);
+      }
+    }
+    expect(sizedAt.length).toBeGreaterThan(0);
+    expect(new Set(sizedAt).size).toBe(sizedAt.length); // none sized twice
+    follow.stop();
+  });
 });
