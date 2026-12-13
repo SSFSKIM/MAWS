@@ -22,6 +22,7 @@ import {
   loadVoid,
   longTasksIn,
   outsideCores,
+  paintedInTake,
   peakLoad,
   quietCores,
   retakeOf,
@@ -210,6 +211,8 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     for (let take = 1; ; take++) {
       if (q !== null) await waitQuiet(q, w.name, quietNow, waitMs, take);
       const takeStart = Date.now();
+      // the burst check reads this take alone: what the transcript gains and the rows its view mounts from here (DL-65)
+      const burstFrom: BurstFrom | null = w.name === 'stream.burst' ? { bytes: transcriptBytes(scene, s('shown')), rows: (await transcriptRows(scene, s('shown'))).mounted } : null;
       const before = await scene.stubs();
       let from = Date.now();
       if (streamers.length > 0) {
@@ -277,7 +280,7 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
           closed = await scene.stubs();
         }
       }
-      if (w.name === 'stream.burst') hooks.burst = await burstSeen(scene, s('shown'));
+      if (burstFrom !== null) hooks.burst = await burstSeen(scene, s('shown'), burstFrom);
       const streaming = new Set(streamers.map(({ x }) => x.id as string));
       const run: WindowRun = {
         name: w.name,
@@ -324,24 +327,37 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
   return runs;
 }
 
+/** A take's start, for its burst check (DL-65): the shown session's transcript size and the rows its view had mounted. */
+interface BurstFrom {
+  bytes: number;
+  rows: string[];
+}
+
+/** The rows the shown session's own transcript view (the scroller beside its composer) has mounted, and those holding the fence's last line. */
+const transcriptRows = (scene: Scene, s: SceneSession) =>
+  scene.page.evaluate(
+    ([address, line]) => {
+      const composer = document.querySelector(`[data-region="main"] [data-composer="${address}"]`);
+      for (let el = composer?.parentElement ?? null; el; el = el.parentElement) {
+        const scroller = el.querySelector('[data-transcript-scroller]');
+        if (!scroller) continue;
+        const rows = Array.from(scroller.querySelectorAll('[data-row-id]'));
+        const id = (row: Element) => row.getAttribute('data-row-id') ?? '';
+        return { mounted: rows.map(id), withLine: rows.filter((row) => (row.textContent ?? '').includes(line)).map(id) };
+      }
+      return { mounted: [], withLine: [] };
+    },
+    [s.address, BURST_FENCE_LAST_LINE] as const,
+  );
+
 /**
- * The burst's last line where the person would see it and where the engine wrote it: in the shown session's own
- * transcript view (the scroller beside its composer, within 5 s of the burst's close, which follows its last delta) and
- * in its transcript file's tail.
+ * The burst's last line where the person would see it and where the engine wrote it, for this take alone (DL-65): in a row
+ * of the shown session's own transcript view that was not mounted when the take began (paintedInTake; within 5 s of the
+ * burst's close, which follows its last delta), and in what its transcript file gained since the take began. A take set
+ * aside before a retake leaves its fence in both, so neither counts for the retake.
  */
-async function burstSeen(scene: Scene, s: SceneSession): Promise<{ painted: boolean; written: boolean }> {
-  const inView = () =>
-    scene.page.evaluate(
-      ([address, line]) => {
-        const composer = document.querySelector(`[data-region="main"] [data-composer="${address}"]`);
-        for (let el = composer?.parentElement ?? null; el; el = el.parentElement) {
-          const scroller = el.querySelector('[data-transcript-scroller]');
-          if (scroller) return (scroller.textContent ?? '').includes(line);
-        }
-        return false;
-      },
-      [s.address, BURST_FENCE_LAST_LINE] as const,
-    );
+async function burstSeen(scene: Scene, s: SceneSession, from: BurstFrom): Promise<{ painted: boolean; written: boolean }> {
+  const inView = async () => paintedInTake(await transcriptRows(scene, s), from.rows);
   const by = Date.now() + 5 * SEC;
   let painted = await inView();
   while (!painted && Date.now() < by) {
@@ -354,7 +370,7 @@ async function burstSeen(scene: Scene, s: SceneSession): Promise<{ painted: bool
     const size = statSync(path).size;
     const fd = openSync(path, 'r');
     try {
-      const tail = Buffer.alloc(Math.min(size, 4 * 1_048_576));
+      const tail = Buffer.alloc(Math.max(0, Math.min(size - from.bytes, 4 * 1_048_576)));
       readSync(fd, tail, 0, tail.length, size - tail.length);
       written = tail.toString('utf8').includes(BURST_FENCE_LAST_LINE);
     } finally {

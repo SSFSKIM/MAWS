@@ -1050,6 +1050,13 @@ export function surfacesCheck(facts: SurfaceFacts): Validity {
   return check('surfaces', problems);
 }
 
+/**
+ * The burst painted in its own take (DL-65): the fence's last line in a row of the shown session's transcript view that
+ * was not mounted when the take began. A take set aside before a retake leaves its fence row mounted (the view keeps rows
+ * past the bottom one, Transcript.tsx's OVERSCAN), so the line anywhere in the view would pass for the retake's.
+ */
+export const paintedInTake = (rows: { withLine: readonly string[] }, mountedBefore: readonly string[]): boolean => rows.withLine.some((id) => !mountedBefore.includes(id));
+
 /** The burst painted: the fence's last line is in the shown session's transcript view when `stream.burst` ends, and its transcript file holds it. */
 export const burstCheck = (burst: { painted: boolean; written: boolean }): Validity =>
   check('burst painted', [...(burst.painted ? [] : ['the fence’s last line is not in the shown session’s transcript view']), ...(burst.written ? [] : ['the fence’s last line is not in the shown session’s transcript file'])]);

@@ -15,6 +15,7 @@ import {
   baselineSpreads,
   budgetCheck,
   burstCheck,
+  paintedInTake,
   countReadings,
   countEdge,
   gitPassCheck,
@@ -751,6 +752,13 @@ describe('the validity checks', () => {
     expect(burstCheck({ painted: true, written: true }).ok).toBe(true);
     expect(burstCheck({ painted: false, written: true })).toMatchObject({ ok: false, detail: 'the fence’s last line is not in the shown session’s transcript view' });
     expect(burstCheck({ painted: true, written: false })).toMatchObject({ ok: false, detail: 'the fence’s last line is not in the shown session’s transcript file' });
+  });
+  test('the burst painted in its own take: a row mounted when the take began, the take set aside before it among them, does not count (DL-65)', () => {
+    const before = ['r40', 'r41', 'r42']; // r41 holds the set-aside take's fence, still mounted
+    expect(paintedInTake({ withLine: ['r41'] }, before)).toBe(false);
+    expect(paintedInTake({ withLine: ['r41', 'r45'] }, before)).toBe(true);
+    expect(paintedInTake({ withLine: ['r45'] }, [])).toBe(true); // a first take: nothing mounted held it
+    expect(paintedInTake({ withLine: [] }, before)).toBe(false);
   });
   test('an arm that fails a check is void in every window; a window past the machine limit is void alone', () => {
     const windows = { idle: { metrics: {}, load: null }, stream: { metrics: {}, load: 'other work used 4.2 cores (limit 3.4)' } };
