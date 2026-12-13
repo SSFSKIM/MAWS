@@ -14,7 +14,7 @@ import { open, type FileHandle } from 'node:fs/promises';
 import type { SessionEvent } from '@shared/graph/events';
 import { eventBytes, eventUtf8Bytes, HISTORY_WINDOW_BUDGET, historyWindowStart, ofMessage, type PlacementList, type WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
-import type { HostEmit } from '@shared/host/runtime';
+import { HostCommandError, type HostEmit } from '@shared/host/runtime';
 import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
 import { ChainFollower, type ChainFollowerOptions, type DeliveryOrigin, type FileReader, type FollowState, type LastWord, type OwedCall, type ReloadReport, type WakeReport } from './chain-follower';
@@ -379,17 +379,37 @@ export class Follow {
     try {
       call(index);
     } catch (error) {
-      if (index.checking && this.options.shadow !== 'count') throw error;
-      this.index = null;
-      this.pages = null;
-      this.cache?.dropFollow(this.cacheId);
-      count('fs.index.dropped');
-      console.error(`[fs] transcript index let go: ${error instanceof Error ? error.message : String(error)}`); // a kind, an id or a depth, never text (B-17)
-      if (this.options.shadow) count('fs.index.shadowDiff');
-      // IX-18 from M2: with no log to answer from, the follow is stopped and read again by its owner (out of the
-      // delivery this call is inside)
-      if (!this.logged) queueMicrotask(() => this.options.onIndexLost?.());
+      this.letGo(index, error);
     }
+  }
+
+  // IX-18 while answering: a follow that holds no log answers from its index, and an index that throws there (anything
+  // but a host command's own refusal, an unknown cursor) is let go as one that throws in delivery is; the request is
+  // then not ready (B-12)
+  private async answering<T>(index: TranscriptIndex, call: () => T | Promise<T>): Promise<T | typeof NOT_READY> {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof HostCommandError) throw error;
+      this.letGo(index, error);
+      return NOT_READY;
+    }
+  }
+
+  // An index that threw is let go (IX-18), unless the check is on outside a test launch's counted shadow, which throws to
+  // the test
+  private letGo(index: TranscriptIndex, error: unknown): void {
+    if (index.checking && this.options.shadow !== 'count') throw error;
+    if (this.index !== index) return; // already let go
+    this.index = null;
+    this.pages = null;
+    this.cache?.dropFollow(this.cacheId);
+    count('fs.index.dropped');
+    console.error(`[fs] transcript index let go: ${error instanceof Error ? error.message : String(error)}`); // a kind, an id or a depth, never text (B-17)
+    if (this.options.shadow) count('fs.index.shadowDiff');
+    // IX-18 from M2: with no log to answer from, the follow is stopped and read again by its owner (out of the delivery
+    // or the answer this call is inside)
+    if (!this.logged) queueMicrotask(() => this.options.onIndexLost?.());
   }
 
   // The transcript index (its spec, M1a), or null when this follow builds none or was stopped
@@ -432,7 +452,7 @@ export class Follow {
     const index = this.index;
     if (index === null || !this.backfilled) return notThrough(request.before ?? null);
     const stats: ReadStats = { bytesRead: 0 };
-    const page = await this.pagesOf(index).answer(request, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: this.phase === 'following', backfilled: true }, stats);
+    const page = await this.answering(index, () => this.pagesOf(index).answer(request, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: this.phase === 'following', backfilled: true }, stats));
     if (info) {
       info.bytesRead = stats.bytesRead;
       info.from = stats.bytesRead > 0 ? 'index' : 'cache';
@@ -477,7 +497,7 @@ export class Follow {
     if (!this.logged) {
       const index = this.index;
       if (index === null) return SEAM_READING;
-      const seam = this.pagesOf(index).seam(journal, index.occurrences);
+      const seam = await this.answering(index, () => this.pagesOf(index).seam(journal, index.occurrences));
       return seam === NOT_READY ? SEAM_READING : seam;
     }
     const cut = this.delivered.length;

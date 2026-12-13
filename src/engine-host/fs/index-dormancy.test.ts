@@ -430,6 +430,62 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     });
   });
 
+  // IX-18 while answering: an index that throws inside a page's answer or the seam's (anything but a host command's own
+  // refusal) is let go as one that throws in delivery is; the request is not ready (B-12) and the follow is read again
+  describe('IX-18 from M2: an index that throws while answering', () => {
+    it.each(['page', 'seam'] as const)('a %s whose decode or placement throws: not ready, then the follow is stopped and read again, a rebuild named index-error', async (asked) => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(16));
+      const fs = await start({ pageCacheBytes: 0 }); // no cache: the page's rows are read and decoded
+      probe = holdProbe();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      const newest = await fs.eventsSnapshot(APP, null, {}, true);
+      const first = historyOf(fs);
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const index = first.transcriptIndex!;
+        if (asked === 'page') {
+          index.decode = () => {
+            throw new Error('transcript index: a test failure decoding user.message u3');
+          };
+          index.firstMessage = () => {
+            throw new Error('unused');
+          };
+          const page = await fs.eventsSnapshot(APP, null, { before: newest.earlier! }, true);
+          expect(page).toMatchObject({ events: [], complete: false, earlier: newest.earlier }); // B-12's not-ready page
+        } else {
+          index.firstMessage = () => {
+            throw new Error('transcript index: a test failure placing user.message u3');
+          };
+          expect(await fs.historySeam(APP, async () => ['u3' as MessageUuid])).toBe(SEAM_READING);
+        }
+        await expect.poll(() => historyOf(fs) !== undefined && historyOf(fs) !== first, { timeout: 2_000, interval: 10 }).toBe(true);
+        expect((first as unknown as { stopped: boolean }).stopped).toBe(true);
+        await historyOf(fs).started;
+        const reading = readProbe()!;
+        expect(reading.counters['fs.index.dropped']?.n).toBe(1);
+        expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1);
+        expect(reading.fields.wakes).toEqual([expect.objectContaining({ session: APP, kind: 'rebuild', cause: 'index-error' })]);
+        expect(said).toHaveBeenCalledWith(expect.stringMatching(/^\[fs\] transcript index let go: transcript index: a test failure/));
+        expect((await fs.eventsSnapshot(APP, null, { before: newest.earlier! }, true)).events.length).toBeGreaterThan(0); // the fresh follow answers
+      } finally {
+        said.mockRestore();
+      }
+    });
+
+    it('a host command refusal from the index (an unknown cursor) is the request\'s, and lets nothing go', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      const fs = await start();
+      probe = holdProbe();
+      await fs.eventsSnapshot(APP, null, {}, true);
+      const first = historyOf(fs);
+      await expect(fs.eventsSnapshot(APP, null, { before: 'no-such-event' as EventId }, true)).rejects.toThrow(/unknown history cursor/);
+      expect(historyOf(fs)).toBe(first);
+      expect(first.transcriptIndex).not.toBeNull();
+      expect(readProbe()!.counters['fs.index.dropped']).toBeUndefined();
+    });
+  });
+
   describe('acceptance 11: nothing is written, and nothing private is told', () => {
     it('follows, releases, wakes and pages over a store it cannot write to (B-7)', async () => {
       await fixture.addTranscript(DIR, SESSION, longTranscript(16));
