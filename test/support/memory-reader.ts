@@ -47,6 +47,13 @@ export class MemoryFileReader implements FileReader {
     this.present = true;
   }
 
+  // A rewrite in place: new bytes under the same inode, which no stat shows unless the file shrinks (the transcript index's
+  // B-8 case).
+  rewrite(bytes: Buffer | string): void {
+    this.bytes = Buffer.from(bytes);
+    this.present = true;
+  }
+
   // A truncation in place: the file shrinks under the same inode.
   truncate(length: number): void {
     this.bytes = Buffer.from(this.bytes.subarray(0, length));
