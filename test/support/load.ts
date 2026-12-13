@@ -135,6 +135,28 @@ export interface Arm {
   probeOff?: string; // present: the arm launched with the probe switched off, and why (probeOffReason)
   validity: Validity[];
   windows: Record<string, WindowSummary>;
+  waits?: QuietWait[]; // present when the arm waited for other work (DL-65)
+  retakes?: SetAside[]; // present when the arm set a take aside and played its window again (DL-65)
+}
+/** A wait for the machine's other work to fall under the limit (DL-65), kept when other work was over it or the wait ran out. */
+export interface QuietWait {
+  before: string; // `launch`, `build`, or the window whose take it preceded
+  take?: number; // a window's: 1 for its first take, 2 for its retake
+  at: number; // when it began
+  ms: number; // how long it waited
+  boundMs: number; // how long it could
+  cores: number | null; // other work over the last minute when it began (null: not yet a minute of readings)
+  after: number | null; // and when it ended
+  quiet: boolean; // false: its bound ran out with other work still over the limit, or unread
+}
+/** A take other work made loud, set aside for the retake that followed it (DL-65); none of its readings count. */
+export interface SetAside {
+  window: string;
+  take: number;
+  from: number; // its clock
+  to: number;
+  cores: number; // other work in it
+  streams?: Validity; // its directives' check, which no verdict reads; present for a window that streams
 }
 /**
  * Why an arm launches with the probe switched off, or null when it launches with it on (DL-54). The probe costs each
@@ -267,9 +289,126 @@ export function outsideCores(samples: readonly Sample[]): number | null {
 
 /** Why a window is void on the machine's other work, or null when it is not (DL-44). */
 export function cpuVoid(samples: readonly Sample[]): string | null {
-  const cores = outsideCores(samples);
-  if (cores === null) return 'no CPU reading';
-  return cores > OUTSIDE_LIMIT_CORES ? `other work used ${cores.toFixed(1)} cores (limit ${OUTSIDE_LIMIT_CORES})` : null;
+  return coresVoid(outsideCores(samples));
+}
+
+const coresVoid = (cores: number | null): string | null => (cores === null ? 'no CPU reading' : cores > OUTSIDE_LIMIT_CORES ? `other work used ${cores.toFixed(1)} cores (limit ${OUTSIDE_LIMIT_CORES})` : null);
+const quietAt = (cores: number | null) => cores !== null && cores <= OUTSIDE_LIMIT_CORES;
+
+// ---- the machine's other work in bursts (DL-65) -----------------------------------------------------------------------
+//
+// Other work on the measured lane comes in bursts, and a window it voids is otherwise lost to the whole run. An arm waits
+// for quiet where waiting moves no reading, and retakes a window only where the retake reads what the window means. The
+// scene is read on two clocks. The build starts one: the hidden browser tabs suspend ten minutes after it, about 2.5
+// minutes into `stream`, and when they did in Landing 1's comparison the tabs' CPU fell 2.8 s/min and the GPU's 3.6, so
+// a minute's shift of `stream` moves its readings past the floor; `settle` to `stream` are each read at their place on
+// it. The streams' end starts the other, which `cool` reads from. So an arm waits before it launches and before its
+// build, which moves neither clock, and inside the scene waits for and retakes `stream.burst` alone: the renderer's
+// frames it reads are touched by neither clock, and it is the one window past `stream` that the comparison reads.
+
+// The span other work is read over before a window starts, and how often: the sampler's period.
+export const QUIET_SPAN_MS = 60_000;
+export const QUIET_POLL_MS = 5_000;
+// What the test's timeout gives each arm past its windows (setup, edges, teardown), and the margin past every arm.
+export const ARM_SETUP_MINUTES = 8;
+export const TIMEOUT_MARGIN_MINUTES = 10;
+// An A/B/A's spare: the 20 minutes its job holds for a pinned product's own build (E2E_MINUTES, ee0d8c7f7), which an
+// unpinned comparison never spent. A pinned build spends it first; the waits and retakes spend what is left.
+export const AB_SPARE_MINUTES = 20;
+// The longest wait before a take of `stream.burst`: the background and untabbed streamers' gap between directives stays
+// far under their 15-minute idle release.
+export const BURST_WAIT_MS = 2 * 60_000;
+// A retake's edges besides its clock: the directive started, closed and its burst read.
+const RETAKE_EDGE_MS = 30_000;
+const MAX_RETAKES = 1;
+
+/** An arm's planned length in minutes: the windows it plays and ARM_SETUP_MINUTES. */
+export const armMinutes = (windows: readonly LoadWindow[]): number => windows.reduce((sum, w) => sum + w.seconds, 0) / 60 + ARM_SETUP_MINUTES;
+
+/** The load test's timeout in minutes: each arm's planned length, an A/B/A's spare whether or not it pins a product, and the margin. */
+export function testMinutes(config: Pick<LoadConfig, 'windows' | 'ab'>): number {
+  return config.ab ? armMinutes(config.windows) * 3 + AB_SPARE_MINUTES + TIMEOUT_MARGIN_MINUTES : armMinutes(config.windows) + TIMEOUT_MARGIN_MINUTES;
+}
+
+/**
+ * What an arm may still spend on waits and retakes: the deadline less the arm's start, its planned length, what it spent
+ * already, each later arm's planned length and the margin. An arm that runs under its plan is not credited, so a slow one
+ * after it still fits; a single run's timeout holds no spare, so it has none.
+ */
+export function spareMs(o: { deadline: number; armStart: number; spentMs: number; armMs: number; armsAfter: number }): number {
+  return Math.max(0, o.deadline - o.armStart - o.armMs - o.spentMs - o.armsAfter * o.armMs - TIMEOUT_MARGIN_MINUTES * 60_000);
+}
+
+/** Other work's cores over the last `spanMs` before `now`; null until the readings cover it (to within two periods). */
+export function quietCores(samples: readonly Sample[], now: number, spanMs = QUIET_SPAN_MS): number | null {
+  const inside = samplesIn(samples, now - spanMs, now)
+    .filter((s) => s.machine !== undefined)
+    .sort((x, y) => x.at - y.at);
+  if (inside.length < 2 || inside.at(-1)!.at - inside[0]!.at < spanMs - 2 * QUIET_POLL_MS) return null;
+  return outsideCores(inside);
+}
+
+/**
+ * Waits until `read` (quietCores) is at or under the limit, or `boundMs` has passed, reading every `pollMs`. `cores` and
+ * `after` are its first and last readings; `loud`, whether any reading was over the limit, which tells a wait for other
+ * work from one for the readings to cover their span.
+ */
+export async function waitForQuiet(read: () => number | null, o: { boundMs: number; pollMs?: number; sleep: (ms: number) => Promise<unknown>; now?: () => number }): Promise<{ ms: number; cores: number | null; after: number | null; quiet: boolean; loud: boolean }> {
+  const now = o.now ?? Date.now;
+  const start = now();
+  const cores = read();
+  let after = cores;
+  let loud = cores !== null && !quietAt(cores);
+  while (!quietAt(after) && now() - start < o.boundMs) {
+    await o.sleep(Math.min(o.pollMs ?? QUIET_POLL_MS, start + o.boundMs - now()));
+    after = read();
+    if (after !== null && !quietAt(after)) loud = true;
+  }
+  return { ms: now() - start, cores, after, quiet: quietAt(after), loud };
+}
+
+/** How long an arm may wait for quiet before `before` (`launch`, `build`, or a window's take), given its spare. */
+export function waitBoundMs(before: string, spare: number): number {
+  if (before === 'launch' || before === 'build') return spare;
+  return before === 'stream.burst' ? Math.min(BURST_WAIT_MS, spare) : 0;
+}
+
+// Why each window but `stream.burst` is not retaken: its reading is tied to a clock, or no comparison reads it.
+const AFTER_BUILD = 'it reads the scene at its place after the build, where the hidden tabs suspend during stream';
+const NO_COMPARISON = 'it enters no comparison';
+const NOT_RETAKEN: Record<string, string> = {
+  floor: NO_COMPARISON,
+  settle: AFTER_BUILD,
+  idle: AFTER_BUILD,
+  'idle.panel-hidden': AFTER_BUILD,
+  stream: AFTER_BUILD,
+  'stream.board': NO_COMPARISON,
+  'stream.window-hidden': NO_COMPARISON,
+  cool: 'it reads the scene from the moment the streams end',
+};
+
+/**
+ * Whether a take that other work made loud (`cores` over the limit) is played again: only `stream.burst`, once, after
+ * its directives closed, and while the spare covers the retake (its clock and RETAKE_EDGE_MS); then `waitMs` is the
+ * longest wait for quiet before it. Otherwise why not, or null when the take was not loud from other work.
+ */
+export function retakeOf(o: { window: string; seconds: number; takes: number; cores: number | null; closed: boolean; spareMs: number }): { retake: true; waitMs: number } | { retake: false; why: string | null } {
+  if (o.cores === null || quietAt(o.cores)) return { retake: false, why: null };
+  const held = NOT_RETAKEN[o.window];
+  if (held !== undefined) return { retake: false, why: held };
+  if (o.takes > MAX_RETAKES) return { retake: false, why: 'it was retaken once already' };
+  if (!o.closed) return { retake: false, why: 'its directives had not closed' };
+  const left = o.spareMs - o.seconds * 1_000 - RETAKE_EDGE_MS;
+  if (left < 0) return { retake: false, why: 'the run has no spare time left for a retake' };
+  return { retake: true, waitMs: waitBoundMs(o.window, left) };
+}
+
+/** Why a window's kept take is void on the machine's other work, with what the arm did about it (DL-65); null when it is not. */
+export function loadVoid(cores: number | null, o: { setAside: readonly number[]; why: string | null }): string | null {
+  const reason = coresVoid(cores);
+  if (reason === null || cores === null) return reason;
+  if (o.setAside.length > 0) return `${reason} in its retake, after ${o.setAside.map((c) => c.toFixed(1)).join(' and ')} in the take set aside (DL-65)`;
+  return o.why === null ? reason : `${reason}; not retaken: ${o.why} (DL-65)`;
 }
 
 /** The highest 1-minute load inside a window, the reading just before it included: a column, read by no verdict. */
