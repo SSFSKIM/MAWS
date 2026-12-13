@@ -71,15 +71,31 @@ test('the table: one line per primary metric, window and process, and nothing el
   const out = lines(summary);
   assert.equal(out[0], `load-compare  base ${'b'.repeat(8)} (A1, A2)  head ${'c'.repeat(8)} (B)  variant 10x5 profile 1 harness`);
   assert.deepEqual(out.slice(1), [
-    'P-idle    cool                  renderer      s/min      0.50     0.50     0.50  tol 0.30  same',
-    'P-stream  stream                renderer      s/min     11.20    11.60     7.90  tol 0.55  win',
-    'P-stream  stream                mawsd         s/min      2.10     2.10     2.07  tol 0.30  same',
-    'P-mem     cool                  tabs          MiB         690      684      118  tol 6     win',
-    'P-heap    cool                  renderer      MiB          80       80       79  tol 5     same',
-    'P-jank    stream                renderer      count         3        3        3  tol 1     same',
-    'P-jank    stream                renderer      ms          400      400      380  tol 50    same',
-    'P-switch  stream                renderer      ms          120      120      118  tol 20    same',
+    'P-idle    cool                  renderer      s/min      0.50     0.50     0.50  tol 0.30  spread n/a   same',
+    'P-stream  stream                renderer      s/min     11.20    11.60     7.90  tol 0.55  spread 0.55  win',
+    'P-stream  stream                mawsd         s/min      2.10     2.10     2.07  tol 0.30  spread n/a   same',
+    'P-mem     cool                  tabs          MiB         690      684      118  tol 6     spread n/a   win',
+    'P-heap    cool                  renderer      MiB          80       80       79  tol 5     spread n/a   same',
+    'P-jank    stream                renderer      count         3        3        3  tol 1     spread n/a   same',
+    'P-jank    stream                renderer      ms          400      400      380  tol 50    spread n/a   same',
+    'P-switch  stream                renderer      ms          120      120      118  tol 20    spread n/a   same',
   ]);
+});
+
+test('a row shows the baseline’s spread beside its tolerance, and a spread over the base arms’ gap and the floor sets the tolerance', () => {
+  const at = (cpu, mem) => ({ stream: window({ 'cpu.renderer': [cpu, 's/min'] }), cool: window({ 'mem.maws': [mem, 'MiB'] }) });
+  const at3 = (a, h, b, spreads) => summaryOf([arm('base', 0, at(a, 100)), arm('head', 1, at(h, 100)), arm('base', 2, at(b, 100))], { baseline: { commit: 'e'.repeat(40), spreads } });
+  // a gap of 0.1 and a floor of 0.3: a spread of 1.5 is the tolerance, so a gain of 1.0 over the base mean is not a win
+  const wide = at3(10, 9, 10.1, { 'stream/cpu.renderer': 1.5, 'cool/mem.maws': 0 });
+  const [stream, cool] = compare(wide);
+  assert.deepEqual([stream.spread, stream.tolerance, stream.verdict], [1.5, 1.5, 'same']);
+  assert.deepEqual([cool.spread, cool.tolerance], [0, 5]); // a recorded spread of 0 is not an absent one: the floor rules
+  assert.match(lines(wide)[1], /renderer +s\/min +10\.00 +10\.10 +9\.00 {2}tol 1\.50 {2}spread 1\.50 {2}same$/);
+  assert.match(lines(wide)[2], /maws +MiB +100 +100 +100 {2}tol 5 {5}spread 0 {5}same$/);
+  // the same readings against a baseline with no spread for the metric: the floor rules, the gain clears it, and the column says n/a
+  const none = at3(10, 9, 10.1, {});
+  assert.deepEqual([compare(none)[0].spread, compare(none)[0].tolerance, compare(none)[0].verdict], [null, 0.3, 'win']);
+  assert.match(lines(none)[1], /tol 0\.30 {2}spread n\/a {3}win$/);
 });
 
 test('a flagged row names the group that repeats it; a void window says why; an unavailable reading is not compared', () => {
