@@ -1,100 +1,131 @@
-// U-2 of the transcript index's spec (docs/doperpowers/specs/2026-12-12-transcript-index-design.md): what encoding and
-// fingerprinting add to a history follow's first read. The first read-through of a generated 300 MiB transcript (the
-// load scene's own generator, test/support/load-transcript.ts, so the density of rows the scene's 300 MiB session has),
-// with the index on (the history follow as it is built) and off (`followIndex: false`), alternately on fresh services
-// in one job, the file in the page cache. The figure is their ratio, the medians' quotient; the absolute time is the
-// scene's own first read-through in `e2e:load-diag` (`followRelease.json`'s `firstReadThrough`). Each read-through is
-// the time the engine host's own probe entry gives (`backfills`, the diagnostic's instrument), from the follow's making
-// to its transcript read through.
+// U-2 of the transcript index's spec (docs/doperpowers/specs/2026-12-12-transcript-index-design.md): what building the
+// index costs a history follow's first read, judged on the shape M2 gives it. The first read-through of a generated
+// 300 MiB transcript (the load scene's own generator, test/support/load-transcript.ts, so the density of rows the
+// scene's 300 MiB session has), in three arms, in turn in one job, the file in the page cache:
+//
+//   off          the history follow before the index: a QuietFollow with no index, holding the log (Follow's and the
+//                follower's), and no row fingerprinted (the CRC is stubbed out for this arm alone, below)
+//   fingerprint  the same with each row fingerprinted (B-8), as every follow is at M1: the fingerprint's share
+//   on           M2's: the follower with the index as its recorder and no log, each event dropped once it is encoded.
+//                Neither Follow's log nor the follower's delivery list keeps it (a test-only consumer)
+//
+// Nothing in production changes for any arm. The figure is the ratio of the on and off arms' medians, which covers
+// encoding and fingerprinting together; fingerprint/off is the fingerprint's own part (U-2's fallback weighs it). The absolute time is the scene's own first read-through in
+// `e2e:load-diag` (`followRelease.json`'s `firstReadThrough`). Each read-through is timed from the follower's making to
+// its transcript read through, after a full collection so neither arm starts on the other's garbage; each arm's heap
+// after another collection, with the read's result still held, says what it retains (sizes only).
 //
 // It prints and asserts nothing about time: a timed bound on shared runners is noisy, and a red there would block every
 // landing; the spec's author reads the ratio against U-2's bar. macOS only, so the unit:darwin lane runs it
 // (scripts/darwin-unit-files.sh, gate-offload §6); MAWS_INDEX_BENCH_MB resizes the file.
-import { mkdir } from 'node:fs/promises';
-import { loadavg } from 'node:os';
-import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { loadavg, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
+import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
-import { holdProbe, readProbe } from '@shared/perf/counters';
 import { writeLoadTranscript } from '../../../test/support/load-transcript';
-import { StoreFixture } from '../../../test/support/store-fixture';
-import { slugOf } from './paths';
-import { FsService, type IndexEntry } from './service';
-import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
+import { ChainFollower } from './chain-follower';
+import { FsFileReader, QuietFollow } from './follow';
+import { TranscriptIndex, type IndexReport } from './transcript-index';
+
+// The rows' CRC (chain-follower.ts `lineFingerprint`, over node:zlib's crc32), stubbed to a constant while `fingerprints`
+// is off: the off arm's follower then records no fingerprint's work, which no follow needed before the index
+const fingerprints = vi.hoisted(() => ({ on: true }));
+vi.mock('node:zlib', async (importOriginal) => {
+  const zlib = await importOriginal<typeof import('node:zlib')>();
+  return { ...zlib, crc32: (data: Parameters<typeof zlib.crc32>[0], value?: number) => (fingerprints.on ? zlib.crc32(data, value) : 0) };
+});
 
 const SESSION = '55555555-5555-4555-8555-555555555555' as SessionId;
-const DIR = '/work/index-bench';
 const APP = 'app-index-bench' as AppSessionId;
-const MB = Number(process.env.MAWS_INDEX_BENCH_MB ?? 300);
-const PAIRS = 3; // off then on, three times: each arm's median is of three, and a drift over the job reaches both
+const MB_SET = process.env.MAWS_INDEX_BENCH_MB;
+const MB = MB_SET === undefined ? 300 : /^[1-9][0-9]*$/.test(MB_SET) ? Number(MB_SET) : Number.NaN; // a whole number of MiB, or refused in the test
+const ROUNDS = 3; // the three arms in turn, three times: each arm's median is of three, and a drift over the job reaches all
+const MIB = 1_048_576;
 const report = (name: string, value: unknown) => console.log(`[index bench] ${name}: ${JSON.stringify(value)} (load ${loadavg()[0]!.toFixed(1)})`);
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const median = (values: readonly number[]): number => {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
+const mib = (bytes: number) => Math.round((bytes / MIB) * 10) / 10;
 
 interface Reading {
-  ms: number; // the probe's backfills entry: from the follow's making to its transcript read through
-  events: number; // the newest window's, so both arms are seen to answer the same page
-  indexes: IndexEntry[]; // the service's live indexes once read through
+  ms: number; // from the follower's making to its transcript read through
+  events: number; // delivered: the off arm's log, the on arm's occurrences, so both arms are seen to read the same
+  retainedMiB: number; // heap after a collection with the read's result held, less the heap before the read
+  index: IndexReport | null;
 }
 
-// The history follow's first read-through, on a fresh service: a first page asked through the quiet follow (the path a
-// live session's history takes), asked again until it is complete, then the probe's entry for that read-through.
-async function readThrough(fixture: StoreFixture, index: boolean): Promise<Reading> {
-  // no summary pass of the store while it reads (the fallback would summarise the transcript beside the read-through)
-  const fs = new FsService({ paths: fixture.paths, emit: () => true, log: () => {}, startScanFallbackMs: 60 * 60_000, ...(!index && { followIndex: false as const }) });
-  await fs.start();
-  await sleep(SETTLE_MS + DEBOUNCE_MS + 50);
-  fs.bind([{ sessionId: SESSION, appSessionId: APP }]);
-  const release = holdProbe();
-  try {
-    let page = await fs.eventsSnapshot(APP, null, {}, true);
-    while (!page.complete) page = await fs.eventsSnapshot(APP, null, {}, true); // each waits on the read-through, up to SNAPSHOT_WAIT_MS
-    const indexes = fs.indexEntries();
-    for (let tries = 0; ; tries += 1) {
-      const backfills = (readProbe()?.fields.backfills ?? []) as { session: string; quiet: boolean; ms: number }[];
-      const own = backfills.find((b) => b.session === APP && b.quiet);
-      if (own !== undefined) return { ms: own.ms, events: page.events.length, indexes };
-      if (tries === 50) throw new Error('index bench: the read-through left no probe entry');
-      await sleep(10);
-    }
-  } finally {
-    fs.stop();
-    release();
+type Arm = 'off' | 'fingerprint' | 'on';
+const ARMS: readonly Arm[] = ['off', 'fingerprint', 'on'];
+
+async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Reading> {
+  fingerprints.on = arm !== 'off';
+  gc();
+  const base = process.memoryUsage().heapUsed;
+  const reader = new FsFileReader(() => path);
+  if (arm !== 'on') {
+    const started = performance.now();
+    const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, emit: () => true, index: false });
+    await follow.started;
+    const ms = Math.round(performance.now() - started);
+    gc();
+    const retainedMiB = mib(process.memoryUsage().heapUsed - base);
+    const events = follow.log.length;
+    follow.stop();
+    return { ms, events, retainedMiB, index: null };
   }
+  const table = new TranscriptIndex();
+  const started = performance.now();
+  // the follower's own delivery list (read only by `materialized()`, K-2) is emptied as each batch reaches the consumer,
+  // so no event outlives its encoding: M2's history follow, which holds the index and no log
+  const follower: ChainFollower = new ChainFollower(reader, SESSION, null, (event) => {
+    if (event.t === 'events') (follower as unknown as { delivered: SessionEvent[] }).delivered.length = 0;
+  }, { index: table });
+  await follower.start();
+  const ms = Math.round(performance.now() - started);
+  expect(follower.materialized()).toEqual([]); // no log kept
+  gc();
+  const retainedMiB = mib(process.memoryUsage().heapUsed - base);
+  const indexReport = table.report(follower.footprint());
+  follower.stop();
+  return { ms, events: indexReport.occurrences, retainedMiB, index: indexReport };
 }
 
-describe.skipIf(process.platform !== 'darwin')("the index's cost to a history follow's first read (U-2)", () => {
-  it(`${MB} MiB of the scene's generator: read through with the index on and off, the ratio printed`, { timeout: 10 * 60_000 }, async () => {
-    const fixture = await StoreFixture.create();
+describe.skipIf(process.platform !== 'darwin')("the index's cost to a history follow's first read, on M2's shape (U-2)", () => {
+  it(`${MB_SET ?? MB} MiB of the scene's generator: read through with the log, with fingerprints, and with the index alone, the ratio printed`, { timeout: 10 * 60_000 }, async () => {
+    if (!Number.isFinite(MB)) throw new Error(`MAWS_INDEX_BENCH_MB must be a whole number of MiB above 0, not ${JSON.stringify(MB_SET)}`);
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const dir = await mkdtemp(join(tmpdir(), 'maws-index-bench-'));
     try {
-      const path = join(fixture.paths.projects, slugOf(DIR), `${SESSION}.jsonl`);
-      await mkdir(dirname(path), { recursive: true });
-      const written = writeLoadTranscript(path, { sessionId: SESSION, cwd: DIR, bytes: MB * 1_048_576 });
-      const off: Reading[] = [];
-      const on: Reading[] = [];
-      await readThrough(fixture, false); // a first read, unrecorded: the file into the page cache, the code paths warm
-      for (let pair = 0; pair < PAIRS; pair += 1) {
-        off.push(await readThrough(fixture, false));
-        on.push(await readThrough(fixture, true));
-      }
-      const offMs = median(off.map((r) => r.ms));
-      const onMs = median(on.map((r) => r.ms));
-      report('transcript', { MiB: Math.round(written.bytes / 1_048_576), records: written.records, turns: written.turns });
-      report('off ms', off.map((r) => r.ms));
-      report('on ms', on.map((r) => r.ms));
-      report('index', { rows: on[0]!.indexes[0]?.rows, occurrences: on[0]!.indexes[0]?.occurrences, bytes: on[0]!.indexes[0]?.bytes });
-      report('ratio on/off (medians)', Math.round((onMs / offMs) * 1_000) / 1_000);
-      // what each arm was: the index built in one and not the other, the same page answered by both
-      for (const r of off) expect(r.indexes).toEqual([]);
-      for (const r of on) expect(r.indexes).toEqual([expect.objectContaining({ session: APP, role: 'history', state: 'following', lost: 0 })]);
-      expect(new Set([...off, ...on].map((r) => r.events)).size).toBe(1);
+      const path = join(dir, `${SESSION}.jsonl`);
+      const written = writeLoadTranscript(path, { sessionId: SESSION, cwd: '/work/index-bench', bytes: MB * MIB });
+      const readings: Record<Arm, Reading[]> = { off: [], fingerprint: [], on: [] };
+      await readThrough(path, 'off', gc); // a first read, unrecorded: the file into the page cache, the code paths warm
+      for (let round = 0; round < ROUNDS; round += 1) for (const arm of ARMS) readings[arm].push(await readThrough(path, arm, gc));
+      const ms = (arm: Arm) => median(readings[arm].map((r) => r.ms));
+      const ratio = (arm: Arm) => Math.round((ms(arm) / ms('off')) * 1_000) / 1_000;
+      report('transcript', { MiB: Math.round(written.bytes / MIB), records: written.records, turns: written.turns });
+      report('off (log, no index, no fingerprint) ms', readings.off.map((r) => r.ms));
+      report('fingerprint (log, fingerprints, no index) ms', readings.fingerprint.map((r) => r.ms));
+      report('on (index, no log) ms', readings.on.map((r) => r.ms));
+      report('heap retained after the read, MiB', Object.fromEntries(ARMS.map((arm) => [arm, readings[arm].map((r) => r.retainedMiB)])));
+      report('index', readings.on[0]!.index);
+      report('ratio fingerprint/off (medians)', ratio('fingerprint'));
+      report('ratio on/off (medians)', ratio('on'));
+      // what each arm was: the same events read by all, an index built in one alone
+      expect(new Set(ARMS.flatMap((arm) => readings[arm].map((r) => r.events))).size).toBe(1);
+      for (const r of readings.on) expect(r.index).toMatchObject({ lost: 0 });
     } finally {
-      await fixture.dispose();
+      fingerprints.on = true;
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });
