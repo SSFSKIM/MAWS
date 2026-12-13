@@ -18,6 +18,8 @@ export const MIN_PLACED_STRING = 8;
 // Kept strings up to this long go into the short-string dictionary (an event's `kind`, an origin, a reason), up to
 // SHORT_STRINGS of them; past that cap they are kept inline, so the dictionary stays bounded whatever the transcript.
 const SHORT_STRING = 40;
+// A string from this long is indexed by its length rather than hashed (`stringIn`)
+const LONG_STRING = 64;
 const SHORT_STRINGS = 4096;
 
 // Node tags. A leaf the form keeps is NULL to SHORT; the rest describe structure or a place in the line.
@@ -194,7 +196,8 @@ interface ShapeNode {
 interface LineIndex {
   record: object;
   objects: Map<object, Reached | null>; // null: the root
-  strings: Map<string, Reached | null>;
+  strings: Map<string, Reached | null>; // the shorter ones, by value
+  long: Map<number, Array<{ value: string; reached: Reached }>>; // from LONG_STRING, by length: found by comparison, never hashed
   all: string[] | null; // every string in the line, built only when slices are measured
 }
 
@@ -202,7 +205,7 @@ interface LineIndex {
 // IX-20); the record's own fields (its uuid, its time, its ids) are indexed from MIN_PLACED_STRING. A node is made only
 // for what is indexed (an object, an array, a string long enough): a number, a boolean or a short string costs nothing.
 function indexLine(record: object, deepMin = MIN_PLACED_STRING): LineIndex {
-  const index: LineIndex = { record, objects: new Map(), strings: new Map(), all: null };
+  const index: LineIndex = { record, objects: new Map(), strings: new Map(), long: new Map(), all: null };
   index.objects.set(record, null);
   const values: unknown[] = [];
   const parents: Array<Reached | null> = [];
@@ -226,7 +229,12 @@ function indexLine(record: object, deepMin = MIN_PLACED_STRING): LineIndex {
     const parent = parents.pop()!;
     const key = keys.pop()!;
     if (typeof value === 'string') {
-      if (value.length >= (parent === null ? MIN_PLACED_STRING : deepMin) && !index.strings.has(value)) index.strings.set(value, { parent, key });
+      if (value.length < (parent === null ? MIN_PLACED_STRING : deepMin)) continue;
+      if (value.length >= LONG_STRING) {
+        const same = index.long.get(value.length);
+        if (same === undefined) index.long.set(value.length, [{ value, reached: { parent, key } }]);
+        else if (!same.some((entry) => entry.value === value)) same.push({ value, reached: { parent, key } });
+      } else if (!index.strings.has(value)) index.strings.set(value, { parent, key });
       continue;
     }
     if (typeof value !== 'object' || value === null || index.objects.has(value)) continue;
@@ -235,6 +243,16 @@ function indexLine(record: object, deepMin = MIN_PLACED_STRING): LineIndex {
     children(value, reached);
   }
   return index;
+}
+
+// Where the line holds a string equal to `value`, or undefined. A long string is looked for among the line's strings of its
+// length by comparison (the same string is one pointer's compare), so a message's text is never hashed to index its row
+function stringIn(line: LineIndex, value: string): Reached | null | undefined {
+  if (value.length < LONG_STRING) return line.strings.get(value);
+  const same = line.long.get(value.length);
+  if (same === undefined) return undefined;
+  for (const entry of same) if (entry.value === value) return entry.reached;
+  return undefined;
 }
 
 function valueAt(record: unknown, place: Place): unknown {
@@ -440,7 +458,7 @@ export class FormCodec {
 
   private putString(value: string, line: LineIndex | null, out: ByteWriter): void {
     if (line !== null && value.length >= MIN_PLACED_STRING) {
-      const reached = line.strings.get(value);
+      const reached = stringIn(line, value);
       if (reached !== undefined) {
         // An equal string at that place in the line (B-2)
         out.u8(PLACE);
@@ -450,7 +468,7 @@ export class FormCodec {
       // only an id that ends in `@g` or `#n` derives from another string
       if (value.includes('@') || value.includes('#')) for (const { base, g, n } of derivations(value)) {
         if (base === value || base.length < MIN_PLACED_STRING) continue;
-        const from = line.strings.get(base);
+        const from = stringIn(line, base);
         if (from === undefined) continue;
         // A named pure function of a string at that place and of two numbers kept here, compared as it is recorded
         out.u8(DERIVED);
