@@ -817,7 +817,9 @@ export class ChainFollower {
   }
 
   private resync(force: boolean): Promise<void> {
-    return this.enqueue(() => this.syncHere(force));
+    return this.enqueue(async () => {
+      await this.syncHere(force);
+    });
   }
 
   // One poke's work, on the queue: a sync, and once it completes the state it leaves and the holders asked again.

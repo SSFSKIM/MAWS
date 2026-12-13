@@ -455,7 +455,7 @@ export class Follow {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([this.waking, new Promise((resolve) => (timer = setTimeout(resolve, SNAPSHOT_WAIT_MS)))]);
     clearTimeout(timer);
-    return this.restState === 'awake';
+    return this.rest === 'awake'; // read again: the wake may have ended in the wait
   }
 
   // UX wave, ticket 777: where a live launch's history meets this transcript's (history-answer.ts `placeSeam`); null when
