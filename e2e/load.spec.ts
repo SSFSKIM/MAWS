@@ -4,7 +4,9 @@
 //   e2e:load-counts   the counted scene: `settle` and a minute of each window it counts; asserts every validity check,
 //                     LOAD_COUNT_BUDGET and the git status pass (test/support/load.ts), never a time. A macOS lane only, never Linux: there
 //                     the watch tree prunes and a hidden window is not macOS's, so its git and hidden-window counts
-//                     would be another product's.
+//                     would be another product's. After them, one more launch with the transcript index's shadow
+//                     check on (e2e/support/load-shadow.ts, its spec's acceptance 13): asserts no difference was counted
+//                     and that some reads were compared (shadow.json).
 //   e2e:load          the measured scene once (about 28 minutes), recording the sampled metrics; asserts validity only.
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
@@ -30,6 +32,7 @@ import { lines } from '../scripts/load-compare.mjs';
 import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
+import { shadowLaunch, type ShadowReading } from './support/load-shadow';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
 
@@ -43,7 +46,8 @@ const diag = process.env.MAWS_LOAD_DIAG === '1';
 if ((counted ? 'counted' : measured ? 'measured' : diag ? 'diag' : null) !== config.mode) throw new Error(`the load switches and the config disagree (${String(config.mode)})`);
 const armMinutes = config.windows.reduce((sum, w) => sum + w.seconds, 0) / 60 + 8; // the windows played and the load's setup
 const productMinutes = config.ab && config.headProduct !== null ? 20 : 0; // the pinned product's own build
-test.describe.configure({ timeout: (diag ? 90 : armMinutes * (config.ab ? 3 : 1) + productMinutes + 10) * 60_000 });
+const shadowMinutes = counted ? 15 : 0; // the transcript index's shadow launch: the load built again, a read through, a release
+test.describe.configure({ timeout: (diag ? 90 : armMinutes * (config.ab ? 3 : 1) + productMinutes + shadowMinutes + 10) * 60_000 });
 
 test('the load scene: every arm proves its workload, then its numbers', async () => {
   test.skip(!counted && !measured, 'the load scene runs under pnpm e2e:load-counts (MAWS_LOAD_COUNTS=1) or a measured group (MAWS_LOAD_PERF=1)');
@@ -62,6 +66,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
   const arms: Arm[] = [];
   const host: LoadSummary['host'] = [];
   const counts: Record<string, Record<string, number | null>>[] = [];
+  let shadow: ShadowReading | null = null;
   try {
     if (pinned !== null) {
       const refusal = (await prepareProduct(pinned, productRoot!)) ?? productRefusal(pinned, gitIn(productRoot!));
@@ -78,6 +83,13 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       arms.push(result.arm);
       host.push(...result.host);
       counts.push(result.readings);
+    }
+    // the transcript index's shadow (its spec, Design §9): a launch of its own after the counted windows, so nothing
+    // counted above ran with the check's second answer
+    if (counted) {
+      resetCheckout(checkout);
+      shadow = await shadowLaunch({ config, root, checkout, pages, samples: join(out, 'samples-shadow.jsonl') });
+      writeFileSync(join(out, 'shadow.json'), `${JSON.stringify({ driver, ...shadow }, null, 2)}\n`);
     }
   } finally {
     await pages.close();
@@ -108,6 +120,10 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     const status = gitStatusCheck(counts[0]!);
     for (const line of status.report) console.log(`load-counts: ${line}`);
     expect(status.misses, 'git status follows what is shown and whether a file event was missed').toEqual([]);
+    // acceptance 13: the index answered every compared read as the log did, and the comparison was not an empty one
+    console.log(`load-counts: shadow ${JSON.stringify(shadow)}`);
+    expect(shadow!.counters.shadowDiff, 'the shadow launch counted no difference between the index and the log').toBe(0);
+    expect(shadow!.counters.shadowChecks, 'the shadow launch compared reads').toBeGreaterThan(0);
   }
 });
 

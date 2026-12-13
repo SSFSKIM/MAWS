@@ -137,6 +137,7 @@ export interface SceneInput {
   arm: number;
   retention?: boolean; // the diagnostics' 40 sessions to open and close: five transcripts in each of eight more folders
   followReleaseMs?: number; // perf-under-load M12: the release grace of the follow-release step's own launch; absent, the product's
+  followShadow?: boolean; // the transcript index's shadow launch (e2e/support/load-shadow.ts): every history read compared and counted
 }
 
 // The retention replay's sessions (Design §1): five discovered transcripts in each of eight folders of their own, so each
@@ -204,6 +205,8 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
       // perf-under-load M12: only the follow-release step's own launch shortens the grace; every other launch keeps the
       // product's two minutes (test/support/load-release.ts followReleaseEnv)
       ...followReleaseEnv(o.followReleaseMs),
+      // the transcript index's shadow check, in its own launch only (src/engine-host/fs/service.ts followShadowOf)
+      ...(o.followShadow === true && { MAWS_E2E_FOLLOW_SHADOW: '1' }),
     },
     // the checkout trusted under its key and the default mode `default`, so a start asks no trust question and a launch
     // runs no trust bootstrap and no auto-mode fallback
