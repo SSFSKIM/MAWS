@@ -187,7 +187,7 @@ export class Follow {
             return; // the watcher's re-summary carries head and tail facts to main
         }
       },
-      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, runs: options.runs, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }), ...(this.index && { index: { add: (event, origin) => this.record(event, origin), endBatch: () => this.index?.endBatch() } }) }, // through this follow, so a stop lets the index go
+      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, runs: options.runs, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }), ...(this.index && { index: { add: (event, origin) => this.record(event, origin), endBatch: () => this.index?.endBatch(), reloaded: (same) => this.index?.reloaded(same) } }) }, // through this follow, so a stop lets the index go
     );
     this.started = this.follower.start();
   }
