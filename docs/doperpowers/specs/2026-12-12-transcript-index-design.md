@@ -42,6 +42,7 @@ Memory moves both ways in Stage 1. A shown session MAWS runs sheds its log, whic
 - [ ] M1c: the bench, the diagnostic's rows, one run on the measured lane. The limits proposed.
 - [ ] Hold: the limits set by the spec's author; the owner told the trade in MiB (IX-11).
 - [ ] M2: a history follow answers from the index and holds no log; release keeps the index.
+- [ ] M2b: the rows packed (IX-19).
 - [ ] M3: Stage 1 on the measured lane; its comparison; its review; its landing.
 - [ ] M4's entry decision: how a reader waiting through a reload is brought back (acceptance 9).
 - [ ] M4: no follow holds a log.
@@ -503,6 +504,14 @@ The spec's author reads M1c's figures, sets the two limits and the packing fract
 
 **Does not touch.** Event-delivering follows, agent follows, tail-first follows.
 
+#### M2b: packing the rows (IX-19)
+
+**Goal.** The follower's row table held in columns, near §8's 64 B a row, with the resolver's decisions unchanged. The index's report (B-16) counts the packed rows.
+
+**Observable result.** The differential suite green, its M1b and M2 shares, with the rows packed; the counted r per row on the generator and the bench's retained memory for the index-only arm, written here.
+
+**Does not touch.** What the resolver decides, what any follow sends, any answer.
+
 #### M3: Stage 1 on the measured lane, and its landing
 
 **Goal, in order.**
@@ -618,6 +627,8 @@ then its comparison as above, then `doperpowers:review-code` at xhigh on the lan
 | IX-16 | M1 is three milestones (M1a the form, rows and table; M1b placing, reloading and the shadow; M1c the bench and the measured run), with a hold after them where the author sets the limits. The differential suite's cases are listed by the milestone that first runs them. The reader waiting through a reload is M4's entry decision. | One M1 and limits fixed by M2. One milestone held the encoder, the placement, the reloads, the diagnostics and a measured run, which is more than one executing context, and its measured run could not have recorded what the packing rule reads. Limits fixed inside M2 would have been set by whoever was building, without the owner hearing the trade. | the buildability review's findings; ruled by the spec's author (ux-wave), 2026-12-13 |
 | IX-17 | Not ready through a reload is the second allowed difference from the oracle, beside B-9's lost set. An index-backed follow answers B-12's not-ready shapes while a reload runs; the shadow counts those apart and compares the answer asked again after it. | Keep answering through a reload, as the log does today (K-21): from the cache, or from the old byte ranges while the fresh read runs. The cache holds only what happened to be read, and the old ranges are another file's bytes after a replacement or a shrink, so it would answer some pages and not others by accident of cause and cache. One rule every reader already handles (a first read answers the same way) is worth a second or so of "still reading" on a rare event. | the confirming review's finding; ruled by the spec's author (ux-wave), 2026-12-13 |
 | IX-18 | M1a's readings, ruled. The tool-use-id pool and the columns' and arena's doubling slack are trimmed in M1b or M1c, toward about 45 B an occurrence, before the hold reads the figures. If M1c's measured ratio confirms the projected one (near 0.33), the hold moves row packing into Stage 1, so M2 is built for a packing step to slot in before M3 without rework. The slice proof is not built (U-4). An index that throws outside the check: through M1 it is let go with one log line, counted as `fs.index.dropped`, and the follow answers from its log; from M2, where no log is left, the follow is stopped and read again, a rebuild named in `wakes` with cause `index-error` and counted. | Hold the packing decision to M4 regardless, as §8's rule first said. A dormant index near 120 MiB a long session fills the planning budget with two, and would likely flag the engine host's P-mem in Stage 1's own A/B/A (IX-11). | the spec's author (ux-wave), 2026-12-12 |
+| IX-19 | Row packing moves into Stage 1, as its own step (M2b) after M2 and before M3: the follower's skeletons held in columns rather than an object per row, with what the resolver decides unchanged (§11) and the differential suite proving it. Counted at 300 MiB of the scene's generator on unit:darwin (run 49084615946, `61899a73c`): the index-only follow retains 121.9 MiB, its report 120.8 MiB (B-16 holds at 0.991), of which rows are 96.6 MB; packed near §8's 64 B a row, a dormant index comes near 35 MiB. It also shrinks a live follow's skeletons. | Keep packing in M4 by §8's rule, read on the measured ratio. The counted figures already settle it: rows are four fifths of the index, two dormant long sessions would fill the planning budget, and Stage 1's own A/B/A would likely flag P-mem (IX-11). | the spec's author (ux-wave), 2026-12-13, provisional hold ruling |
+| IX-20 | U-2's bar is aimed at by turning the matching dial down in M2: match whole subtrees by identity and long strings, keep short leaves literal, and report the first-read ratio and the literal share at each setting tried. If no setting reaches 1.25 on/off with literal under about a tenth of the index, the best setting stands and the author records a relaxed bar with its reason (only a cold first read pays it, and tail-first serves the newest window during that read, K-14). The fingerprint is not sampled: its cost was within the noise (fingerprint/off 0.915), and B-8's full check stays. | Sample the fingerprint, U-2's second fallback. It would buy nothing measurable. The bench at `61899a73c` put the index-only first read at 1.44 on/off (medians; 1.46 on minimums), with nearly all the cost in encoding. | the spec's author (ux-wave), 2026-12-13, provisional hold ruling |
 
 ## Surprises & Discoveries
 
