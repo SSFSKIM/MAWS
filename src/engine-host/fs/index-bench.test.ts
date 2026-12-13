@@ -6,8 +6,9 @@
 //   off          the history follow before the index: a QuietFollow with no index, holding the log (Follow's and the
 //                follower's), and no row fingerprinted (the CRC is stubbed out for this arm alone, below)
 //   fingerprint  the same with each row fingerprinted (B-8), as every follow is at M1: the fingerprint's share
-//   on           M2's: the follower with the index as its recorder and no log, each event dropped once it is encoded.
-//                Neither Follow's log nor the follower's delivery list keeps it (a test-only consumer)
+//   on           what ships: a history follow built as the service builds one (a QuietFollow with an index and the
+//                service's PageCache at PAGE_CACHE_BYTES), which keeps no log once its first read ends and puts what it
+//                delivers into the cache as it passes
 //   on-32, on-256  the same with the matching dial turned down (IX-20): strings below a record's own fields shorter than
 //                32 or 256 characters kept in the form rather than looked for in the line; each prints its literal share
 //
@@ -24,6 +25,9 @@
 // arenas in typed arrays, whose bytes `heapUsed` leaves out. The on arm's retained figure is what B-16's report is
 // checked against (sizes only).
 //
+// The on arms' retained figure is read twice: with the cache's entries held (what the follow retains as it ships) and
+// after they are let go, which is what B-16's report is checked against (the report counts the index, not the cache).
+//
 // It prints and asserts nothing about time: a timed bound on shared runners is noisy, and a red there would block every
 // landing; the spec's author reads the ratio against U-2's bar. macOS only, so the unit:darwin lane runs it
 // (scripts/darwin-unit-files.sh, gate-offload §6); MAWS_INDEX_BENCH_MB resizes the file.
@@ -38,9 +42,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { writeLoadTranscript } from '../../../test/support/load-transcript';
-import { ChainFollower } from './chain-follower';
+import type { ChainFollower } from './chain-follower';
 import { FsFileReader, messageOf, QuietFollow } from './follow';
-import { TranscriptIndex, type IndexReport } from './transcript-index';
+import { PageCache } from './page-cache';
+import { PAGE_CACHE_BYTES } from './service';
+import type { IndexReport } from './transcript-index';
 
 // The rows' CRC (chain-follower.ts `lineFingerprint`, over node:zlib's crc32), stubbed to a constant while `fingerprints`
 // is off: the off arm's follower then records no fingerprint's work, which no follow needed before the index
@@ -74,6 +80,8 @@ interface Reading {
   ms: number; // from the follower's making to its transcript read through
   events: number; // delivered: the off arm's log, the on arm's occurrences, so both arms are seen to read the same
   retainedMiB: number; // heap and ArrayBuffers after a collection with the read's result held, less the same before the read
+  indexOnlyMiB: number | null; // the on arms': the same after the cache's entries are let go (B-16's figure)
+  cache: { entries: number; chargeMiB: number } | null; // the on arms': what the cache held at the read's end
   index: IndexReport | null;
   fingerprint: number | undefined; // one row's, so the CRC stub is seen to reach the follower (0 in the off arm alone)
 }
@@ -98,28 +106,32 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
     const events = follow.log.length;
     const fingerprint = firstRow((follow as unknown as { follower: ChainFollower }).follower, follow.log);
     follow.stop();
-    return { ms, events, retainedMiB, index: null, fingerprint };
+    return { ms, events, retainedMiB, indexOnlyMiB: null, cache: null, index: null, fingerprint };
   }
-  const table = new TranscriptIndex(DIAL[arm] === undefined ? {} : { deepStringMin: DIAL[arm] });
+  const cache = new PageCache(PAGE_CACHE_BYTES);
   const started = performance.now();
-  // the follower's own delivery list (read only by `materialized()`, K-2) is emptied as each batch reaches the consumer,
-  // so no event outlives its encoding: M2's history follow, which holds the index and no log
-  const follower: ChainFollower = new ChainFollower(reader, SESSION, null, (event) => {
-    if (event.t === 'events') (follower as unknown as { delivered: SessionEvent[] }).delivered.length = 0;
-  }, { index: table });
-  await follower.start();
+  // as the service builds a history follow (service.ts newFollow): quiet, indexed, the cache beside it
+  const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, emit: () => true, index: DIAL[arm] === undefined ? true : { deepStringMin: DIAL[arm] }, cache });
+  await follow.started;
   const ms = Math.round(performance.now() - started);
-  expect(follower.materialized()).toEqual([]); // no log kept
+  const follower = (follow as unknown as { follower: ChainFollower }).follower;
+  expect(follow.log).toEqual([]); // no log kept
+  expect(follower.materialized()).toEqual([]);
   gc();
   const retainedMiB = mib(held() - base);
-  const indexReport = table.report(follower.footprint());
+  const cacheHeld = { entries: cache.size, chargeMiB: mib(cache.bytes) };
+  cache.dropFollow((follow as unknown as { cacheId: number }).cacheId);
+  gc();
+  const indexOnlyMiB = mib(held() - base);
+  const table = follow.transcriptIndex!;
+  const indexReport = follow.indexReport()!;
   let fingerprint: number | undefined;
   for (let p = 0; p < table.occurrences && fingerprint === undefined; p++) {
     const uuid = table.sourceOf(p);
     if (uuid !== null) fingerprint = follower.rowOf(uuid)?.fingerprint;
   }
-  follower.stop();
-  return { ms, events: indexReport.occurrences, retainedMiB, index: indexReport, fingerprint };
+  follow.stop();
+  return { ms, events: indexReport.occurrences, retainedMiB, indexOnlyMiB, cache: cacheHeld, index: indexReport, fingerprint };
 }
 
 // The fingerprint of the row of the log's first event that has one
@@ -178,9 +190,10 @@ describe.skipIf(process.platform !== 'darwin')("the index's cost to a history fo
       report('on (index, no log) ms', readings.on.map((r) => r.ms));
       report('ms per arm, minimum and median', Object.fromEntries(ARMS.map((arm) => [arm, { min: least(arm), median: ms(arm) }])));
       report('retained after the read (heapUsed + arrayBuffers), MiB', Object.fromEntries(ARMS.map((arm) => [arm, readings[arm].map((r) => r.retainedMiB)])));
+      report('on arms: retained with the cache let go, MiB; the cache at the read\'s end', Object.fromEntries(INDEXED.map((arm) => [arm, { indexOnly: readings[arm].map((r) => r.indexOnlyMiB), cache: readings[arm][0]!.cache }])));
       const indexReport = readings.on[0]!.index!;
       const reportMiB = mib(Object.values(indexReport.bytes).reduce((sum, bytes) => sum + bytes, 0));
-      const retainedOn = median(readings.on.map((r) => r.retainedMiB));
+      const retainedOn = median(readings.on.map((r) => r.indexOnlyMiB!));
       report('index', indexReport);
       report("B-16: the index's report against the on arm's retained memory, MiB", { report: reportMiB, retained: retainedOn, ratio: Math.round((reportMiB / retainedOn) * 1_000) / 1_000 });
       report('ratio fingerprint/off (medians)', ratio('fingerprint'));
