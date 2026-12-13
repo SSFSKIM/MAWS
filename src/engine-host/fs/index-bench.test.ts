@@ -8,6 +8,10 @@
 //   fingerprint  the same with each row fingerprinted (B-8), as every follow is at M1: the fingerprint's share
 //   on           M2's: the follower with the index as its recorder and no log, each event dropped once it is encoded.
 //                Neither Follow's log nor the follower's delivery list keeps it (a test-only consumer)
+//   on-32, on-256  the same with the matching dial turned down (IX-20): strings below a record's own fields shorter than
+//                32 or 256 characters kept in the form rather than looked for in the line; each prints its literal share
+//
+// Then one more `on` read under V8's CPU profiler, its functions by self time printed (where the encoding's cost is).
 //
 // Nothing in production changes for any arm. The figures are ratios of medians: on/off covers encoding and
 // fingerprinting together; on/fingerprint is encoding alone (the on arm fingerprints too, so the fingerprint arm is its
@@ -25,6 +29,7 @@
 // (scripts/darwin-unit-files.sh, gate-offload §6); MAWS_INDEX_BENCH_MB resizes the file.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { loadavg, tmpdir } from 'node:os';
+import { Session } from 'node:inspector/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setFlagsFromString } from 'node:v8';
@@ -73,15 +78,17 @@ interface Reading {
   fingerprint: number | undefined; // one row's, so the CRC stub is seen to reach the follower (0 in the off arm alone)
 }
 
-type Arm = 'off' | 'fingerprint' | 'on';
-const ARMS: readonly Arm[] = ['off', 'fingerprint', 'on'];
+type Arm = 'off' | 'fingerprint' | 'on' | 'on-32' | 'on-256';
+const ARMS: readonly Arm[] = ['off', 'fingerprint', 'on', 'on-32', 'on-256'];
+const INDEXED: readonly Arm[] = ['on', 'on-32', 'on-256'];
+const DIAL: Partial<Record<Arm, number>> = { 'on-32': 32, 'on-256': 256 }; // TranscriptIndexOptions.deepStringMin
 
 async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Reading> {
   fingerprints.on = arm !== 'off';
   gc();
   const base = held();
   const reader = new FsFileReader(() => path);
-  if (arm !== 'on') {
+  if (!INDEXED.includes(arm)) {
     const started = performance.now();
     const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, emit: () => true, index: false });
     await follow.started;
@@ -93,7 +100,7 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
     follow.stop();
     return { ms, events, retainedMiB, index: null, fingerprint };
   }
-  const table = new TranscriptIndex();
+  const table = new TranscriptIndex(DIAL[arm] === undefined ? {} : { deepStringMin: DIAL[arm] });
   const started = performance.now();
   // the follower's own delivery list (read only by `materialized()`, K-2) is emptied as each batch reaches the consumer,
   // so no event outlives its encoding: M2's history follow, which holds the index and no log
@@ -125,8 +132,33 @@ function firstRow(follower: ChainFollower, log: readonly SessionEvent[]): number
   return undefined;
 }
 
+// `run` under V8's sampling profiler: the 25 functions with the most self samples, each with its file's name and line
+async function profiled(run: () => Promise<unknown>): Promise<string[]> {
+  const session = new Session();
+  session.connect();
+  try {
+    await session.post('Profiler.enable');
+    await session.post('Profiler.setSamplingInterval', { interval: 500 });
+    await session.post('Profiler.start');
+    await run();
+    const { profile } = await session.post('Profiler.stop');
+    const self = new Map<string, number>();
+    let total = 0;
+    for (const node of profile.nodes) {
+      const hits = node.hitCount ?? 0;
+      total += hits;
+      const { functionName, url, lineNumber } = node.callFrame;
+      const name = `${functionName || '(anonymous)'} ${url.split('/').pop() ?? ''}:${lineNumber + 1}`;
+      self.set(name, (self.get(name) ?? 0) + hits);
+    }
+    return [...self].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([name, hits]) => `${(Math.round((hits / Math.max(1, total)) * 1_000) / 10).toFixed(1)}% ${name}`);
+  } finally {
+    session.disconnect();
+  }
+}
+
 describe.skipIf(process.platform !== 'darwin')("the index's cost to a history follow's first read, on M2's shape (U-2)", () => {
-  it(`${MB_SET ?? MB} MiB of the scene's generator: read through with the log, with fingerprints, and with the index alone, the ratio printed`, { timeout: 10 * 60_000 }, async () => {
+  it(`${MB_SET ?? MB} MiB of the scene's generator: read through with the log, with fingerprints, and with the index alone, the ratio printed`, { timeout: 15 * 60_000 }, async () => {
     if (!Number.isFinite(MB)) throw new Error(`MAWS_INDEX_BENCH_MB must be a whole number of MiB above 0, not ${JSON.stringify(MB_SET)}`);
     setFlagsFromString('--expose-gc');
     const gc = runInNewContext('gc') as () => void;
@@ -134,7 +166,7 @@ describe.skipIf(process.platform !== 'darwin')("the index's cost to a history fo
     try {
       const path = join(dir, `${SESSION}.jsonl`);
       const written = writeLoadTranscript(path, { sessionId: SESSION, cwd: '/work/index-bench', bytes: MB * MIB });
-      const readings: Record<Arm, Reading[]> = { off: [], fingerprint: [], on: [] };
+      const readings: Record<Arm, Reading[]> = { off: [], fingerprint: [], on: [], 'on-32': [], 'on-256': [] };
       await readThrough(path, 'off', gc); // a first read, unrecorded: the file into the page cache, the code paths warm
       for (let round = 0; round < ROUNDS; round += 1) for (const arm of ARMS) readings[arm].push(await readThrough(path, arm, gc));
       const ms = (arm: Arm) => median(readings[arm].map((r) => r.ms));
@@ -152,15 +184,26 @@ describe.skipIf(process.platform !== 'darwin')("the index's cost to a history fo
       report('index', indexReport);
       report("B-16: the index's report against the on arm's retained memory, MiB", { report: reportMiB, retained: retainedOn, ratio: Math.round((reportMiB / retainedOn) * 1_000) / 1_000 });
       report('ratio fingerprint/off (medians)', ratio('fingerprint'));
-      report('ratio on/fingerprint (medians)', ratio('on', 'fingerprint'));
-      report('ratio on/off (medians)', ratio('on'));
+      for (const arm of INDEXED) {
+        const own = readings[arm][0]!.index!;
+        const total = Object.values(own.bytes).reduce((sum, bytes) => sum + bytes, 0);
+        report(`${arm}: on/off and on/fingerprint, medians and minimums; literal share; index MiB`, {
+          medians: { off: ratio(arm), fingerprint: ratio(arm, 'fingerprint') },
+          minimums: { off: Math.round((least(arm) / least('off')) * 1_000) / 1_000, fingerprint: Math.round((least(arm) / least('fingerprint')) * 1_000) / 1_000 },
+          literalShare: Math.round((own.bytes.literal / total) * 1_000) / 1_000,
+          indexMiB: mib(total),
+        });
+      }
+      report('top functions by self time in one on read (share of samples)', await profiled(() => readThrough(path, 'on', gc)));
       // what each arm was: the same events read by all, an index built in one alone
       expect(new Set(ARMS.flatMap((arm) => readings[arm].map((r) => r.events))).size).toBe(1);
-      for (const r of readings.on) expect(r.index).toMatchObject({ lost: 0 });
+      for (const arm of INDEXED) for (const r of readings[arm]) expect(r.index).toMatchObject({ lost: 0 });
       // the CRC stub reaches the follower: the off arm's rows carry 0, the others' a real fingerprint
       for (const r of readings.off) expect(r.fingerprint).toBe(0);
-      for (const r of [...readings.fingerprint, ...readings.on]) expect(r.fingerprint).toEqual(expect.any(Number));
-      for (const r of [...readings.fingerprint, ...readings.on]) expect(r.fingerprint).not.toBe(0);
+      for (const r of ARMS.filter((arm) => arm !== 'off').flatMap((arm) => readings[arm])) {
+        expect(r.fingerprint).toEqual(expect.any(Number));
+        expect(r.fingerprint).not.toBe(0);
+      }
     } finally {
       fingerprints.on = true;
       await rm(dir, { recursive: true, force: true });

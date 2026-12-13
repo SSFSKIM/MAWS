@@ -117,8 +117,8 @@ function eventValue(r: Rand, line: { objects: object[]; strings: string[] }, dep
 }
 
 describe('the form: decode(encode(event, record), record) is the event (B-1 to B-4)', () => {
-  it('holds over seeded arbitrary event and record trees, with the line parsed again for the decode', () => {
-    const codec = new FormCodec();
+  it.each([undefined, 32, 256])('holds over seeded arbitrary event and record trees, with the line parsed again for the decode (the dial at %s)', (deepStringMin) => {
+    const codec = new FormCodec(deepStringMin === undefined ? {} : { deepStringMin });
     let placed = 0;
     for (let seed = 1; seed <= 3000; seed++) {
       const r = rng(seed);
@@ -144,6 +144,18 @@ describe('the form: decode(encode(event, record), record) is the event (B-1 to B
     expect(buf.length).toBeLessThan(40); // the shape, four places and the two numbers: no payload
     expect(stats.literal).toBe(0);
     expect(JSON.stringify(decode(codec, buf, JSON.parse(JSON.stringify(record))))).toBe(JSON.stringify(event));
+  });
+
+  it('turned down (IX-20), keeps a short string below the record\'s own fields and still places the record\'s own and the long ones', () => {
+    const codec = new FormCodec({ deepStringMin: 64 });
+    const long = 'y'.repeat(200);
+    const record = JSON.parse(JSON.stringify({ uuid: 'abcdef01-placed', timestamp: '2026-12-13T00:00:00.000Z', message: { model: 'claude-model-name', content: [{ type: 'text', text: long }] } })) as object;
+    const event = { id: 'abcdef01-placed#1', at: '2026-12-13T00:00:00.000Z', model: 'claude-model-name', text: long };
+    const { buf, stats } = encode(codec, event, record);
+    expect(stats.literal).toBe(2); // the model's name alone kept: a short-string entry's tag and number
+    expect(JSON.stringify(decode(codec, buf, JSON.parse(JSON.stringify(record))))).toBe(JSON.stringify(event));
+    // the same at the full dial places the model's name too
+    expect(encode(new FormCodec(), event, record).stats.literal).toBe(0);
   });
 
   it('leaves a value to the line only where the encoder found it there (B-2): the decode reads the line it is given', () => {

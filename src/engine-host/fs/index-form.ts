@@ -181,6 +181,7 @@ class ByteReader {
 interface Reached {
   parent: Reached | null;
   key: Key;
+  id?: number; // its place's number in the codec's dictionary, once a form has named it
 }
 
 // What one record holds, by identity for objects and arrays and by value for strings long enough to be placed.
@@ -191,13 +192,15 @@ interface LineIndex {
   all: string[] | null; // every string in the line, built only when slices are measured
 }
 
-function indexLine(record: object): LineIndex {
+// `deepMin`: the least length of a string below the record's own fields that is indexed by value (the matching dial,
+// IX-20); the record's own fields (its uuid, its time, its ids) are indexed from MIN_PLACED_STRING
+function indexLine(record: object, deepMin = MIN_PLACED_STRING): LineIndex {
   const index: LineIndex = { record, objects: new Map(), strings: new Map(), all: null };
   const stack: Array<{ value: unknown; reached: Reached | null }> = [{ value: record, reached: null }];
   while (stack.length > 0) {
     const { value, reached } = stack.pop()!;
     if (typeof value === 'string') {
-      if (value.length >= MIN_PLACED_STRING && !index.strings.has(value)) index.strings.set(value, reached);
+      if (value.length >= (reached === null || reached.parent === null ? MIN_PLACED_STRING : deepMin) && !index.strings.has(value)) index.strings.set(value, reached);
       continue;
     }
     if (typeof value !== 'object' || value === null || index.objects.has(value)) continue;
@@ -262,6 +265,10 @@ export interface FormCodecOptions {
   // U-4: count the kept strings that are a stretch of a string in the line (a slice of a place, Design §3's advisory),
   // which the slice proof would leave to the line. Off in the product: it searches every string of the line.
   measureSlices?: boolean;
+  // The matching dial (the transcript index's spec, IX-20; Design §3's advisory): strings below the record's own fields
+  // shorter than this are kept in the form rather than looked for in the line. Whole subtrees are still matched by
+  // identity and the record's own fields from MIN_PLACED_STRING. Absent, MIN_PLACED_STRING: every string from there.
+  deepStringMin?: number;
 }
 
 /**
@@ -277,11 +284,13 @@ export class FormCodec {
   private readonly shortIds = new Map<string, number>();
   private line: LineIndex | null = null; // the last record indexed: a row's events are encoded one after another
   private readonly measureSlices: boolean;
+  private readonly deepStringMin: number;
   private literal = 0;
   private sliceBytes = 0;
 
   constructor(options: FormCodecOptions = {}) {
     this.measureSlices = options.measureSlices ?? false;
+    this.deepStringMin = Math.max(MIN_PLACED_STRING, options.deepStringMin ?? MIN_PLACED_STRING);
   }
 
   /**
@@ -324,7 +333,7 @@ export class FormCodec {
   }
 
   private lineOf(record: object): LineIndex {
-    if (this.line?.record !== record) this.line = indexLine(record);
+    if (this.line?.record !== record) this.line = indexLine(record, this.deepStringMin);
     return this.line;
   }
 
@@ -355,7 +364,7 @@ export class FormCodec {
     if (reached !== undefined && line !== null) {
       // The same object as the line's at that place (B-2): nothing of it is kept
       out.u8(PLACE);
-      out.varint(this.placeId(placeOf(reached)));
+      out.varint(this.placeIdOf(reached));
       return;
     }
     if (stack.has(object)) throw new TypeError('a cyclic value has no JSON form');
@@ -408,7 +417,7 @@ export class FormCodec {
       if (reached !== undefined) {
         // An equal string at that place in the line (B-2)
         out.u8(PLACE);
-        out.varint(this.placeId(placeOf(reached)));
+        out.varint(this.placeIdOf(reached));
         return;
       }
       for (const { base, g, n } of derivations(value)) {
@@ -417,7 +426,7 @@ export class FormCodec {
         if (from === undefined) continue;
         // A named pure function of a string at that place and of two numbers kept here, compared as it is recorded
         out.u8(DERIVED);
-        out.varint(this.placeId(placeOf(from)));
+        out.varint(this.placeIdOf(from));
         out.varint(g);
         out.varint(n);
         return;
@@ -456,6 +465,12 @@ export class FormCodec {
       this.shapeIds.set(key, id);
     }
     return id;
+  }
+
+  // A place's number, kept on the line's node so the events of one row name it at the cost of one lookup
+  private placeIdOf(reached: Reached | null): number {
+    if (reached === null) return this.placeId([]);
+    return (reached.id ??= this.placeId(placeOf(reached)));
   }
 
   private placeId(place: Key[]): number {

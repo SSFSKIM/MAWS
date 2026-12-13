@@ -80,6 +80,7 @@ export interface TranscriptIndexOptions {
   // shadow runs only: it doubles the encoding's work.
   check?: boolean;
   measureSlices?: boolean; // U-4 (FormCodecOptions)
+  deepStringMin?: number; // the matching dial (FormCodecOptions, IX-20)
 }
 
 /** A check of the table failed: named by the event's kind and id only (B-17). */
@@ -208,7 +209,7 @@ export class TranscriptIndex implements DeliveryRecorder {
 
   constructor(options: TranscriptIndexOptions = {}) {
     this.check = options.check ?? false;
-    this.codec = new FormCodec({ measureSlices: options.measureSlices ?? false });
+    this.codec = new FormCodec({ measureSlices: options.measureSlices ?? false, ...(options.deepStringMin !== undefined && { deepStringMin: options.deepStringMin }) });
   }
 
   get occurrences(): number {
@@ -376,6 +377,13 @@ export class TranscriptIndex implements DeliveryRecorder {
   decode(p: number, record: TranscriptRecord | null): SessionEvent {
     this.within(p);
     return this.codec.decode(this.arena.buf, this.cols.form[p]!, record) as SessionEvent;
+  }
+
+  /** The bytes of the occurrence's form (the kept values and the structure around its places): what bounds an event with no row. */
+  formBytes(p: number): number {
+    this.within(p);
+    const end = p + 1 < this.count ? this.cols.form[p + 1]! : this.arena.length;
+    return end - this.cols.form[p]!;
   }
 
   /** The occurrence's kept sizes (B-6), or undefined when none was measured. */
