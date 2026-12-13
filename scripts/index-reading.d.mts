@@ -12,7 +12,7 @@ export interface IndexReading {
   transcriptIndex: { name: string; listed: boolean; objects: number | null; retainedMiB: number | null; belowMiB?: number | null } | null;
   firstReadThrough: { at: number; ms: number; pid: number; beforeStep?: boolean } | null;
   stepReadThrough: { at: number; ms: number; pid: number } | null;
-  stepReady: { how: string; cause: string | null; ms: number; bytesRead: number | null; pid: number } | null;
+  stepReady: { how: string; cause?: string | null; ms?: number; bytesRead?: number | null; pid?: number } | null; // `how: 'following'` alone when the follow needed neither
   switches: { cycle: number; kind: string; readThroughMs: number; how: string | null; cause: string | null; bytesRead: number | null; waited: boolean | null; invalid: string | null }[];
   kept: { cycle: number; kept: (IndexReportEntry & { dormant: boolean }) | null }[];
   notes: string[];

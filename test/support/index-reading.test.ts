@@ -95,8 +95,9 @@ describe("the index reading from followRelease.json", () => {
   test("a step whose follow woke has no read-through of its own, and says how it was ready instead", () => {
     const file = { ...followRelease({ first: false }), stepReady: { how: 'hit', cause: null, ms: 12, bytesRead: 0, pid: 41 } };
     const reading = indexReading(file);
-    expect(reading.notes).toContain("stepReadThrough is absent: the step's follow woke (hit) rather than read through");
+    expect(reading.notes).toContain("stepReadThrough is absent: the step's follow was ready without a read-through (hit)");
     expect(readingLines(reading)).toContain('stepReady: hit, 12 ms, 0.0 KiB read');
+    expect(readingLines(indexReading({ ...file, stepReady: { how: 'following' } }))).toContain('stepReady: following, already through when its tab was shown');
   });
 
   test('sizes read as MiB to two places, KiB below a MiB', () => {

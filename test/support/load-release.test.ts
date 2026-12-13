@@ -3,7 +3,7 @@
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, ownersReading, ownersHostChange, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
+import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, ownersReading, ownersHostChange, followingAfter, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -85,6 +85,17 @@ describe('readyAfter (the transcript index, §10; K-13)', () => {
   test('a read again after the index threw writes a read-through and a wake; the wake, which names the cause, is the one read', () => {
     const lines = [line(9_000, { backfills: [{ session: S, quiet: true, at: 2_000, ms: 6_000, bytesRead: 5_000 }], wakes: [{ ...wake(2_000, 'rebuild', 'index-error', 5_000), ms: 6_000 }] })];
     expect(readyAfter(lines, S, 0)).toEqual({ how: 'rebuild', cause: 'index-error', at: 2_000, ms: 6_000, bytesRead: 5_000, pid: 41 });
+  });
+});
+
+describe('followingAfter', () => {
+  const index = (state: string, role: IndexEntry['role'] = 'history', session = S): IndexEntry => ({ session, role, state, rows: 1, occurrences: 1, lost: 0, bytes: { rows: 1, occurrences: 1, literal: 0, dictionaries: 1, resolver: 1 } });
+  test("the session's history follow following on the latest line after the moment that carries indexes", () => {
+    const lines = [line(1_000, { indexes: [index('following')] }), line(3_000, { indexes: [index('waking')] }), line(4_000, {})];
+    expect(followingAfter(lines, S, 500)).toBeNull(); // the latest such line says waking
+    expect(followingAfter([...lines, line(5_000, { indexes: [index('following')] })], S, 500)).toBe(true);
+    expect(followingAfter([line(1_000, { indexes: [index('following')] })], S, 2_000)).toBeNull(); // none written since
+    expect(followingAfter([line(3_000, { indexes: [index('following', 'events'), index('following', 'history', 'other')] })], S, 0)).toBeNull();
   });
 });
 

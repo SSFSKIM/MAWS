@@ -9,7 +9,7 @@
 // spec does) and writes only counts and names.
 import { expect, type Page } from '@playwright/test';
 import { probeDelta, type LoadConfig } from '../../test/support/load';
-import { readyAfter, releasedAfter, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
+import { followingAfter, readyAfter, releasedAfter, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
 import { DIAG_FOLLOW_RELEASE_MS, buildLoad, launchScene, type Scene, type SceneSession } from './load-scene';
 import type { LoadPages } from './load-pages';
 import { probeLines } from './load-scratch';
@@ -115,11 +115,7 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   // engine host's `indexes` field says on a line written after the show (a follow the load's build left shown)
   const from = Date.now();
   await select(longest);
-  const following = () => {
-    const line = hostLines().filter((l) => l.role === 'engine-host' && l.at >= from + SEC && l.indexes !== undefined).at(-1);
-    return line?.indexes?.some((e) => e.session === longest.id && e.role === 'history' && e.state === 'following') ? true : null;
-  };
-  await until(() => readyAfter(hostLines(), longest.id, from - SEC) ?? following(), 180 * SEC, () => `the 300 MiB session's follow was not ready within 180 s of its tab being shown first; ${sessionTrail(hostLines(), longest.id, from)}`);
+  await until(() => readyAfter(hostLines(), longest.id, from - SEC) ?? followingAfter(hostLines(), longest.id, from + SEC), 180 * SEC, () => `the 300 MiB session's follow was not ready within 180 s of its tab being shown first; ${sessionTrail(hostLines(), longest.id, from)}`);
   const before = await scrollPages(2);
   // another tab in front until the release: the session stays in interest (its tab is open), so its follow sleeps
   const unshownAt = Date.now();

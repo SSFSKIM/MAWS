@@ -61,7 +61,7 @@ export function indexReading(followRelease) {
   if (first === null) notes.push('firstReadThrough is absent: no read-through of the session was on the engine host\'s lines');
   const step = followRelease.stepReadThrough ?? null;
   const stepReady = followRelease.stepReady ?? null;
-  if (step === null) notes.push(stepReady !== null && stepReady.how !== 'rebuild' ? `stepReadThrough is absent: the step's follow woke (${stepReady.how}) rather than read through` : 'stepReadThrough is absent: the step\'s own read-through is not in the file');
+  if (step === null) notes.push(stepReady !== null && stepReady.how !== 'rebuild' ? `stepReadThrough is absent: the step's follow was ready without a read-through (${stepReady.how})` : 'stepReadThrough is absent: the step\'s own read-through is not in the file');
   // a file written before M2 carries no how, cause, bytesRead or waited: each reads null
   const switches = (followRelease.switchBack?.perSwitch ?? []).map((s) => ({ cycle: s.cycle, kind: s.kind, readThroughMs: s.readThroughMs, how: s.how ?? null, cause: s.cause ?? null, bytesRead: s.bytesRead ?? null, waited: s.waited ?? null, invalid: s.invalid ?? null }));
   return {
@@ -101,7 +101,7 @@ export function readingLines(reading) {
   const step = reading.stepReadThrough;
   out.push(`stepReadThrough.ms: ${step === null ? 'unread' : `${step.ms} (pid ${step.pid})`}`);
   const ready = reading.stepReady;
-  if (ready !== null) out.push(`stepReady: ${ready.how}${ready.cause === null ? '' : ` (${ready.cause})`}, ${ready.ms} ms, ${ready.bytesRead === null ? 'bytes read unread' : `${size(ready.bytesRead)} read`}`);
+  if (ready !== null) out.push(ready.how === 'following' ? 'stepReady: following, already through when its tab was shown' : `stepReady: ${ready.how}${ready.cause === null ? '' : ` (${ready.cause})`}, ${ready.ms} ms, ${ready.bytesRead === null ? 'bytes read unread' : `${size(ready.bytesRead)} read`}`);
   if (reading.switches.length === 0) out.push('switchBack.perSwitch[]: unread');
   for (const s of reading.switches) {
     const how = s.how === null ? 'how unread' : `${s.how}${s.cause === null ? '' : ` (${s.cause})`}`;

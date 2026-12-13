@@ -174,6 +174,16 @@ export function readyAfter(lines: readonly ReleaseLine[], session: string, since
 }
 
 /**
+ * Whether `session`'s history follow was awake and through (`following`) on the engine host's latest line written at or
+ * after `since` that carries the `indexes` field: a follow that needed no wake or read when its tab was shown, which
+ * readyAfter has no entry for. Null when it was not, or no such line exists yet.
+ */
+export function followingAfter(lines: readonly ReleaseLine[], session: string, since: number): true | null {
+  const line = lines.filter((l) => l.role === 'engine-host' && l.at >= since && l.indexes !== undefined).reduce<ReleaseLine | null>((last, l) => (last === null || l.at > last.at ? l : last), null);
+  return line?.indexes?.some((e) => e.session === session && e.role === 'history' && e.state === 'following') ? true : null;
+}
+
+/**
  * The reads of `session` in a switch from `from` (its click) to `to` (its live moment), oldest first: `serving`, its
  * first-page reads that began after the click and ended by the live moment (`slackMs` for the rounding of two processes'
  * clocks), which are what the switch waited on; `other`, the session's other reads in the span (an older page a scroll

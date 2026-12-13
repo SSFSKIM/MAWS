@@ -85,7 +85,7 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { FOLLOW_CLASSES, footprintAround, indexReports, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { FOLLOW_CLASSES, followingAfter, footprintAround, indexReports, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
@@ -437,10 +437,11 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   // index a wake reads no transcript through, so a wait for a read-through alone would never end)
   const ready = (since: number) => until(() => readyAfter(hostLines(), longest.id, since - SEC), 180 * SEC, 'the quiet follow was not ready (woken or read through) within 180 s of its tab being shown');
   // shown, its quiet follow held and ready (the switch's history read starts one; any it had before was let go, or put
-  // to sleep, while the load was built with other tabs in front), then a settle with nothing asked of the engine host
+  // to sleep, while the load was built with other tabs in front; or, if the build left it awake, already following, as
+  // a line after the show says), then a settle with nothing asked of the engine host
   const stepFrom = Date.now();
   await select(longest);
-  const stepReady = await ready(stepFrom);
+  const stepReady = await until(() => readyAfter(hostLines(), longest.id, stepFrom - SEC) ?? (followingAfter(hostLines(), longest.id, stepFrom + SEC) && ('following' as const)), 180 * SEC, 'the quiet follow was not ready (woken, read through or following) within 180 s of its tab being shown');
   await sleep(30 * SEC);
 
   // what each cycle does to the engine host between its release and the click: the third to the fifth do nothing, so they
@@ -520,7 +521,8 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     stepFrom,
     firstReadThrough: throughs.first,
     stepReadThrough: throughs.step, // null when the step's follow woke rather than read through
-    stepReady: { how: stepReady.how, cause: stepReady.cause, ms: stepReady.ms, bytesRead: stepReady.bytesRead, pid: stepReady.pid },
+    // how the step's follow was ready: a wake, a reload or a read-through, or already following at the show
+    stepReady: stepReady === 'following' ? { how: 'following' } : { how: stepReady.how, cause: stepReady.cause, ms: stepReady.ms, bytesRead: stepReady.bytesRead, pid: stepReady.pid },
     releases,
     counted, // every session's, over the whole step
     // the switch back to live and the follow made ready again, by the kind of cycle each closed and never pooled; `reads` are
