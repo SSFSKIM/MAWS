@@ -77,6 +77,21 @@ export function readSample(procs: readonly { pid: number; role: string }[], at: 
 }
 
 /**
+ * The machine's cores alone, every `everyMs`, the last ten minutes kept (DL-65): before an arm launches there is no scene
+ * to sample, so the wait for quiet before it reads every busy core as other work.
+ */
+export function startMachineMeter(everyMs = 5_000) {
+  const samples: Sample[] = [];
+  const read = () => {
+    samples.push({ at: Date.now(), window: null, procs: [], machine: cpuTimes() });
+    if (samples.length > (10 * 60_000) / everyMs) samples.shift();
+  };
+  read();
+  const timer = setInterval(read, everyMs);
+  return { samples, stop: () => clearInterval(timer) };
+}
+
+/**
  * The sampler: every `everyMs` a sample of the tree into `file` (samples.jsonl) and memory, labelled with the window
  * `current()` names, and every 30 s the machine's load. A reading that fails is said in the samples by its step and a
  * controlled code (load-failure.ts), never thrown, so a process that exits between the table and the reader does not end

@@ -22,16 +22,21 @@
 //
 // A measured group (MEASURED_E2E) but e2e:load-counts. Every group but e2e:load-diag runs in the foreground at 1728×1080:
 // a covered window throttles and reports no frames. The stub engine spends nothing and touches no keychain.
+//
+// The machine's other work (DL-65): an A/B/A's arm waits for quiet before it launches and before its build, and retakes a
+// loud stream.burst once, within the 20 minutes its timeout carries; a single run has no such spare, and a window there
+// that other work voids is run again, as before. summary.json records each wait and each take set aside.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lines } from '../scripts/load-compare.mjs';
-import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
+import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, testMinutes, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
+import { startMachineMeter } from './support/load-sampler';
 
 // One mode, validated once: loadConfig refuses two mode switches, so each switch below is the config's mode, and how a
 // run executes and how it is judged both follow it. The switches are read in this form because the gate's plan test
@@ -41,9 +46,9 @@ const counted = process.env.MAWS_LOAD_COUNTS === '1';
 const measured = process.env.MAWS_LOAD_PERF === '1';
 const diag = process.env.MAWS_LOAD_DIAG === '1';
 if ((counted ? 'counted' : measured ? 'measured' : diag ? 'diag' : null) !== config.mode) throw new Error(`the load switches and the config disagree (${String(config.mode)})`);
-const armMinutes = config.windows.reduce((sum, w) => sum + w.seconds, 0) / 60 + 8; // the windows played and the load's setup
-const productMinutes = config.ab && config.headProduct !== null ? 20 : 0; // the pinned product's own build
-test.describe.configure({ timeout: (diag ? 90 : armMinutes * (config.ab ? 3 : 1) + productMinutes + 10) * 60_000 });
+// Each arm's windows and 8 minutes of setup, and 10 more; an A/B/A's 20 more, pinned or not: a pinned product's own build,
+// or the waits and retakes for the machine's other work (testMinutes, DL-65)
+test.describe.configure({ timeout: (diag ? 90 : testMinutes(config)) * 60_000 });
 
 test('the load scene: every arm proves its workload, then its numbers', async () => {
   test.skip(!counted && !measured, 'the load scene runs under pnpm e2e:load-counts (MAWS_LOAD_COUNTS=1) or a measured group (MAWS_LOAD_PERF=1)');
@@ -51,6 +56,9 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
 
   const out = join(test.info().project.outputDir, 'load');
   mkdirSync(out, { recursive: true });
+  // DL-65: a measured run's arms wait for quiet within what the deadline leaves; the meter reads the machine before a launch
+  const deadline = Date.now() + test.info().timeout;
+  const meter = measured ? startMachineMeter() : null;
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-load-')));
   const checkout = makeCheckout(root);
   const pages = await startLoadPages();
@@ -74,12 +82,14 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       if (order > 0) resetCheckout(checkout);
       // an A/B/A runs no arm with the probe; a single run keeps it (DL-54)
       const probeOff = probeOffReason(config);
-      const result = await runArm({ config, order, build: b.build, product: b.product, driver, buildRoot: b.root, ...(probeOff === null ? {} : { probeOff }), root, checkout, pages, out });
+      const quiet = meter === null ? {} : { quiet: { deadline, armsAfter: builds.length - 1 - order, meter: meter.samples } };
+      const result = await runArm({ config, order, build: b.build, product: b.product, driver, buildRoot: b.root, ...(probeOff === null ? {} : { probeOff }), root, checkout, pages, out, ...quiet });
       arms.push(result.arm);
       host.push(...result.host);
       counts.push(result.readings);
     }
   } finally {
+    meter?.stop();
     await pages.close();
     removeCheckout(checkout);
     if (productRoot !== null) removeProduct(productRoot);

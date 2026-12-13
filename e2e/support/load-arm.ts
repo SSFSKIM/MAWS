@@ -1,5 +1,6 @@
 // The load scene's windows and one arm (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1): the
-// windows played on a built scene with their edges read, and an arm's validity and numbers assembled from them.
+// windows played on a built scene with their edges read, and an arm's validity and numbers assembled from them, and
+// what the arm does about the machine's other work: its waits for quiet and its retake of a loud stream.burst (DL-65).
 // e2e/support/load-scene.ts launches and builds the scene; e2e/load.spec.ts runs one arm, or three for an A/B/A.
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,10 +17,16 @@ import {
   unheldOwners,
   checksPanelHolds,
   countEdge,
-  cpuVoid,
+  armMinutes,
+  loadVoid,
   longTasksIn,
   outsideCores,
   peakLoad,
+  quietCores,
+  retakeOf,
+  spareMs,
+  waitBoundMs,
+  waitForQuiet,
   probeCheck,
   probeDelta,
   probeGaps,
@@ -36,8 +43,11 @@ import {
   type LoadConfig,
   type Metric,
   type PlannedWindow,
+  type QuietWait,
+  type Sample,
   type SceneSessions,
   type SentDirective,
+  type SetAside,
   type StubCounts,
   type Validity,
 } from '../../test/support/load';
@@ -76,6 +86,25 @@ interface WindowHooks {
   burst: { painted: boolean; written: boolean } | null;
   checkHolds: boolean; // whether this arm checks the panel's holds before the collapse (`checksPanelHolds`)
   panelUnheld: string[] | null; // the panel owners holding nothing just before the side column hid; null: not checked
+  quiet: Quiet | null; // what the arm does about the machine's other work (DL-65); null: nothing (the counted scene)
+}
+
+/** What an arm does about the machine's other work (DL-65): its spare, what it spent of it, and what it did. */
+interface Quiet {
+  spare(): number;
+  spend(ms: number): void;
+  waits: QuietWait[];
+  setAside: { run: WindowRun; take: number; cores: number }[]; // takes other work made loud, played again
+  why: Map<string, string>; // a window whose loud take was not played again: why not
+}
+
+/** Waits up to `boundMs` for quiet before `before`, spends what it waited, and keeps the wait when other work was over the limit or it ran out. */
+async function waitQuiet(q: Quiet, before: string, read: () => number | null, boundMs: number, take?: number): Promise<void> {
+  if (boundMs <= 0) return;
+  const at = Date.now();
+  const waited = await waitForQuiet(read, { boundMs, sleep });
+  q.spend(waited.ms);
+  if (waited.loud || !waited.quiet) q.waits.push({ before, ...(take === undefined ? {} : { take }), at, ms: waited.ms, boundMs, cores: waited.cores, after: waited.after, quiet: waited.quiet });
 }
 
 // perf-under-load M7, review round 1 (board 951): before the side column hides, each panel surface the scene built is
@@ -105,7 +134,8 @@ const directivesOf = (counts: Map<string, StubCounts[]>, s: SceneSession) => (co
  * are each sent a directive the window's length, and the clock starts once the stubs say all have started, so no window
  * inherits a turn queued behind another. The stubs' counts are read at the start edge (before the directives are sent),
  * first thing at the end edge, and again once each directive has closed (a round under way finishes, then the result);
- * windowStreamCheck holds the three apart.
+ * windowStreamCheck holds the three apart. A take other work made loud is set aside and played again where retakeOf
+ * allows (DL-65); `runs` holds the kept takes, and `hooks.quiet` the ones set aside.
  */
 export async function playWindows(scene: Scene, windows: readonly PlannedWindow[], hooks: WindowHooks): Promise<WindowRun[]> {
   const { page, app } = scene;
@@ -165,93 +195,118 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     }
 
     const streamers = !STREAM_WINDOWS.has(w.name) ? [] : w.name === 'stream.burst' ? [{ x: s('shown'), profile: 'burst' }] : [{ x: s('shown'), profile: 'realistic' }, { x: s('background'), profile: 'realistic' }, { x: s('untabbed'), profile: 'realistic' }];
-    const before = await scene.stubs();
-    let from = Date.now();
-    if (streamers.length > 0) {
-      for (const { x } of streamers) if (!hooks.transcriptBefore.has(x.id)) hooks.transcriptBefore.set(x.id, transcriptBytes(scene, x));
-      for (const { x, profile } of streamers) await scene.direct(x, `load:${profile}:${w.seconds}`);
-      const startedBy = Date.now() + 30 * SEC;
-      const started = (now: Map<string, StubCounts[]>) => streamers.map(({ x }) => directivesOf(now, x).filter((d) => !directivesOf(before, x).some((b) => b.startedAt === d.startedAt)).at(0)?.startedAt ?? null);
-      for (;;) {
-        const at = started(await scene.stubs());
-        if (at.every((t) => t !== null)) {
-          from = Math.max(...(at as number[]));
-          break;
+    const open = (counts: Map<string, StubCounts[]>) => streamers.some(({ x }) => directivesOf(counts, x).some((d) => d.endedAt === null));
+    // DL-65: a recorded window of a measured arm waits for quiet before a take where waitBoundMs allows (stream.burst
+    // alone), and a take other work made loud is set aside and the window played again where retakeOf allows. The
+    // window's own state stays set across its takes; only its clock, directives and edges are played again.
+    const q = w.record && scene.sampler !== null ? hooks.quiet : null;
+    const quietNow = () => quietCores(scene.sampler!.samples, Date.now());
+    let waitMs = q === null ? 0 : waitBoundMs(w.name, q.spare());
+    for (let take = 1; ; take++) {
+      if (q !== null) await waitQuiet(q, w.name, quietNow, waitMs, take);
+      const takeStart = Date.now();
+      const before = await scene.stubs();
+      let from = Date.now();
+      if (streamers.length > 0) {
+        for (const { x } of streamers) if (!hooks.transcriptBefore.has(x.id)) hooks.transcriptBefore.set(x.id, transcriptBytes(scene, x));
+        for (const { x, profile } of streamers) await scene.direct(x, `load:${profile}:${w.seconds}`);
+        const startedBy = Date.now() + 30 * SEC;
+        const started = (now: Map<string, StubCounts[]>) => streamers.map(({ x }) => directivesOf(now, x).filter((d) => !directivesOf(before, x).some((b) => b.startedAt === d.startedAt)).at(0)?.startedAt ?? null);
+        for (;;) {
+          const at = started(await scene.stubs());
+          if (at.every((t) => t !== null)) {
+            from = Math.max(...(at as number[]));
+            break;
+          }
+          if (Date.now() > startedBy) throw new Error(`the ${w.name} window's directives did not start: ${streamers.filter((_, i) => at[i] === null).map(({ x }) => x.role).join(', ')}`);
+          await sleep(250);
         }
-        if (Date.now() > startedBy) throw new Error(`the ${w.name} window's directives did not start: ${streamers.filter((_, i) => at[i] === null).map(({ x }) => x.role).join(', ')}`);
-        await sleep(250);
+        hooks.streamFrom.at ??= from;
       }
-      hooks.streamFrom.at ??= from;
-    }
-    // the clock's start, and a sample. The long tasks are chosen by their start time at the end edge, so one the first
-    // streamed batch causes before this line runs is the window's, and the window's own setup is not its jank.
-    await scene.sampler?.now();
-    const end = from + w.seconds * SEC;
-    const frames: number[] = [];
-    const switches: number[] = [];
-    const watching = streamers.length > 0 ? watchShown(end) : Promise.resolve();
-    if (w.name === 'stream') {
-      // 10 s of frames (measured), then a switch to the idle tab and back every 60 s
-      if (scene.measured) {
-        await sleep(15 * SEC);
-        frames.push(...(await scene.reader.frames(10 * SEC)));
-      }
-      const idleTab = scene.sessions.find((x) => x.tab && x.role === 'idle') ?? scene.sessions.find((x) => x.tab && x.role === 'resumed')!;
-      for (let at = from + 30 * SEC; at + 10 * SEC < end; at += 60 * SEC) {
-        await sleep(at - Date.now());
-        const started = Date.now();
-        for (const target of [idleTab, s('shown')]) {
-          const ms = await switchTo(target);
-          if (ms !== null) switches.push(ms);
+      // the clock's start, and a sample. The long tasks are chosen by their start time at the end edge, so one the first
+      // streamed batch causes before this line runs is the window's, and the window's own setup is not its jank.
+      await scene.sampler?.now();
+      const end = from + w.seconds * SEC;
+      const frames: number[] = [];
+      const switches: number[] = [];
+      const watching = streamers.length > 0 ? watchShown(end) : Promise.resolve();
+      if (w.name === 'stream') {
+        // 10 s of frames (measured), then a switch to the idle tab and back every 60 s
+        if (scene.measured) {
+          await sleep(15 * SEC);
+          frames.push(...(await scene.reader.frames(10 * SEC)));
         }
-        hooks.switchSpans.push({ from: started - 200, to: Date.now() + 200 });
-        await page.mouse.move(700, 20);
+        const idleTab = scene.sessions.find((x) => x.tab && x.role === 'idle') ?? scene.sessions.find((x) => x.tab && x.role === 'resumed')!;
+        for (let at = from + 30 * SEC; at + 10 * SEC < end; at += 60 * SEC) {
+          await sleep(at - Date.now());
+          const started = Date.now();
+          for (const target of [idleTab, s('shown')]) {
+            const ms = await switchTo(target);
+            if (ms !== null) switches.push(ms);
+          }
+          hooks.switchSpans.push({ from: started - 200, to: Date.now() + 200 });
+          await page.mouse.move(700, 20);
+        }
       }
-    }
-    if (w.name === 'stream.burst' && scene.measured) frames.push(...(await scene.reader.frames(Math.max(1, w.seconds - 3) * SEC)));
-    await sleep(end - Date.now());
-    // the window's last sample, then the clock's end, so the sample falls inside the clock (a window reads only those)
-    await scene.sampler?.now();
-    const to = Date.now();
-    // the end edge: the stubs' counts first, then the page's counts; measured, its long tasks and the heap after a forced GC
-    const atEnd = await scene.stubs();
-    await watching;
-    const now = await scene.reader.counters();
-    const renderer = now === null ? null : Object.fromEntries(Object.entries(now).map(([k, n]) => [k, n - (counters?.[k] ?? 0)]));
-    counters = now;
-    const gauges = await scene.reader.gauges();
-    const longTasks = scene.measured ? longTasksIn(await scene.reader.longTasks(), from, to) : null;
-    const heapMiB = scene.measured ? await scene.reader.heapAfterGc() : null;
+      if (w.name === 'stream.burst' && scene.measured) frames.push(...(await scene.reader.frames(Math.max(1, w.seconds - 3) * SEC)));
+      await sleep(end - Date.now());
+      // the window's last sample, then the clock's end, so the sample falls inside the clock (a window reads only those)
+      await scene.sampler?.now();
+      const to = Date.now();
+      // the end edge: the stubs' counts first, then the page's counts; measured, its long tasks and the heap after a forced GC
+      const atEnd = await scene.stubs();
+      await watching;
+      const now = await scene.reader.counters();
+      const renderer = now === null ? null : Object.fromEntries(Object.entries(now).map(([k, n]) => [k, n - (counters?.[k] ?? 0)]));
+      counters = now;
+      const gauges = await scene.reader.gauges();
+      const longTasks = scene.measured ? longTasksIn(await scene.reader.longTasks(), from, to) : null;
+      const heapMiB = scene.measured ? await scene.reader.heapAfterGc() : null;
 
-    // each directive's close: a reading apart from the edge's
-    let closed = atEnd;
-    if (streamers.length > 0) {
-      const closedBy = Date.now() + 60 * SEC;
-      const open = (counts: Map<string, StubCounts[]>) => streamers.some(({ x }) => directivesOf(counts, x).some((d) => d.endedAt === null));
-      while (open(closed) && Date.now() < closedBy) {
-        await sleep(500);
-        closed = await scene.stubs();
+      // each directive's close: a reading apart from the edge's
+      let closed = atEnd;
+      if (streamers.length > 0) {
+        const closedBy = Date.now() + 60 * SEC;
+        while (open(closed) && Date.now() < closedBy) {
+          await sleep(500);
+          closed = await scene.stubs();
+        }
       }
+      if (w.name === 'stream.burst') hooks.burst = await burstSeen(scene, s('shown'));
+      const streaming = new Set(streamers.map(({ x }) => x.id as string));
+      const run: WindowRun = {
+        name: w.name,
+        record: w.record,
+        from,
+        to,
+        heapMiB,
+        longTasks,
+        frames,
+        switches,
+        renderer,
+        gauges,
+        idle: scene.sessions.map((x) => x.id as string).filter((id) => !streaming.has(id)),
+        streams: streamers.map(({ x, profile }) => {
+          const engine = engineIds.get(x.id)!;
+          return { id: x.id, sent: [{ profile, seconds: w.seconds }], before: before.get(engine) ?? [], atEnd: atEnd.get(engine) ?? [], closed: closed.get(engine) ?? [] };
+        }),
+      };
+      if (q === null) {
+        runs.push(run);
+        break;
+      }
+      const cores = outsideCores(samplesIn(scene.sampler!.samples, from, to));
+      const spent = Date.now() - takeStart;
+      const decision = retakeOf({ window: w.name, seconds: w.seconds, takes: take, cores, closed: !open(closed), spareMs: q.spare() - spent });
+      if (!decision.retake) {
+        if (decision.why !== null) q.why.set(w.name, decision.why);
+        runs.push(run);
+        break;
+      }
+      q.spend(spent);
+      q.setAside.push({ run, take, cores: cores! });
+      waitMs = decision.waitMs;
     }
-    if (w.name === 'stream.burst') hooks.burst = await burstSeen(scene, s('shown'));
-    const streaming = new Set(streamers.map(({ x }) => x.id as string));
-    runs.push({
-      name: w.name,
-      record: w.record,
-      from,
-      to,
-      heapMiB,
-      longTasks,
-      frames,
-      switches,
-      renderer,
-      gauges,
-      idle: scene.sessions.map((x) => x.id as string).filter((id) => !streaming.has(id)),
-      streams: streamers.map(({ x, profile }) => {
-        const engine = engineIds.get(x.id)!;
-        return { id: x.id, sent: [{ profile, seconds: w.seconds }], before: before.get(engine) ?? [], atEnd: atEnd.get(engine) ?? [], closed: closed.get(engine) ?? [] };
-      }),
-    });
     // undo what the window did
     if (w.name === 'idle.panel-hidden') await openSurface(page, 'Browser');
     if (w.name === 'stream.board') await backToTabs(page);
@@ -346,6 +401,9 @@ export interface ArmInput {
   checkout: string;
   pages: LoadPages;
   out: string;
+  // a measured arm's waits and retakes for the machine's other work (DL-65): the test's deadline, the arms after this one
+  // (each planned at armMinutes), and the machine meter the wait before its launch reads; absent, none (the counted scene)
+  quiet?: { deadline: number; armsAfter: number; meter: readonly Sample[] };
 }
 
 export interface ArmResult {
@@ -357,13 +415,24 @@ export interface ArmResult {
 /** One arm: the scene launched and built, its windows played, its validity and numbers assembled, its processes ended. */
 export async function runArm(o: ArmInput): Promise<ArmResult> {
   const probeMs = o.config.mode === 'counted' ? 1_000 : 5_000;
+  // DL-65: the arm's spare is what the test's deadline leaves past every arm's planned length; it waits for quiet before
+  // its launch, which moves no reading, for as long as the spare allows
+  const armStart = Date.now();
+  let spent = 0;
+  const quiet: Quiet | null =
+    o.quiet === undefined
+      ? null
+      : { spare: () => spareMs({ deadline: o.quiet!.deadline, armStart, spentMs: spent, armMs: armMinutes(o.config.windows) * 60 * SEC, armsAfter: o.quiet!.armsAfter }), spend: (ms) => void (spent += ms), waits: [], setAside: [], why: new Map() };
+  if (quiet !== null) await waitQuiet(quiet, 'launch', () => quietCores(o.quiet!.meter, Date.now()), waitBoundMs('launch', quiet.spare()));
   const scene = await launchScene({ config: o.config, root: o.root, label: `arm-${o.order}`, ...(o.buildRoot === undefined ? {} : { buildRoot: o.buildRoot }), checkout: o.checkout, pages: o.pages, probeMs, ...(o.probeOff !== undefined && { probe: false }), samples: join(o.out, 'samples.jsonl'), arm: o.order });
   let leftover: unknown;
   let result: ArmResult;
   try {
-    const hooks: WindowHooks = { shownReadings: [], switchSpans: [], streamFrom: { at: null }, transcriptBefore: new Map(), burst: null, checkHolds: checksPanelHolds(o.config.mode, o.build), panelUnheld: null };
+    const hooks: WindowHooks = { shownReadings: [], switchSpans: [], streamFrom: { at: null }, transcriptBefore: new Map(), burst: null, checkHolds: checksPanelHolds(o.config.mode, o.build), panelUnheld: null, quiet };
     const started = Date.now();
     const runs = await playWindows(scene, o.config.windows.filter((w) => w.name === 'floor'), hooks);
+    // DL-65: and before its build, which starts the clock `settle` to `stream` are read on, so no wait inside it moves them
+    if (quiet !== null && scene.sampler !== null) await waitQuiet(quiet, 'build', () => quietCores(scene.sampler!.samples, Date.now()), waitBoundMs('build', quiet.spare()));
     await buildLoad(scene, o);
     for (const s of scene.sessions) engineIds.set(s.id, await engineIdOf(scene.page, s.id));
     runs.push(...(await playWindows(scene, o.config.windows.filter((w) => w.name !== 'floor'), hooks)));
@@ -443,7 +512,9 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
           metrics[`loop.p99.${role}`] = { value: Math.max(...own.map((l) => l.loop.p99)), unit: 'ms' };
         }
       }
-      windows[run.name] = { metrics, load: scene.sampler ? cpuVoid(inWindow) : null };
+      // DL-65: a window still loud says what the arm did about it, the take it set aside or why it played none again
+      const setAside = (quiet?.setAside ?? []).filter((x) => x.run.name === run.name).map((x) => x.cores);
+      windows[run.name] = { metrics, load: scene.sampler ? loadVoid(outsideCores(inWindow), { setAside, why: quiet?.why.get(run.name) ?? null }) : null };
     }
     if (probe && hooks.streamFrom.at !== null && readings.stream) {
       // H0 over the run, the host drained: its stream rows by session at its last line, against what each stub wrote
@@ -455,7 +526,9 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
       const drained = probeGaps(lines, hooks.streamFrom.at, linesAt - probeMs, ['engine-host'], probeMs).length === 0; // its lines from the first stream to past the last
       readings.stream = { ...readings.stream, 'h0.unmatched': drained ? h0Unmatched(received, written, sessions.streaming) : null };
     }
-    const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity) };
+    // DL-65: the takes set aside, each with its directives' check, which no verdict reads
+    const retakes: SetAside[] = (quiet?.setAside ?? []).map(({ run, take, cores }) => ({ window: run.name, take, from: run.from, to: run.to, cores, ...(run.streams.length > 0 && { streams: { ...windowStreamCheck(run, run.streams, expected), check: `streams in ${run.name}` } }) }));
+    const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity), ...(quiet !== null && quiet.waits.length > 0 && { waits: quiet.waits }), ...(retakes.length > 0 && { retakes }) };
     result = { arm, host: scene.sampler?.host ?? [], readings };
   } finally {
     leftover = await scene.close();
