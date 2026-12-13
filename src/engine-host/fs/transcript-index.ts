@@ -163,7 +163,7 @@ function columns(capacity: number, from?: Columns): Columns {
   return grown;
 }
 
-function growInt32(column: Int32Array, need: number): Int32Array {
+function growInt32(column: Int32Array<ArrayBuffer>, need: number): Int32Array<ArrayBuffer> {
   if (need <= column.length) return column;
   const grown = new Int32Array(Math.max(need, column.length * 2)).fill(-1);
   grown.set(column);
