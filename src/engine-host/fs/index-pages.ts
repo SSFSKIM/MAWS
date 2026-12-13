@@ -5,9 +5,17 @@
 // form and that parse (B-1). Nothing is cached here (the cache is M2's): every answer reads what it needs.
 //
 // A size placement needs and the index has not measured is measured by materialising: placement is synchronous, so a
-// missing size stops it (`SizeNeeded`), the sizes of a block of occurrences around it are measured and kept (B-6), and
-// placement runs again. The block grows each time, so a window costs a few passes. An answer is cut when its request is
-// taken: the occurrence count it is placed over is fixed then, and its lookups answer as they did at that count.
+// missing size stops it (`SizeNeeded`), a step of sizes is measured and kept (B-6), and placement runs again. A step is
+// what placement will next ask and nothing it will not (acceptance 2: no read begins below the lowest row the answer's
+// placement names): placement is run once more with each unmeasured occurrence sized by an estimate meant to be no
+// smaller than its size, so every walk stops no later than it will with the real sizes, and each unmeasured occurrence
+// it asks for the real placement asks for too. The estimate is the row's whole length and the most any measured event
+// has passed its row's length by (an event's JSON holds what its row says without the row's own fields, plus an
+// envelope of its own: id, time, kind and keys the row has not). An event that passes its row by more than any before it
+// (words it carries from another record or from outside) can make one step read a few rows the walk stops short of; the
+// next measure raises the margin. A step's rows are read in few reads; a window costs a few steps. An answer is cut
+// when its request is taken: the occurrence count it is placed over is fixed then, and its lookups answer as they did at
+// that count.
 import type { SessionEvent } from '@shared/graph/events';
 import { eventBytes, eventUtf8Bytes, type PlacementList, type WindowBudget } from '@shared/graph/history-window';
 import type { EventId, MessageUuid, SessionId } from '@shared/graph/ids';
@@ -38,8 +46,8 @@ class SizeNeeded {
 // Reads are joined across gaps up to this, and each is at most READ_MAX (one row longer than that is read alone)
 const READ_GAP = 64 * 1024;
 const READ_MAX = 8 * 1024 * 1024;
-const FIRST_BLOCK = 64;
-const LAST_BLOCK = 4096;
+// The first margin an event is taken to pass its row's length by, before any is measured: twice a bare event's envelope
+const FIRST_EXCESS = 512;
 
 export interface IndexAnswerOptions {
   budget: WindowBudget;
@@ -49,6 +57,8 @@ export interface IndexAnswerOptions {
 }
 
 export class IndexPages {
+  private excess = FIRST_EXCESS; // the most a measured event's UTF-8 JSON has passed its row's length by
+
   constructor(private readonly source: IndexSource) {}
 
   /**
@@ -60,8 +70,6 @@ export class IndexPages {
     if (this.source.reloading()) return Promise.resolve(NOT_READY);
     const view = this.view(count);
     const memo = new Map<number, SessionEvent>();
-    const forward = (request.before ?? null) === null && request.limit != null && !request.agentId;
-    let block = FIRST_BLOCK;
     const place = (): PlacedAnswer | SizeNeeded => {
       try {
         return placeAnswer(view, request, options);
@@ -79,8 +87,7 @@ export class IndexPages {
     return (async () => {
       let placed = first;
       while (placed instanceof SizeNeeded) {
-        if (!(await this.measure(placed.index, block, forward, count, memo))) return NOT_READY;
-        block = Math.min(block * 2, LAST_BLOCK);
+        if (!(await this.measure(this.step(request, count, options, placed.index), memo))) return NOT_READY;
         placed = place();
       }
       const wanted = [...placed.shown, ...placed.crons];
@@ -96,8 +103,8 @@ export class IndexPages {
     return placeSeam(this.view(count), journal);
   }
 
-  // The index as a placement view of its first `count` occurrences
-  private view(count: number): HistoryView {
+  // The index as a placement view of its first `count` occurrences; an unmeasured size is `unmeasured`'s answer
+  private view(count: number, unmeasured: (p: number, utf8: boolean) => number = (p) => { throw new SizeNeeded(p); }): HistoryView {
     const index = this.source.index;
     const positions = new Map<EventId, number | undefined>();
     const events: PlacementList = { length: count, at: (p) => (p >= 0 && p < count ? index.fields(p) : undefined) };
@@ -109,7 +116,7 @@ export class IndexPages {
       const kept = index.sizesAt(p);
       if (kept !== undefined) return utf8 ? kept.utf8 : kept.json;
       if (index.lostAt(p)) return 0; // B-6: a lost occurrence never measured counts nothing
-      throw new SizeNeeded(p);
+      return unmeasured(p, utf8);
     };
     return {
       events,
@@ -138,18 +145,44 @@ export class IndexPages {
     };
   }
 
-  // Measures and keeps the sizes of a block of occurrences from `at`, backward (or forward, for a first-events read),
-  // skipping those already measured or lost; false when the rows cannot be read now
-  private async measure(at: number, block: number, forward: boolean, count: number, memo: Map<number, SessionEvent>): Promise<boolean> {
+  // The unmeasured occurrences placement will size next, `needed` first among them: placement run with each sized at
+  // its estimate, every one it asks for (an occurrence with no row is measured here and now: its form holds it whole,
+  // nothing is read)
+  private step(request: HistoryRequest, count: number, options: IndexAnswerOptions, needed: number): number[] {
     const index = this.source.index;
-    const positions: number[] = [];
-    const from = forward ? at : Math.max(0, at - block + 1);
-    const to = forward ? Math.min(count, at + block) : at + 1;
-    for (let p = from; p < to; p++) if (index.sizesAt(p) === undefined && !index.lostAt(p)) positions.push(p);
+    const asked = new Set<number>([needed]);
+    const estimate = (p: number, utf8: boolean): number => {
+      const uuid = index.sourceOf(p);
+      if (uuid === null) {
+        const event = index.decode(p, null);
+        index.keepSizes(p, eventBytes(event), eventUtf8Bytes(event));
+        return utf8 ? eventUtf8Bytes(event) : eventBytes(event);
+      }
+      asked.add(p);
+      const row = this.source.rowOf(uuid);
+      return row === undefined ? Infinity : row.length + this.excess;
+    };
+    try {
+      placeAnswer(this.view(count, estimate), request, options);
+    } catch {
+      // the real placement refuses nothing it did not refuse at its first pass; a step of `needed` alone still moves it
+    }
+    return [...asked];
+  }
+
+  // Measures and keeps the sizes of the occurrences at `positions` (those not measured or lost); false when the rows
+  // cannot be read now
+  private async measure(wanted: readonly number[], memo: Map<number, SessionEvent>): Promise<boolean> {
+    const index = this.source.index;
+    const positions = wanted.filter((p) => index.sizesAt(p) === undefined && !index.lostAt(p));
     if (!(await this.materialise(positions, memo))) return false;
     for (const p of positions) {
       const event = memo.get(p);
-      if (event !== undefined) index.keepSizes(p, eventBytes(event), eventUtf8Bytes(event));
+      if (event === undefined) continue;
+      const utf8 = eventUtf8Bytes(event); // no smaller than its JSON's length, which a window counts
+      index.keepSizes(p, eventBytes(event), utf8);
+      const row = this.source.rowOf(index.sourceOf(p)!);
+      if (row !== undefined) this.excess = Math.max(this.excess, utf8 - row.length);
     }
     return true;
   }
