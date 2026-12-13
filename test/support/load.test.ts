@@ -786,11 +786,38 @@ describe('the baseline and the stop rule', () => {
   test('the verdict is the stop rule’s', () => {
     expect(verdict({ a1: 10, a2: 10, b: 8, better: 'lower', baselineSpread: 0, floor: 0.3 })).toEqual({ verdict: 'win', tolerance: 0.3 });
   });
-  test('the baseline is pending until the mini reads it, and gives no spread meanwhile', () => {
-    expect('pending' in LOAD_BASELINE).toBe(true);
-    expect(baselineSpreads(LOAD_BASELINE)).toEqual({});
-    const read = { commit: 'abc1234', runs: ['1', '2', '3'], variant: { sessions: 10, tabs: 5, profile: 1, build: 'harness' as const }, metrics: { 'stream/cpu.renderer': { median: 8, min: 7.5, max: 8.75, unit: 's/min' }, 'stream/h4.prescans': { pending: 'M3' } } };
-    expect(baselineSpreads(read)).toEqual({ 'stream/cpu.renderer': 1.25 });
+  test('baselineSpreads gives max minus min for the filled entries and leaves the pending ones out; a baseline still pending gives none', () => {
+    expect(baselineSpreads({ pending: 'not read yet' })).toEqual({});
+    const read = {
+      commit: 'abc1234',
+      runs: ['1', '2', '3'],
+      variant: { sessions: 10, tabs: 5, profile: 1, build: 'harness' as const },
+      metrics: {
+        'stream/cpu.renderer': { median: 8, min: 7.5, max: 8.75, unit: 's/min' },
+        'cool/mem.maws': { median: 852.6251, min: 763.9532, max: 1057.4067, unit: 'MiB' },
+        'stream/longtasks.ms': { median: 0, min: 0, max: 0, unit: 'ms' },
+        'stream/h4.prescans': { pending: 'M3' },
+      },
+    };
+    expect(baselineSpreads(read)).toEqual({ 'stream/cpu.renderer': 1.25, 'cool/mem.maws': 293.4535, 'stream/longtasks.ms': 0 });
+  });
+  test('the recorded baseline names its commit, three runs and variant; every filled entry is ordered and has the spread it reports', () => {
+    if ('pending' in LOAD_BASELINE) throw new Error('LOAD_BASELINE is still pending');
+    expect(LOAD_BASELINE.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(LOAD_BASELINE.runs).toHaveLength(3);
+    expect(LOAD_BASELINE.variant).toEqual({ sessions: 10, tabs: 5, profile: 1, build: 'harness' });
+    const spreads = baselineSpreads(LOAD_BASELINE);
+    const filled = Object.entries(LOAD_BASELINE.metrics).flatMap(([key, m]) => ('pending' in m ? [] : [[key, m] as const]));
+    expect(filled.length).toBeGreaterThan(0);
+    for (const [key, m] of filled) {
+      expect(m.min, key).toBeLessThanOrEqual(m.median);
+      expect(m.median, key).toBeLessThanOrEqual(m.max);
+      expect(spreads[key], key).toBe(Math.round((m.max - m.min) * 1e4) / 1e4);
+    }
+    expect(Object.keys(spreads).sort()).toEqual(filled.map(([key]) => key).sort());
+    // the metrics the stop rule compares, bar the CPU rows whose cost the probe carries (DL-54), each have a spread
+    for (const key of ['cool/mem.maws', 'cool/mem.engine-host', 'cool/heap.renderer', 'stream/longtasks.count', 'stream/longtasks.ms', 'stream.burst/frame.p95', 'stream/switch.median']) expect(spreads, key).toHaveProperty([key]);
+    expect(LOAD_BASELINE.metrics['stream/cpu.renderer']).toHaveProperty('pending');
   });
 });
 
