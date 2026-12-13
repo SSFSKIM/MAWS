@@ -83,7 +83,9 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       if (order > 0) resetCheckout(checkout);
       // an A/B/A runs no arm with the probe; a single run keeps it (DL-54)
       const probeOff = probeOffReason(config);
-      const quiet = meter === null ? {} : { quiet: { deadline, armsAfter: builds.length - 1 - order, meter: meter.samples } };
+      // the wait before the launch reads the machine from here on: the last arm's close, the reset and a pinned build are
+      // the instrument's own work, not other work (DL-65)
+      const quiet = meter === null ? {} : { quiet: { deadline, armsAfter: builds.length - 1 - order, meter: meter.samples, since: Date.now() } };
       const result = await runArm({ config, order, build: b.build, product: b.product, driver, buildRoot: b.root, ...(probeOff === null ? {} : { probeOff }), root, checkout, pages, out, ...quiet });
       arms.push(result.arm);
       host.push(...result.host);

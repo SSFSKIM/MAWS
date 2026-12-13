@@ -208,6 +208,13 @@ describe('the machine’s other work in bursts (DL-65)', () => {
     expect(quietCores(every5s(Array<number>(12).fill(2)).map((s) => ({ at: s.at, window: s.window, procs: s.procs })), 60_000)).toBeNull(); // no machine reading
   });
 
+  test('before a launch, the reading starts after the instrument’s own work: the last arm’s close, the checkout reset, a pinned build', () => {
+    const ownThenCalm = every5s([...Array<number>(12).fill(7), ...Array<number>(24).fill(2)]); // a minute of the instrument's own work, then calm
+    expect(quietCores(ownThenCalm, 90_000)).toBe(4.5); // read over it, the calm looks loud
+    expect(quietCores(ownThenCalm, 90_000, 60_000)).toBeNull(); // from `since`: not yet a minute
+    expect(quietCores(ownThenCalm, 120_000, 60_000)).toBe(2);
+  });
+
   const clock = () => {
     let t = 0;
     const slept: number[] = [];

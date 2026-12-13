@@ -1176,7 +1176,7 @@ Groups: `e2e:load-counts`, `e2e:load`, `e2e:load-stress`, `e2e:load-ab`, `e2e:lo
       probeOff?: string;   // present: the arm launched with the probe switched off (MAWS_LOAD_PROBE_DIR and MAWS_LOAD_PROBE_MS deleted from its environment), and why: every arm of an A/B/A (DL-54, DL-55)
       validity: { check: string; ok: boolean; detail: string }[];
       windows: Record<string, WindowSummary>;        // by the window names of Design §1
-      waits?: { before: string; take?: number; at: number; ms: number; boundMs: number; cores: number | null; after: number | null; quiet: boolean }[];   // DL-65: each wait for quiet (before `launch`, `build` or a take of a window) when other work was over the limit or the wait ran out
+      waits?: { before: string; take?: number; at: number; ms: number; boundMs: number; cores: number | null; after: number | null; quiet: boolean }[];   // DL-65: each wait for quiet (before `launch`, `build` or a take of a window) in which other work was over the limit
       retakes?: { window: string; take: number; from: number; to: number; cores: number; streams?: { check: string; ok: boolean; detail: string } }[];   // DL-65: each take other work made loud and set aside for a retake; none of its readings count
     }
     export interface WindowSummary {

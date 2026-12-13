@@ -99,13 +99,17 @@ interface Quiet {
   why: Map<string, string>; // a window whose loud take was not played again: why not
 }
 
-/** Waits up to `boundMs` for quiet before `before`, spends what it waited, and keeps the wait when other work was over the limit or it ran out. */
+/**
+ * Waits up to `boundMs` for quiet before `before`, spends what it waited, and keeps the wait when other work was over the
+ * limit in it. A wait for the readings to cover their minute (the meter's first minute after `since`) is spent, not kept:
+ * it is not other work.
+ */
 async function waitQuiet(q: Quiet, before: string, read: () => number | null, boundMs: number, take?: number): Promise<void> {
   if (boundMs <= 0) return;
   const at = Date.now();
   const waited = await waitForQuiet(read, { boundMs, sleep });
   q.spend(waited.ms);
-  if (waited.loud || !waited.quiet) q.waits.push({ before, ...(take === undefined ? {} : { take }), at, ms: waited.ms, boundMs, cores: waited.cores, after: waited.after, quiet: waited.quiet });
+  if (waited.loud) q.waits.push({ before, ...(take === undefined ? {} : { take }), at, ms: waited.ms, boundMs, cores: waited.cores, after: waited.after, quiet: waited.quiet });
 }
 
 // perf-under-load M7, review round 1 (board 951): before the side column hides, each panel surface the scene built is
@@ -403,8 +407,9 @@ export interface ArmInput {
   pages: LoadPages;
   out: string;
   // an A/B/A arm's waits and retakes for the machine's other work (DL-65, waitsForQuiet): the test's deadline, the arms
-  // after this one (each planned at armMinutes), and the machine meter the wait before its launch reads; absent, none
-  quiet?: { deadline: number; armsAfter: number; meter: readonly Sample[] };
+  // after this one (each planned at armMinutes), and the machine meter the wait before its launch reads from `since`, past
+  // the instrument's own work before the arm; absent, none
+  quiet?: { deadline: number; armsAfter: number; meter: readonly Sample[]; since: number };
 }
 
 export interface ArmResult {
@@ -424,7 +429,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     o.quiet === undefined
       ? null
       : { spare: () => spareMs({ deadline: o.quiet!.deadline, armStart, spentMs: spent, armMs: armMinutes(o.config.windows) * 60 * SEC, armsAfter: o.quiet!.armsAfter }), spend: (ms) => void (spent += ms), waits: [], setAside: [], why: new Map() };
-  if (quiet !== null) await waitQuiet(quiet, 'launch', () => quietCores(o.quiet!.meter, Date.now()), waitBoundMs('launch', quiet.spare()));
+  if (quiet !== null) await waitQuiet(quiet, 'launch', () => quietCores(o.quiet!.meter, Date.now(), o.quiet!.since), waitBoundMs('launch', quiet.spare()));
   const scene = await launchScene({ config: o.config, root: o.root, label: `arm-${o.order}`, ...(o.buildRoot === undefined ? {} : { buildRoot: o.buildRoot }), checkout: o.checkout, pages: o.pages, probeMs, ...(o.probeOff !== undefined && { probe: false }), samples: join(o.out, 'samples.jsonl'), arm: o.order });
   let leftover: unknown;
   let result: ArmResult;

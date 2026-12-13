@@ -138,7 +138,7 @@ export interface Arm {
   waits?: QuietWait[]; // present when the arm waited for other work (DL-65)
   retakes?: SetAside[]; // present when the arm set a take aside and played its window again (DL-65)
 }
-/** A wait for the machine's other work to fall under the limit (DL-65), kept when other work was over it or the wait ran out. */
+/** A wait for the machine's other work to fall under the limit (DL-65), kept when other work was over the limit in it. */
 export interface QuietWait {
   before: string; // `launch`, `build`, or the window whose take it preceded
   take?: number; // a window's: 1 for its first take, 2 for its retake
@@ -147,7 +147,7 @@ export interface QuietWait {
   boundMs: number; // how long it could
   cores: number | null; // other work over the last minute when it began (null: not yet a minute of readings)
   after: number | null; // and when it ended
-  quiet: boolean; // false: its bound ran out with other work still over the limit, or unread
+  quiet: boolean; // false: its bound ran out with other work over the limit, or with no reading since
 }
 /** A take other work made loud, set aside for the retake that followed it (DL-65); none of its readings count. */
 export interface SetAside {
@@ -346,9 +346,13 @@ export function spareMs(o: { deadline: number; armStart: number; spentMs: number
  */
 export const waitsForQuiet = (config: Pick<LoadConfig, 'mode' | 'ab'>): boolean => config.mode === 'measured' && config.ab;
 
-/** Other work's cores over the last `spanMs` before `now`; null until the readings cover it (to within two periods). */
-export function quietCores(samples: readonly Sample[], now: number, spanMs = QUIET_SPAN_MS): number | null {
-  const inside = samplesIn(samples, now - spanMs, now)
+/**
+ * Other work's cores over the last `spanMs` before `now`, read from `since` on; null until the readings cover it (to
+ * within two periods). Before a launch the machine meter reads no tree, so `since` starts it after the instrument's own
+ * work (the last arm's close, the checkout's reset, a pinned product's build), which would otherwise read as other work.
+ */
+export function quietCores(samples: readonly Sample[], now: number, since = -Infinity, spanMs = QUIET_SPAN_MS): number | null {
+  const inside = samplesIn(samples, Math.max(since, now - spanMs), now)
     .filter((s) => s.machine !== undefined)
     .sort((x, y) => x.at - y.at);
   if (inside.length < 2 || inside.at(-1)!.at - inside[0]!.at < spanMs - 2 * QUIET_POLL_MS) return null;
