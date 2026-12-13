@@ -39,7 +39,7 @@ import { Bindings } from './bindings';
 import { readContinuation, readConversationPast, storeTranscript } from './continuation';
 import type { FileReader, LastWord } from './chain-follower';
 import { Discovery, mapConcurrent, matchesKnown, SUMMARY_CONCURRENCY, type ListedTranscript, type StoreHooks } from './discovery';
-import { Follow, FsFileReader, QuietFollow, SEAM_READING, SNAPSHOT_WAIT_MS, type FollowOptions, type HistoryPage, type HistoryRequest } from './follow'; // perf-under-load M12: QuietFollow, SEAM_READING
+import { Follow, FsFileReader, QuietFollow, SEAM_READING, SNAPSHOT_WAIT_MS, type FollowOptions, type HistoryPage, type HistoryRequest, type ShadowMode } from './follow'; // perf-under-load M12: QuietFollow, SEAM_READING
 import { HolderRegistry, type HolderDeps } from './holders';
 import { isMissing } from './sidecars';
 import type { StorePaths } from './paths';
@@ -83,6 +83,13 @@ export function followReleaseMsOf(env: Record<string, string | undefined>): numb
   const value = env.MAWS_E2E_FOLLOW_RELEASE_MS;
   return env.MAWS_E2E === '1' && value !== undefined && /^[1-9]\d*$/.test(value) ? Number(value) : undefined;
 }
+// The transcript index's shadow switch (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, B-15): a test
+// launch's history follows answer every read from their index too and count each difference, MAWS_E2E_FOLLOW_SHADOW=1
+// read under MAWS_E2E=1 only. Never a setting: it doubles a follow's memory and adds to its reads, so no measured run sets
+// it and a person's app never does.
+export function followShadowOf(env: Record<string, string | undefined>): boolean {
+  return env.MAWS_E2E === '1' && env.MAWS_E2E_FOLLOW_SHADOW === '1';
+}
 // The least time between two passes a session's agent-file changes drive: a change after a quiet spell is read at once
 // (a followed transcript's next `Agent` tool result looks its child's meta up), and what changes while a pass runs or
 // within this of its end gathers into one more. A workflow writing many agents at once costs a pass per window, and each
@@ -112,6 +119,10 @@ export interface FsServiceOptions {
   window?: WindowBudget; // tests' smaller pages
   tailRungs?: readonly number[]; // tests' smaller tail-first rungs (TAIL_RUNGS)
   releaseMs?: number; // FOLLOW_RELEASE_MS
+  // The transcript index (its spec, Interfaces): `false` builds none (a test's, the bench's); `followShadow` compares every
+  // history read with the index's (B-15: `count` in a test launch, `throw` in a unit test)
+  followIndex?: false;
+  followShadow?: ShadowMode;
   agentRetryMs?: number; // AGENT_RETRY_MS
   log?: (line: string) => void; // P5 O7 M8: the follows' holds and drops (stderr, the host's log, by default)
   activity?: () => void; // P5 Decision Log 273: each change the watcher hears, the reads it starts being the host's work
@@ -239,6 +250,8 @@ export class FsService {
   private readonly window: WindowBudget | undefined;
   private readonly tailRungs: readonly number[] | undefined;
   private readonly releaseMs: number;
+  private readonly followIndex: boolean;
+  private readonly followShadow: ShadowMode | undefined;
   private readonly agentRetryMs: number;
   private interest: InterestSource | null = null; // absent (tests, diagnostics), follows are never released for it
   private interested: ReadonlySet<AppSessionId> = new Set();
@@ -288,6 +301,8 @@ export class FsService {
     this.window = options.window;
     this.tailRungs = options.tailRungs;
     this.releaseMs = options.releaseMs ?? FOLLOW_RELEASE_MS;
+    this.followIndex = options.followIndex !== false;
+    this.followShadow = this.followIndex ? options.followShadow : undefined;
     this.agentRetryMs = options.agentRetryMs ?? AGENT_RETRY_MS;
     this.startScanFallbackMs = options.startScanFallbackMs ?? START_SCAN_FALLBACK_MS;
     this.taskReader = new TaskReader(options.paths);
@@ -1046,9 +1061,11 @@ export class FsService {
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
     };
-    // perf-under-load M12: named apart in a heap snapshot. The transcript index (its spec, M1a): a history follow, the one
-    // quiet follow made here, builds an occurrence table beside its log; nothing reads it yet
-    const follow = quiet ? new QuietFollow({ ...options, index: true }) : new Follow(options);
+    // perf-under-load M12: named apart in a heap snapshot. The transcript index (its spec, M1a and M1b): a history follow,
+    // the one quiet follow made here, builds an occurrence table beside its log, which answers every read; under the
+    // shadow switch each read is answered from the index too and compared, with the index's check on (B-18)
+    const index = this.followIndex && (this.followShadow === undefined ? true : { check: true });
+    const follow = quiet ? new QuietFollow({ ...options, index, ...(this.followShadow && { shadow: this.followShadow }) }) : new Follow(options);
     // perf-under-load M12's Mac diagnostic: how long a session's own follow took to read its transcript through, which is
     // the re-read a switch back to a released session waits on (a read answers once it is done or SNAPSHOT_WAIT_MS passes)
     if (probing() && agent === null) {
