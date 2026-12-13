@@ -111,6 +111,11 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
 
   for (const arm of arms) expect(arm.validity.filter((v) => !v.ok), `arm ${arm.order} (${arm.build}) ran the workload`).toEqual([]);
   if (counted) {
+    // acceptance 13 first, so a counted bound's miss never hides it: the index answered every compared read as the log
+    // did, and the comparison was not an empty one
+    console.log(`load-counts: shadow ${JSON.stringify(shadow)}`);
+    expect.soft(shadow!.counters.shadowDiff, 'the shadow launch counted no difference between the index and the log').toBe(0);
+    expect.soft(shadow!.counters.shadowChecks, 'the shadow launch compared reads').toBeGreaterThan(0);
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
@@ -120,10 +125,6 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     const status = gitStatusCheck(counts[0]!);
     for (const line of status.report) console.log(`load-counts: ${line}`);
     expect(status.misses, 'git status follows what is shown and whether a file event was missed').toEqual([]);
-    // acceptance 13: the index answered every compared read as the log did, and the comparison was not an empty one
-    console.log(`load-counts: shadow ${JSON.stringify(shadow)}`);
-    expect(shadow!.counters.shadowDiff, 'the shadow launch counted no difference between the index and the log').toBe(0);
-    expect(shadow!.counters.shadowChecks, 'the shadow launch compared reads').toBeGreaterThan(0);
   }
 });
 
