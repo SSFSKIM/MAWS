@@ -736,6 +736,7 @@ export class ChainFollower {
   // The transcript index's epoch (its spec, Terms): moved by every reload that swaps the rows, so a page read that began
   // before it knows its rows' byte ranges are another reading's
   private reloads = 0;
+  private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
 
   constructor(
     private readonly reader: FileReader,
@@ -922,8 +923,10 @@ export class ChainFollower {
     return this.reloads;
   }
 
-  get state(): FollowState {
-    return this.phase;
+  // A reload is reading the file again now (IX-17). Not the state: one abandoned leaves it `reloading` while the rows it
+  // would have replaced stand, readable and checked (B-8), until the next sync.
+  get reloading(): boolean {
+    return this.reloadRunning;
   }
 
   // Every event delivered so far, in order, for the snapshot command.
@@ -1010,6 +1013,15 @@ export class ChainFollower {
   // consumer holds — the old state stands, and `sync` retries from a fresh stat. Answers whether it reconciled.
   // W7: a re-fold (`refold`) reconciles the same way, its retraction and a notice naming the contest's end.
   private async reload(stat: { ino: number; size: number }, cause: 'rewrite' | 'refold' = 'rewrite'): Promise<boolean> {
+    this.reloadRunning = true;
+    try {
+      return await this.reloadRows(stat, cause);
+    } finally {
+      this.reloadRunning = false;
+    }
+  }
+
+  private async reloadRows(stat: { ino: number; size: number }, cause: 'rewrite' | 'refold'): Promise<boolean> {
     this.report('reloading');
     const fresh = this.freshCore();
     fresh.ino = stat.ino;

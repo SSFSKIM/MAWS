@@ -145,6 +145,7 @@ export class Follow {
   private readonly utf8Sizes: number[] = []; // P5 O7 M4: each one's UTF-8 bytes and comma, when a bounded read first reads it
   private readonly budget: WindowBudget;
   private index: TranscriptIndex | null;
+  private pages: { index: TranscriptIndex; pages: IndexPages } | null = null; // `pagesOf`'s
   private phase: FollowState = 'backfilling';
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
   private stopped = false;
@@ -187,7 +188,7 @@ export class Follow {
             return; // the watcher's re-summary carries head and tail facts to main
         }
       },
-      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, runs: options.runs, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }), ...(this.index && { index: { add: (event, origin) => this.record(event, origin), endBatch: () => this.index?.endBatch(), reloaded: (same) => this.index?.reloaded(same) } }) }, // through this follow, so a stop lets the index go
+      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, runs: options.runs, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }), ...(this.index && { index: { add: (event, origin) => this.record(event, origin), endBatch: () => this.guarded((index) => index.endBatch()), reloaded: (same) => this.guarded((index) => index.reloaded(same)) } }) }, // through this follow, so a stop lets the index go
     );
     this.started = this.follower.start();
   }
@@ -215,7 +216,7 @@ export class Follow {
   deliver(events: SessionEvent[]): void {
     if (this.stopped || events.length === 0) return;
     for (const event of events) this.record(event, null); // the service's own events have no row (K-4, K-17)
-    this.index?.endBatch();
+    this.guarded((index) => index.endBatch());
     this.send(events);
   }
 
@@ -224,12 +225,20 @@ export class Follow {
   // check it throws to the test instead, unless a test launch's shadow counts it (a shadow whose index was let go has
   // differed, and each answer after says so: `shadowLost`)
   private record(event: SessionEvent, origin: DeliveryOrigin | null): void {
-    if (this.index === null) return;
+    this.guarded((index) => index.add(event, origin));
+  }
+
+  // A call into the index from delivery (an occurrence, a batch's end, B-9's re-pointing at a reload): one that throws
+  // lets the index go (IX-18) unless the check is on outside a test launch's counted shadow
+  private guarded(call: (index: TranscriptIndex) => void): void {
+    const index = this.index;
+    if (index === null) return;
     try {
-      this.index.add(event, origin);
+      call(index);
     } catch (error) {
-      if (this.index.checking && this.options.shadow !== 'count') throw error;
+      if (index.checking && this.options.shadow !== 'count') throw error;
       this.index = null;
+      this.pages = null;
       count('fs.index.dropped');
       console.error(`[fs] transcript index let go: ${error instanceof Error ? error.message : String(error)}`); // a kind, an id or a depth, never text (B-17)
       if (this.options.shadow) count('fs.index.shadowDiff');
@@ -329,16 +338,21 @@ export class Follow {
     };
   }
 
-  // The index's reads, through this follow's reader and its follower's rows
+  // The index's reads, through this follow's reader and its follower's rows: one for the index's life, which learns how
+  // far events pass their rows (its sizing steps)
   private pagesOf(index: TranscriptIndex): IndexPages {
-    return new IndexPages({
-      index,
-      reader: this.options.reader,
-      rowOf: (uuid) => this.follower.rowOf(uuid),
-      epoch: () => this.follower.epoch,
-      reloading: () => this.follower.state === 'reloading',
-      invalidate: () => void this.follower.invalidate(),
-    });
+    if (this.pages?.index !== index) {
+      const pages = new IndexPages({
+        index,
+        reader: this.options.reader,
+        rowOf: (uuid) => this.follower.rowOf(uuid),
+        epoch: () => this.follower.epoch,
+        reloading: () => this.follower.reloading,
+        invalidate: () => void this.follower.invalidate(),
+      });
+      this.pages = { index, pages };
+    }
+    return this.pages.pages;
   }
 
   // The shadow check of one read (Design §9): the index's answer, taken at the same cut, against the log's under the
@@ -429,6 +443,7 @@ export class Follow {
     this.follower.stop(message); // reports `stopped` through the sink before the gate closes
     this.stopped = true;
     this.index = null; // a stopped follow holds nothing (the index's spec, Design §6)
+    this.pages = null;
     this.delivered.length = 0;
     this.positions.clear();
     this.sizes.length = 0;
