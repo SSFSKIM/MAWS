@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { indexBytes, indexReading, readingLines, size } from '../../scripts/index-reading.mjs';
-import { indexReports, ownersReading, readThroughAfter, releasedAfter, type IndexEntry, type ReleaseLine } from './load-release';
+import { indexReports, ownersReading, readThroughs, releasedAfter, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S300 = 'app-300';
 const MIB = 1_048_576;
@@ -29,10 +29,13 @@ function followRelease(o: { quietMiB?: number; withIndexes?: boolean; first?: bo
   ];
   const before = ownersReading({ totalKiB: 600 * 1_024, owners: [owner('QuietFollow', o.quietMiB ?? 520), owner('TranscriptIndex', 25)] }, 41, 20_000, indexReports(lines, 20_000, 41));
   const after = ownersReading({ totalKiB: 200 * 1_024, owners: [owner('Map', 3)] }, 41, 31_000, indexReports(lines, 31_000, 41));
-  const first = o.first === false ? null : readThroughAfter(lines, S300, -Infinity);
+  const throughs = o.first === false ? { first: null, step: null } : readThroughs(lines, S300, 17_000);
   return {
     driver: 'test',
-    firstReadThrough: first === null ? null : { at: first.at, ms: first.ms, pid: first.pid },
+    stepFrom: 18_000,
+    firstReadThrough: throughs.first,
+    stepReadThrough: throughs.step,
+    switchBack: { perSwitch: [{ cycle: 1, kind: 'after-footprint-wait', readThroughMs: 1_800 }, { cycle: 3, kind: 'ordinary', readThroughMs: 1_750 }] },
     releases: [{ cycle: 1, afterUnshownS: 21, pid: 41, kept: releasedAfter(lines, S300, 0)!.kept }, { cycle: 2, afterUnshownS: 22, pid: 41, kept: releasedAfter(lines, S300, 20_000)!.kept }],
     owners: { cycle: 2, before, after, invalid: null },
   };
@@ -47,7 +50,9 @@ describe("the index reading from followRelease.json", () => {
     expect(reading.ratio).toBeCloseTo(s / MIB / (520 - s / MIB), 9);
     expect(reading.snapshot).toEqual({ requestedAt: 20_000, lineAt: 20_400, pid: 41 });
     expect(reading.indexes.map((e) => [e.session, e.summed])).toEqual([[S300, true], ['app-100', true], ['app-x', false]]);
-    expect(reading.firstReadThrough).toEqual({ at: 100, ms: 1_950, pid: 41 }); // the launch's first, not the switch's
+    expect(reading.firstReadThrough).toEqual({ at: 100, ms: 1_950, pid: 41, beforeStep: true }); // the launch's first, while it was built
+    expect(reading.stepReadThrough).toEqual({ at: 18_000, ms: 1_700, pid: 41 }); // the step's own
+    expect(reading.switches).toEqual([{ cycle: 1, kind: 'after-footprint-wait', readThroughMs: 1_800 }, { cycle: 3, kind: 'ordinary', readThroughMs: 1_750 }]);
     expect(reading.kept.map((k) => [k.cycle, k.kept?.dormant])).toEqual([[1, false], [2, false]]);
     expect(reading.notes).toEqual([]);
   });
@@ -61,7 +66,10 @@ describe("the index reading from followRelease.json", () => {
       '  index app-100 (history, following): 200000 rows, 300000 occurrences, 0 lost; rows 30.00 MiB, occurrences 12.00 MiB, literal 2.00 MiB, dictionaries 11.0 KiB, resolver 10.00 MiB; total 54.01 MiB',
       '  index app-x (events, following, not in S): 200000 rows, 300000 occurrences, 0 lost; rows 50.00 MiB, occurrences 12.00 MiB, literal 2.00 MiB, dictionaries 11.0 KiB, resolver 10.00 MiB; total 74.01 MiB',
       'TranscriptIndex owners row: 25.0 MiB, 1 objects',
-      'firstReadThrough.ms: 1950 (pid 41)',
+      "  (not a check of S: the rows term is the follower's skeletons, held by ChainFollower, outside this row)",
+      'firstReadThrough.ms: 1950 (pid 41, begun before the step, while the launch was built: contended)',
+      'stepReadThrough.ms: 1700 (pid 41)',
+      'switchBack.perSwitch[].readThroughMs: 1800 (cycle 1, after-footprint-wait), 1750 (cycle 3, ordinary)',
       '  release, cycle 1: kept 124.01 MiB (200000 rows, 300000 occurrences, 0 lost), stopped',
       '  release, cycle 2: kept 124.01 MiB (200000 rows, 300000 occurrences, 0 lost), stopped',
     ]);
@@ -69,8 +77,8 @@ describe("the index reading from followRelease.json", () => {
 
   test('a missing figure is unread and says why, never zero', () => {
     const none = indexReading(followRelease({ withIndexes: false, first: false }));
-    expect(none).toMatchObject({ Q: 520, S: null, ratio: null, snapshot: null, indexes: [], firstReadThrough: null });
-    expect(none.notes).toEqual(['owners.before carries no indexes: the engine host wrote no indexes line field at the snapshot', "firstReadThrough is absent: no read-through of the session was on the engine host's lines"]);
+    expect(none).toMatchObject({ Q: 520, S: null, ratio: null, snapshot: null, indexes: [], firstReadThrough: null, stepReadThrough: null });
+    expect(none.notes).toEqual(['owners.before carries no indexes: the engine host wrote no indexes line field at the snapshot', "firstReadThrough is absent: no read-through of the session was on the engine host's lines", "stepReadThrough is absent: the step's own read-through is not in the file"]);
     const over = indexReading(followRelease({ quietMiB: 150 }));
     expect(over.ratio).toBeNull();
     expect(over.notes).toEqual(['Q (150 MiB) is not above S (178.02 MiB): the reports overstate what the follows hold (B-16)']);

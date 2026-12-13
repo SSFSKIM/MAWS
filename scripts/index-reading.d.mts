@@ -10,7 +10,9 @@ export interface IndexReading {
   snapshot: { requestedAt: number; lineAt: number; pid: number } | null;
   indexes: (IndexEntry & { total: number; summed: boolean })[];
   transcriptIndex: { name: string; listed: boolean; objects: number | null; retainedMiB: number | null; belowMiB?: number | null } | null;
-  firstReadThrough: { at: number; ms: number; pid: number } | null;
+  firstReadThrough: { at: number; ms: number; pid: number; beforeStep?: boolean } | null;
+  stepReadThrough: { at: number; ms: number; pid: number } | null;
+  switches: { cycle: number; kind: string; readThroughMs: number }[];
   kept: { cycle: number; kept: (IndexReportEntry & { dormant: boolean }) | null }[];
   notes: string[];
 }

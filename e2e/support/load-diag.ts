@@ -48,7 +48,8 @@
 //               and the engine host's heap owners before and after the second, `QuietFollow` and `Follow` as rows of their
 //               own, both snapshots from that host. A cycle whose engine host changed pid (a restart) is invalid and says so.
 //               For the transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, §10): the
-//               session's first read-through in the launch (`firstReadThrough`, U-2's absolute time), the report of the
+//               session's first read-through in the launch (`firstReadThrough`, with whether it began before the step,
+//               while the launch was built) and the step's own (`stepReadThrough`), U-2's absolute time, the report of the
 //               index each release let go (`releases[].kept`), and beside each owners reading the indexes alive at its
 //               snapshot (`indexes`), which the packing rule's S is summed from; `node scripts/index-reading.mjs
 //               followRelease.json` prints that reading
@@ -80,7 +81,7 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { FOLLOW_CLASSES, footprintAround, indexReports, ownersHostChange, ownersReading, readThroughAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { FOLLOW_CLASSES, footprintAround, indexReports, ownersHostChange, ownersReading, readThroughAfter, readThroughs, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
@@ -489,14 +490,18 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   // the probe's own lines leaves the run, so the reading is all in this file)
   const lines = hostLines();
   const ownersSide = (o: Awaited<ReturnType<typeof ownersWithPid>>) => ownersReading(o.owners, o.pid, o.requestedAt, indexReports(lines, o.requestedAt, o.pid));
-  const first = readThroughAfter(lines, longest.id, -Infinity);
+  // the launch's first read-through (`beforeStep`: begun while the launch was built, many sessions resuming at once, so
+  // contended) apart from the step's own, which it waited on with nothing else asked of the host
+  const throughs = readThroughs(lines, longest.id, stepFrom - SEC);
   const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome });
   write('followRelease', {
     unit: 'ms; MiB; index reports in bytes',
     session: 'resumed, 300 MiB transcript, live',
     graceMs: DIAG_FOLLOW_RELEASE_MS,
     bundleNames,
-    firstReadThrough: first === null ? null : { at: first.at, ms: first.ms, pid: first.pid },
+    stepFrom,
+    firstReadThrough: throughs.first,
+    stepReadThrough: throughs.step,
     releases,
     counted, // every session's, over the whole step
     // the switch back to live and the follow's read-through, by the kind of cycle each closed and never pooled; `reads` are

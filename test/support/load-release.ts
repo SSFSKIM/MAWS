@@ -79,6 +79,21 @@ export function releasedAfter(lines: readonly ReleaseLine[], session: string, si
 }
 
 /**
+ * The session's read-throughs a reading of the first read needs told apart (the transcript index's spec, U-2): `first`,
+ * the earliest in the launch, which `beforeStep` says began before `stepSince` (while the launch was built, many
+ * sessions resuming at once, so a contended read); and `step`, the first that began at or after `stepSince`, the read
+ * the step itself waited on with nothing else asked of the host. Each null when the lines hold none.
+ */
+export function readThroughs(lines: readonly ReleaseLine[], session: string, stepSince: number) {
+  const first = readThroughAfter(lines, session, -Infinity);
+  const step = readThroughAfter(lines, session, stepSince);
+  return {
+    first: first === null ? null : { at: first.at, ms: first.ms, pid: first.pid, beforeStep: first.at < stepSince },
+    step: step === null ? null : { at: step.at, ms: step.ms, pid: step.pid },
+  };
+}
+
+/**
  * The live indexes at a heap snapshot requested at `at`: the `indexes` field of the engine host's first line at or after
  * `at` (of host `pid`, when given). The probe writes its line and then serves the requests it finds
  * (src/shared/perf/load-probe.ts `tick`), so with no other request holding it that is the line written just before the

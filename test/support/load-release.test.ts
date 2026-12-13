@@ -3,7 +3,7 @@
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, ownersReading, ownersHostChange, readThroughAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
+import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, ownersReading, ownersHostChange, readThroughAfter, readThroughs, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -32,6 +32,13 @@ describe("the engine host's release entries", () => {
 
   test('the first read-through of the session in the launch is the earliest quiet one', () => {
     expect(readThroughAfter(lines, S, -Infinity)).toEqual({ session: S, quiet: true, at: 1_500, ms: 300, pid: 41 });
+  });
+
+  test("the launch's first read-through, said to be before the step or not, apart from the step's own", () => {
+    expect(readThroughs(lines, S, 9_000)).toEqual({ first: { at: 1_500, ms: 300, pid: 41, beforeStep: true }, step: { at: 11_050, ms: 6_100, pid: 41 } });
+    expect(readThroughs(lines, S, 1_000)).toEqual({ first: { at: 1_500, ms: 300, pid: 41, beforeStep: false }, step: { at: 1_500, ms: 300, pid: 41 } }); // the step's read was the first
+    expect(readThroughs(lines, S, 20_000)).toEqual({ first: { at: 1_500, ms: 300, pid: 41, beforeStep: true }, step: null });
+    expect(readThroughs(lines, 'none', 0)).toEqual({ first: null, step: null });
   });
 
   test("the session's quiet read-through started at or after a moment", () => {

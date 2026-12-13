@@ -7,7 +7,9 @@
 //   ratio  S ÷ (Q − S): what the indexes hold against what the logs beside them hold, at a head where a history follow
 //          still holds both
 //   each index alive at that snapshot, with its five terms; the `TranscriptIndex` owners row beside them
-//   firstReadThrough.ms, the session's first read-through in the launch (U-2's absolute time)
+//   the session's read-throughs, U-2's absolute time: the launch's first (`firstReadThrough`, said when it began before
+//   the step, while the launch was built and so contended), the step's own (`stepReadThrough`), and each switch's
+//   (`switchBack.perSwitch[].readThroughMs`, a whole read with the index on at this head)
 //   each release's kept index report (releases[].kept)
 //
 // It reads nothing but that file, prints names and sizes only, and asserts nothing: the readings are the spec author's.
@@ -55,6 +57,9 @@ export function indexReading(followRelease) {
   const transcriptIndex = row('TranscriptIndex');
   const first = followRelease.firstReadThrough ?? null;
   if (first === null) notes.push('firstReadThrough is absent: no read-through of the session was on the engine host\'s lines');
+  const step = followRelease.stepReadThrough ?? null;
+  if (step === null) notes.push('stepReadThrough is absent: the step\'s own read-through is not in the file');
+  const switches = (followRelease.switchBack?.perSwitch ?? []).map((s) => ({ cycle: s.cycle, kind: s.kind, readThroughMs: s.readThroughMs }));
   return {
     Q,
     S,
@@ -63,6 +68,8 @@ export function indexReading(followRelease) {
     indexes,
     transcriptIndex,
     firstReadThrough: first,
+    stepReadThrough: step,
+    switches,
     kept: (followRelease.releases ?? []).map((r) => ({ cycle: r.cycle, kept: r.kept ?? null })),
     notes,
   };
@@ -82,8 +89,13 @@ export function readingLines(reading) {
   }
   const t = reading.transcriptIndex;
   out.push(`TranscriptIndex owners row: ${t === null ? 'absent' : t.listed ? `${t.retainedMiB.toFixed(1)} MiB, ${t.objects} objects` : `not listed (below ${t.belowMiB} MiB)`}`);
+  out.push('  (not a check of S: the rows term is the follower\'s skeletons, held by ChainFollower, outside this row)');
   const first = reading.firstReadThrough;
-  out.push(`firstReadThrough.ms: ${first === null ? 'unread' : `${first.ms} (pid ${first.pid})`}`);
+  const when = first === null || first.beforeStep === undefined ? '' : first.beforeStep ? ', begun before the step, while the launch was built: contended' : ', the step\'s own';
+  out.push(`firstReadThrough.ms: ${first === null ? 'unread' : `${first.ms} (pid ${first.pid}${when})`}`);
+  const step = reading.stepReadThrough;
+  out.push(`stepReadThrough.ms: ${step === null ? 'unread' : `${step.ms} (pid ${step.pid})`}`);
+  out.push(`switchBack.perSwitch[].readThroughMs: ${reading.switches.length === 0 ? 'unread' : reading.switches.map((s) => `${s.readThroughMs} (cycle ${s.cycle}, ${s.kind})`).join(', ')}`);
   for (const { cycle, kept } of reading.kept) out.push(`  release, cycle ${cycle}: ${kept === null ? 'no index' : `kept ${size(indexBytes(kept.bytes))} (${kept.rows} rows, ${kept.occurrences} occurrences, ${kept.lost} lost), ${kept.dormant ? 'dormant' : 'stopped'}`}`);
   for (const note of reading.notes) out.push(`note: ${note}`);
   return out;
