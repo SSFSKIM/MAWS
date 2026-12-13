@@ -1,0 +1,99 @@
+// scripts/index-reading.mjs (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, M1c; §8's packing rule, U-2):
+// the reading printed from a followRelease.json, built here as e2e/support/load-diag.ts builds one, from the engine
+// host's probe lines through load-release.ts, so the writer and the reader are held to one shape.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, test } from 'vitest';
+import { indexBytes, indexReading, readingLines, size } from '../../scripts/index-reading.mjs';
+import { indexReports, ownersReading, readThroughAfter, releasedAfter, type IndexEntry, type ReleaseLine } from './load-release';
+
+const S300 = 'app-300';
+const MIB = 1_048_576;
+const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
+const bytes = (rows: number) => ({ rows: rows * MIB, occurrences: 12 * MIB, literal: 2 * MIB, dictionaries: 11_264, resolver: 10 * MIB });
+const entry = (session: string, role: IndexEntry['role'], rowsMiB: number): IndexEntry => ({ session, role, state: 'following', rows: 200_000, occurrences: 300_000, lost: 0, bytes: bytes(rowsMiB) });
+const owner = (name: string, retainedMiB: number) => ({ name, count: 1, selfKiB: 1, retainedKiB: retainedMiB * 1_024 });
+
+// a followRelease.json's index fields, as followRelease writes them from these lines and owners
+function followRelease(o: { quietMiB?: number; withIndexes?: boolean; first?: boolean } = {}) {
+  const kept = { rows: 200_000, occurrences: 300_000, lost: 0, bytes: bytes(100), dormant: false };
+  const lines: ReleaseLine[] = [
+    line(500, { backfills: [{ session: S300, quiet: true, at: 100, ms: 1_950 }] }),
+    line(9_000, { releases: [{ session: S300, quiet: true, at: 8_900, kept }] }),
+    line(19_000, { backfills: [{ session: S300, quiet: true, at: 18_000, ms: 1_700 }] }),
+    line(20_400, o.withIndexes === false ? {} : { indexes: [entry(S300, 'history', 100), entry('app-100', 'history', 30), entry('app-x', 'events', 50)] }),
+    line(30_000, { releases: [{ session: S300, quiet: true, at: 29_900, kept }] }),
+    line(31_200, { indexes: [] }),
+  ];
+  const before = ownersReading({ totalKiB: 600 * 1_024, owners: [owner('QuietFollow', o.quietMiB ?? 520), owner('TranscriptIndex', 25)] }, 41, 20_000, indexReports(lines, 20_000, 41));
+  const after = ownersReading({ totalKiB: 200 * 1_024, owners: [owner('Map', 3)] }, 41, 31_000, indexReports(lines, 31_000, 41));
+  const first = o.first === false ? null : readThroughAfter(lines, S300, -Infinity);
+  return {
+    driver: 'test',
+    firstReadThrough: first === null ? null : { at: first.at, ms: first.ms, pid: first.pid },
+    releases: [{ cycle: 1, afterUnshownS: 21, pid: 41, kept: releasedAfter(lines, S300, 0)!.kept }, { cycle: 2, afterUnshownS: 22, pid: 41, kept: releasedAfter(lines, S300, 20_000)!.kept }],
+    owners: { cycle: 2, before, after, invalid: null },
+  };
+}
+
+describe("the index reading from followRelease.json", () => {
+  test('Q is the QuietFollow row at owners.before; S sums the history indexes at its snapshot; the ratio is S ÷ (Q − S)', () => {
+    const reading = indexReading(followRelease());
+    const s = indexBytes(bytes(100)) + indexBytes(bytes(30)); // the events follow's index is not a history follow's
+    expect(reading.Q).toBe(520);
+    expect(reading.S).toBe(s);
+    expect(reading.ratio).toBeCloseTo(s / MIB / (520 - s / MIB), 9);
+    expect(reading.snapshot).toEqual({ requestedAt: 20_000, lineAt: 20_400, pid: 41 });
+    expect(reading.indexes.map((e) => [e.session, e.summed])).toEqual([[S300, true], ['app-100', true], ['app-x', false]]);
+    expect(reading.firstReadThrough).toEqual({ at: 100, ms: 1_950, pid: 41 }); // the launch's first, not the switch's
+    expect(reading.kept.map((k) => [k.cycle, k.kept?.dormant])).toEqual([[1, false], [2, false]]);
+    expect(reading.notes).toEqual([]);
+  });
+
+  test('prints each figure, each index with its five terms, the TranscriptIndex row and each release', () => {
+    expect(readingLines(indexReading(followRelease()))).toEqual([
+      'Q  QuietFollow at owners.before: 520.0 MiB',
+      "S  history indexes at that snapshot: 178.02 MiB over 2, from the engine host's line 0.4 s after the snapshot was asked for",
+      'ratio S ÷ (Q − S): 0.521',
+      '  index app-300 (history, following): 200000 rows, 300000 occurrences, 0 lost; rows 100.00 MiB, occurrences 12.00 MiB, literal 2.00 MiB, dictionaries 11.0 KiB, resolver 10.00 MiB; total 124.01 MiB',
+      '  index app-100 (history, following): 200000 rows, 300000 occurrences, 0 lost; rows 30.00 MiB, occurrences 12.00 MiB, literal 2.00 MiB, dictionaries 11.0 KiB, resolver 10.00 MiB; total 54.01 MiB',
+      '  index app-x (events, following, not in S): 200000 rows, 300000 occurrences, 0 lost; rows 50.00 MiB, occurrences 12.00 MiB, literal 2.00 MiB, dictionaries 11.0 KiB, resolver 10.00 MiB; total 74.01 MiB',
+      'TranscriptIndex owners row: 25.0 MiB, 1 objects',
+      'firstReadThrough.ms: 1950 (pid 41)',
+      '  release, cycle 1: kept 124.01 MiB (200000 rows, 300000 occurrences, 0 lost), stopped',
+      '  release, cycle 2: kept 124.01 MiB (200000 rows, 300000 occurrences, 0 lost), stopped',
+    ]);
+  });
+
+  test('a missing figure is unread and says why, never zero', () => {
+    const none = indexReading(followRelease({ withIndexes: false, first: false }));
+    expect(none).toMatchObject({ Q: 520, S: null, ratio: null, snapshot: null, indexes: [], firstReadThrough: null });
+    expect(none.notes).toEqual(['owners.before carries no indexes: the engine host wrote no indexes line field at the snapshot', "firstReadThrough is absent: no read-through of the session was on the engine host's lines"]);
+    const over = indexReading(followRelease({ quietMiB: 150 }));
+    expect(over.ratio).toBeNull();
+    expect(over.notes).toEqual(['Q (150 MiB) is not above S (178.02 MiB): the reports overstate what the follows hold (B-16)']);
+    expect(() => indexReading({ driver: 'test' })).toThrow('not a followRelease.json');
+  });
+
+  test('sizes read as MiB to two places, KiB below a MiB', () => {
+    expect(size(3 * MIB + MIB / 2)).toBe('3.50 MiB');
+    expect(size(11_264)).toBe('11.0 KiB');
+  });
+
+  test('the command prints the reading of a downloaded file, and refuses anything else', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'index-reading-'));
+    try {
+      const file = join(dir, 'followRelease.json');
+      writeFileSync(file, JSON.stringify(followRelease()));
+      const script = join(__dirname, '../../scripts/index-reading.mjs');
+      expect(execFileSync(process.execPath, [script, file], { encoding: 'utf8' })).toBe(`${readingLines(indexReading(followRelease())).join('\n')}\n`);
+      writeFileSync(file, '{}');
+      const refused = spawnSync(process.execPath, [script, file], { encoding: 'utf8' });
+      expect([refused.status, refused.stdout, refused.stderr]).toEqual([2, '', 'index-reading: no owners reading: not a followRelease.json\n']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

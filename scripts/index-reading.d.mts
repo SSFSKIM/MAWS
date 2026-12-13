@@ -1,0 +1,18 @@
+// The types of scripts/index-reading.mjs, for test/support/index-reading.test.ts (the transcript index's M1c reading).
+import type { IndexBytes, IndexEntry, IndexReportEntry } from '../test/support/load-release';
+
+export function indexBytes(bytes: IndexBytes): number;
+export function size(bytes: number): string;
+export interface IndexReading {
+  Q: number | null; // MiB
+  S: number | null; // bytes
+  ratio: number | null;
+  snapshot: { requestedAt: number; lineAt: number; pid: number } | null;
+  indexes: (IndexEntry & { total: number; summed: boolean })[];
+  transcriptIndex: { name: string; listed: boolean; objects: number | null; retainedMiB: number | null; belowMiB?: number | null } | null;
+  firstReadThrough: { at: number; ms: number; pid: number } | null;
+  kept: { cycle: number; kept: (IndexReportEntry & { dormant: boolean }) | null }[];
+  notes: string[];
+}
+export function indexReading(followRelease: unknown): IndexReading;
+export function readingLines(reading: IndexReading): string[];
