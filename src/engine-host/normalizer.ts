@@ -97,6 +97,11 @@ export interface NormalizerState {
   // (pass3/p2-c3-subagent-ask), so the server's call names one of them by its `claudecode/toolUseId`. Never pruned: a
   // handful per launch.
   subagentMawsUses: Set<ToolUseId>;
+  // doperpowers #852: subagent descriptions/types (keyed by agentId and spawn toolUseId) and in-flight subagent
+  // message-tool calls, so live headless launches emit `notice.posted` with `relayed` when the call succeeds (the
+  // engine writes `to-human.relayed` to the transcript file without emitting a stream-json system frame).
+  subagentMeta?: Map<string, { from: string; agentType: string | null }>;
+  pendingSubagentMessages?: Map<ToolUseId, { text: string; agentId: AgentId | null; parentToolUseId: ParentToolUseId | null }>;
   // P4-R7z: the main lane's last message call in the open turn (its text), and whether the to-human plugin answered the
   // step after it in place of a request (a final message): the turn's result then reads the made-up answer, and the
   // turn's reply is the message
@@ -182,6 +187,8 @@ export class Normalizer {
       trustNotice: { held: null, settled: false }, // C10
       openAsks: new Set(), // E1
       subagentMawsUses: new Set(), // P2-C3
+      subagentMeta: new Map(), // doperpowers #852
+      pendingSubagentMessages: new Map(), // doperpowers #852
       lastMessage: { text: null, final: false }, // P4-R7z
       reseeded: new Set(), // P5 O16 M3
       reseededMessages: new Set(), // P5 O16 M3 fix wave 1
@@ -264,6 +271,21 @@ export class Normalizer {
           const mapping = mapSystemFrame(system, this.tasks);
           for (const payload of mapping.payloads) {
             const at = { parentToolUseId: lane, agentId: agentId ?? mapping.agentId };
+            if (payload.kind === 'subagent.started') {
+              const meta = (this.state.subagentMeta ??= new Map());
+              const prev = payload.toolUseId !== null ? meta.get(payload.toolUseId) : undefined;
+              const entry = {
+                from: payload.description || prev?.from || 'a subagent',
+                agentType: payload.subagentType ?? prev?.agentType ?? null,
+              };
+              meta.set(payload.taskId, entry);
+              if (payload.toolUseId !== null) {
+                meta.set(payload.toolUseId, entry);
+                if (!this.state.toolUseToAgent.has(payload.toolUseId)) {
+                  this.state.toolUseToAgent.set(payload.toolUseId, payload.taskId as unknown as AgentId);
+                }
+              }
+            }
             // the question sheet's C5, M5 (§Y): the session's state while a ring written to an idle session waits for its
             // admission is held with it, so a ring the tool drops moves no phase
             if (lane === null && payload.kind === 'session.state' && this.ringHolds()) this.state.sheet.open!.held.push({ payload, attribution: at });
@@ -474,9 +496,31 @@ export class Normalizer {
       // `boundary.retraction`.
       out.emit({ kind: 'assistant.block.complete', messageUuid, apiMessageId, blockIndex, block, model: frame.message.model, supersedes, aborted: (frame as { aborted?: unknown }).aborted === true, userMessageUuids, ...(apiError && { isApiErrorMessage: true }), ...(typeof frame.error === 'string' && { error: frame.error }), ...(block.type === 'thinking' && thinkingDurationMs !== undefined && { thinkingDurationMs }) }, attribution);
       if (block.type === 'tool_use') {
-        out.emit({ kind: 'tool.use', toolUseId: String(block.id) as ToolUseId, toolName: String(block.name), input: block.input, apiMessageId, messageUuid }, attribution);
-        if (attribution.parentToolUseId !== null && String(block.name).startsWith(MAWS_TOOL_PREFIX)) this.state.subagentMawsUses.add(String(block.id) as ToolUseId); // P2-C3
-        if (attribution.parentToolUseId === null && isMessageTool(block.name)) this.state.lastMessage = { text: messageCallText(block.input), final: false }; // P4-R7z
+        const toolUseId = String(block.id) as ToolUseId;
+        const toolName = String(block.name);
+        out.emit({ kind: 'tool.use', toolUseId, toolName, input: block.input, apiMessageId, messageUuid }, attribution);
+        if (attribution.parentToolUseId === null && (toolName === 'Agent' || toolName === 'Task') && typeof block.input === 'object' && block.input !== null) {
+          const inp = block.input as { description?: unknown; subagent_type?: unknown };
+          if (typeof inp.description === 'string' && inp.description.trim() !== '') {
+            (this.state.subagentMeta ??= new Map()).set(toolUseId, {
+              from: inp.description.trim(),
+              agentType: typeof inp.subagent_type === 'string' && inp.subagent_type.trim() !== '' ? inp.subagent_type.trim() : null,
+            });
+          }
+        }
+        if (attribution.parentToolUseId !== null && toolName.startsWith(MAWS_TOOL_PREFIX)) this.state.subagentMawsUses.add(toolUseId); // P2-C3
+        if (attribution.parentToolUseId === null && attribution.agentId === null && isMessageTool(toolName)) {
+          this.state.lastMessage = { text: messageCallText(block.input), final: false }; // P4-R7z
+        } else if ((attribution.parentToolUseId !== null || attribution.agentId !== null) && isMessageTool(toolName)) {
+          const text = messageCallText(block.input);
+          if (text !== null && text.trim() !== '') {
+            (this.state.pendingSubagentMessages ??= new Map()).set(toolUseId, {
+              text,
+              agentId: attribution.agentId,
+              parentToolUseId: attribution.parentToolUseId,
+            });
+          }
+        }
       }
     }
   }
@@ -501,6 +545,26 @@ export class Normalizer {
           spillPath: spillPathOf(frame.tool_use_result, blockContent), denial: denial === 'unknown' ? null : denial,
           safeguard: this.state.safeguards.get(toolUseId) ?? 'not_evaluated', messageUuid: (frame.uuid ?? null) as MessageUuid | null,
         }, attribution);
+        const pendingRelayed = this.state.pendingSubagentMessages?.get(toolUseId);
+        if (pendingRelayed !== undefined) {
+          this.state.pendingSubagentMessages!.delete(toolUseId);
+          if (block.is_error !== true) {
+            const resolvedAgentId = pendingRelayed.agentId ?? attribution.agentId ?? (pendingRelayed.parentToolUseId !== null ? (this.state.toolUseToAgent.get(pendingRelayed.parentToolUseId as unknown as ToolUseId) ?? null) : null);
+            const meta = (resolvedAgentId !== null ? this.state.subagentMeta?.get(resolvedAgentId) : undefined) ?? (pendingRelayed.parentToolUseId !== null ? this.state.subagentMeta?.get(pendingRelayed.parentToolUseId) : undefined);
+            const from = meta?.from ?? 'a subagent';
+            const agentType = meta?.agentType ?? null;
+            out.emit(
+              {
+                kind: 'notice.posted',
+                level: 'info',
+                text: pendingRelayed.text,
+                key: 'to-human.relayed',
+                relayed: { messageUuid: (toolUseId as unknown as MessageUuid), from, agentId: resolvedAgentId, agentType },
+              },
+              { parentToolUseId: null, agentId: null },
+            );
+          }
+        }
       }
       return;
     }
@@ -905,6 +969,29 @@ export class Normalizer {
       case 'notice': {
         const level = meta.level === 'info' || meta.level === 'notice' || meta.level === 'suggestion' ? meta.level : 'warning';
         out.emit({ kind: 'notice.posted', level, text: stringOrNull(meta.text) ?? '', key: stringOrNull(meta.key) }, main);
+        return;
+      }
+      case 'to_human_reply': {
+        const messageUuid = stringOrNull(meta.messageUuid) as MessageUuid | null;
+        const to = stringOrNull(meta.to);
+        const text = stringOrNull(meta.text);
+        if (messageUuid !== null && to !== null && text !== null) {
+          out.emit(
+            {
+              kind: 'notice.posted',
+              level: 'info',
+              text,
+              key: 'to-human.reply',
+              subagentReply: {
+                messageUuid,
+                to,
+                agentId: stringOrNull(meta.agentId) as AgentId | null,
+                replyTo: stringOrNull(meta.replyTo),
+              },
+            },
+            main,
+          );
+        }
         return;
       }
       case 'sheet_ring': // the question sheet's C5 (§V, §Y): the uuid of the ring the next `out` row writes

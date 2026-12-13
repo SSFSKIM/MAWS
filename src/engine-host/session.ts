@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'; // P5 O16 M3
 import { serialize } from 'node:v8'; // P5 O15 M2b (§L)
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, MessageUuid, RequestId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId, MessageUuid, RequestId } from '@shared/graph/ids';
 import { HANDOVER_REINIT_FAILED, type AutoModeRefusalCode, type ExitCause, type PermissionMode } from '@shared/graph/enums';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { Effort, LaunchSpec } from '@shared/engine/launch-spec';
@@ -23,6 +23,7 @@ import type { RelayHealth } from '@shared/engine/relay-health';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { legacyRouteOf, type ObservedRoute } from '@shared/engine/route'; // P5 O7 M9
 import type { SurfaceAnswer } from '@shared/engine/surface'; // R2
+import { parseRelayedRecord, parseReplyRecord } from '@shared/owner/relayed'; // doperpowers issue 852
 import { HookCallbackRequestSchema, ReloadPluginsResponseSchema, type GetStatusResponse, type InterruptResponse, type McpStatusResponse, type ReloadPluginsResponse } from '@shared/wire/control';
 import type { ControlRequestFrame } from '@shared/wire/frames';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
@@ -858,6 +859,15 @@ export class EngineSession {
         this.freeze();
       }
       verdict();
+    }
+  }
+
+  /** Records a live owner reply to a subagent's relayed message in the journal so the live transcript draws it at once. */
+  recordToHumanReply(reply: { messageUuid: MessageUuid; to: string; agentId: AgentId; replyTo: string; text: string }): void {
+    try {
+      this.record('meta', { event: 'to_human_reply', ...reply });
+    } catch (error) {
+      this.log(`to_human_reply not journaled: ${messageOf(error)}`);
     }
   }
 
@@ -2011,7 +2021,9 @@ export class EngineSession {
       this.log(`the gap's transcript does not hold message ${after}; nothing is reseeded`);
       return false;
     }
-    const rows = records.slice(from + 1).filter((r) => (r.type === 'user' || r.type === 'assistant') && r.isSidechain !== true && typeof r.uuid === 'string');
+    const rows = records
+      .slice(from + 1)
+      .filter((r) => (((r.type === 'user' || r.type === 'assistant') && r.isSidechain !== true) || parseRelayedRecord(r) !== null || parseReplyRecord(r) !== null) && typeof r.uuid === 'string');
     if (rows.length > 0) this.record('meta', { event: 'transcript_reseed', rows }); // its row moves lastMessageUuid (noteMessage)
     return true;
   }

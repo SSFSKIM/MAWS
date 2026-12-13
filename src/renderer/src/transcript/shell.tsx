@@ -4,12 +4,15 @@
 // actions already route links to `layout.openExternal`. Called once from `App.tsx`; a later registration (C8c's
 // `openFile`) wins over this one.
 import { useEffect } from 'react';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import type { SessionPhase } from '@shared/ipc/schema/session';
 import type { EngineSessionStatus } from '@shared/engine/status'; // UX wave U3b, landing 2
+import { hostHasThisWire } from '@shared/sessions/host-wire'; // doperpowers issue 852
 import type { Slots } from '../app/slots';
 import { machineFor } from '../ipc/machine';
 import { registerSlot } from '../app/slots';
+import { useHosts } from '../stores/hosts'; // doperpowers issue 852
+import { useLaneA } from '../stores/lane-a'; // doperpowers issue 852
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
@@ -24,6 +27,8 @@ import { connectTranscriptKeys } from './keys'; // UX wave U3b, landing 2 (M7)
 import { registerAction } from '../keymap/actions-runtime';
 // P2-C end
 // UX wave U2b (M2): the view's switch and Mark all read, the two actions of the to-human view
+import { heldWords, sessionControls } from '../session/controls/controls-for'; // doperpowers issue 852
+import { SUBAGENT_MESSAGE } from '../owner/view/copy'; // doperpowers issue 852
 import { markAllRead } from '../owner/report/answering';
 import { toggleView } from '../owner/view/Switch';
 
@@ -63,13 +68,51 @@ export const runningLaunchOf = (status: EngineSessionStatus | undefined): string
   !status || status.process === 'exiting' || status.process === 'exited' ? null : status.launchId;
 export const useRunningLaunch = (appSessionId: AppSessionId): string | null => useSessions((state) => runningLaunchOf(state.engine.get(appSessionId)));
 
+// doperpowers issue 852: inline `[ reply ]` on a subagent's relayed message in the transcript, reusing Lane B's direct
+// `tell` control (which records `maws-tell.reply` and journals `to_human_reply` on hosts running this build's wire;
+// older hosts and terminal-driven Lane A sessions omit `[ reply ]` so replies are never silently dropped from the transcript).
+const subscribeSubagentReply = (listener: () => void): (() => void) => {
+  const offSessions = useSessions.subscribe(listener);
+  const offLaneA = useLaneA.subscribe(listener);
+  const offHosts = useHosts.subscribe(listener);
+  return () => {
+    offSessions();
+    offLaneA();
+    offHosts();
+  };
+};
+const isSubagentReplyAvailable = (appSessionId: AppSessionId): boolean => {
+  if (!hostHasThisWire(useHosts.getState().supervisor)) return false;
+  const controls = sessionControls(appSessionId);
+  return controls !== null && controls.turn() === null && controls.capability('tell').available;
+};
+const sendSubagentReply = async (
+  appSessionId: AppSessionId,
+  agentId: AgentId,
+  text: string,
+  reply: { to: string; replyTo: string },
+): Promise<{ ok: true } | { ok: false; message: string }> => {
+  if (!hostHasThisWire(useHosts.getState().supervisor)) return { ok: false, message: SUBAGENT_MESSAGE.replyUnknown };
+  const controls = sessionControls(appSessionId);
+  if (controls === null || controls.turn() !== null) return { ok: false, message: heldWords(appSessionId) };
+  const result = await controls.tell(agentId, text, reply);
+  if (result.state === 'done') return { ok: true };
+  if (result.state === 'refused' && result.code !== 'timeout') return { ok: false, message: result.message };
+  return { ok: false, message: SUBAGENT_MESSAGE.replyUnknown };
+};
+
 export function connectTranscript(): () => void {
   registerSlot('transcript', ShellTranscript);
   const offReport = registerAction('transcript.toggleReport', toggleView); // P2-C (2026-10-09); UX wave U2b: the view's switch
   const offMarkAll = registerAction('transcript.markAllRead', markAllRead); // UX wave U2b
   // UX wave U3b (Interfaces §D): an answer's "Fork from here" is U9's own two names and decides nothing itself; landing 2
   // (Interfaces §P): Edit above a compaction reads the session's running launch from the sessions store
-  const offActions = registerTranscriptActions({ openFile: openFileInTab, forkFrom: { useUnavailable: useForkUnavailable, run: forkInPlace }, useRunningLaunch });
+  const offActions = registerTranscriptActions({
+    openFile: openFileInTab,
+    forkFrom: { useUnavailable: useForkUnavailable, run: forkInPlace },
+    useRunningLaunch,
+    replyToSubagent: { subscribe: subscribeSubagentReply, isAvailable: isSubagentReplyAvailable, send: sendSubagentReply },
+  });
   const offCompacting = connectCompacting(); // UX wave U3b (M4): whether a session compacts, for its row and its hover card
   const offKeys = connectTranscriptKeys(); // UX wave U3b, landing 2 (M7): the five keys' handlers
   return () => {

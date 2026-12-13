@@ -7,11 +7,29 @@ import { readTellAnswer, TELL_AGENT_ID, TELL_TOOL, tellText, type TellAnswer } f
 import { mcpCall } from './controls';
 import { ControlCancelled, ControlError, ControlTimeout, type ControlClient } from './rpc';
 
-export async function tellAgent(client: ControlClient, agentId: string, text: string, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<TellAnswer> {
+export interface TellReplyMeta {
+  to: string;
+  replyTo: string;
+  id?: string;
+}
+
+export async function tellAgent(
+  client: ControlClient,
+  agentId: string,
+  text: string,
+  opts: { signal?: AbortSignal; timeoutMs?: number; reply?: TellReplyMeta } = {},
+): Promise<TellAnswer> {
   if (!TELL_AGENT_ID.test(agentId)) return { delivered: false, reason: `${agentId} is not the id of an agent of this session` };
   let answer: Awaited<ReturnType<typeof mcpCall>>;
   try {
-    answer = await mcpCall(client, { tool: TELL_TOOL, arguments: { agent: agentId, text: tellText(text) }, check_permissions: true }, opts);
+    const args: Record<string, unknown> = { agent: agentId, text: tellText(text) };
+    if (opts.reply !== undefined) {
+      args.to = opts.reply.to;
+      args.replyTo = opts.reply.replyTo;
+      args.rawText = text;
+      if (opts.reply.id !== undefined) args.id = opts.reply.id;
+    }
+    answer = await mcpCall(client, { tool: TELL_TOOL, arguments: args, check_permissions: true }, opts);
   } catch (error) {
     if (!(error instanceof ControlError) || error instanceof ControlTimeout || error instanceof ControlCancelled) throw error;
     const read = readTellAnswer(error.message);

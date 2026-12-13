@@ -166,6 +166,10 @@ export const RowSchema = z.discriminatedUnion('kind', [
   }),
   // E4c end
   z.strictObject({ ...base, kind: z.literal('browser_activity'), toolUseId: nullable(z.string()), appSessionId: z.string(), tabId: z.string(), activity: BrowserActivitySchema }), // E13
-  z.strictObject({ ...base, kind: z.literal('to_human'), toolUseId: z.string(), text: z.string().min(1), pending: z.boolean() }), // P4-R7
+  z.strictObject({
+    ...base, kind: z.literal('to_human'), toolUseId: nullable(z.string()), text: z.string().min(1), pending: z.boolean(),
+    relayed: z.strictObject({ messageUuid: z.string(), from: z.string(), agentId: nullable(z.string()), agentType: nullable(z.string()) }).optional(),
+    reply: z.strictObject({ messageUuid: z.string(), to: z.string(), agentId: nullable(z.string()), replyTo: nullable(z.string()) }).optional(),
+  }), // P4-R7; doperpowers issue 852
   z.strictObject({ ...base, kind: z.literal('activity'), activity: z.literal('compacting'), since: z.string() }), // UX wave U3b (decision 17)
 ]);

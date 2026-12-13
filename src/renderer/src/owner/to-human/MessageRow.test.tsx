@@ -1,6 +1,6 @@
 import type { SessionEvent } from '@shared/graph/events';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { useTranscriptStore } from '../../stores/transcript';
 import { rowId, turnId } from '../../transcript/model/keys';
 import type { Row } from '../../transcript/model/rows';
@@ -108,5 +108,181 @@ describe('a message tool’s call in a mounted transcript', () => {
     await waitFor(() => expect(spans()).toEqual(['● messageStage 1 is done.', '● messageBoth stages ran.']));
     expect(document.querySelectorAll('[data-kind="cell"]')).toHaveLength(0); // the work folded: the command's cell is out of view
     expect(document.querySelector('[data-owner-card]')).toBeNull();
+  });
+});
+
+describe('subagent relayed messages and replies (doperpowers issue 852)', () => {
+  const RELAYED: Extract<Row, { kind: 'to_human' }> = {
+    id: rowId.toHumanRelayed(uuid('rel-1')),
+    turnId: turnId.ofMessage(uuid('u1')),
+    at: '2026-12-13T10:00:00.000Z',
+    kind: 'to_human',
+    toolUseId: null,
+    text: 'Found **2** issues.',
+    pending: false,
+    relayed: { messageUuid: uuid('rel-1'), from: 'Review diff', agentId: 'agent-1' as never, agentType: 'reviewer' },
+  };
+  const REPLY: Extract<Row, { kind: 'to_human' }> = {
+    id: rowId.toHumanReply(uuid('rep-1')),
+    turnId: null,
+    at: '2026-12-13T10:00:05.000Z',
+    kind: 'to_human',
+    toolUseId: null,
+    text: 'Fix issue 1 first.',
+    pending: false,
+    reply: { messageUuid: uuid('rep-1'), to: 'Review diff', agentId: 'agent-1' as never, replyTo: 'rel-1' },
+  };
+
+  const NO_SUB = () => () => {};
+
+  it('draws a relayed message with sender header and inline reply composer that sends via replyToSubagent', async () => {
+    const send = vi.fn(async () => ({ ok: true as const }));
+    const value: TranscriptContextValue = {
+      storeKey: KEY,
+      variant: 'session',
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => true, send } },
+      rewind: null,
+      renderRequest: null,
+      disclosures: new Disclosures(),
+      idPrefix: 't',
+    };
+    const { container } = render(
+      <TranscriptProvider value={value}>
+        <ToHumanMessageRow row={RELAYED} />
+      </TranscriptProvider>,
+    );
+    expect(container.querySelector('.owner-message-label')?.textContent).toBe('● message · from subagent “Review diff”');
+    expect(container.querySelector('.owner-message-ink [data-streamdown="strong"]')?.textContent).toBe('2');
+
+    const replyBtn = screen.getByRole('button', { name: 'reply' });
+    fireEvent.click(replyBtn);
+    const input = screen.getByRole('textbox', { name: 'Reply to subagent “Review diff”' });
+    fireEvent.change(input, { target: { value: 'Fix issue 1 first.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalledWith(KEY, 'agent-1', 'Fix issue 1 first.', { to: 'Review diff', replyTo: 'rel-1' }));
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+  });
+
+  it('keeps the draft and shows the refusal error when replyToSubagent fails', async () => {
+    const send = vi.fn(async () => ({ ok: false as const, message: 'Agent was stopped.' }));
+    const value: TranscriptContextValue = {
+      storeKey: KEY,
+      variant: 'session',
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => true, send } },
+      rewind: null,
+      renderRequest: null,
+      disclosures: new Disclosures(),
+      idPrefix: 't',
+    };
+    render(
+      <TranscriptProvider value={value}>
+        <ToHumanMessageRow row={RELAYED} />
+      </TranscriptProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+    const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'Still here?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Agent was stopped.'));
+    expect(input.value).toBe('Still here?');
+  });
+
+  it('hides the reply button when unavailable, read-only, or missing agentId, and draws reply rows', () => {
+    const value: TranscriptContextValue = {
+      storeKey: KEY,
+      variant: 'session',
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => false, send: vi.fn() } },
+      rewind: null,
+      renderRequest: null,
+      disclosures: new Disclosures(),
+      idPrefix: 't',
+    };
+    const { container } = render(
+      <TranscriptProvider value={value}>
+        <ToHumanMessageRow row={RELAYED} />
+        <ToHumanMessageRow row={REPLY} />
+      </TranscriptProvider>,
+    );
+    expect(screen.queryByRole('button', { name: 'reply' })).toBeNull();
+    expect(container.querySelector('.owner-message-reply-label')?.textContent).toBe('↳ you · replied to subagent “Review diff”');
+    expect(container.querySelector('[data-to-human-reply="rep-1"]')?.textContent).toContain('Fix issue 1 first.');
+  });
+
+  it('keeps pending sending state across remounts and does not reopen a closed composer on completion', async () => {
+    let finish!: (result: { ok: true }) => void;
+    const send = vi.fn(() => new Promise<{ ok: true }>((resolve) => { finish = resolve; }));
+    const disclosures = new Disclosures();
+    const value: TranscriptContextValue = {
+      storeKey: KEY,
+      variant: 'session',
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => true, send } },
+      rewind: null,
+      renderRequest: null,
+      disclosures,
+      idPrefix: 't',
+    };
+    render(
+      <TranscriptProvider value={value}>
+        <ToHumanMessageRow row={RELAYED} />
+      </TranscriptProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ship it.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(send).toHaveBeenCalledTimes(1);
+
+    // Close and reopen while in flight: Send remains disabled so it cannot double-send
+    fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Close again, then resolve: composer stays closed (does not toggle back open)
+    fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    await act(async () => {
+      finish({ ok: true });
+    });
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('focuses the textarea when opened by click, but does not steal focus on a virtualized remount', () => {
+    const disclosures = new Disclosures();
+    const value: TranscriptContextValue = {
+      storeKey: KEY,
+      variant: 'session',
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => true, send: vi.fn() } },
+      rewind: null,
+      renderRequest: null,
+      disclosures,
+      idPrefix: 't',
+    };
+    const other = document.createElement('input');
+    document.body.appendChild(other);
+    try {
+      const first = render(
+        <TranscriptProvider value={value}>
+          <ToHumanMessageRow row={RELAYED} />
+        </TranscriptProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Reply to subagent “Review diff”' }));
+
+      // Simulate scrolling out (unmount), user focusing another input, then scrolling back (remount)
+      first.unmount();
+      other.focus();
+      expect(document.activeElement).toBe(other);
+      render(
+        <TranscriptProvider value={value}>
+          <ToHumanMessageRow row={RELAYED} />
+        </TranscriptProvider>,
+      );
+      expect(screen.getByRole('textbox', { name: 'Reply to subagent “Review diff”' })).toBeTruthy();
+      expect(document.activeElement).toBe(other);
+    } finally {
+      other.remove();
+    }
   });
 });

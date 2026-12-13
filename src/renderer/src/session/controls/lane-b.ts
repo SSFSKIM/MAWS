@@ -232,11 +232,11 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
     compact: async (instructions) => controlResultOf(await client.invoke('session.send', { appSessionId, content: instructions ? neutraliseGrant(`/compact ${instructions}`) : '/compact' })),
     stopAgent: () => refusedHere('stop-agent'),
-    tell: async (agentId, text) => {
+    tell: async (agentId, text, reply) => {
       const tellable = capability('tell');
       if (!tellable.available) return { state: 'refused', code: 'unsupported', message: tellable.reason };
       // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-      const result = await client.invoke('session.tellAgent', { appSessionId, agentId: agentId as AgentId, text: neutraliseGrant(text) });
+      const result = await client.invoke('session.tellAgent', { appSessionId, agentId: agentId as AgentId, text: neutraliseGrant(text), ...(reply !== undefined && { reply }) });
       if (!result.ok) return { state: 'refused', code: result.error.code, message: result.error.message };
       return result.value.delivered ? { state: 'done' } : { state: 'refused', code: 'refused', message: result.value.reason };
     },

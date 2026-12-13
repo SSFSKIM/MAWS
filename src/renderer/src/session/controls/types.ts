@@ -37,7 +37,7 @@ export interface SessionControls {
   command(name: string, args: string): Promise<ControlResult>; // lane A only: a bridge slash route
   compact(instructions?: string): Promise<ControlResult>; // lane B: today's `/compact` send; lane A: the op
   stopAgent(agentId: string): Promise<ControlResult>;
-  tell(agentId: string, text: string): Promise<ControlResult>;
+  tell(agentId: string, text: string, reply?: { to: string; replyTo: string }): Promise<ControlResult>;
   stopTask(taskId: string): Promise<ControlResult>;
   // P5 O9 M5, the two members lane A needs that lane B never produces. The turn of a session another process runs, as
   // that process reports it (lane A: the bridge's main loop); null where C3's status is the session's own turn (lane B),

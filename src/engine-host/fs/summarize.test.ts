@@ -778,4 +778,15 @@ describe('what the window says needs the person (#1047)', () => {
       marks,
     });
   });
+
+  it('picks up a subagent to-human.relayed row as lastAssistantText (doperpowers #852)', () => {
+    const relayed = row('rel-1', {
+      type: 'system',
+      subtype: 'informational',
+      level: 'info',
+      content: 'From subagent "Audit auth":\n\nAudit finished: zero issues.',
+      pluginRow: { plugin: 'to-human', name: 'to-human.relayed', data: { from: 'Audit auth', agentId: 'a-1' } },
+    });
+    expect(of(prompt('p1', 'Start audit.'), relayed).lastAssistantText).toBe('From subagent "Audit auth":');
+  });
 });

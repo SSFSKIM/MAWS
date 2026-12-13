@@ -9,10 +9,10 @@
 // so `message` stands in the column of `● message`'s word, over the body (`MessageLabel`, `messageLabelNode`, and
 // `.owner-message-bullet` in `view.css`); the body keeps the transcript's own line spacing (no rule of `view.css`
 // spaces its lines or blocks; the prose's own do).
-import { createContext, useContext } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import type { Element } from 'hast';
 import { Markdown } from '../../transcript/view/markdown/Markdown';
-import { MESSAGE } from './copy';
+import { MESSAGE, SUBAGENT_MESSAGE } from './copy';
 import './view.css';
 
 // The label's words: the bullet before the first message of a text block and before a message-tool call (the engine
@@ -48,6 +48,41 @@ export function MessageView({ text }: { text: string }) {
     <div className="transcript-answer">
       <div className="owner-message-ink">
         <MessageLabel first />
+        <Markdown markdown={text} live={false} />
+      </div>
+    </div>
+  );
+}
+
+/** doperpowers issue 852: a subagent's relayed message (`● message · from subagent “<from>”`), with optional inline reply UI. */
+export function RelayedMessageView({ from, text, action, footer }: { from: string; text: string; action?: ReactNode; footer?: ReactNode }) {
+  return (
+    <div className="transcript-answer">
+      <div className="owner-message-ink">
+        <div className="owner-message-label-row">
+          <div className="owner-message-label">
+            <span className="owner-message-bullet">{MESSAGE.bullet}</span>
+            {MESSAGE.label}
+            <span className="owner-message-from">{SUBAGENT_MESSAGE.from(from)}</span>
+          </div>
+          {action}
+        </div>
+        <Markdown markdown={text} live={false} />
+        {footer}
+      </div>
+    </div>
+  );
+}
+
+/** doperpowers issue 852: the human's reply to a subagent's relayed message (`↳ you · replied to subagent “<to>”`). */
+export function SubagentReplyView({ to, text }: { to: string; text: string }) {
+  return (
+    <div className="transcript-answer">
+      <div className="owner-message-ink">
+        <div className="owner-message-reply-label">
+          <span className="owner-message-bullet">{SUBAGENT_MESSAGE.replyBullet}</span>
+          {SUBAGENT_MESSAGE.repliedTo(to)}
+        </div>
         <Markdown markdown={text} live={false} />
       </div>
     </div>

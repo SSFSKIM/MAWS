@@ -869,13 +869,16 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       case 'error.raised':
         items.push({ kind: 'row', row: { id: rowId.error(event.id), turnId: turn.id, at: event.at, kind: 'error', severity: 'error', text: event.message, attempt: null, scope: event.scope, lostAttentionCount: null } });
         break;
-      case 'notice.posted':
-        if (isHistoryGap(event)) items.push({ kind: 'row', row: gapRow(event, turn.id) }); // P5 O7 M2
+      case 'notice.posted': {
+        const toHuman = relayedOrReplyRow(event, turn.id);
+        if (toHuman !== null) items.push({ kind: 'row', row: toHuman });
+        else if (isHistoryGap(event)) items.push({ kind: 'row', row: gapRow(event, turn.id) }); // P5 O7 M2
         else if (!supersededByHookRow(event)) {
           const advised = advisedCall(event); // UX wave U1c (Design 1, ruling F6)
           items.push(advised === null ? { kind: 'row', row: noticeRow(event, event.text, turn.id) } : { kind: 'advisory', toolUseId: advised, row: noticeRow(event, event.text, turn.id) });
         }
         break;
+      }
       case 'plugin.log':
       case 'plugin.load_issue':
         items.push({ kind: 'row', row: pluginRow(event, turn.id) });
@@ -1037,7 +1040,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   // P4-R7: a message tool's call is a call too, so a text before it is the turn's commentary, as before any call
   // UX wave U3: a notice that arrived among the work counts as an inbound message does
   const WORK_ROWS = new Set<Row['kind']>(['subagent', 'agent_message', 'notice', 'question', 'sheet' /* the question sheet's C3 M5 */, 'plan', 'request_slot', 'error', 'ask', 'delivery' /* E1: calls, as a question is */, 'agent_list' /* E7 */, 'artifact' /* E2 */, 'browser_action' /* E4c */, 'to_human' /* P4-R7 */]);
-  const isWork = (item: (typeof resolved)[number]) => item.kind === 'cell' || (item.kind === 'row' && WORK_ROWS.has(item.row.kind) && !(item.row.kind === 'error' && (item.row.severity === 'notice' || item.row.scope === 'plugin')) && !olderHostEnds.has(item.row.id));
+  const isWork = (item: (typeof resolved)[number]) => item.kind === 'cell' || (item.kind === 'row' && WORK_ROWS.has(item.row.kind) && !(item.row.kind === 'to_human' && item.row.toolUseId === null) && !(item.row.kind === 'error' && (item.row.severity === 'notice' || item.row.scope === 'plugin')) && !olderHostEnds.has(item.row.id));
   const lastWork = stream.map(isWork).lastIndexOf(true);
   // W1: one stream in event order. The rows that stay in view when the work area folds (isPersistentRow: a prompt the
   // engine took into this turn, at its delivery position; a hook that got in the way; the answer; a boundary; a slash
@@ -1927,6 +1930,36 @@ const supersededByHookRow = (event: Event<'notice.posted'>) => event.key === 'st
 const ADVISORY_KEY = 'permission_denied:';
 const advisedCall = (event: Event<'notice.posted'>): ToolUseId | null => (event.key?.startsWith(ADVISORY_KEY) ? (event.key.slice(ADVISORY_KEY.length) as ToolUseId) : null);
 
+// doperpowers issue 852: a subagent's relayed message (`to-human.relayed`) or a human reply to one (`to-human.reply` /
+// `maws-tell.reply`), carried on `notice.posted` so the wire stays additive.
+function relayedOrReplyRow(event: Event<'notice.posted'>, turnId: TurnId | null): RowOf<'to_human'> | null {
+  if (event.relayed !== undefined) {
+    return {
+      id: rowId.toHumanRelayed(event.relayed.messageUuid),
+      turnId,
+      at: event.at,
+      kind: 'to_human',
+      toolUseId: null,
+      text: event.text,
+      pending: false,
+      relayed: event.relayed,
+    };
+  }
+  if (event.subagentReply !== undefined) {
+    return {
+      id: rowId.toHumanReply(event.subagentReply.messageUuid),
+      turnId,
+      at: event.at,
+      kind: 'to_human',
+      toolUseId: null,
+      text: event.text,
+      pending: false,
+      reply: event.subagentReply,
+    };
+  }
+  return null;
+}
+
 // P5 O7 M2: the gap bar, where the transcript's source put its event (model/gap.ts).
 function gapRow(event: Event<'notice.posted'>, turnId: TurnId | null): RowOf<'gap'> {
   return { id: rowId.error(event.id), turnId, at: event.at, kind: 'gap', text: event.text };
@@ -2025,10 +2058,13 @@ function looseRows(state: TranscriptState, events: SessionEvent[], after: TurnId
       case 'error.raised':
         rows.push({ id: rowId.error(event.id), turnId: null, at: event.at, kind: 'error', severity: 'error', text: event.message, attempt: null, scope: event.scope, lostAttentionCount: null });
         break;
-      case 'notice.posted':
-        if (isHistoryGap(event)) rows.push(gapRow(event, null)); // P5 O7 M2
+      case 'notice.posted': {
+        const toHuman = relayedOrReplyRow(event, null);
+        if (toHuman !== null) rows.push(toHuman);
+        else if (isHistoryGap(event)) rows.push(gapRow(event, null)); // P5 O7 M2
         else if (!supersededByHookRow(event)) rows.push(noticeRow(event, event.text, null));
         break;
+      }
       case 'plugin.log':
       case 'plugin.load_issue':
         rows.push(pluginRow(event, null));

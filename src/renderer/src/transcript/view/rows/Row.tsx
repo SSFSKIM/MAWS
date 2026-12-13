@@ -75,7 +75,7 @@ export function body(row: Row) {
     case 'browser_action': return <SurfaceCallRow row={row}><BrowserActionRow row={row} /></SurfaceCallRow>; // E4c; UX wave U2b (§E): asks ToolUse
     case 'browser_activity': return row.toolUseId === null ? <BrowserActivityRow row={row} /> : <SurfaceFollower row={row}><BrowserActivityRow row={row} /></SurfaceFollower>; // E13; UX wave U2b (point 24): under a call, drawn while its call's row is
     case 'record_fold': return <RecordFold row={row} />; // UX wave U2b: placed by the mirror
-    case 'to_human': return <SurfaceCallRow row={row}><ToHumanMessageRow row={row} /></SurfaceCallRow>; // P4-R7: a message tool's message; UX wave U2b (§E): asks ToolUse
+    case 'to_human': return row.toolUseId === null ? <ToHumanMessageRow row={row} /> : <SurfaceCallRow row={row}><ToHumanMessageRow row={row} /></SurfaceCallRow>; // P4-R7: a message tool's message; UX wave U2b (§E): asks ToolUse; doperpowers issue 852: relayed/reply rows have no ToolUse call
     case 'activity': return <ActivityRow row={row} />; // UX wave U3b (M4): placed by the view at the drawn list's end
   }
 }

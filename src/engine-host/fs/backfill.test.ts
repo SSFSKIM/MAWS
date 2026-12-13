@@ -1236,3 +1236,73 @@ describe('a grant a sminos bridge carried to a terminal session, from the file (
     ]);
   });
 });
+
+describe('backfill: subagent relayed messages and replies (doperpowers #852)', () => {
+  it('maps to-human.relayed, to-human.reply, and maws-tell.reply informational rows to notice.posted', () => {
+    const events = mapAll([
+      rec({
+        type: 'system',
+        subtype: 'informational',
+        level: 'info',
+        uuid: 'rel-1',
+        parentUuid: null,
+        timestamp: at(0),
+        content: 'Found two failing specs.',
+        pluginRow: {
+          plugin: 'to-human',
+          name: 'to-human.relayed',
+          data: { from: 'Run test suite', agentId: 'a-1', type: 'Explore' },
+        },
+      }),
+      rec({
+        type: 'system',
+        subtype: 'informational',
+        level: 'info',
+        uuid: 'rep-1',
+        parentUuid: 'rel-1',
+        timestamp: at(1),
+        content: 'Rerun with verbose logs.',
+        pluginRow: {
+          plugin: 'to-human',
+          name: 'to-human.reply',
+          data: { to: 'Run test suite', agentId: 'a-1', replyTo: 'rel-1' },
+        },
+      }),
+      rec({
+        type: 'system',
+        subtype: 'informational',
+        level: 'info',
+        uuid: 'rep-2-disk',
+        parentUuid: 'rep-1',
+        timestamp: at(2),
+        content: 'Also check edge case 3.',
+        pluginRow: {
+          plugin: 'maws-tell',
+          name: 'maws-tell.reply',
+          data: { id: 'rep-2', to: 'Run test suite', agentId: 'a-1', replyTo: 'rel-1' },
+        },
+      }),
+    ]);
+    const notices = only(events, 'notice.posted');
+    expect(notices).toMatchObject([
+      {
+        kind: 'notice.posted',
+        text: 'Found two failing specs.',
+        key: 'to-human.relayed',
+        relayed: { messageUuid: 'rel-1', from: 'Run test suite', agentId: 'a-1', agentType: 'Explore' },
+      },
+      {
+        kind: 'notice.posted',
+        text: 'Rerun with verbose logs.',
+        key: 'to-human.reply',
+        subagentReply: { messageUuid: 'rep-1', to: 'Run test suite', agentId: 'a-1', replyTo: 'rel-1' },
+      },
+      {
+        kind: 'notice.posted',
+        text: 'Also check edge case 3.',
+        key: 'to-human.reply',
+        subagentReply: { messageUuid: 'rep-2', to: 'Run test suite', agentId: 'a-1', replyTo: 'rel-1' },
+      },
+    ]);
+  });
+});

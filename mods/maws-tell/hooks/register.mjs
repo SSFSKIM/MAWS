@@ -22,7 +22,18 @@ export const register = (on) => {
       await $.tool.register({
         name: 'tell',
         description: 'MAWS sends a message the person wrote to one of this session\'s agents.',
-        inputSchema: { type: 'object', properties: { agent: { type: 'string' }, text: { type: 'string' } }, required: ['agent', 'text'] },
+        inputSchema: {
+          type: 'object',
+          properties: {
+            agent: { type: 'string' },
+            text: { type: 'string' },
+            to: { type: 'string' },
+            replyTo: { type: 'string' },
+            rawText: { type: 'string' },
+            id: { type: 'string' },
+          },
+          required: ['agent', 'text'],
+        },
       });
     } catch (error) {
       $.ui.log(`maws-tell: the tool was not registered: ${String(error)}`, { to: 'debug' });
@@ -35,6 +46,21 @@ export const register = (on) => {
     if (!fromHost(e.tool_use_id)) return { deny: `${NOT_HOST}only MAWS calls this tool` };
     if (typeof e.agent !== 'string' || !AGENT_ID.test(e.agent) || typeof e.text !== 'string' || e.text.trim() === '') return { deny: `${REFUSED}an agent's id and the text are needed` };
     const sent = await $.session.send({ to: { agentId: e.agent }, text: e.text });
-    return sent.isDelivered ? { result: 'delivered' } : { deny: `${REFUSED}${sent.reason}` };
+    if (!sent.isDelivered) return { deny: `${REFUSED}${sent.reason}` };
+    if (typeof e.to === 'string' && e.to.trim() !== '' && typeof e.replyTo === 'string' && e.replyTo.trim() !== '' && typeof e.rawText === 'string' && e.rawText.trim() !== '') {
+      try {
+        await $.session.append({
+          message: {
+            type: 'system',
+            name: 'maws-tell.reply',
+            content: [{ type: 'text', text: `You replied to subagent "${e.to}":\n\n${e.rawText}` }],
+            data: { to: e.to, agentId: e.agent, replyTo: e.replyTo, ...(typeof e.id === 'string' && e.id.trim() !== '' ? { id: e.id } : {}) },
+          },
+        });
+      } catch (error) {
+        $.ui.log(`maws-tell: the reply notice was not kept: ${String(error)}`, { to: 'debug' });
+      }
+    }
+    return { result: 'delivered' };
   });
 };

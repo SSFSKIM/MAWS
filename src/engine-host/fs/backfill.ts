@@ -20,6 +20,7 @@ import { localCommandText } from '@shared/engine/engine-markers';
 import { isBridgeRow, isMirrorLine } from '@shared/engine/sminos-delivery';
 import { notificationText, taskNotificationBlocks, type TaskNotificationBlock } from '@shared/engine/task-notification';
 import { isMadeUpFinalAnswer } from '@shared/owner/message-call';
+import { parseRelayedRecord, parseReplyRecord } from '@shared/owner/relayed';
 import { INTERRUPT_CUT, parseInterruptCut } from '@shared/lane-a/interrupt-cut';
 
 // The three engine strings that name a spilled result (SPEC 12.12 and 20.10); the structured field wins when present.
@@ -951,6 +952,33 @@ function systemEvents(record: TranscriptRecord, arrivals: Arrival[], afterAppend
       return;
     }
     case 'informational': {
+      // doperpowers #852: a subagent's relayed message (`to-human.relayed`) or the owner's reply (`to-human.reply` / `maws-tell.reply`).
+      const relayed = parseRelayedRecord(record);
+      if (relayed !== null) {
+        const uuid = (record.uuid ?? base().id) as MessageUuid;
+        events.push({
+          ...base(),
+          kind: 'notice.posted',
+          level: 'info',
+          text: relayed.text,
+          key: 'to-human.relayed',
+          relayed: { messageUuid: uuid, from: relayed.from, agentId: relayed.agentId, agentType: relayed.agentType },
+        });
+        return;
+      }
+      const reply = parseReplyRecord(record);
+      if (reply !== null) {
+        const uuid = (reply.id ?? record.uuid ?? base().id) as MessageUuid;
+        events.push({
+          ...base(),
+          kind: 'notice.posted',
+          level: 'info',
+          text: reply.text,
+          key: 'to-human.reply',
+          subagentReply: { messageUuid: uuid, to: reply.to, agentId: reply.agentId, replyTo: reply.replyTo },
+        });
+        return;
+      }
       // the question sheet's C5, M5 (§Y): the tool's drop of a ring is no notice; the file names the outcome so
       if (isRingDrop((record.promptSubmitEnding as { ending?: unknown } | undefined)?.ending)) return;
       // UX wave U3 (UC-2, rule 5): the bridge's mirror of a delivery it appended is that delivery's second carrier

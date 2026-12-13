@@ -287,7 +287,14 @@ export const SessionEventSchema = z.discriminatedUnion('kind', [
     phase: z.enum(['attempting', 'reconnected', 'failed']), attempt: z.number(), maxAttempts: z.number().nullable(),
     trigger: z.enum(['process_exit', 'host_restart', 'transport_error', 'user']), reason: nullableString(),
   }),
-  event('notice.posted', { level: z.enum(['info', 'notice', 'suggestion', 'warning']), text: z.string(), key: nullableString() }),
+  event('notice.posted', {
+    level: z.enum(['info', 'notice', 'suggestion', 'warning']),
+    text: z.string(),
+    key: nullableString(),
+    // doperpowers #852: structured metadata for a subagent's relayed message (`to-human.relayed`) or the owner's reply (`to-human.reply` / `maws-tell.reply`)
+    relayed: z.strictObject({ messageUuid: MessageUuidSchema, from: z.string(), agentId: AgentIdSchema.nullable(), agentType: nullableString() }).optional(),
+    subagentReply: z.strictObject({ messageUuid: MessageUuidSchema, to: z.string(), agentId: AgentIdSchema.nullable(), replyTo: nullableString() }).optional(),
+  }),
   // reason 'unknown' (C4): also synthesised by the disk backfill, once per follow, for a transcript no live process holds
   // whose last turn never ended (SDK entrypoints write no turn_duration): the process is gone and nobody saw it go.
   // C12: reason 'budget' is MAWS's release under the memory budget (charter §4.4; never on the wire, which carries
