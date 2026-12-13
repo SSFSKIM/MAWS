@@ -1,7 +1,7 @@
 // node --test scripts/load-compare.test.mjs. scripts/load-compare.mjs (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
 // M1; Design §1's stop rule): the verdict with each of its three tolerances in turn the greatest, the group that repeats
 // a flag in each window, and the table it prints from a summary of the contract in Interfaces §B, void and unavailable
-// windows included.
+// windows included, with what the arms did about the machine's other work under it (DL-65).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -153,6 +153,32 @@ test('a single run prints its readings with no verdict, and a void window with i
   assert.deepEqual(lines(summary), [`load-compare  single run  head ${'c'.repeat(8)}  variant 10x5 profile 1 harness`, 'P-stream  stream                renderer      s/min     7.90']);
   const voided = summaryOf([arm('head', 0, { stream: { ...window({ 'cpu.renderer': [7.9, 's/min'] }), valid: false, void: ['load 6.1 (30 s pair 5.2)'] } })]);
   assert.equal(lines(voided)[1], 'P-stream  stream                renderer      s/min     7.90  void  load 6.1 (30 s pair 5.2)');
+});
+
+test('what the arms did about the machine’s other work prints under the table, in run order, and changes no verdict; a run where nothing happened prints nothing more (DL-65)', () => {
+  const at = (cpu) => ({ stream: window({ 'cpu.renderer': [cpu, 's/min'] }), 'stream.burst': window({ 'frame.p95': [17, 'ms'] }), cool: window({ 'mem.maws': [400, 'MiB'] }) });
+  const arms = [arm('base', 0, at(5)), arm('head', 1, at(5.1)), arm('base', 2, at(5))];
+  const clean = summaryOf(arms);
+  const waits = [
+    { before: 'launch', at: 1_000, ms: 390_000, boundMs: 1_140_000, cores: 5.12, after: 2.9, quiet: true },
+    { before: 'stream.burst', take: 2, at: 9_000, ms: 40_000, boundMs: 120_000, cores: 3.6, after: 3.1, quiet: true },
+  ];
+  const retakes = [{ window: 'stream.burst', take: 1, from: 5_000, to: 65_000, cores: 5.2, streams: { check: 'streams', ok: false, detail: 's1 in stream.burst: text_delta 2800 of 2940 between the edges' } }];
+  const stuck = [{ before: 'build', at: 2_000, ms: 240_000, boundMs: 240_000, cores: 6.1, after: 5.8, quiet: false }];
+  const busy = summaryOf([{ ...arms[0], waits }, { ...arms[1], retakes, waits: [waits[1]] }, { ...arms[2], waits: stuck }]);
+  assert.deepEqual(compare(busy), compare(clean));
+  const table = lines(clean);
+  assert.deepEqual(lines(busy).slice(0, table.length), table);
+  assert.deepEqual(lines(busy).slice(table.length), [
+    'waits and retakes for the machine’s other work (DL-65)',
+    'A1    before launch                 waited 6.5 min: other work 5.1 cores, then 2.9 cores',
+    'A1    before stream.burst (retake)  waited 40 s: other work 3.6 cores, then 3.1 cores',
+    'head  stream.burst                  retaken: other work 5.2 cores in the take set aside (its streams: s1 in stream.burst: text_delta 2800 of 2940 between the edges); its kept take read with that take’s large row still mounted, and this arm’s cool follows one more burst turn: weigh a flag in its cool (P-idle, P-mem, P-heap) with that',
+    'head  before stream.burst (retake)  waited 40 s: other work 3.6 cores, then 3.1 cores',
+    'A2    before build                  waited 4.0 min: other work 6.1 cores, then 5.8 cores; it ran out at its bound',
+  ]);
+  const unread = summaryOf([arm('head', 0, at(5), { waits: [{ before: 'launch', at: 0, ms: 60_000, boundMs: 60_000, cores: null, after: null, quiet: false }] })]);
+  assert.deepEqual(lines(unread).slice(-2), ['waits and retakes for the machine’s other work (DL-65)', 'arm   before launch                 waited 60 s: other work no reading, then no reading; it ran out at its bound']);
 });
 
 test('the command prints the table and exits 0 whatever the verdicts; an unreadable summary exits 2', () => {

@@ -19,6 +19,10 @@
 // when every arm carries it (DL-54): the row prints its readings and why, and gives no verdict. An A/B/A runs every arm
 // without the probe (probeOffReason), so only an older summary prints one.
 //
+// Under the table, only when an arm did any, what each arm did about the machine's other work (DL-65): each wait for
+// quiet (before its launch, its build or a take of `stream.burst`) and each take set aside for a retake. The verdicts are
+// the kept takes' and do not change; the lines say where an arm's history differs from another's.
+//
 // The verdict is exported for test/support/load.ts, which re-exports it (Interfaces §B); the summary's shape is that
 // file's LoadSummary, with `baseline.spreads` keyed `<window>/<metric>`.
 import { readFileSync } from 'node:fs';
@@ -165,7 +169,30 @@ export function lines(summary) {
     const tail = row.verdict === 'void' ? `void  ${row.reasons.join('; ')}` : row.verdict === 'probe' ? `no verdict  ${row.reasons.join('; ')}` : row.verdict === 'unavailable' ? 'unavailable' : row.verdict === 'missing' ? 'missing  head did not read it' : `${`tol ${number(row.tolerance, row.unit)}`.padEnd(10)}${row.verdict}${row.repeat ? `  repeat ${row.repeat}` : ''}`;
     out.push(`${lead}${cells}  ${tail}`);
   }
-  return out;
+  return [...out, ...events(summary)];
+}
+
+const duration = (ms) => (ms < 90_000 ? `${Math.round(ms / 1_000)} s` : `${(ms / 60_000).toFixed(1)} min`);
+const coresOf = (cores) => (cores === null || cores === undefined ? 'no reading' : `${cores.toFixed(1)} cores`);
+
+/**
+ * What each arm did about the machine's other work (DL-65): a heading, then one line a wait or a take set aside, each
+ * arm's in the order they happened, arms in run order; nothing when no arm did either. A take set aside stays in the
+ * scene: its row stays mounted while the retake reads, and that arm's `cool` (P-idle, P-mem, P-heap) follows one more
+ * burst turn than another arm's.
+ */
+export function events(summary) {
+  const arms = [...summary.arms].sort((x, y) => x.order - y.order);
+  const out = [];
+  arms.forEach((arm, i) => {
+    const label = (arms.length === 1 ? 'arm' : ARM_LABELS[i]).padEnd(6);
+    const happened = [
+      ...(arm.waits ?? []).map((w) => ({ at: w.at, line: `${`before ${w.before}${w.take > 1 ? ' (retake)' : ''}`.padEnd(30)}waited ${duration(w.ms)}: other work ${coresOf(w.cores)}, then ${coresOf(w.after)}${w.quiet ? '' : '; it ran out at its bound'}` })),
+      ...(arm.retakes ?? []).map((r) => ({ at: r.from, line: `${r.window.padEnd(30)}retaken: other work ${coresOf(r.cores)} in the take set aside${r.streams && !r.streams.ok ? ` (its streams: ${r.streams.detail})` : ''}; its kept take read with that take’s large row still mounted, and this arm’s cool follows one more burst turn: weigh a flag in its cool (P-idle, P-mem, P-heap) with that` })),
+    ].sort((x, y) => x.at - y.at);
+    for (const { line } of happened) out.push(`${label}${line}`);
+  });
+  return out.length === 0 ? [] : ['waits and retakes for the machine’s other work (DL-65)', ...out];
 }
 
 // The e2e spec imports this file through Playwright's CommonJS transform, where import.meta is not allowed, so the CLI
