@@ -25,6 +25,13 @@ describe("the engine host's release entries", () => {
     expect(releasedAfter([...lines, line(20_000, { pid: 77, releases: [{ session: S, quiet: true, at: 19_000 }] })], S, 9_000)).toEqual({ at: 19_000, pid: 77, kept: null });
   });
 
+  test("a dormant follow stopped because its session left interest is not the switch's release", () => {
+    const kept = (dormant: boolean) => ({ rows: 1, occurrences: 1, lost: 0, bytes: { rows: 1, occurrences: 1, literal: 0, dictionaries: 1, resolver: 1 }, dormant });
+    const two = [line(30_000, { releases: [{ session: S, quiet: true, at: 29_000, cause: 'left-interest', kept: kept(false) }] }), line(40_000, { releases: [{ session: S, quiet: true, at: 39_000, cause: 'unshown', kept: kept(true) }] })];
+    expect(releasedAfter(two, S, 0)).toMatchObject({ at: 39_000, kept: { dormant: true } });
+    expect(releasedAfter(two.slice(0, 1), S, 0)).toBeNull();
+  });
+
   test("a release carries the report of the index it let go, taken before the stop, and whether the index stayed", () => {
     const kept = { rows: 10, occurrences: 15, lost: 0, bytes: { rows: 5_000, occurrences: 700, literal: 80, dictionaries: 11_000, resolver: 550 }, dormant: false };
     expect(releasedAfter([line(30_000, { releases: [{ session: S, quiet: true, at: 29_000, kept }] })], S, 0)).toEqual({ at: 29_000, pid: 41, kept });

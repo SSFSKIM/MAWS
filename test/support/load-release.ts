@@ -46,6 +46,10 @@ export interface ReleaseEntry {
   session: string;
   quiet: boolean;
   at: number;
+  // the transcript index (§10, from M2): `unshown`, the release after the grace (the follow put to sleep, or stopped);
+  // `left-interest`, a dormant follow stopped because its session left interest, which is no switch's release. Absent
+  // on a host that predates it, where every release is the grace's
+  cause?: 'unshown' | 'left-interest';
   // the report of the index the release let go, taken before the stop; `dormant`, whether the index stayed (from M2 on).
   // Null for a follow that held none; absent on a host that predates it
   kept?: (IndexReportEntry & { dormant: boolean }) | null;
@@ -93,11 +97,12 @@ const hostEntries = <K extends 'reads' | 'releases' | 'backfills' | 'wakes' | 'e
     .sort((a, b) => a.entry.at - b.entry.at);
 
 /**
- * When the engine host let `session`'s quiet follow go, at or after `since`, which host it was, and the report of the
- * index it let go (`kept`, null when it held none or the host wrote none); null when it has not.
+ * When the engine host let `session`'s quiet follow go after the grace, at or after `since`, which host it was, and the
+ * report of the index it let go (`kept`, null when it held none or the host wrote none); null when it has not. A dormant
+ * follow stopped because its session left interest (`cause: 'left-interest'`) is not that release.
  */
 export function releasedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; pid: number; kept: NonNullable<ReleaseEntry['kept']> | null } | null {
-  const found = hostEntries(lines, 'releases').find(({ entry: r }) => r.session === session && r.quiet && r.at >= since);
+  const found = hostEntries(lines, 'releases').find(({ entry: r }) => r.session === session && r.quiet && r.at >= since && r.cause !== 'left-interest');
   return found === undefined ? null : { at: found.entry.at, pid: found.pid, kept: found.entry.kept ?? null };
 }
 

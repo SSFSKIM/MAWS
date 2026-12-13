@@ -38,9 +38,11 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
   };
   const shownSource = () => {
     let shown = new Set([APP]);
+    let set = new Set([APP]);
     const listeners = new Set<() => void>();
-    const value: InterestSource = { set: () => new Set([APP]), shown: () => shown, onChange: (listener) => (listeners.add(listener), () => listeners.delete(listener)) };
-    return { value, hide: () => ((shown = new Set()), listeners.forEach((listener) => listener())) };
+    const value: InterestSource = { set: () => set, shown: () => shown, onChange: (listener) => (listeners.add(listener), () => listeners.delete(listener)) };
+    const tell = () => listeners.forEach((listener) => listener());
+    return { value, hide: () => ((shown = new Set()), tell()), leave: () => ((shown = new Set()), (set = new Set()), tell()) };
   };
 
   it('records each read by name with its session, start and milliseconds; a release; and a follow read through', async () => {
@@ -77,7 +79,7 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     // placed from the index alone and reads nothing
     expect(reads.map((r) => [r.from, r.waited])).toEqual([['index', false], ['cache', false], ['cache', false]]); // the follow's delivery filled the cache
     expect(reads.map((r) => r.bytesRead)).toEqual([0, 0, 0]);
-    expect(reading.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: expect.objectContaining({ dormant: true }) }]);
+    expect(reading.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), cause: 'unshown', kept: expect.objectContaining({ dormant: true }) }]);
     await fs.historySeam(APP, async () => [] as MessageUuid[], 'older');
     const after = readProbe()!;
     expect((after.fields.reads as { page: string; from: string; waited: boolean }[]).map((r) => [r.page, r.from, r.waited])).toEqual([['older', 'index', true]]); // a still-reading cursor's page, which waited for the wake
@@ -120,10 +122,14 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     await expect.poll(() => fs.indexEntries().map((entry) => entry.state), { timeout: 2_000, interval: 20 }).toEqual(['dormant']);
     const { rows, occurrences, lost, bytes } = live[0]!;
     // the report taken before the release; dormant, its index compacted (the occurrences term gives back its slack)
-    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: { rows, occurrences, lost, bytes, dormant: true } }]);
+    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), cause: 'unshown', kept: { rows, occurrences, lost, bytes, dormant: true } }]);
     const kept = fs.indexEntries()[0]!;
     expect(kept).toMatchObject({ session: APP, role: 'history', state: 'dormant', rows, occurrences, lost });
     expect(kept.bytes.occurrences).toBeLessThanOrEqual(bytes.occurrences);
+    // its session closed: the dormant follow is stopped, a release of another cause, which a switch's reading never takes
+    interest.leave();
+    await expect.poll(() => fs.indexEntries(), { timeout: 2_000, interval: 20 }).toEqual([]);
+    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), cause: 'left-interest', kept: expect.objectContaining({ dormant: false }) }]);
   });
 
   it('a follow that builds no index lists none, and its release keeps none', async () => {
@@ -141,7 +147,7 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     expect(fs.indexEntries()).toEqual([]);
     interest.hide();
     await expect.poll(() => fs.state().followed, { timeout: 2_000, interval: 20 }).toEqual([]);
-    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: null }]);
+    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), cause: 'unshown', kept: null }]);
   });
 
   it('keeps nothing while the probe is off', async () => {

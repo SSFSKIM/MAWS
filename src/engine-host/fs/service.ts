@@ -751,7 +751,9 @@ export class FsService {
       // perf-under-load M12's Mac diagnostic: the release itself, so a run confirms one happened rather than assume it
       if (probed) {
         count(entry.quiet ? 'fs.release.quiet' : 'fs.release.follow');
-        lineEntry('releases', { session: sessionTag(entry.follow.appSessionId), quiet: entry.quiet, at: now, kept: report === null ? null : { ...report, dormant } });
+        // `cause`: `unshown`, the release after the grace (the follow put to sleep, or stopped); `left-interest`, a dormant
+        // follow stopped because its session left interest, which no switch back reads as its release
+        lineEntry('releases', { session: sessionTag(entry.follow.appSessionId), quiet: entry.quiet, at: now, cause: rest === 'dormant' ? 'left-interest' : 'unshown', kept: report === null ? null : { ...report, dormant } });
       }
     }
     this.keepBudget();

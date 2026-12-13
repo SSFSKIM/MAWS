@@ -44,7 +44,7 @@ function sessionTrail(lines: readonly ReleaseLine[], session: string, since: num
   const host = lines.filter((l) => l.role === 'engine-host').sort((a, b) => a.at - b.at);
   const s = (at: number) => `${((at - since) / SEC).toFixed(1)} s`;
   const own = <T extends { session: string; at: number }>(field: 'releases' | 'wakes' | 'evictions' | 'backfills' | 'reads') => host.flatMap((l) => (l[field] ?? []) as unknown as T[]).filter((e) => e.session === session);
-  const releases = own<{ session: string; at: number; quiet: boolean; kept?: { dormant: boolean } | null }>('releases').map((r) => `${s(r.at)}${r.quiet ? '' : ' (not quiet)'}${r.kept?.dormant ? ' dormant' : ' stopped'}`);
+  const releases = own<{ session: string; at: number; quiet: boolean; cause?: string; kept?: { dormant: boolean } | null }>('releases').map((r) => `${s(r.at)}${r.quiet ? '' : ' (not quiet)'}${r.kept?.dormant ? ' dormant' : ' stopped'}${r.cause === undefined ? '' : ` (${r.cause})`}`);
   const wakes = own<{ session: string; at: number; kind: string; cause: string | null }>('wakes').map((w) => `${s(w.at)} ${w.kind}${w.cause === null ? '' : ` (${w.cause})`}`);
   const evictions = own<{ session: string; at: number }>('evictions').map((e) => s(e.at));
   const backfills = own<{ session: string; at: number; ms: number; quiet: boolean }>('backfills').map((b) => `${s(b.at)} for ${b.ms} ms${b.quiet ? '' : ' (not quiet)'}`);
