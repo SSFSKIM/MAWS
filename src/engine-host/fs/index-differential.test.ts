@@ -241,6 +241,8 @@ const lostOf = (follow: Follow): number[] => {
   const index = follow.transcriptIndex!;
   return Array.from({ length: index.occurrences }, (_, p) => p).filter((p) => index.lostAt(p));
 };
+// How many reloads have swapped the follow's rows (the epoch B-8's check reads)
+const reloadsOf = (follow: Follow): number => (follow as unknown as { follower: { epoch: number } }).follower.epoch;
 
 // Every page the index alone answers, newest to first: what a reader of the index would see
 async function indexPages(follow: Follow): Promise<SessionEvent[]> {
@@ -272,10 +274,12 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
       const reader = new MemoryFileReader(LONG);
       const follow = await startOn(LONG, reader);
       const before = follow.log.length;
+      const reloads = reloadsOf(follow);
       const rewritten = changedRow(withoutUuid(LONG, ['a4']), 'a6', 'reply 6', 'REPLY 6');
       reader.replace(rewritten);
       await follow.poke();
       expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
       const lost = expectedLost(follow, before, LONG, rewritten);
       expect(lost.length).toBeGreaterThan(0);
       expect(lostOf(follow)).toEqual(lost);
@@ -298,9 +302,11 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
       const before = follow.log.length;
       const lines = linesIn(LONG);
       const cut = joinLines(lines.slice(0, Math.floor(lines.length * 0.6)));
+      const reloads = reloadsOf(follow);
       reader.truncate(cut.length);
       await follow.poke();
       expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
       expect(lostOf(follow)).toEqual(expectedLost(follow, before, LONG, cut));
       expect(follow.transcriptIndex!.lost).toBeGreaterThan(0);
       await walkAnswers(follow);
@@ -316,12 +322,15 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
       const before = follow.log.length;
       const rewritten = changedRow(LONG, 'u16', 'prompt 16', 'PROMPT 16'); // the newest turn's prompt
       expect(rewritten.length).toBe(LONG.length);
+      const reloads = reloadsOf(follow);
       reader.rewrite(rewritten);
       await follow.poke(); // the same inode and size: nothing is read
       expect(follow.transcriptIndex!.lost).toBe(0);
+      expect(reloadsOf(follow)).toBe(reloads);
       expect(await follow.indexSnapshot()).toBeNull(); // the newest window names u16: not ready, and the follower syncs
       await follow.poke(); // after the reload the failure queued
       expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
       expect(lostOf(follow)).toEqual(expectedLost(follow, before, LONG, rewritten));
       expect(follow.transcriptIndex!.lost).toBeGreaterThan(0);
       const shown = await indexPages(follow);
@@ -336,10 +345,12 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
     const result = await compared(async () => {
       const reader = new TestReader(LONG);
       const follow = await startOn(LONG, reader);
+      const reloads = reloadsOf(follow);
       reader.cut();
       expect(await follow.indexSnapshot()).toBeNull();
       await follow.poke();
       expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
       expect(follow.transcriptIndex!.lost).toBe(0);
       await walkAnswers(follow);
       follow.stop();
