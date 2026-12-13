@@ -46,7 +46,12 @@
 //               and click, are the ordinary switch back, M12's median of three); the engine host's physical footprint before
 //               the first release and 30 s after it, in a cycle with no heap snapshot, both read from the host that released;
 //               and the engine host's heap owners before and after the second, `QuietFollow` and `Follow` as rows of their
-//               own, both snapshots from that host. A cycle whose engine host changed pid (a restart) is invalid and says so
+//               own, both snapshots from that host. A cycle whose engine host changed pid (a restart) is invalid and says so.
+//               For the transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, §10): the
+//               session's first read-through in the launch (`firstReadThrough`, U-2's absolute time), the report of the
+//               index each release let go (`releases[].kept`), and beside each owners reading the indexes alive at its
+//               snapshot (`indexes`), which the packing rule's S is summed from; `node scripts/index-reading.mjs
+//               followRelease.json` prints that reading
 //   memory      MAWS #1048, whether mawsd and the engine host give physical memory back (test/support/load-memory.ts):
 //               for each at once, footprint's regions by category, then the probe's memory reading (V8's statistics
 //               around its last-resort collection), the regions again as that reading appears and 60 s later, with the
@@ -75,7 +80,7 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { FOLLOW_CLASSES, followRows, footprintAround, ownersHostChange, readThroughAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type ReleaseLine } from '../../test/support/load-release';
+import { FOLLOW_CLASSES, footprintAround, indexReports, ownersHostChange, ownersReading, readThroughAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
@@ -323,11 +328,15 @@ async function ownersOf(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', bundl
   return (await ownersWithPid(scene, r, bundles)).owners;
 }
 
-/** ownersOf, with the pid of the process the snapshot came from (its file name), so two snapshots can be paired. */
-async function ownersWithPid(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', bundles: readonly string[]): Promise<{ owners: HeapSummary; pid: number | null }> {
+/**
+ * ownersOf, with the pid of the process the snapshot came from (its file name), so two snapshots can be paired, and the
+ * moment it was asked for, so the probe line of the tick that took it can be found (load-release.ts `indexReports`).
+ */
+async function ownersWithPid(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', bundles: readonly string[]): Promise<{ owners: HeapSummary; pid: number | null; requestedAt: number }> {
+  const requestedAt = Date.now();
   writeFileSync(join(scene.probeDir, `snapshot-request-${r}`), '');
   const path = await artifactOf(scene, r, 'heapsnapshot', 180 * SEC);
-  return { owners: await heapSummary(path, { bundles, top: 30 }), pid: snapshotPid(path) };
+  return { owners: await heapSummary(path, { bundles, top: 30 }), pid: snapshotPid(path), requestedAt };
 }
 
 /**
@@ -431,11 +440,11 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   // are the ordinary switch back, M12's figure (DL-52), a median of three; the others are figures of their own, never
   // pooled with it
   const kindOf = (cycle: number) => (cycle === 1 ? 'after-footprint-wait' : cycle === 2 ? 'after-heap-snapshot' : 'ordinary');
-  const releases: { cycle: number; afterUnshownS: number; pid: number }[] = [];
+  const releases: { cycle: number; afterUnshownS: number; pid: number; kept: NonNullable<ReleaseEntry['kept']> | null }[] = [];
   const perSwitch: { cycle: number; kind: string; clickToLiveMs: number; serving: ReadEntry[]; other: ReadEntry[]; readThroughMs: number; invalid: string | null }[] = [];
   let footprint: ReturnType<typeof footprintAround> | null = null;
-  let ownersBefore: { owners: HeapSummary; pid: number | null } | null = null;
-  let ownersAfter: { owners: HeapSummary; pid: number | null } | null = null;
+  let ownersBefore: Awaited<ReturnType<typeof ownersWithPid>> | null = null;
+  let ownersAfter: Awaited<ReturnType<typeof ownersWithPid>> | null = null;
   let ownersInvalid: string | null = null;
   for (const cycle of [1, 2, 3, 4, 5]) {
     if (cycle === 2) ownersBefore = await ownersWithPid(scene, 'engine-host', bundles); // held and read through again by now
@@ -443,7 +452,7 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     await select(shownOne);
     const released = await until(() => releasedAfter(hostLines(), longest.id, unshownAt), 150 * SEC, `the quiet follow was not let go within 150 s of its tab leaving the front (cycle ${cycle})`);
     const releasedAt = released.at;
-    releases.push({ cycle, afterUnshownS: round((releasedAt - unshownAt) / SEC, 1), pid: released.pid });
+    releases.push({ cycle, afterUnshownS: round((releasedAt - unshownAt) / SEC, 1), pid: released.pid, kept: released.kept });
     if (cycle === 1) {
       // the footprint: a reading within 10 s before the release (the sampler reads every 5 s) and one at least 30 s after
       // it, each waited for within a bound; a side the sampler did not read refuses the step, never passes as null
@@ -475,13 +484,19 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   // the engine host's own counters over the step, beside its entries: each read by name and each quiet release
   const stepCounts = probeDelta(probeLines(scene.probeDir), stepFrom, Date.now()).counters;
   const counted = Object.fromEntries(['fs.historySeam', 'fs.historySeam.ms', 'fs.eventsSnapshot', 'fs.eventsSnapshot.ms', 'fs.release.quiet', 'fs.release.follow'].map((name) => [name, round(stepCounts[`engine-host:${name}`] ?? 0, 1)]));
-  const ownersView = (o: HeapSummary) => ({ totalMiB: round(o.totalKiB / 1_024, 1), follows: followRows(o.owners) });
+  // the transcript index's spec (§8, §10): beside each owners reading, the indexes alive at its snapshot, which the packing
+  // rule's S is summed from; and the session's first read-through in this launch, U-2's absolute time (K-22: nothing of
+  // the probe's own lines leaves the run, so the reading is all in this file)
+  const lines = hostLines();
+  const ownersSide = (o: Awaited<ReturnType<typeof ownersWithPid>>) => ownersReading(o.owners, o.pid, o.requestedAt, indexReports(lines, o.requestedAt, o.pid));
+  const first = readThroughAfter(lines, longest.id, -Infinity);
   const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome });
   write('followRelease', {
-    unit: 'ms; MiB',
+    unit: 'ms; MiB; index reports in bytes',
     session: 'resumed, 300 MiB transcript, live',
     graceMs: DIAG_FOLLOW_RELEASE_MS,
     bundleNames,
+    firstReadThrough: first === null ? null : { at: first.at, ms: first.ms, pid: first.pid },
     releases,
     counted, // every session's, over the whole step
     // the switch back to live and the follow's read-through, by the kind of cycle each closed and never pooled; `reads` are
@@ -492,7 +507,7 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
       perSwitch: perSwitch.map((s) => ({ ...s, serving: s.serving.map(named), other: s.other.map(named) })),
     },
     footprint: { role: 'engine-host', cycle: 1, afterMs: 30 * SEC, ...footprint! },
-    owners: { cycle: 2, before: { pid: ownersBefore!.pid, ...ownersView(ownersBefore!.owners) }, after: { pid: ownersAfter!.pid, ...ownersView(ownersAfter!.owners) }, invalid: ownersInvalid },
+    owners: { cycle: 2, before: ownersSide(ownersBefore!), after: ownersSide(ownersAfter!), invalid: ownersInvalid },
   });
 }
 

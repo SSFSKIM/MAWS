@@ -2,6 +2,8 @@
 // diagnostic; e2e/support/load-diag.ts `followRelease`): the engine host's probe entries for its history reads, its
 // releases and its follows' read-throughs (src/engine-host/fs/service.ts), the switch back to a released session
 // summarised, the engine host's physical footprint around a release, and the follow classes' rows of the heap owners.
+// The transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, §10): each live index's report on
+// the engine host's line (`indexes`), and the report of the index a release let go (`releases[].kept`).
 // Only names, session tags of the test launch, times and sizes: nothing a transcript holds (DL-12).
 import type { HeapOwner } from '../../scripts/heap-owners.mjs';
 import type { Sample } from './load';
@@ -14,10 +16,34 @@ export interface ReadEntry {
   ms: number;
   outcome: string; // historySeam: cursor, none or reading; eventsSnapshot: complete or reading
 }
+/** An index's bytes by the memory model's five terms (the transcript index's spec, §8; B-16). */
+export interface IndexBytes {
+  rows: number;
+  occurrences: number;
+  literal: number;
+  dictionaries: number;
+  resolver: number;
+}
+/** An index's report (src/engine-host/fs/transcript-index.ts `IndexReport`, as the probe writes it). */
+export interface IndexReportEntry {
+  rows: number;
+  occurrences: number;
+  lost: number;
+  bytes: IndexBytes;
+}
+/** One live index on the engine host's `indexes` line field (src/engine-host/fs/service.ts `IndexEntry`). */
+export interface IndexEntry extends IndexReportEntry {
+  session: string;
+  role: 'history' | 'events' | 'agent' | 'tail';
+  state: string;
+}
 export interface ReleaseEntry {
   session: string;
   quiet: boolean;
   at: number;
+  // the report of the index the release let go, taken before the stop; `dormant`, whether the index stayed (from M2 on).
+  // Null for a follow that held none; absent on a host that predates it
+  kept?: (IndexReportEntry & { dormant: boolean }) | null;
 }
 export interface BackfillEntry {
   session: string;
@@ -33,6 +59,7 @@ export interface ReleaseLine {
   reads?: ReadEntry[];
   releases?: ReleaseEntry[];
   backfills?: BackfillEntry[];
+  indexes?: IndexEntry[]; // every live index, on every line of a host that carries it (an empty list when none is alive)
 }
 
 // The engine host's entries of one kind, oldest first, each with the pid of the host whose line carried it
@@ -42,10 +69,27 @@ const hostEntries = <K extends 'reads' | 'releases' | 'backfills'>(lines: readon
     .flatMap((l) => ((l[field] ?? []) as NonNullable<ReleaseLine[K]>[number][]).map((entry) => ({ entry, pid: l.pid })))
     .sort((a, b) => a.entry.at - b.entry.at);
 
-/** When the engine host let `session`'s quiet follow go, at or after `since`, and which host it was; null when it has not. */
-export function releasedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; pid: number } | null {
+/**
+ * When the engine host let `session`'s quiet follow go, at or after `since`, which host it was, and the report of the
+ * index it let go (`kept`, null when it held none or the host wrote none); null when it has not.
+ */
+export function releasedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; pid: number; kept: NonNullable<ReleaseEntry['kept']> | null } | null {
   const found = hostEntries(lines, 'releases').find(({ entry: r }) => r.session === session && r.quiet && r.at >= since);
-  return found === undefined ? null : { at: found.entry.at, pid: found.pid };
+  return found === undefined ? null : { at: found.entry.at, pid: found.pid, kept: found.entry.kept ?? null };
+}
+
+/**
+ * The live indexes at a heap snapshot requested at `at`: the `indexes` field of the engine host's first line at or after
+ * `at` (of host `pid`, when given). The probe writes its line and then serves the requests it finds
+ * (src/shared/perf/load-probe.ts `tick`), so with no other request holding it that is the line written just before the
+ * snapshot was taken. Null when there is no such line or it carries no field (a host that predates it, or a report that
+ * failed): a later line is another moment, so none stands in for it.
+ */
+export function indexReports(lines: readonly ReleaseLine[], at: number, pid: number | null = null): { at: number; pid: number; entries: IndexEntry[] } | null {
+  const found = lines
+    .filter((l) => l.role === 'engine-host' && l.at >= at && (pid === null || l.pid === pid))
+    .reduce<ReleaseLine | null>((first, l) => (first === null || l.at < first.at ? l : first), null);
+  return found?.indexes === undefined ? null : { at: found.at, pid: found.pid, entries: found.indexes };
 }
 
 /** The first read-through of `session`'s quiet follow that began at or after `since`, with its host's pid; null when none has finished. */
@@ -160,11 +204,12 @@ export function footprintAround(samples: readonly Sample[], role: string, releas
   };
 }
 
-export const FOLLOW_CLASSES = ['QuietFollow', 'Follow'] as const;
+export const FOLLOW_CLASSES = ['QuietFollow', 'Follow', 'TranscriptIndex'] as const;
 
 /**
  * The follow classes' rows of a heap's owners: a quiet follow (`QuietFollow`, released two minutes unshown) apart from one
- * that sends events (`Follow`). A class not among the listed owners is said so, under the smallest listed size.
+ * that sends events (`Follow`), and the transcript index (`TranscriptIndex`), whose row nests inside its follow's. A
+ * class not among the listed owners is said so, under the smallest listed size.
  */
 export function followRows(owners: readonly HeapOwner[]) {
   const floor = owners.length === 0 ? null : mib(Math.min(...owners.map((o) => o.retainedKiB)));
@@ -172,6 +217,16 @@ export function followRows(owners: readonly HeapOwner[]) {
     const owner = owners.find((o) => o.name === name);
     return owner === undefined ? { name, listed: false, objects: null, retainedMiB: null, belowMiB: floor } : { name, listed: true, objects: owner.count, retainedMiB: mib(owner.retainedKiB) };
   });
+}
+
+/**
+ * One side of followRelease's owners cycle as followRelease.json holds it: the snapshot's host, the heap, the follow
+ * classes' rows, and beside them the indexes alive at the snapshot's moment (indexReports at `requestedAt`, the moment
+ * the snapshot was asked for), which the packing rule's S is summed from (the transcript index's spec, §8); null when
+ * the host wrote none.
+ */
+export function ownersReading(summary: { totalKiB: number; owners: readonly HeapOwner[] }, pid: number | null, requestedAt: number, indexes: ReturnType<typeof indexReports>) {
+  return { pid, totalMiB: Math.round((summary.totalKiB / 1_024) * 10) / 10, follows: followRows(summary.owners), indexes: indexes === null ? null : { requestedAt, ...indexes } };
 }
 
 /**

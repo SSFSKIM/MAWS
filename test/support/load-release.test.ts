@@ -3,7 +3,7 @@
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { followReleaseEnv, followRows, footprintAround, ownersHostChange, readThroughAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type ReleaseLine } from './load-release';
+import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, ownersReading, ownersHostChange, readThroughAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -20,9 +20,18 @@ describe("the engine host's release entries", () => {
   ];
 
   test("the session's quiet release at or after a moment, from the engine host only, with the pid of the host that released it", () => {
-    expect(releasedAfter(lines, S, 0)).toEqual({ at: 8_800, pid: 41 });
+    expect(releasedAfter(lines, S, 0)).toEqual({ at: 8_800, pid: 41, kept: null });
     expect(releasedAfter(lines, S, 8_801)).toBeNull();
-    expect(releasedAfter([...lines, line(20_000, { pid: 77, releases: [{ session: S, quiet: true, at: 19_000 }] })], S, 9_000)).toEqual({ at: 19_000, pid: 77 });
+    expect(releasedAfter([...lines, line(20_000, { pid: 77, releases: [{ session: S, quiet: true, at: 19_000 }] })], S, 9_000)).toEqual({ at: 19_000, pid: 77, kept: null });
+  });
+
+  test("a release carries the report of the index it let go, taken before the stop, and whether the index stayed", () => {
+    const kept = { rows: 10, occurrences: 15, lost: 0, bytes: { rows: 5_000, occurrences: 700, literal: 80, dictionaries: 11_000, resolver: 550 }, dormant: false };
+    expect(releasedAfter([line(30_000, { releases: [{ session: S, quiet: true, at: 29_000, kept }] })], S, 0)).toEqual({ at: 29_000, pid: 41, kept });
+  });
+
+  test('the first read-through of the session in the launch is the earliest quiet one', () => {
+    expect(readThroughAfter(lines, S, -Infinity)).toEqual({ session: S, quiet: true, at: 1_500, ms: 300, pid: 41 });
   });
 
   test("the session's quiet read-through started at or after a moment", () => {
@@ -136,6 +145,41 @@ describe('footprintAround', () => {
   });
 });
 
+const report = (rows: number, bytes: Partial<IndexEntry['bytes']> = {}) => ({ rows, occurrences: rows * 2, lost: 0, bytes: { rows: rows * 500, occurrences: rows * 90, literal: rows * 8, dictionaries: 11_000, resolver: rows * 55, ...bytes } });
+const entry = (session: string, role: IndexEntry['role'], rows: number): IndexEntry => ({ session, role, state: 'following', ...report(rows) });
+
+describe('the indexes line field', () => {
+  // the probe writes a line, then serves the snapshot requests it finds (src/shared/perf/load-probe.ts), so the line of the
+  // tick that took a snapshot requested at a moment is the host's first line at or after it
+  const lines: ReleaseLine[] = [
+    line(1_000, { indexes: [entry(S, 'history', 100)] }),
+    line(2_000, { role: 'main', indexes: [entry('x', 'history', 1)] }),
+    line(2_400, { pid: 77, indexes: [entry('other-host', 'history', 1)] }),
+    line(2_500, { indexes: [entry(S, 'history', 120), entry('app-100', 'history', 30)] }),
+    line(3_500, {}), // a line that carries no field: an older host's
+    line(4_500, { indexes: [] }),
+  ];
+  test("the indexes of the engine host's first line at or after a moment, from the host named", () => {
+    expect(indexReports(lines, 2_100, 41)).toEqual({ at: 2_500, pid: 41, entries: [entry(S, 'history', 120), entry('app-100', 'history', 30)] });
+    expect(indexReports(lines, 2_100)).toEqual({ at: 2_400, pid: 77, entries: [entry('other-host', 'history', 1)] });
+    expect(indexReports(lines, 3_600, 41)).toEqual({ at: 4_500, pid: 41, entries: [] }); // no index alive: an empty list, not none
+    expect(indexReports(lines, 2_600, 41)).toBeNull(); // the tick's line carries no field: no later line stands in for it
+    expect(indexReports(lines, 4_501, 41)).toBeNull();
+  });
+});
+
+describe('ownersReading', () => {
+  test('one side of the owners cycle: its host, the heap, the follow rows and the indexes alive at its snapshot', () => {
+    const owners = [{ name: 'QuietFollow', count: 1, selfKiB: 2, retainedKiB: 160 * 1_024 }, { name: 'TranscriptIndex', count: 1, selfKiB: 1, retainedKiB: 20 * 1_024 }];
+    const indexes = { at: 2_500, pid: 41, entries: [entry(S, 'history', 120)] };
+    expect(ownersReading({ totalKiB: 300 * 1_024, objects: 9, owners }, 41, 2_100, indexes)).toEqual({ pid: 41, totalMiB: 300, follows: followRows(owners), indexes: { requestedAt: 2_100, ...indexes } });
+    expect(ownersReading({ totalKiB: 300 * 1_024, objects: 9, owners }, null, 2_100, null)).toMatchObject({ pid: null, indexes: null });
+  });
+  test('the follow classes include the index, so the owners name its row apart', () => {
+    expect(FOLLOW_CLASSES).toContain('TranscriptIndex');
+  });
+});
+
 describe('followRows', () => {
   const owners = [
     { name: 'Follow', count: 3, selfKiB: 10, retainedKiB: 300 * 1_024 },
@@ -146,12 +190,14 @@ describe('followRows', () => {
     expect(followRows(owners)).toEqual([
       { name: 'QuietFollow', listed: true, objects: 1, retainedMiB: 160 },
       { name: 'Follow', listed: true, objects: 3, retainedMiB: 300 },
+      { name: 'TranscriptIndex', listed: false, objects: null, retainedMiB: null, belowMiB: 9 },
     ]);
   });
   test('a class not among the listed owners is said so, under the smallest listed size, never zero', () => {
     expect(followRows(owners.filter((o) => o.name !== 'QuietFollow'))).toEqual([
       { name: 'QuietFollow', listed: false, objects: null, retainedMiB: null, belowMiB: 9 },
       { name: 'Follow', listed: true, objects: 3, retainedMiB: 300 },
+      { name: 'TranscriptIndex', listed: false, objects: null, retainedMiB: null, belowMiB: 9 },
     ]);
   });
 });
