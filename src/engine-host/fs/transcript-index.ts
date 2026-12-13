@@ -199,6 +199,12 @@ export class TranscriptIndex implements DeliveryRecorder {
   private readonly laterGroups = new Map<number, number[]>(); // the first position of each later delivery, at g - 2
   private readonly messageFirst = new Map<string, number>(); // the first position of a message that is not its row's own
   private keyStrings = 0; // the bytes of the id map's and messageFirst's keys, summed as they come
+  // B-6: each occurrence's sizes (eventBytes, eventUtf8Bytes of its materialised event), measured when a placement first
+  // needs one and kept; few are (the pages read), so by position in a map
+  private readonly sizes = new Map<number, { json: number; utf8: number }>();
+  // B-9: the occurrences a reload lost (their rows gone or changed in the fresh read), each a bit by position
+  private lostBits = new Uint8Array(0);
+  private lostCount = 0;
 
   constructor(options: TranscriptIndexOptions = {}) {
     this.check = options.check ?? false;
@@ -372,6 +378,58 @@ export class TranscriptIndex implements DeliveryRecorder {
     return this.codec.decode(this.arena.buf, this.cols.form[p]!, record) as SessionEvent;
   }
 
+  /** The occurrence's kept sizes (B-6), or undefined when none was measured. */
+  sizesAt(p: number): { json: number; utf8: number } | undefined {
+    return this.sizes.get(p);
+  }
+
+  /** Keeps the sizes of the occurrence's materialised event (B-6): measured once, kept, lost or not. */
+  keepSizes(p: number, json: number, utf8: number): void {
+    this.within(p);
+    if (!this.sizes.has(p)) this.sizes.set(p, { json, utf8 });
+  }
+
+  /** Whether a reload lost the occurrence (B-9): its row is gone, or its bytes differ, in a read after its delivery. */
+  lostAt(p: number): boolean {
+    return ((this.lostBits[p >> 3] ?? 0) & (1 << (p & 7))) !== 0;
+  }
+
+  get lost(): number {
+    return this.lostCount;
+  }
+
+  /**
+   * A reload swapped the follower's rows (B-9): each occurrence delivered so far is pointed, by its source row's uuid, at
+   * that row in the fresh read. `same(uuid)` says whether the fresh read holds the row with the bytes it had (its length
+   * and fingerprint); an occurrence whose row it does not is lost: it keeps its position, id, placement fields and kept
+   * sizes, and its content exists nowhere. Called before the reload delivers anything, so the occurrences it adds are not
+   * judged against the rows they were encoded from.
+   */
+  reloaded(same: (uuid: MessageUuid) => boolean): void {
+    const sources = this.sourceUuid.length;
+    if (sources === 0) return;
+    const gone = new Uint8Array(sources);
+    let any = false;
+    for (let s = 0; s < sources; s++) {
+      if (same(this.sourceUuid[s]!)) continue;
+      gone[s] = 1;
+      any = true;
+    }
+    if (!any) return;
+    if (this.lostBits.length * 8 < this.count) {
+      const grown = new Uint8Array((this.count + 7) >> 3);
+      grown.set(this.lostBits);
+      this.lostBits = grown;
+    }
+    const source = this.cols.source;
+    for (let p = 0; p < this.count; p++) {
+      const s = source[p]!;
+      if (s < 0 || gone[s] === 0 || this.lostAt(p)) continue;
+      this.lostBits[p >> 3] = this.lostBits[p >> 3]! | (1 << (p & 7));
+      this.lostCount += 1;
+    }
+  }
+
   /** The parse the codec last indexed is let go (DeliveryRecorder): called at the end of each delivery, so no record outlives it. */
   endBatch(): void {
     this.codec.forgetLine();
@@ -411,7 +469,8 @@ export class TranscriptIndex implements DeliveryRecorder {
     }
     const messages = mapBytes(this.messageFirst.size);
     const arenaBytes = bufferBytes(this.arena.capacity);
-    const occurrences = columnBytes + extrasBytes + this.keys.bytes() + bufferBytes(this.idArena.capacity) + messages + (arenaBytes - this.literal);
+    let occurrences = columnBytes + extrasBytes + this.keys.bytes() + bufferBytes(this.idArena.capacity) + messages + (arenaBytes - this.literal);
+    occurrences += mapBytes(this.sizes.size) + this.sizes.size * objectBytes(2) + bufferBytes(this.lostBits.byteLength); // B-6's sizes, B-9's lost set
     let laterGroups = mapBytes(this.laterGroups.size);
     for (const list of this.laterGroups.values()) laterGroups += arrayBytes(list.length);
     // The source table's uuid and timestamp strings are the rows' own (the skeletons hold the same strings)
@@ -429,7 +488,7 @@ export class TranscriptIndex implements DeliveryRecorder {
     return {
       rows: resolver.rows,
       occurrences: this.count,
-      lost: 0,
+      lost: this.lostCount,
       bytes: { rows: resolver.rowBytes + sources, occurrences, literal: this.literal, dictionaries, resolver: resolver.resolverBytes },
     };
   }

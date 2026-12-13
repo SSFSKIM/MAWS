@@ -120,7 +120,7 @@ describe('the fs FileReader opens the file per read', () => {
     const host = recordingHost();
     const follow = new Follow({ appSessionId: 'app-race' as AppSessionId, sessionId: S1 as SessionId, agent: null, reader, emit: host.emit });
     await follow.started; // no poke: the start itself re-stats and retries
-    const snapshot = follow.snapshot();
+    const snapshot = await follow.snapshot();
     expect(snapshot.complete).toBe(true);
     expect(host.states.at(-1)).toMatchObject({ state: 'following', chainLength: 2, leafUuid: 'n1' });
     expect(snapshot.events.flatMap((e) => (e.kind === 'user.message' ? [e.content] : []))).toEqual(['new', 'new file, second record, past the old size']);
@@ -147,13 +147,13 @@ describe('the fs FileReader opens the file per read', () => {
     const follow = new Follow({ appSessionId: 'app-churn' as AppSessionId, sessionId: S1 as SessionId, agent: null, reader, emit: host.emit });
     await follow.started;
     expect(follow.state).toBe('backfilling');
-    expect(follow.snapshot()).toEqual({ events: [], complete: false });
+    expect(await follow.snapshot()).toEqual({ events: [], complete: false });
     expect(host.states.map((s) => s.state)).not.toContain('following');
 
     churning = false;
     await follow.poke();
     expect(follow.state).toBe('following');
-    const snapshot = follow.snapshot();
+    const snapshot = await follow.snapshot();
     expect(snapshot.complete).toBe(true);
     expect(snapshot.events.flatMap((e) => (e.kind === 'user.message' ? [e.content] : []))).toEqual(['u1', 'u2']);
   });

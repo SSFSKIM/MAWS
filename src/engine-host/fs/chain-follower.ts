@@ -66,7 +66,13 @@ export interface DeliveryOrigin {
 export interface DeliveryRecorder {
   add(event: SessionEvent, origin: DeliveryOrigin | null): void;
   endBatch(): void; // one delivery's events are all told: what it held of their records goes
+  // B-9: a reload swapped the rows; `same(uuid)` says whether the fresh read holds a row with the bytes the old one had.
+  // Told before the reload delivers anything.
+  reloaded?(same: (uuid: MessageUuid) => boolean): void;
 }
+
+/** Where a row's line is in the file, and what its bytes were when first read (B-8): what a page reads it again by. */
+export type RowPlace = Pick<Skeleton, 'offset' | 'length' | 'fingerprint'>;
 
 /** What a follower holds besides what it delivered, for the index's report (B-16): its rows, and the rest of its state. */
 export interface ResolverFootprint {
@@ -727,6 +733,9 @@ export class ChainFollower {
   private backfillEnded = false; // the first complete read of this follow has happened
   private exitArmed = true; // X-168: no exit was supplied since the last record delivered or the last live process seen
   private exitOwed = false; // X-168: a holder's going was told and its decision not yet made (the file could not be read)
+  // The transcript index's epoch (its spec, Terms): moved by every reload that swaps the rows, so a page read that began
+  // before it knows its rows' byte ranges are another reading's
+  private reloads = 0;
 
   constructor(
     private readonly reader: FileReader,
@@ -757,10 +766,21 @@ export class ChainFollower {
   }
 
   poke(): Promise<void> {
+    return this.resync(false);
+  }
+
+  // The transcript index (its spec, B-8): a row read again for a page did not match what was read of it, with no reload
+  // since, so the file changed below the read cursor in a way no stat shows (a rewrite under the same inode, no smaller).
+  // The follower syncs as a poke does, but reloads whatever the stat says: the reload, or no file.
+  invalidate(): Promise<void> {
+    return this.resync(true);
+  }
+
+  private resync(force: boolean): Promise<void> {
     return this.enqueue(async () => {
       if (this.stopped) return;
       try {
-        if ((await this.sync(false)) === 'complete') {
+        if ((await this.sync(false, force)) === 'complete') {
           this.endBackfill(); // a start whose every read was interrupted ends its backfill here
           this.report('following');
           if (this.exitOwed) this.supplyExit(); // a decision a failed final drain left owed (`refold`)
@@ -891,6 +911,21 @@ export class ChainFollower {
     return this.core.skeletons.get(uuid)?.offset ?? null;
   }
 
+  // The transcript index (its spec, §5): where the row `uuid` is in the reading the follower holds now, and what its bytes
+  // were when read (B-8); undefined when that reading holds no such row.
+  rowOf(uuid: MessageUuid): RowPlace | undefined {
+    return this.core.skeletons.get(uuid);
+  }
+
+  // The index's epoch: how many reloads have swapped the rows (its spec, §6's order).
+  get epoch(): number {
+    return this.reloads;
+  }
+
+  get state(): FollowState {
+    return this.phase;
+  }
+
   // Every event delivered so far, in order, for the snapshot command.
   materialized(): SessionEvent[] {
     return [...this.delivered];
@@ -936,8 +971,8 @@ export class ChainFollower {
   // or a shrink (`readForward` answers false) is retried from a fresh stat, up to SYNC_ATTEMPTS times: what was read
   // whole before the interruption is the old file's and is delivered; nothing of the new file is ever read under the
   // old inode's cursor. 'absent': no file (not there yet, or gone); 'interrupted': every attempt was.
-  private async sync(flushEachPage: boolean): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
-    let interrupted = false;
+  private async sync(flushEachPage: boolean, force = false): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
+    let interrupted = force; // an invalidated read (B-8) reloads as an interrupted one does
     for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt++) {
       const stat = await this.reader.stat();
       if (this.stopped) return 'stopped';
@@ -1008,7 +1043,10 @@ export class ChainFollower {
       if (!freshChain.has(uuid) && !old.emitted.has(uuid)) fresh.emitted.delete(uuid);
     }
     fresh.out = [];
+    // B-9: the index points what it delivered at the fresh rows before the reload delivers anything
+    this.options.index?.reloaded?.((uuid) => sameRow(old.skeletons.get(uuid), fresh.skeletons.get(uuid)));
     this.core = fresh;
+    this.reloads += 1;
     this.deliver(produced);
     // Past the reconcile every record may be delivered again (a rewind's continuation, a branch flip back), and the old
     // core must not stay reachable through the predicate
@@ -1085,6 +1123,9 @@ export class ChainFollower {
     this.sink(payload);
   }
 }
+
+// B-9: whether a fresh read holds a row with the bytes the old reading's row had
+const sameRow = (old: Skeleton | undefined, fresh: Skeleton | undefined): boolean => old !== undefined && fresh !== undefined && old.length === fresh.length && old.fingerprint === fresh.fingerprint;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

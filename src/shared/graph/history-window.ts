@@ -7,7 +7,36 @@
 // with it too, so both sides agree on what a page is.
 import * as z from 'zod';
 import type { SessionEvent } from './events';
-import type { MessageUuid } from './ids';
+import type { EventId, MessageUuid } from './ids';
+
+/**
+ * What placement reads of an event (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, B-5), and nothing
+ * else: every function here that places a cut reads an event through this type, so a new read is a compile error until
+ * the transcript index holds its field. A `SessionEvent` is one (the log's events); so is an index's occurrence, whose
+ * fields are filled at delivery with the same accessors.
+ */
+export interface PlacedEvent {
+  readonly kind: SessionEvent['kind'];
+  readonly id: EventId;
+  readonly seq: number | null;
+  readonly at: string;
+  readonly agentId: string | null;
+  readonly parentToolUseId: string | null;
+  readonly taskId?: string | null;
+  readonly toolUseId?: string | null;
+  readonly toolName?: string | null;
+  readonly messageUuid?: MessageUuid | null;
+  readonly userMessageUuid?: MessageUuid | null;
+  readonly targetMessageUuid?: MessageUuid | null;
+  readonly retractedMessageUuids?: readonly MessageUuid[];
+  readonly supersedes?: readonly MessageUuid[];
+}
+
+/** The events a cut is placed over, by position: an array of events, or a transcript index's occurrences. */
+export interface PlacementList<E extends PlacedEvent = PlacedEvent> {
+  readonly length: number;
+  at(index: number): E | undefined;
+}
 
 // Soft: the last 50 turns of the largest transcripts measured (600 MB of JSONL) come to about 2 MB of event JSON, so one
 // window shows a long session's recent work at once; older pages are as big.
@@ -38,13 +67,17 @@ export const HistorySoughtSchema = z.strictObject({ at: z.enum(['page', 'earlier
 export type HistorySought = z.infer<typeof HistorySoughtSchema>;
 
 // Whether an event belongs to the message `target`: one of its blocks, or the turn its prompt started.
-export const ofMessage = (event: SessionEvent, target: MessageUuid): boolean =>
-  (event.kind === 'turn.started' && event.userMessageUuid === target) || ('messageUuid' in event && event.messageUuid === target);
+export const ofMessage = (event: PlacedEvent, target: MessageUuid): boolean =>
+  (event.kind === 'turn.started' && event.userMessageUuid === target) || (event.kind !== 'turn.started' && event.messageUuid === target);
 
 // Where the page `[start, end)` of `events` stands to the message `target` (its first event: the whole message lies at
 // or after it).
 export function soughtIn(events: readonly SessionEvent[], target: MessageUuid, start: number, end: number): HistorySought {
-  const at = events.findIndex((event) => ofMessage(event, target));
+  return soughtAt(events.findIndex((event) => ofMessage(event, target)), start, end);
+}
+
+// The same, given the message's first position (`at`, -1 when no event is of it).
+export function soughtAt(at: number, start: number, end: number): HistorySought {
   if (at === -1) return { at: 'absent', behind: 0 };
   if (at >= end) return { at: 'newer', behind: 0 };
   return at >= start ? { at: 'page', behind: 0 } : { at: 'earlier', behind: start - at };
@@ -82,7 +115,7 @@ export function boundedBudget(budget: WindowBudget, bound: number): WindowBudget
  * The first index of the window that ends just before `end` (exclusive): `events.slice(start, end)` is the page, and
  * `start > 0` says older history remains (its cursor is `events[start].id`). `sizeOf(i)` is event `i`'s bytes.
  */
-export function historyWindowStart(events: readonly SessionEvent[], end: number, sizeOf: (index: number) => number, budget: WindowBudget = HISTORY_WINDOW_BUDGET): number {
+export function historyWindowStart(events: PlacementList, end: number, sizeOf: (index: number) => number, budget: WindowBudget = HISTORY_WINDOW_BUDGET): number {
   let bytes = 0;
   let lowest = end; // the lowest index within the hard cap so far
   let start = -1; // the window's start at a turn's start, once one is found
@@ -93,7 +126,7 @@ export function historyWindowStart(events: readonly SessionEvent[], end: number,
       whole = false;
       break;
     }
-    if (events[i]!.kind === 'turn.started') {
+    if (events.at(i)!.kind === 'turn.started') {
       if (start !== -1 && next > budget.soft) {
         whole = false;
         break;
@@ -120,12 +153,12 @@ const sizeBetween = (from: number, to: number, sizeOf: (index: number) => number
 // The start moved back over every rewound turn a `boundary.rewind` in the window names, while the window stays within
 // the hard cap; a target beyond it stays out (the reducer then shows that rewind as a plain boundary until the page
 // that holds its target is loaded, when the rebuild applies them in order).
-function pullBackToRewinds(events: readonly SessionEvent[], start: number, end: number, bytes: number, sizeOf: (index: number) => number, budget: WindowBudget): number {
+function pullBackToRewinds(events: PlacementList, start: number, end: number, bytes: number, sizeOf: (index: number) => number, budget: WindowBudget): number {
   for (let moved = true; moved; ) {
     moved = false;
     for (let i = start; i < end; i++) {
-      const event = events[i]!;
-      if (event.kind !== 'boundary.rewind') continue;
+      const event = events.at(i)!;
+      if (event.kind !== 'boundary.rewind' || event.targetMessageUuid == null) continue;
       const found = turnOf(events, event.targetMessageUuid, start, budget.hard - bytes, sizeOf);
       if (found === null) continue;
       start = found.start;
@@ -139,13 +172,13 @@ function pullBackToRewinds(events: readonly SessionEvent[], start: number, end: 
 
 // The start of the turn holding the message `target`, searched before `before` within `room` bytes; null when it is not
 // there (or is at or after `before`).
-function turnOf(events: readonly SessionEvent[], target: MessageUuid, before: number, room: number, sizeOf: (index: number) => number): { start: number; bytes: number } | null {
+function turnOf(events: PlacementList, target: MessageUuid, before: number, room: number, sizeOf: (index: number) => number): { start: number; bytes: number } | null {
   let bytes = 0;
   let found = -1;
   for (let i = before - 1; i >= 0; i--) {
     bytes += sizeOf(i);
     if (bytes > room) return null;
-    const event = events[i]!;
+    const event = events.at(i)!;
     if (found === -1 && ofMessage(event, target)) found = i;
     if (found !== -1 && event.kind === 'turn.started') return { start: i, bytes };
   }
@@ -164,34 +197,40 @@ export const CRON_HISTORY_TOOLS: ReadonlySet<string> = new Set(['CronCreate', 'C
 export const CRON_HISTORY_BYTES = 256 * 1024;
 
 export function cronHistoryOf(events: readonly SessionEvent[], start: number, bytes = CRON_HISTORY_BYTES): SessionEvent[] {
+  return cronHistoryAt(events, start, (i) => eventBytes(events[i]!), bytes).map((i) => events[i]!);
+}
+
+// The same, as positions of `events`, each sized by `sizeOf` (an event's JSON length).
+export function cronHistoryAt(events: PlacementList, start: number, sizeOf: (index: number) => number, bytes = CRON_HISTORY_BYTES): number[] {
   if (start <= 0) return [];
-  const topLevel = (event: SessionEvent) => event.agentId === null && event.parentToolUseId === null;
+  const topLevel = (event: PlacedEvent) => event.agentId === null && event.parentToolUseId === null;
   const turnAt: number[] = []; // each event's turn: the index of its turn's `turn.started` (-1 before the first)
   const turnOfMessage = new Map<MessageUuid, number>(); // a message's turn, as the reducer indexes messages
   const turnByKey = new Map<string, number>(); // a turn's first `turn.started` by the reducer's key, which a later start reuses
   const order: number[] = []; // the visible turns in order
   const hidden = new Set<number>();
   const dropped = new Set<string>();
-  const results = new Map<string, SessionEvent>();
+  const results = new Map<string, number>();
   let turn = -1;
   for (let i = 0; i < events.length; i++) {
-    const event = events[i]!;
+    const event = events.at(i)!;
     if (event.kind === 'turn.started' && topLevel(event)) {
-      const key = event.userMessageUuid ?? `e${event.id}`;
+      const userMessageUuid = event.userMessageUuid ?? null;
+      const key = userMessageUuid ?? `e${event.id}`;
       const known = turnByKey.get(key);
       if (known === undefined) {
         turnByKey.set(key, i);
         order.push(i);
-        if (event.userMessageUuid !== null) turnOfMessage.set(event.userMessageUuid, i);
+        if (userMessageUuid !== null) turnOfMessage.set(userMessageUuid, i);
       }
       turn = known ?? i;
     }
     turnAt.push(turn);
-    if ('messageUuid' in event && event.messageUuid !== null && turn >= 0 && !turnOfMessage.has(event.messageUuid)) turnOfMessage.set(event.messageUuid, turn);
-    if (event.kind === 'boundary.retraction') for (const uuid of event.retractedMessageUuids) dropped.add(uuid);
-    else if (event.kind === 'assistant.block.complete') for (const uuid of event.supersedes) dropped.add(uuid);
-    else if (event.kind === 'tool.result' && topLevel(event)) results.set(event.toolUseId, event);
-    else if (event.kind === 'boundary.rewind') {
+    if (event.kind !== 'turn.started' && event.messageUuid != null && turn >= 0 && !turnOfMessage.has(event.messageUuid)) turnOfMessage.set(event.messageUuid, turn);
+    if (event.kind === 'boundary.retraction') for (const uuid of event.retractedMessageUuids ?? []) dropped.add(uuid);
+    else if (event.kind === 'assistant.block.complete') for (const uuid of event.supersedes ?? []) dropped.add(uuid);
+    else if (event.kind === 'tool.result' && topLevel(event) && event.toolUseId != null) results.set(event.toolUseId, i);
+    else if (event.kind === 'boundary.rewind' && event.targetMessageUuid != null) {
       // every turn from the target's onward leaves the visible order (reduce.ts `rewind`)
       const target = turnOfMessage.get(event.targetMessageUuid) ?? turnByKey.get(event.targetMessageUuid);
       const at = target === undefined ? -1 : order.indexOf(target);
@@ -202,23 +241,23 @@ export function cronHistoryOf(events: readonly SessionEvent[], start: number, by
   const calls: number[] = [];
   let used = 0;
   for (let i = start - 1; i >= 0; i--) {
-    const event = events[i]!;
-    if (event.kind !== 'tool.use' || !topLevel(event) || !CRON_HISTORY_TOOLS.has(event.toolName)) continue;
-    if (turnAt[i]! < 0 || hidden.has(turnAt[i]!) || (event.messageUuid !== null && dropped.has(event.messageUuid))) continue;
-    const result = results.get(event.toolUseId);
-    const size = eventBytes(event) + (result ? eventBytes(result) : 0) + eventBytes(events[turnAt[i]!]!);
+    const event = events.at(i)!;
+    if (event.kind !== 'tool.use' || !topLevel(event) || event.toolName == null || !CRON_HISTORY_TOOLS.has(event.toolName)) continue;
+    if (turnAt[i]! < 0 || hidden.has(turnAt[i]!) || (event.messageUuid != null && dropped.has(event.messageUuid))) continue;
+    const result = event.toolUseId == null ? undefined : results.get(event.toolUseId);
+    const size = sizeOf(i) + (result !== undefined ? sizeOf(result) : 0) + sizeOf(turnAt[i]!);
     if (used + size > bytes) break;
     used += size;
     calls.push(i);
   }
-  const out: SessionEvent[] = [];
+  const out: number[] = [];
   let lastTurn = -1;
   for (const i of calls.reverse()) {
-    const event = events[i]!;
-    if (turnAt[i] !== lastTurn) out.push(events[(lastTurn = turnAt[i]!)]!);
-    out.push(event);
-    const result = event.kind === 'tool.use' ? results.get(event.toolUseId) : undefined;
-    if (result) out.push(result);
+    const event = events.at(i)!;
+    if (turnAt[i] !== lastTurn) out.push((lastTurn = turnAt[i]!));
+    out.push(i);
+    const result = event.toolUseId == null ? undefined : results.get(event.toolUseId);
+    if (result !== undefined) out.push(result);
   }
   return out;
 }
