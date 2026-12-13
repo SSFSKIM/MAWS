@@ -19,3 +19,4 @@ export interface CompareRow {
 }
 export function compare(summary: unknown): CompareRow[];
 export function lines(summary: unknown): string[];
+export function events(summary: unknown): string[];
