@@ -1057,7 +1057,7 @@ export function surfacesCheck(facts: SurfaceFacts): Validity {
  */
 export const paintedInTake = (rows: { withLine: readonly string[] }, mountedBefore: readonly string[]): boolean => rows.withLine.some((id) => !mountedBefore.includes(id));
 
-/** The burst painted: the fence's last line is in the shown session's transcript view when `stream.burst` ends, and its transcript file holds it. */
+/** The burst painted: the fence's last line is in a row of the shown session's transcript view that its take mounted (paintedInTake), and in what its transcript file gained during that take (DL-65). */
 export const burstCheck = (burst: { painted: boolean; written: boolean }): Validity =>
   check('burst painted', [...(burst.painted ? [] : ['the fence’s last line is not in the shown session’s transcript view']), ...(burst.written ? [] : ['the fence’s last line is not in the shown session’s transcript file'])]);
 
