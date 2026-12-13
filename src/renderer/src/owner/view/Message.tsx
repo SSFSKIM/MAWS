@@ -54,7 +54,7 @@ export function MessageView({ text }: { text: string }) {
   );
 }
 
-/** doperpowers #852: a subagent's relayed message (`● message · from subagent “<from>”`), with optional inline reply UI. */
+/** doperpowers issue 852: a subagent's relayed message (`● message · from subagent “<from>”`), with optional inline reply UI. */
 export function RelayedMessageView({ from, text, action, footer }: { from: string; text: string; action?: ReactNode; footer?: ReactNode }) {
   return (
     <div className="transcript-answer">
@@ -74,7 +74,7 @@ export function RelayedMessageView({ from, text, action, footer }: { from: strin
   );
 }
 
-/** doperpowers #852: the human's reply to a subagent's relayed message (`↳ you · replied to subagent “<to>”`). */
+/** doperpowers issue 852: the human's reply to a subagent's relayed message (`↳ you · replied to subagent “<to>”`). */
 export function SubagentReplyView({ to, text }: { to: string; text: string }) {
   return (
     <div className="transcript-answer">

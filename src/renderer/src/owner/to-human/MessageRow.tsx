@@ -1,8 +1,8 @@
 // A message tool's body is a message in the transcript, never an MCP detail row or a MAWS report card: the same drawing
-// as a `<message>` span (`owner/view/Message.tsx`). doperpowers #852: also draws a subagent's relayed message
-// (`to-human.relayed`, with inline `[ reply ]` when the session's `tell` control is available) and the human's reply to
-// one (`to-human.reply` / `maws-tell.reply`).
-import { useRef, useState } from 'react';
+// as a `<message>` span (`owner/view/Message.tsx`). doperpowers issue 852: also draws a subagent's relayed message
+// (`to-human.relayed`, with inline `[ reply ]` when the session's direct `tell` control is available) and the human's
+// reply to one (`to-human.reply` / `maws-tell.reply`).
+import { useRef, useSyncExternalStore } from 'react';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { useKeyChord } from '../../keymap/useKeyChord';
 import type { Row } from '../../transcript/model/rows';
@@ -53,8 +53,11 @@ function RelayedWithReply({
   replyAction: ReplyAction;
   searched: boolean;
 }) {
-  const available = replyAction.useAvailable(appSessionId);
-  const [open, toggle] = useDisclosure(`subagent-reply:${row.id}`);
+  const available = useSyncExternalStore(replyAction.subscribe, () => replyAction.isAvailable(appSessionId));
+  const { disclosures } = useTranscriptContext();
+  const disclosureId = `subagent-reply:${row.id}`;
+  const [open, toggle] = useDisclosure(disclosureId);
+  const close = () => disclosures.close(disclosureId);
   const action = available ? (
     <button
       type="button"
@@ -76,7 +79,7 @@ function RelayedWithReply({
         from={relayed.from}
         replyTo={relayed.messageUuid}
         replyAction={replyAction}
-        onClose={toggle}
+        onClose={close}
       />
     ) : undefined;
   return (
@@ -103,28 +106,35 @@ function SubagentReplyComposer({
   replyAction: ReplyAction;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useKeptState(`subagent-reply-draft:${rowId}`, () => '');
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { disclosures } = useTranscriptContext();
+  const draftKey = `subagent-reply-draft:${rowId}`;
+  const sendingKey = `subagent-reply-sending:${rowId}`;
+  const errorKey = `subagent-reply-error:${rowId}`;
+  const [draft, setDraft] = useKeptState(draftKey, () => '');
+  const [sending, setSending] = useKeptState(sendingKey, () => false);
+  const [error, setError] = useKeptState<string | null>(errorKey, () => null);
   const canSend = !sending && draft.trim() !== '';
 
   const send = async () => {
     if (!canSend) return;
+    const body = draft.trim();
     setSending(true);
     setError(null);
+    let result: { ok: true } | { ok: false; message: string };
     try {
-      const result = await replyAction.send(appSessionId, agentId, draft.trim(), { to: from, replyTo });
-      if (!result.ok) {
-        setError(result.message);
-        return;
-      }
-      setDraft('');
-      onClose();
+      result = await replyAction.send(appSessionId, agentId, body, { to: from, replyTo });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
       setSending(false);
+      setError(err instanceof Error ? err.message : String(err));
+      return;
     }
+    setSending(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    if (disclosures.kept<string | undefined>(draftKey)?.trim() === body) setDraft('');
+    onClose();
   };
 
   const root = useRef<HTMLDivElement>(null);

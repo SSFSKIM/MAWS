@@ -18,7 +18,7 @@ export const MESSAGE = {
   streaming: ' …',
 } as const;
 
-// doperpowers #852: a subagent's relayed message and the human's reply to one, matching to-human's terminal labels.
+// doperpowers issue 852: a subagent's relayed message and the human's reply to one, matching to-human's terminal labels.
 export const SUBAGENT_MESSAGE = {
   from: (from: string) => ` · from subagent “${from}”`,
   replyBullet: '↳ ',

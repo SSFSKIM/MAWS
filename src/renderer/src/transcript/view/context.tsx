@@ -111,11 +111,13 @@ export interface TranscriptActions {
   /** The launch of the session's engine process while it runs (its status's `launchId`, the process neither `exiting` nor
    *  `exited`); null when it does not run or this window holds no status for it. A hook. */
   useRunningLaunch?(appSessionId: AppSessionId): string | null;
-  // doperpowers #852: inline reply on a subagent's relayed message (`to_human` with `relayed`). Optional, with no
+  // doperpowers issue 852: inline reply on a subagent's relayed message (`to_human` with `relayed`). Optional, with no
   // default: a mount that omits it (the desk, offscreen find, read-only mounts) draws no `[ reply ]`.
   replyToSubagent?: {
-    /** Whether the session can reach a subagent directly (`controls.capability('tell').available`). A hook. */
-    useAvailable(appSessionId: AppSessionId): boolean;
+    /** Subscribes to changes that may affect `isAvailable(appSessionId)`. */
+    subscribe(listener: () => void): () => void;
+    /** Whether the session can reach a subagent directly through Lane B's `tell` control. */
+    isAvailable(appSessionId: AppSessionId): boolean;
     /** Sends `text` to `agentId` through the session's `tell` control, recording the reply metadata. */
     send(appSessionId: AppSessionId, agentId: AgentId, text: string, reply: { to: string; replyTo: string }): Promise<{ ok: true } | { ok: false; message: string }>;
   };

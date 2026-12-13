@@ -10,12 +10,11 @@ describe('LaneBSource: subagent relayed messages (doperpowers #852)', () => {
 
   function makeEvent(
     id: string,
-    payload: Omit<Extract<SessionEvent, { kind: 'notice.posted' }>, 'id' | 'appSessionId' | 'sessionId' | 'at' | 'seq' | 'parentToolUseId' | 'agentId'>,
+    payload: Omit<Extract<SessionEvent, { kind: 'notice.posted' }>, 'id' | 'sessionId' | 'at' | 'seq' | 'parentToolUseId' | 'agentId'>,
   ): SessionEvent {
     return {
       ...payload,
       id: id as EventId,
-      appSessionId: APP,
       sessionId: ENGINE,
       at: '2026-12-13T10:00:00.000Z',
       seq: 1,

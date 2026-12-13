@@ -52,6 +52,36 @@ describe('relayed subagent message helpers', () => {
     });
   });
 
+  it('recovers sender/recipient and strips the stored header when metadata lacks from/to', () => {
+    expect(
+      parseRelayedRecord({
+        type: 'system',
+        subtype: 'informational',
+        content: 'From subagent "Audit auth":\n\nAll green.',
+        pluginRow: { plugin: RELAYED_PLUGIN, name: RELAYED_ROW, data: {} },
+      }),
+    ).toEqual({
+      text: 'All green.',
+      from: 'Audit auth',
+      agentId: null,
+      agentType: null,
+    });
+
+    expect(
+      parseReplyRecord({
+        type: 'system',
+        subtype: 'informational',
+        content: 'You replied to subagent "Audit auth":\n\nThanks!',
+        pluginRow: { plugin: RELAYED_PLUGIN, name: REPLY_ROW, data: {} },
+      }),
+    ).toEqual({
+      text: 'Thanks!',
+      to: 'Audit auth',
+      agentId: null,
+      replyTo: null,
+    });
+  });
+
   it('rejects wrong plugin, wrong name, empty content, or non-system records', () => {
     const base = {
       type: 'system',

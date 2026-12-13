@@ -10,6 +10,7 @@ import type { EngineSessionStatus } from '@shared/engine/status'; // UX wave U3b
 import type { Slots } from '../app/slots';
 import { machineFor } from '../ipc/machine';
 import { registerSlot } from '../app/slots';
+import { useLaneA } from '../stores/lane-a'; // doperpowers issue 852
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
@@ -24,7 +25,8 @@ import { connectTranscriptKeys } from './keys'; // UX wave U3b, landing 2 (M7)
 import { registerAction } from '../keymap/actions-runtime';
 // P2-C end
 // UX wave U2b (M2): the view's switch and Mark all read, the two actions of the to-human view
-import { heldWords, sessionControls, useSessionControls } from '../session/controls/controls-for'; // doperpowers #852
+import { heldWords, sessionControls } from '../session/controls/controls-for'; // doperpowers issue 852
+import { SUBAGENT_MESSAGE } from '../owner/view/copy'; // doperpowers issue 852
 import { markAllRead } from '../owner/report/answering';
 import { toggleView } from '../owner/view/Switch';
 
@@ -64,11 +66,20 @@ export const runningLaunchOf = (status: EngineSessionStatus | undefined): string
   !status || status.process === 'exiting' || status.process === 'exited' ? null : status.launchId;
 export const useRunningLaunch = (appSessionId: AppSessionId): string | null => useSessions((state) => runningLaunchOf(state.engine.get(appSessionId)));
 
-// doperpowers #852: inline `[ reply ]` on a subagent's relayed message in the transcript, reusing the session's `tell` control.
-const useSubagentReplyAvailable = (appSessionId: AppSessionId): boolean => {
-  useSessions((state) => state.engine.get(appSessionId)); // re-render when process readiness, mod list, or permission mode changes
-  const controls = useSessionControls(appSessionId);
-  return controls !== null && controls.capability('tell').available;
+// doperpowers issue 852: inline `[ reply ]` on a subagent's relayed message in the transcript, reusing Lane B's direct
+// `tell` control (which records `maws-tell.reply` and journals `to_human_reply`; terminal-driven Lane A sessions keep
+// their own terminal reply flow so replies are never silently dropped from the transcript).
+const subscribeSubagentReply = (listener: () => void): (() => void) => {
+  const offSessions = useSessions.subscribe(listener);
+  const offLaneA = useLaneA.subscribe(listener);
+  return () => {
+    offSessions();
+    offLaneA();
+  };
+};
+const isSubagentReplyAvailable = (appSessionId: AppSessionId): boolean => {
+  const controls = sessionControls(appSessionId);
+  return controls !== null && controls.turn() === null && controls.capability('tell').available;
 };
 const sendSubagentReply = async (
   appSessionId: AppSessionId,
@@ -77,10 +88,11 @@ const sendSubagentReply = async (
   reply: { to: string; replyTo: string },
 ): Promise<{ ok: true } | { ok: false; message: string }> => {
   const controls = sessionControls(appSessionId);
-  if (controls === null) return { ok: false, message: heldWords(appSessionId) };
+  if (controls === null || controls.turn() !== null) return { ok: false, message: heldWords(appSessionId) };
   const result = await controls.tell(agentId, text, reply);
+  if (result.state === 'done') return { ok: true };
   if (result.state === 'refused') return { ok: false, message: result.message };
-  return { ok: true };
+  return { ok: false, message: SUBAGENT_MESSAGE.replyUnknown };
 };
 
 export function connectTranscript(): () => void {
@@ -93,7 +105,7 @@ export function connectTranscript(): () => void {
     openFile: openFileInTab,
     forkFrom: { useUnavailable: useForkUnavailable, run: forkInPlace },
     useRunningLaunch,
-    replyToSubagent: { useAvailable: useSubagentReplyAvailable, send: sendSubagentReply },
+    replyToSubagent: { subscribe: subscribeSubagentReply, isAvailable: isSubagentReplyAvailable, send: sendSubagentReply },
   });
   const offCompacting = connectCompacting(); // UX wave U3b (M4): whether a session compacts, for its row and its hover card
   const offKeys = connectTranscriptKeys(); // UX wave U3b, landing 2 (M7): the five keys' handlers

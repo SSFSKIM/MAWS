@@ -33,7 +33,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const nonEmpty = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
 
 function stripPrefix(content: string, prefix: string, fallbackRe: RegExp): { label: string | null; body: string } {
-  if (content.startsWith(prefix)) return { label: null, body: content.slice(prefix.length) };
+  if (prefix !== '' && content.startsWith(prefix)) return { label: null, body: content.slice(prefix.length) };
   const match = fallbackRe.exec(content);
   if (match) return { label: match[1] ?? null, body: match[2] ?? '' };
   return { label: null, body: content };

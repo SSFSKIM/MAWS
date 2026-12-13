@@ -1325,20 +1325,36 @@ describe('normaliser: live subagent relayed messages and replies (doperpowers #8
     }));
     push(stdout({ type: 'system', session_id: 's1', subtype: 'task_started', task_id: 'agent-1', tool_use_id: 'toolu_spawn', description: 'Review diff', task_type: 'local_agent' }));
 
-    // Subagent calls mcp__to-human__message and succeeds
+    // Subagent makes two parallel mcp__to-human__message calls resolved in the same user frame
     push(stdout({
       type: 'assistant',
       session_id: 's1',
       uuid: 'sub-a1',
       parent_tool_use_id: 'toolu_spawn',
-      message: { id: 'msg-sub1', role: 'assistant', model: 'claude', stop_reason: null, usage, content: [{ type: 'tool_use', id: 'toolu_msg1', name: 'mcp__to-human__message', input: { text: 'Found a race condition.' } }] },
+      message: {
+        id: 'msg-sub1',
+        role: 'assistant',
+        model: 'claude',
+        stop_reason: null,
+        usage,
+        content: [
+          { type: 'tool_use', id: 'toolu_msg1', name: 'mcp__to-human__message', input: { text: 'Found a race condition.' } },
+          { type: 'tool_use', id: 'toolu_msg1b', name: 'mcp__to-human__message', input: { text: 'Second finding.' } },
+        ],
+      },
     }));
     push(stdout({
       type: 'user',
       session_id: 's1',
       uuid: 'sub-r1',
       parent_tool_use_id: 'toolu_spawn',
-      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_msg1', content: 'Sent.' }] },
+      message: {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'toolu_msg1', content: 'Sent.' },
+          { type: 'tool_result', tool_use_id: 'toolu_msg1b', content: 'Sent.' },
+        ],
+      },
     }));
 
     // Subagent calls mcp__to-human__message and fails -> must NOT emit relayed
@@ -1358,7 +1374,7 @@ describe('normaliser: live subagent relayed messages and replies (doperpowers #8
     }));
 
     // Human replies via Desktop -> meta to_human_reply
-    push(meta({ event: 'to_human_reply', messageUuid: 'rep-1', to: 'Review diff', agentId: 'agent-1', replyTo: 'sub-r1', text: 'Please fix it.' }));
+    push(meta({ event: 'to_human_reply', messageUuid: 'rep-1', to: 'Review diff', agentId: 'agent-1', replyTo: 'toolu_msg1', text: 'Please fix it.' }));
 
     for (const e of out) SessionEventSchema.parse(e);
     const notices = out.filter((e): e is Extract<SessionEvent, { kind: 'notice.posted' }> => e.kind === 'notice.posted');
@@ -1369,7 +1385,15 @@ describe('normaliser: live subagent relayed messages and replies (doperpowers #8
         agentId: null,
         text: 'Found a race condition.',
         key: 'to-human.relayed',
-        relayed: { messageUuid: 'sub-r1', from: 'Review diff', agentId: 'agent-1', agentType: 'reviewer' },
+        relayed: { messageUuid: 'toolu_msg1', from: 'Review diff', agentId: 'agent-1', agentType: 'reviewer' },
+      }),
+      expect.objectContaining({
+        kind: 'notice.posted',
+        parentToolUseId: null,
+        agentId: null,
+        text: 'Second finding.',
+        key: 'to-human.relayed',
+        relayed: { messageUuid: 'toolu_msg1b', from: 'Review diff', agentId: 'agent-1', agentType: 'reviewer' },
       }),
       expect.objectContaining({
         kind: 'notice.posted',
@@ -1377,7 +1401,7 @@ describe('normaliser: live subagent relayed messages and replies (doperpowers #8
         agentId: null,
         text: 'Please fix it.',
         key: 'to-human.reply',
-        subagentReply: { messageUuid: 'rep-1', to: 'Review diff', agentId: 'agent-1', replyTo: 'sub-r1' },
+        subagentReply: { messageUuid: 'rep-1', to: 'Review diff', agentId: 'agent-1', replyTo: 'toolu_msg1' },
       }),
     ]);
   });

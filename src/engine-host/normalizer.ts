@@ -559,7 +559,7 @@ export class Normalizer {
                 level: 'info',
                 text: pendingRelayed.text,
                 key: 'to-human.relayed',
-                relayed: { messageUuid: ((frame.uuid ?? toolUseId) as MessageUuid), from, agentId: resolvedAgentId, agentType },
+                relayed: { messageUuid: (toolUseId as unknown as MessageUuid), from, agentId: resolvedAgentId, agentType },
               },
               { parentToolUseId: null, agentId: null },
             );

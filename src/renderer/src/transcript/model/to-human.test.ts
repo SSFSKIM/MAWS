@@ -352,7 +352,7 @@ describe('the recorded P4-R7 sessions', () => {
   });
 });
 
-describe('subagent relayed messages and replies (doperpowers #852)', () => {
+describe('subagent relayed messages and replies (doperpowers issue 852)', () => {
   it('derives relayed and reply to_human rows both in-turn and loose without demoting main’s answer', () => {
     const b = builder();
     b.turn('u1', 'Check the build');

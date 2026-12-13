@@ -220,7 +220,7 @@ export type Row = RowBase &
         toolUseId: ToolUseId | null;
         text: string;
         pending: boolean;
-        // doperpowers #852: a subagent's relayed message (`to-human.relayed`) or the human's reply to one (`to-human.reply` / `maws-tell.reply`).
+        // doperpowers issue 852: a subagent's relayed message (`to-human.relayed`) or the human's reply to one (`to-human.reply` / `maws-tell.reply`).
         // Both have `toolUseId: null`, stay in view when turns fold and in the to-human report view, and are never wrapped in `SurfaceCallRow`.
         relayed?: { messageUuid: MessageUuid; from: string; agentId: AgentId | null; agentType: string | null };
         reply?: { messageUuid: MessageUuid; to: string; agentId: AgentId | null; replyTo: string | null };

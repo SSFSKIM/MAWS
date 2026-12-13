@@ -45,7 +45,9 @@ export function followsOf(rows: readonly Row[]): Map<RowId, Row> {
     if (row.kind === 'cell' && row.toolUseId !== null) holders.set(row.toolUseId, row);
     else if (row.kind === 'group') {
       for (const cell of row.cells) if (cell.toolUseId !== null) holders.set(cell.toolUseId, row);
-    } else if ((row.kind === 'to_human' && row.toolUseId !== null) || row.kind === 'agent_list' || row.kind === 'browser_action') holders.set(row.toolUseId, row);
+    } else if (row.kind === 'to_human') {
+      if (row.toolUseId !== null) holders.set(row.toolUseId, row);
+    } else if (row.kind === 'agent_list' || row.kind === 'browser_action') holders.set(row.toolUseId, row);
   }
   const follows = new Map<RowId, Row>();
   rows.forEach((row, i) => {

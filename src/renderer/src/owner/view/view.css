@@ -48,7 +48,7 @@
 .owner-view-toggle > button[aria-pressed="true"] { background: var(--bg-raised); color: var(--fg); box-shadow: 0 0 0 1px var(--border); }
 .owner-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* doperpowers #852: a subagent's relayed message and the human's reply to one, matching the terminal's `● message ·
+/* doperpowers issue 852: a subagent's relayed message and the human's reply to one, matching the terminal's `● message ·
    from subagent "..."` and `↳ you · replied to subagent "..."`, with an inline `[ reply ]` control when the subagent
    can be reached directly. */
 .owner-message-label-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; margin-inline-start: -2ch; }

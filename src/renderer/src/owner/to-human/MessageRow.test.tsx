@@ -111,7 +111,7 @@ describe('a message tool’s call in a mounted transcript', () => {
   });
 });
 
-describe('subagent relayed messages and replies (doperpowers #852)', () => {
+describe('subagent relayed messages and replies (doperpowers issue 852)', () => {
   const RELAYED: Extract<Row, { kind: 'to_human' }> = {
     id: rowId.toHumanRelayed(uuid('rel-1')),
     turnId: turnId.ofMessage(uuid('u1')),
@@ -133,12 +133,14 @@ describe('subagent relayed messages and replies (doperpowers #852)', () => {
     reply: { messageUuid: uuid('rep-1'), to: 'Review diff', agentId: 'agent-1' as never, replyTo: 'rel-1' },
   };
 
+  const NO_SUB = () => () => {};
+
   it('draws a relayed message with sender header and inline reply composer that sends via replyToSubagent', async () => {
     const send = vi.fn(async () => ({ ok: true as const }));
     const value: TranscriptContextValue = {
       storeKey: KEY,
       variant: 'session',
-      actions: { ...NO_ACTIONS, replyToSubagent: { useAvailable: () => true, send } },
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => true, send } },
       rewind: null,
       renderRequest: null,
       disclosures: new Disclosures(),
@@ -167,7 +169,7 @@ describe('subagent relayed messages and replies (doperpowers #852)', () => {
     const value: TranscriptContextValue = {
       storeKey: KEY,
       variant: 'session',
-      actions: { ...NO_ACTIONS, replyToSubagent: { useAvailable: () => true, send } },
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => true, send } },
       rewind: null,
       renderRequest: null,
       disclosures: new Disclosures(),
@@ -191,7 +193,7 @@ describe('subagent relayed messages and replies (doperpowers #852)', () => {
     const value: TranscriptContextValue = {
       storeKey: KEY,
       variant: 'session',
-      actions: { ...NO_ACTIONS, replyToSubagent: { useAvailable: () => false, send: vi.fn() } },
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => false, send: vi.fn() } },
       rewind: null,
       renderRequest: null,
       disclosures: new Disclosures(),
@@ -206,5 +208,43 @@ describe('subagent relayed messages and replies (doperpowers #852)', () => {
     expect(screen.queryByRole('button', { name: 'reply' })).toBeNull();
     expect(container.querySelector('.owner-message-reply-label')?.textContent).toBe('↳ you · replied to subagent “Review diff”');
     expect(container.querySelector('[data-to-human-reply="rep-1"]')?.textContent).toContain('Fix issue 1 first.');
+  });
+
+  it('keeps pending sending state across remounts and does not reopen a closed composer on completion', async () => {
+    let finish!: (result: { ok: true }) => void;
+    const send = vi.fn(() => new Promise<{ ok: true }>((resolve) => { finish = resolve; }));
+    const disclosures = new Disclosures();
+    const value: TranscriptContextValue = {
+      storeKey: KEY,
+      variant: 'session',
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => true, send } },
+      rewind: null,
+      renderRequest: null,
+      disclosures,
+      idPrefix: 't',
+    };
+    render(
+      <TranscriptProvider value={value}>
+        <ToHumanMessageRow row={RELAYED} />
+      </TranscriptProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ship it.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(send).toHaveBeenCalledTimes(1);
+
+    // Close and reopen while in flight: Send remains disabled so it cannot double-send
+    fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Close again, then resolve: composer stays closed (does not toggle back open)
+    fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    await act(async () => {
+      finish({ ok: true });
+    });
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 });

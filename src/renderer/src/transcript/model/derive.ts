@@ -1930,7 +1930,7 @@ const supersededByHookRow = (event: Event<'notice.posted'>) => event.key === 'st
 const ADVISORY_KEY = 'permission_denied:';
 const advisedCall = (event: Event<'notice.posted'>): ToolUseId | null => (event.key?.startsWith(ADVISORY_KEY) ? (event.key.slice(ADVISORY_KEY.length) as ToolUseId) : null);
 
-// doperpowers #852: a subagent's relayed message (`to-human.relayed`) or a human reply to one (`to-human.reply` /
+// doperpowers issue 852: a subagent's relayed message (`to-human.relayed`) or a human reply to one (`to-human.reply` /
 // `maws-tell.reply`), carried on `notice.posted` so the wire stays additive.
 function relayedOrReplyRow(event: Event<'notice.posted'>, turnId: TurnId | null): RowOf<'to_human'> | null {
   if (event.relayed !== undefined) {
