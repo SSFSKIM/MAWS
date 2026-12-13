@@ -9,11 +9,16 @@
 //   on           M2's: the follower with the index as its recorder and no log, each event dropped once it is encoded.
 //                Neither Follow's log nor the follower's delivery list keeps it (a test-only consumer)
 //
-// Nothing in production changes for any arm. The figure is the ratio of the on and off arms' medians, which covers
-// encoding and fingerprinting together; fingerprint/off is the fingerprint's own part (U-2's fallback weighs it). The absolute time is the scene's own first read-through in
-// `e2e:load-diag` (`followRelease.json`'s `firstReadThrough`). Each read-through is timed from the follower's making to
-// its transcript read through, after a full collection so neither arm starts on the other's garbage; each arm's heap
-// after another collection, with the read's result still held, says what it retains (sizes only).
+// Nothing in production changes for any arm. The figures are ratios of medians: on/off covers encoding and
+// fingerprinting together; on/fingerprint is encoding alone (the on arm fingerprints too, so the fingerprint arm is its
+// like-for-like baseline); fingerprint/off is the fingerprint's own part (U-2's fallback weighs it). Each arm's minimum
+// is printed beside its median, the least contended reading on a shared runner. The absolute time is the scene's own
+// first read-through in `e2e:load-diag` (`followRelease.json`'s `firstReadThrough`). Each read-through is timed from the
+// follower's making to its transcript read through, after a full collection so neither arm starts on the other's
+// garbage; each arm's memory after another collection, with the read's result still held, says what it retains: the
+// heap and the ArrayBuffer backing stores together (`heapUsed + arrayBuffers`), since the index keeps its columns and
+// arenas in typed arrays, whose bytes `heapUsed` leaves out. The on arm's retained figure is what B-16's report is
+// checked against (sizes only).
 //
 // It prints and asserts nothing about time: a timed bound on shared runners is noisy, and a red there would block every
 // landing; the spec's author reads the ratio against U-2's bar. macOS only, so the unit:darwin lane runs it
@@ -29,7 +34,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { writeLoadTranscript } from '../../../test/support/load-transcript';
 import { ChainFollower } from './chain-follower';
-import { FsFileReader, QuietFollow } from './follow';
+import { FsFileReader, messageOf, QuietFollow } from './follow';
 import { TranscriptIndex, type IndexReport } from './transcript-index';
 
 // The rows' CRC (chain-follower.ts `lineFingerprint`, over node:zlib's crc32), stubbed to a constant while `fingerprints`
@@ -44,7 +49,7 @@ const SESSION = '55555555-5555-4555-8555-555555555555' as SessionId;
 const APP = 'app-index-bench' as AppSessionId;
 const MB_SET = process.env.MAWS_INDEX_BENCH_MB;
 const MB = MB_SET === undefined ? 300 : /^[1-9][0-9]*$/.test(MB_SET) ? Number(MB_SET) : Number.NaN; // a whole number of MiB, or refused in the test
-const ROUNDS = 3; // the three arms in turn, three times: each arm's median is of three, and a drift over the job reaches all
+const ROUNDS = 5; // the three arms in turn, five times: each arm's median is of five, and a drift over the job reaches all
 const MIB = 1_048_576;
 const report = (name: string, value: unknown) => console.log(`[index bench] ${name}: ${JSON.stringify(value)} (load ${loadavg()[0]!.toFixed(1)})`);
 
@@ -54,12 +59,18 @@ const median = (values: readonly number[]): number => {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
 const mib = (bytes: number) => Math.round((bytes / MIB) * 10) / 10;
+// What the process holds that a read can retain: the JS heap and the ArrayBuffers' backing stores (typed arrays, Buffers)
+const held = (): number => {
+  const usage = process.memoryUsage();
+  return usage.heapUsed + usage.arrayBuffers;
+};
 
 interface Reading {
   ms: number; // from the follower's making to its transcript read through
   events: number; // delivered: the off arm's log, the on arm's occurrences, so both arms are seen to read the same
-  retainedMiB: number; // heap after a collection with the read's result held, less the heap before the read
+  retainedMiB: number; // heap and ArrayBuffers after a collection with the read's result held, less the same before the read
   index: IndexReport | null;
+  fingerprint: number | undefined; // one row's, so the CRC stub is seen to reach the follower (0 in the off arm alone)
 }
 
 type Arm = 'off' | 'fingerprint' | 'on';
@@ -68,7 +79,7 @@ const ARMS: readonly Arm[] = ['off', 'fingerprint', 'on'];
 async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Reading> {
   fingerprints.on = arm !== 'off';
   gc();
-  const base = process.memoryUsage().heapUsed;
+  const base = held();
   const reader = new FsFileReader(() => path);
   if (arm !== 'on') {
     const started = performance.now();
@@ -76,10 +87,11 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
     await follow.started;
     const ms = Math.round(performance.now() - started);
     gc();
-    const retainedMiB = mib(process.memoryUsage().heapUsed - base);
+    const retainedMiB = mib(held() - base);
     const events = follow.log.length;
+    const fingerprint = firstRow((follow as unknown as { follower: ChainFollower }).follower, follow.log);
     follow.stop();
-    return { ms, events, retainedMiB, index: null };
+    return { ms, events, retainedMiB, index: null, fingerprint };
   }
   const table = new TranscriptIndex();
   const started = performance.now();
@@ -92,10 +104,25 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
   const ms = Math.round(performance.now() - started);
   expect(follower.materialized()).toEqual([]); // no log kept
   gc();
-  const retainedMiB = mib(process.memoryUsage().heapUsed - base);
+  const retainedMiB = mib(held() - base);
   const indexReport = table.report(follower.footprint());
+  let fingerprint: number | undefined;
+  for (let p = 0; p < table.occurrences && fingerprint === undefined; p++) {
+    const uuid = table.sourceOf(p);
+    if (uuid !== null) fingerprint = follower.rowOf(uuid)?.fingerprint;
+  }
   follower.stop();
-  return { ms, events: indexReport.occurrences, retainedMiB, index: indexReport };
+  return { ms, events: indexReport.occurrences, retainedMiB, index: indexReport, fingerprint };
+}
+
+// The fingerprint of the row of the log's first event that has one
+function firstRow(follower: ChainFollower, log: readonly SessionEvent[]): number | undefined {
+  for (const event of log) {
+    const uuid = messageOf(event);
+    const row = uuid === null ? undefined : follower.rowOf(uuid);
+    if (row !== undefined) return row.fingerprint;
+  }
+  return undefined;
 }
 
 describe.skipIf(process.platform !== 'darwin')("the index's cost to a history follow's first read, on M2's shape (U-2)", () => {
@@ -111,18 +138,29 @@ describe.skipIf(process.platform !== 'darwin')("the index's cost to a history fo
       await readThrough(path, 'off', gc); // a first read, unrecorded: the file into the page cache, the code paths warm
       for (let round = 0; round < ROUNDS; round += 1) for (const arm of ARMS) readings[arm].push(await readThrough(path, arm, gc));
       const ms = (arm: Arm) => median(readings[arm].map((r) => r.ms));
-      const ratio = (arm: Arm) => Math.round((ms(arm) / ms('off')) * 1_000) / 1_000;
+      const ratio = (arm: Arm, to: Arm = 'off') => Math.round((ms(arm) / ms(to)) * 1_000) / 1_000;
+      const least = (arm: Arm) => Math.min(...readings[arm].map((r) => r.ms));
       report('transcript', { MiB: Math.round(written.bytes / MIB), records: written.records, turns: written.turns });
       report('off (log, no index, no fingerprint) ms', readings.off.map((r) => r.ms));
       report('fingerprint (log, fingerprints, no index) ms', readings.fingerprint.map((r) => r.ms));
       report('on (index, no log) ms', readings.on.map((r) => r.ms));
-      report('heap retained after the read, MiB', Object.fromEntries(ARMS.map((arm) => [arm, readings[arm].map((r) => r.retainedMiB)])));
-      report('index', readings.on[0]!.index);
+      report('ms per arm, minimum and median', Object.fromEntries(ARMS.map((arm) => [arm, { min: least(arm), median: ms(arm) }])));
+      report('retained after the read (heapUsed + arrayBuffers), MiB', Object.fromEntries(ARMS.map((arm) => [arm, readings[arm].map((r) => r.retainedMiB)])));
+      const indexReport = readings.on[0]!.index!;
+      const reportMiB = mib(Object.values(indexReport.bytes).reduce((sum, bytes) => sum + bytes, 0));
+      const retainedOn = median(readings.on.map((r) => r.retainedMiB));
+      report('index', indexReport);
+      report("B-16: the index's report against the on arm's retained memory, MiB", { report: reportMiB, retained: retainedOn, ratio: Math.round((reportMiB / retainedOn) * 1_000) / 1_000 });
       report('ratio fingerprint/off (medians)', ratio('fingerprint'));
+      report('ratio on/fingerprint (medians)', ratio('on', 'fingerprint'));
       report('ratio on/off (medians)', ratio('on'));
       // what each arm was: the same events read by all, an index built in one alone
       expect(new Set(ARMS.flatMap((arm) => readings[arm].map((r) => r.events))).size).toBe(1);
       for (const r of readings.on) expect(r.index).toMatchObject({ lost: 0 });
+      // the CRC stub reaches the follower: the off arm's rows carry 0, the others' a real fingerprint
+      for (const r of readings.off) expect(r.fingerprint).toBe(0);
+      for (const r of [...readings.fingerprint, ...readings.on]) expect(r.fingerprint).toEqual(expect.any(Number));
+      for (const r of [...readings.fingerprint, ...readings.on]) expect(r.fingerprint).not.toBe(0);
     } finally {
       fingerprints.on = true;
       await rm(dir, { recursive: true, force: true });
