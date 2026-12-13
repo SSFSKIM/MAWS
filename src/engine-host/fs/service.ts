@@ -1046,7 +1046,9 @@ export class FsService {
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
     };
-    const follow = quiet ? new QuietFollow(options) : new Follow(options); // perf-under-load M12: named apart in a heap snapshot
+    // perf-under-load M12: named apart in a heap snapshot. The transcript index (its spec, M1a): a history follow, the one
+    // quiet follow made here, builds an occurrence table beside its log; nothing reads it yet
+    const follow = quiet ? new QuietFollow({ ...options, index: true }) : new Follow(options);
     // perf-under-load M12's Mac diagnostic: how long a session's own follow took to read its transcript through, which is
     // the re-read a switch back to a released session waits on (a read answers once it is done or SNAPSHOT_WAIT_MS passes)
     if (probing() && agent === null) {

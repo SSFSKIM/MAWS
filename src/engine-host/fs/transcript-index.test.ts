@@ -1,0 +1,209 @@
+// The transcript index's occurrence table (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, M1a): filled as a
+// follow delivers, beside its log, it answers each occurrence's placement fields, an id's position and a message's first
+// position from the table alone, and each event from its form and its row's bytes read again (B-1), over every recorded
+// transcript, appended in pieces and reloaded. Its report (B-16) moves with what it holds, not with a transcript's payload.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
+import { describe, expect, it, vi } from 'vitest';
+import type { SessionEvent } from '@shared/graph/events';
+import type { AppSessionId, EventId, SessionId } from '@shared/graph/ids';
+import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
+import { MemoryFileReader } from '../../../test/support/memory-reader';
+import { ChainFollower, parseLine, type FollowerEvent } from './chain-follower';
+import { Follow, messageOf } from './follow';
+import { placementFieldsOf, type TranscriptIndex } from './transcript-index';
+
+const FIXTURES = readdirSync(TRANSCRIPT_FIXTURE_DIR).filter((name) => name.endsWith('.jsonl')).sort();
+const SESSION = 'bdb23713-2f6c-40f3-8b18-b41a667a64e3' as SessionId;
+
+function sessionOf(bytes: Buffer): SessionId {
+  for (const line of bytes.toString('utf8').split('\n')) {
+    const match = /"sessionId":"([^"]+)"/.exec(line);
+    if (match) return match[1] as SessionId;
+  }
+  return SESSION;
+}
+
+// Each uuid's line, as the follower keeps it: the first line that carries it (a uuid is written once)
+function linesByUuid(...versions: Buffer[]): Map<string, Buffer> {
+  const lines = new Map<string, Buffer>();
+  for (const bytes of versions) {
+    let start = 0;
+    for (let end = bytes.indexOf(0x0a); end !== -1; start = end + 1, end = bytes.indexOf(0x0a, start)) {
+      const line = bytes.subarray(start, end);
+      const record = parseLine(line);
+      if (typeof record?.uuid === 'string' && !lines.has(record.uuid)) lines.set(record.uuid, Buffer.from(line));
+    }
+  }
+  return lines;
+}
+
+function follow(reader: MemoryFileReader, sessionId: SessionId): Follow {
+  return new Follow({ appSessionId: 'app-index' as AppSessionId, sessionId, agent: null, reader, emit: () => true, quiet: true, index: { check: true } });
+}
+
+// Every occurrence of the table against the log: its fields, its id and the id's position, the first position of each
+// message, and the event rebuilt from its form and a fresh parse of its row's line
+function expectTableMatchesLog(index: TranscriptIndex, log: readonly SessionEvent[], lines: Map<string, Buffer>): void {
+  expect(index.occurrences).toBe(log.length);
+  const last = new Map<string, number>();
+  log.forEach((event, p) => last.set(event.id, p));
+  const firstMessage = new Map<string, number>();
+  for (let p = 0; p < log.length; p++) {
+    const event = log[p]!;
+    expect(index.fields(p)).toEqual(placementFieldsOf(event));
+    expect(index.idAt(p)).toBe(event.id);
+    expect(index.position(event.id)).toBe(last.get(event.id));
+    const message = messageOf(event);
+    if (message !== null && !firstMessage.has(message)) firstMessage.set(message, p);
+    const source = index.sourceOf(p);
+    const line = source === null ? null : lines.get(source);
+    if (source !== null) expect(line, `${event.kind} ${event.id}`).toBeDefined();
+    const record = line === null || line === undefined ? null : parseLine(line);
+    expect(JSON.stringify(index.decode(p, record))).toBe(JSON.stringify(event));
+  }
+  for (const [message, p] of firstMessage) expect(index.firstMessage(message)).toBe(p);
+  expect(index.firstMessage('no-such-message')).toBe(-1);
+  for (const unknown of ['no-such-id', `${log.at(-1)?.id ?? 'x'}@999`, `${log.at(-1)?.id ?? 'x'}#999`]) expect(index.position(unknown)).toBeUndefined();
+}
+
+describe('the occurrence table, filled at delivery (M1a)', () => {
+  it.each(FIXTURES)('answers %s from the table as the log does', async (name) => {
+    const bytes = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, name));
+    const reader = new MemoryFileReader(bytes);
+    const f = follow(reader, sessionOf(bytes));
+    await f.started;
+    expect(f.log.length).toBeGreaterThan(0);
+    expect(f.log.every((event) => Object.isFrozen(event))).toBe(true); // the check froze what it encoded (B-18), and nothing wrote to it after
+    expectTableMatchesLog(f.transcriptIndex!, f.log, linesByUuid(bytes));
+  });
+
+  it('stays in step with the log through appends in pieces and a reload, ids of later deliveries included', async () => {
+    for (const name of ['rewind-real.jsonl', 'w1-compact.jsonl', 'w1-steer-next-disk.jsonl']) {
+      const bytes = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, name));
+      const reader = new MemoryFileReader(bytes.subarray(0, Math.floor(bytes.length / 3)));
+      const f = follow(reader, sessionOf(bytes));
+      await f.started;
+      // the rest in uneven pieces, a line torn across two of them
+      for (let at = Math.floor(bytes.length / 3), step = 997; at < bytes.length; at += step, step = step * 3 + 1) {
+        reader.append(bytes.subarray(at, Math.min(bytes.length, at + step)));
+        await f.poke();
+      }
+      // the engine's rewrite: a new file without a run of records in the middle, so the reload retracts them and later
+      // records come again under ids that carry their delivery count
+      const lines = bytes.toString('utf8').split('\n');
+      const cut = Math.floor(lines.length / 2);
+      const rewritten = Buffer.from([...lines.slice(0, cut), ...lines.slice(cut + 3)].join('\n'));
+      reader.replace(rewritten);
+      await f.poke();
+      expect(f.state).toBe('following');
+      expectTableMatchesLog(f.transcriptIndex!, f.log, linesByUuid(bytes, rewritten));
+      f.stop();
+    }
+  });
+
+  it('keeps the service\'s own events, which have no row, whole and in the log\'s order', async () => {
+    const bytes = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'sdk-unended.jsonl'));
+    const reader = new MemoryFileReader(bytes);
+    const f = follow(reader, sessionOf(bytes));
+    await f.started;
+    const progress = { id: 'workflow:task-1:progress' as EventId, sessionId: SESSION, at: '2026-12-12T00:00:00.000Z', seq: null, agentId: null, parentToolUseId: null, kind: 'workflow.progress', taskId: 'task-1', workflowName: null, progress: { step: 2 } } as unknown as SessionEvent;
+    f.deliver([progress]);
+    const index = f.transcriptIndex!;
+    expect(index.occurrences).toBe(f.log.length);
+    const p = index.position('workflow:task-1:progress')!;
+    expect(f.log[p]).toBe(progress);
+    expect(index.sourceOf(p)).toBeNull();
+    expect(index.decode(p, null)).toEqual(progress);
+    expect(index.fields(p).taskId).toBe('task-1');
+  });
+
+  it('is let go, outside a check, when it cannot take an event, and the follow goes on from its log', async () => {
+    const reader = new MemoryFileReader(readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'sdk-unended.jsonl')));
+    const f = new Follow({ appSessionId: 'app-unchecked' as AppSessionId, sessionId: SESSION, agent: null, reader, emit: () => true, quiet: true, index: true });
+    await f.started;
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const odd = { id: 'workflow:odd' as EventId, sessionId: SESSION, at: '2026-12-12T00:00:00.000Z', seq: null, agentId: null, parentToolUseId: null, kind: 'workflow.progress', taskId: 'task-2', workflowName: null, progress: { count: 1n } } as unknown as SessionEvent;
+    f.deliver([odd]);
+    expect(f.transcriptIndex).toBeNull();
+    expect(f.log.at(-1)).toBe(odd);
+    expect(said).toHaveBeenCalledWith('[fs] transcript index let go: a BigInt has no JSON form');
+    said.mockRestore();
+  });
+
+  it('is let go when its follow stops, and built only where asked', async () => {
+    const reader = new MemoryFileReader(readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'sdk-unended.jsonl')));
+    const indexed = follow(reader, SESSION);
+    const plain = new Follow({ appSessionId: 'app-plain' as AppSessionId, sessionId: SESSION, agent: null, reader, emit: () => true, quiet: true });
+    await Promise.all([indexed.started, plain.started]);
+    expect(plain.transcriptIndex).toBeNull();
+    expect(plain.indexReport()).toBeNull();
+    expect(indexed.indexReport()?.occurrences).toBe(indexed.log.length);
+    indexed.stop();
+    expect(indexed.transcriptIndex).toBeNull();
+  });
+});
+
+describe('rows carry a fingerprint of their line (B-8)', () => {
+  it('records CRC-32 of each row\'s whole line, leading NULs included', async () => {
+    const bytes = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'w1-compact.jsonl'));
+    const nul = Buffer.concat([Buffer.from([0, 0]), Buffer.from(`${JSON.stringify({ type: 'system', subtype: 'informational', uuid: 'nul-led-row-uuid-0001', parentUuid: null, content: 'x' })}\n`)]);
+    const reader = new MemoryFileReader(Buffer.concat([bytes, nul]));
+    const out: FollowerEvent[] = [];
+    const follower = new ChainFollower(reader, sessionOf(bytes), null, (event) => out.push(event));
+    await follower.start();
+    const skeletons = follower.snapshot().skeletons;
+    expect(skeletons.size).toBeGreaterThan(10);
+    const all = Buffer.concat([bytes, nul]);
+    for (const skeleton of skeletons.values()) expect(skeleton.fingerprint).toBe(crc32(all.subarray(skeleton.offset, skeleton.offset + skeleton.length)));
+    expect(skeletons.get('nul-led-row-uuid-0001' as never)?.length).toBe(nul.length - 1);
+  });
+});
+
+// A transcript of `turns` turns whose prompts, replies and tool output are `payload` bytes each
+function transcript(turns: number, payload: number): Buffer {
+  const lines: string[] = [];
+  const text = (seed: number) => 'word '.repeat(Math.ceil(payload / 5)).slice(0, payload - 6) + String(seed).padStart(6, '0');
+  let parent: string | null = null;
+  const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+  let n = 0;
+  for (let t = 0; t < turns; t++) {
+    const at = new Date(Date.UTC(2026, 11, 1, 0, 0, t)).toISOString();
+    const base = { isSidechain: false, userType: 'external', cwd: '/work/a', sessionId: SESSION, version: '2.1.309', timestamp: at };
+    const prompt = uuid(++n);
+    lines.push(JSON.stringify({ ...base, parentUuid: parent, type: 'user', uuid: prompt, message: { role: 'user', content: text(n) } }));
+    const call = uuid(++n);
+    lines.push(JSON.stringify({ ...base, parentUuid: prompt, type: 'assistant', uuid: call, message: { id: `msg_${t}`, role: 'assistant', content: [{ type: 'tool_use', id: `toolu_${t}`, name: 'Bash', input: { command: text(n) } }] } }));
+    const result = uuid(++n);
+    lines.push(JSON.stringify({ ...base, parentUuid: call, type: 'user', uuid: result, sourceToolAssistantUUID: call, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${t}`, content: text(n) }] }, toolUseResult: { stdout: text(n), stderr: '' } }));
+    const reply = uuid(++n);
+    lines.push(JSON.stringify({ ...base, parentUuid: result, type: 'assistant', uuid: reply, message: { id: `msg_${t}b`, role: 'assistant', content: [{ type: 'text', text: text(n) }], stop_reason: 'end_turn' } }));
+    parent = reply;
+  }
+  return Buffer.from(`${lines.join('\n')}\n`);
+}
+
+describe('the index\'s report (B-16)', () => {
+  it('moves with what the index holds, not with the payload: ten times the text changes no term', async () => {
+    const reports = [];
+    for (const payload of [200, 2_000]) {
+      const f = follow(new MemoryFileReader(transcript(40, payload)), SESSION);
+      await f.started;
+      reports.push(f.indexReport()!);
+      f.stop();
+    }
+    expect(reports[0]!.occurrences).toBeGreaterThan(200);
+    expect(reports[1]).toEqual(reports[0]);
+  });
+
+  it('counts each term, and literal as what the forms kept', async () => {
+    const f = follow(new MemoryFileReader(transcript(40, 500)), SESSION);
+    await f.started;
+    const report = f.indexReport()!;
+    expect(report.rows).toBe(160);
+    expect(report.lost).toBe(0);
+    for (const term of Object.values(report.bytes)) expect(term).toBeGreaterThan(0);
+    expect(report.bytes.literal).toBe(f.transcriptIndex!.formStats().literal);
+  });
+});

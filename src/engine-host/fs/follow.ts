@@ -16,8 +16,9 @@ import { boundedBudget, CRON_HISTORY_BYTES, cronHistoryOf, eventBytes, eventUtf8
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
 import type { SubagentLookup } from './backfill';
-import { ChainFollower, type ChainFollowerOptions, type FileReader, type FollowState, type LastWord } from './chain-follower';
+import { ChainFollower, type ChainFollowerOptions, type DeliveryOrigin, type FileReader, type FollowState, type LastWord } from './chain-follower';
 import { isMissing } from './sidecars';
+import { TranscriptIndex, type IndexReport, type TranscriptIndexOptions } from './transcript-index';
 
 // How long a read waits for a fresh follower's backfill before answering: long enough that a transcript of up to a few
 // hundred MB answers its window at once (a 625 MB one reads through in 1.7 s on an M-series Mac), well inside the
@@ -98,6 +99,9 @@ export interface FollowOptions {
   quiet?: boolean; // emits neither batches nor states: a live session's history, read for its older pages
   window?: WindowBudget; // tests' smaller pages; absent, HISTORY_WINDOW_BUDGET
   startAt?: number; // a tail-first read's first line (tail-first.ts): the follow reads from there, not the file's start
+  // The transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, M1a): an occurrence table filled
+  // as events are delivered, beside the log; nothing reads it yet, and every answer is still the log's
+  index?: boolean | TranscriptIndexOptions;
 }
 
 // What a read asks of the log: the page before `before` (an event id an earlier page started at), the first `limit`
@@ -183,6 +187,7 @@ export class Follow {
   private readonly sizes: number[] = []; // each delivered event's bytes, measured when a window first reads it
   private readonly utf8Sizes: number[] = []; // P5 O7 M4: each one's UTF-8 bytes and comma, when a bounded read first reads it
   private readonly budget: WindowBudget;
+  private index: TranscriptIndex | null;
   private phase: FollowState = 'backfilling';
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
   private stopped = false;
@@ -191,6 +196,7 @@ export class Follow {
     this.appSessionId = options.appSessionId;
     this.agentId = options.agent?.agentId ?? null;
     this.budget = options.window ?? HISTORY_WINDOW_BUDGET;
+    this.index = options.index ? new TranscriptIndex(options.index === true ? {} : options.index) : null;
     this.follower = new ChainFollower(
       options.reader,
       options.sessionId,
@@ -224,7 +230,7 @@ export class Follow {
             return; // the watcher's re-summary carries head and tail facts to main
         }
       },
-      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, runs: options.runs, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }) },
+      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, runs: options.runs, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }), ...(this.index && { index: { add: (event, origin) => this.record(event, origin) } }) }, // through this follow, so a stop lets the index go
     );
     this.started = this.follower.start();
   }
@@ -250,7 +256,32 @@ export class Follow {
   // Events the follow carries beside the transcript's own (a workflow run's progress snapshot), delivered and logged
   // like the follower's.
   deliver(events: SessionEvent[]): void {
-    if (!this.stopped && events.length > 0) this.send(events);
+    if (this.stopped || events.length === 0) return;
+    for (const event of events) this.record(event, null); // the service's own events have no row (K-4, K-17)
+    this.send(events);
+  }
+
+  // One delivered event into the index. Nothing answers from the index yet (its spec, M1a), so outside a check an index
+  // that cannot take an event is let go, said once, and the follow goes on from its log as before
+  private record(event: SessionEvent, origin: DeliveryOrigin | null): void {
+    if (this.index === null) return;
+    try {
+      this.index.add(event, origin);
+    } catch (error) {
+      if (this.index.checking) throw error;
+      this.index = null;
+      console.error(`[fs] transcript index let go: ${error instanceof Error ? error.message : String(error)}`); // a kind, an id or a depth, never text (B-17)
+    }
+  }
+
+  // The transcript index (its spec, M1a), or null when this follow builds none or was stopped
+  get transcriptIndex(): TranscriptIndex | null {
+    return this.index;
+  }
+
+  // The index's report (B-16), with the rows and state of the follower it reads through; null without an index
+  indexReport(): IndexReport | null {
+    return this.index?.report(this.follower.footprint()) ?? null;
   }
 
   // A read of the log. Until the backfill is done it holds no history yet: an empty page, never a partial one (the
@@ -363,6 +394,7 @@ export class Follow {
     if (this.stopped) return;
     this.follower.stop(message); // reports `stopped` through the sink before the gate closes
     this.stopped = true;
+    this.index = null; // a stopped follow holds nothing (the index's spec, Design §6)
     this.delivered.length = 0;
     this.positions.clear();
     this.sizes.length = 0;

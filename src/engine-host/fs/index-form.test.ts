@@ -21,7 +21,7 @@ type Rand = () => number;
 const pick = <T>(r: Rand, items: readonly T[]): T => items[Math.floor(r() * items.length)]!;
 const int = (r: Rand, n: number): number => Math.floor(r() * n);
 
-const ALPHABET = ['a', 'b', 'z', ' ', '"', '\\', '\n', '\u0000', 'é', 'ß', '中', '😀', ' ', '#', '@', '1', '0'];
+const ALPHABET = ['a', 'b', 'z', ' ', '"', '\\', '\n', '\u0000', 'é', 'ß', '中', '😀', '\u2028', '#', '@', '1', '0'];
 function text(r: Rand, max: number): string {
   const length = int(r, max + 1);
   let out = '';
