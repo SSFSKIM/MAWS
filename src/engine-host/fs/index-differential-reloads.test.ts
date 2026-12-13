@@ -1,0 +1,342 @@
+// The transcript index's differential suite (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, Design §9):
+// files that broke the append-only assumption (acceptance 4), reads across and during a reload, and what a read reads
+// (acceptance 2's bound on reads, for the sizing steps of index-pages.ts).
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { SessionEvent } from '@shared/graph/events';
+import { eventBytes, eventUtf8Bytes, type WindowBudget } from '@shared/graph/history-window';
+import type { AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
+import { changedRow, compared, sessionOf, coverIndexSources, expectedLost, indexPages, joinLines, linesIn, LONG, LONG_WINDOW, lostOf, reloadsOf, stamp, TestReader, until, withoutUuid } from '../../../test/support/index-differential';
+import { SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
+import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
+import { MemoryFileReader } from '../../../test/support/memory-reader';
+import { parseLine, type RowPlace } from './chain-follower';
+import { Follow } from './follow';
+import { messageOf, placeAnswer, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
+import { NOT_READY, type IndexPages } from './index-pages';
+import type { TranscriptIndex } from './transcript-index';
+
+coverIndexSources('reloads');
+
+// The follow's own reads of its index: its pages, and their placement view over every occurrence
+const pagesOf = (follow: Follow): IndexPages => (follow as unknown as { pagesOf(index: TranscriptIndex): IndexPages }).pagesOf(follow.transcriptIndex!);
+const viewOf = (follow: Follow): HistoryView => (pagesOf(follow) as unknown as { view(count: number): HistoryView }).view(follow.transcriptIndex!.occurrences);
+// The occurrences whose sizes were measured
+const measured = (follow: Follow): Set<number> => {
+  const index = follow.transcriptIndex!;
+  return new Set(Array.from({ length: index.occurrences }, (_, p) => p).filter((p) => index.sizesAt(p) !== undefined));
+};
+// B-6 for the lost: one measured before its loss keeps the sizes of the event the log delivered there; one never measured
+// has none, and placement counts it 0. Answers how many of each.
+function expectLostSizes(follow: Follow, before: ReadonlySet<number>, lost: readonly number[]): { kept: number; zero: number } {
+  const index = follow.transcriptIndex!;
+  const view = viewOf(follow);
+  let kept = 0;
+  for (const p of lost) {
+    if (before.has(p)) {
+      kept += 1;
+      expect(index.sizesAt(p)).toEqual({ json: eventBytes(follow.log[p]!), utf8: eventUtf8Bytes(follow.log[p]!) });
+    } else {
+      expect(index.sizesAt(p)).toBeUndefined();
+      expect([view.sizeOf(p), view.utf8SizeOf(p)]).toEqual([0, 0]);
+    }
+  }
+  return { kept, zero: lost.length - kept };
+}
+
+describe('a file that broke the append-only assumption is reloaded, never mixed (acceptance 4)', () => {
+  // a follow of `bytes` asked every answer, or only its newest window (which sizes that window and the turn before it)
+  const startOn = async (bytes: Buffer, reader: TestReader | MemoryFileReader = new MemoryFileReader(bytes), asked: 'every' | 'newest' = 'every') => {
+    const follow = shadowFollow(reader, { sessionId: LONG_SESSION, window: LONG_WINDOW });
+    await follow.started;
+    if (asked === 'every') await walkAnswers(follow);
+    else await follow.snapshot();
+    return follow;
+  };
+
+  it.each(['every', 'newest'] as const)('a replaced file with a row removed and a row changed: the lost set and its sizes exactly, and every answer after compared under its rule (%s answer asked before)', async (asked) => {
+    const result = await compared(async () => {
+      const reader = new MemoryFileReader(LONG);
+      const follow = await startOn(LONG, reader, asked);
+      const before = follow.log.length;
+      const sized = measured(follow);
+      const reloads = reloadsOf(follow);
+      const rewritten = changedRow(withoutUuid(LONG, ['a4']), 'a6', 'reply 6', 'REPLY 6');
+      reader.replace(rewritten);
+      await follow.poke();
+      expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
+      const lost = expectedLost(follow, before, LONG, rewritten);
+      expect(lost.length).toBeGreaterThan(0);
+      expect(lostOf(follow)).toEqual(lost);
+      expect(follow.indexReport()!.lost).toBe(lost.length);
+      const sizes = expectLostSizes(follow, sized, lost);
+      // asked every answer, every lost occurrence was measured; asked the newest window, the old rows' were not
+      expect(asked === 'every' ? sizes.zero : sizes.kept).toBe(0);
+      await walkAnswers(follow);
+      const shown = await indexPages(follow);
+      const lostIds = new Set(lost.map((p) => follow.transcriptIndex!.idAt(p)));
+      expect(shown.filter((event) => lostIds.has(event.id))).toEqual([]);
+      expect(JSON.stringify(shown)).not.toContain('REPLY 6');
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+    expect(result.checks).toBeGreaterThan(0);
+  });
+
+  it('a shrunk file: a reload, the rows past the cut lost', async () => {
+    const result = await compared(async () => {
+      const reader = new MemoryFileReader(LONG);
+      const follow = await startOn(LONG, reader);
+      const before = follow.log.length;
+      const sized = measured(follow);
+      const lines = linesIn(LONG);
+      const cut = joinLines(lines.slice(0, Math.floor(lines.length * 0.6)));
+      const reloads = reloadsOf(follow);
+      reader.truncate(cut.length);
+      await follow.poke();
+      expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
+      const lost = expectedLost(follow, before, LONG, cut);
+      expect(lostOf(follow)).toEqual(lost);
+      expect(follow.transcriptIndex!.lost).toBeGreaterThan(0);
+      expect(expectLostSizes(follow, sized, lost).zero).toBe(0);
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
+
+  it('a row rewritten under the same inode, the file no smaller: no stat sees it; the page that reads it fails B-8 and reloads', async () => {
+    const result = await compared(async () => {
+      const reader = new MemoryFileReader(LONG);
+      const follow = await startOn(LONG, reader);
+      const before = follow.log.length;
+      const sized = measured(follow);
+      const rewritten = changedRow(LONG, 'u16', 'prompt 16', 'PROMPT 16'); // the newest turn's prompt
+      expect(rewritten.length).toBe(LONG.length);
+      const reloads = reloadsOf(follow);
+      reader.rewrite(rewritten);
+      await follow.poke(); // the same inode and size: nothing is read
+      expect(follow.transcriptIndex!.lost).toBe(0);
+      expect(reloadsOf(follow)).toBe(reloads);
+      expect(await follow.indexSnapshot()).toBeNull(); // the newest window names u16: not ready, and the follower syncs
+      await follow.poke(); // after the reload the failure queued
+      expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
+      const lost = expectedLost(follow, before, LONG, rewritten);
+      expect(lostOf(follow)).toEqual(lost);
+      expect(follow.transcriptIndex!.lost).toBeGreaterThan(0);
+      expect(expectLostSizes(follow, sized, lost).zero).toBe(0);
+      const shown = await indexPages(follow);
+      expect(JSON.stringify(shown)).not.toContain('PROMPT 16');
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
+
+  it('rows removed under the same inode, the file no smaller (a line of no row in their place): the page that reads them fails B-8 and reloads', async () => {
+    const result = await compared(async () => {
+      const reader = new MemoryFileReader(LONG);
+      const follow = await startOn(LONG, reader);
+      const before = follow.log.length;
+      const sized = measured(follow);
+      // the newest turn's reply and its end gone, each line's bytes now a record of no known type and no uuid
+      const pad = (line: Buffer) => {
+        const shell = JSON.stringify({ type: 'mystery-pad', pad: '' });
+        return `${shell.slice(0, -2)}${'x'.repeat(line.length - shell.length)}"}`;
+      };
+      const rewritten = joinLines(linesIn(LONG).map((line) => (['a16', 'd16'].includes(parseLine(line)?.uuid as string) ? pad(line) : line)));
+      expect(rewritten.length).toBe(LONG.length);
+      const reloads = reloadsOf(follow);
+      reader.rewrite(rewritten);
+      await follow.poke(); // the same inode and size: nothing is read
+      expect(reloadsOf(follow)).toBe(reloads);
+      expect(await follow.indexSnapshot()).toBeNull(); // the newest window names a16: its row fails, and the follower syncs
+      await follow.poke();
+      expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
+      const lost = expectedLost(follow, before, LONG, rewritten);
+      expect(lost.map((p) => follow.transcriptIndex!.sourceOf(p))).toEqual(expect.arrayContaining(['a16', 'd16']));
+      expect(lostOf(follow)).toEqual(lost);
+      expect(expectLostSizes(follow, sized, lost).zero).toBe(0);
+      const lostIds = new Set(lost.map((p) => follow.transcriptIndex!.idAt(p)));
+      expect((await indexPages(follow)).filter((event) => lostIds.has(event.id))).toEqual([]);
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
+
+  it('a read cut short: no value taken from it, a reload, and nothing lost (the rows are as they were)', async () => {
+    const result = await compared(async () => {
+      const reader = new TestReader(LONG);
+      const follow = await startOn(LONG, reader);
+      const reloads = reloadsOf(follow);
+      reader.cut();
+      expect(await follow.indexSnapshot()).toBeNull();
+      await follow.poke();
+      expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
+      expect(follow.transcriptIndex!.lost).toBe(0);
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
+
+  it('a page read across a reload is read once more against the new rows, and compared', async () => {
+    const result = await compared(async () => {
+      const reader = new TestReader(LONG);
+      const follow = await startOn(LONG, reader);
+      // the same rows at other offsets: a silent record removed near the start shifts every row after it
+      const lines = linesIn(LONG);
+      const silent = lines.findIndex((line) => line.toString('utf8').startsWith('{"type":"file-history-snapshot"'));
+      const shifted = joinLines(lines.filter((_, i) => i !== silent));
+      reader.hold();
+      const asked = follow.snapshot({ before: follow.log[Math.floor(follow.log.length / 2)]!.id });
+      await until(() => reader.waiting > 0);
+      reader.inner.replace(shifted);
+      reader.open();
+      await follow.poke(); // the reload swaps the rows while the page's read waits
+      reader.release(); // which then reads the new file at the old rows' offsets: they fail, the epoch has moved
+      await asked;
+      expect(follow.state).toBe('following');
+      expect(follow.transcriptIndex!.lost).toBe(0);
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
+
+  it('a page read across two reloads is not ready: the epoch moved again during its one retry', async () => {
+    const reader = new TestReader(LONG);
+    const follow = await startOn(LONG, reader);
+    const lines = linesIn(LONG);
+    const silent = lines.map((line, i) => (line.toString('utf8').startsWith('{"type":"file-history-snapshot"') ? i : -1)).filter((i) => i >= 0);
+    const shifted = (n: number) => joinLines(lines.filter((_, i) => !silent.slice(0, n).includes(i)));
+    reader.hold();
+    const asked = follow.indexSnapshot({ before: follow.log[Math.floor(follow.log.length / 2)]!.id });
+    await until(() => reader.waiting > 0);
+    for (const n of [1, 2]) {
+      reader.inner.replace(shifted(n));
+      reader.open();
+      await follow.poke(); // a reload swaps the rows
+      reader.hold();
+      reader.release(); // the page's read meets the new rows' bytes at the old offsets, and is read again, held
+      reader.hold();
+      if (n === 1) await until(() => reader.waiting > 0);
+    }
+    reader.release();
+    expect(await asked).toBeNull();
+    expect(follow.transcriptIndex!.lost).toBe(0);
+    await walkAnswers(follow);
+    follow.stop();
+  });
+
+  it('an answer cut before an id was delivered again places the id where it stood at the cut', async () => {
+    const follow = shadowFollow(new MemoryFileReader(LONG), { sessionId: LONG_SESSION, window: LONG_WINDOW });
+    await follow.started;
+    const progress = (n: number) => ({ id: 'workflow:task-1:progress' as EventId, sessionId: LONG_SESSION, at: stamp(n), seq: null, agentId: null, parentToolUseId: null, kind: 'workflow.progress', taskId: 'task-1', workflowName: null, progress: { step: n } }) as unknown as SessionEvent;
+    follow.deliver([progress(1)]);
+    const cut = follow.log.length;
+    follow.deliver([progress(2)]); // the same id again, past the cut
+    const index = follow.transcriptIndex!;
+    const pages = (follow as unknown as { pagesOf(index: TranscriptIndex): IndexPages }).pagesOf(index); // the follow's own reads
+    const seam = pages.seam([], cut);
+    expect(seam).toBe(`history-seam:${follow.log[cut - 1]!.id}`);
+    const page = await pages.answer({ before: seam as EventId, maxBytes: 100_000 }, cut, { budget: LONG_WINDOW, sessionId: LONG_SESSION, complete: true, backfilled: true });
+    expect(page).not.toBe(NOT_READY);
+    expect(index.position('workflow:task-1:progress')).toBe(cut);
+    follow.stop();
+  });
+
+  it('a read asked while a reload runs is not ready, counted apart, and compared when asked again', async () => {
+    const reader = new TestReader(LONG);
+    const follow = await startOn(LONG, reader);
+    const result = await compared(async () => {
+      reader.hold();
+      reader.inner.replace(withoutUuid(LONG, ['a2']));
+      const reloading = follow.poke();
+      await until(() => follow.state === 'reloading' && reader.waiting > 0);
+      await follow.snapshot();
+      await follow.seamCursor([]);
+      reader.release();
+      await reloading;
+      await follow.snapshot();
+      await follow.seamCursor([]);
+    }, { reloading: true });
+    expect(result).toEqual({ checks: 2, diffs: 0, notReady: 2 });
+    follow.stop();
+  });
+});
+
+describe('what a read reads (acceptance 2: no read begins below the lowest row its placement names)', () => {
+  // The positions placement names for `request`, placed over the log as the log's own answer is: each it sizes, shows or
+  // carries as cron history
+  function named(follow: Follow, request: HistoryRequest, budget: WindowBudget, sessionId: SessionId): Set<number> {
+    const log = follow.log;
+    const positions = new Map(log.map((event, p) => [event.id, p]));
+    const firstOf = (uuids: ReadonlySet<MessageUuid>) => log.findIndex((event) => uuids.has(messageOf(event)!));
+    const names = new Set<number>();
+    const sized = (p: number, size: number) => (names.add(p), size);
+    const view: HistoryView = {
+      events: { length: log.length, at: (p) => log[p] },
+      position: (id) => positions.get(id),
+      firstMessage: (uuid) => firstOf(new Set([uuid])),
+      firstOfAny: firstOf,
+      sizeOf: (p) => sized(p, eventBytes(log[p]!)),
+      utf8SizeOf: (p) => sized(p, eventUtf8Bytes(log[p]!)),
+    };
+    const placed = placeAnswer(view, request, { budget, sessionId, complete: true });
+    for (const p of [...placed.shown, ...placed.crons]) names.add(p);
+    return names;
+  }
+
+  const LONGER = Buffer.from(`${longTranscript(60, { cronAt: 7, rewindTo: 40, compactAt: 50 }).join('\n')}\n`);
+  const cases = [
+    ...[LONG_WINDOW, ...SHADOW_BUDGETS].map((budget) => [`a long session at ${budget.soft}/${budget.hard}`, LONGER, budget] as const),
+    ...readdirSync(TRANSCRIPT_FIXTURE_DIR).filter((name) => name.endsWith('.jsonl')).sort().map((name) => [name, readFileSync(join(TRANSCRIPT_FIXTURE_DIR, name)), SHADOW_BUDGETS[0]!] as const),
+  ];
+  it.each(cases)('%s: pages, bounded pages, a seek and first events, every read beginning and ending at a row the placement names', async (_name, bytes, budget) => {
+    const reader = new MemoryFileReader(bytes);
+    const follow = new Follow({ appSessionId: 'app-reads' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: sessionOf(bytes), window: budget });
+    await follow.started;
+    const follower = (follow as unknown as { follower: { rowOf(uuid: MessageUuid): RowPlace | undefined } }).follower;
+    const index = follow.transcriptIndex!;
+    // a request's reads, against the rows of what its placement names
+    const ask = async (request: HistoryRequest): Promise<HistoryPage> => {
+      const rows = [...named(follow, request, budget, sessionOf(bytes))].flatMap((p) => {
+        const uuid = index.sourceOf(p);
+        return uuid === null ? [] : [follower.rowOf(uuid)!];
+      });
+      const starts = new Set(rows.map((row) => row.offset));
+      const ends = new Set(rows.map((row) => row.offset + row.length));
+      const from = reader.ranges.length;
+      const page = await follow.indexSnapshot(request);
+      expect(page).not.toBeNull();
+      const reads = reader.ranges.slice(from);
+      for (const read of reads) {
+        expect(starts.has(read.offset)).toBe(true);
+        expect(ends.has(read.offset + read.length)).toBe(true);
+      }
+      expect(reads.length).toBeLessThanOrEqual(8); // a step's rows in few reads (here, one to five an answer)
+      return page!;
+    };
+    let page = await ask({});
+    for (let n = 0; page.earlier !== undefined && n < 8; n++) page = await ask({ before: page.earlier });
+    const ids = follow.log.map((event) => event.id);
+    const sought = follow.log.map(messageOf).filter((uuid) => uuid !== null)[3] ?? null;
+    for (const before of [ids[Math.floor(ids.length / 2)]!, ids[Math.floor(ids.length / 5)]!]) {
+      await ask({ before, maxBytes: 3000 });
+      await ask({ before, seek: sought });
+    }
+    await ask({ maxBytes: 5000 });
+    await ask({ limit: 40 });
+    await ask({ limit: 40, maxBytes: 4000 });
+    follow.stop();
+  });
+});

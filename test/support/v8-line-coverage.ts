@@ -13,6 +13,7 @@ interface Range {
 export interface FileCoverage {
   file: string;
   lines: number; // lines with code
+  reached: number[]; // 1-based lines some mapped piece of code of which ran
   unreached: number[]; // 1-based lines whose every mapped piece of code ran zero times
   // blocks V8 counted zero times (an untaken arm, a branch, a callback) that start on a line some code of which ran:
   // each by its first original line and column, 1-based line, 0-based column
@@ -76,7 +77,7 @@ export async function startLineCoverage(): Promise<{ stop(files: readonly string
           if (at === undefined || ran.get(at.line) !== true) continue;
           partial.set(`${at.line}:${at.column}`, { line: at.line, column: at.column });
         }
-        out.push({ file, partial: [...partial.values()].sort((a, b) => a.line - b.line || a.column - b.column), lines: ran.size, unreached: [...ran].filter(([, any]) => !any).map(([line]) => line).sort((a, b) => a - b) });
+        out.push({ file, partial: [...partial.values()].sort((a, b) => a.line - b.line || a.column - b.column), lines: ran.size, reached: [...ran].filter(([, any]) => any).map(([line]) => line).sort((a, b) => a - b), unreached: [...ran].filter(([, any]) => !any).map(([line]) => line).sort((a, b) => a - b) });
       }
       await session.post('Profiler.stopPreciseCoverage');
       session.disconnect();

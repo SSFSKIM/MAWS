@@ -1,8 +1,9 @@
 // The transcript index's differential suite (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, Design §9):
 // a follow under the shadow check answers every read from its log and from its index and throws on a difference, so
 // driving one over some bytes on some schedule and asking it every answer is the comparison. `walkAnswers` asks them:
-// the newest window and every page before it, each event's id as a cursor, `seek` in its standings, bounded pages, first
-// events, every agent's slice and the seam over several journals. Synthetic content only.
+// the newest window and every page before it, event ids as cursors (every one that does not derive from its row among
+// them), `seek` in its standings, bounded pages, first events, every agent's slice and the seam over several journals.
+// Synthetic content only.
 import { HISTORY_WINDOW_BUDGET, type WindowBudget } from '../../src/shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '../../src/shared/graph/ids';
 import { HostCommandError } from '../../src/shared/host/runtime';
@@ -29,6 +30,19 @@ export function seeded(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+// The ids of `follow`'s log that do not derive from the row that delivered them (K-18: `anchor:`, `line:`, `branch:`,
+// `rewrite:`, `refold:` and `session:` ids, which name no row, a held ring's events under the held record's uuid, a
+// waiting peer's under the record that brought it), and the service's own: those the index keeps by id, not by row
+export function underivedIds(follow: Follow): EventId[] {
+  const index = follow.transcriptIndex;
+  const out = new Set<EventId>();
+  follow.log.forEach((event, p) => {
+    const row = index?.sourceOf(p) ?? null;
+    if (row === null || !event.id.startsWith(row) || !/^(@\d+)?(#\d+)?$/.test(event.id.slice(row.length))) out.add(event.id);
+  });
+  return [...out];
 }
 
 // Up to `most` of `items`, spread evenly
@@ -75,7 +89,7 @@ export async function walkAnswers(follow: Follow, options: WalkOptions = {}): Pr
     const oldest = log[0]?.id;
     if (oldest !== undefined) await ask({ before: ids[Math.floor(ids.length / 2)] ?? oldest, seek });
   }
-  for (const before of spread(ids, options.cursors ?? 120)) {
+  for (const before of new Set([...spread(ids, options.cursors ?? 120), ...underivedIds(follow)])) {
     await ask({ before });
     await ask({ before, maxBytes: 2000 });
   }
