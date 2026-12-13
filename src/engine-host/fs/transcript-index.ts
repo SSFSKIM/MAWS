@@ -486,12 +486,14 @@ export class TranscriptIndex implements DeliveryRecorder {
     const codec = this.codec.dictionaries();
     // the keys of the id map and of messageFirst, one sum, counted here
     let dictionaries = this.kinds.bytes() + this.names.bytes() + mapBytes(this.idMap.size) + mapBytes(this.mappedIds.size) + this.keyStrings;
-    dictionaries += arrayBytes(codec.shapes) + mapBytes(codec.shapes) + arrayBytes(codec.places) + mapBytes(codec.places) + arrayBytes(codec.shorts.length) + mapBytes(codec.shorts.length);
+    // the shapes and places lists, each one's keys, and their tries: a node object and a table a shape node, a table a place parent
+    dictionaries += arrayBytes(codec.shapes) + arrayBytes(codec.places) + arrayBytes(codec.shorts.length) + mapBytes(codec.shorts.length);
+    dictionaries += codec.shapeNodes * (objectBytes(2) + mapBytes(1)) + codec.placeParents * mapBytes(1) + mapBytes(codec.places);
     for (const keys of codec.shapeKeys) {
-      dictionaries += arrayBytes(keys.length) + stringBytes(JSON.stringify(keys));
+      dictionaries += arrayBytes(keys.length);
       for (const key of keys) dictionaries += stringBytes(key);
     }
-    for (const place of codec.placeKeys) dictionaries += arrayBytes(place.length) + stringBytes(JSON.stringify(place)) + place.reduce((bytes: number, key) => bytes + (typeof key === 'string' ? stringBytes(key) : 0), 0);
+    for (const place of codec.placeKeys) dictionaries += arrayBytes(place.length) + place.reduce((bytes: number, key) => bytes + (typeof key === 'string' ? stringBytes(key) : 0), 0);
     for (const short of codec.shorts) dictionaries += stringBytes(short) * 2; // the list's and the map's key are one string; twice bounds its hash entry
     return {
       rows: resolver.rows,
@@ -574,6 +576,7 @@ function isLatin1(value: string): boolean {
 
 // The ordinal `n` for which derivedId(uuid, g, n) is `id`, or -1 when none is
 function ordinalOf(id: string, uuid: string, g: number): number {
+  if (g <= 1 && id === uuid) return 0; // a row's first delivery, its first event: most of them
   const base = derivedId(uuid, g, 0);
   if (id === base) return 0;
   if (!id.startsWith(`${base}#`)) return -1;

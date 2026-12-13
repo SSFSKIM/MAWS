@@ -16,10 +16,8 @@ const VIEW_BYTES = 160;
 export const objectBytes = (fields: number): number => align(WORD * (3 + fields));
 
 // A character past Latin-1 makes V8 hold the whole string at two bytes a character (a long one is priced at one)
-function twoByte(value: string): boolean {
-  for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) > 0xff) return true;
-  return false;
-}
+const PAST_LATIN1 = /[\u0100-\uffff]/;
+const twoByte = (value: string): boolean => PAST_LATIN1.test(value);
 export const stringBytes = (value: string | null | undefined): number => (typeof value !== 'string' ? 0 : align(WORD + 8 + value.length * (value.length < 4096 && twoByte(value) ? 2 : 1)));
 
 const capacity = (size: number): number => {

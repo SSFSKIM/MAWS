@@ -184,6 +184,12 @@ interface Reached {
   id?: number; // its place's number in the codec's dictionary, once a form has named it
 }
 
+// A node of the shapes' trie: the shape that ends here, once one does (-1 until then)
+interface ShapeNode {
+  next: Map<string, ShapeNode> | null;
+  id: number;
+}
+
 // What one record holds, by identity for objects and arrays and by value for strings long enough to be placed.
 interface LineIndex {
   record: object;
@@ -193,32 +199,42 @@ interface LineIndex {
 }
 
 // `deepMin`: the least length of a string below the record's own fields that is indexed by value (the matching dial,
-// IX-20); the record's own fields (its uuid, its time, its ids) are indexed from MIN_PLACED_STRING
+// IX-20); the record's own fields (its uuid, its time, its ids) are indexed from MIN_PLACED_STRING. A node is made only
+// for what is indexed (an object, an array, a string long enough): a number, a boolean or a short string costs nothing.
 function indexLine(record: object, deepMin = MIN_PLACED_STRING): LineIndex {
   const index: LineIndex = { record, objects: new Map(), strings: new Map(), all: null };
-  const stack: Array<{ value: unknown; reached: Reached | null }> = [{ value: record, reached: null }];
-  while (stack.length > 0) {
-    const { value, reached } = stack.pop()!;
+  index.objects.set(record, null);
+  const values: unknown[] = [];
+  const parents: Array<Reached | null> = [];
+  const keys: Key[] = [];
+  const push = (value: unknown, parent: Reached | null, key: Key) => {
+    values.push(value);
+    parents.push(parent);
+    keys.push(key);
+  };
+  const children = (value: object, reached: Reached | null) => {
+    if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i--) push(value[i], reached, i);
+    } else {
+      const own = Object.keys(value);
+      for (let i = own.length - 1; i >= 0; i--) push((value as Record<string, unknown>)[own[i]!], reached, own[i]!);
+    }
+  };
+  children(record, null);
+  while (values.length > 0) {
+    const value = values.pop();
+    const parent = parents.pop()!;
+    const key = keys.pop()!;
     if (typeof value === 'string') {
-      if (value.length >= (reached === null || reached.parent === null ? MIN_PLACED_STRING : deepMin) && !index.strings.has(value)) index.strings.set(value, reached);
+      if (value.length >= (parent === null ? MIN_PLACED_STRING : deepMin) && !index.strings.has(value)) index.strings.set(value, { parent, key });
       continue;
     }
     if (typeof value !== 'object' || value === null || index.objects.has(value)) continue;
+    const reached: Reached = { parent, key };
     index.objects.set(value, reached);
-    if (Array.isArray(value)) {
-      for (let i = value.length - 1; i >= 0; i--) stack.push({ value: value[i], reached: { parent: reached, key: i } });
-    } else {
-      const keys = Object.keys(value);
-      for (let i = keys.length - 1; i >= 0; i--) stack.push({ value: (value as Record<string, unknown>)[keys[i]!], reached: { parent: reached, key: keys[i]! } });
-    }
+    children(value, reached);
   }
   return index;
-}
-
-function placeOf(reached: Reached | null): Key[] {
-  const place: Key[] = [];
-  for (let at = reached; at !== null; at = at.parent) place.push(at.key);
-  return place.reverse();
 }
 
 function valueAt(record: unknown, place: Place): unknown {
@@ -277,9 +293,13 @@ export interface FormCodecOptions {
  */
 export class FormCodec {
   private readonly shapes: string[][] = [];
-  private readonly shapeIds = new Map<string, number>();
+  // the shapes by their keys in order, a trie: no key string is built to look one up (an empty shape is the root's)
+  private readonly shapeRoot: ShapeNode = { next: null, id: -1 };
+  private shapeNodes = 1;
   private readonly places: Place[] = [];
-  private readonly placeIds = new Map<string, number>();
+  // the places by their parent's number and their last key, a trie over the line's tree: a place is looked up from its
+  // parent's, and its keys are written out once, when it is first named
+  private readonly placeChildren = new Map<number, Map<Key, number>>();
   private readonly shorts: string[] = [];
   private readonly shortIds = new Map<string, number>();
   private line: LineIndex | null = null; // the last record indexed: a row's events are encoded one after another
@@ -319,8 +339,8 @@ export class FormCodec {
   }
 
   /** The dictionaries' footprint inputs: entry counts and the characters they hold (footprint.ts prices them). */
-  dictionaries(): { shapes: number; shapeKeys: string[][]; places: number; placeKeys: Place[]; shorts: string[] } {
-    return { shapes: this.shapes.length, shapeKeys: this.shapes, places: this.places.length, placeKeys: this.places, shorts: this.shorts };
+  dictionaries(): { shapes: number; shapeKeys: string[][]; shapeNodes: number; places: number; placeKeys: Place[]; placeParents: number; shorts: string[] } {
+    return { shapes: this.shapes.length, shapeKeys: this.shapes, shapeNodes: this.shapeNodes, places: this.places.length, placeKeys: this.places, placeParents: this.placeChildren.size, shorts: this.shorts };
   }
 
   // Forgets the indexed line (its record and the maps over it), so no parse outlives the delivery that encoded it.
@@ -380,16 +400,23 @@ export class FormCodec {
         } else this.put(item, line, out, stack);
       }
     } else {
-      const keys: string[] = [];
+      const own = Object.keys(object);
       const values: unknown[] = [];
-      for (const key of Object.keys(object)) {
+      let kept: string[] | null = null; // the keys JSON writes, made only once one is skipped (JSON's undefined)
+      let node = this.shapeRoot;
+      for (let i = 0; i < own.length; i++) {
+        const key = own[i]!;
         const item = prepared(key, (object as Record<string, unknown>)[key]);
-        if (item === SKIP) continue;
-        keys.push(key);
+        if (item === SKIP) {
+          kept ??= own.slice(0, i);
+          continue;
+        }
+        kept?.push(key);
+        node = this.shapeStep(node, key);
         values.push(item);
       }
       out.u8(OBJ);
-      out.varint(this.shapeId(keys));
+      out.varint(this.shapeIdAt(node, kept ?? own));
       for (const item of values) this.put(item, line, out, stack);
     }
     stack.delete(object);
@@ -420,7 +447,8 @@ export class FormCodec {
         out.varint(this.placeIdOf(reached));
         return;
       }
-      for (const { base, g, n } of derivations(value)) {
+      // only an id that ends in `@g` or `#n` derives from another string
+      if (value.includes('@') || value.includes('#')) for (const { base, g, n } of derivations(value)) {
         if (base === value || base.length < MIN_PLACED_STRING) continue;
         const from = line.strings.get(base);
         if (from === undefined) continue;
@@ -456,30 +484,43 @@ export class FormCodec {
     return line.all.some((text) => text.length > value.length && text.includes(value));
   }
 
-  private shapeId(keys: string[]): number {
-    const key = JSON.stringify(keys); // a join would make [] and [''] one shape
-    let id = this.shapeIds.get(key);
-    if (id === undefined) {
-      id = this.shapes.length;
-      this.shapes.push(keys);
-      this.shapeIds.set(key, id);
+  private shapeStep(node: ShapeNode, key: string): ShapeNode {
+    node.next ??= new Map();
+    let next = node.next.get(key);
+    if (next === undefined) {
+      next = { next: null, id: -1 };
+      node.next.set(key, next);
+      this.shapeNodes += 1;
     }
-    return id;
+    return next;
   }
 
-  // A place's number, kept on the line's node so the events of one row name it at the cost of one lookup
+  // The shape a walk of the trie ended at, numbered when first met; its keys written out once
+  private shapeIdAt(node: ShapeNode, keys: string[]): number {
+    if (node.id === -1) {
+      node.id = this.shapes.length;
+      this.shapes.push(keys);
+    }
+    return node.id;
+  }
+
+  // A place's number, kept on the line's node: looked up from its parent's, so the events of one row name it at the cost
+  // of a lookup, and its keys are written out only when it is first named
   private placeIdOf(reached: Reached | null): number {
-    if (reached === null) return this.placeId([]);
-    return (reached.id ??= this.placeId(placeOf(reached)));
+    if (reached === null) return this.placeChild(-1, null);
+    return (reached.id ??= this.placeChild(this.placeIdOf(reached.parent), reached.key));
   }
 
-  private placeId(place: Key[]): number {
-    const key = JSON.stringify(place);
-    let id = this.placeIds.get(key);
+  // The place under `parent` (-1: none, the root itself) at `key`, numbered when first met
+  private placeChild(parent: number, key: Key | null): number {
+    let children = this.placeChildren.get(parent);
+    if (children === undefined) this.placeChildren.set(parent, (children = new Map()));
+    const slot = key ?? '';
+    let id = children.get(slot);
     if (id === undefined) {
       id = this.places.length;
-      this.places.push(place);
-      this.placeIds.set(key, id);
+      this.places.push(key === null ? [] : [...this.places[parent]!, key]);
+      children.set(slot, id);
     }
     return id;
   }
