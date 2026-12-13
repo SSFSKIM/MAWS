@@ -172,8 +172,8 @@ describe('ownersReading', () => {
   test('one side of the owners cycle: its host, the heap, the follow rows and the indexes alive at its snapshot', () => {
     const owners = [{ name: 'QuietFollow', count: 1, selfKiB: 2, retainedKiB: 160 * 1_024 }, { name: 'TranscriptIndex', count: 1, selfKiB: 1, retainedKiB: 20 * 1_024 }];
     const indexes = { at: 2_500, pid: 41, entries: [entry(S, 'history', 120)] };
-    expect(ownersReading({ totalKiB: 300 * 1_024, objects: 9, owners }, 41, 2_100, indexes)).toEqual({ pid: 41, totalMiB: 300, follows: followRows(owners), indexes: { requestedAt: 2_100, ...indexes } });
-    expect(ownersReading({ totalKiB: 300 * 1_024, objects: 9, owners }, null, 2_100, null)).toMatchObject({ pid: null, indexes: null });
+    expect(ownersReading({ totalKiB: 300 * 1_024, owners }, 41, 2_100, indexes)).toEqual({ pid: 41, totalMiB: 300, follows: followRows(owners), indexes: { requestedAt: 2_100, ...indexes } });
+    expect(ownersReading({ totalKiB: 300 * 1_024, owners }, null, 2_100, null)).toMatchObject({ pid: null, indexes: null });
   });
   test('the follow classes include the index, so the owners name its row apart', () => {
     expect(FOLLOW_CLASSES).toContain('TranscriptIndex');

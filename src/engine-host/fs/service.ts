@@ -44,9 +44,9 @@ import { HolderRegistry, type HolderDeps } from './holders';
 import { isMissing } from './sidecars';
 import type { StorePaths } from './paths';
 import { SubagentReader, subagentLookup } from './subagents';
-import type { IndexReport } from './transcript-index';
 import { readTail, type TailRead } from './tail-first';
 import { sanitizeListId, TaskReader } from './tasks';
+import type { IndexReport } from './transcript-index';
 import { classifyStoreEvent, StoreWatcher, type StoreChange, type WatchFn } from './watcher';
 import { progressKey, WorkflowReader, workflowProgressEvent, workflowProgressId } from './workflows';
 
