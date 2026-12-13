@@ -72,10 +72,51 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     }
     expect(reads[0]!.outcome).toBe('cursor'); // read through within the wait: the whole transcript is before an empty journal's seam
     expect(reads[1]!.outcome).toBe('complete');
-    expect(reading.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number) }]);
+    expect(reading.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: expect.objectContaining({ dormant: false }) }]);
     await fs.historySeam(APP, async () => [] as MessageUuid[], 'older');
     expect((readProbe()!.fields.reads as { page: string }[]).map((r) => r.page)).toEqual(['older']); // a still-reading cursor's page
     expect(reading.fields.backfills).toEqual([{ session: APP, quiet: true, at: expect.any(Number), ms: expect.any(Number) }]);
+  });
+
+  // The transcript index (its spec, §10): each live index's report by the memory model's five terms, and the report of
+  // the index a release let go, taken before the stop (`kept`; `dormant` says whether the index stayed, never at M1c)
+  it("lists each live index by its follow's role and state, and a release carries the report of the index it stopped", async () => {
+    await fixture.addTranscript(DIR, SESSION, transcript(6));
+    const fs = await start();
+    release = holdProbe();
+    const interest = shownSource();
+    fs.watchInterest(interest.value);
+    expect(fs.indexEntries()).toEqual([]);
+    await fs.eventsSnapshot(APP, null, {}, true); // the history follow, read through
+    const live = fs.indexEntries();
+    expect(live).toEqual([{ session: APP, role: 'history', state: 'following', rows: expect.any(Number), occurrences: expect.any(Number), lost: 0, bytes: { rows: expect.any(Number), occurrences: expect.any(Number), literal: expect.any(Number), dictionaries: expect.any(Number), resolver: expect.any(Number) } }]);
+    expect(live[0]!.rows).toBeGreaterThan(0);
+    expect(live[0]!.occurrences).toBeGreaterThan(0);
+    for (const term of Object.values(live[0]!.bytes)) expect(term).toBeGreaterThan(0);
+
+    interest.hide();
+    await expect.poll(() => fs.state().followed, { timeout: 2_000, interval: 20 }).toEqual([]);
+    const { rows, occurrences, lost, bytes } = live[0]!;
+    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: { rows, occurrences, lost, bytes, dormant: false } }]);
+    expect(fs.indexEntries()).toEqual([]); // stopped: its index went with it
+  });
+
+  it('a follow that builds no index lists none, and its release keeps none', async () => {
+    await fixture.addTranscript(DIR, SESSION, transcript(4));
+    service = new FsService({ paths: fixture.paths, emit: () => true, reconcileMs: 20, releaseMs: 150, log: () => {}, followIndex: false });
+    await service.start();
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
+    service.bind([{ sessionId: SESSION, appSessionId: APP }]);
+    const fs = service;
+    release = holdProbe();
+    const interest = shownSource();
+    fs.watchInterest(interest.value);
+    await fs.eventsSnapshot(APP, null, {}, true);
+    expect(fs.state().followed).toHaveLength(1);
+    expect(fs.indexEntries()).toEqual([]);
+    interest.hide();
+    await expect.poll(() => fs.state().followed, { timeout: 2_000, interval: 20 }).toEqual([]);
+    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: null }]);
   });
 
   it('keeps nothing while the probe is off', async () => {

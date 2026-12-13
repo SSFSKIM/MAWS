@@ -37,13 +37,14 @@ import { SearchTextReader } from './search-text';
 import { readSpill } from './artifacts';
 import { Bindings } from './bindings';
 import { readContinuation, readConversationPast, storeTranscript } from './continuation';
-import type { FileReader, LastWord } from './chain-follower';
+import type { FileReader, FollowState, LastWord } from './chain-follower';
 import { Discovery, mapConcurrent, matchesKnown, SUMMARY_CONCURRENCY, type ListedTranscript, type StoreHooks } from './discovery';
 import { Follow, FsFileReader, QuietFollow, SEAM_READING, SNAPSHOT_WAIT_MS, type FollowOptions, type HistoryPage, type HistoryRequest, type ShadowMode } from './follow'; // perf-under-load M12: QuietFollow, SEAM_READING
 import { HolderRegistry, type HolderDeps } from './holders';
 import { isMissing } from './sidecars';
 import type { StorePaths } from './paths';
 import { SubagentReader, subagentLookup } from './subagents';
+import type { IndexReport } from './transcript-index';
 import { readTail, type TailRead } from './tail-first';
 import { sanitizeListId, TaskReader } from './tasks';
 import { classifyStoreEvent, StoreWatcher, type StoreChange, type WatchFn } from './watcher';
@@ -105,6 +106,13 @@ export interface InterestSource {
   set(): ReadonlySet<AppSessionId>;
   shown?(): ReadonlySet<AppSessionId>;
   onChange(listener: () => void): () => void;
+}
+
+/** One live index on the load probe's `indexes` line field (the transcript index's spec, §10). */
+export interface IndexEntry extends IndexReport {
+  session: string; // the session's probe tag (sessionTag)
+  role: 'history' | 'events' | 'agent' | 'tail';
+  state: FollowState;
 }
 
 export interface FsServiceOptions {
@@ -367,6 +375,23 @@ export class FsService {
     for (const [key, entry] of [...this.follows]) this.drop(key, entry);
     for (const sync of this.agentSyncs.values()) if (sync.timer) clearTimeout(sync.timer);
     this.searchReader.stop();
+  }
+
+  /**
+   * The transcript index (its spec, §10): each live index, by its follow's role and state, with its report by the memory
+   * model's five terms (B-16), for the load probe's `indexes` line field; sessions by their probe tag, never more (B-17).
+   * A history follow is the quiet follow under `historyKey`; a tail-first read's follow is not in the map, so it is never
+   * listed here (it builds no index before Stage 2).
+   */
+  indexEntries(): IndexEntry[] {
+    const entries: IndexEntry[] = [];
+    for (const entry of this.follows.values()) {
+      const report = entry.follow.indexReport();
+      if (report === null) continue;
+      const role = entry.agentId !== null ? 'agent' : entry.quiet ? 'history' : 'events';
+      entries.push({ session: sessionTag(entry.follow.appSessionId), role, state: entry.follow.state, ...report });
+    }
+    return entries;
   }
 
   state(): FsState {
@@ -678,12 +703,16 @@ export class FsService {
         continue;
       }
       if (now - entry.usedAt < this.releaseMs) continue;
+      // the transcript index (its spec, §10): the report of the index this release lets go, taken before the stop drops
+      // it; `dormant`, whether the index stayed (a released history follow keeps it from M2 on), never yet
+      const probed = probing() && entry.agentId === null;
+      const report = probed ? entry.follow.indexReport() : null;
       this.drop(key, entry, FOLLOW_RELEASED); // a source still attached knows to read the history again
       if (entry.quiet && entry.agentId === null && this.interested.has(entry.follow.appSessionId)) this.quietReleased.add(entry.follow.appSessionId); // M12's review
       // perf-under-load M12's Mac diagnostic: the release itself, so a run confirms one happened rather than assume it
-      if (probing() && entry.agentId === null) {
+      if (probed) {
         count(entry.quiet ? 'fs.release.quiet' : 'fs.release.follow');
-        lineEntry('releases', { session: sessionTag(entry.follow.appSessionId), quiet: entry.quiet, at: now });
+        lineEntry('releases', { session: sessionTag(entry.follow.appSessionId), quiet: entry.quiet, at: now, kept: report === null ? null : { ...report, dormant: false } });
       }
     }
   }

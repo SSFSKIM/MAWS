@@ -258,6 +258,7 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   gauge('sessions.live', () => probed.all().filter((s) => s.lifecycle !== 'exited').length);
   gauge('follows', () => fs.state().followed.length);
   lineField('engines', () => engineEntries(probed.all()));
+  lineField('indexes', () => fs.indexEntries()); // the transcript index's spec, §10: each live index's report, on every line
   // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts); perf-under-load
   // M12: a quiet one, while some client shows it
   const interested = table;
