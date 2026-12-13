@@ -1,0 +1,488 @@
+// The transcript index, M2 (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, Design §5, §6, §8 and §10):
+// a history follow answers from its index and holds no log, goes dormant at its release with its index kept, wakes when
+// its session is shown or read, and is dropped for the budget only while dormant. Through the fs service, over a real
+// store with a reader that counts every stat and read: acceptance 2 (a released follow is not read whole, and does not
+// make a reader wait for what it already knows), 5 (the budget holds and says what it did), 7's unit check (a report
+// moves with what the index holds, not with the payload), 11 (nothing is written, nothing private is told) and IX-18's
+// read again. Synthetic content only.
+import { chmod, mkdir, readdir, rename, stat as statOf } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { holdProbe, probing, readProbe } from '@shared/perf/counters';
+import { longTranscript, LONG_DIR as DIR, LONG_SESSION as SESSION } from '../../../test/support/long-transcript';
+import { MemoryFileReader } from '../../../test/support/memory-reader';
+import { StoreFixture } from '../../../test/support/store-fixture';
+import type { FileReader } from './chain-follower';
+import { FsFileReader, QuietFollow, SEAM_READING, type Follow } from './follow';
+import { FsService, type FsServiceOptions, type InterestSource } from './service';
+import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
+
+const APP = 'app-dormant' as AppSessionId;
+const OTHER_APP = 'app-dormant-other' as AppSessionId;
+const OTHER = '44444444-4444-4444-8444-444444444444' as SessionId;
+const WINDOW = { soft: 4 * 1024, hard: 32 * 1024 };
+const otherTranscript = (turns: number) => longTranscript(turns).map((line) => line.replaceAll(SESSION, OTHER));
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+interface Op {
+  kind: 'stat' | 'read';
+  path: string;
+  offset?: number;
+  bytes?: number;
+}
+
+describe('a history follow at rest (the transcript index, M2)', () => {
+  let fixture: StoreFixture;
+  let service: FsService | null;
+  let probe: (() => void) | null;
+  let ops: Op[];
+  // reads at or past `from` wait while held: a catch-up held mid-read
+  let gate: { from: number; open: Promise<void>; release: () => void } | null;
+  let statGate: { open: Promise<void>; release: () => void } | null;
+  beforeEach(async () => {
+    fixture = await StoreFixture.create();
+    service = null;
+    probe = null;
+    ops = [];
+    gate = null;
+    statGate = null;
+  });
+  afterEach(async () => {
+    gate?.release();
+    statGate?.release();
+    service?.stop();
+    probe?.();
+    await fixture.dispose();
+    expect(probing()).toBe(false);
+  });
+
+  const held = () => {
+    let release!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    return { open, release };
+  };
+  const openReader = (locate: () => string | null): FileReader => {
+    const inner = new FsFileReader(locate);
+    return {
+      get path() {
+        return inner.path;
+      },
+      stat: async () => {
+        if (statGate) await statGate.open;
+        ops.push({ kind: 'stat', path: inner.path });
+        return inner.stat();
+      },
+      read: async (offset, length) => {
+        if (gate && offset >= gate.from) await gate.open;
+        const bytes = await inner.read(offset, length);
+        ops.push({ kind: 'read', path: inner.path, offset, bytes: bytes.length });
+        return bytes;
+      },
+    };
+  };
+  // Timers that do not fire within a test unless it asks for them (`quiet`: the reconcile's pokes and releases, the follow
+  // stat), so every stat and read it sees is the one it caused; `release` runs the reconcile's release pass as it would
+  const start = async (options: Partial<FsServiceOptions> = {}, bindings = [{ sessionId: SESSION, appSessionId: APP }]) => {
+    service = new FsService({ paths: fixture.paths, emit: () => true, reconcileMs: 60_000, followStatMs: 60_000, releaseMs: 150, log: () => {}, openReader, window: WINDOW, ...options });
+    await service.start();
+    await pause(SETTLE_MS + DEBOUNCE_MS + 50);
+    service.bind(bindings);
+    return service;
+  };
+  const interestOf = (apps: AppSessionId[]) => {
+    let shown = new Set(apps);
+    const listeners = new Set<() => void>();
+    const value: InterestSource = { set: () => new Set(apps), shown: () => shown, onChange: (listener) => (listeners.add(listener), () => listeners.delete(listener)) };
+    const tell = () => listeners.forEach((listener) => listener());
+    return { value, hide: (app: AppSessionId) => ((shown = new Set([...shown].filter((a) => a !== app))), tell()), show: (app: AppSessionId) => ((shown = new Set([...shown, app])), tell()) };
+  };
+  const follows = (fs: FsService) => (fs as unknown as { follows: Map<string, { follow: Follow; usedAt: number }> }).follows;
+  const historyOf = (fs: FsService, app = APP): Follow => follows(fs).get(`${app}\0\0history`)!.follow;
+  const restOf = (fs: FsService, app = APP) => follows(fs).get(`${app}\0\0history`)?.follow.rest ?? 'none';
+  const releasePass = (fs: FsService) => (fs as unknown as { releaseUnwanted(now: number): void }).releaseUnwanted(Date.now() + 1_000);
+  const dormant = async (fs: FsService, app = APP) => {
+    releasePass(fs);
+    await expect.poll(() => restOf(fs, app), { timeout: 2_000, interval: 10 }).toBe('dormant');
+  };
+  const awake = async (fs: FsService, app = APP) => expect.poll(() => restOf(fs, app), { timeout: 2_000, interval: 10 }).toBe('awake');
+  const readsOf = (list: Op[]) => list.filter((op) => op.kind === 'read');
+
+  describe('acceptance 2: a released follow is not read whole, and does not make a reader wait for what it already knows', () => {
+    it('on an unchanged file, release then show: the wake makes one stat and reads nothing, and the seam is answered', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(30));
+      const fs = await start();
+      probe = holdProbe();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      expect(historyOf(fs).log).toEqual([]); // the index and no log
+      interest.hide(APP);
+      await dormant(fs);
+      readProbe();
+      ops.length = 0;
+      interest.show(APP);
+      await awake(fs);
+      expect(ops.map((op) => op.kind)).toEqual(['stat']);
+      expect(await fs.historySeam(APP, async () => [] as MessageUuid[])).toMatch(/^history-seam:/);
+      expect(await fs.historySeam(APP, async () => ['u12'] as MessageUuid[])).toMatch(/^history-seam:/);
+      expect(ops.map((op) => op.kind)).toEqual(['stat']);
+      const reading = readProbe()!;
+      expect(reading.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
+      expect(reading.counters['fs.index.wake.hit']?.n).toBe(1);
+    });
+
+    it('the pages after a wake read only their own rows, and a turn one page sized is not read again by the next', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(40));
+      const fs = await start();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.hide(APP);
+      await dormant(fs); // its cache entries went with the release
+      interest.show(APP);
+      await awake(fs);
+      ops.length = 0;
+      let page = await fs.eventsSnapshot(APP, null, {}, true); // the switch's first page: its rows and the turn before it
+      const seen = new Set(readsOf(ops).map((op) => op.offset));
+      expect(seen.size).toBeGreaterThan(0);
+      for (let n = 0; n < 4 && page.earlier !== undefined; n++) {
+        ops.length = 0;
+        page = await fs.eventsSnapshot(APP, null, { before: page.earlier }, true);
+        const reads = readsOf(ops);
+        for (const read of reads) expect(seen.has(read.offset)).toBe(false); // the turn the page before sized came from the cache
+        for (const read of reads) seen.add(read.offset);
+        expect(page.events.length).toBeGreaterThan(0);
+      }
+    });
+
+    it('with k bytes appended while dormant, the wake reads exactly those k bytes', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(20));
+      const fs = await start();
+      probe = holdProbe();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.hide(APP);
+      await dormant(fs);
+      ops.length = 0;
+      const before = (await statOf(path)).size;
+      const more = longTranscript(24).slice(20 * 5); // four more turns, chained on the twentieth
+      await fixture.appendLines(path, more);
+      const k = (await statOf(path)).size - before;
+      await pause(150); // the watcher's event and several stat periods: a dormant follow reads none of it (B-10)
+      expect(ops).toEqual([]);
+      readProbe();
+      ops.length = 0;
+      interest.show(APP);
+      await awake(fs);
+      expect(readsOf(ops).reduce((sum, op) => sum + op.bytes!, 0)).toBe(k);
+      expect(readsOf(ops)[0]!.offset).toBe(before);
+      expect(readProbe()!.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'caught-up', cause: null, bytesRead: k }]);
+      const page = await fs.eventsSnapshot(APP, null, {}, true);
+      expect(page.events.some((event) => event.id === 'u24')).toBe(true);
+    });
+
+    it('with a large append held mid-read: a page below the dormant end, the seam and a seek below it answer before the catch-up ends; the newest window waits', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(30));
+      const fs = await start();
+      probe = holdProbe();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      const newest = await fs.eventsSnapshot(APP, null, {}, true);
+      const cursor = newest.earlier!;
+      interest.hide(APP);
+      await dormant(fs);
+      const end = (await statOf(path)).size;
+      await fixture.appendLines(path, longTranscript(60).slice(30 * 5)); // thirty more turns
+      gate = { from: end, ...held() };
+      const answered: string[] = [];
+      const window = fs.eventsSnapshot(APP, null, {}, true).then((page) => (answered.push('newest'), page)); // wakes it
+      await expect.poll(() => ops.filter((op) => op.kind === 'stat').length, { timeout: 2_000, interval: 5 }).toBeGreaterThan(0);
+      expect(restOf(fs)).toBe('waking');
+      const older = await fs.eventsSnapshot(APP, null, { before: cursor }, true);
+      expect(older.events.length).toBeGreaterThan(0);
+      expect(older.complete).toBe(true);
+      expect(await fs.historySeam(APP, async () => ['u20', 'u31'] as MessageUuid[])).toMatch(/^history-seam:/);
+      const sought = await fs.eventsSnapshot(APP, null, { before: cursor, seek: 'u3' as MessageUuid }, true);
+      expect(sought.sought).toBeDefined();
+      expect(answered).toEqual([]); // the newest window needs the suffix: it waits for the wake
+      expect(restOf(fs)).toBe('waking');
+      gate.release();
+      const page = await window;
+      expect(page.events.some((event) => event.id === 'u60')).toBe(true);
+      const reading = readProbe()!;
+      const reads = reading.fields.reads as { page: string; waited: boolean; from: string }[];
+      expect(reads.filter((r) => r.waited).length).toBe(1); // the newest window alone
+      expect((reading.fields.wakes as { kind: string }[]).map((w) => w.kind)).toEqual(['caught-up']);
+    });
+
+    it('a seam or a jump whose message is not below the dormant end, and a cursor past it, wait for the wake', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(10));
+      const fs = await start();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.hide(APP);
+      await dormant(fs);
+      const end = (await statOf(path)).size;
+      await fixture.appendLines(path, longTranscript(14).slice(10 * 5));
+      gate = { from: end, ...held() };
+      let seam: EventId | null | undefined;
+      const seamRead = fs.historySeam(APP, async () => ['u13'] as MessageUuid[]).then((value) => (seam = value));
+      await pause(100);
+      expect(seam).toBeUndefined();
+      gate.release();
+      await seamRead;
+      expect(seam).toMatch(/^history-seam:/);
+      expect(seam).not.toBe(SEAM_READING);
+    });
+
+    it('a dormant follow arms no timer and makes no stat or read until a wake (B-10)', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      const fs = await start({ reconcileMs: 20, followStatMs: 20 }); // the timers running: twenty periods in the wait below
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.hide(APP);
+      await dormant(fs);
+      await pause(60);
+      ops.length = 0;
+      await fixture.appendLines(path, longTranscript(9).slice(8 * 5)); // the watcher fires; the stat timer would see it
+      await pause(400); // twenty stat periods, twenty reconcile passes
+      expect(ops).toEqual([]);
+      expect((fs as unknown as { followStat: unknown }).followStat).toBeNull();
+      interest.show(APP);
+      await awake(fs);
+      expect(ops.length).toBeGreaterThan(0);
+      expect((fs as unknown as { followStat: unknown }).followStat).not.toBeNull(); // armed again for the awake follow
+    });
+
+    it('a file moved to a new path while dormant: the path is taken at once (K-20), and the wake finds the file there and reads on', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      const fs = await start();
+      probe = holdProbe();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.hide(APP);
+      await dormant(fs);
+      const target = join(fixture.paths.projects, '-work-moved', `${SESSION}.jsonl`);
+      await mkdir(dirname(target), { recursive: true });
+      await rename(path, target); // the inode stays
+      await fixture.appendLines(target, longTranscript(9).slice(8 * 5));
+      const location = () => (follows(fs).get(`${APP}\0\0history`) as unknown as { location: { path: string | null } }).location.path;
+      await expect.poll(location, { timeout: 3_000, interval: 20 }).toBe(target); // taken while dormant, with no read
+      expect(ops.filter((op) => op.path === target)).toEqual([]);
+      readProbe();
+      interest.show(APP);
+      await awake(fs);
+      expect((readProbe()!.fields.wakes as { kind: string }[]).map((w) => w.kind)).toEqual(['caught-up']); // the same inode, read on
+      expect((await fs.eventsSnapshot(APP, null, {}, true)).events.some((event) => event.id === 'u9')).toBe(true);
+    });
+
+    it('owes the holder changes told while dormant and replays them at the wake, in order', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const fs = await start();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.hide(APP);
+      await dormant(fs);
+      const follow = historyOf(fs);
+      const calls: string[] = [];
+      const follower = (follow as unknown as { follower: { refold(): Promise<void>; poke(): Promise<void> } }).follower;
+      const [refold, poke] = [follower.refold.bind(follower), follower.poke.bind(follower)];
+      follower.refold = () => (calls.push('refold'), refold());
+      follower.poke = () => (calls.push('poke'), poke());
+      ops.length = 0;
+      await follow.holderChanged(false);
+      await follow.holderChanged(true);
+      await follow.holderChanged(false);
+      expect(ops).toEqual([]); // owed, not read
+      expect(calls).toEqual([]);
+      await follow.wake();
+      expect(calls).toEqual(['poke', 'refold', 'poke']); // each as the call it was, never merged (IX-14)
+    });
+  });
+
+  describe('acceptance 5: the budget holds and says what it did', () => {
+    const reportBytes = (follow: Follow) => Object.values(follow.indexReport()!.bytes).reduce((sum, bytes) => sum + bytes, 0);
+    const twoSessions = async (options: Partial<FsServiceOptions> = {}) => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(12));
+      await fixture.addTranscript('/work/long-other', OTHER, otherTranscript(12));
+      const lines: string[] = [];
+      const fs = await start({ log: (line) => lines.push(line), ...options }, [{ sessionId: SESSION, appSessionId: APP }, { sessionId: OTHER, appSessionId: OTHER_APP }]);
+      const interest = interestOf([APP, OTHER_APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      await fs.eventsSnapshot(OTHER_APP, null, {}, true);
+      return { fs, interest, lines };
+    };
+
+    it('drops the least recently used dormant index past the budget, counted and logged, and its next show is a fresh read', async () => {
+      const { fs, interest, lines } = await twoSessions({ indexBudgetBytes: 1 << 30 });
+      probe = holdProbe();
+      interest.hide(APP);
+      await dormant(fs, APP);
+      const bytes = reportBytes(historyOf(fs, APP));
+      (fs as unknown as { indexBudget: number }).indexBudget = bytes + 1024; // room for one dormant index, not two
+      interest.hide(OTHER_APP);
+      releasePass(fs);
+      expect(restOf(fs, APP)).toBe('none'); // the older one went
+      expect(restOf(fs, OTHER_APP)).toBe('dormant');
+      const reading = readProbe()!;
+      expect(reading.counters['fs.index.evicted']?.n).toBe(1);
+      expect(reading.fields.evictions).toEqual([{ session: APP, at: expect.any(Number), bytes: expect.any(Number) }]);
+      expect((reading.fields.evictions as { bytes: number }[])[0]!.bytes).toBeLessThanOrEqual(bytes); // compacted at dormancy
+      expect(lines.filter((line) => line.includes('dropped for the budget'))).toEqual([expect.stringContaining(APP)]);
+      interest.show(APP); // its next show reads the transcript again (the diagnostics' rebuild caused by eviction)
+      await expect.poll(() => restOf(fs, APP), { timeout: 2_000, interval: 10 }).toBe('awake');
+      await historyOf(fs, APP).started;
+      expect((readProbe()!.fields.backfills as { session: string }[]).map((b) => b.session)).toEqual([APP]);
+    });
+
+    it('never drops a follow that is not dormant, a waking one included; over the budget with nothing dormant, it counts the excess once', async () => {
+      const { fs, interest, lines } = await twoSessions({ indexBudgetBytes: 1 << 30 });
+      probe = holdProbe();
+      interest.hide(APP);
+      await dormant(fs, APP);
+      statGate = held(); // the wake's stat held: the follow stays waking
+      interest.show(APP);
+      expect(restOf(fs, APP)).toBe('waking');
+      (fs as unknown as { indexBudget: number }).indexBudget = 1;
+      const keepBudget = () => (fs as unknown as { keepBudget(): void }).keepBudget();
+      keepBudget();
+      keepBudget();
+      expect(restOf(fs, APP)).toBe('waking');
+      expect(restOf(fs, OTHER_APP)).toBe('awake');
+      const reading = readProbe()!;
+      expect(reading.counters['fs.index.evicted']).toBeUndefined();
+      expect(reading.counters['fs.index.overBudget']?.n).toBe(1); // once until back under it
+      expect(lines.filter((line) => line.includes('over the budget'))).toHaveLength(1);
+      statGate.release();
+      await awake(fs, APP);
+    });
+  });
+
+  describe("IX-18 from M2: an index that throws outside the check", () => {
+    it('stops the follow and reads it again, a rebuild named index-error and counted', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const fs = await start();
+      probe = holdProbe();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      const first = historyOf(fs);
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        first.transcriptIndex!.add = () => {
+          throw new Error('transcript index: a test failure for user.message u7');
+        };
+        await fixture.appendLines(path, longTranscript(7).slice(6 * 5));
+        await expect.poll(() => historyOf(fs) !== undefined && historyOf(fs) !== first, { timeout: 2_000, interval: 10 }).toBe(true);
+        await historyOf(fs).started;
+        const reading = readProbe()!;
+        expect(reading.counters['fs.index.dropped']?.n).toBe(1);
+        expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1);
+        expect(reading.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'rebuild', cause: 'index-error', bytesRead: (await statOf(path)).size }]);
+        expect(said).toHaveBeenCalledWith('[fs] transcript index let go: transcript index: a test failure for user.message u7');
+        const page = await fs.eventsSnapshot(APP, null, {}, true);
+        expect(page.events.some((event) => event.id === 'u7')).toBe(true);
+      } finally {
+        said.mockRestore();
+      }
+    });
+  });
+
+  describe('acceptance 11: nothing is written, and nothing private is told', () => {
+    it('follows, releases, wakes and pages over a store it cannot write to (B-7)', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(16));
+      const locked: string[] = [];
+      const lock = async (dir: string) => {
+        for (const name of await readdir(dir, { withFileTypes: true })) {
+          const path = join(dir, name.name);
+          if (name.isDirectory()) await lock(path);
+          await chmod(path, name.isDirectory() ? 0o555 : 0o444);
+          locked.push(path);
+        }
+      };
+      await lock(fixture.paths.configHome);
+      await chmod(fixture.paths.configHome, 0o555);
+      try {
+        const fs = await start();
+        const interest = interestOf([APP]);
+        fs.watchInterest(interest.value);
+        const first = await fs.eventsSnapshot(APP, null, {}, true);
+        interest.hide(APP);
+        await dormant(fs);
+        interest.show(APP);
+        await awake(fs);
+        const older = await fs.eventsSnapshot(APP, null, { before: first.earlier! }, true);
+        expect(older.events.length).toBeGreaterThan(0);
+        expect(await fs.historySeam(APP, async () => [] as MessageUuid[])).toMatch(/^history-seam:/);
+      } finally {
+        await chmod(fixture.paths.configHome, 0o755);
+        for (const path of locked.reverse()) await chmod(path, 0o755);
+      }
+    });
+
+    it('a marked transcript followed, released, woken, reloaded and compared in shadow with a difference forced: no probe entry, counter or log line holds the mark (B-17)', async () => {
+      const MARK = 'PRIVATE-MARK-7f3a9c';
+      const marked = longTranscript(12).map((line) => line.replace(/prompt (\d+) /, `prompt $1 ${MARK} `).replace(/reply (\d+) /, `reply $1 ${MARK} `));
+      const path = await fixture.addTranscript(DIR, SESSION, marked);
+      const logged: string[] = [];
+      const fs = await start({ followShadow: 'count', log: (line) => logged.push(line) });
+      probe = holdProbe();
+      const said = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void logged.push(args.map(String).join(' ')));
+      try {
+        const interest = interestOf([APP]);
+        fs.watchInterest(interest.value);
+        await fs.eventsSnapshot(APP, null, {}, true);
+        interest.hide(APP);
+        await dormant(fs);
+        interest.show(APP);
+        await awake(fs);
+        await fixture.rewriteFile(path, marked.slice(0, 11 * 5)); // replaced (another inode) and shorter: a reload
+        await expect.poll(() => (historyOf(fs) as unknown as { follower: { epoch: number } }).follower.epoch, { timeout: 2_000, interval: 10 }).toBe(1);
+        const index = historyOf(fs).transcriptIndex!;
+        const decode = index.decode.bind(index);
+        index.decode = (p, record) => ({ ...decode(p, record), at: '1999-01-01T00:00:00.000Z' }); // a difference the shadow must find
+        await fs.eventsSnapshot(APP, null, {}, true);
+        await fs.eventsSnapshot(APP, null, {}, true);
+        const reading = readProbe()!;
+        expect(reading.counters['fs.index.shadowDiff']?.n).toBeGreaterThan(0);
+        expect(reading.counters['fs.index.shadowChecks']?.n).toBeGreaterThan(0);
+        expect((reading.fields.wakes as { kind: string; cause: string }[]).map((w) => [w.kind, w.cause])).toEqual([['hit', null], ['rebuild', 'replaced']]);
+        expect(logged.some((line) => line.includes('transcript index shadow'))).toBe(true);
+        expect(JSON.stringify(reading)).not.toContain(MARK);
+        for (const line of logged) expect(line).not.toContain(MARK);
+      } finally {
+        said.mockRestore();
+      }
+    });
+  });
+});
+
+describe("acceptance 7's unit check: a history follow's report moves with what it holds, not with its payload", () => {
+  // `turns` turns whose prompts and replies are `pad` bytes of text
+  const transcript = (turns: number, pad: number) => Buffer.from(`${longTranscript(turns).map((line) => line.replaceAll('x'.repeat(600), 'y'.repeat(pad))).join('\n')}\n`);
+
+  it('two transcripts with the same rows and events, one with ten times the payload, report alike awake and dormant but for literal', async () => {
+    const reports = [];
+    for (const pad of [300, 3_000]) {
+      const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader: new MemoryFileReader(transcript(30, pad)), emit: () => true, index: true });
+      await follow.started;
+      expect(follow.log).toEqual([]);
+      const awakeReport = follow.indexReport()!;
+      expect(follow.sleep()).toBe(true);
+      reports.push({ awake: awakeReport, dormant: follow.indexReport()! });
+      follow.stop();
+    }
+    for (const state of ['awake', 'dormant'] as const) {
+      const [small, large] = [reports[0]![state], reports[1]![state]];
+      expect(small.occurrences).toBeGreaterThan(100);
+      expect({ ...large, bytes: { ...large.bytes, literal: 0 } }).toEqual({ ...small, bytes: { ...small.bytes, literal: 0 } });
+    }
+  });
+});

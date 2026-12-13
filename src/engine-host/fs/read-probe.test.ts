@@ -54,7 +54,8 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     const first = await fs.eventsSnapshot(APP, null, {}, true); // a first page through the quiet follow
     await fs.eventsSnapshot(APP, null, { before: first.events.at(-1)!.id }, true); // and a page before a cursor (a scroll up)
     interest.hide();
-    await expect.poll(() => fs.state().followed, { timeout: 2_000, interval: 20 }).toEqual([]);
+    // M2: released while its session stays in interest, the history follow goes dormant, keeping its index
+    await expect.poll(() => fs.indexEntries().map((entry) => entry.state), { timeout: 2_000, interval: 20 }).toEqual(['dormant']);
     const reading = readProbe()!;
 
     expect(reading.counters['fs.historySeam']?.n).toBe(1);
@@ -63,7 +64,7 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     expect(reading.counters['fs.release.quiet']?.n).toBe(1);
     expect(reading.counters['fs.release.follow']).toBeUndefined();
 
-    const reads = reading.fields.reads as { read: string; page: string; session: string; at: number; ms: number; outcome?: string }[];
+    const reads = reading.fields.reads as { read: string; page: string; session: string; at: number; ms: number; outcome?: string; bytesRead?: number; from?: string; waited?: boolean }[];
     // each read names the page it served: a first page (a switch's) or an older one (a scroll's)
     expect(reads.map((r) => [r.read, r.page, r.session])).toEqual([['historySeam', 'first', APP], ['eventsSnapshot', 'first', APP], ['eventsSnapshot', 'older', APP]]);
     for (const r of reads) {
@@ -72,15 +73,22 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     }
     expect(reads[0]!.outcome).toBe('cursor'); // read through within the wait: the whole transcript is before an empty journal's seam
     expect(reads[1]!.outcome).toBe('complete');
-    expect(reading.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: expect.objectContaining({ dormant: false }) }]);
+    // the transcript index (§10): what each page read of the file, whence, and whether it waited for a wake; the seam has none
+    expect(reads.map((r) => [r.from, r.waited])).toEqual([[undefined, undefined], ['cache', false], ['cache', false]]); // the follow's delivery filled the cache
+    expect(reads.slice(1).map((r) => r.bytesRead)).toEqual([0, 0]);
+    expect(reading.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: expect.objectContaining({ dormant: true }) }]);
     await fs.historySeam(APP, async () => [] as MessageUuid[], 'older');
-    expect((readProbe()!.fields.reads as { page: string }[]).map((r) => r.page)).toEqual(['older']); // a still-reading cursor's page
-    expect(reading.fields.backfills).toEqual([{ session: APP, quiet: true, at: expect.any(Number), ms: expect.any(Number) }]);
+    const after = readProbe()!;
+    expect((after.fields.reads as { page: string }[]).map((r) => r.page)).toEqual(['older']); // a still-reading cursor's page
+    // the seam over an empty journal needs the suffix, so it woke the dormant follow and waited: an unchanged file, a hit
+    expect(after.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
+    expect(after.counters['fs.index.wake.hit']?.n).toBe(1);
+    expect(reading.fields.backfills).toEqual([{ session: APP, quiet: true, at: expect.any(Number), ms: expect.any(Number), bytesRead: expect.any(Number) }]);
   });
 
   // The transcript index (its spec, §10): each live index's report by the memory model's five terms, and the report of
   // the index a release let go, taken before the stop (`kept`; `dormant` says whether the index stayed, never at M1c)
-  it("lists each live index by its follow's role and state, and a release carries the report of the index it stopped", async () => {
+  it("lists each live index by its follow's role and state, and a release carries the report of the index it kept", async () => {
     await fixture.addTranscript(DIR, SESSION, transcript(6));
     const fs = await start();
     release = holdProbe();
@@ -95,10 +103,13 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     for (const term of Object.values(live[0]!.bytes)) expect(term).toBeGreaterThan(0);
 
     interest.hide();
-    await expect.poll(() => fs.state().followed, { timeout: 2_000, interval: 20 }).toEqual([]);
+    await expect.poll(() => fs.indexEntries().map((entry) => entry.state), { timeout: 2_000, interval: 20 }).toEqual(['dormant']);
     const { rows, occurrences, lost, bytes } = live[0]!;
-    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: { rows, occurrences, lost, bytes, dormant: false } }]);
-    expect(fs.indexEntries()).toEqual([]); // stopped: its index went with it
+    // the report taken before the release; dormant, its index compacted (the occurrences term gives back its slack)
+    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: { rows, occurrences, lost, bytes, dormant: true } }]);
+    const kept = fs.indexEntries()[0]!;
+    expect(kept).toMatchObject({ session: APP, role: 'history', state: 'dormant', rows, occurrences, lost });
+    expect(kept.bytes.occurrences).toBeLessThanOrEqual(bytes.occurrences);
   });
 
   it('a follow that builds no index lists none, and its release keeps none', async () => {

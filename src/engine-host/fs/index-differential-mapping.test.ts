@@ -3,18 +3,18 @@
 // holds, found by U-3's reading.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import type { AgentId } from '@shared/graph/ids';
 import { AgentMetaSchema, type AgentMeta } from '@shared/wire/transcript';
 import { FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { assistantRow, compared, coverIndexSources, GEN_SESSION, joinLines, linesIn, sessionOf, shadowRun, stamp, userRow } from '../../../test/support/index-differential';
+import { assistantRow, compared, coverIndexSources, GEN_SESSION, joinLines, linesIn, sessionOf, shadowRun, stamp, userRow, withAndWithoutCache } from '../../../test/support/index-differential';
 import { SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 
 coverIndexSources('mapping');
 
 // Rows in the shapes the mapping's own tests write them (backfill.test.ts), chained, with invented words
-describe("the mapping's context", () => {
+withAndWithoutCache("the mapping's context", () => {
   const SMINOS = { kind: 'plugin', name: 'sminos' };
   const PEER = '[sminos message from session:5b2c9e10 id=aa11bb22]';
   const CONSENT = 'Permission granted for this exact command only, as one whole string: "make build". This does not approve any other command, any part of this one, or running it with added options such as turning off the sandbox, extra network access, or running in the background. You may now retry this exact command if you would like.';

@@ -142,7 +142,39 @@ export interface ChainFollowerOptions {
   // The transcript index (its spec, M1a): told of every event delivered, in delivery order, with the record each row's
   // events were mapped from. Absent, no record outlives its mapping.
   index?: DeliveryRecorder;
+  // The transcript index (its spec, M2): `false` keeps no list of what was delivered (`materialized()` answers nothing),
+  // for a follow that holds the index and no log. Absent, the list is kept, as every follow kept it before the index.
+  keepDelivered?: boolean;
+  // The transcript index (its spec, §7 and §10): told after each reload that reconciled, with its cause, how long its
+  // fresh read took and how many bytes it read, so the diagnostics name it a rebuild with that cause.
+  reloaded?: (reload: ReloadReport) => void;
 }
+
+/**
+ * Why a reload read the file again (the transcript index's spec, §7 and §10): another inode (`replaced`), smaller than
+ * the read cursor (`shrunk`), a row read again for a page that failed B-8 with no reload since (`changed`), a read cut
+ * short or answered by another file (`interrupted`), or a held branch folded in (`refold`).
+ */
+export type ReloadCause = 'replaced' | 'shrunk' | 'changed' | 'interrupted' | 'refold';
+export interface ReloadReport {
+  cause: ReloadCause;
+  ms: number;
+  bytesRead: number;
+}
+
+/**
+ * What a wake did (the transcript index's spec, §6 and §10): `hit`, the file had not changed and nothing was read;
+ * `caught-up`, only appended bytes were read; `rebuild`, a reload (with its cause); `absent`, no file was there.
+ * `bytesRead`, what the wake's syncs read of the file.
+ */
+export interface WakeReport {
+  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent';
+  cause: ReloadCause | null;
+  bytesRead: number;
+}
+
+/** A holder change told to a follow while it slept, replayed at its wake as the call it was (IX-14). */
+export type OwedCall = 'poke' | 'refold';
 
 const PAGE_BYTES = 1024 * 1024;
 const MAX_PARTIAL_BYTES = 8 * 1024 * 1024;
@@ -737,6 +769,8 @@ export class ChainFollower {
   // before it knows its rows' byte ranges are another reading's
   private reloads = 0;
   private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
+  private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
+  private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead`
 
   constructor(
     private readonly reader: FileReader,
@@ -773,23 +807,68 @@ export class ChainFollower {
   // The transcript index (its spec, B-8): a row read again for a page did not match what was read of it, with no reload
   // since, so the file changed below the read cursor in a way no stat shows (a rewrite under the same inode, no smaller).
   // The follower syncs as a poke does, but reloads whatever the stat says: the reload, or no file.
-  invalidate(): Promise<void> {
-    return this.resync(true);
+  // `epoch`, the epoch the failed read saw: a reload since has already read the file again, so the forced one is skipped
+  // (several page reads failing on one change queue one reload, not one each).
+  invalidate(epoch?: number): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.stopped || (epoch !== undefined && epoch !== this.reloads)) return;
+      await this.syncHere(true);
+    });
   }
 
   private resync(force: boolean): Promise<void> {
-    return this.enqueue(async () => {
-      if (this.stopped) return;
-      try {
-        if ((await this.sync(false, force)) === 'complete') {
-          this.endBackfill(); // a start whose every read was interrupted ends its backfill here
-          this.report('following');
-          if (this.exitOwed) this.supplyExit(); // a decision a failed final drain left owed (`refold`)
-          else this.noteHolders();
-        }
-      } catch (error) {
-        this.report('error', messageOf(error));
+    return this.enqueue(() => this.syncHere(force));
+  }
+
+  // One poke's work, on the queue: a sync, and once it completes the state it leaves and the holders asked again.
+  // `stat`, a stat the caller already made (a wake's), taken as the first attempt's. Answers the sync's outcome.
+  private async syncHere(force: boolean, stat?: { ino: number; size: number } | null): Promise<'complete' | 'interrupted' | 'absent' | 'stopped' | 'failed'> {
+    if (this.stopped) return 'stopped';
+    try {
+      const outcome = await this.sync(false, force, stat);
+      if (outcome === 'complete') {
+        this.endBackfill(); // a start whose every read was interrupted ends its backfill here
+        this.report('following');
+        if (this.exitOwed) this.supplyExit(); // a decision a failed final drain left owed (`refold`)
+        else this.noteHolders();
       }
+      return outcome;
+    } catch (error) {
+      this.report('error', messageOf(error));
+      return 'failed';
+    }
+  }
+
+  /**
+   * The transcript index's wake (its spec, §6): one poke, then each holder change owed while the follow slept, in the
+   * order told, as the call it was (IX-14). The poke stats once: the same inode at the read cursor reads nothing; larger,
+   * the appended bytes, after `prepare` (the agent listing caught up, which a wake with nothing to map does not wait on);
+   * another inode or smaller, a reload. Answers what it did, or null when the follower was stopped meanwhile.
+   */
+  wake(owed: readonly OwedCall[], prepare?: () => Promise<void> | null): Promise<WakeReport | null> {
+    const causes: ReloadCause[] = [];
+    let bytes = 0;
+    let absent = false;
+    const reloadsBefore = this.reloadCauses.length;
+    const bytesBefore = this.bytesRead;
+    const first = this.enqueue(async () => {
+      if (this.stopped) return;
+      const stat = await this.reader.stat();
+      if (this.stopped) return;
+      const core = this.core;
+      if (stat !== null && prepare && stat.ino === core.ino && stat.size > core.offset) await prepare();
+      if ((await this.syncHere(false, stat)) === 'absent') absent = true;
+    });
+    for (const call of owed) void (call === 'refold' ? this.refold() : this.poke());
+    return this.enqueue(async () => {
+      await first;
+      if (this.stopped) return;
+      causes.push(...this.reloadCauses.slice(reloadsBefore));
+      bytes = this.bytesRead - bytesBefore;
+    }).then(() => {
+      if (this.stopped) return null;
+      const kind = causes.length > 0 ? 'rebuild' : absent ? 'absent' : bytes > 0 ? 'caught-up' : 'hit';
+      return { kind, cause: causes[0] ?? null, bytesRead: bytes };
     });
   }
 
@@ -923,6 +1002,11 @@ export class ChainFollower {
     return this.reloads;
   }
 
+  // Every byte this follower has read of its file (a first read, a catch-up, a reload)
+  get readSoFar(): number {
+    return this.bytesRead;
+  }
+
   // A reload is reading the file again now (IX-17). Not the state: one abandoned leaves it `reloading` while the rows it
   // would have replaced stand, readable and checked (B-8), until the next sync.
   get reloading(): boolean {
@@ -962,6 +1046,7 @@ export class ChainFollower {
     core.interrupted = false;
     while (core.offset < toSize) {
       const chunk = await this.reader.read(core.offset, Math.min(PAGE_BYTES, toSize - core.offset));
+      this.bytesRead += chunk.length;
       if (this.stopped || chunk.length === 0) return false;
       await core.consume(chunk);
       if (this.stopped || core.interrupted) return false;
@@ -974,10 +1059,10 @@ export class ChainFollower {
   // or a shrink (`readForward` answers false) is retried from a fresh stat, up to SYNC_ATTEMPTS times: what was read
   // whole before the interruption is the old file's and is delivered; nothing of the new file is ever read under the
   // old inode's cursor. 'absent': no file (not there yet, or gone); 'interrupted': every attempt was.
-  private async sync(flushEachPage: boolean, force = false): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
+  private async sync(flushEachPage: boolean, force = false, firstStat?: { ino: number; size: number } | null): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
     let interrupted = force; // an invalidated read (B-8) reloads as an interrupted one does
     for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt++) {
-      const stat = await this.reader.stat();
+      const stat = attempt === 0 && firstStat !== undefined ? firstStat : await this.reader.stat();
       if (this.stopped) return 'stopped';
       if (stat === null) return 'absent';
       const core = this.core;
@@ -988,7 +1073,10 @@ export class ChainFollower {
       // or greater size) looks unchanged to it, and the interrupted pass holds chain records it never delivered.
       let whole: boolean;
       if (core.ino !== null && ((interrupted && !nothingRead) || stat.ino !== core.ino || stat.size < core.offset)) {
-        whole = await this.reload(stat);
+        // the cause the diagnostics name (§10): what the stat shows first, else a B-8 failure (forced, first attempt), else
+        // a read cut short
+        const cause: ReloadCause = stat.ino !== core.ino ? 'replaced' : stat.size < core.offset ? 'shrunk' : force && attempt === 0 ? 'changed' : 'interrupted';
+        whole = await this.reload(stat, cause);
       } else {
         if (core.ino === null) core.ino = stat.ino;
         whole = stat.size > core.offset ? await this.readForward(core, stat.size, flushEachPage) : true;
@@ -1012,16 +1100,24 @@ export class ChainFollower {
   // shrunk) describes no file: it is abandoned, never reconciled — an empty fresh chain would retract everything the
   // consumer holds — the old state stands, and `sync` retries from a fresh stat. Answers whether it reconciled.
   // W7: a re-fold (`refold`) reconciles the same way, its retraction and a notice naming the contest's end.
-  private async reload(stat: { ino: number; size: number }, cause: 'rewrite' | 'refold' = 'rewrite'): Promise<boolean> {
+  private async reload(stat: { ino: number; size: number }, cause: ReloadCause): Promise<boolean> {
     this.reloadRunning = true;
+    const started = performance.now();
+    const bytesBefore = this.bytesRead;
+    let reconciled = false;
     try {
-      return await this.reloadRows(stat, cause);
+      reconciled = await this.reloadRows(stat, cause);
+      return reconciled;
     } finally {
       this.reloadRunning = false;
+      if (reconciled && !this.stopped) {
+        this.reloadCauses.push(cause);
+        this.options.reloaded?.({ cause, ms: Math.round(performance.now() - started), bytesRead: this.bytesRead - bytesBefore });
+      }
     }
   }
 
-  private async reloadRows(stat: { ino: number; size: number }, cause: 'rewrite' | 'refold'): Promise<boolean> {
+  private async reloadRows(stat: { ino: number; size: number }, cause: ReloadCause): Promise<boolean> {
     this.report('reloading');
     const fresh = this.freshCore();
     fresh.ino = stat.ino;
@@ -1118,7 +1214,7 @@ export class ChainFollower {
       index?.add(event, { uuid: item.source, g: currentGroup.g, record: item.record ?? null });
     }
     index?.endBatch();
-    this.delivered.push(...events);
+    if (this.options.keepDelivered !== false) this.delivered.push(...events);
     for (let i = 0; i < events.length; i += BATCH_SIZE) this.sink({ t: 'events', events: events.slice(i, i + BATCH_SIZE) });
   }
 

@@ -7,12 +7,12 @@
 // test/support/index-differential.ts. MAWS_INDEX_SWEEP=1 widens it: every probe transcript, and more generated runs.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { collectCounts } from '@shared/perf/counters';
 import { FIXTURE_DIR, TEST_FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { assistantRow, compared, coverIndexSources, durationRow, GEN_SESSION, joinLines, linesIn, LONG, LONG_WINDOW, sessionOf, shadowRun, SWEEP, TestReader, userRow, base } from '../../../test/support/index-differential';
+import { assistantRow, compared, coverIndexSources, durationRow, GEN_SESSION, joinLines, linesIn, LONG, LONG_WINDOW, sessionOf, shadowRun, SWEEP, TestReader, userRow, base, withAndWithoutCache } from '../../../test/support/index-differential';
 import { seeded, SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { LONG_SESSION } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
@@ -53,7 +53,7 @@ const PROBE_CHOSEN = ['u3-terminal-cron-r1', 'u1c-t-esc-1', 'u3-sminos-r2-bridge
 const PROBE_SAMPLE = SWEEP ? PROBES : PROBES.filter((file, i) => !file.includes('/uxwave/') || i % 20 === 0 || PROBE_CHOSEN.some((chosen) => file.endsWith(chosen)));
 const short = (file: string) => file.slice(file.lastIndexOf('/', file.lastIndexOf('/') - 1) + 1);
 
-describe('the index answers as the log does (the differential suite, M1b)', () => {
+withAndWithoutCache('the index answers as the log does (the differential suite, M1b)', () => {
   it.each([...RECORDED, ...SYNTHETIC, ...PROBE_SAMPLE].map((file) => [short(file), file]))('%s, whole, at three window budgets', async (_name, file) => {
     const bytes = readFileSync(file);
     for (const window of SHADOW_BUDGETS) {
@@ -97,7 +97,7 @@ describe('the index answers as the log does (the differential suite, M1b)', () =
   });
 });
 
-describe('readers', () => {
+withAndWithoutCache('readers', () => {
   it('two clients paging one follow at once', async () => {
     const result = await compared(async () => {
       const follow = shadowFollow(new MemoryFileReader(LONG), { sessionId: LONG_SESSION, window: LONG_WINDOW });
@@ -110,7 +110,7 @@ describe('readers', () => {
   });
 });
 
-describe('framing', () => {
+withAndWithoutCache('framing', () => {
   const unicode = (n: number) => `prompt ${n}: é 漢字 🙂 ${'ü'.repeat(40)}`;
   const turns = (count: number, from = 1, parent: string | null = null): string[] => {
     const lines: string[] = [];
@@ -182,7 +182,7 @@ describe('framing', () => {
   });
 });
 
-describe('the chain', () => {
+withAndWithoutCache('the chain', () => {
   it('a long session with crons, a terminal rewind and a compaction, at three budgets', async () => {
     expect((await shadowRun(LONG, { sessionId: LONG_SESSION })).diffs).toBe(0);
   });
@@ -237,7 +237,7 @@ describe('the chain', () => {
   });
 });
 
-describe('a reader that fails', () => {
+withAndWithoutCache('a reader that fails', () => {
   it('a stat that throws reports the error, at the start, on a poke and on a re-fold, and the follow answers as it stands', async () => {
     const result = await compared(async () => {
       const reader = new TestReader(LONG);
@@ -283,7 +283,7 @@ describe('a reader that fails', () => {
   });
 });
 
-describe('outside the file', () => {
+withAndWithoutCache('outside the file', () => {
   it('the supplied exit, and its re-arming by a holder that came and went, in both orders', async () => {
     for (const order of ['came-then-wrote', 'wrote-then-came'] as const) {
       let holders = 0;
@@ -316,7 +316,7 @@ describe('outside the file', () => {
   });
 });
 
-describe('the shadow check itself', () => {
+withAndWithoutCache('the shadow check itself', () => {
   const MARKED = 'PRIVATE-MARKER-7f3a';
   const marked = joinLines([userRow('u1', null, 1, `a prompt with ${MARKED} in it`), assistantRow('a1', 'u1', 2, [{ type: 'text', text: `${MARKED} again` }]), durationRow('d1', 'a1', 3), userRow('u2', 'd1', 4, 'two'), assistantRow('a2', 'u2', 5, [{ type: 'text', text: 'r2' }])]);
   // the index made to rebuild one occurrence other than it was delivered
@@ -331,7 +331,7 @@ describe('the shadow check itself', () => {
   };
 
   it('throws on a difference in a unit test, naming the read and the event by kind and id, never the text', async () => {
-    const follow = shadowFollow(new MemoryFileReader(marked), { sessionId: GEN_SESSION });
+    const follow = shadowFollow(new MemoryFileReader(marked), { cache: undefined, sessionId: GEN_SESSION });
     await follow.started;
     corrupt(follow, 'u1#1');
     const failure = await follow.snapshot().then(() => null, (error: unknown) => error);
@@ -347,7 +347,7 @@ describe('the shadow check itself', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation((line: string) => void lines.push(line));
     try {
       const counts = collectCounts();
-      const follow = shadowFollow(new MemoryFileReader(marked), { sessionId: GEN_SESSION, shadow: 'count' });
+      const follow = shadowFollow(new MemoryFileReader(marked), { cache: undefined, sessionId: GEN_SESSION, shadow: 'count' });
       await follow.started;
       const served = await follow.snapshot();
       corrupt(follow, 'a1');
@@ -365,24 +365,28 @@ describe('the shadow check itself', () => {
     }
   });
 
-  it('an index whose re-pointing at a reload throws is let go as one whose occurrence did (IX-18): one line, counted, the log answering', async () => {
+  it('a history follow whose re-pointing at a reload throws lets its index go and asks to be read again (IX-18 from M2): one line, counted, not ready meanwhile', async () => {
     const lines: string[] = [];
     const spy = vi.spyOn(console, 'error').mockImplementation((line: string) => void lines.push(line));
     try {
       const counts = collectCounts();
       const reader = new MemoryFileReader(marked);
-      const follow = new Follow({ appSessionId: 'app-shadow' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: GEN_SESSION });
+      let lost = 0;
+      const follow = new Follow({ appSessionId: 'app-shadow' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: GEN_SESSION, onIndexLost: () => void (lost += 1) });
       await follow.started;
+      expect(follow.log).toEqual([]); // M2: a history follow holds its index and no log
       follow.transcriptIndex!.reloaded = () => {
         throw new Error('transcript index: a test failure at a reload');
       };
       reader.replace(joinLines([userRow('u1', null, 1, `another prompt ${MARKED}`)]));
       await follow.poke();
+      await Promise.resolve();
       expect(follow.state).toBe('following');
       expect(follow.transcriptIndex).toBeNull();
       expect(counts()['fs.index.dropped']?.n).toBe(1);
       expect(lines).toEqual(['[fs] transcript index let go: transcript index: a test failure at a reload']);
-      expect((await follow.snapshot()).events.length).toBeGreaterThan(0);
+      expect(lost).toBe(1); // its owner stops it and reads it again (service.test.ts)
+      expect(await follow.snapshot()).toEqual({ events: [], complete: false }); // B-12 until then
       follow.stop();
     } finally {
       spy.mockRestore();

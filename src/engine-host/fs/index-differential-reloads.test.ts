@@ -3,12 +3,12 @@
 // (acceptance 2's bound on reads, for the sizing steps of index-pages.ts).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import { eventBytes, eventUtf8Bytes, type WindowBudget } from '@shared/graph/history-window';
 import type { AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { changedRow, compared, sessionOf, coverIndexSources, expectedLost, indexPages, joinLines, linesIn, LONG, LONG_WINDOW, lostOf, reloadsOf, stamp, TestReader, until, withoutUuid } from '../../../test/support/index-differential';
+import { changedRow, compared, sessionOf, coverIndexSources, expectedLost, indexPages, joinLines, linesIn, LONG, LONG_WINDOW, lostOf, reloadsOf, stamp, TestReader, until, withoutUuid, withAndWithoutCache } from '../../../test/support/index-differential';
 import { SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
@@ -46,10 +46,12 @@ function expectLostSizes(follow: Follow, before: ReadonlySet<number>, lost: read
   return { kept, zero: lost.length - kept };
 }
 
-describe('a file that broke the append-only assumption is reloaded, never mixed (acceptance 4)', () => {
+withAndWithoutCache('a file that broke the append-only assumption is reloaded, never mixed (acceptance 4)', () => {
   // a follow of `bytes` asked every answer, or only its newest window (which sizes that window and the turn before it)
-  const startOn = async (bytes: Buffer, reader: TestReader | MemoryFileReader = new MemoryFileReader(bytes), asked: 'every' | 'newest' = 'every') => {
-    const follow = shadowFollow(reader, { sessionId: LONG_SESSION, window: LONG_WINDOW });
+  // `reads`: the case is about what a page reads (B-8's check, a read cut short, a read across a reload), so it runs with no
+  // page cache: one at its cap would serve the page unread, as the log serves the old content until a read fails
+  const startOn = async (bytes: Buffer, reader: TestReader | MemoryFileReader = new MemoryFileReader(bytes), asked: 'every' | 'newest' = 'every', reads = false) => {
+    const follow = shadowFollow(reader, { sessionId: LONG_SESSION, window: LONG_WINDOW, ...(reads && { cache: undefined }) });
     await follow.started;
     if (asked === 'every') await walkAnswers(follow);
     else await follow.snapshot();
@@ -112,7 +114,7 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
   it('a row rewritten under the same inode, the file no smaller: no stat sees it; the page that reads it fails B-8 and reloads', async () => {
     const result = await compared(async () => {
       const reader = new MemoryFileReader(LONG);
-      const follow = await startOn(LONG, reader);
+      const follow = await startOn(LONG, reader, 'every', true);
       const before = follow.log.length;
       const sized = measured(follow);
       const rewritten = changedRow(LONG, 'u16', 'prompt 16', 'PROMPT 16'); // the newest turn's prompt
@@ -141,7 +143,7 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
   it('rows removed under the same inode, the file no smaller (a line of no row in their place): the page that reads them fails B-8 and reloads', async () => {
     const result = await compared(async () => {
       const reader = new MemoryFileReader(LONG);
-      const follow = await startOn(LONG, reader);
+      const follow = await startOn(LONG, reader, 'every', true);
       const before = follow.log.length;
       const sized = measured(follow);
       // the newest turn's reply and its end gone, each line's bytes now a record of no known type and no uuid
@@ -174,7 +176,7 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
   it('a read cut short: no value taken from it, a reload, and nothing lost (the rows are as they were)', async () => {
     const result = await compared(async () => {
       const reader = new TestReader(LONG);
-      const follow = await startOn(LONG, reader);
+      const follow = await startOn(LONG, reader, 'every', true);
       const reloads = reloadsOf(follow);
       reader.cut();
       expect(await follow.indexSnapshot()).toBeNull();
@@ -191,7 +193,7 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
   it('a page read across a reload is read once more against the new rows, and compared', async () => {
     const result = await compared(async () => {
       const reader = new TestReader(LONG);
-      const follow = await startOn(LONG, reader);
+      const follow = await startOn(LONG, reader, 'every', true);
       // the same rows at other offsets: a silent record removed near the start shifts every row after it
       const lines = linesIn(LONG);
       const silent = lines.findIndex((line) => line.toString('utf8').startsWith('{"type":"file-history-snapshot"'));
@@ -214,7 +216,7 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
 
   it('a page read across two reloads is not ready: the epoch moved again during its one retry', async () => {
     const reader = new TestReader(LONG);
-    const follow = await startOn(LONG, reader);
+    const follow = await startOn(LONG, reader, 'every', true);
     const lines = linesIn(LONG);
     const silent = lines.map((line, i) => (line.toString('utf8').startsWith('{"type":"file-history-snapshot"') ? i : -1)).filter((i) => i >= 0);
     const shifted = (n: number) => joinLines(lines.filter((_, i) => !silent.slice(0, n).includes(i)));
@@ -274,7 +276,7 @@ describe('a file that broke the append-only assumption is reloaded, never mixed 
   });
 });
 
-describe('what a read reads (acceptance 2: no read begins below the lowest row its placement names)', () => {
+withAndWithoutCache('what a read reads (acceptance 2: no read begins below the lowest row its placement names)', () => {
   // The positions placement names for `request`, placed over the log as the log's own answer is: each it sizes, shows or
   // carries as cron history
   function named(follow: Follow, request: HistoryRequest, budget: WindowBudget, sessionId: SessionId): Set<number> {
@@ -303,7 +305,8 @@ describe('what a read reads (acceptance 2: no read begins below the lowest row i
   ];
   it.each(cases)('%s: pages, bounded pages, a seek and first events, every read beginning and ending at a row the placement names', async (_name, bytes, budget) => {
     const reader = new MemoryFileReader(bytes);
-    const follow = new Follow({ appSessionId: 'app-reads' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: sessionOf(bytes), window: budget });
+    // the shadow keeps the log the oracle's placement is read over; the reads counted are the index's alone (indexSnapshot)
+    const follow = new Follow({ appSessionId: 'app-reads' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, shadow: 'throw', reader, sessionId: sessionOf(bytes), window: budget });
     await follow.started;
     const follower = (follow as unknown as { follower: { rowOf(uuid: MessageUuid): RowPlace | undefined } }).follower;
     const index = follow.transcriptIndex!;

@@ -9,15 +9,23 @@ import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '../
 import { HostCommandError } from '../../src/shared/host/runtime';
 import type { FileReader } from '../../src/engine-host/fs/chain-follower';
 import { Follow, messageOf, UNKNOWN_CURSOR, type FollowOptions, type HistoryPage, type HistoryRequest } from '../../src/engine-host/fs/follow';
+import { PageCache } from '../../src/engine-host/fs/page-cache';
 
 // Three window budgets: pages of a few events, of a few turns, and the product's
 export const SHADOW_BUDGETS: readonly WindowBudget[] = [{ soft: 1500, hard: 12_000 }, { soft: 24 * 1024, hard: 192 * 1024 }, HISTORY_WINDOW_BUDGET];
 
 export type ShadowFollowOptions = Partial<Omit<FollowOptions, 'reader' | 'sessionId'>> & { sessionId: SessionId };
 
+// The page cache a shadow follow reads through (the transcript index's spec, §5 and §9's M2 share: every case runs with
+// the cache at zero and again at its cap); 0, none
+let shadowCacheBytes = 0;
+export function setShadowCache(bytes: number): void {
+  shadowCacheBytes = bytes;
+}
+
 /** A follow of `reader` with an index under the shadow check that throws: every read compared, a difference thrown. */
 export function shadowFollow(reader: FileReader, options: ShadowFollowOptions): Follow {
-  return new Follow({ appSessionId: 'app-shadow' as AppSessionId, agent: null, emit: () => true, quiet: true, index: { check: true }, shadow: 'throw', ...options, reader });
+  return new Follow({ appSessionId: 'app-shadow' as AppSessionId, agent: null, emit: () => true, quiet: true, index: { check: true }, shadow: 'throw', ...(shadowCacheBytes > 0 && { cache: new PageCache(shadowCacheBytes) }), ...options, reader });
 }
 
 /** A seeded generator in [0, 1) (mulberry32): the suite's random pieces and sequences, the same on every run. */

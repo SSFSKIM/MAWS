@@ -1,0 +1,193 @@
+// The transcript index's differential suite, M2's share (docs/doperpowers/specs/2026-12-12-transcript-index-design.md,
+// Design §9: "M2 adds: dormancy and the cache"): a follow under the shadow check goes dormant, is changed while it sleeps,
+// wakes, and answers every read as the log does. The rows that fail after the epoch moved (one retry, no reload) and the
+// epoch moving twice (not ready) are index-differential-reloads.test.ts's; an eviction attempted between a request and
+// its wake is index-dormancy.test.ts's, through the service. Synthetic content only.
+import { describe, expect, it } from 'vitest';
+import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
+import { compared, coverIndexSources, joinLines, LONG_WINDOW, TestReader, until, withAndWithoutCache } from '../../../test/support/index-differential';
+import { shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
+import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
+import { Follow } from './follow';
+import { PageCache } from './page-cache';
+import { PAGE_CACHE_BYTES } from './service';
+
+coverIndexSources('dormancy');
+
+const TURN = 5; // lines a turn of longTranscript
+const ALL = longTranscript(40);
+const head = (turns: number) => joinLines(ALL.slice(0, turns * TURN));
+const turns = (from: number, to: number) => joinLines(ALL.slice(from * TURN, to * TURN)); // turns from+1 to `to`
+
+withAndWithoutCache('dormancy (the differential suite, M2)', () => {
+  const startOn = async (bytes: Buffer, options: Parameters<typeof shadowFollow>[1] | object = {}) => {
+    const reader = new TestReader(bytes);
+    const follow = shadowFollow(reader, { sessionId: LONG_SESSION, window: LONG_WINDOW, ...options });
+    await follow.started;
+    return { reader, follow };
+  };
+
+  it.each([
+    ['a small append', 1],
+    ['a large append', 24],
+  ] as const)('%s while dormant: the wake reads it on, and every answer after is the log\'s', async (_name, more) => {
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12));
+      await walkAnswers(follow, { cursors: 30, pages: 10 });
+      expect(follow.sleep()).toBe(true);
+      expect(follow.rest).toBe('dormant');
+      reader.inner.append(turns(12, 12 + more));
+      await follow.poke(); // a dormant follow is poked by nothing: this reads nothing
+      expect(follow.transcriptIndex!.occurrences).toBe(follow.log.length);
+      const before = follow.log.length;
+      await follow.wake();
+      expect(follow.rest).toBe('awake');
+      expect(follow.log.length).toBeGreaterThan(before);
+      await walkAnswers(follow, { cursors: 40, pages: 20 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+    expect(result.checks).toBeGreaterThan(0);
+  });
+
+  it('while a large catch-up is held mid-read: a page below the dormant end, the seam and a seek found below it answer at once; the same three in the suffix, and the newest window, wait', async () => {
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(14));
+      const newest = await follow.snapshot();
+      const cursor = newest.earlier!;
+      follow.sleep();
+      const end = reader.inner.size;
+      reader.inner.append(turns(14, 40));
+      reader.holdFrom(end);
+      const waited: string[] = [];
+      const window = follow.snapshot().then((page) => (waited.push('newest'), page)); // wakes it
+      await until(() => reader.waiting > 0);
+      expect(follow.rest).toBe('waking');
+      // below the dormant end: answered now, and compared with the log's
+      expect((await follow.snapshot({ before: cursor })).events.length).toBeGreaterThan(0);
+      expect(await follow.seamCursor(['u6', 'u30'] as MessageUuid[])).toMatch(/^history-seam:/);
+      expect((await follow.snapshot({ before: cursor, seek: 'u2' as MessageUuid })).sought).toBeDefined();
+      // in the suffix: they wait for the wake
+      const suffixSeam = follow.seamCursor(['u30'] as MessageUuid[]).then((seam) => (waited.push('seam'), seam));
+      const suffixSeek = follow.snapshot({ before: cursor, seek: 'u30' as MessageUuid }).then((page) => (waited.push('seek'), page));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(waited).toEqual([]);
+      reader.release();
+      const [page, seam, sought] = await Promise.all([window, suffixSeam, suffixSeek]);
+      expect(follow.rest).toBe('awake');
+      expect(page.events.some((event) => event.id === 'u40')).toBe(true);
+      expect(seam).toMatch(/^history-seam:/);
+      expect(sought.sought).toBeDefined();
+      await walkAnswers(follow, { cursors: 30, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  // IX-14: the oracle is told of a holder change when the index replays it. A follow kept awake and told the same calls
+  // at the wake's moment, after the wake's own poke, delivers the same events in the same order
+  it.each([[['refold']], [['poke']], [['refold', 'poke']], [['poke', 'refold']], [['poke', 'refold', 'poke']], [['refold', 'refold']]] as const)('holder changes while dormant (%j) are owed and replayed at the wake, each as the call it was', async (calls) => {
+    const result = await compared(async () => {
+      const bytes = head(10);
+      let holders = 1; // live: no exit supplied at the first read
+      const { follow } = await startOn(bytes, { holders: () => holders });
+      const oracle = new Follow({ appSessionId: 'app-oracle' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, quiet: true, window: LONG_WINDOW, holders: () => holders, reader: new TestReader(bytes) });
+      await oracle.started;
+      follow.sleep();
+      for (const call of calls) {
+        holders = call === 'refold' ? 0 : 1;
+        await follow.holderChanged(call === 'refold');
+      }
+      expect(follow.log.length).toBe(oracle.log.length); // owed, nothing done
+      await follow.wake();
+      await oracle.poke();
+      for (const call of calls) await oracle.holderChanged(call === 'refold');
+      expect(JSON.stringify(follow.log)).toBe(JSON.stringify(oracle.log));
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+      oracle.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  it.each(['replaced', 'shrunk', 'gone, then back'] as const)('the file %s while dormant: the wake rebuilds, or finds none, and every answer after is the log\'s under the rule for the lost', async (change) => {
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(16));
+      await walkAnswers(follow, { cursors: 30, pages: 10 });
+      follow.sleep();
+      if (change === 'replaced') reader.inner.replace(Buffer.from(head(16).toString('utf8').replace('reply 3 ', 'reply 3 changed ')));
+      else if (change === 'shrunk') reader.inner.truncate(head(11).length);
+      else reader.inner.remove();
+      await follow.wake();
+      expect(follow.rest).toBe('awake');
+      const reloads = (follow as unknown as { follower: { epoch: number } }).follower.epoch;
+      if (change === 'gone, then back') {
+        expect(reloads).toBe(0); // no file: nothing changes, and placement still answers
+        expect((await follow.snapshot()).events.length).toBeGreaterThan(0);
+        reader.inner.replace(head(16));
+        await follow.poke();
+      } else expect(reloads).toBe(1);
+      if (change === 'shrunk') expect(follow.transcriptIndex!.lost).toBeGreaterThan(0);
+      if (change === 'replaced') expect(follow.transcriptIndex!.lost).toBe(1); // a3's row changed; every other row byte for byte
+      await walkAnswers(follow, { cursors: 30, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  it('a request wakes a dormant follow, and a release during a page read lets nothing into the cache', async () => {
+    const cache = new PageCache(PAGE_CACHE_BYTES);
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(20), { cache });
+      const newest = await follow.snapshot();
+      follow.sleep();
+      const id = (follow as unknown as { cacheId: number }).cacheId;
+      expect(cache.heldBy(id)).toBe(0); // its entries went at its release
+      const older = await follow.snapshot({ before: newest.earlier! }); // below the dormant end: woken by it, answered at once
+      expect(older.events.length).toBeGreaterThan(0);
+      await until(() => follow.rest === 'awake');
+      expect(cache.heldBy(id)).toBe(0); // what a waking follow read was not kept
+      await follow.snapshot({ before: newest.earlier! }); // awake: what it reads is kept
+      const held = cache.heldBy(id);
+      reader.hold();
+      const reading = follow.snapshot({ before: older.earlier! as EventId });
+      await until(() => reader.waiting > 0);
+      follow.sleep(); // released while that page is read
+      reader.release();
+      expect((await reading).events.length).toBeGreaterThan(0);
+      expect(cache.heldBy(id)).toBe(0); // what the page read went nowhere: the follow is dormant
+      expect(held).toBeGreaterThan(0);
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+});
+
+describe('the page cache (§5)', () => {
+  it('keeps what fits its cap by charge, least recently used out first, and lets a follow\'s entries go', () => {
+    const cache = new PageCache(100);
+    const a = cache.newFollow();
+    const b = cache.newFollow();
+    const event = (n: number) => ({ id: `e${n}` }) as never;
+    cache.put(a, 0, event(0), 40);
+    cache.put(a, 1, event(1), 40);
+    expect(cache.get(a, 0)).toEqual({ id: 'e0' }); // now the most recent
+    cache.put(b, 0, event(2), 40); // past the cap: a's position 1, the least recent, goes
+    expect(cache.get(a, 1)).toBeUndefined();
+    expect(cache.bytes).toBe(80);
+    cache.put(b, 1, event(3), 101); // more than the cap alone: not kept
+    expect(cache.get(b, 1)).toBeUndefined();
+    cache.dropFollow(a);
+    expect(cache.heldBy(a)).toBe(0);
+    expect(cache.heldBy(b)).toBe(1);
+    expect(cache.bytes).toBe(40);
+    expect(new PageCache(0).newFollow()).toBe(1);
+  });
+
+  it('holds nothing at a cap of zero', () => {
+    const cache = new PageCache(0);
+    const a = cache.newFollow();
+    cache.put(a, 0, { id: 'e' } as never, 2);
+    expect(cache.size).toBe(0);
+  });
+});

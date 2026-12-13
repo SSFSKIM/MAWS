@@ -32,7 +32,7 @@ interface Figures {
 }
 
 async function figures(name: string, bytes: Buffer, sessionId: SessionId, byKind = true): Promise<Figures> {
-  const follow = new Follow({ appSessionId: 'app-figures' as AppSessionId, sessionId, agent: null, reader: new MemoryFileReader(bytes), emit: () => true, quiet: true, index: { measureSlices: true } });
+  const follow = new Follow({ appSessionId: 'app-figures' as AppSessionId, sessionId, agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: { measureSlices: true } }); // a follow that keeps its log beside the index, for the kinds' reading
   await follow.started;
   const index = follow.transcriptIndex!;
   const report = follow.indexReport()!;

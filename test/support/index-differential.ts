@@ -4,14 +4,15 @@
 // case that reads nothing while a reload runs finds no answer not ready. Synthetic content only.
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, expect } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
 import type { SessionEvent } from '../../src/shared/graph/events';
 import type { WindowBudget } from '../../src/shared/graph/history-window';
 import type { SessionId } from '../../src/shared/graph/ids';
 import { collectCounts } from '../../src/shared/perf/counters';
 import { parseLine, type FileReader } from '../../src/engine-host/fs/chain-follower';
 import type { Follow } from '../../src/engine-host/fs/follow';
-import { SHADOW_BUDGETS, shadowFollow, walkAnswers, type ShadowFollowOptions } from './index-shadow';
+import { PAGE_CACHE_BYTES } from '../../src/engine-host/fs/service';
+import { setShadowCache, SHADOW_BUDGETS, shadowFollow, walkAnswers, type ShadowFollowOptions } from './index-shadow';
 import { longTranscript } from './long-transcript';
 import { MemoryFileReader } from './memory-reader';
 import { startLineCoverage, type FileCoverage } from './v8-line-coverage';
@@ -52,6 +53,18 @@ export function coverIndexSources(name: string): void {
   });
 }
 
+// The differential suite's cases, run with the page cache at zero (M1b's share) and again at its cap (M2's: §9, "every M1b
+// case again with the cache at its cap"): the cache is never the truth, so every answer is the same either way
+export function withAndWithoutCache(name: string, body: () => void): void {
+  for (const bytes of [0, PAGE_CACHE_BYTES]) {
+    describe(`${name} (the page cache at ${bytes === 0 ? 'zero' : 'its cap'})`, () => {
+      beforeAll(() => setShadowCache(bytes));
+      afterAll(() => setShadowCache(0));
+      body();
+    });
+  }
+}
+
 export const SESSION = 'bdb23713-2f6c-40f3-8b18-b41a667a64e3' as SessionId;
 
 export function sessionOf(bytes: Buffer): SessionId {
@@ -80,6 +93,7 @@ export async function compared(run: () => Promise<void>, options: { reloading?: 
 export class TestReader implements FileReader {
   readonly inner: MemoryFileReader;
   private gated = false;
+  private gatedFrom = Infinity;
   private readonly held: Array<() => void> = [];
   private reads = 0;
   private cuts = new Set<number>();
@@ -103,7 +117,7 @@ export class TestReader implements FileReader {
 
   async read(offset: number, length: number): Promise<Buffer> {
     const n = (this.reads += 1);
-    if (this.gated) await new Promise<void>((resolve) => this.held.push(resolve));
+    if (this.gated || offset >= this.gatedFrom) await new Promise<void>((resolve) => this.held.push(resolve));
     if (this.cuts.delete(n)) return Buffer.alloc(0); // answered by another file, as FsFileReader answers one
     return this.inner.read(offset, length);
   }
@@ -112,9 +126,15 @@ export class TestReader implements FileReader {
     this.gated = true;
   }
 
+  // reads at or past `offset` wait (a catch-up held mid-read while the rows below it are read)
+  holdFrom(offset: number): void {
+    this.gatedFrom = offset;
+  }
+
   // reads begun from now pass; those held still wait
   open(): void {
     this.gated = false;
+    this.gatedFrom = Infinity;
   }
 
   // and those held go on, reading the file as it is now
