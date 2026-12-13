@@ -1,12 +1,12 @@
 // The landing comparison's reader (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1's stop rule;
 // Concrete Steps): `node scripts/load-compare.mjs <summary.json>` prints, for each primary sampled metric, window and
-// process, the two base arms, the tested arm, the tolerance and the verdict, and nothing else. It exits 0 whatever the
-// verdicts are: a sampled bound tight enough to mean something would flake on a shared machine, so the landing's reviewer
+// process, the two base arms, the tested arm, the tolerance, the baseline's spread (`n/a` where it holds none) and the
+// verdict, and nothing else. It exits 0 whatever the verdicts are: a sampled bound tight enough to mean something would flake on a shared machine, so the landing's reviewer
 // reads them, and what fails a commit automatically is a count (M2's gate, the counted scene). An unreadable summary is a
 // usage error (exit 2).
 //
 // The stop rule. For each metric in each window the tolerance is the greatest of the baseline's spread for it (the
-// summary carries it from test/support/load.ts's LOAD_BASELINE; 0 while that is pending), the gap between the job's two
+// summary carries it from test/support/load.ts's LOAD_BASELINE; 0 for a metric that is pending there), the gap between the job's two
 // base arms, and a floor below which the instrument cannot tell. `win`: the tested arm is better than both base arms and
 // better than their mean by more than the tolerance. `flagged`: worse than both and worse than their mean by more than
 // the tolerance; only the flagged window is run again (`e2e:load-ab-idle` or `e2e:load-ab-stream`) unless its reading
@@ -137,8 +137,9 @@ export function compare(summary) {
           rows.push({ ...row, verdict: 'probe', reasons: [`${probed.join(', ')} ran with the probe on, whose own cost is in ${probed.length === 1 ? 'its' : 'their'} CPU (DL-54)`] });
           continue;
         }
-        const judged = verdict({ a1: row.a1, a2: row.a2, b: row.b, better: 'lower', baselineSpread: spreads[`${name}/${metric}`] ?? 0, floor: floorOf(metric) });
-        rows.push({ ...row, ...judged, ...(judged.verdict === 'flagged' && { repeat: repeatGroupOf(name, metric) }) });
+        const spread = spreads[`${name}/${metric}`] ?? null; // null: the baseline has none for it (pending), which the rule reads as 0
+        const judged = verdict({ a1: row.a1, a2: row.a2, b: row.b, better: 'lower', baselineSpread: spread ?? 0, floor: floorOf(metric) });
+        rows.push({ ...row, ...judged, spread, ...(judged.verdict === 'flagged' && { repeat: repeatGroupOf(name, metric) }) });
       }
     }
   }
@@ -166,7 +167,7 @@ export function lines(summary) {
       continue;
     }
     const cells = [row.a1, row.a2, row.b].map((v) => number(v, row.unit).padStart(9)).join('');
-    const tail = row.verdict === 'void' ? `void  ${row.reasons.join('; ')}` : row.verdict === 'probe' ? `no verdict  ${row.reasons.join('; ')}` : row.verdict === 'unavailable' ? 'unavailable' : row.verdict === 'missing' ? 'missing  head did not read it' : `${`tol ${number(row.tolerance, row.unit)}`.padEnd(10)}${row.verdict}${row.repeat ? `  repeat ${row.repeat}` : ''}`;
+    const tail = row.verdict === 'void' ? `void  ${row.reasons.join('; ')}` : row.verdict === 'probe' ? `no verdict  ${row.reasons.join('; ')}` : row.verdict === 'unavailable' ? 'unavailable' : row.verdict === 'missing' ? 'missing  head did not read it' : `${`tol ${number(row.tolerance, row.unit)}`.padEnd(10)}${`spread ${number(row.spread, row.unit)}`.padEnd(13)}${row.verdict}${row.repeat ? `  repeat ${row.repeat}` : ''}`;
     out.push(`${lead}${cells}  ${tail}`);
   }
   return [...out, ...events(summary)];
