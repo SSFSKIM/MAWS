@@ -38,7 +38,7 @@ Memory moves both ways in Stage 1. A shown session MAWS runs sheds its log, whic
 - [x] (2026-12-13) Spec review folded in: two independent reviews of `5c92b7686`, one of the architecture and one of the execution section's buildability, each finding ruled by the spec's author (IX-5, IX-13 to IX-16; S-11 to S-14).
 - [x] (2026-12-13) The confirming review of `4191316c8` folded in: seven findings, the last spec round (IX-17; S-15).
 - [x] (2026-12-12, `84f21fe0c..f76065df6`, reviewed clean) M1a: the encoder and decoder, the fingerprinted rows, the occurrence table and its report. U-1 and U-4 answered; U-6's probe written and awaiting the owner's word for its paid run.
-- [ ] M1b: placement, materialising, reloads and the shadow check. The suite's first share green; U-3 closed.
+- [x] (2026-12-12, `c6525d695..863d60993`, reviewed clean) M1b: placement, materialising, reloads and the shadow check. The suite's first share green; U-3 closed.
 - [ ] M1c: the bench, the diagnostic's rows, one run on the measured lane. The limits proposed.
 - [ ] Hold: the limits set by the spec's author; the owner told the trade in MiB (IX-11).
 - [ ] M2: a history follow answers from the index and holds no log; release keeps the index.
