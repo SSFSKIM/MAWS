@@ -10,6 +10,7 @@ import { ControlCancelled, ControlError, ControlTimeout, type ControlClient } fr
 export interface TellReplyMeta {
   to: string;
   replyTo: string;
+  id?: string;
 }
 
 export async function tellAgent(
@@ -26,6 +27,7 @@ export async function tellAgent(
       args.to = opts.reply.to;
       args.replyTo = opts.reply.replyTo;
       args.rawText = text;
+      if (opts.reply.id !== undefined) args.id = opts.reply.id;
     }
     answer = await mcpCall(client, { tool: TELL_TOOL, arguments: args, check_permissions: true }, opts);
   } catch (error) {

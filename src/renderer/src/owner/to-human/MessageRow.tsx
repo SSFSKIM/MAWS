@@ -2,7 +2,7 @@
 // as a `<message>` span (`owner/view/Message.tsx`). doperpowers issue 852: also draws a subagent's relayed message
 // (`to-human.relayed`, with inline `[ reply ]` when the session's direct `tell` control is available) and the human's
 // reply to one (`to-human.reply` / `maws-tell.reply`).
-import { useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { useKeyChord } from '../../keymap/useKeyChord';
 import type { Row } from '../../transcript/model/rows';
@@ -57,13 +57,26 @@ function RelayedWithReply({
   const { disclosures } = useTranscriptContext();
   const disclosureId = `subagent-reply:${row.id}`;
   const [open, toggle] = useDisclosure(disclosureId);
-  const close = () => disclosures.close(disclosureId);
+  const focusNext = useRef(false);
+  const onToggle = () => {
+    if (!open) focusNext.current = true;
+    toggle();
+  };
+  const close = () => {
+    focusNext.current = false;
+    disclosures.close(disclosureId);
+  };
+  const takeFocus = () => {
+    if (!focusNext.current) return false;
+    focusNext.current = false;
+    return true;
+  };
   const action = available ? (
     <button
       type="button"
       className="owner-message-reply-btn"
       aria-expanded={open}
-      onClick={toggle}
+      onClick={onToggle}
       data-part="subagent-reply-button"
       data-find-skip=""
     >
@@ -79,6 +92,7 @@ function RelayedWithReply({
         from={relayed.from}
         replyTo={relayed.messageUuid}
         replyAction={replyAction}
+        takeFocus={takeFocus}
         onClose={close}
       />
     ) : undefined;
@@ -96,6 +110,7 @@ function SubagentReplyComposer({
   from,
   replyTo,
   replyAction,
+  takeFocus,
   onClose,
 }: {
   rowId: string;
@@ -104,6 +119,7 @@ function SubagentReplyComposer({
   from: string;
   replyTo: string;
   replyAction: ReplyAction;
+  takeFocus: () => boolean;
   onClose: () => void;
 }) {
   const { disclosures } = useTranscriptContext();
@@ -113,7 +129,12 @@ function SubagentReplyComposer({
   const [draft, setDraft] = useKeptState(draftKey, () => '');
   const [sending, setSending] = useKeptState(sendingKey, () => false);
   const [error, setError] = useKeptState<string | null>(errorKey, () => null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const canSend = !sending && draft.trim() !== '';
+
+  useEffect(() => {
+    if (takeFocus()) inputRef.current?.focus();
+  }, [takeFocus]);
 
   const send = async () => {
     if (!canSend) return;
@@ -148,8 +169,8 @@ function SubagentReplyComposer({
         </p>
       )}
       <textarea
+        ref={inputRef}
         rows={2}
-        autoFocus
         value={draft}
         disabled={sending}
         aria-label={SUBAGENT_MESSAGE.replyLabel(from)}

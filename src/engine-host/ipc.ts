@@ -793,9 +793,13 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   on('session.tellAgent', async ({ appSessionId, agentId, text, reply }) =>
     bounded(async () => {
       const { session, client } = ready(appSessionId);
-      const answer = await tellAgent(client, agentId, text, { timeoutMs: BOUNDED_BUDGET_S * 1000, ...(reply !== undefined && { reply }) });
-      if (answer.delivered && reply !== undefined) {
-        session.recordToHumanReply({ messageUuid: randomUUID() as MessageUuid, to: reply.to, agentId: agentId as AgentId, replyTo: reply.replyTo, text });
+      const replyId = reply !== undefined ? (randomUUID() as MessageUuid) : undefined;
+      const answer = await tellAgent(client, agentId, text, {
+        timeoutMs: BOUNDED_BUDGET_S * 1000,
+        ...(reply !== undefined && replyId !== undefined && { reply: { ...reply, id: replyId } }),
+      });
+      if (answer.delivered && reply !== undefined && replyId !== undefined) {
+        session.recordToHumanReply({ messageUuid: replyId, to: reply.to, agentId: agentId as AgentId, replyTo: reply.replyTo, text });
       }
       return answer;
     }),

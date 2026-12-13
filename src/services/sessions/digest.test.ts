@@ -502,3 +502,24 @@ describe('the end a sent-now message caused (UX wave U4a)', () => {
     expect(own.lastTurnEndedAt).toBe((rows.find((row) => row.seq === 191)!.frame as { timestamp?: string }).timestamp ?? rows.find((row) => row.seq === 191)!.at);
   });
 });
+
+describe('subagent relayed notice updates live lastAssistantLine (doperpowers issue 852)', () => {
+  it('sets lastAssistantLine to the relayed header line, matching disk summaries', () => {
+    const digest = run([
+      {
+        id: 'e-rel' as never,
+        sessionId: 's-1' as never,
+        at: '2026-12-13T10:00:00.000Z',
+        seq: 1,
+        parentToolUseId: null,
+        agentId: null,
+        kind: 'notice.posted',
+        level: 'info',
+        text: 'Audit finished: zero issues.',
+        key: 'to-human.relayed',
+        relayed: { messageUuid: 'u-rel' as never, from: 'Audit auth', agentId: 'a-1' as never, agentType: null },
+      },
+    ]);
+    expect(digest.lastAssistantLine).toBe('From subagent "Audit auth":');
+  });
+});

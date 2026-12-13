@@ -247,4 +247,42 @@ describe('subagent relayed messages and replies (doperpowers issue 852)', () => 
     });
     expect(screen.queryByRole('textbox')).toBeNull();
   });
+
+  it('focuses the textarea when opened by click, but does not steal focus on a virtualized remount', () => {
+    const disclosures = new Disclosures();
+    const value: TranscriptContextValue = {
+      storeKey: KEY,
+      variant: 'session',
+      actions: { ...NO_ACTIONS, replyToSubagent: { subscribe: NO_SUB, isAvailable: () => true, send: vi.fn() } },
+      rewind: null,
+      renderRequest: null,
+      disclosures,
+      idPrefix: 't',
+    };
+    const other = document.createElement('input');
+    document.body.appendChild(other);
+    try {
+      const first = render(
+        <TranscriptProvider value={value}>
+          <ToHumanMessageRow row={RELAYED} />
+        </TranscriptProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'reply' }));
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Reply to subagent “Review diff”' }));
+
+      // Simulate scrolling out (unmount), user focusing another input, then scrolling back (remount)
+      first.unmount();
+      other.focus();
+      expect(document.activeElement).toBe(other);
+      render(
+        <TranscriptProvider value={value}>
+          <ToHumanMessageRow row={RELAYED} />
+        </TranscriptProvider>,
+      );
+      expect(screen.getByRole('textbox', { name: 'Reply to subagent “Review diff”' })).toBeTruthy();
+      expect(document.activeElement).toBe(other);
+    } finally {
+      other.remove();
+    }
+  });
 });

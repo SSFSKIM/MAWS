@@ -1272,14 +1272,14 @@ describe('backfill: subagent relayed messages and replies (doperpowers #852)', (
         type: 'system',
         subtype: 'informational',
         level: 'info',
-        uuid: 'rep-2',
+        uuid: 'rep-2-disk',
         parentUuid: 'rep-1',
         timestamp: at(2),
         content: 'Also check edge case 3.',
         pluginRow: {
           plugin: 'maws-tell',
           name: 'maws-tell.reply',
-          data: { to: 'Run test suite', agentId: 'a-1', replyTo: 'rel-1' },
+          data: { id: 'rep-2', to: 'Run test suite', agentId: 'a-1', replyTo: 'rel-1' },
         },
       }),
     ]);

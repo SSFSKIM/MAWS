@@ -75,6 +75,7 @@ describe('relayed subagent message helpers', () => {
         pluginRow: { plugin: RELAYED_PLUGIN, name: REPLY_ROW, data: {} },
       }),
     ).toEqual({
+      id: null,
       text: 'Thanks!',
       to: 'Audit auth',
       agentId: null,
@@ -107,6 +108,7 @@ describe('relayed subagent message helpers', () => {
       },
     });
     expect(terminalReply).toEqual({
+      id: null,
       text: 'Please check tests too.',
       to: 'Review the diff',
       agentId: 'a-1',
@@ -120,10 +122,11 @@ describe('relayed subagent message helpers', () => {
       pluginRow: {
         plugin: MAWS_REPLY_PLUGIN,
         name: MAWS_REPLY_ROW,
-        data: { to: 'Benchmark', agentId: 'a-2', replyTo: 'u-2' },
+        data: { id: 'shared-rep-2', to: 'Benchmark', agentId: 'a-2', replyTo: 'u-2' },
       },
     });
     expect(desktopReply).toEqual({
+      id: 'shared-rep-2',
       text: 'Focus on perf.',
       to: 'Benchmark',
       agentId: 'a-2',

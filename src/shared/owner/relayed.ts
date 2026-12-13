@@ -17,6 +17,7 @@ export interface ParsedRelayedMessage {
 }
 
 export interface ParsedSubagentReply {
+  id: string | null;
   to: string;
   agentId: AgentId | null;
   replyTo: string | null;
@@ -77,6 +78,7 @@ export function parseReplyRecord(record: Record<string, unknown>): ParsedSubagen
   const { label, body } = stripPrefix(content, dataTo ? `You replied to subagent "${dataTo}":\n\n` : '', REPLY_HEADER_RE);
   const text = body.trim() !== '' ? body : content;
   return {
+    id: nonEmpty(data.id),
     to: dataTo ?? label ?? 'a subagent',
     agentId: (nonEmpty(data.agentId) as AgentId | null),
     replyTo: nonEmpty(data.replyTo),

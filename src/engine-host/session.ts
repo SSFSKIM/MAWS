@@ -23,6 +23,7 @@ import type { RelayHealth } from '@shared/engine/relay-health';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { legacyRouteOf, type ObservedRoute } from '@shared/engine/route'; // P5 O7 M9
 import type { SurfaceAnswer } from '@shared/engine/surface'; // R2
+import { parseRelayedRecord, parseReplyRecord } from '@shared/owner/relayed'; // doperpowers issue 852
 import { HookCallbackRequestSchema, ReloadPluginsResponseSchema, type GetStatusResponse, type InterruptResponse, type McpStatusResponse, type ReloadPluginsResponse } from '@shared/wire/control';
 import type { ControlRequestFrame } from '@shared/wire/frames';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
@@ -2020,7 +2021,9 @@ export class EngineSession {
       this.log(`the gap's transcript does not hold message ${after}; nothing is reseeded`);
       return false;
     }
-    const rows = records.slice(from + 1).filter((r) => (r.type === 'user' || r.type === 'assistant') && r.isSidechain !== true && typeof r.uuid === 'string');
+    const rows = records
+      .slice(from + 1)
+      .filter((r) => (((r.type === 'user' || r.type === 'assistant') && r.isSidechain !== true) || parseRelayedRecord(r) !== null || parseReplyRecord(r) !== null) && typeof r.uuid === 'string');
     if (rows.length > 0) this.record('meta', { event: 'transcript_reseed', rows }); // its row moves lastMessageUuid (noteMessage)
     return true;
   }

@@ -28,7 +28,7 @@ export const SUBAGENT_MESSAGE = {
   replySend: 'Send',
   replyPlaceholder: (from: string) => `Reply to subagent “${from}”…`,
   replyLabel: (from: string) => `Reply to subagent “${from}”`,
-  replyUnknown: 'Reply sent; waiting for confirmation.',
+  replyUnknown: 'Reply timed out; it may already have been delivered — check before resending.',
 } as const;
 
 // The switch above the composer (the band's `control`, 1957 to 1963): its dim caption, then the button that names the

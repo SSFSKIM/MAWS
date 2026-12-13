@@ -13,6 +13,7 @@ import type { SessionDigest } from '@shared/ipc/schema';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { messageLine, previewLine } from '@shared/owner/preview';
 import { isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7
+import { relayedHeaderText } from '@shared/owner/relayed'; // doperpowers issue 852
 import { isWebFetch, webFetchUrl } from '@shared/engine/web-fetch'; // UX wave U3b
 
 export const SEEN_WINDOW = 2_000;
@@ -175,6 +176,11 @@ function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLe
     }
     case 'assistant.block.complete': {
       const line = firstLine(event.block);
+      return line === null ? d : { ...d, lastAssistantLine: line };
+    }
+    case 'notice.posted': {
+      if (event.relayed === undefined) return d;
+      const line = messageLine(relayedHeaderText(event.relayed.from, event.text), LAST_LINE_MAX);
       return line === null ? d : { ...d, lastAssistantLine: line };
     }
     case 'session.state':

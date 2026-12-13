@@ -30,6 +30,7 @@ export const register = (on) => {
             to: { type: 'string' },
             replyTo: { type: 'string' },
             rawText: { type: 'string' },
+            id: { type: 'string' },
           },
           required: ['agent', 'text'],
         },
@@ -53,7 +54,7 @@ export const register = (on) => {
             type: 'system',
             name: 'maws-tell.reply',
             content: [{ type: 'text', text: `You replied to subagent "${e.to}":\n\n${e.rawText}` }],
-            data: { to: e.to, agentId: e.agent, replyTo: e.replyTo },
+            data: { to: e.to, agentId: e.agent, replyTo: e.replyTo, ...(typeof e.id === 'string' && e.id.trim() !== '' ? { id: e.id } : {}) },
           },
         });
       } catch (error) {

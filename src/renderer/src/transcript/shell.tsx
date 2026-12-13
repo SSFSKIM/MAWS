@@ -7,9 +7,11 @@ import { useEffect } from 'react';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import type { SessionPhase } from '@shared/ipc/schema/session';
 import type { EngineSessionStatus } from '@shared/engine/status'; // UX wave U3b, landing 2
+import { hostHasThisWire } from '@shared/sessions/host-wire'; // doperpowers issue 852
 import type { Slots } from '../app/slots';
 import { machineFor } from '../ipc/machine';
 import { registerSlot } from '../app/slots';
+import { useHosts } from '../stores/hosts'; // doperpowers issue 852
 import { useLaneA } from '../stores/lane-a'; // doperpowers issue 852
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
@@ -67,17 +69,20 @@ export const runningLaunchOf = (status: EngineSessionStatus | undefined): string
 export const useRunningLaunch = (appSessionId: AppSessionId): string | null => useSessions((state) => runningLaunchOf(state.engine.get(appSessionId)));
 
 // doperpowers issue 852: inline `[ reply ]` on a subagent's relayed message in the transcript, reusing Lane B's direct
-// `tell` control (which records `maws-tell.reply` and journals `to_human_reply`; terminal-driven Lane A sessions keep
-// their own terminal reply flow so replies are never silently dropped from the transcript).
+// `tell` control (which records `maws-tell.reply` and journals `to_human_reply` on hosts running this build's wire;
+// older hosts and terminal-driven Lane A sessions omit `[ reply ]` so replies are never silently dropped from the transcript).
 const subscribeSubagentReply = (listener: () => void): (() => void) => {
   const offSessions = useSessions.subscribe(listener);
   const offLaneA = useLaneA.subscribe(listener);
+  const offHosts = useHosts.subscribe(listener);
   return () => {
     offSessions();
     offLaneA();
+    offHosts();
   };
 };
 const isSubagentReplyAvailable = (appSessionId: AppSessionId): boolean => {
+  if (!hostHasThisWire(useHosts.getState().supervisor)) return false;
   const controls = sessionControls(appSessionId);
   return controls !== null && controls.turn() === null && controls.capability('tell').available;
 };
@@ -87,11 +92,12 @@ const sendSubagentReply = async (
   text: string,
   reply: { to: string; replyTo: string },
 ): Promise<{ ok: true } | { ok: false; message: string }> => {
+  if (!hostHasThisWire(useHosts.getState().supervisor)) return { ok: false, message: SUBAGENT_MESSAGE.replyUnknown };
   const controls = sessionControls(appSessionId);
   if (controls === null || controls.turn() !== null) return { ok: false, message: heldWords(appSessionId) };
   const result = await controls.tell(agentId, text, reply);
   if (result.state === 'done') return { ok: true };
-  if (result.state === 'refused') return { ok: false, message: result.message };
+  if (result.state === 'refused' && result.code !== 'timeout') return { ok: false, message: result.message };
   return { ok: false, message: SUBAGENT_MESSAGE.replyUnknown };
 };
 

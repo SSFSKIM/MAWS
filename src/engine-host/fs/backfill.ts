@@ -968,7 +968,7 @@ function systemEvents(record: TranscriptRecord, arrivals: Arrival[], afterAppend
       }
       const reply = parseReplyRecord(record);
       if (reply !== null) {
-        const uuid = (record.uuid ?? base().id) as MessageUuid;
+        const uuid = (reply.id ?? record.uuid ?? base().id) as MessageUuid;
         events.push({
           ...base(),
           kind: 'notice.posted',
