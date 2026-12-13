@@ -3,7 +3,7 @@
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, ownersReading, ownersHostChange, readThroughAfter, readThroughs, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
+import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, ownersReading, ownersHostChange, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -55,12 +55,45 @@ describe("the engine host's release entries", () => {
   });
 });
 
+describe('readyAfter (the transcript index, §10; K-13)', () => {
+  const wake = (at: number, kind: 'hit' | 'caught-up' | 'rebuild' | 'absent', cause: 'replaced' | 'index-error' | null = null, bytesRead = 0) => ({ session: S, at, ms: 40, kind, cause, bytesRead });
+  const kept = (dormant: boolean) => ({ rows: 1, occurrences: 1, lost: 0, bytes: { rows: 1, occurrences: 1, literal: 0, dictionaries: 1, resolver: 1 }, dormant });
+
+  test("a dormant follow's wake after the moment, as it names itself, with the host that wrote it", () => {
+    const lines = [line(5_000, { releases: [{ session: S, quiet: true, at: 4_000, kept: kept(true) }], wakes: [wake(4_500, 'hit'), { ...wake(6_000, 'caught-up', null, 1_200), session: 'other' }] }), line(9_000, { pid: 52, wakes: [wake(8_000, 'caught-up', null, 1_200)] })];
+    expect(readyAfter(lines, S, 4_000)).toEqual({ how: 'hit', cause: null, at: 4_500, ms: 40, bytesRead: 0, pid: 41 });
+    expect(readyAfter(lines, S, 5_000)).toEqual({ how: 'caught-up', cause: null, at: 8_000, ms: 40, bytesRead: 1_200, pid: 52 });
+    expect(readyAfter(lines, S, 8_001)).toBeNull();
+  });
+
+  test('a reload outside a wake is a rebuild with its cause', () => {
+    expect(readyAfter([line(3_000, { wakes: [wake(2_000, 'rebuild', 'replaced', 9_000)] })], S, 0)).toMatchObject({ how: 'rebuild', cause: 'replaced', bytesRead: 9_000 });
+  });
+
+  test("a fresh follow's read-through is a rebuild whose cause is what let the one before go: the eviction or a stopping release", () => {
+    const through = (at: number, bytesRead?: number) => ({ session: S, quiet: true, at, ms: 6_000, ...(bytesRead === undefined ? {} : { bytesRead }) });
+    const evicted = [line(1_000, { releases: [{ session: S, quiet: true, at: 900, kept: kept(true) }], evictions: [{ session: S, at: 950, bytes: 10 }] }), line(9_000, { backfills: [through(2_000, 5_000)] })];
+    expect(readyAfter(evicted, S, 1_500)).toEqual({ how: 'rebuild', cause: 'eviction', at: 2_000, ms: 6_000, bytesRead: 5_000, pid: 41 });
+    const stopped = [line(1_000, { releases: [{ session: S, quiet: true, at: 900, kept: kept(false) }] }), line(9_000, { backfills: [through(2_000)] })];
+    expect(readyAfter(stopped, S, 1_500)).toEqual({ how: 'rebuild', cause: 'release', at: 2_000, ms: 6_000, bytesRead: null, pid: 41 });
+    expect(readyAfter([line(9_000, { backfills: [through(2_000, 5)] })], S, 0)).toMatchObject({ how: 'rebuild', cause: null }); // the launch's first read
+    // an eviction older than a stopping release is not the cause
+    const both = [line(1_000, { evictions: [{ session: S, at: 500, bytes: 10 }], releases: [{ session: S, quiet: true, at: 900, kept: kept(false) }] }), line(9_000, { backfills: [through(2_000)] })];
+    expect(readyAfter(both, S, 1_500)!.cause).toBe('release');
+  });
+
+  test('a read again after the index threw writes a read-through and a wake; the wake, which names the cause, is the one read', () => {
+    const lines = [line(9_000, { backfills: [{ session: S, quiet: true, at: 2_000, ms: 6_000, bytesRead: 5_000 }], wakes: [{ ...wake(2_000, 'rebuild', 'index-error', 5_000), ms: 6_000 }] })];
+    expect(readyAfter(lines, S, 0)).toEqual({ how: 'rebuild', cause: 'index-error', at: 2_000, ms: 6_000, bytesRead: 5_000, pid: 41 });
+  });
+});
+
 describe('switchBackSummary', () => {
   test('the median of the switches to live, each read by name with its count and median time, and the read-throughs', () => {
     const summary = switchBackSummary([
       { clickToLiveMs: 2_300, reads: [read('historySeam', 1, 2_004)], readThroughMs: 6_000 },
       { clickToLiveMs: 2_100, reads: [read('historySeam', 1, 2_001), read('eventsSnapshot', 2, 3)], readThroughMs: 5_500 },
-      { clickToLiveMs: 2_500, reads: [read('historySeam', 1, 2_003)], readThroughMs: null },
+      { clickToLiveMs: 2_500, reads: [read('historySeam', 1, 2_003)], readThroughMs: null, how: 'caught-up', bytesRead: 900 },
     ]);
     expect(summary).toEqual({
       switches: 3,
@@ -68,10 +101,12 @@ describe('switchBackSummary', () => {
       servedBy: ['historySeam', 'eventsSnapshot'],
       reads: { historySeam: { count: 3, medianMs: 2_003, each: [2_004, 2_001, 2_003] }, eventsSnapshot: { count: 1, medianMs: 3, each: [3] } },
       readThroughMs: { median: 5_750, each: [6_000, 5_500, null] },
+      how: [null, null, 'caught-up'],
+      bytesRead: { median: 900, each: [null, null, 900] },
     });
   });
   test('no switch, no median', () => {
-    expect(switchBackSummary([])).toEqual({ switches: 0, clickToLiveMs: { median: null, each: [] }, servedBy: [], reads: {}, readThroughMs: { median: null, each: [] } });
+    expect(switchBackSummary([])).toEqual({ switches: 0, clickToLiveMs: { median: null, each: [] }, servedBy: [], reads: {}, readThroughMs: { median: null, each: [] }, how: [], bytesRead: { median: null, each: [] } });
   });
 });
 
@@ -182,8 +217,9 @@ describe('ownersReading', () => {
     expect(ownersReading({ totalKiB: 300 * 1_024, owners }, 41, 2_100, indexes)).toEqual({ pid: 41, totalMiB: 300, follows: followRows(owners), indexes: { requestedAt: 2_100, ...indexes } });
     expect(ownersReading({ totalKiB: 300 * 1_024, owners }, null, 2_100, null)).toMatchObject({ pid: null, indexes: null });
   });
-  test('the follow classes include the index, so the owners name its row apart', () => {
+  test('the follow classes include the index and the page cache, so the owners name their rows apart', () => {
     expect(FOLLOW_CLASSES).toContain('TranscriptIndex');
+    expect(FOLLOW_CLASSES).toContain('PageCache');
   });
 });
 
@@ -198,6 +234,7 @@ describe('followRows', () => {
       { name: 'QuietFollow', listed: true, objects: 1, retainedMiB: 160 },
       { name: 'Follow', listed: true, objects: 3, retainedMiB: 300 },
       { name: 'TranscriptIndex', listed: false, objects: null, retainedMiB: null, belowMiB: 9 },
+      { name: 'PageCache', listed: false, objects: null, retainedMiB: null, belowMiB: 9 },
     ]);
   });
   test('a class not among the listed owners is said so, under the smallest listed size, never zero', () => {
@@ -205,6 +242,7 @@ describe('followRows', () => {
       { name: 'QuietFollow', listed: false, objects: null, retainedMiB: null, belowMiB: 9 },
       { name: 'Follow', listed: true, objects: 3, retainedMiB: 300 },
       { name: 'TranscriptIndex', listed: false, objects: null, retainedMiB: null, belowMiB: 9 },
+      { name: 'PageCache', listed: false, objects: null, retainedMiB: null, belowMiB: 9 },
     ]);
   });
 });

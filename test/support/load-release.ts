@@ -15,6 +15,11 @@ export interface ReadEntry {
   at: number; // ms since epoch, when the read began
   ms: number;
   outcome: string; // historySeam: cursor, none or reading; eventsSnapshot: complete or reading
+  // the transcript index (§10; absent on a host that predates it): the bytes read from the file to answer, what answered
+  // it, and whether it waited for a wake
+  bytesRead?: number;
+  from?: 'log' | 'index' | 'cache';
+  waited?: boolean;
 }
 /** An index's bytes by the memory model's five terms (the transcript index's spec, §8; B-16). */
 export interface IndexBytes {
@@ -50,6 +55,22 @@ export interface BackfillEntry {
   quiet: boolean;
   at: number; // when the follow began reading
   ms: number; // until it had read the transcript through
+  bytesRead?: number; // the bytes that read took (the transcript index's spec, §10; absent on a host that predates it)
+}
+/** A dormant follow's wake, a reload outside one, or a read again (the transcript index's spec, §10; IX-18). */
+export interface WakeEntry {
+  session: string;
+  at: number; // when it began
+  ms: number; // until it was through
+  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent';
+  cause: 'replaced' | 'shrunk' | 'changed' | 'interrupted' | 'refold' | 'index-error' | null;
+  bytesRead: number;
+}
+/** A dormant index the budget let go (the transcript index's spec, §8, §10). */
+export interface EvictionEntry {
+  session: string;
+  at: number;
+  bytes: number; // its report's total when it went
 }
 /** The fields of a probe line this diagnostic reads (the engine host's line adds them; other roles' lines are skipped). */
 export interface ReleaseLine {
@@ -59,11 +80,13 @@ export interface ReleaseLine {
   reads?: ReadEntry[];
   releases?: ReleaseEntry[];
   backfills?: BackfillEntry[];
+  wakes?: WakeEntry[];
+  evictions?: EvictionEntry[];
   indexes?: IndexEntry[]; // every live index, on every line of a host that carries it (an empty list when none is alive)
 }
 
 // The engine host's entries of one kind, oldest first, each with the pid of the host whose line carried it
-const hostEntries = <K extends 'reads' | 'releases' | 'backfills'>(lines: readonly ReleaseLine[], field: K): { entry: NonNullable<ReleaseLine[K]>[number]; pid: number }[] =>
+const hostEntries = <K extends 'reads' | 'releases' | 'backfills' | 'wakes' | 'evictions'>(lines: readonly ReleaseLine[], field: K): { entry: NonNullable<ReleaseLine[K]>[number]; pid: number }[] =>
   lines
     .filter((l) => l.role === 'engine-host')
     .flatMap((l) => ((l[field] ?? []) as NonNullable<ReleaseLine[K]>[number][]).map((entry) => ({ entry, pid: l.pid })))
@@ -113,6 +136,43 @@ export function readThroughAfter(lines: readonly ReleaseLine[], session: string,
   return found === undefined ? null : { ...found.entry, pid: found.pid };
 }
 
+/** How a history follow was ready after a moment (readyAfter). */
+export interface Ready {
+  how: WakeEntry['kind'];
+  // a wake's or reload's cause; for a fresh follow's read-through, `eviction` or `release` (what let the one before go),
+  // or null when there was none before it
+  cause: WakeEntry['cause'] | 'eviction' | 'release';
+  at: number;
+  ms: number;
+  bytesRead: number | null; // null for a read-through on a host that predates the field
+  pid: number;
+}
+
+/**
+ * The first moment `session`'s history follow was ready after `since` (the transcript index's spec, §10; K-13): a wake of
+ * its dormant index or a reload, as the `wakes` entry names it, or a fresh follow's read-through (`backfills`), a rebuild
+ * whose cause is what let the follow before it go: the budget's eviction, or a release that stopped it. A read again
+ * after the index threw (IX-18) writes both, and the wake, which names the cause, is the one read. Null when neither has
+ * finished.
+ */
+export function readyAfter(lines: readonly ReleaseLine[], session: string, since: number): Ready | null {
+  const wakes = hostEntries(lines, 'wakes').filter(({ entry: w }) => w.session === session && w.at >= since);
+  const backfills = hostEntries(lines, 'backfills').filter(({ entry: b }) => b.session === session && b.quiet && b.at >= since && !wakes.some(({ entry: w }) => w.cause === 'index-error' && w.at === b.at));
+  const wake = wakes[0];
+  const backfill = backfills[0];
+  if (wake !== undefined && (backfill === undefined || wake.entry.at <= backfill.entry.at)) {
+    const { kind, cause, at, ms, bytesRead } = wake.entry;
+    return { how: kind, cause, at, ms, bytesRead, pid: wake.pid };
+  }
+  if (backfill === undefined) return null;
+  const { at, ms, bytesRead } = backfill.entry;
+  const before = <T extends { at: number }>(entries: { entry: T }[]) => entries.filter(({ entry }) => entry.at <= at).at(-1)?.entry.at ?? -Infinity;
+  const evicted = before(hostEntries(lines, 'evictions').filter(({ entry: e }) => e.session === session));
+  const released = before(hostEntries(lines, 'releases').filter(({ entry: r }) => r.session === session && r.quiet && r.kept?.dormant !== true));
+  const cause = evicted === -Infinity && released === -Infinity ? null : evicted >= released ? 'eviction' : 'release';
+  return { how: 'rebuild', cause, at, ms, bytesRead: bytesRead ?? null, pid: backfill.pid };
+}
+
 /**
  * The reads of `session` in a switch from `from` (its click) to `to` (its live moment), oldest first: `serving`, its
  * first-page reads that began after the click and ended by the live moment (`slackMs` for the rounding of two processes'
@@ -135,9 +195,11 @@ const median = (values: readonly number[]): number | null => {
 /**
  * The switches back to a released session: the median from the tab's click to the transcript store's `phase: 'live'`,
  * and beside it each read that served them, by name (`servedBy`, in the order first seen), with its count and median
- * milliseconds; and how long the quiet follow took to read the transcript through again (null where none finished).
+ * milliseconds; how long the quiet follow took to be ready again (`readThroughMs`, its wake or read-through; null where
+ * none finished); and, from the transcript index on (readyAfter), how each was ready and the bytes it read (null where
+ * the host wrote none).
  */
-export function switchBackSummary(switches: readonly { clickToLiveMs: number; reads: readonly ReadEntry[]; readThroughMs: number | null }[]) {
+export function switchBackSummary(switches: readonly { clickToLiveMs: number; reads: readonly ReadEntry[]; readThroughMs: number | null; how?: Ready['how'] | null; bytesRead?: number | null }[]) {
   const reads: Record<string, { count: number; medianMs: number | null; each: number[] }> = {};
   for (const s of switches) {
     for (const r of s.reads) {
@@ -154,6 +216,8 @@ export function switchBackSummary(switches: readonly { clickToLiveMs: number; re
     servedBy: Object.keys(reads),
     reads,
     readThroughMs: { median: median(through.filter((v): v is number => v !== null)), each: through },
+    how: switches.map((s) => s.how ?? null),
+    bytesRead: { median: median(switches.flatMap((s) => (s.bytesRead == null ? [] : [s.bytesRead]))), each: switches.map((s) => s.bytesRead ?? null) },
   };
 }
 
@@ -219,11 +283,12 @@ export function footprintAround(samples: readonly Sample[], role: string, releas
   };
 }
 
-export const FOLLOW_CLASSES = ['QuietFollow', 'Follow', 'TranscriptIndex'] as const;
+export const FOLLOW_CLASSES = ['QuietFollow', 'Follow', 'TranscriptIndex', 'PageCache'] as const;
 
 /**
  * The follow classes' rows of a heap's owners: a quiet follow (`QuietFollow`, released two minutes unshown) apart from one
- * that sends events (`Follow`), and the transcript index (`TranscriptIndex`), whose row nests inside its follow's. A
+ * that sends events (`Follow`), the transcript index (`TranscriptIndex`), whose row nests inside its follow's, and the
+ * engine host's one page cache (`PageCache`, the transcript index's spec, §5). A
  * class not among the listed owners is said so, under the smallest listed size.
  */
 export function followRows(owners: readonly HeapOwner[]) {

@@ -51,8 +51,12 @@
 //               session's first read-through in the launch (`firstReadThrough`, with whether it began before the step,
 //               while the launch was built) and the step's own (`stepReadThrough`), U-2's absolute time, the report of the
 //               index each release let go (`releases[].kept`), and beside each owners reading the indexes alive at its
-//               snapshot (`indexes`), which the packing rule's S is summed from; `node scripts/index-reading.mjs
-//               followRelease.json` prints that reading
+//               snapshot (`indexes`), which the packing rule's S is summed from. From M2 a released follow in interest
+//               sleeps and the switch back wakes it, so each wait is for the follow to be ready (load-release.ts
+//               `readyAfter`: a wake, a reload or a fresh read-through, K-13), and each switch says how it was ready, with
+//               its cause, the bytes it read and whether a serving read waited for it; an ordinary cycle whose switch back
+//               was a rebuild is invalid and says why. `node scripts/index-reading.mjs followRelease.json` prints that
+//               reading
 //   memory      MAWS #1048, whether mawsd and the engine host give physical memory back (test/support/load-memory.ts):
 //               for each at once, footprint's regions by category, then the probe's memory reading (V8's statistics
 //               around its last-resort collection), the regions again as that reading appears and 60 s later, with the
@@ -81,7 +85,7 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { FOLLOW_CLASSES, footprintAround, indexReports, ownersHostChange, ownersReading, readThroughAfter, readThroughs, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { FOLLOW_CLASSES, footprintAround, indexReports, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
@@ -429,12 +433,14 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
       await sleep(SEC);
     }
   };
-  const readThrough = (since: number) => until(() => readThroughAfter(hostLines(), longest.id, since - SEC), 180 * SEC, 'the quiet follow was not read through within 180 s of its tab being shown');
-  // shown, its quiet follow held and read through (the switch's history read starts one; any it had before was let go
-  // while the load was built with other tabs in front), then a settle with nothing asked of the engine host
+  // the follow ready again after its tab was shown: woken from dormancy, reloaded, or read through afresh (K-13: with an
+  // index a wake reads no transcript through, so a wait for a read-through alone would never end)
+  const ready = (since: number) => until(() => readyAfter(hostLines(), longest.id, since - SEC), 180 * SEC, 'the quiet follow was not ready (woken or read through) within 180 s of its tab being shown');
+  // shown, its quiet follow held and ready (the switch's history read starts one; any it had before was let go, or put
+  // to sleep, while the load was built with other tabs in front), then a settle with nothing asked of the engine host
   const stepFrom = Date.now();
   await select(longest);
-  await readThrough(stepFrom);
+  const stepReady = await ready(stepFrom);
   await sleep(30 * SEC);
 
   // what each cycle does to the engine host between its release and the click: the third to the fifth do nothing, so they
@@ -442,7 +448,9 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   // pooled with it
   const kindOf = (cycle: number) => (cycle === 1 ? 'after-footprint-wait' : cycle === 2 ? 'after-heap-snapshot' : 'ordinary');
   const releases: { cycle: number; afterUnshownS: number; pid: number; kept: NonNullable<ReleaseEntry['kept']> | null }[] = [];
-  const perSwitch: { cycle: number; kind: string; clickToLiveMs: number; serving: ReadEntry[]; other: ReadEntry[]; readThroughMs: number; invalid: string | null }[] = [];
+  // readThroughMs: until the follow was ready again (readyAfter's ms: its wake, reload or read-through); how, cause and
+  // bytesRead as readyAfter says them; waited, whether a read that served the switch waited for the wake
+  const perSwitch: { cycle: number; kind: string; clickToLiveMs: number; serving: ReadEntry[]; other: ReadEntry[]; readThroughMs: number; how: Ready['how']; cause: Ready['cause']; bytesRead: number | null; waited: boolean; invalid: string | null }[] = [];
   let footprint: ReturnType<typeof footprintAround> | null = null;
   let ownersBefore: Awaited<ReturnType<typeof ownersWithPid>> | null = null;
   let ownersAfter: Awaited<ReturnType<typeof ownersWithPid>> | null = null;
@@ -474,13 +482,23 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     }
     const { ms, clickAt, liveAt } = await clickToLive(scene.page, longTab, longest.address);
     await scene.page.mouse.move(700, 20);
-    const through = await readThrough(clickAt); // a follow still reading would make the next cycle's release another one
-    await sleep(1_500); // a probe period past the read-through, so the engine host's lines hold the switch's reads
+    const back = await ready(clickAt); // a follow still reading would make the next cycle's release another one
+    await sleep(1_500); // a probe period past the wake or read-through, so the engine host's lines hold the switch's reads
     const { serving, other } = servingReads(hostLines(), longest.id, clickAt, liveAt);
-    // the host that read the session through again is the one that released it, or the switch found a restarted host
-    // a cycle whose engine host changed pid anywhere in it (its footprint, its owners snapshots) is invalid as a whole
-    const invalid = through.pid !== released.pid ? `the engine host that released (pid ${released.pid}) is not the one that read the session through after the switch (pid ${through.pid})` : cycle === 1 ? footprint!.invalid : cycle === 2 ? ownersInvalid : null;
-    perSwitch.push({ cycle, kind: kindOf(cycle), clickToLiveMs: round(ms, 1), serving, other, readThroughMs: through.ms, invalid });
+    // the host that made the session ready again is the one that released it, or the switch found a restarted host; a
+    // cycle whose engine host changed pid anywhere in it (its footprint, its owners snapshots) is invalid as a whole; and
+    // an ordinary switch back that read the transcript again is a fall back, never a switch back's figure
+    const invalid =
+      back.pid !== released.pid
+        ? `the engine host that released (pid ${released.pid}) is not the one that made the session ready after the switch (pid ${back.pid})`
+        : cycle === 1
+          ? footprint!.invalid
+          : cycle === 2
+            ? ownersInvalid
+            : back.how === 'rebuild'
+              ? `the switch back was a rebuild (cause ${back.cause ?? 'none named'}), not a wake: the follow read the transcript again`
+              : null;
+    perSwitch.push({ cycle, kind: kindOf(cycle), clickToLiveMs: round(ms, 1), serving, other, readThroughMs: back.ms, how: back.how, cause: back.cause, bytesRead: back.bytesRead, waited: serving.some((r) => r.waited === true), invalid });
   }
   // the engine host's own counters over the step, beside its entries: each read by name and each quiet release
   const stepCounts = probeDelta(probeLines(scene.probeDir), stepFrom, Date.now()).counters;
@@ -493,7 +511,7 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   // the launch's first read-through (`beforeStep`: begun while the launch was built, many sessions resuming at once, so
   // contended) apart from the step's own, which it waited on with nothing else asked of the host
   const throughs = readThroughs(lines, longest.id, stepFrom - SEC);
-  const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome });
+  const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome, bytesRead: r.bytesRead ?? null, from: r.from ?? null, waited: r.waited ?? null });
   write('followRelease', {
     unit: 'ms; MiB; index reports in bytes',
     session: 'resumed, 300 MiB transcript, live',
@@ -501,14 +519,15 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     bundleNames,
     stepFrom,
     firstReadThrough: throughs.first,
-    stepReadThrough: throughs.step,
+    stepReadThrough: throughs.step, // null when the step's follow woke rather than read through
+    stepReady: { how: stepReady.how, cause: stepReady.cause, ms: stepReady.ms, bytesRead: stepReady.bytesRead, pid: stepReady.pid },
     releases,
     counted, // every session's, over the whole step
-    // the switch back to live and the follow's read-through, by the kind of cycle each closed and never pooled; `reads` are
+    // the switch back to live and the follow made ready again, by the kind of cycle each closed and never pooled; `reads` are
     // the first-page reads that served the switch, each switch's other reads of the session listed apart
     switchBack: {
       figure: 'ordinary: M12’s switch back (DL-52), with nothing done to the engine host between the release and the click',
-      byKind: switchBackByKind(perSwitch.map((s) => ({ kind: s.kind, invalid: s.invalid, clickToLiveMs: s.clickToLiveMs, reads: s.serving, readThroughMs: s.readThroughMs }))),
+      byKind: switchBackByKind(perSwitch.map((s) => ({ kind: s.kind, invalid: s.invalid, clickToLiveMs: s.clickToLiveMs, reads: s.serving, readThroughMs: s.readThroughMs, how: s.how, bytesRead: s.bytesRead }))),
       perSwitch: perSwitch.map((s) => ({ ...s, serving: s.serving.map(named), other: s.other.map(named) })),
     },
     footprint: { role: 'engine-host', cycle: 1, afterMs: 30 * SEC, ...footprint! },

@@ -35,7 +35,8 @@ function followRelease(o: { quietMiB?: number; withIndexes?: boolean; first?: bo
     stepFrom: 18_000,
     firstReadThrough: throughs.first,
     stepReadThrough: throughs.step,
-    switchBack: { perSwitch: [{ cycle: 1, kind: 'after-footprint-wait', readThroughMs: 1_800 }, { cycle: 3, kind: 'ordinary', readThroughMs: 1_750 }] },
+    // cycle 1 as a file written before M2 holds it; cycle 3 with readyAfter's fields
+    switchBack: { perSwitch: [{ cycle: 1, kind: 'after-footprint-wait', readThroughMs: 1_800 }, { cycle: 3, kind: 'ordinary', readThroughMs: 40, how: 'caught-up', cause: null, bytesRead: 2_048, waited: true, invalid: null }, { cycle: 4, kind: 'ordinary', readThroughMs: 1_750, how: 'rebuild', cause: 'eviction', bytesRead: 3 * MIB, waited: false, invalid: 'the switch back was a rebuild (cause eviction), not a wake' }] },
     releases: [{ cycle: 1, afterUnshownS: 21, pid: 41, kept: releasedAfter(lines, S300, 0)!.kept }, { cycle: 2, afterUnshownS: 22, pid: 41, kept: releasedAfter(lines, S300, 20_000)!.kept }],
     owners: { cycle: 2, before, after, invalid: null },
   };
@@ -52,7 +53,11 @@ describe("the index reading from followRelease.json", () => {
     expect(reading.indexes.map((e) => [e.session, e.summed])).toEqual([[S300, true], ['app-100', true], ['app-x', false]]);
     expect(reading.firstReadThrough).toEqual({ at: 100, ms: 1_950, pid: 41, beforeStep: true }); // the launch's first, while it was built
     expect(reading.stepReadThrough).toEqual({ at: 18_000, ms: 1_700, pid: 41 }); // the step's own
-    expect(reading.switches).toEqual([{ cycle: 1, kind: 'after-footprint-wait', readThroughMs: 1_800 }, { cycle: 3, kind: 'ordinary', readThroughMs: 1_750 }]);
+    expect(reading.switches).toEqual([
+      { cycle: 1, kind: 'after-footprint-wait', readThroughMs: 1_800, how: null, cause: null, bytesRead: null, waited: null, invalid: null },
+      { cycle: 3, kind: 'ordinary', readThroughMs: 40, how: 'caught-up', cause: null, bytesRead: 2_048, waited: true, invalid: null },
+      { cycle: 4, kind: 'ordinary', readThroughMs: 1_750, how: 'rebuild', cause: 'eviction', bytesRead: 3 * MIB, waited: false, invalid: 'the switch back was a rebuild (cause eviction), not a wake' },
+    ]);
     expect(reading.kept.map((k) => [k.cycle, k.kept?.dormant])).toEqual([[1, false], [2, false]]);
     expect(reading.notes).toEqual([]);
   });
@@ -69,7 +74,9 @@ describe("the index reading from followRelease.json", () => {
       "  (not a check of S: the rows term is the follower's skeletons, held by ChainFollower, outside this row)",
       'firstReadThrough.ms: 1950 (pid 41, begun before the step, while the launch was built: contended)',
       'stepReadThrough.ms: 1700 (pid 41)',
-      'switchBack.perSwitch[].readThroughMs: 1800 (cycle 1, after-footprint-wait), 1750 (cycle 3, ordinary)',
+      'switchBack.perSwitch[] cycle 1 (after-footprint-wait): readThroughMs 1800, how unread, bytes read unread, waited unread',
+      'switchBack.perSwitch[] cycle 3 (ordinary): readThroughMs 40, caught-up, 2.0 KiB read, a serving read waited',
+      'switchBack.perSwitch[] cycle 4 (ordinary): readThroughMs 1750, rebuild (eviction), 3.00 MiB read, no serving read waited; invalid: the switch back was a rebuild (cause eviction), not a wake',
       '  release, cycle 1: kept 124.01 MiB (200000 rows, 300000 occurrences, 0 lost), stopped',
       '  release, cycle 2: kept 124.01 MiB (200000 rows, 300000 occurrences, 0 lost), stopped',
     ]);
@@ -83,6 +90,13 @@ describe("the index reading from followRelease.json", () => {
     expect(over.ratio).toBeNull();
     expect(over.notes).toEqual(['Q (150 MiB) is not above S (178.02 MiB): the reports overstate what the follows hold (B-16)']);
     expect(() => indexReading({ driver: 'test' })).toThrow('not a followRelease.json');
+  });
+
+  test("a step whose follow woke has no read-through of its own, and says how it was ready instead", () => {
+    const file = { ...followRelease({ first: false }), stepReady: { how: 'hit', cause: null, ms: 12, bytesRead: 0, pid: 41 } };
+    const reading = indexReading(file);
+    expect(reading.notes).toContain("stepReadThrough is absent: the step's follow woke (hit) rather than read through");
+    expect(readingLines(reading)).toContain('stepReady: hit, 12 ms, 0.0 KiB read');
   });
 
   test('sizes read as MiB to two places, KiB below a MiB', () => {
