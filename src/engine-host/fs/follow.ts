@@ -455,7 +455,7 @@ export class Follow {
     const page = await this.answering(index, () => this.pagesOf(index).answer(request, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: this.phase === 'following', backfilled: true }, stats));
     if (info) {
       info.bytesRead = stats.bytesRead;
-      info.from = stats.bytesRead > 0 ? 'index' : 'cache';
+      info.from = stats.bytesRead === 0 && (stats.cacheHits ?? 0) > 0 ? 'cache' : 'index'; // `cache` only when the cache answered
     }
     return page === NOT_READY ? notThrough(request.before ?? null) : page;
   }
@@ -491,9 +491,13 @@ export class Follow {
   // no message is before the seam, or the backfill is not done (the log is no history yet).
   // M2: while dormant or waking it is answered at once when a message of the launch is found below the dormant end, and
   // otherwise waits for the wake, then is SEAM_READING (B-12); one that holds no log answers from its index.
-  async seamCursor(journal: readonly MessageUuid[]): Promise<EventId | null> {
+  async seamCursor(journal: readonly MessageUuid[], info?: AnswerInfo): Promise<EventId | null> {
     if (!this.backfilled) return null;
-    if (!this.seamEarly(journal) && !(await this.awake())) return SEAM_READING;
+    if (info) info.from = this.logged ? 'log' : 'index'; // a seam reads no row: placed over the log, or the index alone
+    if (!this.seamEarly(journal)) {
+      if (info) info.waited = true;
+      if (!(await this.awake())) return SEAM_READING;
+    }
     if (!this.logged) {
       const index = this.index;
       if (index === null) return SEAM_READING;

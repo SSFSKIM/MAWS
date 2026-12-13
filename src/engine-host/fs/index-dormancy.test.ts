@@ -306,6 +306,21 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     });
   });
 
+  it('a request the session\'s event follow answers leaves a dormant history follow asleep; a quiet one wakes it', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+    const fs = await start();
+    const interest = interestOf([APP]);
+    fs.watchInterest(interest.value);
+    await fs.eventsSnapshot(APP, null, {}, true);
+    interest.hide(APP);
+    await dormant(fs);
+    expect((await fs.eventsSnapshot(APP, null, {}, false)).events.length).toBeGreaterThan(0); // the event follow's first page
+    expect(restOf(fs)).toBe('dormant');
+    expect(follows(fs).has(`${APP}\0`)).toBe(true);
+    await fs.eventsSnapshot(APP, null, {}, true); // with the event follow there, a quiet request is its too
+    expect(restOf(fs)).toBe('dormant');
+  });
+
   describe('acceptance 5: the budget holds and says what it did', () => {
     const reportBytes = (follow: Follow) => Object.values(follow.indexReport()!.bytes).reduce((sum, bytes) => sum + bytes, 0);
     const twoSessions = async (options: Partial<FsServiceOptions> = {}) => {

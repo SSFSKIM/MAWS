@@ -616,17 +616,18 @@ export class FsService {
   async historySeam(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page: 'first' | 'older' = 'first'): Promise<EventId | null> {
     if (this.replays?.snapshot(appSessionId)) return null;
     if (!probing()) return this.seamOf(appSessionId, journal);
-    return this.probedRead('historySeam', page, appSessionId, () => this.seamOf(appSessionId, journal), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'));
+    const info: AnswerInfo = { bytesRead: 0, from: 'log', waited: false };
+    return this.probedRead('historySeam', page, appSessionId, () => this.seamOf(appSessionId, journal, info), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'), info);
   }
 
-  private async seamOf(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>): Promise<EventId | null> {
+  private async seamOf(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, info?: AnswerInfo): Promise<EventId | null> {
     const follow = await this.historyFollow(appSessionId, true);
     await backfilled(follow);
     // perf-under-load M12's review: still reading (a long transcript, read again after its follow was let go) is not "no
     // history before the seam": the caller gets SEAM_READING and asks again. A read that failed has none.
     if (!follow.backfillDone) return follow.state === 'error' ? null : SEAM_READING;
     const launched = await journal();
-    return launched === null ? null : follow.seamCursor(launched);
+    return launched === null ? null : follow.seamCursor(launched, info);
   }
 
   // The session's own follow, started if none follows it (quiet: a live process writes the transcript, and only its
@@ -634,10 +635,11 @@ export class FsService {
   // listing and its read begin (TAIL_HEAD_START_MS), so neither takes the host's one thread from the tail.
   private async historyFollow(appSessionId: AppSessionId, quiet: boolean, tail?: Promise<unknown>): Promise<Follow> {
     const sessionId = this.sessionOf(appSessionId);
-    // The transcript index (§6, B-11): a dormant history follow is marked waking when the request is taken, before any
-    // await, so no budget pass can drop it between the request and its wake
-    void this.follows.get(historyKey(appSessionId))?.follow.wake();
     const followed = this.follows.get(followKey(appSessionId, null));
+    // The transcript index (§6, B-11): a dormant history follow is marked waking when a request it answers is taken,
+    // before any await, so no budget pass can drop it between the request and its wake. A request the session's own
+    // event follow answers (one that sends events, or any request while that follow exists) wakes nothing.
+    if (quiet && followed === undefined) void this.follows.get(historyKey(appSessionId))?.follow.wake();
     const after = tail === undefined ? null : headStart(tail);
     const entry = followed ?? (quiet
       ? await this.ensureFollow(appSessionId, null, () => this.quietFollow(appSessionId, sessionId, after), historyKey(appSessionId))

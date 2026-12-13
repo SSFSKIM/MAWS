@@ -8,7 +8,7 @@ import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { holdProbe, probing, readProbe } from '@shared/perf/counters';
 import { longTranscript as transcript, LONG_SESSION as SESSION, LONG_DIR as DIR } from '../../../test/support/long-transcript';
 import { StoreFixture } from '../../../test/support/store-fixture';
-import { FsService, type InterestSource } from './service';
+import { FsService, type FsServiceOptions, type InterestSource } from './service';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
 
 const APP = 'app-long' as AppSessionId;
@@ -29,8 +29,8 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     expect(probing()).toBe(false);
   });
 
-  const start = async () => {
-    service = new FsService({ paths: fixture.paths, emit: () => true, reconcileMs: 20, releaseMs: 150, log: () => {} });
+  const start = async (options: Partial<FsServiceOptions> = {}) => {
+    service = new FsService({ paths: fixture.paths, emit: () => true, reconcileMs: 20, releaseMs: 150, log: () => {}, ...options });
     await service.start();
     await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
     service.bind([{ sessionId: SESSION, appSessionId: APP }]);
@@ -73,17 +73,31 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     }
     expect(reads[0]!.outcome).toBe('cursor'); // read through within the wait: the whole transcript is before an empty journal's seam
     expect(reads[1]!.outcome).toBe('complete');
-    // the transcript index (§10): what each page read of the file, whence, and whether it waited for a wake; the seam has none
-    expect(reads.map((r) => [r.from, r.waited])).toEqual([[undefined, undefined], ['cache', false], ['cache', false]]); // the follow's delivery filled the cache
-    expect(reads.slice(1).map((r) => r.bytesRead)).toEqual([0, 0]);
+    // the transcript index (§10): what each read read of the file, whence, and whether it waited for a wake; the seam is
+    // placed from the index alone and reads nothing
+    expect(reads.map((r) => [r.from, r.waited])).toEqual([['index', false], ['cache', false], ['cache', false]]); // the follow's delivery filled the cache
+    expect(reads.map((r) => r.bytesRead)).toEqual([0, 0, 0]);
     expect(reading.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), kept: expect.objectContaining({ dormant: true }) }]);
     await fs.historySeam(APP, async () => [] as MessageUuid[], 'older');
     const after = readProbe()!;
-    expect((after.fields.reads as { page: string }[]).map((r) => r.page)).toEqual(['older']); // a still-reading cursor's page
+    expect((after.fields.reads as { page: string; from: string; waited: boolean }[]).map((r) => [r.page, r.from, r.waited])).toEqual([['older', 'index', true]]); // a still-reading cursor's page, which waited for the wake
     // the seam over an empty journal needs the suffix, so it woke the dormant follow and waited: an unchanged file, a hit
     expect(after.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
     expect(after.counters['fs.index.wake.hit']?.n).toBe(1);
     expect(reading.fields.backfills).toEqual([{ session: APP, quiet: true, at: expect.any(Number), ms: expect.any(Number), bytesRead: expect.any(Number) }]);
+  });
+
+  it("names a page `cache` only when the cache answered it: one whose rows were read is `index`, and so is one that needed no row", async () => {
+    await fixture.addTranscript(DIR, SESSION, transcript(6));
+    const fs = await start({ pageCacheBytes: 0 });
+    release = holdProbe();
+    const first = await fs.eventsSnapshot(APP, null, {}, true);
+    const oldest = first.events[0]!.id;
+    await fs.eventsSnapshot(APP, null, { before: oldest }, true); // before the first event: an empty page, nothing materialised
+    const reads = readProbe()!.fields.reads as { from: string; bytesRead: number }[];
+    expect(reads.map((r) => r.from)).toEqual(['index', 'index']);
+    expect(reads[0]!.bytesRead).toBeGreaterThan(0);
+    expect(reads[1]!.bytesRead).toBe(0);
   });
 
   // The transcript index (its spec, §10): each live index's report by the memory model's five terms, and the report of

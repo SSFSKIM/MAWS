@@ -48,6 +48,7 @@ export interface IndexSource {
 /** What an answer read of the file (§10's `bytesRead`): every byte its rows' reads returned. */
 export interface ReadStats {
   bytesRead: number;
+  cacheHits?: number; // occurrences the page cache answered (§10's `from: 'cache'` only when it answered some and nothing was read)
 }
 
 // Placement met an occurrence whose size it needs and the index has not measured
@@ -222,6 +223,7 @@ export class IndexPages {
         const cached = cache?.get(p);
         if (cached !== undefined) {
           memo.set(p, cached);
+          stats.cacheHits = (stats.cacheHits ?? 0) + 1;
           continue;
         }
         const uuid = index.sourceOf(p);
