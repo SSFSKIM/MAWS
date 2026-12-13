@@ -173,7 +173,7 @@ test('what the arms did about the machine’s other work prints under the table,
     'waits and retakes for the machine’s other work (DL-65)',
     'A1    before launch                 waited 6.5 min: other work 5.1 cores, then 2.9 cores',
     'A1    before stream.burst (retake)  waited 40 s: other work 3.6 cores, then 3.1 cores',
-    'head  stream.burst                  retaken: other work 5.2 cores in the take set aside (its streams: s1 in stream.burst: text_delta 2800 of 2940 between the edges); this arm’s cool follows that take’s extra streaming, so weigh a P-mem flag in it with that',
+    'head  stream.burst                  retaken: other work 5.2 cores in the take set aside (its streams: s1 in stream.burst: text_delta 2800 of 2940 between the edges); its kept take read with that take’s large row still mounted, and this arm’s cool follows one more burst turn: weigh a flag in its cool (P-idle, P-mem, P-heap) with that',
     'head  before stream.burst (retake)  waited 40 s: other work 3.6 cores, then 3.1 cores',
     'A2    before build                  waited 4.0 min: other work 6.1 cores, then 5.8 cores; it ran out at its bound',
   ]);

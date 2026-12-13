@@ -25,7 +25,8 @@
 //
 // The machine's other work (DL-65): an A/B/A's arm waits for quiet before it launches and before its build, and retakes a
 // loud stream.burst once, within the 20 minutes its timeout carries; a single run has no such spare, and a window there
-// that other work voids is run again, as before. summary.json records each wait and each take set aside.
+// that other work voids is run again, as before. summary.json records each wait in which other work was over the limit,
+// and each take set aside.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

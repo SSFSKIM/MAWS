@@ -177,8 +177,9 @@ const coresOf = (cores) => (cores === null || cores === undefined ? 'no reading'
 
 /**
  * What each arm did about the machine's other work (DL-65): a heading, then one line a wait or a take set aside, each
- * arm's in the order they happened, arms in run order; nothing when no arm did either. A take set aside left its
- * streaming in the scene, so that arm's `cool`, and the P-mem read at its end, follow more streaming than another arm's.
+ * arm's in the order they happened, arms in run order; nothing when no arm did either. A take set aside stays in the
+ * scene: its row stays mounted while the retake reads, and that arm's `cool` (P-idle, P-mem, P-heap) follows one more
+ * burst turn than another arm's.
  */
 export function events(summary) {
   const arms = [...summary.arms].sort((x, y) => x.order - y.order);
@@ -187,7 +188,7 @@ export function events(summary) {
     const label = (arms.length === 1 ? 'arm' : ARM_LABELS[i]).padEnd(6);
     const happened = [
       ...(arm.waits ?? []).map((w) => ({ at: w.at, line: `${`before ${w.before}${w.take > 1 ? ' (retake)' : ''}`.padEnd(30)}waited ${duration(w.ms)}: other work ${coresOf(w.cores)}, then ${coresOf(w.after)}${w.quiet ? '' : '; it ran out at its bound'}` })),
-      ...(arm.retakes ?? []).map((r) => ({ at: r.from, line: `${r.window.padEnd(30)}retaken: other work ${coresOf(r.cores)} in the take set aside${r.streams && !r.streams.ok ? ` (its streams: ${r.streams.detail})` : ''}; this arm’s cool follows that take’s extra streaming, so weigh a P-mem flag in it with that` })),
+      ...(arm.retakes ?? []).map((r) => ({ at: r.from, line: `${r.window.padEnd(30)}retaken: other work ${coresOf(r.cores)} in the take set aside${r.streams && !r.streams.ok ? ` (its streams: ${r.streams.detail})` : ''}; its kept take read with that take’s large row still mounted, and this arm’s cool follows one more burst turn: weigh a flag in its cool (P-idle, P-mem, P-heap) with that` })),
     ].sort((x, y) => x.at - y.at);
     for (const { line } of happened) out.push(`${label}${line}`);
   });
