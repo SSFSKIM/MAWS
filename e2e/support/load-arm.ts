@@ -18,6 +18,7 @@ import {
   checksPanelHolds,
   countEdge,
   armMinutes,
+  cpuVoid,
   loadVoid,
   longTasksIn,
   outsideCores,
@@ -401,8 +402,8 @@ export interface ArmInput {
   checkout: string;
   pages: LoadPages;
   out: string;
-  // a measured arm's waits and retakes for the machine's other work (DL-65): the test's deadline, the arms after this one
-  // (each planned at armMinutes), and the machine meter the wait before its launch reads; absent, none (the counted scene)
+  // an A/B/A arm's waits and retakes for the machine's other work (DL-65, waitsForQuiet): the test's deadline, the arms
+  // after this one (each planned at armMinutes), and the machine meter the wait before its launch reads; absent, none
   quiet?: { deadline: number; armsAfter: number; meter: readonly Sample[] };
 }
 
@@ -512,9 +513,11 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
           metrics[`loop.p99.${role}`] = { value: Math.max(...own.map((l) => l.loop.p99)), unit: 'ms' };
         }
       }
-      // DL-65: a window still loud says what the arm did about it, the take it set aside or why it played none again
+      // DL-65: in an A/B/A, a window still loud says what the arm did about it, the take it set aside or why it played
+      // none again; an arm that waits for nothing (a single run) reads as it always did
       const setAside = (quiet?.setAside ?? []).filter((x) => x.run.name === run.name).map((x) => x.cores);
-      windows[run.name] = { metrics, load: scene.sampler ? loadVoid(outsideCores(inWindow), { setAside, why: quiet?.why.get(run.name) ?? null }) : null };
+      const load = quiet === null ? cpuVoid(inWindow) : loadVoid(outsideCores(inWindow), { setAside, why: quiet.why.get(run.name) ?? null });
+      windows[run.name] = { metrics, load: scene.sampler ? load : null };
     }
     if (probe && hooks.streamFrom.at !== null && readings.stream) {
       // H0 over the run, the host drained: its stream rows by session at its last line, against what each stub wrote

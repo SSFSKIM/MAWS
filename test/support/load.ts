@@ -339,6 +339,13 @@ export function spareMs(o: { deadline: number; armStart: number; spentMs: number
   return Math.max(0, o.deadline - o.armStart - o.armMs - o.spentMs - o.armsAfter * o.armMs - TIMEOUT_MARGIN_MINUTES * 60_000);
 }
 
+/**
+ * Whether a run's arms wait for quiet and retake: an A/B/A of the measured scene only. A single run's job holds no spare,
+ * so it takes the path it always took, its summary and table as before (#1050's baseline is single runs: a window other
+ * work voids there means another run); the counted scene reads no CPU.
+ */
+export const waitsForQuiet = (config: Pick<LoadConfig, 'mode' | 'ab'>): boolean => config.mode === 'measured' && config.ab;
+
 /** Other work's cores over the last `spanMs` before `now`; null until the readings cover it (to within two periods). */
 export function quietCores(samples: readonly Sample[], now: number, spanMs = QUIET_SPAN_MS): number | null {
   const inside = samplesIn(samples, now - spanMs, now)

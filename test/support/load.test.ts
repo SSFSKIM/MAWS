@@ -38,6 +38,7 @@ import {
   testMinutes,
   waitBoundMs,
   waitForQuiet,
+  waitsForQuiet,
   peakLoad,
   probeDelta,
   probeCheck,
@@ -254,6 +255,16 @@ describe('the machine’s other work in bursts (DL-65)', () => {
     expect(spareMs({ ...ab, armStart: 19 * MIN, spentMs: 0, armsAfter: 2 })).toBe(1 * MIN); // after an 18-minute pinned build
     expect(spareMs({ ...ab, armStart: 40 * MIN, spentMs: 0, armsAfter: 1 })).toBe(13 * MIN); // the second arm, after a first that ran 31 minutes and waited 8
     expect(spareMs({ deadline: 43 * MIN, armMs: arm, armStart: 20_000, spentMs: 0, armsAfter: 0 })).toBe(0);
+  });
+
+  test('only an A/B/A’s arms wait for quiet or retake: a single run (#1050’s baseline among them) reads as it did, and the counted scene reads no CPU', () => {
+    const asks = (env: Record<string, string>) => waitsForQuiet(loadConfig(env));
+    expect(asks({ MAWS_LOAD_PERF: '1', MAWS_LOAD_AB: '1' })).toBe(true);
+    expect(asks({ MAWS_LOAD_PERF: '1', MAWS_LOAD_AB: '1', MAWS_LOAD_WINDOWS: 'settle,stream,stream.burst' })).toBe(true);
+    expect(asks({ MAWS_LOAD_PERF: '1' })).toBe(false);
+    expect(asks({ MAWS_LOAD_PERF: '1', MAWS_LOAD_SESSIONS: '20', MAWS_LOAD_TABS: '10' })).toBe(false);
+    expect(asks({ MAWS_LOAD_COUNTS: '1' })).toBe(false);
+    expect(asks({ MAWS_LOAD_DIAG: '1' })).toBe(false);
   });
 
   test('the arm waits before it launches and before its build for as long as the spare allows, before stream.burst for 2 minutes at most, and nowhere else', () => {

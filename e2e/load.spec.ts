@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lines } from '../scripts/load-compare.mjs';
-import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, testMinutes, type Arm, type LoadSummary } from '../test/support/load';
+import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, testMinutes, waitsForQuiet, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
@@ -56,9 +56,10 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
 
   const out = join(test.info().project.outputDir, 'load');
   mkdirSync(out, { recursive: true });
-  // DL-65: a measured run's arms wait for quiet within what the deadline leaves; the meter reads the machine before a launch
+  // DL-65: an A/B/A's arms wait for quiet within what the deadline leaves; the meter reads the machine before a launch. A
+  // single run starts none, and its arm takes the path it always took (waitsForQuiet).
   const deadline = Date.now() + test.info().timeout;
-  const meter = measured ? startMachineMeter() : null;
+  const meter = waitsForQuiet(config) ? startMachineMeter() : null;
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-load-')));
   const checkout = makeCheckout(root);
   const pages = await startLoadPages();
