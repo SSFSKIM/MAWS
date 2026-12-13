@@ -295,15 +295,15 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
         runs.push(run);
         break;
       }
+      // the arm's plan holds one take; retakeOf charges the spare for one more, and the one set aside is spent as it ran
       const cores = outsideCores(samplesIn(scene.sampler!.samples, from, to));
-      const spent = Date.now() - takeStart;
-      const decision = retakeOf({ window: w.name, seconds: w.seconds, takes: take, cores, closed: !open(closed), spareMs: q.spare() - spent });
+      const decision = retakeOf({ window: w.name, seconds: w.seconds, takes: take, cores, closed: !open(closed), spareMs: q.spare() });
       if (!decision.retake) {
         if (decision.why !== null) q.why.set(w.name, decision.why);
         runs.push(run);
         break;
       }
-      q.spend(spent);
+      q.spend(Date.now() - takeStart);
       q.setAside.push({ run, take, cores: cores! });
       waitMs = decision.waitMs;
     }
