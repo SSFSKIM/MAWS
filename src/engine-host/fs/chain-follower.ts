@@ -15,7 +15,9 @@ import { isRingDropRecord } from '@shared/maws/sheet-ring'; // the question shee
 import { branchName } from '@shared/sessions/branch';
 import type { TranscriptSummary } from '@shared/wire/store';
 import { TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
+import { crc32 } from 'node:zlib';
 import { continuedSuccessor } from './summarize';
+import { arrayBytes, bufferBytes, mapBytes, objectBytes, roughBytes, setBytes, skeletonBytes } from './index-footprint';
 import { createBackfillContext, endedByExit, eventBase, recordToEvents, isTaskNotification, isHumanPrompt, isNoResponseMarker, localCommandKind, opensTurn, singleText, startsTurn, type BackfillContext, type SubagentLookup } from './backfill';
 
 export interface Skeleton {
@@ -43,6 +45,33 @@ export interface Skeleton {
   timestamp: string | null;
   offset: number; // byte position of the line (leading NULs included); re-reading [offset, offset + length) yields the record
   length: number;
+  // The transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, B-8): a fingerprint of the
+  // line's bytes, [offset, offset + length), taken when it was first read; a row read again must match it
+  fingerprint: number;
+}
+
+/** The fingerprint a row records of its line's bytes (B-8): CRC-32, over the whole line, leading NULs included. */
+export const lineFingerprint = (lineBytes: Uint8Array): number => crc32(lineBytes);
+
+/**
+ * Where the transcript index learns of each delivered event (the index's spec, Design §2): the event as it was sent,
+ * and for one a row's mapping made, the row's uuid, its delivery count (`g`, 0 for an event whose id names no delivery:
+ * the session's start) and the record the mapping read, its line's parse. Null for an event no row made (K-4).
+ */
+export interface DeliveryOrigin {
+  uuid: MessageUuid;
+  g: number;
+  record: TranscriptRecord | null;
+}
+export interface DeliveryRecorder {
+  add(event: SessionEvent, origin: DeliveryOrigin | null): void;
+}
+
+/** What a follower holds besides what it delivered, for the index's report (B-16): its rows, and the rest of its state. */
+export interface ResolverFootprint {
+  rows: number;
+  rowBytes: number;
+  resolverBytes: number;
 }
 
 export type RewindState =
@@ -103,6 +132,9 @@ export interface ChainFollowerOptions {
   // from there, every offset and every id derived from one still the file's own, so its events carry the ids the read
   // from the start gives them.
   startAt?: number;
+  // The transcript index (its spec, M1a): told of every event delivered, in delivery order, with the record each row's
+  // events were mapped from. Absent, no record outlives its mapping.
+  index?: DeliveryRecorder;
 }
 
 const PAGE_BYTES = 1024 * 1024;
@@ -127,6 +159,7 @@ interface Produced {
   source: MessageUuid | null; // the record the event derives from; null for anchor-, branch- and line-derived events
   group: number; // one `emit` call: the events of one record mapped once; a re-delivery is a new group
   event: SessionEvent;
+  record?: TranscriptRecord; // the source's parse, kept until delivery only for an index (`keepRecord`)
 }
 
 // The per-file state and its line dispatch. A reload builds a fresh core over the rewritten file and the follower
@@ -157,6 +190,11 @@ class FollowerCore {
   // it, and each successor whose row one did follow (`LastWord`)
   continued: SessionId | null = null;
   readonly diverged = new Set<SessionId>();
+  // The transcript index (its spec, M1a): whether a row's events carry its record to delivery, where the index encodes
+  // them. Null: none do. A reload's fresh run keeps only those of records not delivered before, which are the only ones
+  // it can deliver (`ChainFollower.reload`).
+  keepRecord: ((uuid: MessageUuid) => boolean) | null = null;
+  rowBytes = 0; // what the skeletons hold, priced as each is made (index-footprint.ts)
 
   constructor(
     private readonly reader: FileReader,
@@ -252,8 +290,10 @@ class FollowerCore {
       timestamp: typeof record.timestamp === 'string' ? record.timestamp : null,
       offset,
       length: lineBytes.length,
+      fingerprint: lineFingerprint(lineBytes),
     };
     this.skeletons.set(uuid, skeleton);
+    this.rowBytes += skeletonBytes(skeleton);
     if (typeof record.gitBranch === 'string') this.facts.gitBranch = branchName(record.gitBranch); // W9 (H2): HEAD is no branch
     if (typeof record.version === 'string') this.facts.engineVersion = record.version;
     if (skeleton.timestamp !== null && !isRingDropRecord(record)) this.facts.lastRecordAt = skeleton.timestamp; // the question sheet's C5 (F39): a dropped ring is no activity
@@ -546,7 +586,10 @@ class FollowerCore {
   // keeps their cuts, and the reload reconciles against that chain.
   private emit(record: TranscriptRecord, uuid: MessageUuid): void {
     if (this.interrupted) return;
-    this.produce(uuid, ...recordToEvents(record, this.ctx));
+    const events = recordToEvents(record, this.ctx);
+    const group = ++this.groups;
+    const kept = this.keepRecord !== null && this.keepRecord(uuid) ? record : undefined;
+    for (const event of events) this.out.push({ source: uuid, group, event, ...(kept && { record: kept }) });
     const skeleton = this.skeletons.get(uuid);
     if (skeleton?.localCommand) skeleton.localTurnUuid = this.ctx.lastTurnUserUuid;
     this.emitted.add(uuid);
@@ -649,8 +692,9 @@ function skipped(lineBytes: Buffer, start: number): TranscriptRecord | null {
   return SKIPPED.get(lineBytes.toString('latin1', from, from + quote)) ?? null;
 }
 
-// One line's bytes to a record: leading NULs stripped, unparseable lines are null (the engine's own reader rule).
-function parseLine(lineBytes: Buffer): TranscriptRecord | null {
+// One line's bytes to a record: leading NULs stripped, unparseable lines are null (the engine's own reader rule). The
+// transcript index materialises an event from the parse this gives of its row's bytes (B-1).
+export function parseLine(lineBytes: Buffer): TranscriptRecord | null {
   let start = 0;
   while (start < lineBytes.length && lineBytes[start] === 0) start++;
   if (start === lineBytes.length) return null;
@@ -851,8 +895,19 @@ export class ChainFollower {
     return [...this.delivered];
   }
 
+  // The transcript index's report (B-16): the rows this follower holds and what the rest of its state costs, priced as
+  // index-footprint.ts states. The delivery log (`delivered`, which only tests read) is not the resolver's and is left out.
+  footprint(): ResolverFootprint {
+    const core = this.core;
+    const resolverBytes = objectBytes(24) + arrayBytes(core.chain.length) + setBytes(core.onChain.size) + setBytes(core.emitted.size) + setBytes(core.diverged.size)
+      + mapBytes(this.deliveries.size) + bufferBytes(core.partial.length) + roughBytes(core.ctx, ['subagents']) + roughBytes(core.rewind) + roughBytes(core.gap);
+    return { rows: core.skeletons.size, rowBytes: core.rowBytes, resolverBytes };
+  }
+
   private freshCore(): FollowerCore {
-    return new FollowerCore(this.reader, createBackfillContext({ sessionId: this.sessionId, agent: this.agent, subagents: this.options.subagents }), this.options.holders, this.options.pinned, this.options.isOwnRecord, this.options.startAt);
+    const core = new FollowerCore(this.reader, createBackfillContext({ sessionId: this.sessionId, agent: this.agent, subagents: this.options.subagents }), this.options.holders, this.options.pinned, this.options.isOwnRecord, this.options.startAt);
+    if (this.options.index) core.keepRecord = () => true;
+    return core;
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
@@ -922,9 +977,10 @@ export class ChainFollower {
     this.report('reloading');
     const fresh = this.freshCore();
     fresh.ino = stat.ino;
+    const old = this.core;
+    if (fresh.keepRecord !== null) fresh.keepRecord = (uuid) => !old.emitted.has(uuid); // what this reload can deliver
     const whole = await this.readForward(fresh, stat.size, false);
     if (this.stopped || !whole) return false;
-    const old = this.core;
     const freshChain = new Set(fresh.chain);
     const retracted = old.chain.filter((uuid) => !freshChain.has(uuid));
     const produced: Produced[] = [];
@@ -978,12 +1034,14 @@ export class ChainFollower {
   private deliver(produced: Produced[]): void {
     if (this.stopped || produced.length === 0) return;
     const events: SessionEvent[] = [];
+    const index = this.options.index;
     let currentGroup: { source: MessageUuid; group: number; g: number } | null = null;
     for (const item of produced) {
       if (item.event.kind === 'session.started') {
         if (this.startedDelivered) continue;
         this.startedDelivered = true;
         events.push(item.event);
+        index?.add(item.event, item.source === null ? null : { uuid: item.source, g: 0, record: item.record ?? null });
         continue;
       }
       if (item.source !== null) this.exitArmed = true; // a record after the last exit (X-168)
@@ -991,7 +1049,9 @@ export class ChainFollower {
         // A synthesised boundary or notice: its base id counts as its own occurrence key.
         const g: number = (this.deliveries.get(item.event.id) ?? 0) + 1;
         this.deliveries.set(item.event.id, g);
-        events.push(g === 1 ? item.event : { ...item.event, id: `${item.event.id}@${g}` as EventId });
+        const event = g === 1 ? item.event : { ...item.event, id: `${item.event.id}@${g}` as EventId };
+        events.push(event);
+        index?.add(event, null);
         continue;
       }
       if (currentGroup === null || currentGroup.source !== item.source || currentGroup.group !== item.group) {
@@ -999,7 +1059,9 @@ export class ChainFollower {
         this.deliveries.set(item.source, g);
         currentGroup = { source: item.source, group: item.group, g };
       }
-      events.push(currentGroup.g === 1 ? item.event : { ...item.event, id: occurrenceId(item.event.id, item.source, currentGroup.g) });
+      const event = currentGroup.g === 1 ? item.event : { ...item.event, id: occurrenceId(item.event.id, item.source, currentGroup.g) };
+      events.push(event);
+      index?.add(event, { uuid: item.source, g: currentGroup.g, record: item.record ?? null });
     }
     this.delivered.push(...events);
     for (let i = 0; i < events.length; i += BATCH_SIZE) this.sink({ t: 'events', events: events.slice(i, i + BATCH_SIZE) });
