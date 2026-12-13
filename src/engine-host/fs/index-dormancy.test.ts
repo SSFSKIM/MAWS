@@ -357,6 +357,24 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect((readProbe()!.fields.backfills as { session: string }[]).map((b) => b.session)).toEqual([APP]);
     });
 
+    it('a page request marks its dormant follow waking before any await, so a budget pass between the request and its wake drops nothing', async () => {
+      const { fs, interest } = await twoSessions({ indexBudgetBytes: 1 << 30 });
+      probe = holdProbe();
+      interest.hide(APP);
+      await dormant(fs, APP);
+      statGate = held(); // the wake's stat held
+      const page = fs.eventsSnapshot(APP, null, {}, true); // the newest window: it needs the suffix, so it waits on the wake
+      expect(restOf(fs, APP)).toBe('waking'); // taken synchronously, before the request's first await
+      (fs as unknown as { indexBudget: number }).indexBudget = 1;
+      (fs as unknown as { keepBudget(): void }).keepBudget();
+      releasePass(fs);
+      expect(restOf(fs, APP)).toBe('waking');
+      expect(readProbe()!.counters['fs.index.evicted']).toBeUndefined();
+      statGate.release();
+      expect((await page).events.length).toBeGreaterThan(0);
+      expect(restOf(fs, APP)).toBe('awake');
+    });
+
     // IX-21: drops are weighed on the dormant indexes alone; the total over every live history index only counts, and
     // only once none is dormant
     it('a large awake index never causes a drop: over the budget summed, under it dormant, nothing goes; awake alone over it with none dormant, the excess is counted and nothing goes', async () => {
