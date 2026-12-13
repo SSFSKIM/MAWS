@@ -135,6 +135,22 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
     expect(result.diffs).toBe(0);
   });
 
+  it('a wake whose stat fails is not left waking: the follow is awake, answers, and its next poke reads on', async () => {
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12));
+      follow.sleep();
+      reader.inner.append(turns(12, 14));
+      reader.failStats(1);
+      await follow.wake();
+      expect(follow.rest).toBe('awake');
+      await follow.poke();
+      expect((await follow.snapshot()).events.some((event) => event.id === 'u14')).toBe(true);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
   it('a request wakes a dormant follow, and a release during a page read lets nothing into the cache', async () => {
     const cache = new PageCache(PAGE_CACHE_BYTES);
     const result = await compared(async () => {

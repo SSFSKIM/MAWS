@@ -855,10 +855,12 @@ export class ChainFollower {
     const bytesBefore = this.bytesRead;
     const first = this.enqueue(async () => {
       if (this.stopped) return;
-      const stat = await this.reader.stat();
+      // a stat that throws is left to the sync, which stats again and reports what fails as a poke's does: the wake
+      // answers either way, so no follow is left waking
+      const stat = await this.reader.stat().catch(() => undefined);
       if (this.stopped) return;
       const core = this.core;
-      if (stat !== null && prepare && stat.ino === core.ino && stat.size > core.offset) await prepare();
+      if (prepare && (stat === undefined || (stat !== null && stat.ino === core.ino && stat.size > core.offset))) await prepare();
       if ((await this.syncHere(false, stat)) === 'absent') absent = true;
     });
     for (const call of owed) void (call === 'refold' ? this.refold() : this.poke());

@@ -295,12 +295,21 @@ export class Follow {
     this.restState = 'waking';
     const started = performance.now();
     const owed = this.owed.splice(0);
-    const done = this.follower.wake(owed, this.options.prepareWake).then((report) => {
-      if (this.stopped || report === null) return;
-      this.restState = 'awake';
-      this.waking = null;
-      this.options.onWake?.({ ...report, ms: Math.round(performance.now() - started) });
-    });
+    const done = this.follower.wake(owed, this.options.prepareWake).then(
+      (report) => {
+        if (this.stopped || report === null) return;
+        this.restState = 'awake';
+        this.waking = null;
+        this.options.onWake?.({ ...report, ms: Math.round(performance.now() - started) });
+      },
+      () => {
+        // a wake that failed leaves the follow awake, its next poke reading on: never waking for good, which the budget
+        // and the release both skip
+        if (this.stopped) return;
+        this.restState = 'awake';
+        this.waking = null;
+      },
+    );
     this.waking = done;
     return done;
   }
