@@ -200,6 +200,23 @@ describe('the page cache (§5)', () => {
     expect(new PageCache(0).newFollow()).toBe(1);
   });
 
+  it('keeps its use order through churn far past its cap: the newest entries stay, in the order last used', () => {
+    const cache = new PageCache(10 * 8);
+    const a = cache.newFollow();
+    for (let p = 0; p < 50_000; p++) cache.put(a, p, { id: `e${p}` } as never, 8);
+    expect(cache.size).toBe(10);
+    expect(cache.bytes).toBe(80);
+    expect(cache.order().map((key) => key - a * 0x1_0000_0000)).toEqual(Array.from({ length: 10 }, (_, i) => 49_990 + i));
+    cache.get(a, 49_992);
+    cache.put(a, 50_000, { id: 'e50000' } as never, 8); // the least recent, 49_990, goes
+    expect(cache.order().map((key) => key - a * 0x1_0000_0000)).toEqual([49_991, 49_993, 49_994, 49_995, 49_996, 49_997, 49_998, 49_999, 49_992, 50_000]);
+    cache.put(a, 49_995, { id: 'again' } as never, 16); // put again, heavier: replaced and the most recent; the oldest goes for room
+    expect(cache.get(a, 49_995)).toEqual({ id: 'again' });
+    expect(cache.bytes).toBeLessThanOrEqual(80);
+    cache.dropFollow(a);
+    expect([cache.size, cache.bytes, cache.order()]).toEqual([0, 0, []]);
+  });
+
   it('holds nothing at a cap of zero', () => {
     const cache = new PageCache(0);
     const a = cache.newFollow();
