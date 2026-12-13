@@ -23,28 +23,33 @@ After this work a follow keeps an *index* in place of the log: for each event it
 
 It lands in two stages, each a landing of its own:
 
-- **Stage 1, quiet follows.** A released follow keeps its index. Switching back, and the page above the live stream, are answered from it. The person sees no loading state on the switch back, and scrolling up reads only the next page.
-- **Stage 2, every follow.** A follow that is shown, and a follow that sends events, hold an index and no log. Who receives events, and which events, does not change.
+- **Stage 1, the history of sessions MAWS runs** (quiet follows). Once its first read ends, such a follow holds the index and no log, shown or not. A released one keeps its index, and the switch back and the page above the live stream are answered from it. The person sees no loading state on the switch back, and scrolling up reads only what the next page needs.
+- **Stage 2, every other follow.** A follow that sends events (a session written elsewhere, an agent's transcript) and the short-lived follow of a tail-first read hold an index and no log. Who receives events, and which events, does not change.
 
-Stage 1 spends memory to buy the switch: a released session keeps its index where today it keeps nothing. Stage 2 is where memory falls. Keeping the index across restarts (a storage tier) is deferred and is not part of this work.
+Memory moves both ways in Stage 1. A shown session MAWS runs sheds its log, which is the larger amount. A released one keeps its index where today it keeps nothing; that is the price of the switch back, and a budget bounds it. Keeping the index across restarts (a storage tier) is deferred and is not part of this work.
 
-**To see it working.** Stage 1: open a long session MAWS runs, show another tab for more than two minutes, switch back. The transcript is there as on any tab switch, and scrolling up loads the next page at once. `e2e:load-diag`'s `followRelease` step says each switch back was an index hit and how many bytes it read. Stage 2: the same step's heap owners list no follow holding its transcript.
+**To see it working.** Stage 1: open a long session MAWS runs, show another tab for more than two minutes, switch back. The transcript is there as on any tab switch, and scrolling up loads the next page at once. `e2e:load-diag`'s `followRelease` step says each switch back was an index hit and how many bytes it read, and its heap owners list no `QuietFollow` holding a transcript. Stage 2: the same holds for `Follow`.
 
 ## Progress
 
 - [x] (2026-12-12) The owner's ruling on the ticket: the index, staged (IX-2).
 - [x] (2026-12-12) The read path read at the pin against the research map; what differed is S-1 to S-10.
-- [ ] Spec review (IX-1): one independent read of the architecture, then of the execution section's buildability.
-- [x] (2026-12-12) F-1 and F-2 ruled by the spec's author (IX-11, IX-12). F-1's values are set at M1, from its counted figures.
-- [ ] M1: the index built beside the log, proven equal in shadow, and measured. U-1, U-2 and U-6 answered; the budget set.
-- [ ] M2: release keeps the index; the switch back and older pages are answered from it.
-- [ ] M3: Stage 1 on the measured lane; its review; its landing.
+- [x] (2026-12-12) F-1 and F-2 ruled by the spec's author (IX-11, IX-12). F-1's values are set at the hold point after M1c.
+- [x] (2026-12-13) Spec review folded in: two independent reviews of `5c92b7686`, one of the architecture and one of the execution section's buildability, each finding ruled by the spec's author (IX-5, IX-13 to IX-16; S-11 to S-14).
+- [ ] M1a: the encoder and decoder, the fingerprinted rows, the occurrence table and its report. U-1, U-4 and U-6 answered.
+- [ ] M1b: placement, materialising, reloads and the shadow check. The suite's first share green; U-3 closed.
+- [ ] M1c: the bench, the diagnostic's rows, one run on the measured lane. The limits proposed.
+- [ ] Hold: the limits set by the spec's author; the owner told the trade in MiB (IX-11).
+- [ ] M2: a history follow answers from the index and holds no log; release keeps the index.
+- [ ] M3: Stage 1 on the measured lane; its comparison; its review; its landing.
+- [ ] M4's entry decision: how a reader waiting through a reload is brought back (acceptance 9).
 - [ ] M4: no follow holds a log.
-- [ ] M5: Stage 2 on the measured lane; its review; its landing.
+- [ ] M5: Stage 2 on the measured lane; its comparison; its review; its landing.
 
 ## Terms
 
-- **Follow:** one transcript file read and kept current by the engine host (`src/engine-host/fs/follow.ts`, over `ChainFollower` in `chain-follower.ts`). A **quiet follow** is of a session MAWS's own engine writes; it serves only older pages and sends nothing. An **event-delivering follow** sends `session.eventBatch` and `fs.followState`: a session written elsewhere, or an agent's transcript.
+- **Follow:** one transcript file read and kept current by the engine host (`src/engine-host/fs/follow.ts`, over `ChainFollower` in `chain-follower.ts`). A **quiet follow** sends nothing. An **event-delivering follow** sends `session.eventBatch` and `fs.followState`: a session written elsewhere, or an agent's transcript.
+- **History follow:** the quiet follow of a session MAWS's own engine writes, which serves its older pages and the seam (`FsService.quietFollow`, kept under `historyKey`). Stage 1 is about these and only these. A tail-first read's follow is also a `QuietFollow` by class and by flag, but it lives for one read and is Stage 2's.
 - **Log:** a follow's array of every event it delivered (`Follow.delivered`).
 - **Row:** a transcript line that carries a uuid. The resolver keeps a payload-free skeleton of each, with its byte range (`Skeleton` in `chain-follower.ts`).
 - **Occurrence:** one delivered event at its place in the log. A record delivered again (a rewind's continuation, a branch flip, a reload) makes new occurrences under ids that carry its delivery count (`occurrenceId`).
@@ -52,7 +57,8 @@ Stage 1 spends memory to buy the switch: a released session keeps its index wher
 - **Form:** what the index keeps of one occurrence's event (Design §3).
 - **Placement:** deciding which occurrences an answer holds: a window's start, a cursor's place, the seam, a jump's position.
 - **Materialise:** rebuild an occurrence's event from its form and its row's bytes.
-- **Dormant:** a released follow that keeps its index. **Wake:** bringing it back.
+- **Dormant:** a released history follow that keeps its index. **Dormant end:** its occurrence count when it went dormant. **Wake:** bringing it back.
+- **Epoch:** a count that every reload moves; it says which reading of the file the rows' byte ranges belong to.
 - **Oracle:** today's whole-log `Follow`, kept as the reference the index is compared with.
 - **Shown, interest, measured lane, counted and sampled metric:** as the parent's Terms define them. The measured lane is reached only through `scripts/ci-gate.sh`.
 
@@ -66,15 +72,20 @@ Stage 1 spends memory to buy the switch: a released session keeps its index wher
 - **K-4 [C] Some events have no row.** Anchors (`anchor:<offset>`), branch notices and retractions, unknown lines without a uuid (`line:<offset>`), a reload's retraction, the supplied exit of a gone process, and events the service adds beside the transcript (`Follow.deliver`, a workflow run's progress).
 - **K-5 [C] The mapping depends on what came before and on the outside.** `BackfillContext` (`backfill.ts`) has two dozen fields: a held record that may be MAWS's ring, words waiting for a turn, held approvals, the open round, bridge rows, notification and agent bookkeeping, the last timestamp. It asks the subagent lookup, and the resolver asks the holder registry and record ownership. Their answers change with time, so two folds of one file can differ.
 - **K-6 [C] Delivery decides too.** `ChainFollower.deliver` sends `session.started` once and rewrites ids by delivery count.
-- **K-7 [C] The log only grows, and a reload keeps it.** `ChainFollower.reload` reads the file into a fresh core, then delivers one retraction and the records not delivered before. Nothing already delivered is removed or changed.
+- **K-7 [C] The log only grows, and a reload keeps it.** `ChainFollower.reload` reads the file into a fresh core, then delivers one retraction and the records not delivered before. Nothing already delivered is removed or changed, so a position, once given, is final.
 - **K-8 [C] Release drops everything.** `FsService.releaseUnwanted` calls `drop`, which calls `Follow.stop`; the arrays are cleared and `ChainFollower.stop` replaces the core. A quiet follow is wanted while shown, any other while in interest; the grace is `FOLLOW_RELEASE_MS`. `quietReleased` follows the session again when it is shown.
-- **K-9 [C] The seam waits for the whole read.** `FsService.seamOf` takes the quiet follow and waits `SNAPSHOT_WAIT_MS` for its backfill; unfinished, it answers `SEAM_READING`, which `src/engine-host/ipc.ts` turns into a cursor the pager asks again.
-- **K-10 [C] A holder's going is told once, to the follows in the service's map** (the `HolderRegistry` callback in `FsService`'s constructor: `refold` or `poke`).
+- **K-9 [C] The seam waits for the whole read.** `FsService.seamOf` takes the history follow and waits `SNAPSHOT_WAIT_MS` for its backfill; unfinished, it answers `SEAM_READING`, which `src/engine-host/ipc.ts` turns into a cursor the pager asks again.
+- **K-10 [C] A holder's change is told once, to the follows in the service's map**, as `refold` when the holder went and `poke` otherwise (the `HolderRegistry` callback in `FsService`'s constructor). A poke that finds a live holder arms the next exit (`noteHolders`); a refold supplies it (`supplyExit`). So the order of the calls matters.
 - **K-11 [C] `Follow.snapshot` is synchronous.** Its callers in `service.ts` (`snapshotOf`, and the answer `tailOrFull` is given) call it after their waits, and both already return promises.
-- **K-12 [C] Every byte is read through `FileReader`.** `FsServiceOptions.openReader` lets a test count the reads. `FsFileReader` holds no descriptor between reads and answers no bytes when the opened file is another inode.
+- **K-12 [C] Every byte is read through `FileReader`.** `FsServiceOptions.openReader` lets a test count the reads. `FsFileReader` holds no descriptor between reads and answers no bytes when the opened file is another inode than the last stat saw.
 - **K-13 [C] The diagnostic waits for a read-through after every switch back** (`readThrough` in `e2e/support/load-diag.ts`, 180 s). With an index there is none.
 - **K-14 [C] A cold open is not this work's.** A session nothing follows yet answers its newest window from the file's end (`tail-first.ts`) while the first read runs.
 - **K-15 [M] The numbers.** The switch back: 1.6 to 1.8 s for the 300 MiB transcript (parent Progress, M12). The follows: 380.2 of 433.4 MiB. A followed transcript holds 0.25 to 1 MB of heap per MB of JSONL (`service.ts`, beside `FOLLOW_RELEASE_MS`).
+- **K-16 [C] Placing a window sizes more than the window.** `historyWindowStart` walks back from the cursor and stops at the first turn start past the soft budget, so it sizes the whole turn before the window; a rewind in the window walks further (`pullBackToRewinds`). All of it stays within the hard cap.
+- **K-17 [C] The service's own events enter outside the follower's queue.** `Follow.deliver` appends to the log at the call (workflow progress, from `FsService`'s workflow sync).
+- **K-18 [C] Some ids do not derive from their source row.** A held ring decided at a later record is delivered under the held record's uuid (`recordToEvents`); a peer's delivery that waited for a turn keeps the ids of the record that brought it (`withWaitingWords`); and `anchor:`, `line:`, `branch:`, `rewrite:`, `refold:` and `session:` ids name no row at all.
+- **K-19 [C] The first window goes out before the state that announces it.** At the backfill's end `Follow` sends the newest window as batches, then `fs.followState` `following`.
+- **K-20 [C] A moved file is told through the poke.** `FsService.relocate` runs inside the predicate `pokeFollows` is given, so an entry the pokes skip before that predicate never learns its new path.
 
 ## Design
 
@@ -82,17 +93,18 @@ Stage 1 spends memory to buy the switch: a released session keeps its index wher
 
 | | Today | After Stage 1 | After Stage 2 |
 |---|---|---|---|
-| Quiet follow, shown, never released | log | log and index | index |
-| Quiet follow, released, session still in a tab | nothing | index (dormant) | index (dormant) |
-| Quiet follow, shown again after a release | log, read again | index | index |
-| Event-delivering follow (in interest) | log | log | index |
+| History follow, first read done, shown | log | index | index |
+| History follow, released, session still in a tab | nothing | index (dormant) | index (dormant) |
+| Event-delivering follow, a session's or an agent's, in interest | log | log | index |
+| A tail-first read's follow, for its one read | log | log | index |
 | Any follow whose session left interest | nothing | nothing | nothing |
+| Any indexed follow under the shadow switch | | log and index | log and index |
 
-In Stage 1 the index is built at every quiet follow's first read, but a follow answers from it only after its first release (IX-5). Until then its log answers as today, and the index rides beside it, which is what lets the two be compared on real reads.
+Once its first read ends, a history follow answers every request from the index and holds no log (IX-5). The log exists beside an index only under the shadow switch (§9). The risk of switching every history read at once is carried by the order of the work: no answer is served from an index before M1's suite is green and U-3's list is closed.
 
-An index lives exactly as long as its session is in interest. Only a quiet follow is ever dormant; the release of event-delivering follows is as the parent left it (IX-6).
+An index lives exactly as long as its session is in interest. Only a history follow is ever dormant; the release of event-delivering follows is as the parent left it (IX-6).
 
-**B-13. What a follow sends is unchanged.** An index-backed follow sends the events the resolver handed it, before they are encoded: the same events, ids, order, batch bounds (`BATCH_EVENTS`) and states as the oracle. The attention service, the owner channel and the index's summaries read what they read today.
+**B-13. What a follow sends is unchanged.** An index-backed follow sends the events the resolver handed it, before they are encoded: the same events, ids, order, batch bounds (`BATCH_EVENTS`) and states as the oracle, and the first window still before the `following` that announces it (K-19). The attention service, the owner channel and the index's summaries read what they read today.
 
 ### 2. The index
 
@@ -102,13 +114,13 @@ Three parts, all in the engine host's memory, none written anywhere:
 - **Occurrences:** one entry per delivered event, in delivery order. Each names its source row, or none (K-4), and holds its form and its placement fields. The table only grows, as the log does (K-7).
 - **Lookups:** what today's whole-log scans compute, kept so that no answer needs the payload to be placed: an id's position, a message's first position, and whatever else §4's functions read.
 
-The resolver's own state (chain, emitted set, delivery counts, rewind, the read cursor and partial line, the mapping context) stays with the index, so a dormant follow can read on from where it stopped.
+The resolver's own state (chain, emitted set, delivery counts, rewind, the read cursor and partial line, the mapping context) stays with the index, so a dormant follow can read on from where it stopped. It is counted with the index (B-16).
 
 ### 3. How a page is rebuilt to equal today's
 
 This is the centre of the design. A page is not a parse of its lines: K-5 and K-6 put decisions into every event that no line holds.
 
-**The target.** For any sequence of file states, pokes and outside answers, every answer of an index-backed follow is, as JSON text, identical to the answer of today's `Follow` kept alive since the same first read (IX-3). The target is not a second fold of the file: by K-5 a second fold can differ from the first, and today's release-and-read-again already shows the person a second fold. The index does better than that: it preserves the first.
+**The target.** Every answer of an index-backed follow is, as JSON text, identical to the answer of today's `Follow` that was made at the same first read, poked and told of holder changes exactly when the index-backed follow reads the file or replays them, and given the outside answers of those moments (IX-3, IX-14). The target is not a second fold of the file: by K-5 a second fold can differ from the first, and today's release-and-read-again already shows the person a second fold. Nor is it a follow that was poked while this one was dormant: a dormant follow is a follow nobody poked for a while, and the oracle it is compared with was not poked either.
 
 **What is recorded when an event is delivered.** Every decision is one of two kinds:
 
@@ -117,7 +129,7 @@ This is the centre of the design. A page is not a parse of its lines: K-5 and K-
 
 **The form.** When an event is delivered, with its source line's parsed record still in hand, the encoder walks the event's values and sorts each into one of two places:
 
-- **Left to the line.** The value is recorded as a place in the line's parse (or as a named pure function of values there and of the occurrence's own fields, which is how the three id forms are kept).
+- **Left to the line.** The value is recorded as a place in the line's parse (or as a named pure function of values there and of the occurrence's own fields, which is how the id forms that derive from a row are kept).
 - **Kept in the form.** The value is stored as it is.
 
 **B-1. Two inputs.** Materialising an occurrence reads its form and the parse of its source row's bytes by the follower's own line parser (`parseLine`: leading NULs, JSON, the record schema). Nothing else: not the mapping, not its context, not the resolver, not a lookup, not a clock.
@@ -126,9 +138,11 @@ This is the centre of the design. A page is not a parse of its lines: K-5 and K-
 
 **B-3. Kept otherwise.** Anything not proven equal is kept in the form, exactly. So is the whole event of an occurrence with no row. These bytes are counted (`literal` in §8).
 
-**B-4. Identical text.** A materialised event serialises to the same JSON text as the delivered one, key order included, so sizes, transport bounds and the differential checks compare text.
+**B-4. Identical text.** A materialised event serialises to the same JSON text as the delivered one, key order included, so sizes, transport bounds and the differential checks compare text. The text is the target, with JSON's own rules: a key whose value is `undefined` is absent, `undefined` in an array is `null`, a value with `toJSON` is what that returns, `-0` is `0`, and an own key named `__proto__` is a key, not a prototype. The encoder's tests cover each.
 
-What this buys: the encoder and decoder are a pair with one property, *decode(encode(event, record), record) equals event*, that holds or fails without reference to the mapping. A mapping branch no fixture covers cannot produce a wrong page. It can only produce a larger form, which the literal count shows. The mapping is edited often, and no edit to it can break the index.
+**B-18. Nothing is changed after it is encoded.** Neither a parsed record nor a delivered event is mutated once the event is encoded. B-2's "the same object" is a proof only while this holds. Unit tests and shadow runs deep-freeze both at encode time, so a later write throws where it happens.
+
+What this buys: the encoder and decoder are a pair with one property, *decode(encode(event, record), record) equals event*, that holds or fails without reference to the mapping. A mapping branch no fixture covers cannot produce a wrong page while B-18 holds. It can only produce a larger form, which the literal count shows. The mapping is edited often; an edit that keeps B-18 cannot break the index, and one that breaks it throws in the suite.
 
 **What is re-derived from bytes,** then, is exactly the set of values B-2 proved present: in practice message text, tool input, tool output and content blocks, which are nearly all of a transcript's weight.
 
@@ -148,18 +162,22 @@ Placement must not need payload, or the seam and the switch back would read the 
 
 **B-5. Placement reads fields, not forms.** Each placement function reads the fields it reads today, from index fields filled by reading them off the delivered event at encode time with the same accessors (`messageOf`, `ofMessage`). At the pin those are: `kind`, `id`, `seq`, `at`, `agentId`, `parentToolUseId`, `taskId`, `toolUseId`, `toolName`, `messageUuid`, a turn's `userMessageUuid`, a rewind's `targetMessageUuid`, a retraction's `retractedMessageUuids` and a block's `supersedes`. The placement code is given a type that exposes these and nothing else, so a new read is a compile error until its field is indexed.
 
-**B-6. Sizes are today's.** An occurrence's size is `eventBytes` or `eventUtf8Bytes` of its materialised event, measured when a placement first needs it and kept with the occurrence.
+**B-6. Sizes are today's.** An occurrence's size is `eventBytes` or `eventUtf8Bytes` of its materialised event, measured when a placement first needs it and kept with the occurrence. A lost occurrence (B-9) keeps each size that was measured before it was lost, and counts 0 for one that never was.
+
+**Ids.** Every delivered id resolves to its position, and an id the index does not hold is `UNKNOWN_CURSOR`, as today. Most ids derive from their source row (its uuid, a delivery count, an ordinal) and need no entry of their own. Those of K-18 do not, nor do the service's own (workflow progress): they are kept in a map by id.
 
 | Answer | Placed from | Payload read |
 |---|---|---|
 | The seam (`seamCursor`) | a message's first position, over the launch's uuids | none |
 | A cursor's place; an unknown cursor | the id lookup | none |
-| The page before a cursor; the newest window | kinds and sizes, backward from the cursor | the page's own rows |
+| The page before a cursor; the newest window | kinds and sizes, backward from the cursor | the page's rows, and the rows of what the walk sizes beyond it (K-16): the turn before the window and a rewind's target, within the hard cap |
 | `seek` (`soughtIn`) | a message's first position | none |
-| Cron history (`cronHistoryOf`) | fields | the calls it returns |
+| Cron history (`cronHistoryOf`) | fields | the calls it returns, their results and their turns' starts |
 | An agent's slice (`agentSlice`) | fields and sizes | the slice |
-| A bounded page (`maxBytes`), `omitted` | UTF-8 sizes | the page's own rows |
+| A bounded page (`maxBytes`), `omitted` | UTF-8 sizes | as a page |
 | The seam's closing exit (`seamExit`) | the last occurrence's `kind`, `id`, `at` | none |
+
+A size, once measured, is kept, and the turn sized beyond a window is the next page up, so with the cache on its rows are usually read once.
 
 Every shape, cursor, bound and flag of `HistoryPage` is unchanged: the newest window, `before` exclusive, `earlier`, an unknown cursor refused, an empty incomplete page before the read is through, the 2 MiB soft and 16 MiB hard budgets, whole turns, a rewind's target pulled in, `sought`, cron history on the newest window only within 256 KiB, the seam's inclusive cursor and its exit.
 
@@ -169,7 +187,13 @@ An answer is placed (§4), then its occurrences are materialised: the rows they 
 
 **B-7. One way in, nothing out.** Every byte is read through `FileReader`, so a counting reader sees all of it. Nothing is written: not beside the transcript (D-12, C4), not in MAWS's own store.
 
-**The cache.** Materialised events are kept in one byte-capped cache for the whole engine host, least recently used out first, counted by `eventBytes`. A follow that is not dormant puts the events it delivers into it as they pass, so the newest window and the first older page are usually there. A dormant follow's entries are dropped at its release. The cache is never the truth: every answer is the same with the cache at zero.
+**The cache.** Materialised events are kept in one byte-capped cache for the whole engine host, least recently used out first. It belongs to the service, not to a follow.
+
+- **What it counts.** Heap bytes, by a bound known without measuring the event: an entry is charged twice its source line's bytes, or twice its form's bytes when it has no row. V8 holds a string with any character beyond Latin-1 at two bytes a unit, so twice the line bounds two-byte text, and for one-byte text the second half is room for the objects around it.
+- **What enters.** A follow that is not dormant puts the events it delivers into it as they pass, so the newest window and the first older page are usually there.
+- **What leaves.** A dormant follow's entries go at its release. All of a follow's entries go at its reload (B-9).
+- **What is pinned (Stage 2).** The first window of an event-delivering follow stays in the cache until it has been sent, so it is sent without a read and before `following` (B-13).
+- The cache is never the truth: every answer is the same with the cache at zero.
 
 ### 6. States, transitions and order
 
@@ -178,39 +202,52 @@ A follow's states, beside today's `backfilling`, `following`, `reloading`, `stop
 | State | Holds | Reads the file on a poke | Answers |
 |---|---|---|---|
 | reading (the first read) | the index, growing | yes | not ready |
-| following | the index (Stage 1, before a first release: the log too) | yes | from the log if it has one, else the index |
-| reloading | the index | the reload's own read | from the log if it has one; else not ready |
-| dormant (quiet only) | the index; no log, no cache entries | no | a request wakes it |
+| following | the index | yes | from the index |
+| reloading | the index | the reload's own read | not ready |
+| dormant (history follows only) | the index; no cache entries | no | what the index as it stood can answer; the rest wake it and wait |
+| waking | the index | the wake's reads | the same as dormant |
 | stopped | nothing | no | as a stopped follow answers today |
 
-"Not ready" is one of the three shapes that exist today and nothing new (B-12).
+A follow that still holds a log (an event-delivering follow in Stage 1, the oracle under the shadow switch) answers from the log in every state, as today. "Not ready" is one of the three shapes that exist today and nothing new (B-12).
 
 | Event | From → to | What happens |
 |---|---|---|
 | The first read ends | reading → following | as today |
-| Release: quiet, unshown for the grace, session still in interest | following → dormant | The log (if any) and the cache entries go. The index and the resolver's state stay. Nothing is sent. |
+| Release: a history follow unshown for the grace, its session still in interest | following → dormant | The cache entries go. The index and the resolver's state stay. Nothing is sent. |
 | Release with the session out of interest; unbind, rebind, `fs.unfollow`, host stop; interest lost while dormant | any → stopped | as today; the index goes |
-| Wake: the session is shown again, or any read names the follow | dormant → following | One stat. Same inode and no smaller than the cursor: the appended bytes are read through the same resolver. Otherwise a reload (§7). Then what holder changes left owed. |
-| A holder change while dormant | dormant | Recorded as owed; no read. Performed at wake before any answer (K-10: it is told once). |
+| A request, or the session shown again | dormant → waking | Marked waking when the request is taken, before any await. |
+| The wake's work, on the queue | waking → following | One poke: a stat, then by its result the appended bytes read through the same resolver, a reload (§7), or nothing. Then each owed holder change, in the order it was told, as the `refold` or `poke` it was. |
+| A holder change while dormant | dormant | Appended to the follow's owed list; no read. The list is kept in order and never merged (K-10). |
+| A path change while dormant | dormant | Taken at once, as for any follow (K-20); no read. |
 | A poke or a page read finds the file replaced, shrunk or changed; a re-fold of a held branch | following → reloading → following | §7 |
-| The budget is passed | dormant → stopped | §8; counted and logged |
+| The budget is passed | dormant → stopped | §8; counted and logged. Never a waking follow. |
+
+**The wake's stat.**
+
+| The stat says | What follows |
+|---|---|
+| Same inode, same size | Nothing is read. |
+| Same inode, larger | The appended bytes are read through the same resolver. |
+| Another inode, or smaller than the cursor | Reload (§7). |
+| No file (it moved and the new path is not known yet, or it is gone) | As a poke that finds no file leaves a follow today: nothing changes and the next poke looks again. Placement still answers. A page whose rows cannot be read is not ready, and the miss is counted. A path change that arrived while dormant was already taken, so a moved file is found at its new path and, the inode being the same, read on. |
 
 **Order.**
 
-- Rows and occurrences change only on the follower's serial queue, as the resolver's state does today. Release and wake run on that queue.
-- An answer is cut when its request is taken: its end and the occurrence count are fixed then. What is appended after is not in it, as with today's synchronous cut.
-- Materialising runs off the queue, so an older page does not wait for a long catch-up. A reload that swaps the rows under a page read in flight is noticed when the read ends (the rows' epoch moved), and the read is done again once.
-- A request that finds the follow dormant wakes it and waits as a request waits for a first read: `SNAPSHOT_WAIT_MS`, then a not-ready answer.
+- **One writer.** Rows and occurrences change on the follower's serial queue, as the resolver's state does today. Release and the wake's work run on it. One exception stays as it is today (K-17): the service's own events are appended at the call, where the oracle gets them.
+- **An answer is cut when its request is taken.** Its end and the occurrence count are fixed then. What is appended after is not in it, as with today's synchronous cut.
+- **What a dormant index can answer, it answers at once.** Positions below the dormant end are final (K-7). So a request that finds the follow dormant or waking does not wait for the catch-up when the answer lies below that end: a page before a cursor below it; the seam, when a message of the launch is found below it; `seek`, when its message is found below it. Every other request waits for the wake as a request waits for a first read: `SNAPSHOT_WAIT_MS`, then not ready. That is the newest window, a cursor at or past the end, and a seam or a jump whose message is not found below it, since the suffix may hold it.
+- **Materialising runs off the queue,** so a page never waits behind a read of rows it does not name. B-8 is what makes this safe while a wake's stat may be finding another file: a row read from the wrong bytes fails its fingerprint.
+- **A failed row looks at the epoch first.** Moved since the read began: a reload has swapped the rows under it. The read is done again once against the new rows, and is no cause for a reload. If the epoch moves again during that one retry, the answer is not ready. Unmoved: the assumption failed (§7).
 
 **B-12. No new shapes, no wire change.** While a follow is reading, waking or reloading without a log, a page before a cursor is the empty incomplete page that names the same cursor, a newest window is the empty incomplete page, and the seam is `SEAM_READING`. A cursor the index does not hold is `UNKNOWN_CURSOR`. `session.events`, `session.eventBatch`, `fs.followState` and `host.interest` keep their schemas, and the wire's minor is not raised. No cursor carries a byte offset that it does not carry today (S-9).
 
-**B-10. Dormant means idle.** A dormant follow is not poked by the watcher or the stat timer, and does not keep that timer armed. Its cost while unshown is its index's memory and nothing else (IX-7).
+**B-10. Dormant means idle.** A dormant follow is not poked by the watcher or the stat timer, does not keep that timer armed, and reads nothing until a wake. Its cost while unshown is its index's memory and nothing else (IX-7).
 
 ### 7. When the file is not append-only
 
 **The assumption.** For one inode, the bytes below the follow's read cursor do not change while the file's size stays at or above the cursor. The engine appends; what rewrites a transcript (the resolver's own list: garbage collection, a removed record, hydration, relocation) replaces the file or shortens it. Today's follow rests on the same assumption (K-3). U-6 checks it against the pinned engine.
 
-**B-8. A row is verified before it is used.** Each row records a fingerprint over its whole line when it is first read. A row re-read for a page must have its recorded length, parse, carry its uuid and match its fingerprint. If any of these fails, the assumption has failed: no value is taken from that read, no page is built from it, and the follow reloads.
+**B-8. A row is verified before it is used.** Each row records a fingerprint over its whole line when it is first read. A row re-read for a page must have its recorded length, parse, carry its uuid and match its fingerprint. If any of these fails, no value is taken from that read and no page is built from it. With the epoch unmoved (§6), the assumption has failed and the follower syncs: it reloads, or finds no file.
 
 | What happened | Noticed | What follows |
 |---|---|---|
@@ -218,77 +255,107 @@ A follow's states, beside today's `backfilling`, `following`, `reloading`, `stop
 | Replaced (another inode) | the stat | Reload |
 | Shrunk below the cursor | the stat | Reload |
 | Rewritten under the same inode, no smaller | not by a stat; by B-8 when a changed row is read | Reload. Until then the placement fields of changed rows are the old content's, as today's log keeps the old content until the follow is made again. |
-| A read cut short or answered by another file | the read | Reload |
+| A read cut short or answered by another file | the read | The follower's sync: a reload, or no file |
 | A held branch folded in (`refold`) | the registry's call, or owed at wake | Reload, as today |
 
-**B-9. A reload keeps the log whole.** As today (K-7), a reload reads the file into a fresh core, sends one retraction and the records not delivered before, and removes nothing. The occurrence table keeps every earlier occurrence at its position under its id. Each is pointed, by its source row's uuid, at that row in the fresh read:
+**B-9. A reload keeps the log whole.** As today (K-7), a reload reads the file into a fresh core, sends one retraction and the records not delivered before, and removes nothing. The occurrence table keeps every earlier occurrence at its position under its id. The epoch moves, the follow's cache entries go, and each earlier occurrence is pointed, by its source row's uuid, at that row in the fresh read:
 
 - The fresh row has the same fingerprint: the occurrence materialises exactly as before, from the row's new range.
-- The row is gone, or its bytes differ: the occurrence is **lost**. Its content exists nowhere. It keeps its position, so cursors and counts hold, and it is left out of every page and counted. A row rewritten under its own uuid is in this case too: its earlier events are lost and, as today, the reload does not deliver the row again, so pages lack it until the follow is made again (U-6 says whether the engine ever does this).
+- The row is gone, or its bytes differ: the occurrence is **lost**. Its content exists nowhere. A row rewritten under its own uuid is in this case too: its earlier events are lost and, as today, the reload does not deliver the row again, so pages lack it until the follow is made again (U-6 says whether the engine ever does this).
 
-Losing those events is the one place an index-backed follow answers differently from the oracle, and it cannot be otherwise without holding payload (IX-8). What the person sees is what a restart shows today: the history the file now holds.
+**What a lost occurrence still is.** It keeps its position, its id and its placement fields, so cursors, counts, turn boundaries and the seam hold, and `earlier` may name it. Its size is B-6's. Every cut runs over all occurrences, lost ones included, with those sizes; the lost ones are then left out of the events an answer returns, and counted.
+
+Losing those events is the one place an index-backed follow answers differently from the oracle, and it cannot be otherwise without holding payload (IX-8, IX-12). What the person sees is what a restart shows today: the history the file now holds.
 
 A reload is a whole read, and the only one. The diagnostics name it a rebuild, with its cause (§10).
 
 ### 8. Memory: the model and the budget
 
-**The model.** An index's bytes are
+**The model.** What an indexed follow holds is
 
-    R × r  +  E × e  +  literal  +  dictionaries
+    R × r  +  E × e  +  literal  +  dictionaries  +  resolver
 
-with R rows at r bytes each, E occurrences at e bytes each without their literals, the literal bytes of B-3, and dictionaries (paths, shapes, shared strings) that grow with a transcript's variety and not its length.
+with R rows at r bytes each, E occurrences at e bytes each without their literals, the literal bytes of B-3, dictionaries (paths, shapes, shared strings, the id map of §4) that grow with a transcript's variety and not its length, and the resolver's other state (the delivery counts, the chain and its sets, the mapping context's maps).
 
-**Planning figures, none measured.** The scene's 300 MiB transcript is dense: no record the follower skips, four rows and six events to a turn of about 6 KB, so roughly 200,000 rows and 300,000 events. A row as the resolver keeps it today is one object of two dozen fields with its strings and its entries in a map and two sets, perhaps 300 B; packed into columns, about 64 B. An occurrence packed is 32 to 48 B. That puts the scene's index near 70 MiB with rows as they are and near 25 MiB with rows packed, against a log of up to 300 MiB (K-15). A real transcript has far fewer rows per megabyte: the record types the follower skips unparsed were two thirds of one real transcript's bytes (`chain-follower.ts`, above `skipped`). **The rows, not the occurrences, are the larger term unless they are packed** (S-3).
+**Planning figures, none measured.** The scene's 300 MiB transcript is dense: no record the follower skips, four rows and six events to a turn of about 6 KB, so roughly 200,000 rows and 300,000 events. A row as the resolver keeps it today is one object of two dozen fields with its strings and its entries in a map, two sets and the delivery counts, nearer 500 B than 300; packed into columns, about 64 B. An occurrence packed is 32 to 48 B. That puts the scene's index near 110 MiB with rows as they are and near 25 MiB with rows packed, against a log of up to 300 MiB (K-15). A real transcript has far fewer rows per megabyte: the record types the follower skips unparsed were two thirds of one real transcript's bytes (`chain-follower.ts`, above `skipped`). **The rows, not the occurrences, are the larger term unless they are packed** (S-3).
 
-**M1 replaces these figures** with counted ones (U-1) and sets the two limits below from them. Until then the code carries the planning values, so nothing is unset:
+**The limits.** M1c proposes counted values (U-1, U-4); at the hold point before M2 the spec's author sets them (IX-11). Until then the code carries the planning values, so nothing is unset:
 
-- `INDEX_BUDGET_BYTES`, planning value 256 MiB: the most that dormant indexes together may hold.
-- `PAGE_CACHE_BYTES`, planning value 32 MiB: the cache's cap. It must stay at or above one hard window (16 MiB).
+- `INDEX_BUDGET_BYTES`, planning value 256 MiB: the most that dormant indexes together may hold, by their own reports (B-16).
+- `PAGE_CACHE_BYTES`, planning value 64 MiB of charged bytes (§5): the cache's cap. It must stay at or above 32 MiB, twice the hard window, so a hard window's events fit under their charge.
 
-**The rule for packing rows.** If M1 reads the scene transcript's dormant index above one fifth of the heap its log held in the same run, packing the row table is part of M4. Under that, it is a line in the tech-debt tracker. One fifth is where the scene's follows would hold about 75 MiB in place of 380. Both the fraction and the budget's value are open as F-1.
+**The rule for packing rows,** as a ratio M1c can read. At M1c's head a history follow still holds its log beside its index. In `followRelease`'s second cycle, at `owners.before`: Q is the `QuietFollow` row's retained bytes, and S is the sum of the `indexes` field's reports for the history follows alive at that moment (§10). The ratio is S ÷ (Q − S): what the indexes hold against what the logs hold. Above one fifth, packing the row table is part of M4; under it, it is a line in the tech-debt tracker. One fifth is where the scene's follows would hold about 75 MiB in place of 380. The fraction is the author's to set with the reading (IX-11).
 
 **B-11. An index is never dropped silently.**
 
-- Only a dormant index is ever dropped for the budget, least recently used first. The index of a follow that is reading, following or reloading is never dropped.
+- Only a dormant index is ever dropped for the budget, least recently used first. A follow that is reading, following, reloading or waking is never dropped; a request marks its follow waking when it is taken (§6), so no drop can fall between a request and its wake.
 - Each drop is counted, and logged with the session's tag and the bytes freed. The follow is stopped as a release stops one today, so the next show reads the transcript again and the diagnostics call that a rebuild caused by eviction.
 - Over the budget with nothing dormant, nothing is dropped; the excess is counted.
 
-**B-16. An index accounts for itself.** It reports its bytes by the model's four terms, exactly for what it holds in buffers and by a stated per-entry figure for what it holds as objects. M1 checks the report against the heap owners' reading of the same follow; a report that is off by more than a fifth is a defect in the report.
+**B-16. An index accounts for itself.** It reports its follow's bytes by the model's five terms, exactly for what it holds in buffers and by a stated per-entry figure for what it holds as objects. The budget counts these reports. The check of the report is the heap: from M2 on a history follow holds nothing else, so at M3 the `QuietFollow` row must be within a fifth of S. A report off by more is a defect in the report, and the packing ratio is then read again.
 
 ### 9. Proof before any path switches
 
-**B-14. The oracle stays.** Today's whole-log `Follow` is the reference. Through Stage 1 it is also production code (a follow before its first release, and every event-delivering follow). After Stage 2 it lives as test support only: no production module imports it, and a test asserts that.
+**B-14. The oracle stays.** Today's whole-log `Follow` is the reference. Through Stage 1 it is also production code (every event-delivering follow). After Stage 2 it lives as test support only: no production module imports it, and a test asserts that.
 
-**The shadow check.** A follow in shadow keeps both the log and the index, computes every answer both ways and compares their JSON text: pages, the seam, `seek`, cron history, agent slices, first events, the tail window, and in Stage 2 every batch and state it sends. With the check on, each occurrence is also decoded at encode time against the line in hand and compared with the delivered event. A difference throws in a unit test. In an app launch it is counted and logged by kind and id only (B-17), and the log's answer is served.
+**The shadow check.** A follow in shadow keeps both the log and the index, through dormancy too, and computes every answer both ways and compares their JSON text: pages, the seam, `seek`, cron history, agent slices, first events, the tail window, and in Stage 2 every batch and state it sends. The oracle is driven on the index's schedule (IX-14): poked when the index reads, told of a holder change when the index replays it. With the check on, each occurrence is also decoded at encode time against the line in hand and compared with the delivered event, and records and events are frozen (B-18). After a reload the comparison is with the oracle's log cut under §7's rule for the lost. A difference throws in a unit test. In an app launch it is counted and logged by kind and id only (B-17), and the log's answer is served.
 
 **B-15. The shadow switch is a test's.** `MAWS_E2E_FOLLOW_SHADOW=1`, read under `MAWS_E2E=1` only and never a setting, by the rule and the test that `MAWS_E2E_FOLLOW_RELEASE_MS` has (`release-switch.test.ts`). It doubles a follow's memory and adds to its reads, so no measured run sets it.
 
-**The differential suite** drives the index and the oracle over the same bytes, pokes and outside answers, and walks every answer at three window budgets, with the cache at zero and at its cap. Its cases:
+**The shadow in an app launch.** `e2e:load-counts` carries it: after its counted windows, one more launch of the counted scene with the shadow switch on, the probe on and the release grace shortened as `followRelease`'s launch shortens it. The step shows a long resumed session, scrolls up two pages, shows another tab until the release, switches back and scrolls up again. It asserts that `fs.index.shadowDiff` is 0 and that `fs.index.shadowChecks` is not, so a pass is never an empty one.
+
+- *Why this group.* It is not on `MEASURED_E2E`. Its scene already holds long sessions MAWS runs, with history follows on a real engine host. And it already carries the probe the counters are read from.
+- *Why a launch of its own.* So that no counted bound sees the shadow's extra reads.
+- *What is new.* The scrolling. No unmeasured group pages history through the engine host today: `e2e:transcript` pages a renderer harness, and `e2e:cross-build`'s seam case pages for real but runs two builds and no probe.
+- *Cost.* One more scene launch in a group budgeted 40 minutes (`E2E_MINUTES`); the budget is raised if the launch needs it.
+
+**The differential suite** drives the index and the oracle over the same bytes on the same schedule, and walks every answer at three window budgets. Its cases, by the milestone that first runs them:
+
+*M1b: what needs no dormancy, with the cache at zero.*
 
 - Framing: a UTF-8 character split across two reads; a torn last line completed later; leading NULs; a line over the 8 MiB deferral; an event alone over the hard cap.
 - The chain: gaps, sidechains, compaction boundaries, anchored, unanchored and terminal rewinds with their continuations, branch flips, a held branch and its re-fold, records delivered a second and third time.
-- The mapping's context: the ring held and decided both ways, waiting words, held approvals, bridge rows and their mirror lines, a subagent whose meta arrives late, a notification seen twice, a record with no timestamp.
-- Outside the file: the supplied exit and its re-arming, workflow progress beside the transcript, holder changes while dormant.
-- The file: appends while dormant, replacement, shrink, a rewrite under the same inode with rows removed and with rows changed (B-9's lost set is asserted), a read cut short.
-- Readers: two clients paging one follow; a page read across a reload; a request that wakes a dormant follow; a release during a page read.
-- Shapes: `before`, `seek` in each of its four standings, the seam with and without a message before it, the seam's last row over the bound, `maxBytes` with `omitted`, cron history, an agent's slice, a tail-first follow from `startAt`, an agent's own transcript.
+- The mapping's context: the ring held and decided both ways, waiting words, a waiting peer delivery, held approvals, bridge rows and their mirror lines, a subagent whose meta arrives late, a notification seen twice, a record with no timestamp.
+- Outside the file: the supplied exit and its re-arming by a holder that came and went, in both orders.
+- The file, while following: replacement, shrink, a rewrite under the same inode with rows removed and with rows changed (the lost set and its sizes are asserted), a read cut short.
+- Readers: two clients paging one follow; a page read across a reload.
+- Shapes: `before`, `seek` in each of its four standings, the seam with and without a message before it, the seam's last row over the bound, `maxBytes` with `omitted`, cron history with results and turn starts, an agent's slice, a window whose walk sizes the turn before it, ids of every form in K-18 used as cursors.
 - Every recorded transcript under `test/fixtures/transcripts/`, whole and appended in seeded random pieces.
-- A seeded generator of line sequences and poke schedules, as a property test of the whole walk; and of the encoder and decoder alone (B-1 to B-4) over arbitrary event and record trees.
+- A seeded generator of line sequences and poke schedules, as a property test of the whole walk.
 
-**Sequence.** M1 builds the index and runs it only in shadow. No answer is served from it until the suite is green and U-3's list is closed. M2 then switches the released path.
+*M2 adds: dormancy and the cache.*
+
+- Appends while dormant, small and large; a page below the dormant end, the seam and a `seek` answered while a large catch-up is still reading; the same three with their answer in the suffix, which wait.
+- Holder changes while dormant: one, and several in each order, replayed at wake.
+- The file changed while dormant: replaced, shrunk, moved to a new path, gone.
+- A request that wakes a dormant follow; a release during a page read; an eviction attempted between a request and its wake.
+- A row that fails after the epoch moved (one retry, no reload); the epoch moving twice (not ready).
+- Every M1b case again with the cache at its cap.
+
+*M4 adds: what only an event-delivering follow has.*
+
+- Every batch and state sent, against the oracle's; the first window before `following`.
+- Workflow progress beside the transcript, appended at the call while the follower's queue is busy.
+- An agent's own transcript; a tail-first follow from `startAt` and its `tailWindow`.
+- A newest-window read during a reload (acceptance 9).
+
+*M1a, alone:* a property test of the encoder and decoder (B-1 to B-4, B-18) over arbitrary event and record trees, JSON's rules included.
+
+**Sequence.** M1 builds the index and runs it only in shadow. No answer is served from it until the suite's M1b share is green and U-3's list is closed. M2 then switches history follows.
 
 ### 10. Diagnostics
 
-The engine host's probe entries (`lineEntry` and `count` in `src/shared/perf/counters.ts`, written under `probing()`), read by `test/support/load-release.ts` and `e2e/support/load-diag.ts`:
+The engine host's probe entries (`lineEntry`, `lineField` and `count` in `src/shared/perf/counters.ts`, written under `probing()`), read by `test/support/load-release.ts` and `e2e/support/load-diag.ts`:
 
-- A new entry list, `wakes`: `{ session, at, ms, kind, cause, bytesRead }`. `kind` is `hit` (the file had not changed; no bytes read), `caught-up` (only appended bytes read) or `rebuild` (a reload). `cause` is null, or one of `replaced`, `shrunk`, `changed`, `interrupted`, `refold`.
-- `reads` entries gain `bytesRead` (the bytes read from the file to answer) and `from` (`log`, `index` or `cache`).
-- `releases` entries gain `kept` (the index's bytes by the model's four terms, and R and E), or null when the follow was stopped. A new list, `evictions`: `{ session, at, bytes }`.
-- Counters: `fs.index.wake.hit`, `.caughtUp`, `.rebuild`, `fs.index.bytesRead`, `fs.index.evicted`, `fs.index.lost`, `fs.index.overBudget`, `fs.index.shadowDiff`.
+- A line field, `indexes`, on every probe line: each live index as `{ session, role, state, rows, occurrences, lost, bytes }`, with `role` one of `history`, `events`, `agent`, `tail`, and `bytes` by the model's five terms. It is what S is summed from at a heap snapshot's moment.
+- A new entry list, `wakes`: `{ session, at, ms, kind, cause, bytesRead }`. `kind` is `hit` (the file had not changed; no bytes read), `caught-up` (only appended bytes read), `rebuild` (a reload) or `absent` (no file). `cause` is null, or one of `replaced`, `shrunk`, `changed`, `interrupted`, `refold`.
+- `reads` entries gain `bytesRead` (the bytes read from the file to answer), `from` (`log`, `index` or `cache`) and `waited` (whether the answer waited for a wake).
+- `releases` entries gain `kept`: the index's report, written before a stop as well as before dormancy, with whether the index was kept. A new list, `evictions`: `{ session, at, bytes }`.
+- Counters: `fs.index.wake.hit`, `.caughtUp`, `.rebuild`, `.absent`, `fs.index.bytesRead`, `fs.index.evicted`, `fs.index.lost`, `fs.index.unreadable`, `fs.index.overBudget`, `fs.index.shadowChecks`, `fs.index.shadowDiff`.
 
-`load-release.ts` learns: `readyAfter(lines, session, since)`, the first wake or read-through of the session's quiet follow after a moment, as `{ how: 'hit' | 'caught-up' | 'rebuild', cause, ms, bytesRead, pid }` (a fresh follow's `backfills` entry is a rebuild whose cause is the eviction or release before it); the switch-back summary carries `how` and `bytesRead` per switch; `FOLLOW_CLASSES` gains the index's and the cache's class names, so the owners' rows name them.
+`load-release.ts` learns: `readyAfter(lines, session, since)`, the first wake or read-through of the session's history follow after a moment, as `{ how: 'hit' | 'caught-up' | 'rebuild', cause, ms, bytesRead, pid }` (a fresh follow's `backfills` entry is a rebuild whose cause is the eviction or release before it); the switch-back summary carries `how` and `bytesRead` per switch; `indexReports(lines, at)`, the `indexes` field nearest a moment; `FOLLOW_CLASSES` gains `TranscriptIndex` and `PageCache`, so the owners' rows name them.
 
-`load-diag.ts`'s `followRelease` learns: it waits for `readyAfter` where it waits for a read-through (K-13: unchanged, it would time out on the first switch back). An ordinary cycle whose switch back is a rebuild is invalid and says why, so a fall back to reading again can never pass as a switch. It writes the kept index's bytes after each release and each switch's bytes read.
+`load-diag.ts`'s `followRelease` learns: it waits for `readyAfter` where it waits for a read-through (K-13: unchanged, it would time out on the first switch back). An ordinary cycle whose switch back is a rebuild is invalid and says why, so a fall back to reading again can never pass as a switch. It writes the kept index's report after each release, each switch's bytes read, and S beside each owners reading.
 
 **B-17. Names and sizes only.** Entries and logs carry names, session tags of the test launch, kinds, ids, times and sizes; never a transcript's text (parent DL-12).
 
@@ -298,7 +365,7 @@ The engine host's probe entries (`lineEntry` and `count` in `src/shared/perf/cou
 - **No change to who is released.** Event-delivering follows are held for the whole interest, as parent DL-52 left them. DL-62 removed two reasons for that; checking the remaining readers of `session.eventBatch` and releasing them is separate work.
 - **No change to the mapping or the resolver's decisions.** `backfill.ts` and the chain logic in `chain-follower.ts` keep their behaviour; the index observes what they deliver. Packing the row table changes how rows are held, not what the resolver decides.
 - **No change to a cold open.** Tail-first (`tail-first.ts`) and its ladder stay; with no stored index, a first open still reads the file once.
-- **No wire, schema or renderer change** (B-12). If M4's reload case (Pitfalls) shows a reader left waiting, the fix is in the engine host.
+- **No wire or schema change** (B-12). The renderer changes only if M4's entry decision takes that route for acceptance 9.
 - **Not the live stream's ring or journal** (`session-stream.ts`), **the replay sources, or the search worker** (`search-text.ts`).
 - **Not the parent spec.** Its pointer to this one is its author's to add.
 
@@ -313,137 +380,212 @@ Both were ruled on 2026-12-12 (IX-11, IX-12). The forks are kept as they were wr
 
 Provisional; the executor revises them on contact with the code.
 
+- **Stage 1's switch goes by role, not by class.** A tail-first read's follow is a `QuietFollow` with the quiet flag set (`FsService.readTail`). What Stage 1 switches is the history follow: the one `quietFollow` makes under `historyKey`.
 - **Where encoding happens.** `FollowerCore.emit` has the record and the events together; `ChainFollower.deliver` assigns the final id and drops a second `session.started`. The form must describe the event as delivered, so either encode in `deliver` with the record carried on `Produced`, or encode in `emit` and adjust the id in `deliver`.
+- **A reload's fresh run maps every record and delivers few.** Encode what is delivered, not what is mapped: carry the form on `Produced` and drop the rest, or re-read the delivered rows by range.
 - **Matching depth is the dial** between first-read time and bytes per occurrence (U-2). Whole subtrees by identity first (a tool's `input`, a content block: the mapping passes most through untouched), then long strings by value, then short leaves. Stopping early costs literal bytes and is still exact.
-- **An id lookup need not be a map of id strings.** That map alone would be tens of MiB for the scene. Ids have three forms over a row's uuid, a delivery count and an ordinal; a row can hold the position of each of its deliveries.
+- **A slice of a place** is one more proof the dial can hold: a value equal to a stretch of a string in the line, recorded as the place with a start and an end, compared at encode time like any other. The mapping makes such values where it trims: a person's message with its shell tags stripped (`bashStripped` and `parseBash`, in `userEvents`), a task notification's result and its capped summary (`taskState`), a blocked prompt (`blockedPrompt`), a peer's text, a hook's stderr (`blockingHook`). Whether it is built is U-4's to say: it is worth its code only if those values are a real share of the literal bytes.
+- **Most ids need no map of id strings.** That map for every event would be tens of MiB for the scene. A row can hold the position of each of its deliveries; only K-18's ids go in the map.
 - **The first message position per uuid** answers both the seam and `seek`. Most message uuids are row uuids; the rest (a queued prompt's `source_uuid`) need a small map of their own.
 - **Sizes stay lazy** to keep the first read at today's cost; measuring every event at encode time is a `JSON.stringify` of the whole transcript. Placing a window then materialises backward in steps until it is placed.
 - **Coalesce a page's row ranges into few reads.** `FsFileReader.read` opens, stats and closes on every call, and a real transcript's rows are spread among skipped records.
 - **Wake reads no agent listing unless it has a suffix to map.** `quietFollow` brings the listing up to date before a first read. On an unchanged file a wake maps nothing, so that wait would buy nothing and sit on the switch back.
-- **The holder callback and the two timers iterate `follows`.** A dormant entry that stays in that map must be skipped by the pokes and must record the callback as owed.
+- **The holder callback, the two timers and `pokeFollows` iterate `follows`.** A dormant entry that stays in that map must be skipped by the reads, must append the callback to its owed list, and must still be offered to `pokeFollows`' predicate, which is where `relocate` runs (K-20).
+- **For the owners' rows to separate,** the index refers to rows by number, not by object, and the cache holds no reference from a follow. Rows nest: a follow's row includes its index's.
 - **`ChainFollower.delivered` and `materialized()`** hold a second reference to every event (K-2). Tests read them; production does not.
-- **Stage 2, the first window.** `Follow` sends the newest window when the backfill ends (`emitBatches` of a slice of the log). Index-backed, that is a page; keeping the first read's tail in the cache makes it cost no second read.
-- **Stage 2, a newest-window read during a long reload.** Today the log answers it. Index-backed it is not ready (B-12), and a reload sends no first window again. `fs.followState`'s `following` after the reload is what a waiting reader has to act on. `src/renderer/src/transcript/source/ipc.ts` has a path that reads again on that state (`eventsOnceKnown`); whether it covers this case is not established. Settle it with a test before event-delivering follows switch (acceptance 9).
 - **Stage 2, events with no row keep growing.** Workflow progress is kept whole (K-4), as the log keeps it today; U-5 sizes it.
-- **A reload's fresh run maps every record and delivers few.** Encode what is delivered, not what is mapped: carry the form on `Produced` and drop the rest, or re-read the delivered rows by range.
-- **A tail-first follow** is a quiet `Follow` that lives for one read. After Stage 2 it is index-backed like any other; `mapTail` reads only `kind`, `toolUseId` and `at` from its log, which are placement fields.
+- **Stage 2, a tail-first follow** lives for one read. `mapTail` reads only `kind`, `toolUseId` and `at` from its log, which are placement fields.
 
 ### Empirical unknowns
 
 Each is delegated to the milestone named, with the move that resolves it. Verdicts are written back here.
 
-- **U-1. The index's size.** r, e, the literal share and the dictionaries, per row and per event. *Move (M1):* a counted reading of the index's own report over the scene's generator (`test/support/load-transcript.ts`, at a size the pool runs; the per-row figures do not depend on length) and over every recorded fixture; then the heap owners' reading of the scene's 300 MiB follow on the measured lane, which checks the report (B-16). *Decides:* the two limits, and the packing rule's outcome.
-- **U-2. The first read's cost.** Encoding and fingerprinting ride on a cold read. *Move (M1):* a bench in the pattern of `tail-first-bench.test.ts` (a measured bound, in `unit:darwin`): the first read-through of a generated 300 MB transcript with the index on and off, in one job, so its figure is a ratio. The absolute time is the `backfills` entry of the scene's 300 MiB session in `e2e:load-diag` on the measured lane. *Bar:* no more than a quarter slower, and under `SNAPSHOT_WAIT_MS` where today's is. A slower first read pushes more long sessions past that wait on their first open. *If missed:* turn the matching dial down; then fingerprint a sample of each line instead of all of it, as a recorded relaxation of B-8.
-- **U-3. Fidelity cases no fixture covers.** *Move (M1):* run the differential suite under coverage of `backfill.ts` and `chain-follower.ts`; list every branch that produces or withholds an event and that no case reaches; give each a synthetic case or a written reason. By B-1 to B-3 an unreached branch cannot make a wrong page, so the list bounds what is unproven about placement fields and about the resolver's state across dormancy, not about content.
-- **U-4. The literal share on real transcripts.** The scene's generator has no context-dependent rows. *Move (M1):* the recorded fixtures' share, counted. A real profile's share can be read later by the parent's real-day instrument from the `releases` entries (names and sizes only), with the owner's consent as for any real-day reading.
+- **U-1. The index's size.** r, e, the literal share, the dictionaries and the resolver's state, per row and per event. *Move (M1a):* a counted reading of the index's own report over the scene's generator (`test/support/load-transcript.ts`, at a size the pool runs; the per-row figures do not depend on length) and over every recorded fixture. *Then (M1c):* the scene's reading on the measured lane, with the packing ratio of §8. *Decides:* the two limits and the packing rule's outcome, at the hold point.
+- **U-2. The first read's cost.** Encoding and fingerprinting ride on a cold read. *Move (M1c):* a bench in the pattern of `tail-first-bench.test.ts`: the first read-through of a generated 300 MB transcript with the index on and off, in one job, so its figure is a ratio. It prints the ratio and asserts nothing about it: a timed bound on shared runners is noisy, and a red there would block every landing. The absolute time is the `backfills` entry of the scene's 300 MiB session in `e2e:load-diag` on the measured lane. *Bar, read by the spec's author at M1c:* no more than a quarter slower, and under `SNAPSHOT_WAIT_MS` where today's is. A slower first read pushes more long sessions past that wait on their first open. *If missed:* turn the matching dial down; then fingerprint a sample of each line instead of all of it, as a recorded relaxation of B-8.
+- **U-3. Fidelity cases no fixture covers.** *Move (M1b):* run the differential suite under coverage of `backfill.ts` and `chain-follower.ts`; list every branch that produces or withholds an event and that no case reaches; give each a synthetic case or a written reason. By B-1 to B-3 and B-18 an unreached branch cannot make a wrong page, so the list bounds what is unproven about placement fields and about the resolver's state across dormancy, not about content.
+- **U-4. The literal share on real transcripts.** The scene's generator has no context-dependent rows. *Move (M1a):* the recorded fixtures' share, counted, and what part of it is slices of a place. *Decides:* whether the slice proof is built. A real profile's share can be read later by the parent's real-day instrument from the `indexes` field (names and sizes only), with the owner's consent as for any real-day reading.
 - **U-5. Events with no row.** *Move (M4's entry):* count their literal bytes over the scene and the fixtures with workflows. Above a tenth of an index, they get a ticket of their own; this work does not change what they are.
-- **U-6. Does the pinned engine ever rewrite below a reader's cursor under the same inode without shrinking the file?** *Move (M1):* a probe under `spikes/protocol-probe/` that records the transcript's inode and size around a rewind, a removed record and a compaction on the pinned binary. *Decides:* whether B-8's fingerprint is a guard against a case that happens or one that is only possible, which U-2's relaxation needs to know; and whether a row rewritten under its own uuid (B-9) is real enough to need delivering again, which would be a change to what a reload sends and so a decision of its own.
-- **U-7. The wake after much was appended.** A wake's cost is proportional to the bytes appended while dormant (IX-7). The scene appends little. *Move (M3):* the diagnostic's `bytesRead` at each wake, and a unit test of the proportion. If a real reading shows wakes over the line for this reason, a slow catch-up while dormant is the next step, on a ticket.
+- **U-6. Does the pinned engine ever rewrite below a reader's cursor under the same inode without shrinking the file?** *Move (M1a, beside it):* a probe under `spikes/protocol-probe/`, run by the route in `spikes/protocol-probe/VM.md` (`vm-run.sh`, on a VM made for probes; never on a machine a person works on). It records the transcript's inode and size around a rewind, a removed record and a compaction on the pinned binary. Its output is recorded as a findings file, with a `.test.mjs` beside it that the `probes` gate runs. *Decides:* whether B-8's fingerprint guards a case that happens or one that is only possible, which U-2's relaxation needs to know; and whether a row rewritten under its own uuid (B-9) is real enough to need delivering again, which would be a change to what a reload sends and so a decision of its own.
+- **U-7. The wake after much was appended.** A wake's cost is proportional to the bytes appended while dormant (IX-7), though only for the answers that need the suffix (IX-13). The scene appends little. *Move (M3):* the diagnostic's `bytesRead` and `waited` at each wake, and a unit test of the proportion. If a real reading shows wakes over the line for this reason, a slow catch-up while dormant is the next step, on a ticket.
 
 ## Acceptance & Verification
 
-Items 1 to 6 are Stage 1's; 7 to 9 are Stage 2's; 10 is each landing's.
+Stage 1 answers items 1 to 6, 7's first half and 11 to 13. Stage 2 answers 7's second half, 8 and 9, and 12 and 13 again. Item 10 is each landing's.
 
 1. **The switch back is under 1 s.** On the measured lane, `e2e:load-diag`'s `followRelease.json` reads `switchBack.byKind.ordinary.clickToLiveMs.median` under 1000 for the 300 MiB session, over three valid ordinary cycles, each printed. Each of the three is `how: 'hit'` or `'caught-up'`.
-2. **A released follow is not read whole.** Unit tests with a counting reader, on an unchanged file: release, then show. The wake makes one stat and reads no bytes; the seam is answered. The next older page then reads only within the span of its own rows. With k bytes appended while dormant, the wake reads exactly those k bytes. In every case no read begins below the lowest row the answer names.
+2. **A released follow is not read whole, and does not make a reader wait for what it already knows.** Unit tests with a counting reader:
+   - On an unchanged file, release, then show: the wake makes one stat and reads no bytes, and the seam is answered.
+   - The next older page then reads only the rows of what its placement sizes: the page, the turn before it and a rewind's target, within the hard cap (K-16). Sizing that turn is not repeated by the page after it.
+   - With k bytes appended while dormant, the wake reads exactly those k bytes.
+   - With a large append while dormant and the catch-up held mid-read: a page before a cursor below the dormant end, the seam and a `seek` whose messages lie below it are answered before the catch-up ends; the newest window waits.
+   - In every case no read begins below the lowest row the answer's placement names.
+   - A dormant follow arms no timer and makes no stat or read until a wake (B-10): fake timers run past many periods of the stat timer and the watcher fires, and the counting reader stays at zero.
 3. **Every answer is unchanged.** The differential suite of Design §9 passes: for every case, each answer's JSON text from the index equals the oracle's.
-4. **A file that broke the assumption is rebuilt, never mixed.** Unit tests: replacement, shrink, a rewrite under the same inode, a short read. Each ends in a reload named with its cause; no page holds a value from a row that failed B-8; the lost set is exactly the occurrences whose rows are gone or changed; pages equal the oracle's less that set.
-5. **The budget holds and says what it did.** Unit tests: with dormant indexes over `INDEX_BUDGET_BYTES`, the least recently used is dropped, counted and logged, and its next show is a rebuild caused by eviction; a follow that is not dormant is never dropped; over the budget with nothing dormant, nothing is dropped and the excess is counted. The measured run reports the kept index's bytes after each release.
-6. **The first read is not made slow.** U-2's bench meets its bar, or the relaxation it names is recorded.
-7. **No follow holds a log.** A test asserts no production module imports the oracle. Unit: two transcripts with the same rows and events, one with ten times the payload, give indexes whose bytes differ only by their literals. Measured: in `followRelease`'s owners reading with the 300 MiB session shown, the follow, its index and its cache entries together retain no more than the kept index's bytes plus `PAGE_CACHE_BYTES`.
+4. **A file that broke the assumption is rebuilt, never mixed.** Unit tests: replacement, shrink, a rewrite under the same inode, a short read. Each ends in a reload named with its cause; no page holds a value from a row that failed B-8; the lost set is exactly the occurrences whose rows are gone or changed. Each answer equals the oracle's log cut by the same placement functions with the lost occurrences' sizes set by B-6, and the lost events then left out.
+5. **The budget holds and says what it did.** Unit tests: with dormant indexes over `INDEX_BUDGET_BYTES`, the least recently used is dropped, counted and logged, and its next show is a rebuild caused by eviction; a follow that is not dormant, a waking one included, is never dropped; over the budget with nothing dormant, nothing is dropped and the excess is counted. The measured run reports the kept index's bytes after each release.
+6. **The first read is not made slow.** U-2's bench prints its ratio; the spec's author reads it against the bar at M1c, and the reading or the relaxation it leads to is recorded here.
+7. **No follow holds a log.** Heap rows nest: a follow's row holds its index's row and its resolver's, so the rows are never added. The cache is the service's and is in no follow's row. With S the sum of the `indexes` reports for a class's follows at the snapshot's moment:
+   - *Stage 1, measured:* in `followRelease`'s owners reading with the 300 MiB session shown, the `QuietFollow` row is at most 1.2 × S (the fifth B-16 allows a report), and the `PageCache` row is at most `PAGE_CACHE_BYTES`, its charge being a bound.
+   - *Stage 2, measured:* the same for the `Follow` row.
+   - *Unit, each stage:* two transcripts with the same rows and events, one with ten times the payload, give reports that differ only in `literal`. After Stage 2 a test asserts no production module imports the oracle.
 8. **The same events reach the same receivers.** In shadow, every `session.eventBatch` and `fs.followState` an index-backed follow sends equals the oracle's, in order and in batch bounds, across the differential cases. The attention service's, the owner channel's and DL-62's suites pass untouched (`src/services/attention/`, `src/services/owner/`, `src/services/no-follow-attention.test.ts`, `test/services/unshown-follow-attention.test.ts`).
-9. **A reader is never left waiting by a reload.** The test the Pitfalls name: a newest-window read taken during a reload longer than the wait reaches a complete page with no further event from the transcript.
-10. **The gates.** Class 1a green on the landing head; every Electron group green on its lane.
+9. **A reader is never left waiting by a reload.** A newest-window read taken during a reload longer than the wait reaches a complete page with no further event from the transcript. The mechanism is M4's entry decision.
+10. **The gates.** Class 1a green on the landing head; every Electron group green on its lane but for failures the base already shows.
+11. **Nothing is written, and nothing private is told.** Unit tests: a service over a store whose every write path fails still follows, releases, wakes and pages (B-7). A fixture whose lines carry a marked string is followed, released, woken, reloaded and compared in shadow with a difference forced; no probe entry, counter name or shadow log line holds the string (B-17; the pattern of `test/support/heap-summary.test.ts`).
+12. **Nothing is worse.** The parent's acceptance 8: each landing's A/B/A of the measured scene against the master commit it merges onto shows no confirmed regression on a primary sampled metric, P-mem included.
+13. **The shadow agrees in a real launch.** `e2e:load-counts`'s shadow launch (Design §9) ends with `fs.index.shadowDiff` at 0 and `fs.index.shadowChecks` above it. At Stage 2 the launch also shows and pages a session read from disk, so an event-delivering follow is compared.
 
-**Verification call.** The spec: one independent review by `doperpowers:adversarial-reviewer`, of the architecture and then of the execution section's buildability (IX-1). Each stage's branch: `doperpowers:review-code` at the xhigh rung, its panel, before the landing. Findings are weighed as the parent weighs them: what the change introduced and a person would meet is fixed; what was there before is logged once in `docs/tech-debt-tracker.md`.
+**Verification call.** The spec: one independent review of the architecture and then of the execution section's buildability (IX-1), folded in on 2026-12-13. Each stage's branch: `doperpowers:review-code` at the xhigh rung, its panel, before the landing. Findings are weighed as the parent weighs them: what the change introduced and a person would meet is fixed; what was there before is logged once in `docs/tech-debt-tracker.md`.
 
-**What these checks cost.** Item 1 is one `e2e:load-diag` run per reading on the measured lane, which is long. Item 3 is unit time. Item 6 is one `unit:darwin` job, and a line of the same `e2e:load-diag` run. A looser item 3 (pages only, not every answer) would miss the placement fields, which are the part B-1 to B-3 do not cover.
+**What these checks cost.** Item 1 is one `e2e:load-diag` run per reading on the measured lane, which is long. Item 12 is the longest: one `e2e:load-ab` per landing, and a flagged window run again. Item 3 is unit time. Item 6 is one `unit:darwin` job, and a line of the same `e2e:load-diag` run. A looser item 3 (pages only, not every answer) would miss the placement fields, which are the part B-1 to B-3 do not cover.
 
 ## Execution
 
 ### Constraints on every milestone
 
-- **Measured numbers come from the measured lane, through the existing queue** (`scripts/ci-gate.sh`). No executor runs the scene, Electron, an e2e group or a timing on a machine a person is working on, and none starts, signals or kills a MAWS process there. A focused vitest file is fine anywhere.
+- **Measured numbers come from the measured lane, through the existing queue** (`scripts/ci-gate.sh`). No executor runs the scene, Electron, an e2e group, a probe engine or a timing on a machine a person is working on, and none starts, signals or kills a MAWS process there. A focused vitest file is fine anywhere.
 - **Additive first.** The index is built beside the log, then a path switches, then the log goes. No milestone leaves a follow that can answer neither way.
 - **The oracle is not edited to match the index.** A difference is the index's defect, or a recorded decision (B-9's lost set is the only one).
-- **B-1 to B-17 bind.** A rule found wrong is brought to the spec's author before any divergence, not worked around.
+- **B-1 to B-18 bind.** A rule found wrong is brought to the spec's author before any divergence, not worked around.
 - **Nothing private in the repository.** Probe files, heap snapshots and real transcripts are never committed; fixtures are synthetic or already recorded.
 
 ### Sequencing
 
-M1, M2 and M3 are Stage 1, on `ux-wave/switch-back`, one landing. M4 and M5 are Stage 2, on a branch cut from master after Stage 1 has landed and its measured reading is in this spec, one landing. Stage 2 does not start before that. Inside a stage the milestones run in order; M1's readings are needed before M2's limits are final, and they come through the queue, so M2's build can begin on the planning values while they are awaited.
+M1a, M1b, M1c, the hold, M2 and M3 are Stage 1, on `ux-wave/switch-back`, one landing. M4 and M5 are Stage 2, on a branch cut from master after Stage 1 has landed and its measured reading is in this spec, one landing. Stage 2 does not start before that.
+
+Inside a stage the milestones run in order, with two things beside the line. U-6's probe runs on its own machine while M1a is built. And M2's build may begin on the planning values while M1c's run is in the queue, but M2 does not fix the limits: the hold does.
 
 ### Plan of Work
 
-#### M1: the index, beside the log, proven and measured
+#### M1a: the form, the rows and the table
 
-**Goal.** Every quiet follow builds the index at its first read and keeps it current. No answer is served from it. The shadow check and the differential suite compare everything.
+**Goal.** The encoder and decoder (B-1 to B-4, B-18) with their property test. Rows that carry fingerprints. The occurrence table, filled at delivery for history follows, with its placement fields and its id map. The index's report (B-16).
 
-**Observable result.** Acceptance 3 green with the index in shadow. Written into this spec: U-1's counted figures and the owners' reading, U-2's bench result, U-3's list closed, U-4's share, U-6's probe finding; `INDEX_BUDGET_BYTES` and `PAGE_CACHE_BYTES` set; the packing rule's outcome as a Decision Log entry.
+**Observable result.** The property test green. Written into this spec: U-1's counted figures per row and per event over the generator and the recorded fixtures; U-4's literal share and the slices' part of it, with the decision on the slice proof; U-6's finding, from the probe run beside it.
 
-**Exposes.** The index's interface for M2 (place, materialise, account); the diagnostics' `kept` report; the shadow switch.
+**Exposes.** `encode`, `decode`, the table and the report, for M1b.
 
-**Does not touch.** Which follow answers what: every answer is still the log's.
+**Does not touch.** Any answer: nothing reads the table yet.
 
-#### M2: release keeps the index
+#### M1b: placing, materialising, reloading, and the shadow
 
-**Goal.** Design §6's dormant state and wake, §5's page read and cache, §7's reload, §8's budget, §10's diagnostics.
+**Goal.** Placement over the index (§4) and materialising (§5, with the cache at zero). B-8's check, B-9's re-pointing and the lost set, since a shown follow reloads in shadow. `Follow.snapshot` becomes asynchronous. The shadow switch and its comparison of every answer.
 
-**Observable result.** Acceptance 2, 4 and 5 green; 3 still green with released follows answering from the index; `load-release.ts` and `load-diag.ts` changed in the same commit range as the release (K-13).
+**Observable result.** The suite's M1b share green in shadow (acceptance 3, 4). U-3's list closed and written here.
 
-**Does not touch.** Event-delivering follows; a quiet follow before its first release.
+**Exposes.** The index's interface for M2 (place, materialise, account). The shadow switch. A test-only `FsServiceOptions` field, `followIndex: false`, that builds no index, for the bench.
+
+**Does not touch.** Which follow answers what: every answer is still the log's. Dormancy.
+
+#### M1c: the bench, the diagnostic's rows, and one measured run
+
+**Goal.** U-2's bench: `src/engine-host/fs/index-bench.test.ts`, guarded by `skipIf(process.platform !== 'darwin')` so `scripts/darwin-unit-files.sh` collects it; it prints its ratio and asserts none. The `indexes` field, `releases[].kept` written before a stop, and `TranscriptIndex` in `FOLLOW_CLASSES`. One `e2e:load-diag` run at this head.
+
+**Observable result.** Written into this spec: the bench's ratio and the scene's `backfills` time; Q, S and the packing ratio; proposed values for `INDEX_BUDGET_BYTES` and `PAGE_CACHE_BYTES` with what each comes to in MiB for the scene.
+
+**Does not touch.** `followRelease`'s waits: at this head a release still stops the follow and a switch back still reads through, so the step runs as it is.
+
+#### Hold: the limits
+
+The spec's author reads M1c's figures, sets the two limits and the packing fraction, reads U-2's ratio against its bar, writes all of it into this spec as Decision Log entries, and tells the owner what the trade comes to in MiB (IX-11). M2 fixes its constants after this.
+
+#### M2: a history follow answers from the index
+
+**Goal.** A history follow holds no log once its first read ends. Design §6's dormant and waking states with the owed list, §5's cache, the reload a wake triggers and the epoch re-read, §8's budget, §10's `wakes`, `evictions` and counters, and the shadow launch in `e2e:load-counts`.
+
+**Observable result.** Acceptance 2, 5 and 11 green; 3 and 4 green with the suite's M2 share and history follows answering from the index; 13 green. `load-release.ts` and `load-diag.ts` changed in the same commit range as the release (K-13).
+
+**Does not touch.** Event-delivering follows, agent follows, tail-first follows.
 
 #### M3: Stage 1 on the measured lane, and its landing
 
-**Goal.** Acceptance 1 and 6 read on the measured lane, with 5's report. U-7's reading. The xhigh review. The landing.
+**Goal, in order.**
+
+1. Acceptance 1, 5's report, 6's absolute time and 7's Stage 1 half, from one `e2e:load-diag` run. B-16's check. U-7's reading.
+2. Acceptance 12, the A/B/A. A `flagged` window is run again once, by the parent's rule; a second flag is a confirmed regression. A confirmed regression of the engine host's P-mem moves row packing into Stage 1 (IX-11): back to M2 for the packing, then this milestone again. A confirmed regression of any other primary metric returns to the design with the comparison.
+3. Acceptance 10. The xhigh review. The landing.
 
 **Observable result.** The readings in Progress, with the run's commit. A reading over the line is not a landing: it returns to the design with its `reads` and `wakes` entries.
 
+#### M4's entry decision: the reader waiting through a reload
+
+Before M4 builds. Today a newest-window read during a reload is answered from the log. Index-backed it is not ready (B-12), and a reload sends no first window again. The executor writes acceptance 9's test first, failing, and returns it to the spec's author with what the code shows of each route: `fs.followState`'s `following` after the reload bringing the reader back through a path the renderer already has (`eventsOnceKnown` in `src/renderer/src/transcript/source/ipc.ts`); the engine host sending the window again after a reload; the newest window held in the cache through a reload. The author decides, as a Decision Log entry. U-5 is read at the same point.
+
 #### M4: no follow holds a log
 
-**Goal.** Event-delivering follows, agent follows, shown quiet follows and tail-first follows are index-backed. What they send is unchanged (B-13). The oracle moves to test support. Row packing, if M1's rule called for it.
+**Goal.** Event-delivering follows, agent follows and tail-first follows are index-backed. What they send is unchanged (B-13), the first window pinned (§5), the service's own events in the oracle's order (K-17). The entry decision's mechanism. The oracle moves to test support, and `followIndex: false` then selects it there. Row packing, if the hold called for it and Stage 1 did not already take it.
 
-**Observable result.** Acceptance 7 (its tests), 8 and 9 green; U-5 answered.
+**Observable result.** Acceptance 7's unit half, 8 and 9 green; 3 and 4 green with the suite's M4 share; 13 green with a session read from disk in its launch.
 
 **Does not touch.** Who is released and when (Design §11).
 
 #### M5: Stage 2 on the measured lane, and its landing
 
-**Goal.** Acceptance 7's measured half; acceptance 1 and 6 read again, since both paths changed; the xhigh review; the landing; Outcomes written.
+**Goal, in order.** Acceptance 7's Stage 2 half; acceptance 1 and 6 read again, since both paths changed. Acceptance 12, with M3's loop: a confirmed P-mem regression returns to M4 for packing if it was not taken, and any other to the design. Acceptance 10, the xhigh review, the landing, Outcomes written.
 
 ### Concrete Steps
 
-    # one file while iterating
+All from the worktree's root. The measured commands are the parent's (its Concrete Steps).
+
+One file while iterating:
+
     pnpm vitest run src/engine-host/fs/<file>.test.ts
 
-    # class 1a, on the pool
-    scripts/ci-gate.sh <worktree> --gates static,unit,probes
+Class 1a, at every milestone's head:
 
-    # U-2's bench (a ratio, in one job)
-    scripts/ci-gate.sh <worktree> --gates unit:darwin
+    scripts/ci-gate.sh . --gates static,unit,probes
 
-    # acceptance 1, 5 and 7: the diagnostics, on the measured lane
-    scripts/ci-gate.sh <worktree> --gates e2e:load-diag
-    # then read followRelease.json in the run's report:
-    #   switchBack.byKind.ordinary.clickToLiveMs.median   under 1000
-    #   switchBack.perSwitch[].how                        hit or caught-up on ordinary cycles
-    #   switchBack.perSwitch[].bytesRead
-    #   releases[].kept
-    #   owners.before, owners.after
-    # and in the probe's lines, the session's first backfills entry (U-2's absolute time)
+U-2's bench, a ratio in one job (M1c):
 
-    # each landing
-    scripts/ci-gate.sh <worktree> --gates all
+    scripts/ci-gate.sh . --gates unit:darwin
+
+U-6's probe (M1a), on a VM made for probes, from `spikes/protocol-probe/` there, as `VM.md` sets out:
+
+    ./vm-run.sh --prefix <you> --out /tmp/<you>-fixtures run <the probe's script>
+
+The shadow launch (M2, M4):
+
+    scripts/ci-gate.sh . --gates e2e:load-counts --runner macos
+
+The diagnostics, on the measured lane (M1c, M3, M5):
+
+    scripts/ci-gate.sh . --gates e2e:load-diag --runner macos
+    gh run download <run id> -n measured-e2e-load-diag
+
+then in `followRelease.json`:
+
+    switchBack.byKind.ordinary.clickToLiveMs.median   under 1000 (M3, M5)
+    switchBack.perSwitch[].how                        hit or caught-up on ordinary cycles
+    switchBack.perSwitch[].bytesRead
+    releases[].kept
+    owners.before, owners.after, each with S          Q and S for the ratio (M1c); the rows of acceptance 7 (M3, M5)
+
+and in the probe's lines, the 300 MiB session's first `backfills` entry (U-2's absolute time).
+
+A landing's comparison (M3, M5), base against tested against base. The wire's minor does not move, so the peer is named exactly:
+
+    scripts/ci-gate.sh . --gates e2e:load-ab --runner macos --peer-exact <the master commit merged onto>
+    gh run download <run id> -n measured-e2e-load-ab
+    node scripts/load-compare.mjs test-results/load/summary.json
+
+A `flagged` window is run again once, as the parent's Concrete Steps say (`e2e:load-ab-stream` for a stream window; `e2e:load-ab` whole for `cool`, P-mem or P-heap).
+
+A landing:
+
+    scripts/ci-gate.sh . --gates all --runner macos
+
+then its comparison as above, then `doperpowers:review-code` at xhigh on the landing's range, then the pull request.
 
 ### Interfaces and Dependencies
 
 - **`FileReader`** (`chain-follower.ts`) stays the one read interface (B-7). `FsServiceOptions.openReader` is how tests count.
-- **`HistoryRequest` and `HistoryPage`** (`follow.ts`) keep their fields. `Follow.snapshot` becomes asynchronous; its callers already return promises (K-11).
-- **Probe entries** as Design §10 names them: `wakes`, `evictions`, the new fields of `reads` and `releases`, the `fs.index.*` counters. `load-release.ts`'s `ReleaseLine` is their type on the reading side.
+- **`HistoryRequest` and `HistoryPage`** (`follow.ts`) keep their fields. `Follow.snapshot` becomes asynchronous in M1b; its callers already return promises (K-11).
+- **`FsServiceOptions.followIndex`**, test-only: `false` builds no index (M1b to M3), and after Stage 2 selects the oracle from test support. No setting and no environment variable reaches it.
+- **Probe entries** as Design §10 names them: the `indexes` field, `wakes`, `evictions`, the new fields of `reads` and `releases`, the `fs.index.*` counters. `load-release.ts`'s `ReleaseLine` is their type on the reading side.
 - **Test switches:** `MAWS_E2E_FOLLOW_SHADOW` (B-15), beside `MAWS_E2E_FOLLOW_RELEASE_MS`.
 - **Constants** in `src/engine-host/fs/service.ts`, beside `FOLLOW_RELEASE_MS`: `INDEX_BUDGET_BYTES`, `PAGE_CACHE_BYTES`.
-- **Class names:** the index and the cache are classes under names of their own, listed in `FOLLOW_CLASSES`, so a heap snapshot's owners count them apart from `Follow` and `QuietFollow`.
-- **Depends on:** the parent's `shown` half of `host.interest` (landed), `e2e:load-diag`'s `followRelease` step and its shortened grace, `scripts/heap-owners.mjs`.
+- **Class names:** `TranscriptIndex` and `PageCache`, listed in `FOLLOW_CLASSES` (`test/support/load-release.ts`), so a heap snapshot's owners count them apart from `Follow` and `QuietFollow`.
+- **Depends on:** the parent's `shown` half of `host.interest` (landed), `e2e:load-diag`'s `followRelease` step and its shortened grace, `e2e:load-counts`'s scene and probe, `scripts/heap-owners.mjs`, `scripts/load-compare.mjs`, `spikes/protocol-probe/vm-run.sh`.
 
 ## Decision Log
 
@@ -451,16 +593,20 @@ M1, M2 and M3 are Stage 1, on `ux-wave/switch-back`, one landing. M4 and M5 are 
 |---|---|---|---|
 | IX-1 | Verification. This spec gets one independent review: the architecture first, then the buildability of the execution section. It is by `doperpowers:adversarial-reviewer`, or, while that agent's model cannot run here (2026-12-12), by fresh-context reviewers of another model. Each stage's branch gets `doperpowers:review-code` at the xhigh rung before it lands. No build starts before the spec review is folded in. | A review of each milestone at medium only. The index replaces the source of every history page, and a wrong page is silent; the panel's separate lenses are what a silent defect needs. | the ticket's Next line; this spec, 2026-12-12 |
 | IX-2 | A follow keeps an index of its event occurrences in place of the whole parsed log; pages are read from their byte ranges on demand, with a small cache. Stage 1: quiet follows, where release keeps the index and the switch back and the seam are answered from it. Stage 2: shown follows and event-delivering follows on the same index, with no change to who receives events. Keeping the index across restarts is deferred. | **A, keep the index on release and today's structure otherwise.** The lowest risk; but a shown follow would still hold its whole log, so only the switch is fixed and memory is not. **B, a stored index** in a store MAWS owns (never beside the transcript: C4). It helps a restart, but adds versioning, validation, privacy and cleanup; it is a storage tier for this index, not a rival to it, and may follow. | the owner, on the ticket, 2026-12-12 |
-| IX-3 | The equality target is today's `Follow` kept alive since the same first read, compared as JSON text, for every answer. | A fresh fold of the file as it stands (what a release shows today). By K-5 a fresh fold is not a function of the file: sidecar metas, holders and ownership answer differently later. Preserving the first fold is both stricter and what a shown session already has. | this spec, 2026-12-12 |
-| IX-4 | An occurrence is rebuilt from a recorded form and its row's bytes, under B-1 to B-4: values proven equal at encode time are left to the line, everything else is kept. | **Replay.** Keep per-row ranges and checkpoints of the mapping context, and run the mapping again from the nearest checkpoint. The smallest index. But its equality rests on capturing every input of a mapping with two dozen context fields and three outside lookups, and on keeping that capture right through every later edit to `backfill.ts`; one missed input is a wrong page nobody sees. The form's equality is a property of an encoder and a decoder alone. **Events kept as objects with only long text removed.** Simple and exact, but an object per event is most of the log's cost on a dense transcript. | this spec, 2026-12-12 |
-| IX-5 | In Stage 1 a quiet follow answers from the index only after its first release; before that the log answers and the index rides in shadow. | Quiet follows index-backed from their first read. It would start the memory saving a stage early, but the ruling keeps shown follows for Stage 2, and it would put every quiet read on the new path at once. | this spec's reading of the ruling, 2026-12-12 |
-| IX-6 | An index lives while its session is in interest. Only quiet follows go dormant. | Keep the index of a session whose tab was closed, for a faster reopen. Its cost has no bound the person controls; open tabs do. A cold open already answers from the file's end. | this spec, 2026-12-12 |
-| IX-7 | A dormant follow is not poked; a wake reads what was appended. | A slow catch-up while dormant, so a wake is always instant. It spends parse time on sessions nobody shows, which the parent's M12 exists to stop. U-7 watches for the case that would bring it back. | this spec, 2026-12-12 |
-| IX-8 | A reload keeps the occurrence table whole and points each earlier occurrence at its row in the fresh read; occurrences whose rows are gone or changed are lost, left out of pages and counted. F-2 ruled the lost set acceptable (IX-12). | A new index from the fresh read, dropping the old. Simpler, but the events a reload sends are computed against what was delivered before (K-7), so pages from a fresh fold would disagree with events the reader already holds (the same record under two ids). Keeping lost payloads is not possible without holding them, which is what this work removes. | this spec, 2026-12-12 |
+| IX-3 | The equality target is today's `Follow` kept alive since the same first read, compared as JSON text, for every answer. IX-14 says when that follow is poked. | A fresh fold of the file as it stands (what a release shows today). By K-5 a fresh fold is not a function of the file: sidecar metas, holders and ownership answer differently later. Preserving the first fold is both stricter and what a shown session already has. | this spec, 2026-12-12 |
+| IX-4 | An occurrence is rebuilt from a recorded form and its row's bytes, under B-1 to B-4 and B-18: values proven equal at encode time are left to the line, everything else is kept. | **Replay.** Keep per-row ranges and checkpoints of the mapping context, and run the mapping again from the nearest checkpoint. The smallest index. But its equality rests on capturing every input of a mapping with two dozen context fields and three outside lookups, and on keeping that capture right through every later edit to `backfill.ts`; one missed input is a wrong page nobody sees. The form's equality is a property of an encoder and a decoder alone. **Events kept as objects with only long text removed.** Simple and exact, but an object per event is most of the log's cost on a dense transcript. | this spec, 2026-12-12; B-18 from the architecture review, 2026-12-13 |
+| IX-5 | Stage 1 covers every history follow, shown or dormant: once its first read ends it answers from the index and holds no log. The log stays beside an index only under `MAWS_E2E_FOLLOW_SHADOW`. Stage 2 is event-delivering follows, agent follows and tail-first follows. The spec's author tells the owner of this move of the stage boundary. | **Answer from the index only after a first release, the log answering until then and the index riding beside it** (this spec's first reading of the ruling). It kept the new path to released sessions. But a shown long session would hold its log and its index in production, 25 to 70 MiB more for the scene's longest, and the comparison that was the reason to keep both runs only under a test switch. It would likely have made Stage 1's own A/B/A flag P-mem. The risk it guarded is carried by the sequence: nothing is served from an index before M1's suite is green and U-3 is closed, and a real launch is compared in shadow (acceptance 13). | the architecture review's finding; ruled by the spec's author (ux-wave), 2026-12-13 |
+| IX-6 | An index lives while its session is in interest. Only history follows go dormant. | Keep the index of a session whose tab was closed, for a faster reopen. Its cost has no bound the person controls; open tabs do. A cold open already answers from the file's end. | this spec, 2026-12-12 |
+| IX-7 | A dormant follow is not poked; a wake reads what was appended. | A slow catch-up while dormant, so a wake is always instant. It spends parse time on sessions nobody shows, which the parent's M12 exists to stop. U-7 watches for the case that would bring it back, and IX-13 takes most answers off the wake's path. | this spec, 2026-12-12 |
+| IX-8 | A reload keeps the occurrence table whole and points each earlier occurrence at its row in the fresh read; occurrences whose rows are gone or changed are lost, left out of pages and counted. A lost occurrence keeps its position, id, fields and any measured size, so every cut is made as before. F-2 ruled the lost set acceptable (IX-12). | A new index from the fresh read, dropping the old. Simpler, but the events a reload sends are computed against what was delivered before (K-7), so pages from a fresh fold would disagree with events the reader already holds (the same record under two ids). Keeping lost payloads is not possible without holding them, which is what this work removes. | this spec, 2026-12-12; the size rule from the architecture review, 2026-12-13 |
 | IX-9 | Each row carries a fingerprint over its whole line, checked on every re-read (B-8). | Today's check alone (the line parses and carries the uuid). It misses a row rewritten in place under the same uuid, and a form applied to different bytes yields a wrong or malformed event. U-2 may relax the fingerprint to a sample, with U-6's finding. | this spec, 2026-12-12 |
-| IX-10 | No wire, schema or renderer change; not-ready answers reuse today's three shapes (B-12). | A new "index" page shape or a cursor carrying offsets. Nothing needs one, and every reader would have to learn it. | this spec, 2026-12-12 |
-| IX-11 | F-1. `INDEX_BUDGET_BYTES` and the packing rule keep their planning values until M1. M1's counted figures (U-1, U-4) then go to the spec's author, who sets both, writes them here, and tells the owner what the trade comes to in MiB before M2 fixes them. Stage 1's landing also meets the parent's acceptance 8: its A/B/A shows no confirmed regression on a primary metric, P-mem included. If the dormant index makes the engine host's P-mem a confirmed regression, packing the rows moves from M4 into Stage 1. | Set the budget now from the planning figures. They span almost three times (25 to 70 MiB for one session), and a budget too low brings back the loading state the work removes. A budget too high spends the memory M12 returned. A counted figure costs one milestone of waiting, and M2's build can start on the planning values. | the spec's author (ux-wave), 2026-12-12 |
+| IX-10 | No wire or schema change; not-ready answers reuse today's three shapes (B-12). | A new "index" page shape or a cursor carrying offsets. Nothing needs one, and every reader would have to learn it. | this spec, 2026-12-12 |
+| IX-11 | F-1. `INDEX_BUDGET_BYTES`, `PAGE_CACHE_BYTES` and the packing rule keep their planning values until M1c proposes counted ones (U-1, U-4). At the hold before M2 the spec's author sets them, writes them here, and tells the owner what the trade comes to in MiB. Memory moves both ways in Stage 1 (IX-5): a shown history follow sheds its log, and a released one keeps its index where today it keeps nothing. Each stage's landing also meets the parent's acceptance 8: its A/B/A shows no confirmed regression on a primary metric, P-mem included (a step of M3 and of M5). If Stage 1's comparison confirms a regression of the engine host's P-mem, packing the rows moves from M4 into Stage 1. | Set the budget now from the planning figures. They span more than four times (25 to 110 MiB for one session), and a budget too low brings back the loading state the work removes. A budget too high spends the memory M12 returned. A counted figure costs one milestone of waiting, and M2's build can start on the planning values. | the spec's author (ux-wave), 2026-12-12; its memory text and the hold after IX-5 and the buildability review, 2026-12-13 |
 | IX-12 | F-2. B-9 stands. Occurrences whose rows the engine removed or rewrote are lost at a reload. They are left out of pages and counted. Their positions and every other event's id and order are unchanged. This is not read as a change to X1, and no charter entry is made. | Keep the payload of rows already delivered, so pages keep them until the follow is made again, as an unreleased log does today. That is the payload this work exists to stop holding. Today, too, a release followed by a switch back (every two minutes unshown, parent M12) reads the file again and shows only the history it now holds. So a person already sees the lost set's behaviour after every release, and the index makes it no more frequent than a reload. U-6 says whether the pinned engine ever does this. | the spec's author (ux-wave), 2026-12-12 |
+| IX-13 | A wake does not make every answer wait. A page before a cursor below the dormant end, and the seam and `seek` when their message is found below it, are answered from the index as it stood, while the catch-up and the owed holder work run on the queue. Only answers that depend on the suffix wait. | Every request waits for the wake, then is answered. One rule and no cases. But positions below the dormant end are final (K-7), so the wait buys nothing for them, and after a long absence it would put a catch-up of many MiB in front of a scroll through history that never needed it. | the architecture review's finding; ruled by the spec's author (ux-wave), 2026-12-13 |
+| IX-14 | The oracle is poked whenever the index reads, with the outside answers of that moment. Holder changes told to a dormant follow are kept as an ordered list and replayed at wake, each as the call it was, never merged; the oracle is told on the same schedule. | The target as first written, "the same pokes", with the owed changes merged into one flag. It left open what the oracle does while the index is dormant, and a merged flag loses order: a poke that finds a live holder arms the exit that a later refold supplies (K-10), so "went" alone is not what "came, then went" does. | the architecture review's finding; ruled by the spec's author (ux-wave), 2026-12-13 |
+| IX-15 | Races are settled by four rules. A row that fails B-8 after the epoch moved is read again once and is no cause for a reload; a second move during that retry answers not ready. A request marks its follow waking when it is taken, so the budget cannot drop it before its wake. A wake that finds no file leaves the follow as a poke leaves one today. A path change reaches a dormant follow at once. | Let a failed row always reload, and let the budget see a follow as dormant until its wake's work begins. The first turns one reload into two whenever a page read spans it. The second drops an index a request is already waiting on, which answers a switch back with the loading state the index exists to remove. | the architecture review's finding; ruled by the spec's author (ux-wave), 2026-12-13 |
+| IX-16 | M1 is three milestones (M1a the form, rows and table; M1b placing, reloading and the shadow; M1c the bench and the measured run), with a hold after them where the author sets the limits. The differential suite's cases are listed by the milestone that first runs them. The reader waiting through a reload is M4's entry decision. | One M1 and limits fixed by M2. One milestone held the encoder, the placement, the reloads, the diagnostics and a measured run, which is more than one executing context, and its measured run could not have recorded what the packing rule reads. Limits fixed inside M2 would have been set by whoever was building, without the owner hearing the trade. | the buildability review's findings; ruled by the spec's author (ux-wave), 2026-12-13 |
 
 ## Surprises & Discoveries
 
@@ -476,6 +622,13 @@ What the code at the pin showed that the research map did not, or showed otherwi
 - **S-8. A second array retains every event for no production reader** (K-2).
 - **S-9. Offsets are already in some ids.** The map said offsets must never be exposed. `line:<offset>`, `anchor:<offset>` and a reload's `rewrite:<inode>:<offset>` are event ids today. They stay as they are; B-12 adds none.
 - **S-10. Readers the map did not list.** Agent follows (`fs.agentEvents`, held by clients) are event-delivering follows and are Stage 2's. The holder callback reaches follows through the service's map (K-10). The map's citation for `Follow.deliver` points at the successor code; the caller is the service's workflow sync.
+
+What the two reviews of 2026-12-13 found that this spec's first writing had missed:
+
+- **S-11. The first writing would have raised memory where it meant to lower it.** A shown history follow held its log and its index until its first release, and the comparison that justified holding both had no caller outside unit tests. Hence IX-5 and acceptance 13. No unmeasured group paged history through the engine host with the probe on, so the shadow launch's scrolling is new.
+- **S-12. Placement reads more, and ids derive less, than it said.** A window's walk sizes the turn before it (K-16), so "only its own rows" was wrong. Cron history returns results and turn starts as well as calls. Some ids do not derive from their source row (K-18), so a lookup by derivation alone would have refused valid cursors.
+- **S-13. Order and time were underspecified.** The oracle's pokes during dormancy (IX-14); the order of holder changes (K-10); a wake that made every answer wait while its own text said pages do not (IX-13); a row failing because a reload had moved it; an eviction between a request and its wake; a wake that finds no file, and the path change that rides inside the poke's predicate (K-20) (IX-15); the service's events outside the queue (K-17); the first window's place before `following` (K-19).
+- **S-14. "The same object" is a proof only while nothing is mutated** (B-18), and JSON's own rules decide what "identical text" means (B-4). The cache's cap had no unit; a lost occurrence had no size; the row estimate left out the delivery counts and the sets; a tail-first follow is a `QuietFollow` and would have been switched in Stage 1 by its class.
 
 ## Outcomes & Retrospective
 
