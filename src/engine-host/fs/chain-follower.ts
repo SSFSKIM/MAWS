@@ -152,8 +152,9 @@ export interface ChainFollowerOptions {
 
 /**
  * Why a reload read the file again (the transcript index's spec, §7 and §10): another inode (`replaced`), smaller than
- * the read cursor (`shrunk`), a row read again for a page that failed B-8 with no reload since (`changed`), a read cut
- * short or answered by another file (`interrupted`), or a held branch folded in (`refold`).
+ * the read cursor (`shrunk`), a page whose rows failed B-8 with the epoch unmoved (`changed`: a row rewritten in place,
+ * or the page's own read cut short or answered by another file), the follower's own catch-up read cut short or
+ * answered by another file (`interrupted`), or a held branch folded in (`refold`).
  */
 export type ReloadCause = 'replaced' | 'shrunk' | 'changed' | 'interrupted' | 'refold';
 export interface ReloadReport {

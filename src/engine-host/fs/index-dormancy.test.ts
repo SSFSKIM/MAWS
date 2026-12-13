@@ -342,6 +342,41 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect((readProbe()!.fields.backfills as { session: string }[]).map((b) => b.session)).toEqual([APP]);
     });
 
+    // IX-21: drops are weighed on the dormant indexes alone; the total over every live history index only counts, and
+    // only once none is dormant
+    it('a large awake index never causes a drop: over the budget summed, under it dormant, nothing goes; awake alone over it with none dormant, the excess is counted and nothing goes', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(4));
+      await fixture.addTranscript('/work/long-other', OTHER, otherTranscript(40));
+      const fs = await start({}, [{ sessionId: SESSION, appSessionId: APP }, { sessionId: OTHER, appSessionId: OTHER_APP }]);
+      const interest = interestOf([APP, OTHER_APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      await fs.eventsSnapshot(OTHER_APP, null, {}, true);
+      probe = holdProbe();
+      interest.hide(APP);
+      await dormant(fs, APP);
+      const small = reportBytes(historyOf(fs, APP));
+      const large = reportBytes(historyOf(fs, OTHER_APP));
+      expect(restOf(fs, OTHER_APP)).toBe('awake');
+      expect(large).toBeGreaterThan(2 * small);
+      const budget = Math.floor((small + large) / 2); // above the dormant one, below the awake one and so below the sum
+      (fs as unknown as { indexBudget: number }).indexBudget = budget;
+      const keepBudget = () => (fs as unknown as { keepBudget(): void }).keepBudget();
+      keepBudget();
+      expect(restOf(fs, APP)).toBe('dormant');
+      expect(readProbe()!.counters['fs.index.evicted']).toBeUndefined();
+      expect(readProbe()!.counters['fs.index.overBudget']).toBeUndefined();
+      interest.show(APP); // nothing dormant now; the awake one alone is past the budget
+      await awake(fs, APP);
+      keepBudget();
+      keepBudget();
+      expect(restOf(fs, APP)).toBe('awake');
+      expect(restOf(fs, OTHER_APP)).toBe('awake');
+      const reading = readProbe()!;
+      expect(reading.counters['fs.index.evicted']).toBeUndefined();
+      expect(reading.counters['fs.index.overBudget']?.n).toBe(1);
+    });
+
     it('never drops a follow that is not dormant, a waking one included; over the budget with nothing dormant, it counts the excess once', async () => {
       const { fs, interest, lines } = await twoSessions({ indexBudgetBytes: 1 << 30 });
       probe = holdProbe();

@@ -12,7 +12,7 @@ import { changedRow, compared, sessionOf, coverIndexSources, expectedLost, index
 import { SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
-import { parseLine, type RowPlace } from './chain-follower';
+import { parseLine, type ReloadCause, type RowPlace } from './chain-follower';
 import { Follow } from './follow';
 import { messageOf, placeAnswer, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
 import { NOT_READY, type IndexPages } from './index-pages';
@@ -50,11 +50,14 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
   // a follow of `bytes` asked every answer, or only its newest window (which sizes that window and the turn before it)
   // `reads`: the case is about what a page reads (B-8's check, a read cut short, a read across a reload), so it runs with no
   // page cache: one at its cap would serve the page unread, as the log serves the old content until a read fails
+  // `causes`: each reload's cause as the follow reports it outside a wake (§10's `wakes` rebuild), from the walk's end on
+  let causes: ReloadCause[] = [];
   const startOn = async (bytes: Buffer, reader: TestReader | MemoryFileReader = new MemoryFileReader(bytes), asked: 'every' | 'newest' = 'every', reads = false) => {
-    const follow = shadowFollow(reader, { sessionId: LONG_SESSION, window: LONG_WINDOW, ...(reads && { cache: undefined }) });
+    const follow = shadowFollow(reader, { sessionId: LONG_SESSION, window: LONG_WINDOW, onRebuild: (reload) => causes.push(reload.cause), ...(reads && { cache: undefined }) });
     await follow.started;
     if (asked === 'every') await walkAnswers(follow);
     else await follow.snapshot();
+    causes = [];
     return follow;
   };
 
@@ -70,6 +73,7 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
       await follow.poke();
       expect(follow.state).toBe('following');
       expect(reloadsOf(follow)).toBe(reloads + 1);
+      expect(causes).toEqual(['replaced']);
       const lost = expectedLost(follow, before, LONG, rewritten);
       expect(lost.length).toBeGreaterThan(0);
       expect(lostOf(follow)).toEqual(lost);
@@ -101,6 +105,7 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
       await follow.poke();
       expect(follow.state).toBe('following');
       expect(reloadsOf(follow)).toBe(reloads + 1);
+      expect(causes).toEqual(['shrunk']);
       const lost = expectedLost(follow, before, LONG, cut);
       expect(lostOf(follow)).toEqual(lost);
       expect(follow.transcriptIndex!.lost).toBeGreaterThan(0);
@@ -128,6 +133,7 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
       await follow.poke(); // after the reload the failure queued
       expect(follow.state).toBe('following');
       expect(reloadsOf(follow)).toBe(reloads + 1);
+      expect(causes).toEqual(['changed']); // B-8 failed with the epoch unmoved
       const lost = expectedLost(follow, before, LONG, rewritten);
       expect(lostOf(follow)).toEqual(lost);
       expect(follow.transcriptIndex!.lost).toBeGreaterThan(0);
@@ -161,6 +167,7 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
       await follow.poke();
       expect(follow.state).toBe('following');
       expect(reloadsOf(follow)).toBe(reloads + 1);
+      expect(causes).toEqual(['changed']);
       const lost = expectedLost(follow, before, LONG, rewritten);
       expect(lost.map((p) => follow.transcriptIndex!.sourceOf(p))).toEqual(expect.arrayContaining(['a16', 'd16']));
       expect(lostOf(follow)).toEqual(lost);
@@ -183,7 +190,45 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
       await follow.poke();
       expect(follow.state).toBe('following');
       expect(reloadsOf(follow)).toBe(reloads + 1);
+      expect(causes).toEqual(['changed']); // a page's read cut short fails B-8, as a changed row does
       expect(follow.transcriptIndex!.lost).toBe(0);
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
+
+  it("the follower's own read cut short: the sync reloads, its cause `interrupted`, and nothing is lost", async () => {
+    const result = await compared(async () => {
+      const lines = linesIn(LONG);
+      const head = joinLines(lines.slice(0, lines.length - 10));
+      const reader = new TestReader(head);
+      const follow = await startOn(head, reader, 'every', true);
+      const reloads = reloadsOf(follow);
+      reader.inner.append(joinLines(lines.slice(lines.length - 10)));
+      reader.cut(); // the catch-up's read of the appended bytes comes back empty
+      await follow.poke();
+      expect(follow.state).toBe('following');
+      expect(reloadsOf(follow)).toBe(reloads + 1);
+      expect(causes).toEqual(['interrupted']);
+      expect(follow.transcriptIndex!.lost).toBe(0);
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
+
+  it('two page reads failing on one change queue one reload, not two (invalidate with the epoch they saw)', async () => {
+    const result = await compared(async () => {
+      const reader = new MemoryFileReader(LONG);
+      const follow = await startOn(LONG, reader, 'every', true);
+      const reloads = reloadsOf(follow);
+      reader.rewrite(changedRow(LONG, 'u16', 'prompt 16', 'PROMPT 16'));
+      const [first, second] = await Promise.all([follow.indexSnapshot(), follow.indexSnapshot()]); // both read u16's row
+      expect([first, second]).toEqual([null, null]);
+      await follow.poke();
+      expect(reloadsOf(follow)).toBe(reloads + 1);
+      expect(causes).toEqual(['changed']);
       await walkAnswers(follow);
       follow.stop();
     });

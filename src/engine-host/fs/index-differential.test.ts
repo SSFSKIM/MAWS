@@ -216,12 +216,14 @@ withAndWithoutCache('the chain', () => {
     ] as const;
     const result = await compared(async () => {
       const reader = new MemoryFileReader(joinLines(head));
-      const follow = shadowFollow(reader, { sessionId: GEN_SESSION, window: SHADOW_BUDGETS[0], isOwnRecord: own, pinned: () => pinned, holders: () => 1 });
+      const causes: string[] = [];
+      const follow = shadowFollow(reader, { sessionId: GEN_SESSION, window: SHADOW_BUDGETS[0], isOwnRecord: own, pinned: () => pinned, holders: () => 1, onRebuild: (reload) => causes.push(reload.cause) });
       await follow.started;
       for (const step of steps) {
         if (step === 'refold') {
           pinned = false;
           await follow.refold();
+          expect(causes).toEqual(['refold']); // the held branch folded in: a reload named for it (§10)
         } else {
           reader.append(joinLines([...step]));
           await follow.poke();
