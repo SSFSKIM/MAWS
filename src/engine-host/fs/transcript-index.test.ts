@@ -8,6 +8,7 @@ import { crc32 } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId, SessionId } from '@shared/graph/ids';
+import { holdProbe, readProbe } from '@shared/perf/counters';
 import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { ChainFollower, parseLine, type FollowerEvent } from './chain-follower';
@@ -103,6 +104,34 @@ describe('the occurrence table, filled at delivery (M1a)', () => {
     }
   });
 
+  it('after a reload, records reach the index again: an appended row and a row delivered again both have their source', async () => {
+    const at = (n: number) => new Date(Date.UTC(2026, 11, 1, 0, 0, n)).toISOString();
+    const row = (uuid: string, parentUuid: string | null, type: 'user' | 'assistant', n: number) => JSON.stringify(type === 'user'
+      ? { type, uuid, parentUuid, cwd: '/work/a', sessionId: SESSION, timestamp: at(n), message: { role: 'user', content: `prompt ${uuid}` } }
+      : { type, uuid, parentUuid, sessionId: SESSION, timestamp: at(n), message: { id: `msg-${uuid}`, role: 'assistant', content: [{ type: 'text', text: `reply ${uuid}` }] } });
+    const head = [row('u1-0000000000', null, 'user', 1), row('a1-0000000000', 'u1-0000000000', 'assistant', 2), row('u2-0000000000', 'a1-0000000000', 'user', 3), row('a2-0000000000', 'u2-0000000000', 'assistant', 4)];
+    const bytes = Buffer.from(`${head.join('\n')}\n`);
+    const reader = new MemoryFileReader(bytes);
+    const f = follow(reader, SESSION);
+    await f.started;
+    reader.replace(bytes); // another inode, the same rows: a reload that delivers nothing new
+    await f.poke();
+    const reloadedAt = f.log.length;
+    // a sibling of u2 (it branches away from u2 and a2), then a child of a2 (it flips back, delivering u2 and a2 again)
+    const more = [row('u3-0000000000', 'a1-0000000000', 'user', 5), row('a3-0000000000', 'a2-0000000000', 'assistant', 6)];
+    for (const line of more) {
+      reader.append(`${line}\n`);
+      await f.poke();
+    }
+    const index = f.transcriptIndex!;
+    const after = f.log.slice(reloadedAt).map((event, i) => ({ event, p: reloadedAt + i }));
+    const rowEvents = after.filter(({ event }) => /^(u|a)\d-/.test(event.id));
+    expect(rowEvents.map(({ event }) => event.id)).toEqual(expect.arrayContaining(['u3-0000000000', 'u2-0000000000@2', 'a2-0000000000@2', 'a3-0000000000']));
+    for (const { event, p } of rowEvents) expect(index.sourceOf(p), event.id).not.toBeNull();
+    expect(index.holdsRecord).toBe(false); // no parse outlives its delivery
+    expectTableMatchesLog(index, f.log, linesByUuid(bytes, Buffer.from(`${more.join('\n')}\n`)));
+  });
+
   it('keeps the service\'s own events, which have no row, whole and in the log\'s order', async () => {
     const bytes = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'sdk-unended.jsonl'));
     const reader = new MemoryFileReader(bytes);
@@ -124,11 +153,14 @@ describe('the occurrence table, filled at delivery (M1a)', () => {
     const f = new Follow({ appSessionId: 'app-unchecked' as AppSessionId, sessionId: SESSION, agent: null, reader, emit: () => true, quiet: true, index: true });
     await f.started;
     const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const release = holdProbe();
     const odd = { id: 'workflow:odd' as EventId, sessionId: SESSION, at: '2026-12-12T00:00:00.000Z', seq: null, agentId: null, parentToolUseId: null, kind: 'workflow.progress', taskId: 'task-2', workflowName: null, progress: { count: 1n } } as unknown as SessionEvent;
     f.deliver([odd]);
     expect(f.transcriptIndex).toBeNull();
     expect(f.log.at(-1)).toBe(odd);
     expect(said).toHaveBeenCalledWith('[fs] transcript index let go: a BigInt has no JSON form');
+    expect(readProbe()?.counters['fs.index.dropped']?.n).toBe(1); // IX-18
+    release();
     said.mockRestore();
   });
 
@@ -185,6 +217,23 @@ function transcript(turns: number, payload: number): Buffer {
 }
 
 describe('the index\'s report (B-16)', () => {
+  it('gives back the doubling slack when compacted, answering as before and growing again', async () => {
+    const f = follow(new MemoryFileReader(transcript(40, 500)), SESSION);
+    await f.started;
+    const index = f.transcriptIndex!;
+    const before = f.indexReport()!;
+    const fields = f.log.map((_, p) => index.fields(p));
+    index.compact();
+    const after = f.indexReport()!;
+    expect(after.bytes.occurrences).toBeLessThan(before.bytes.occurrences);
+    expect(after.bytes.literal).toBe(before.bytes.literal);
+    expect(f.log.map((_, p) => index.fields(p))).toEqual(fields);
+    const extra = { id: 'workflow:after-compact' as EventId, sessionId: SESSION, at: '2026-12-12T00:00:00.000Z', seq: null, agentId: null, parentToolUseId: null, kind: 'workflow.progress', taskId: 'task-3', workflowName: null, progress: {} } as unknown as SessionEvent;
+    f.deliver([extra]);
+    expect(index.position('workflow:after-compact')).toBe(f.log.length - 1);
+    expect(index.decode(f.log.length - 1, null)).toEqual(extra);
+  });
+
   it('moves with what the index holds, not with the payload: ten times the text changes no term', async () => {
     const reports = [];
     for (const payload of [200, 2_000]) {

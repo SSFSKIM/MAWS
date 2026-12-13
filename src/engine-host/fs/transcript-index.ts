@@ -94,19 +94,23 @@ export class IndexCheckError extends Error {
 const ID_MAPPED = 1; // its id is in the id map, not derived from its row
 const AT_ROW = 2; // its `at` is its row's timestamp
 const EXTRAS = 4; // it has fields kept beside the columns
-// A uuid column's sentinels
-const NULL_REF = -1;
-const SOURCE_REF = -2; // the source row's own uuid
-const NARROW = 0xffff; // a delivery count or an ordinal past this is not derived (its id goes in the map)
+const MESSAGE_ROW = 8; // its `messageUuid` is its row's own uuid
+const USER_ROW = 16; // its `userMessageUuid` is its row's own uuid
+const NARROW = 0xff; // a delivery count or an ordinal past this is not derived (its id goes in the map)
+const NO_NAME = 0xffff; // the tool name column's null; a name numbered past it is kept beside the columns
+const NO_TOOL = 0xffffffff; // the tool use id column's null
 
-// The fields few events carry, by position
+// The fields few events carry, by position: names as `names` numbers, uuids as `keys` numbers, the lists copied
 interface Extras {
-  agentId?: string;
-  parentToolUseId?: string;
-  taskId?: string;
-  targetMessageUuid?: MessageUuid;
-  retractedMessageUuids?: readonly MessageUuid[];
-  supersedes?: readonly MessageUuid[];
+  agentId?: number;
+  parentToolUseId?: number;
+  taskId?: number;
+  toolName?: number;
+  messageUuid?: number;
+  userMessageUuid?: number;
+  targetMessageUuid?: number;
+  retractedMessageUuids?: readonly number[];
+  supersedes?: readonly number[];
   seq?: number;
   at?: string;
 }
@@ -133,42 +137,41 @@ class Pool {
   }
 }
 
+// Nineteen bytes an occurrence
 type Columns = {
   kind: Uint16Array;
   flags: Uint8Array;
-  g: Uint16Array;
-  n: Uint16Array;
+  g: Uint8Array;
+  n: Uint8Array;
   source: Int32Array;
   form: Uint32Array;
-  messageUuid: Int32Array;
-  userMessageUuid: Int32Array;
-  toolUseId: Int32Array;
-  toolName: Int32Array;
+  toolUseId: Uint32Array; // where its tool use id is in the id arena
+  toolName: Uint16Array;
 };
 
-function columns(capacity: number, from?: Columns): Columns {
+// The columns at `capacity`, holding the first `count` occurrences of `from`
+function columns(capacity: number, from?: Columns, count = 0): Columns {
   const grown: Columns = {
     kind: new Uint16Array(capacity),
     flags: new Uint8Array(capacity),
-    g: new Uint16Array(capacity),
-    n: new Uint16Array(capacity),
+    g: new Uint8Array(capacity),
+    n: new Uint8Array(capacity),
     source: new Int32Array(capacity),
     form: new Uint32Array(capacity),
-    messageUuid: new Int32Array(capacity),
-    userMessageUuid: new Int32Array(capacity),
-    toolUseId: new Int32Array(capacity),
-    toolName: new Int32Array(capacity),
+    toolUseId: new Uint32Array(capacity),
+    toolName: new Uint16Array(capacity),
   };
-  if (from) for (const key of Object.keys(grown) as Array<keyof Columns>) grown[key].set(from[key] as never);
+  if (from) for (const key of Object.keys(grown) as Array<keyof Columns>) grown[key].set(from[key].subarray(0, count) as never);
   return grown;
 }
 
-function growInt32(column: Int32Array<ArrayBuffer>, need: number): Int32Array<ArrayBuffer> {
-  if (need <= column.length) return column;
-  const grown = new Int32Array(Math.max(need, column.length * 2)).fill(-1);
-  grown.set(column);
-  return grown;
+// The column at `capacity` (at least `need`), its new slots -1
+function resized(column: Int32Array<ArrayBuffer>, capacity: number, length: number): Int32Array<ArrayBuffer> {
+  const out = new Int32Array(capacity).fill(-1);
+  out.set(column.subarray(0, length));
+  return out;
 }
+const growInt32 = (column: Int32Array<ArrayBuffer>, need: number): Int32Array<ArrayBuffer> => (need <= column.length ? column : resized(column, Math.max(need, column.length * 2), column.length));
 
 export class TranscriptIndex implements DeliveryRecorder {
   private readonly codec: FormCodec;
@@ -180,7 +183,10 @@ export class TranscriptIndex implements DeliveryRecorder {
   private sliceBytes = 0;
   private readonly kinds = new Pool();
   private readonly names = new Pool(); // variety: tool names, agent ids, task ids
-  private readonly keys = new Pool(); // grows with length: tool use ids, message uuids that are not their row's own
+  private readonly keys = new Pool(); // message uuids that are not their row's own (few)
+  // The tool use ids, one after another: a varint of twice the length (plus one for two-byte text), then the text. Not
+  // pooled: a pool's map entry costs more than the second copy of an id it saves
+  private idArena = new ByteWriter(1024);
   private readonly extras = new Map<number, Extras>();
   private readonly idMap = new Map<string, number>(); // id → its last position, for ids not derived from their row
   private readonly mappedIds = new Map<number, string>(); // position → id, for the same occurrences
@@ -216,7 +222,7 @@ export class TranscriptIndex implements DeliveryRecorder {
       if (record !== null) deepFreeze(record);
     }
     const p = this.count;
-    if (p === this.cols.kind.length) this.cols = columns(p * 2, this.cols);
+    if (p === this.cols.kind.length) this.cols = columns(Math.max(256, p * 2), this.cols, p);
     const cols = this.cols;
     if (this.arena.length > 0xffffffff) throw new Error('transcript index: the form arena passed 4 GiB');
     cols.form[p] = this.arena.length;
@@ -248,39 +254,33 @@ export class TranscriptIndex implements DeliveryRecorder {
     }
 
     const extras: Extras = {};
-    let extra = false;
     if (source >= 0 && fields.at === this.sourceAt[source]) flags |= AT_ROW;
-    else {
-      extras.at = fields.at;
-      extra = true;
-    }
-    if (fields.seq !== null) {
-      extras.seq = fields.seq;
-      extra = true;
-    }
-    for (const key of ['agentId', 'parentToolUseId', 'taskId', 'targetMessageUuid'] as const) {
+    else extras.at = fields.at;
+    if (fields.seq !== null) extras.seq = fields.seq;
+    for (const key of ['agentId', 'parentToolUseId', 'taskId'] as const) {
       const value = fields[key];
-      if (value === null) continue;
-      (extras as Record<string, string>)[key] = key === 'targetMessageUuid' ? value : this.names.values[this.names.id(value)]!;
-      extra = true;
+      if (value !== null) extras[key] = this.names.id(value);
     }
-    if (fields.retractedMessageUuids.length > 0) {
-      extras.retractedMessageUuids = fields.retractedMessageUuids;
-      extra = true;
+    const own = source >= 0 ? this.sourceUuid[source]! : null;
+    if (fields.messageUuid !== null && fields.messageUuid === own) flags |= MESSAGE_ROW;
+    else if (fields.messageUuid !== null) extras.messageUuid = this.keys.id(fields.messageUuid);
+    if (fields.userMessageUuid !== null && fields.userMessageUuid === own) flags |= USER_ROW;
+    else if (fields.userMessageUuid !== null) extras.userMessageUuid = this.keys.id(fields.userMessageUuid);
+    if (fields.targetMessageUuid !== null) extras.targetMessageUuid = this.keys.id(fields.targetMessageUuid);
+    if (fields.retractedMessageUuids.length > 0) extras.retractedMessageUuids = Object.freeze(fields.retractedMessageUuids.map((uuid) => this.keys.id(uuid)));
+    if (fields.supersedes.length > 0) extras.supersedes = Object.freeze(fields.supersedes.map((uuid) => this.keys.id(uuid)));
+    cols.toolName[p] = NO_NAME;
+    if (fields.toolName !== null) {
+      const name = this.names.id(fields.toolName);
+      if (name < NO_NAME) cols.toolName[p] = name;
+      else extras.toolName = name;
     }
-    if (fields.supersedes.length > 0) {
-      extras.supersedes = fields.supersedes;
-      extra = true;
-    }
-    if (extra) {
+    if (Object.keys(extras).length > 0) {
       flags |= EXTRAS;
       this.extras.set(p, extras);
     }
     cols.flags[p] = flags;
-    cols.messageUuid[p] = this.uuidRef(fields.messageUuid, source);
-    cols.userMessageUuid[p] = this.uuidRef(fields.userMessageUuid, source);
-    cols.toolUseId[p] = fields.toolUseId === null ? NULL_REF : this.keys.id(fields.toolUseId);
-    cols.toolName[p] = fields.toolName === null ? NULL_REF : this.names.id(fields.toolName);
+    cols.toolUseId[p] = fields.toolUseId === null ? NO_TOOL : this.putToolUseId(fields.toolUseId);
 
     // A message's first position (the seam, `seek`): messageOf's two fields
     const message = fields.kind === 'turn.started' ? fields.userMessageUuid : fields.messageUuid;
@@ -304,21 +304,25 @@ export class TranscriptIndex implements DeliveryRecorder {
     const flags = cols.flags[p]!;
     const source = cols.source[p]!;
     const extras = flags & EXTRAS ? this.extras.get(p)! : null;
+    const name = (id: number | undefined): string | null => (id === undefined ? null : this.names.values[id]!);
+    const key = (id: number | undefined): MessageUuid | null => (id === undefined ? null : (this.keys.values[id]! as MessageUuid));
+    const list = (ids: readonly number[] | undefined): readonly MessageUuid[] => (ids === undefined ? NONE : ids.map((id) => this.keys.values[id]! as MessageUuid));
+    const own = source >= 0 ? this.sourceUuid[source]! : null;
     return {
       kind: this.kinds.values[cols.kind[p]!] as SessionEvent['kind'],
       id: this.idAt(p),
       seq: extras?.seq ?? null,
       at: flags & AT_ROW ? this.sourceAt[source]! : extras!.at!,
-      agentId: extras?.agentId ?? null,
-      parentToolUseId: extras?.parentToolUseId ?? null,
-      taskId: extras?.taskId ?? null,
-      toolUseId: cols.toolUseId[p] === NULL_REF ? null : this.keys.values[cols.toolUseId[p]!]!,
-      toolName: cols.toolName[p] === NULL_REF ? null : this.names.values[cols.toolName[p]!]!,
-      messageUuid: this.uuidAt(cols.messageUuid[p]!, source),
-      userMessageUuid: this.uuidAt(cols.userMessageUuid[p]!, source),
-      targetMessageUuid: extras?.targetMessageUuid ?? null,
-      retractedMessageUuids: extras?.retractedMessageUuids ?? NONE,
-      supersedes: extras?.supersedes ?? NONE,
+      agentId: name(extras?.agentId),
+      parentToolUseId: name(extras?.parentToolUseId),
+      taskId: name(extras?.taskId),
+      toolUseId: cols.toolUseId[p] === NO_TOOL ? null : this.toolUseIdAt(cols.toolUseId[p]!),
+      toolName: cols.toolName[p] !== NO_NAME ? this.names.values[cols.toolName[p]!]! : name(extras?.toolName),
+      messageUuid: flags & MESSAGE_ROW ? own : key(extras?.messageUuid),
+      userMessageUuid: flags & USER_ROW ? own : key(extras?.userMessageUuid),
+      targetMessageUuid: key(extras?.targetMessageUuid),
+      retractedMessageUuids: list(extras?.retractedMessageUuids),
+      supersedes: list(extras?.supersedes),
     };
   }
 
@@ -368,6 +372,32 @@ export class TranscriptIndex implements DeliveryRecorder {
     return this.codec.decode(this.arena.buf, this.cols.form[p]!, record) as SessionEvent;
   }
 
+  /** The parse the codec last indexed is let go (DeliveryRecorder): called at the end of each delivery, so no record outlives it. */
+  endBatch(): void {
+    this.codec.forgetLine();
+  }
+
+  // Whether the codec still holds a parse (a test's view of endBatch)
+  get holdsRecord(): boolean {
+    return this.codec.holdsLine;
+  }
+
+  /**
+   * Gives back the slack that growing by doubling leaves (columns, arenas, the source columns), so the index holds what
+   * it reports and no more. M2 calls it when a follow goes dormant; it is safe at any point, and the index grows again
+   * from its exact size on the next event.
+   */
+  compact(): void {
+    const sources = this.sourceUuid.length;
+    if (this.cols.kind.length > this.count) this.cols = columns(this.count, this.cols, this.count);
+    this.arena.trim();
+    this.idArena.trim();
+    if (this.sourceFirst.length > sources) {
+      this.sourceFirst = resized(this.sourceFirst, sources, sources);
+      this.sourceMessage = resized(this.sourceMessage, sources, sources);
+    }
+  }
+
   /** The report (B-16), with the follower's rows and state (`ChainFollower.footprint`). */
   report(resolver: ResolverFootprint): IndexReport {
     const cols = this.cols;
@@ -381,7 +411,7 @@ export class TranscriptIndex implements DeliveryRecorder {
     }
     const messages = mapBytes(this.messageFirst.size);
     const arenaBytes = bufferBytes(this.arena.capacity);
-    const occurrences = columnBytes + extrasBytes + this.keys.bytes() + messages + (arenaBytes - this.literal);
+    const occurrences = columnBytes + extrasBytes + this.keys.bytes() + bufferBytes(this.idArena.capacity) + messages + (arenaBytes - this.literal);
     let laterGroups = mapBytes(this.laterGroups.size);
     for (const list of this.laterGroups.values()) laterGroups += arrayBytes(list.length);
     // The source table's uuid and timestamp strings are the rows' own (the skeletons hold the same strings)
@@ -433,16 +463,28 @@ export class TranscriptIndex implements DeliveryRecorder {
     later[g - 2] ??= p;
   }
 
-  private uuidRef(value: MessageUuid | null, source: number): number {
-    if (value === null) return NULL_REF;
-    if (source >= 0 && value === this.sourceUuid[source]) return SOURCE_REF;
-    return this.keys.id(value);
+  private putToolUseId(value: string): number {
+    const at = this.idArena.length;
+    if (at >= NO_TOOL) throw new Error('transcript index: the id arena passed 4 GiB');
+    const oneByte = isLatin1(value);
+    this.idArena.varint(value.length * 2 + (oneByte ? 0 : 1));
+    this.idArena.text(value, oneByte ? 'latin1' : 'utf16le', value.length * (oneByte ? 1 : 2));
+    return at;
   }
 
-  private uuidAt(ref: number, source: number): MessageUuid | null {
-    if (ref === NULL_REF) return null;
-    if (ref === SOURCE_REF) return this.sourceUuid[source]!;
-    return this.keys.values[ref]! as MessageUuid;
+  private toolUseIdAt(at: number): string {
+    const buf = this.idArena.buf;
+    let header = 0;
+    let scale = 1;
+    let q = at;
+    for (;;) {
+      const byte = buf[q++]!;
+      header += (byte & 0x7f) * scale;
+      if (byte < 0x80) break;
+      scale *= 0x80;
+    }
+    const length = Math.floor(header / 2);
+    return header % 2 === 0 ? buf.toString('latin1', q, q + length) : buf.toString('utf16le', q, q + length * 2);
   }
 
   private within(p: number): void {
@@ -456,6 +498,11 @@ export class TranscriptIndex implements DeliveryRecorder {
     if (JSON.stringify(this.fields(p)) !== JSON.stringify(placementFieldsOf(event))) throw new IndexCheckError('the table holds other placement fields', event);
     if (this.position(event.id) !== p) throw new IndexCheckError('the id resolves elsewhere', event);
   }
+}
+
+function isLatin1(value: string): boolean {
+  for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) > 0xff) return false;
+  return true;
 }
 
 // The ordinal `n` for which derivedId(uuid, g, n) is `id`, or -1 when none is

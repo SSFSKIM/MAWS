@@ -95,7 +95,7 @@ export class ByteWriter {
   ensure(more: number): void {
     const need = this.length + more;
     if (need <= this.buf.length) return;
-    let next = this.buf.length * 2;
+    let next = Math.max(64, this.buf.length * 2);
     while (next < need) next *= 2;
     const grown = Buffer.allocUnsafe(next);
     this.buf.copy(grown, 0, 0, this.length);
@@ -124,7 +124,15 @@ export class ByteWriter {
     this.length += 8;
   }
 
-  text(value: string, encoding: 'utf8' | 'utf16le', bytes: number): void {
+  // Gives back the capacity past what was written
+  trim(): void {
+    if (this.buf.length === this.length) return;
+    const exact = Buffer.alloc(this.length);
+    this.buf.copy(exact, 0, 0, this.length);
+    this.buf = exact;
+  }
+
+  text(value: string, encoding: 'utf8' | 'utf16le' | 'latin1', bytes: number): void {
     this.ensure(bytes);
     this.length += this.buf.write(value, this.length, bytes, encoding);
   }
@@ -306,9 +314,13 @@ export class FormCodec {
     return { shapes: this.shapes.length, shapeKeys: this.shapes, places: this.places.length, placeKeys: this.places, shorts: this.shorts };
   }
 
-  // Forgets the indexed line, so a record encoded again later is indexed afresh.
+  // Forgets the indexed line (its record and the maps over it), so no parse outlives the delivery that encoded it.
   forgetLine(): void {
     this.line = null;
+  }
+
+  get holdsLine(): boolean {
+    return this.line !== null;
   }
 
   private lineOf(record: object): LineIndex {

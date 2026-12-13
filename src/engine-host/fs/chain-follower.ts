@@ -65,6 +65,7 @@ export interface DeliveryOrigin {
 }
 export interface DeliveryRecorder {
   add(event: SessionEvent, origin: DeliveryOrigin | null): void;
+  endBatch(): void; // one delivery's events are all told: what it held of their records goes
 }
 
 /** What a follower holds besides what it delivered, for the index's report (B-16): its rows, and the rest of its state. */
@@ -901,7 +902,7 @@ export class ChainFollower {
     const core = this.core;
     const resolverBytes = objectBytes(24) + arrayBytes(core.chain.length) + setBytes(core.onChain.size) + setBytes(core.emitted.size) + setBytes(core.diverged.size)
       + mapBytes(this.deliveries.size) + bufferBytes(core.partial.length) + roughBytes(core.ctx, ['subagents']) + roughBytes(core.rewind) + roughBytes(core.gap);
-    return { rows: core.skeletons.size, rowBytes: core.rowBytes, resolverBytes };
+    return { rows: core.skeletons.size, rowBytes: core.rowBytes + mapBytes(core.skeletons.size), resolverBytes };
   }
 
   private freshCore(): FollowerCore {
@@ -1009,6 +1010,9 @@ export class ChainFollower {
     fresh.out = [];
     this.core = fresh;
     this.deliver(produced);
+    // Past the reconcile every record may be delivered again (a rewind's continuation, a branch flip back), and the old
+    // core must not stay reachable through the predicate
+    if (fresh.keepRecord !== null) fresh.keepRecord = () => true;
     this.flush(fresh);
     return true;
   }
@@ -1063,6 +1067,7 @@ export class ChainFollower {
       events.push(event);
       index?.add(event, { uuid: item.source, g: currentGroup.g, record: item.record ?? null });
     }
+    index?.endBatch();
     this.delivered.push(...events);
     for (let i = 0; i < events.length; i += BATCH_SIZE) this.sink({ t: 'events', events: events.slice(i, i + BATCH_SIZE) });
   }

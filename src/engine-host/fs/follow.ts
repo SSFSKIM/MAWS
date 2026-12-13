@@ -15,6 +15,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import { boundedBudget, CRON_HISTORY_BYTES, cronHistoryOf, eventBytes, eventUtf8Bytes, HISTORY_WINDOW_BUDGET, historyWindowStart, ofMessage, soughtIn, utf8Length, type HistorySought, type WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
+import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
 import { ChainFollower, type ChainFollowerOptions, type DeliveryOrigin, type FileReader, type FollowState, type LastWord } from './chain-follower';
 import { isMissing } from './sidecars';
@@ -230,7 +231,7 @@ export class Follow {
             return; // the watcher's re-summary carries head and tail facts to main
         }
       },
-      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, runs: options.runs, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }), ...(this.index && { index: { add: (event, origin) => this.record(event, origin) } }) }, // through this follow, so a stop lets the index go
+      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, runs: options.runs, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }), ...(this.index && { index: { add: (event, origin) => this.record(event, origin), endBatch: () => this.index?.endBatch() } }) }, // through this follow, so a stop lets the index go
     );
     this.started = this.follower.start();
   }
@@ -258,11 +259,12 @@ export class Follow {
   deliver(events: SessionEvent[]): void {
     if (this.stopped || events.length === 0) return;
     for (const event of events) this.record(event, null); // the service's own events have no row (K-4, K-17)
+    this.index?.endBatch();
     this.send(events);
   }
 
   // One delivered event into the index. Nothing answers from the index yet (its spec, M1a), so outside a check an index
-  // that cannot take an event is let go, said once, and the follow goes on from its log as before
+  // that cannot take an event is let go, said once and counted (IX-18), and the follow goes on from its log as before
   private record(event: SessionEvent, origin: DeliveryOrigin | null): void {
     if (this.index === null) return;
     try {
@@ -270,6 +272,7 @@ export class Follow {
     } catch (error) {
       if (this.index.checking) throw error;
       this.index = null;
+      count('fs.index.dropped');
       console.error(`[fs] transcript index let go: ${error instanceof Error ? error.message : String(error)}`); // a kind, an id or a depth, never text (B-17)
     }
   }
