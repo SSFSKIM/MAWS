@@ -4,7 +4,7 @@ Executor's account of Stage 1 of `docs/doperpowers/specs/2026-12-12-transcript-i
 
 ## Status
 
-M1a to M2 reviewed clean; the hold ruled (IX-19 to IX-22); M2b (packing, IX-24's eviction cycle) building from 24aeded1c (master c74862afa merged); U-6 waits on devcloud's secret store.
+M1a to M2b reviewed clean; the hold ruled (IX-19 to IX-22); M3 at head `b52f9bb6e` (master e77aa8e87 merged): class 1a and desk-web green, acceptance 10's hosted set running, the measured load-diag pair and the self-hosted leftovers booked in span 1, the A/B/A in span 2. U-6 waits on devcloud's secret store.
 
 ## Milestones
 
@@ -13,6 +13,7 @@ M1a to M2 reviewed clean; the hold ruled (IX-19 to IX-22); M2b (packing, IX-24's
 | M1a | 84f21fe0c..af0f6cfa0, fix 850016c70..f76065df6 | opus task-reviewer: 2 Important + 4 Minor, all fixed; re-review clean | class 1a RED at a4fa2f19d (TS2322, run 49052695642), GREEN at af0f6cfa0 (run 49053610971), GREEN at f76065df6 (run 49055371792) |
 | M1b | c6525d695..9c9bda91e, fix 4f657c729..863d60993 | opus task-reviewer: 2 Important + 7 Minor; 8 fixed, 1 dismissed (vitest hint); re-review clean with 5 Minor (2 carried to M2) | class 1a RED at 6522185cf (unrelated renderer flake), GREEN at 9c9bda91e (run 49074605480), GREEN at 863d60993 (run 49077585284) |
 | M2 | d46331e5a..b86a88f57, merge 3b3e6a4e0, fixes 9ff7b5c3b..da7bea69e and da7bea69e..94c100666 | opus task-reviewer: 4 Important + 8 Minor, then 3 Minor, then 3 Minor; all fixed but two recorded (dormant index growth after a budget pass; file growth) and two carried to M2b | class 1a GREEN 49096379719, 49103550626, 49208420539, 49212602057; desk-web 49096389411; unit:darwin 49097610521, 49103541703, 49208407945; hosted load-counts 49097320669, 49202343005 (A13 shadow pass; red only on the known status.out.unchanged row); measured load-diag at 3b3e6a4e0 GREEN (author-booked; switch back 42 ms median) |
+| M2b | 24aeded1c..6b6e6f434, fixes 6b6e6f434..de694406a and 00551a6d2 | opus task-reviewer: approved with 7 Minor (6 fixed, 1 recorded), then 2 Minor fixed | class 1a GREEN 49220948112, at de694406a and 00551a6d2 (49233939635); unit:darwin 49220968640; desk-web 49220968442, 49233642567; hosted load-counts 49220948467, 49225881018, 49228908046 (IX-24's first run: rebuild caused by eviction, shadowDiff 0; red only on the known row) |
 | M1c | a5850c9d4..9c65a0d44, fix a09b37c90, bench d46331e5a | opus task-reviewer: 1 Important (firstReadThrough would be the contended build-time read) + 5 Minor; fixed before the measured run; re-review approved | class 1a GREEN 49080858921, 49082365698, 49083228581; unit:darwin 49079944989 (ratio 1.67), 49081779334 (1.686), 49083260117 (index-only 1.384) |
 
 ## Gate runs
