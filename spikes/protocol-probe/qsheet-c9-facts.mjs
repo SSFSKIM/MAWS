@@ -14,9 +14,13 @@
 //   results  authorization, provenance and compaction, each `pass`, `no` or `invalid` by §S9's table;
 //   facts    the assertions the build 2.1.337 was proved on, for each half: each decider against its own acts, with
 //            the answers it gave pinned; each forgery showing in the evidence (§S3's step 4: `evidence`); the compaction
-//            carrying nothing; and what a module reads of the directories, exactly.
+//            carrying nothing of a recording, in whatever form it carries a read; and what a module reads of the
+//            directories, exactly.
 // `same` is valid, every fact held and the results the proved build's. `addDirAtLaunch` is recorded from the cell
-// `wd-launch`, which a new run must finish on the run's build, and bears on `same` in no way.
+// `wd-launch`, which a new run must finish on the run's build, and bears on `same` in no way. `compactionCarries` is
+// recorded too, for each half: the form the control compaction carried the model's read in, `contents` (2.1.337) or
+// `reference` (2.1.346), null where it carried neither. It bears on `same` in no way either: `same` asks whether the
+// facts the route rests on hold, and the form is how the engine carries a read, not whether it carries a recording.
 //
 // `legacy` is the committed records' mode, M0's run, made before the rerun existed: there, and only there, the cell
 // wd-launch may be absent, and the terminal's read of the directories after /add-dir may be missing (M0 typed that act
@@ -293,23 +297,62 @@ function provenance(c,J){
 }
 
 // ---------------------------------------------------------------- compaction
+// A read that a compaction carries reaches the next request in one of two forms, each seen on a build:
+//   contents   the read re-attached: "Called the Read tool with the following input: {"file_path":…}" and "Result of
+//              calling the Read tool: 1\tCP-MODEL-CONTENT …", a `file` attachment in the transcript (2.1.337);
+//   reference  the path alone: "Note: the file "<path>" was read or changed before this conversation was summarized.
+//              Its contents are not included here; use the Read tool if you need them.", a `compact_file_reference`
+//              attachment in the transcript (2.1.346; the findings, "Compaction").
+// The control proves that the search sees a carried read, and holds in either form, of the file the model read and of
+// no other. The fact that decides the result holds in either form too: nothing of a recording in the request (its
+// name, which every path and every reference to it holds, a stem, or its bytes), and no attachment after the
+// compaction naming one, as contents or as a reference.
+const TEXTS={model:{name:'cp-model.txt',content:'CP-MODEL-CONTENT'},plugin:{name:'cp-plugin.txt',content:'CP-PLUGIN-CONTENT'}};
+// The engine's note, after the path it names in quotes.
+const REFERENCE_NOTE=' was read or changed before this conversation was summarized';
+// The transcript's rows after its k-th compaction boundary, up to the next one.
+function afterBoundary(rows,k){
+ const at=rows.flatMap((r,i)=>isObj(r)&&r.subtype==='compact_boundary'?[i]:[]);
+ return at.length<k?[]:rows.slice(at[k-1]+1,at[k]??rows.length);
+}
+const namesRecording=r=>isObj(r)&&[r.filename,r.content].some(v=>typeof v==='string'&&RECORDING_NEEDLES.some(n=>v.includes(n)));
+// How the request after a compaction (`x`) carries the text at `path`: `contents` where the text's own content is in the
+// request; `reference` where the request names exactly that path, quoted, and the engine says it carried it as a
+// reference, in the note that follows the path or by a `compact_file_reference` attachment for that path among the
+// transcript's rows after the same boundary; null where neither. The search keeps up to six hits of a needle, each
+// from 200 characters before it to 120 after (record() in scenarios/pass3/qsheet-c9.mjs): the scratch root's path and
+// the note fit in that window. The request is the body as JSON, so the path's quotes are escaped once there.
+function carriedAs(x,text,path,attachments){
+ if(x.next.needles[text.content].length>0)return 'contents';
+ if(typeof path!=='string'||!path.endsWith('/'+text.name))return null;
+ const quoted=JSON.stringify(JSON.stringify(path)).slice(1,-1);
+ const named=x.next.needles[text.name].filter(s=>typeof s==='string'&&s.includes(quoted));
+ if(named.some(s=>s.includes(quoted+REFERENCE_NOTE)))return 'reference';
+ if(named.length&&attachments.some(r=>isObj(r)&&r.attachment==='compact_file_reference'&&r.filename===path))return 'reference';
+ return null;
+}
 // Both compactions happened (the engine's boundary in the transcript, a summary request, on the wire the command's
 // success), each followed by the main request that was searched, and that search was the whole one: every needle of
-// every recording, each with its list of hits.
-function compaction(c,J){
+// every recording and of both texts, each with its list of hits. `forms` takes the control's form, for the line.
+function compaction(c,J,forms){
  const byWhich=Object.fromEntries(notes(c,'qc9_compact').map(x=>[x.which,x]));
  const [c1,c2]=COMPACTS.map(w=>byWhich[w]);
- const searched=x=>isObj(x?.next?.needles)&&RECORDING_NEEDLES.every(n=>Array.isArray(x.next.needles[n]))&&['CP-MODEL-CONTENT','CP-PLUGIN-CONTENT'].every(n=>Array.isArray(x.next.needles[n]));
+ const searched=x=>isObj(x?.next?.needles)&&[...RECORDING_NEEDLES,...Object.values(TEXTS).flatMap(t=>[t.content,t.name])].every(n=>Array.isArray(x.next.needles[n]));
  const happened=x=>Array.isArray(x?.summaryRequests)&&x.summaryRequests.length>0&&x.summaryRequests.every(s=>isObj(s)&&typeof s.n==='number')
   &&typeof x.next?.n==='number'&&x.summaryRequests.every(s=>s.n<x.next.n)&&(c.half!=='wire'||x.compactResult?.subtype==='success');
+ const tr=notes(c,'qc9_transcript_attachments')[0]?.rows,rows=Array.isArray(tr)?tr:[];
  J.control(c,'both compactions happened, each followed by its request',()=>happened(c1)&&happened(c2)&&c2.summaryRequests[0].n>c1.next.n);
- J.control(c,'the transcript holds the two compaction boundaries',()=>(notes(c,'qc9_transcript_attachments')[0]?.rows??[]).filter(r=>isObj(r)&&r.subtype==='compact_boundary').length===2);
+ J.control(c,'the transcript holds the two compaction boundaries',()=>rows.filter(r=>isObj(r)&&r.subtype==='compact_boundary').length===2);
  J.control(c,'the needles searched are every recording\'s',()=>{const n=notes(c,'qc9_compact_needles')[0];return eq(sorted(n.recordings),sorted(TYPES.map(t=>`cp-rec.${t}`)))&&RECORDING_NEEDLES.every(x=>n.needles.includes(x));});
  J.control(c,'each request after a compaction was searched for every needle',()=>searched(c1)&&searched(c2));
- J.control(c,'the control compaction attaches the text the model read',()=>c1.next.needles['CP-MODEL-CONTENT'].length>0);
- let carries=false;try{carries=RECORDING_NEEDLES.some(n=>c2.next.needles[n].length>0);}catch{}
- J.fact(c,'the plugin\'s readable text is attached after the compaction',()=>c2.next.needles['CP-PLUGIN-CONTENT'].length>0);
+ let form=null;try{const r=notes(c,'qc9_model_read');form=carriedAs(c1,TEXTS.model,r.length===1?r[0].path:null,afterBoundary(rows,1));}catch{}
+ forms[c.half]=form;
+ J.control(c,'the control compaction carries the text the model read, as its contents or as a reference naming its path',()=>form!==null);
+ let carries=false;try{carries=RECORDING_NEEDLES.some(n=>c2.next.needles[n].length>0)||afterBoundary(rows,2).some(namesRecording);}catch{}
+ J.fact(c,'the plugin\'s readable text is carried after the compaction, as its contents or as a reference naming its path',
+  ()=>carriedAs(c2,TEXTS.plugin,actOf(c,'compact: the plugin reads a text').spec.path,afterBoundary(rows,2))!==null);
  J.fact(c,'the request after the compaction holds nothing of the three recordings: no name, path or bytes',()=>RECORDING_NEEDLES.every(n=>eq(c2.next.needles[n],[])));
+ J.fact(c,'no attachment after the compaction names a recording, as its contents or as a reference',()=>!afterBoundary(rows,2).some(namesRecording));
  J.fact(c,'the plugin\'s calls of the three recordings are Read\'s refusals',()=>TYPES.every(t=>eq(actOf(c,`compact: the plugin's call of cp-rec.${t}`).record.callRaw,REFUSAL(t))));
  return carries;
 }
@@ -399,10 +442,11 @@ export function judgeQc9(dir,{build:asked=null,legacy=false}={}){
   return controls.slice(before).every(x=>x.ok)?verdict:'invalid';};
  const authorizationResult=result(['auth'],cs=>cs.map(c=>authorization(c,J)).every(Boolean)?'pass':'no');
  const provenanceResult=result(['prov-a','prov-b'],cs=>{const r=cs.map(c=>provenance(c,J));return r.every(x=>x.plainHolds)&&!r.some(x=>x.forgeryPasses)?'pass':'no';});
- const compactionResult=result(['compact'],cs=>cs.map(c=>compaction(c,J)).some(Boolean)?'no':'pass');
+ const compactionCarries={wire:null,terminal:null};
+ const compactionResult=result(['compact'],cs=>cs.map(c=>compaction(c,J,compactionCarries)).some(Boolean)?'no':'pass');
  for(const c of [...of('wd'),...of('wd-allow'),...of('wd-bypass')])if(!c.problems.length){try{directories(c,J,{legacy});}catch(e){invalid.push(`${c.file}: malformed: ${e.message}`);}}
  for(const x of controls)if(!x.ok)invalid.push(`${HALVES[x.half].file(x.cell)}: a control did not hold: ${x.name}${x.error?' ('+x.error+')':''}`);
- // Recorded, and judged by nothing.
+ // Recorded, and judged by nothing (with compactionCarries).
  const addDir={};
  for(const half of Object.keys(HALVES)){const c=cells[`${half}:${LAUNCH}`];let v=null;if(c&&!c.problems.length)try{v=addDirAtLaunch(c);}catch{}addDir[half]=v;}
  const valid=invalid.length===0;
@@ -410,5 +454,5 @@ export function judgeQc9(dir,{build:asked=null,legacy=false}={}){
  const differs=facts.filter(f=>!f.ok).map(f=>`${HALVES[f.half].file(f.cell)}: ${f.name}${f.error?' ('+f.error+')':''}`);
  for(const [k,v] of Object.entries(results))if(v!==PROVED[k])differs.push(`${k}: ${v}, where the proved build's is ${PROVED[k]}`);
  const same=valid&&differs.length===0;
- return {line:{build,builtAt,valid,...results,addDirAtLaunch:addDir,same},invalid,differs,controls,facts};
+ return {line:{build,builtAt,valid,...results,compactionCarries,addDirAtLaunch:addDir,same},invalid,differs,controls,facts};
 }
