@@ -481,7 +481,7 @@ export class Follow {
   private async indexAnswer(request: HistoryRequest, info: AnswerInfo | undefined): Promise<HistoryPage> {
     const index = this.index;
     if (index === null || !this.backfilled) return notThrough(request.before ?? null);
-    if (this.priming !== null) await this.priming;
+    if (this.priming !== null) await this.primed(this.priming);
     const stats: ReadStats = { bytesRead: 0 };
     const page = await this.answering(index, () => this.pagesOf(index).answer(request, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: this.phase === 'following', backfilled: true }, stats));
     if (info) {
@@ -507,6 +507,14 @@ export class Follow {
       if (sought === -1 || sought >= this.dormantEnd) return false;
     }
     return true;
+  }
+
+  // Waits for the newest window's priming (§5), as long as a read waits for a first read (SNAPSHOT_WAIT_MS): a priming
+  // whose rows do not come back in that time (a read the file holds up) leaves the answer to read them itself, uncached
+  private async primed(priming: Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([priming, new Promise((resolve) => (timer = setTimeout(resolve, SNAPSHOT_WAIT_MS)))]);
+    clearTimeout(timer);
   }
 
   // Waits for a wake under way, as long as a read waits for a first read (SNAPSHOT_WAIT_MS); whether it is done

@@ -8,7 +8,7 @@ import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
 import { compared, coverIndexSources, joinLines, LONG_WINDOW, TestReader, until, withAndWithoutCache } from '../../../test/support/index-differential';
 import { shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
-import { Follow, QuietFollow } from './follow';
+import { Follow, QuietFollow, SNAPSHOT_WAIT_MS } from './follow';
 import { PageCache } from './page-cache';
 import { PAGE_CACHE_BYTES } from './service';
 
@@ -202,6 +202,35 @@ describe("what enters the cache (§5): a first read's newest window, then what i
     expect(added.length).toBeGreaterThan(0);
     for (const p of added) expect(held()).toContain(p); // delivered after the first read: put as it passed
     follow.stop();
+  });
+});
+
+describe('a priming the file holds up (§5; M2b, from M2\'s review)', () => {
+  it('holds the first page no longer than SNAPSHOT_WAIT_MS: the page is then read and answered uncached, as the log answers it', async () => {
+    const reader = new TestReader(head(30));
+    reader.holdFrom(1); // the first read's one read is at 0; every row read after it, the priming's, waits
+    const follow = new QuietFollow({ appSessionId: 'app-prime-held' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, index: true, cache: new PageCache(PAGE_CACHE_BYTES), window: LONG_WINDOW, reader });
+    const oracle = new Follow({ appSessionId: 'app-prime-oracle' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, quiet: true, window: LONG_WINDOW, reader: new TestReader(head(30)) });
+    try {
+      await Promise.all([follow.started, oracle.started]);
+      await until(() => reader.waiting > 0); // the priming is held
+      reader.open(); // reads begun from now pass; the priming's stay held
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let answered = false;
+      const page = follow.snapshot().then((answer) => ((answered = true), answer));
+      await vi.advanceTimersByTimeAsync(SNAPSHOT_WAIT_MS - 1);
+      expect(answered).toBe(false); // it waits for the priming, up to the bound
+      await vi.advanceTimersByTimeAsync(1);
+      for (let i = 0; i < 100 && !answered; i++) await new Promise((resolve) => setImmediate(resolve));
+      expect(answered).toBe(true);
+      expect(JSON.stringify(await page)).toBe(JSON.stringify(await oracle.snapshot()));
+      expect(reader.waiting).toBeGreaterThan(0); // the priming is still held: the answer read its rows itself
+    } finally {
+      vi.useRealTimers();
+      reader.release();
+      follow.stop();
+      oracle.stop();
+    }
   });
 });
 
