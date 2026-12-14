@@ -11,9 +11,10 @@ import { CRON_HISTORY_BYTES, cronHistoryAt } from '@shared/graph/history-window'
 import type { AgentId, AppSessionId, EventId, SessionId } from '@shared/graph/ids';
 import { holdProbe, readProbe } from '@shared/perf/counters';
 import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
+import { loadTranscriptLines } from '../../../test/support/load-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { ChainFollower, parseLine, type FollowerEvent } from './chain-follower';
-import { Follow, messageOf } from './follow';
+import { Follow, messageOf, QuietFollow } from './follow';
 import { agentSliceAt } from './history-answer';
 import { placementFieldsOf, type TranscriptIndex } from './transcript-index';
 
@@ -275,5 +276,50 @@ describe('the index\'s report (B-16)', () => {
     expect(report.lost).toBe(0);
     for (const term of Object.values(report.bytes)) expect(term).toBeGreaterThan(0);
     expect(report.bytes.literal).toBe(f.transcriptIndex!.formStats().literal);
+  });
+});
+
+// M2b: the index numbers its source rows by the follower's uuid keys (row-columns.ts UuidKeys, shared through Follow).
+// A key, once given, is never freed or renumbered for the follow's life: a reload's fresh core reads into the same keys,
+// a dormant follow and its wake keep them, and a stop leaves them as they were (the follow's index goes with the stop, and
+// a follow made again has keys and an index of its own). So every occurrence's source and id read the same before and
+// after each of those, and each id still places where it did.
+describe("the index's source numbers are the follower's keys, and outlive what the follower does (M2b)", () => {
+  it('across a reload into a fresh core, a sleep and its wake, and a stop', async () => {
+    const lines = loadTranscriptLines({ sessionId: SESSION, cwd: '/work/load', bytes: 256 * 1024 }).lines;
+    const half = Math.floor(lines.length / 2);
+    const text = (from: number, to: number) => `${lines.slice(from, to).join('\n')}\n`;
+    const reader = new MemoryFileReader(text(0, half));
+    const follow = new QuietFollow({ appSessionId: 'app-keys' as AppSessionId, sessionId: SESSION, agent: null, emit: () => true, index: true, reader });
+    await follow.started;
+    const index = follow.transcriptIndex!;
+    const follower = (follow as unknown as { follower: { rowOf(uuid: string): unknown; epoch: number; keys: unknown } }).follower;
+    expect((index as unknown as { sources: unknown }).sources).toBe(follower.keys); // one numbering, held once
+    const seen = (n: number) => Array.from({ length: n }, (_, p) => ({ id: index.idAt(p), source: index.sourceOf(p), position: index.position(index.idAt(p)) }));
+    const holds = (before: ReturnType<typeof seen>) => {
+      expect(seen(before.length)).toEqual(before);
+      for (const { source } of before) if (source !== null) expect(follower.rowOf(source)).toBeDefined();
+    };
+    const first = seen(index.occurrences);
+    expect(first.filter((o) => o.source !== null).length).toBeGreaterThan(100);
+
+    reader.replace(text(0, half + 40)); // another inode: a reload reads the file into a fresh core
+    const epoch = follower.epoch;
+    await follow.poke();
+    expect(follower.epoch).toBe(epoch + 1);
+    expect(index.lost).toBe(0);
+    holds(first);
+    const reloaded = seen(index.occurrences);
+
+    expect(follow.sleep()).toBe(true); // the rows' columns and the keys compacted
+    reader.append(text(half + 40, lines.length));
+    await follow.wake();
+    holds(reloaded);
+    const woken = seen(index.occurrences);
+    expect(woken.length).toBeGreaterThan(reloaded.length);
+    for (const { source } of woken) if (source !== null) expect(follower.rowOf(source)).toBeDefined();
+
+    follow.stop();
+    expect(seen(woken.length)).toEqual(woken); // the stop renumbered nothing the index held
   });
 });
