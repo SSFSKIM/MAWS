@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { getHeapCodeStatistics, getHeapSpaceStatistics, getHeapStatistics } from 'node:v8';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { machineProcesses, machineReading, parseStarts } from './footprint';
-import { aclListed, appProcesses, bucketOf, extensionPids, collectCounts, count, gauge, lineEntry, lineField, observe, observePerSecond, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
+import { aclListed, appProcesses, bucketOf, extensionPids, collectCounts, count, gauge, lineEntry, lineField, observe, observePerSecond, onProbeRequest, probing, readProbe, sessionTag, startLoadProbe, stopLoadProbe, timed, PROBE_REQUEST_MAX_BYTES, SWITCH_FILE, SWITCH_MAX_AHEAD_MS } from './load-probe';
 
 // every subprocess the probe starts, seen through a pass-through spy (the machine reading's reader, and nothing else)
 const children = vi.hoisted(() => ({ execFile: [] as string[] }));
@@ -235,6 +235,33 @@ describe('a started probe', () => {
     expect(runs.every((run) => typeof run === 'string' && run.startsWith(`${procs[0]}:`))).toBe(true);
     expect(new Set(runs.slice(0, first)).size).toBe(1);
     expect(runs.at(-1)).not.toBe(runs[0]);
+  });
+
+  it("a request a process's code registered is served at a period with its text, claimed, and only its role's", async () => {
+    const served: string[] = [];
+    const undo = onProbeRequest('test-seam', (text) => served.push(text));
+    try {
+      startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }) });
+      await vi.waitFor(() => expect(lines().length).toBeGreaterThanOrEqual(1), { timeout: 3_000 });
+      writeFileSync(join(out, 'test-seam-request-pty-host'), '  app-one \n');
+      writeFileSync(join(out, 'test-seam-request-mawsd'), 'app-two'); // another role's: left for it
+      writeFileSync(join(out, 'other-seam-request-pty-host'), 'app-three'); // a name nobody registered: left alone
+      await vi.waitFor(() => expect(served).toEqual(['app-one']), { timeout: 3_000, interval: 20 });
+      writeFileSync(join(out, 'test-seam-request-pty-host'), 'x'.repeat(PROBE_REQUEST_MAX_BYTES + 1)); // too long: served empty
+      await vi.waitFor(() => expect(served).toEqual(['app-one', '']), { timeout: 3_000, interval: 20 });
+      const names = readdirSync(out);
+      expect(names).not.toContain('test-seam-request-pty-host');
+      expect(names).toContain('test-seam-request-mawsd');
+      expect(names).toContain('other-seam-request-pty-host');
+      undo();
+      writeFileSync(join(out, 'test-seam-request-pty-host'), 'app-four');
+      const before = lines().length;
+      await vi.waitFor(() => expect(lines().length).toBeGreaterThan(before + 1), { timeout: 3_000 });
+      expect(served).toEqual(['app-one', '']); // undone: served no more
+      expect(readdirSync(out)).toContain('test-seam-request-pty-host');
+    } finally {
+      undo();
+    }
   });
 
   it('a snapshot request produces a .heapsnapshot and is removed; a profile request a .cpuprofile', async () => {
