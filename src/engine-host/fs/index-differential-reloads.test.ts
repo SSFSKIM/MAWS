@@ -702,6 +702,30 @@ it("an answer's earlier rows' parses are not held through its later reads", asyn
   follow.stop();
 });
 
+// Wave C's review: a row of many events whose every event a page asks for at once (its sizes measured by an earlier
+// answer, the cache off) walks its run of siblings once, not once for each event it holds
+it("a row whose many events one page asks for at once walks its siblings' run once", async () => {
+  const tools = Array.from({ length: 60 }, (_, i) => ({ type: 'tool_use', id: `toolu_${i}`, name: 'Read', input: { path: `/work/f${i}` } }));
+  const lines = [userRow('u1', null, 1, 'prompt 1'), assistantRow('a1', 'u1', 2, [{ type: 'text', text: 'reply 1' }, ...tools]), durationRow('d1', 'a1', 3)];
+  const reader = new MemoryFileReader(joinLines(lines));
+  const follow = new Follow({ appSessionId: 'app-run-once' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: GEN_SESSION, window: { soft: 1 << 20, hard: 1 << 22 } });
+  await follow.started;
+  const index = follow.transcriptIndex!;
+  const first = (await follow.indexSnapshot({}))!; // measures every size
+  let walked = 0;
+  const rowRun = index.rowRun.bind(index);
+  index.rowRun = (p, count) => {
+    const [start, end] = rowRun(p, count);
+    walked += end - start;
+    return [start, end];
+  };
+  const again = (await follow.indexSnapshot({}))!; // every event of the row asked for in one step
+  expect(JSON.stringify(again)).toBe(JSON.stringify(first));
+  expect(again.events.filter((event) => event.kind === 'tool.use')).toHaveLength(60);
+  expect(walked).toBeLessThanOrEqual(index.occurrences); // the row's run once, not once an event
+  follow.stop();
+});
+
 // The panel's scalpel-4#2: a page's rows are read in few reads, joined across the skipped records between them, but what a
 // page reads of those gaps is bounded by what it wants: a window of small rows each between large skipped records (an
 // API request's record) reads its rows, not the records around them

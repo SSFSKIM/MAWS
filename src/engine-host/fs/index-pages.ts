@@ -311,6 +311,7 @@ export class IndexPages {
       const record = records.get(uuid)!;
       const runs = new Set<number>();
       for (const p of list) {
+        if (runs.has(p)) continue; // its run already walked: each run once, however many of its events are asked for
         const [start, end] = index.rowRun(p, reading.count);
         for (let q = start; q < end; q++) if (q === p || (!memo.has(q) && !index.lostAt(q) && !runs.has(q))) runs.add(q);
       }
