@@ -241,6 +241,50 @@ describe('a priming the file holds up (§5; M2b, from M2\'s review)', () => {
   });
 });
 
+describe("an answer asked while the newest window's priming runs is cut when it is asked (§6, Order)", () => {
+  const primingHeld = async (appSessionId: string) => {
+    const reader = new TestReader(head(30));
+    reader.holdFrom(1); // the first read's one read is at 0; the priming's row reads wait
+    const follow = new QuietFollow({ appSessionId: appSessionId as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, index: true, cache: new PageCache(PAGE_CACHE_BYTES), window: LONG_WINDOW, reader });
+    await follow.started;
+    await until(() => reader.waiting > 0);
+    reader.open(); // reads begun from now pass; the priming's stay held
+    return { reader, follow };
+  };
+
+  it('events appended during the wait are not in it, as the log, cut at the call, leaves them out', async () => {
+    const { reader, follow } = await primingHeld('app-cut-append');
+    const oracle = new Follow({ appSessionId: 'app-cut-oracle' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, quiet: true, window: LONG_WINDOW, reader: new TestReader(head(30)) });
+    try {
+      await oracle.started;
+      const page = follow.snapshot(); // waits for the priming
+      reader.inner.append(turns(30, 32));
+      await follow.poke(); // the appended turns delivered while the answer waits
+      reader.release();
+      expect(JSON.stringify(await page)).toBe(JSON.stringify(await oracle.snapshot()));
+    } finally {
+      reader.release();
+      follow.stop();
+      oracle.stop();
+    }
+  });
+
+  it('a reload during the wait answers not ready, its cut being of rows the reload swapped', async () => {
+    const { reader, follow } = await primingHeld('app-cut-reload');
+    try {
+      const page = follow.snapshot();
+      reader.inner.replace(head(16)); // shrunk: the poke reloads
+      await follow.poke();
+      await until(() => !(follow as unknown as { follower: { reloading: boolean } }).follower.reloading);
+      reader.release();
+      expect(await page).toMatchObject({ events: [], complete: false });
+    } finally {
+      reader.release();
+      follow.stop();
+    }
+  });
+});
+
 describe('a read the system refuses while answering (IX-18 is for the index, not the file)', () => {
   it('is not ready, reloads nothing and lets the index keep; the next ask is answered', async () => {
     const reader = new TestReader(head(16));

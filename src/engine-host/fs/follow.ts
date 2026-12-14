@@ -483,9 +483,17 @@ export class Follow {
   private async indexAnswer(request: HistoryRequest, info: AnswerInfo | undefined): Promise<HistoryPage> {
     const index = this.index;
     if (index === null || !this.backfilled) return notThrough(request.before ?? null);
-    if (this.priming !== null && this.priming !== this.primingOverdue) await this.primed(this.priming);
+    // §6's Order: the answer is cut when it is asked, its end and occurrence count fixed before any wait; a reload or a let
+    // go during the wait leaves that cut naming rows no longer there, so the answer is not ready
+    const count = index.occurrences;
+    const complete = this.phase === 'following';
+    const epoch = this.follower.epoch;
+    if (this.priming !== null && this.priming !== this.primingOverdue) {
+      await this.primed(this.priming);
+      if (this.index !== index || this.follower.epoch !== epoch) return notThrough(request.before ?? null);
+    }
     const stats: ReadStats = { bytesRead: 0 };
-    const page = await this.answering(index, () => this.pagesOf(index).answer(request, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: this.phase === 'following', backfilled: true }, stats));
+    const page = await this.answering(index, () => this.pagesOf(index).answer(request, count, { budget: this.budget, sessionId: this.options.sessionId, complete, backfilled: true }, stats));
     if (info) {
       info.bytesRead = stats.bytesRead;
       info.from = stats.bytesRead === 0 && (stats.cacheHits ?? 0) > 0 ? 'cache' : 'index'; // `cache` only when the cache answered
