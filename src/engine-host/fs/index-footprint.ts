@@ -5,8 +5,6 @@
 // when all are Latin-1 and two otherwise; a Map or Set is a hash table whose capacity is the next power of two at or
 // above its size (at least four), three slots an entry for a Map and two for a Set, with a bucket per two entries. M3
 // checks these against a heap snapshot (B-16: within a fifth), so a figure found off is corrected here, in one place.
-import type { Skeleton } from './chain-follower';
-
 const pointerCompression = (process.config?.variables as Record<string, unknown> | undefined)?.v8_enable_pointer_compression;
 export const WORD = pointerCompression === true || pointerCompression === 1 || pointerCompression === 'true' ? 4 : 8;
 const align = (bytes: number): number => Math.ceil(bytes / 8) * 8;
@@ -30,13 +28,6 @@ export const mapBytes = (size: number): number => objectBytes(1) + WORD * (5 + c
 export const setBytes = (size: number): number => objectBytes(1) + WORD * (5 + capacity(size) / 2 + capacity(size) * 2);
 export const arrayBytes = (length: number): number => objectBytes(1) + WORD * (2 + length);
 export const bufferBytes = (byteLength: number): number => VIEW_BYTES + byteLength;
-
-// A skeleton's fields, and the strings it alone holds: `type` is a short string V8 internalises when it parses JSON,
-// and `deliveryOwner` and `localTurnUuid` name other rows' uuid strings
-const SKELETON_FIELDS = 27;
-export function skeletonBytes(skeleton: Skeleton): number {
-  return objectBytes(SKELETON_FIELDS) + stringBytes(skeleton.uuid) + stringBytes(skeleton.parentUuid) + stringBytes(skeleton.messageId) + stringBytes(skeleton.sourceToolAssistantUuid) + stringBytes(skeleton.agentId) + stringBytes(skeleton.timestamp);
-}
 
 /**
  * A structure of plain objects, arrays, Maps, Sets, strings and buffers, priced by the figures above: each object once,

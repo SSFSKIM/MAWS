@@ -24,7 +24,7 @@ interface Figures {
   name: string;
   bytes: number;
   report: IndexReport;
-  compacted: IndexReport; // after `compact()`: the doubling slack given back (IX-18)
+  compacted: IndexReport; // after `compact()`: the growth slack of the occurrences and the rows given back (IX-18, M2b)
   formBytes: number;
   sliceBytes: number;
   mappedIds: number;
@@ -37,6 +37,7 @@ async function figures(name: string, bytes: Buffer, sessionId: SessionId, byKind
   const index = follow.transcriptIndex!;
   const report = follow.indexReport()!;
   index.compact();
+  (follow as unknown as { follower: { compact(): void } }).follower.compact(); // the rows' columns too, as a follow going dormant gives them back (M2b)
   const compacted = follow.indexReport()!;
   const stats = index.formStats();
   // Where the kept bytes come from, by event kind: each event encoded again against its row's line, alone
@@ -63,11 +64,11 @@ const per = (bytes: number, count: number): string => (count === 0 ? '-' : (byte
 const pct = (part: number, whole: number): string => (whole === 0 ? '-' : `${((100 * part) / whole).toFixed(1)}%`);
 
 function print(rows: Figures[]): void {
-  const lines = ['name | file B | R | E | r B/row | e B/event (compacted) | literal B/event | dictionaries B | resolver B | index B | index/file | literal share | slices of literal | mapped ids'];
+  const lines = ['name | file B | R | E | r B/row (compacted) | e B/event (compacted) | literal B/event | dictionaries B | resolver B | index B | index/file | literal share | slices of literal | mapped ids'];
   for (const f of rows) {
     const { report } = f;
     lines.push([
-      f.name, f.bytes, report.rows, report.occurrences, per(report.bytes.rows, report.rows), `${per(report.bytes.occurrences, report.occurrences)} (${per(f.compacted.bytes.occurrences, report.occurrences)})`,
+      f.name, f.bytes, report.rows, report.occurrences, `${per(report.bytes.rows, report.rows)} (${per(f.compacted.bytes.rows, report.rows)})`, `${per(report.bytes.occurrences, report.occurrences)} (${per(f.compacted.bytes.occurrences, report.occurrences)})`,
       per(report.bytes.literal, report.occurrences), report.bytes.dictionaries, report.bytes.resolver, total(report), pct(total(report), f.bytes),
       pct(report.bytes.literal, total(report)), pct(f.sliceBytes, report.bytes.literal), f.mappedIds,
     ].join(' | '));
@@ -86,12 +87,14 @@ describe('the index\'s counted figures (U-1, U-4)', () => {
   it('over a small run of the scene\'s generator, the forms keep little and the index is a small part of the file', async () => {
     const generated = loadTranscriptLines({ sessionId: SESSION, cwd: '/work/load', bytes: GUARD_BYTES });
     const scene = await figures('generator (1 MiB)', Buffer.from(`${generated.lines.join('\n')}\n`), SESSION, false);
-    // The form leaves the payload to the line, so what it keeps is a small share of the index; and the index, rows held
-    // as the resolver holds them today (Design §8: the larger term), stays under half the file, the log being about its
-    // size or more (K-15). Compacted, an occurrence costs at most 60 B besides its literal (IX-18's aim is about 45)
+    // The form leaves the payload to the line, so what it keeps is a small share of the index; and the index stays under
+    // half the file, the log being about its size or more (K-15). Compacted, an occurrence costs at most 60 B besides its
+    // literal (IX-18's aim is about 45), and a row, held in columns (M2b, IX-19), at most 128 B (§8 plans about 64; an
+    // object a row was 528)
     expect(scene.report.bytes.literal).toBeLessThan(total(scene.report) / 10);
     expect(total(scene.report)).toBeLessThan(scene.bytes / 2);
     expect(scene.compacted.bytes.occurrences / scene.compacted.occurrences).toBeLessThan(60);
+    expect(scene.compacted.bytes.rows / scene.compacted.rows).toBeLessThan(128);
   });
 
   it.runIf(PRINT)('reads them over 8 MiB of the generator and every recorded transcript', async () => {

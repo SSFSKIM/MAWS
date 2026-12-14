@@ -14,6 +14,7 @@ import type { EventId, MessageUuid } from '@shared/graph/ids';
 import type { TranscriptRecord } from '@shared/wire/transcript';
 import type { DeliveryOrigin, DeliveryRecorder, ResolverFootprint } from './chain-follower';
 import { arrayBytes, bufferBytes, mapBytes, objectBytes, stringBytes } from './index-footprint';
+import { TimeColumn, UuidKeys } from './row-columns';
 import { HistoryLookups } from './history-lookups';
 import { ByteWriter, deepFreeze, derivedId, FormCodec } from './index-form';
 
@@ -82,6 +83,10 @@ export interface TranscriptIndexOptions {
   check?: boolean;
   measureSlices?: boolean; // U-4 (FormCodecOptions)
   deepStringMin?: number; // the matching dial (FormCodecOptions, IX-20)
+  // The numbering of the row uuids, when it is the follower's whose deliveries this index records (M2b): a source row is
+  // then numbered by the follower's own key for it, the index holds no second copy of its uuid, and the keys' bytes are
+  // in the follower's report. Absent, the index numbers them itself.
+  keys?: UuidKeys;
 }
 
 /** A check of the table failed: named by the event's kind and id only (B-17). */
@@ -197,10 +202,18 @@ export class TranscriptIndex implements DeliveryRecorder {
   private readonly extras = new Map<number, Extras>();
   private readonly idMap = new Map<string, number>(); // id → its last position, for ids not derived from their row
   private readonly mappedIds = new Map<number, string>(); // position → id, for the same occurrences
-  // The source rows, numbered in order of their first delivered event
-  private readonly sourceUuid: MessageUuid[] = [];
-  private readonly sourceAt: Array<string | null> = [];
-  private readonly sourceNumber = new Map<string, number>();
+  // The source rows, by their uuids' key numbers (row-columns.ts, M2b: the follower's when it shares them), and the
+  // timestamp each row's record had at its first delivered event. A key is a source once `numbered` says so: a shared
+  // numbering also holds rows that delivered nothing, and parents never read
+  private readonly sources: UuidKeys;
+  private readonly sharedKeys: boolean;
+  private numbered = new Uint8Array(0);
+  private sourceSpan = 0; // the highest source's number, plus one
+  private readonly sourceAt = new TimeColumn();
+  private lastSource = -1; // the source numbered last, and its record's timestamp: what most occurrences' `at` is compared with
+  private lastAt: string | null = null;
+  private lastUuid: string | null = null; // the uuid numbered last, and its number
+  private lastUuidSource = -1;
   private sourceFirst = new Int32Array(256).fill(-1); // the first position of the row's first delivery (g = 1)
   private sourceMessage = new Int32Array(256).fill(-1); // the first position whose message is the row's own uuid
   private readonly laterGroups = new Map<number, number[]>(); // the first position of each later delivery, at g - 2
@@ -214,13 +227,15 @@ export class TranscriptIndex implements DeliveryRecorder {
   private lostCount = 0;
   // The newest window's cron history and an agent's slice, noted at delivery (history-lookups.ts)
   private readonly lookups = new HistoryLookups({
-    row: (uuid) => this.sourceNumber.get(uuid) ?? -1,
+    row: (uuid) => this.sourceNumber(uuid),
     key: (uuid) => this.keys.find(uuid),
     name: (value) => this.names.find(value),
     toolUseIdAt: (p) => (this.cols.toolUseId[p] === NO_TOOL ? null : this.toolUseIdAt(this.cols.toolUseId[p]!)),
   });
 
   constructor(options: TranscriptIndexOptions = {}) {
+    this.sources = options.keys ?? new UuidKeys();
+    this.sharedKeys = options.keys !== undefined;
     this.check = options.check ?? false;
     this.codec = new FormCodec({ measureSlices: options.measureSlices ?? false, ...(options.deepStringMin !== undefined && { deepStringMin: options.deepStringMin }) });
   }
@@ -258,7 +273,8 @@ export class TranscriptIndex implements DeliveryRecorder {
 
     // The id: derived from the row, or kept in the map
     const g = origin?.g ?? 0;
-    const n = source >= 0 && g >= 1 && g <= NARROW ? ordinalOf(event.id, this.sourceUuid[source]!, g) : -1;
+    const own = source >= 0 ? origin!.uuid : null; // the source's uuid (the row's own, numbered `source`)
+    const n = own !== null && g >= 1 && g <= NARROW ? ordinalOf(event.id, own, g) : -1;
     if (n >= 0 && n <= NARROW) {
       cols.g[p] = g;
       cols.n[p] = n;
@@ -274,14 +290,13 @@ export class TranscriptIndex implements DeliveryRecorder {
     }
 
     const extras: Extras = {};
-    if (source >= 0 && fields.at === this.sourceAt[source]) flags |= AT_ROW;
+    if (source >= 0 && (source === this.lastSource ? fields.at === this.lastAt : this.sourceAt.is(source, fields.at))) flags |= AT_ROW;
     else extras.at = fields.at;
     if (fields.seq !== null) extras.seq = fields.seq;
     for (const key of ['agentId', 'parentToolUseId', 'taskId'] as const) {
       const value = fields[key];
       if (value !== null) extras[key] = this.names.id(value);
     }
-    const own = source >= 0 ? this.sourceUuid[source]! : null;
     if (fields.messageUuid !== null && fields.messageUuid === own) flags |= MESSAGE_ROW;
     else if (fields.messageUuid !== null) extras.messageUuid = this.keys.id(fields.messageUuid);
     if (fields.userMessageUuid !== null && fields.userMessageUuid === own) flags |= USER_ROW;
@@ -305,7 +320,7 @@ export class TranscriptIndex implements DeliveryRecorder {
     // A message's first position (the seam, `seek`): messageOf's two fields
     const message = fields.kind === 'turn.started' ? fields.userMessageUuid : fields.messageUuid;
     if (message !== null) {
-      if (source >= 0 && message === this.sourceUuid[source]) {
+      if (source >= 0 && message === own) {
         if (this.sourceMessage[source] === -1) this.sourceMessage[source] = p;
       } else if (!this.messageFirst.has(message)) {
         this.messageFirst.set(message, p);
@@ -328,12 +343,12 @@ export class TranscriptIndex implements DeliveryRecorder {
     const name = (id: number | undefined): string | null => (id === undefined ? null : this.names.values[id]!);
     const key = (id: number | undefined): MessageUuid | null => (id === undefined ? null : (this.keys.values[id]! as MessageUuid));
     const list = (ids: readonly number[] | undefined): readonly MessageUuid[] => (ids === undefined ? NONE : ids.map((id) => this.keys.values[id]! as MessageUuid));
-    const own = source >= 0 ? this.sourceUuid[source]! : null;
+    const own = source >= 0 && flags & (MESSAGE_ROW | USER_ROW) ? this.sources.uuidOf(source) : null;
     return {
       kind: this.kinds.values[cols.kind[p]!] as SessionEvent['kind'],
       id: this.idAt(p),
       seq: extras?.seq ?? null,
-      at: flags & AT_ROW ? this.sourceAt[source]! : extras!.at!,
+      at: flags & AT_ROW ? this.sourceAt.get(source)! : extras!.at!,
       agentId: name(extras?.agentId),
       parentToolUseId: name(extras?.parentToolUseId),
       taskId: name(extras?.taskId),
@@ -365,7 +380,7 @@ export class TranscriptIndex implements DeliveryRecorder {
   idAt(p: number): EventId {
     this.within(p);
     if (this.cols.flags[p]! & ID_MAPPED) return this.mappedIds.get(p)! as EventId;
-    return derivedId(this.sourceUuid[this.cols.source[p]!]!, this.cols.g[p]!, this.cols.n[p]!) as EventId;
+    return derivedId(this.sources.uuidOf(this.cols.source[p]!), this.cols.g[p]!, this.cols.n[p]!) as EventId;
   }
 
   /** The position of `id`, its last occurrence's as the log's position map answers, or undefined when the index holds none (UNKNOWN_CURSOR). */
@@ -374,8 +389,8 @@ export class TranscriptIndex implements DeliveryRecorder {
     if (mapped !== undefined) return mapped;
     let found: number | undefined;
     for (const { base, g, n } of idDerivations(id)) {
-      const source = this.sourceNumber.get(base);
-      if (source === undefined) continue;
+      const source = this.sourceNumber(base);
+      if (source < 0) continue;
       const start = g === 1 ? this.sourceFirst[source]! : this.laterGroups.get(source)?.[g - 2];
       if (start === undefined || start < 0) continue;
       const cols = this.cols;
@@ -388,8 +403,8 @@ export class TranscriptIndex implements DeliveryRecorder {
 
   /** The first position whose message (messageOf: a turn's prompt, or an event's `messageUuid`) is `uuid`, or -1. */
   firstMessage(uuid: string): number {
-    const source = this.sourceNumber.get(uuid);
-    const own = source === undefined ? -1 : this.sourceMessage[source]!;
+    const source = this.sourceNumber(uuid);
+    const own = source < 0 ? -1 : this.sourceMessage[source]!;
     const other = this.messageFirst.get(uuid) ?? -1;
     return own === -1 ? other : other === -1 ? own : Math.min(own, other);
   }
@@ -398,7 +413,7 @@ export class TranscriptIndex implements DeliveryRecorder {
   sourceOf(p: number): MessageUuid | null {
     this.within(p);
     const source = this.cols.source[p]!;
-    return source < 0 ? null : this.sourceUuid[source]!;
+    return source < 0 ? null : this.sources.uuidOf(source);
   }
 
   /** The event at `p`, materialised from its form and `record`, the parse of its source row's bytes (null for one with none): B-1's two inputs. */
@@ -442,12 +457,12 @@ export class TranscriptIndex implements DeliveryRecorder {
    * judged against the rows they were encoded from.
    */
   reloaded(same: (uuid: MessageUuid) => boolean): void {
-    const sources = this.sourceUuid.length;
+    const sources = this.sourceSpan;
     if (sources === 0) return;
     const gone = new Uint8Array(sources);
     let any = false;
     for (let s = 0; s < sources; s++) {
-      if (same(this.sourceUuid[s]!)) continue;
+      if (this.numbered[s] === 0 || same(this.sources.uuidOf(s))) continue;
       gone[s] = 1;
       any = true;
     }
@@ -482,7 +497,10 @@ export class TranscriptIndex implements DeliveryRecorder {
    * from its exact size on the next event.
    */
   compact(): void {
-    const sources = this.sourceUuid.length;
+    const sources = this.sourceSpan;
+    if (!this.sharedKeys) this.sources.compact();
+    this.sourceAt.compact(sources);
+    if (this.numbered.length > sources) this.numbered = this.numbered.slice(0, sources);
     if (this.cols.kind.length > this.count) this.cols = columns(this.count, this.cols, this.count);
     this.arena.trim();
     this.idArena.trim();
@@ -511,8 +529,9 @@ export class TranscriptIndex implements DeliveryRecorder {
     occurrences += this.lookups.bytes(); // the cron history's and the agents' lookups
     let laterGroups = mapBytes(this.laterGroups.size);
     for (const list of this.laterGroups.values()) laterGroups += arrayBytes(list.length);
-    // The source table's uuid and timestamp strings are the rows' own (the skeletons hold the same strings)
-    const sources = arrayBytes(this.sourceUuid.length) * 2 + mapBytes(this.sourceNumber.size) + bufferBytes(this.sourceFirst.byteLength) + bufferBytes(this.sourceMessage.byteLength) + laterGroups;
+    // The source table: its uuids (the follower's report holds them when shared) and timestamps in columns
+    // (row-columns.ts), exact, and each row's first positions
+    const sources = (this.sharedKeys ? 0 : this.sources.bytes()) + this.sourceAt.bytes() + bufferBytes(this.numbered.byteLength) + bufferBytes(this.sourceFirst.byteLength) + bufferBytes(this.sourceMessage.byteLength) + laterGroups;
     const codec = this.codec.dictionaries();
     // the keys of the id map and of messageFirst, one sum, counted here
     let dictionaries = this.kinds.bytes() + this.names.bytes() + mapBytes(this.idMap.size) + mapBytes(this.mappedIds.size) + this.keyStrings;
@@ -540,16 +559,32 @@ export class TranscriptIndex implements DeliveryRecorder {
 
   // The row's number, numbering it when it is first met
   private sourceNumberOf(uuid: MessageUuid, record: TranscriptRecord): number {
-    let source = this.sourceNumber.get(uuid);
-    if (source === undefined) {
-      source = this.sourceUuid.length;
-      this.sourceUuid.push(uuid);
-      this.sourceAt.push(typeof record.timestamp === 'string' ? record.timestamp : null);
-      this.sourceNumber.set(uuid, source);
+    if (uuid === this.lastUuid) return this.lastUuidSource; // one row's events come together
+    const source = this.sources.intern(uuid);
+    this.lastUuid = uuid;
+    this.lastUuidSource = source;
+    if (source >= this.numbered.length || this.numbered[source] === 0) {
+      const at = typeof record.timestamp === 'string' ? record.timestamp : null;
+      if (source >= this.numbered.length) {
+        const grown = new Uint8Array(Math.max(source + 1, Math.ceil(this.numbered.length * 1.5), 256));
+        grown.set(this.numbered);
+        this.numbered = grown;
+      }
+      this.numbered[source] = 1;
+      this.sourceSpan = Math.max(this.sourceSpan, source + 1);
+      this.sourceAt.set(source, at);
+      this.lastSource = source;
+      this.lastAt = at;
       this.sourceFirst = growInt32(this.sourceFirst, source + 1);
       this.sourceMessage = growInt32(this.sourceMessage, source + 1);
     }
     return source;
+  }
+
+  // The number of the source row whose uuid this is, or -1 (a key of the shared numbering that is no source is -1)
+  private sourceNumber(uuid: string): number {
+    const source = this.sources.find(uuid);
+    return source >= 0 && source < this.sourceSpan && this.numbered[source] === 1 ? source : -1;
   }
 
   private noteGroup(source: number, g: number, p: number): void {

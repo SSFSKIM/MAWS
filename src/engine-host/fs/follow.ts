@@ -21,6 +21,7 @@ import { ChainFollower, type ChainFollowerOptions, type DeliveryOrigin, type Fil
 import { agentSliceOf, messageOf, notThrough, pageOf, placeAnswer, placeSeam, SEAM, SEAM_READING, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
 import { IndexPages, NOT_READY, RowReadError, type ReadStats } from './index-pages';
 import type { PageCache } from './page-cache';
+import { UuidKeys } from './row-columns';
 import { isMissing } from './sidecars';
 import { TranscriptIndex, type IndexReport, type TranscriptIndexOptions } from './transcript-index';
 
@@ -190,7 +191,9 @@ export class Follow {
     this.appSessionId = options.appSessionId;
     this.agentId = options.agent?.agentId ?? null;
     this.budget = options.window ?? HISTORY_WINDOW_BUDGET;
-    this.index = options.index ? new TranscriptIndex(options.index === true ? {} : options.index) : null;
+    // M2b: the index numbers its source rows by the follower's own keys for their uuids, so each uuid is held once
+    const keys = options.index ? new UuidKeys() : undefined;
+    this.index = options.index ? new TranscriptIndex({ ...(options.index === true ? {} : options.index), keys }) : null;
     this.logged = this.index === null || options.shadow !== undefined || !options.quiet;
     this.cache = this.index === null ? null : (options.cache ?? null);
     this.cacheId = this.cache?.newFollow() ?? 0;
@@ -238,6 +241,7 @@ export class Follow {
         // through this follow, so a stop lets the index go
         ...(this.index && { index: { add: (event, origin) => this.record(event, origin), endBatch: () => this.guarded((index) => index.endBatch()), reloaded: (same) => this.repointed(same) } }),
         ...(!this.logged && { keepDelivered: false }), // M2: no second list of every event (K-2) beside an index
+        ...(keys && { keys }),
         reloaded: (reload) => {
           if (this.restState !== 'waking') this.options.onRebuild?.(reload); // a wake's own reload is named by the wake
         },
@@ -282,6 +286,7 @@ export class Follow {
     this.restState = 'dormant';
     this.dormantEnd = index.occurrences;
     index.compact();
+    this.follower.compact(); // the rows' columns too (M2b): a dormant index holds what it reports and no more
     this.cache?.dropFollow(this.cacheId);
     return true;
   }
