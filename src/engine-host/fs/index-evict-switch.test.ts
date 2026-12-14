@@ -55,7 +55,7 @@ describe('the index eviction seam (test launches only)', () => {
     const evict = vi.spyOn(service, 'evictDormant');
     probe.registered.get(INDEX_EVICT_REQUEST)!('app-seam');
     probe.registered.get(INDEX_EVICT_REQUEST)!('');
-    expect(evict.mock.calls).toEqual([['app-seam'], [null]]); // a session named, or every dormant one
+    expect(evict.mock.calls).toEqual([['app-seam']]); // a session named; an empty request (a file read before its write) drops nothing
     service.stop();
     expect(probe.registered.has(INDEX_EVICT_REQUEST)).toBe(false);
   });

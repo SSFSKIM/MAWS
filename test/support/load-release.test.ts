@@ -1,10 +1,13 @@
 // test/support/load-release.ts (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M12's Mac diagnostic): what
 // the follow-release diagnostic reads from the engine host's probe lines (its reads, releases and read-throughs), the
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
 import { INDEX_EVICT_REQUEST } from '../../src/engine-host/fs/service';
-import { evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
+import { evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -38,6 +41,17 @@ describe("the engine host's release entries", () => {
     expect(indexEvictEnv(false)).toEqual({});
     expect(indexEvictEnv(true)).toEqual({ MAWS_E2E_INDEX_EVICT: '1' });
     expect(INDEX_EVICT_REQUEST_FILE).toBe(`${INDEX_EVICT_REQUEST}-request-engine-host`);
+  });
+
+  test('a request file appears whole under its own name, leaving nothing else behind', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'load-release-'));
+    try {
+      writeRequest(dir, INDEX_EVICT_REQUEST_FILE, 'app-300');
+      expect(readdirSync(dir)).toEqual([INDEX_EVICT_REQUEST_FILE]);
+      expect(readFileSync(join(dir, INDEX_EVICT_REQUEST_FILE), 'utf8')).toBe('app-300');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("a dormant follow stopped because its session left interest is not the switch's release", () => {

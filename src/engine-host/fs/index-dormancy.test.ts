@@ -377,13 +377,6 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       await expect.poll(() => restOf(fs, APP), { timeout: 2_000, interval: 10 }).toBe('awake');
       await historyOf(fs, APP).started;
       expect((readProbe()!.fields.backfills as { session: string; at: number }[]).filter((b) => b.at >= shownAt).map((b) => b.session)).toEqual([APP]);
-      // with no session named, every dormant one goes
-      interest.hide(APP);
-      interest.hide(OTHER_APP);
-      await dormant(fs, APP);
-      await dormant(fs, OTHER_APP);
-      expect(fs.evictDormant(null)).toBe(2);
-      expect([restOf(fs, APP), restOf(fs, OTHER_APP)]).toEqual(['none', 'none']);
     });
 
     it('a page request marks its dormant follow waking before any await, so a budget pass between the request and its wake drops nothing', async () => {

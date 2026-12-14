@@ -5,6 +5,8 @@
 // The transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, §10): each live index's report on
 // the engine host's line (`indexes`), and the report of the index a release let go (`releases[].kept`).
 // Only names, session tags of the test launch, times and sizes: nothing a transcript holds (DL-12).
+import { renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { HeapOwner } from '../../scripts/heap-owners.mjs';
 import type { Sample } from './load';
 
@@ -352,6 +354,15 @@ export function indexEvictEnv(on: boolean | undefined): Record<string, string> {
   return on === true ? { MAWS_E2E_INDEX_EVICT: '1' } : {};
 }
 export const INDEX_EVICT_REQUEST_FILE = 'index-evict-request-engine-host';
+/**
+ * A probe request file put in place whole: written beside it under a name no probe reads, then renamed onto its own, so a
+ * probe period never reads it between its open and its write (an empty request).
+ */
+export function writeRequest(dir: string, name: string, text: string): void {
+  const partial = join(dir, `.${name}.partial`);
+  writeFileSync(partial, text);
+  renameSync(partial, join(dir, name));
+}
 
 /** The session's eviction at or after a moment (`evictions`, the engine host's only), with the host's pid; null for none. */
 export function evictedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; bytes: number; pid: number } | null {

@@ -827,17 +827,17 @@ export class FsService {
   }
 
   /**
-   * The eviction seam (IX-24, `indexEvictSeamOf`): the dormant history index of `appSessionId` (each dormant one, for
-   * null) dropped through the budget's own eviction, as if the budget had passed: counted, logged in `evictions`, its
+   * The eviction seam (IX-24, `indexEvictSeamOf`): the dormant history index of `appSessionId` dropped through the
+   * budget's own eviction, as if the budget had passed: counted, logged in `evictions`, its
    * follow stopped as a release stops one, so the next show reads the transcript again and the diagnostics call that a
    * rebuild caused by eviction. A follow that is not dormant is never dropped, as the budget never drops one. Answers
    * how many it dropped.
    */
-  evictDormant(appSessionId: string | null): number {
+  evictDormant(appSessionId: string): number {
     let dropped = 0;
     for (const [key, entry] of [...this.follows]) {
       if (!entry.quiet || entry.agentId !== null || entry.follow.rest !== 'dormant') continue;
-      if (appSessionId !== null && entry.follow.appSessionId !== appSessionId) continue;
+      if (entry.follow.appSessionId !== appSessionId) continue;
       const report = entry.follow.indexReport();
       if (report === null) continue;
       this.evict(key, entry, bytesOf(report.bytes), 'by the test seam');

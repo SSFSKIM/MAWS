@@ -12,9 +12,7 @@
 // spec does) and writes only counts and names.
 import { expect, type Page } from '@playwright/test';
 import { probeDelta, type LoadConfig } from '../../test/support/load';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { evictedAfter, followingAfter, INDEX_EVICT_REQUEST_FILE, readyAfter, releasedAfter, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
+import { evictedAfter, followingAfter, INDEX_EVICT_REQUEST_FILE, readyAfter, releasedAfter, writeRequest, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
 import { DIAG_FOLLOW_RELEASE_MS, buildLoad, launchScene, type Scene, type SceneSession } from './load-scene';
 import type { LoadPages } from './load-pages';
 import { probeLines } from './load-scratch';
@@ -143,7 +141,7 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   let evicted: ShadowReading['evicted'] = { dormant: again.kept?.dormant ?? null, evictedBytes: null, back: null, olderPages: 0 };
   if (again.kept?.dormant === true) {
     const askedAt = Date.now();
-    writeFileSync(join(scene.probeDir, INDEX_EVICT_REQUEST_FILE), longest.id);
+    writeRequest(scene.probeDir, INDEX_EVICT_REQUEST_FILE, longest.id);
     const dropped = await until(() => evictedAfter(hostLines(), longest.id, askedAt - SEC), 30 * SEC, 'the dormant index was not dropped within 30 s of the eviction request');
     await sleep(dropped.at + SHADOW_EVICTION_QUIET_MS - Date.now());
     const backAt = Date.now();
