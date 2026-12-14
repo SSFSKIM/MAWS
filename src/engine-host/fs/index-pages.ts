@@ -71,6 +71,8 @@ interface Reading {
   epoch: number;
   moved: boolean;
   parses: Map<MessageUuid, TranscriptRecord>;
+  wanted: number; // the bytes of the rows the answer has asked to read
+  gaps: number; // and of what lay between them that its reads took too (`readRows`)
 }
 
 // Placement met an occurrence whose size it needs and the index has not measured
@@ -78,7 +80,9 @@ class SizeNeeded {
   constructor(readonly index: number) {}
 }
 
-// Reads are joined across gaps up to this, and each is at most READ_MAX (one row longer than that is read alone)
+// Reads are joined across gaps up to this, and each is at most READ_MAX (one row longer than that is read alone). An
+// answer's reads take at most as many bytes of gaps as it wants of rows, or READ_GAP when that is more, so a window of
+// small rows each between large skipped records reads its rows and not the records (the panel's scalpel-4#2)
 const READ_GAP = 64 * 1024;
 const READ_MAX = 8 * 1024 * 1024;
 // What an event's JSON may hold beyond its row's bytes and its form's: its keys and punctuation. Over every recorded
@@ -123,7 +127,7 @@ export class IndexPages {
     // The rows' reading the answer is placed against (§6): a reload that swaps them during the answer (a read of the old
     // file that still passed B-8, or one that failed on the new rows) moves the epoch and the lost set with it, so the
     // answer is placed again at the same count against the rows as they are then, once; a second move is not ready
-    const reading: Reading = { epoch: this.source.epoch(), moved: false, parses: new Map() };
+    const reading: Reading = { epoch: this.source.epoch(), moved: false, parses: new Map(), wanted: 0, gaps: 0 };
     return (async () => {
       for (let placed = first; ; placed = place(request)) {
         const page = await this.realise(request, placed, place, count, options, memo, stats, reading);
@@ -293,7 +297,7 @@ export class IndexPages {
     if (bySource.size === 0) return true;
     const unread = [...bySource.keys()].filter((uuid) => !reading.parses.has(uuid));
     if (unread.length > 0) {
-      const records = await this.readRows(unread, stats);
+      const records = await this.readRows(unread, stats, reading);
       if (this.source.reloading()) return NOT_READY;
       if (this.source.epoch() !== epoch) return this.moved(reading); // read on the old rows, or failed on the new ones
       if (records === null) {
@@ -322,12 +326,13 @@ export class IndexPages {
 
   // The rows' parses, each read again by its range in the reading the follower holds now and checked (B-8): its
   // recorded length, a parse, its uuid and its fingerprint. Null when any fails (no value is taken from that read).
-  private async readRows(uuids: readonly MessageUuid[], stats: ReadStats): Promise<Map<MessageUuid, TranscriptRecord> | null> {
+  private async readRows(uuids: readonly MessageUuid[], stats: ReadStats, reading: Reading): Promise<Map<MessageUuid, TranscriptRecord> | null> {
     const rows: Array<{ uuid: MessageUuid; place: RowPlace }> = [];
     for (const uuid of uuids) {
       const place = this.source.rowOf(uuid);
       if (place === undefined) return null;
       rows.push({ uuid, place });
+      reading.wanted += place.length;
     }
     rows.sort((a, b) => a.place.offset - b.place.offset);
     const records = new Map<MessageUuid, TranscriptRecord>();
@@ -336,9 +341,11 @@ export class IndexPages {
       const start = rows[i]!.place.offset;
       let end = start + rows[i]!.place.length;
       let j = i + 1;
-      while (j < rows.length && rows[j]!.place.offset - end <= READ_GAP && rows[j]!.place.offset + rows[j]!.place.length - start <= READ_MAX) {
+      for (; j < rows.length; j++) {
+        const gap = Math.max(0, rows[j]!.place.offset - end);
+        if (gap > READ_GAP || rows[j]!.place.offset + rows[j]!.place.length - start > READ_MAX || reading.gaps + gap > Math.max(READ_GAP, reading.wanted)) break;
+        reading.gaps += gap;
         end = Math.max(end, rows[j]!.place.offset + rows[j]!.place.length);
-        j += 1;
       }
       const bytes = await this.source.reader.read(start, end - start).catch((error: unknown) => {
         throw new RowReadError(error);

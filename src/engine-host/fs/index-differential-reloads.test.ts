@@ -13,7 +13,7 @@ import { SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support
 import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { parseLine, type ReloadCause, type RowPlace } from './chain-follower';
-import { Follow } from './follow';
+import { Follow, type AnswerInfo } from './follow';
 import { messageOf, placeAnswer, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
 import { NOT_READY, type IndexPages } from './index-pages';
 import type { TranscriptIndex } from './transcript-index';
@@ -575,6 +575,41 @@ it('a row of many small events is read once an answer, however many sizing steps
     expect(page).not.toBeNull();
     const reads = reader.ranges.slice(from);
     for (const row of rows) expect(reads.filter((read) => read.offset <= row.offset && read.offset + read.length >= row.offset + row.length).length).toBeLessThanOrEqual(1);
+  }
+  follow.stop();
+});
+
+// The panel's scalpel-4#2: a page's rows are read in few reads, joined across the skipped records between them, but what a
+// page reads of those gaps is bounded by what it wants: a window of small rows each between large skipped records (an
+// API request's record) reads its rows, not the records around them
+it("a page of small rows between large skipped records reads its rows, not the gaps' bytes", async () => {
+  const gap = JSON.stringify({ type: 'api-request', data: 'g'.repeat(48 * 1024) });
+  const lines: string[] = [];
+  let parent: string | null = null;
+  let n = 0;
+  for (let turn = 1; turn <= 30; turn++) {
+    const u = `u${turn}`;
+    const a = `a${turn}`;
+    lines.push(userRow(u, parent, (n += 1), `prompt ${turn}`), gap);
+    lines.push(assistantRow(a, u, (n += 1), [{ type: 'text', text: `reply ${turn}` }]), gap);
+    lines.push(durationRow(`d${turn}`, a, (n += 1)), gap);
+    parent = `d${turn}`;
+  }
+  const reader = new MemoryFileReader(joinLines(lines));
+  const follow = new Follow({ appSessionId: 'app-sparse' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: GEN_SESSION, window: LONG_WINDOW });
+  await follow.started;
+  const follower = (follow as unknown as { follower: { rowOf(uuid: MessageUuid): RowPlace | undefined } }).follower;
+  const rowBytes = Array.from({ length: 30 }, (_, i) => [`u${i + 1}`, `a${i + 1}`, `d${i + 1}`].reduce((sum, uuid) => sum + follower.rowOf(uuid as MessageUuid)!.length, 0)).reduce((a, b) => a + b, 0);
+  let before: EventId | undefined;
+  for (let k = 0; k < 4; k++) {
+    const info: AnswerInfo = { bytesRead: 0, from: 'index', waited: false };
+    const page = await follow.snapshot(before === undefined ? {} : { before }, info);
+    expect(page.events.length).toBeGreaterThan(0);
+    // at most the rows it wants and as many bytes of gaps again, or one READ_GAP: here under the bytes of every row in the
+    // transcript twice over and that gap, where joining every pair of its rows took 48 KiB a row
+    expect(info.bytesRead).toBeLessThanOrEqual(2 * rowBytes + 64 * 1024);
+    before = page.earlier;
+    if (before === undefined) break;
   }
   follow.stop();
 });
