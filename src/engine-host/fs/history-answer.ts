@@ -123,6 +123,28 @@ export function placeAnswer(view: HistoryView, request: HistoryRequest, context:
 }
 
 /**
+ * The rule for an index's lost occurrences (the transcript index's spec, B-9), for a page before a cursor: a window whose
+ * every event a reload lost, with older history before it, would be a complete page holding nothing and naming a cursor,
+ * which a reader takes for a page still being read. Its answer is the window before it instead, placed as a page before
+ * its `earlier` (exclusive, whole turns, within the budgets, with its own `earlier`), and so on back to a window that
+ * keeps an event or ends the history. The request for that window, or null when `placed` stands. The index and the
+ * oracle cut under the rule both walk it, so their answers compare as before.
+ */
+export function pastLost(request: HistoryRequest, placed: PlacedAnswer, lostAt: (index: number) => boolean): HistoryRequest | null {
+  if ((request.before ?? null) === null || request.agentId || placed.earlier === undefined || placed.exit !== null || placed.omitted !== undefined) return null;
+  if (placed.shown.length === 0 || placed.crons.length > 0 || !placed.shown.every(lostAt)) return null;
+  return { ...request, before: placed.earlier };
+}
+
+/**
+ * The answer a walk past lost windows (`pastLost`) ends at. A jump whose message stood in a window passed over finds it
+ * nowhere now: its page says so (`absent`) rather than where the message's lost events stand.
+ */
+export function pastLostAnswer(placed: PlacedAnswer, passedSought: boolean): PlacedAnswer {
+  return passedSought && placed.sought !== undefined ? { ...placed, sought: { at: 'absent', behind: 0 } } : placed;
+}
+
+/**
  * The page a placed answer comes to, given its events (`placed.shown`'s, less those an index lost) and its cron
  * history's: the envelope's keys in one order, so two answers that hold the same compare as the same JSON text.
  */

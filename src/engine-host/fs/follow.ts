@@ -18,7 +18,7 @@ import { HostCommandError, type HostEmit } from '@shared/host/runtime';
 import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
 import { ChainFollower, type ChainFollowerOptions, type DeliveryOrigin, type FileReader, type FollowState, type LastWord, type OwedCall, type ReloadReport, type WakeReport } from './chain-follower';
-import { agentSliceOf, messageOf, notThrough, pageOf, placeAnswer, placeSeam, SEAM, SEAM_READING, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
+import { agentSliceOf, messageOf, notThrough, pageOf, pastLost, pastLostAnswer, placeAnswer, placeSeam, SEAM, SEAM_READING, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
 import { IndexPages, NOT_READY, RowReadError, type ReadStats } from './index-pages';
 import type { PageCache } from './page-cache';
 import { UuidKeys } from './row-columns';
@@ -510,6 +510,9 @@ export class Follow {
     }
     const stats: ReadStats = { bytesRead: 0 };
     const page = await this.answering(index, () => this.pagesOf(index).answer(request, count, { budget: this.budget, sessionId: this.options.sessionId, complete, backfilled: true }, stats));
+    // a follow stopped meanwhile (a rebind, a release, an unfollow), or whose index was let go, holds none of what was
+    // read: the page is another follow's history now, and answered as a stopped follow answers (the panel's gap-sweep#1)
+    if (this.stopped || this.index !== index) return notThrough(request.before ?? null);
     if (info) {
       info.bytesRead = stats.bytesRead;
       info.from = stats.bytesRead === 0 && (stats.cacheHits ?? 0) > 0 ? 'cache' : 'index'; // `cache` only when the cache answered
@@ -615,11 +618,21 @@ export class Follow {
   }
 
   // The answer from the log as it stood at `cut` events; with `lost`, under the rule for an index's lost occurrences
-  // (B-9: cut over all of them with the index's kept sizes for the lost, which are then left out), the answer the
-  // index's is compared with
+  // (B-9: cut over all of them with the index's kept sizes for the lost, which are then left out, and a page before a
+  // cursor that would keep none of its events is the window before it, `pastLost`), the answer the index's is compared with
   private logAnswer(request: HistoryRequest, cut: number, complete: boolean, lost: TranscriptIndex | null): HistoryPage {
     if (!this.backfilled) return notThrough(request.before ?? null);
-    const placed = placeAnswer(this.logView(cut, lost), request, { budget: this.budget, sessionId: this.options.sessionId, complete });
+    const view = this.logView(cut, lost);
+    const context = { budget: this.budget, sessionId: this.options.sessionId, complete };
+    let placed = placeAnswer(view, request, context);
+    let passedSought = false;
+    if (lost !== null) {
+      for (let next = pastLost(request, placed, (p) => lost.lostAt(p)); next !== null; next = pastLost(next, placed, (p) => lost.lostAt(p))) {
+        passedSought ||= placed.sought?.at === 'page';
+        placed = placeAnswer(view, next, context);
+      }
+    }
+    placed = pastLostAnswer(placed, passedSought);
     const take = (positions: number[]) => (lost === null ? positions : positions.filter((p) => !lost.lostAt(p))).map((p) => this.delivered[p]!);
     return pageOf(placed, take(placed.shown), take(placed.crons));
   }

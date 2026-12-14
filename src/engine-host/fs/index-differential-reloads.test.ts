@@ -345,6 +345,97 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     });
     expect(result).toMatchObject({ diffs: 0, notReady: 0 });
   });
+
+  // the panel's scalpel-3#2: a page before a cursor whose every event a reload lost, with older history left, would be a
+  // complete page with no events and a cursor, which the renderer's pager reads as still reading and refuses. Under the
+  // rule for the lost it is the next window back that keeps events, with that window's cursor, on the index and the
+  // oracle alike
+  it('a window whose every row is gone after a reload: the page before its cursor is the next window back with events', async () => {
+    const result = await compared(async () => {
+      const reader = new MemoryFileReader(LONG);
+      const follow = await startOn(LONG, reader);
+      const index = follow.transcriptIndex!;
+      // the newest page whose events all name rows, with older history before it
+      let page = await follow.snapshot();
+      let cursor: EventId | null = null;
+      let rows: string[] = [];
+      while (page.earlier !== undefined && cursor === null) {
+        const before = page.earlier;
+        page = await follow.snapshot({ before });
+        const sources = page.events.map((event) => index.sourceOf(index.position(event.id)!));
+        if (page.earlier !== undefined && page.events.length > 0 && sources.every((uuid) => uuid !== null)) {
+          cursor = before;
+          rows = [...new Set(sources as string[])];
+        }
+      }
+      expect(cursor).not.toBeNull();
+      reader.replace(withoutUuid(LONG, rows));
+      await follow.poke();
+      expect(follow.state).toBe('following');
+      await follow.snapshot({ before: cursor! }); // the log's, which still holds them, against the index's under the rule
+      const after = (await follow.indexSnapshot({ before: cursor! }))!;
+      expect(after.events.length).toBeGreaterThan(0); // never a complete empty page with a cursor
+      expect(after.events.every((event) => !rows.includes(index.sourceOf(index.position(event.id)!) ?? ''))).toBe(true);
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0 });
+  });
+
+  // the panel's scalpel-3#1: a page whose rows were read from the old file (a handle opened before a replacement) passes
+  // B-8, but a reload ran meanwhile and lost some of its occurrences. The read is placed again at the same count against
+  // the rows as they are now, and no size is kept for an occurrence first measured after its loss (B-6)
+  it('a page read on an old handle across a replacement: placed again at its count, and no first size kept for the lost', async () => {
+    let holding = false;
+    const held: Array<() => void> = [];
+    const inner = new MemoryFileReader(LONG);
+    const reader = {
+      get path() {
+        return inner.path;
+      },
+      stat: () => inner.stat(),
+      read: async (offset: number, length: number) => {
+        const bytes = await inner.read(offset, length); // the old file's bytes, as an open handle on it reads them
+        if (holding) await new Promise<void>((resolve) => held.push(resolve));
+        return bytes;
+      },
+    };
+    const follow = await startOn(LONG, reader as unknown as MemoryFileReader, 'newest', true);
+    const index = follow.transcriptIndex!;
+    const at = Math.floor(follow.log.length * 0.6);
+    const request = { before: follow.log[at]!.id };
+    const lostRow = index.sourceOf(at - 1)!; // in the window before the cursor, its size not measured yet
+    expect(index.sizesAt(at - 1)).toBeUndefined();
+    const measuredBefore = measured(follow);
+    holding = true;
+    const asked = follow.indexSnapshot(request);
+    await until(() => held.length > 0);
+    inner.replace(withoutUuid(LONG, [lostRow]));
+    holding = false;
+    await follow.poke(); // the reload loses the row's occurrences while the page's read is held
+    expect(index.lostAt(at - 1)).toBe(true);
+    for (const resolve of held.splice(0)) resolve();
+    const page = await asked;
+    for (let p = 0; p < index.occurrences; p++) if (index.lostAt(p) && !measuredBefore.has(p)) expect(index.sizesAt(p)).toBeUndefined();
+    expect(page).toEqual(await follow.indexSnapshot(request)); // as asked now, at the same count
+    follow.stop();
+  });
+
+  // the panel's gap-sweep#1: a page whose rows were read while its follow was stopped (a rebind, a release) is not served
+  it('a page whose read was held while its follow was stopped is not served', async () => {
+    const reader = new TestReader(LONG);
+    const follow = new Follow({ appSessionId: 'app-stopped' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: LONG_SESSION, window: LONG_WINDOW });
+    await follow.started;
+    const newest = await follow.snapshot();
+    const request = { before: newest.earlier! };
+    expect((await follow.snapshot(request)).events.length).toBeGreaterThan(0); // its sizes measured: the next read is its rows' alone
+    reader.hold();
+    const asked = follow.snapshot(request);
+    await until(() => reader.waiting > 0);
+    follow.stop();
+    reader.release();
+    expect(await asked).toEqual({ events: [], complete: false, earlier: request.before });
+  });
 });
 
 withAndWithoutCache('what a read reads (acceptance 2: no read begins below the lowest row its placement names)', () => {

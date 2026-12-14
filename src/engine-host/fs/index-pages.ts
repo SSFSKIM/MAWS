@@ -25,7 +25,7 @@ import { HostCommandError } from '@shared/host/runtime';
 import { count as countProbe } from '@shared/perf/counters';
 import type { TranscriptRecord } from '@shared/wire/transcript';
 import { lineFingerprint, parseLine, type FileReader, type RowPlace } from './chain-follower';
-import { notThrough, pageOf, placeAnswer, placeSeam, type HistoryPage, type HistoryRequest, type HistoryView, type PlacedAnswer } from './history-answer';
+import { notThrough, pageOf, pastLost, pastLostAnswer, placeAnswer, placeSeam, type HistoryPage, type HistoryRequest, type HistoryView, type PlacedAnswer } from './history-answer';
 import type { TranscriptIndex } from './transcript-index';
 
 /** An answer the index cannot give yet (B-12): a reload is running, or one moved the rows twice under a read. */
@@ -61,6 +61,15 @@ export class RowReadError extends Error {
   }
 }
 
+// An answer's rows moved under it (a reload swapped them): it is placed again against the new ones
+const MOVED = Symbol('moved');
+
+// The reading of the rows an answer is placed against: its epoch, and whether it has moved once already
+interface Reading {
+  epoch: number;
+  moved: boolean;
+}
+
 // Placement met an occurrence whose size it needs and the index has not measured
 class SizeNeeded {
   constructor(readonly index: number) {}
@@ -94,9 +103,9 @@ export class IndexPages {
     if (this.source.reloading()) return Promise.resolve(NOT_READY);
     const view = this.view(count);
     const memo = new Map<number, SessionEvent>();
-    const place = (): PlacedAnswer | SizeNeeded => {
+    const place = (asked: HistoryRequest): PlacedAnswer | SizeNeeded => {
       try {
-        return placeAnswer(view, request, options);
+        return placeAnswer(view, asked, options);
       } catch (error) {
         if (error instanceof SizeNeeded) return error;
         throw error;
@@ -104,21 +113,48 @@ export class IndexPages {
     };
     let first: PlacedAnswer | SizeNeeded;
     try {
-      first = place(); // synchronous: the cut is taken now
+      first = place(request); // synchronous: the cut is taken now
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error))); // an unknown cursor, as the log refuses it
     }
+    // The rows' reading the answer is placed against (§6): a reload that swaps them during the answer (a read of the old
+    // file that still passed B-8, or one that failed on the new rows) moves the epoch and the lost set with it, so the
+    // answer is placed again at the same count against the rows as they are then, once; a second move is not ready
+    const reading: Reading = { epoch: this.source.epoch(), moved: false };
     return (async () => {
-      let placed = first;
-      while (placed instanceof SizeNeeded) {
-        if (!(await this.measure(this.step(request, count, options, placed.index), memo, stats))) return NOT_READY;
-        placed = place();
+      for (let placed = first; ; placed = place(request)) {
+        const page = await this.realise(request, placed, place, count, options, memo, stats, reading);
+        if (page !== MOVED) return page;
       }
-      const wanted = [...placed.shown, ...placed.crons];
-      if (!(await this.materialise(wanted, memo, stats))) return NOT_READY;
-      const take = (positions: number[]) => positions.filter((p) => !this.source.index.lostAt(p)).map((p) => memo.get(p)!);
-      return pageOf(placed, take(placed.shown), take(placed.crons));
     })();
+  }
+
+  // An answer placed and realised: each size placement needs and the index has not measured is measured (B-6), a window
+  // whose every event is lost is passed for the one before it (`pastLost`), and its events are materialised. MOVED when a
+  // reload swapped the rows meanwhile, for the caller to place it again.
+  private async realise(request: HistoryRequest, first: PlacedAnswer | SizeNeeded, place: (asked: HistoryRequest) => PlacedAnswer | SizeNeeded, count: number, options: IndexAnswerOptions, memo: Map<number, SessionEvent>, stats: ReadStats, reading: Reading): Promise<HistoryPage | NotReady | typeof MOVED> {
+    const lostAt = (p: number) => this.source.index.lostAt(p);
+    let asked = request;
+    let placed = first;
+    let passedSought = false;
+    for (;;) {
+      while (placed instanceof SizeNeeded) {
+        const measured = await this.measure(this.step(asked, count, options, placed.index), memo, stats, reading);
+        if (measured !== true) return measured;
+        placed = place(asked);
+      }
+      const next = pastLost(asked, placed, lostAt);
+      if (next === null) break;
+      passedSought ||= placed.sought?.at === 'page';
+      asked = next;
+      placed = place(asked);
+    }
+    const wanted = [...placed.shown, ...placed.crons];
+    const read = await this.materialise(wanted, memo, stats, reading);
+    if (read !== true) return read;
+    const answer = pastLostAnswer(placed, passedSought);
+    const take = (positions: number[]) => positions.filter((p) => !lostAt(p)).map((p) => memo.get(p)!);
+    return pageOf(answer, take(answer.shown), take(answer.crons));
   }
 
   /** The seam over the first `count` occurrences (placement alone: no size, no read), or NOT_READY through a reload. */
@@ -203,12 +239,13 @@ export class IndexPages {
     return rowLength + this.source.index.formBytes(p) + ENVELOPE;
   }
 
-  // Measures and keeps the sizes of the occurrences at `positions` (those not measured or lost); false when the rows
-  // cannot be read now
-  private async measure(wanted: readonly number[], memo: Map<number, SessionEvent>, stats: ReadStats): Promise<boolean> {
+  // Measures and keeps the sizes of the occurrences at `positions` (those not measured or lost); NOT_READY when the rows
+  // cannot be read now, MOVED when a reload swapped them meanwhile (nothing is kept from that read)
+  private async measure(wanted: readonly number[], memo: Map<number, SessionEvent>, stats: ReadStats, reading: Reading): Promise<true | NotReady | typeof MOVED> {
     const index = this.source.index;
     const positions = wanted.filter((p) => index.sizesAt(p) === undefined && !index.lostAt(p));
-    if (!(await this.materialise(positions, memo, stats))) return false;
+    const read = await this.materialise(positions, memo, stats, reading);
+    if (read !== true) return read;
     for (const p of positions) {
       const event = memo.get(p);
       if (event === undefined) continue;
@@ -222,52 +259,57 @@ export class IndexPages {
   }
 
   // Materialises the occurrences at `positions` into `memo` (those not there and not lost): their rows read by range,
-  // checked (B-8) and parsed once. A row that fails with the epoch moved is read once more against the new rows; with it
-  // unmoved, the follower is told to sync (a reload) and the answer is not ready. False when not ready.
-  private async materialise(positions: readonly number[], memo: Map<number, SessionEvent>, stats: ReadStats): Promise<boolean> {
+  // checked (B-8) and parsed once. Whether the read stands is decided by the epoch after it, failed or not: unmoved, a
+  // read that passed stands and one that failed has the follower told to sync (a reload) and is not ready; moved, a
+  // reload swapped the rows under the read, which is MOVED the first time (the answer placed again against the new rows)
+  // and not ready the second (§6: one retry).
+  private async materialise(positions: readonly number[], memo: Map<number, SessionEvent>, stats: ReadStats, reading: Reading): Promise<true | NotReady | typeof MOVED> {
     const { index, cache } = this.source;
-    for (let attempt = 0; ; attempt++) {
-      if (this.source.reloading()) return false;
-      const epoch = this.source.epoch();
-      const bySource = new Map<MessageUuid, number[]>();
-      for (const p of positions) {
-        if (memo.has(p) || index.lostAt(p)) continue;
-        const cached = cache?.get(p);
-        if (cached !== undefined) {
-          memo.set(p, cached);
-          stats.cacheHits = (stats.cacheHits ?? 0) + 1;
-          continue;
-        }
-        const uuid = index.sourceOf(p);
-        if (uuid === null) {
-          memo.set(p, index.decode(p, null)); // no row: its form keeps it whole (B-3)
-          continue;
-        }
-        const list = bySource.get(uuid);
-        if (list === undefined) bySource.set(uuid, [p]);
-        else list.push(p);
+    if (this.source.reloading()) return NOT_READY;
+    if (this.source.epoch() !== reading.epoch) return this.moved(reading);
+    const epoch = reading.epoch;
+    const bySource = new Map<MessageUuid, number[]>();
+    const decoded: Array<[number, SessionEvent]> = [];
+    for (const p of positions) {
+      if (memo.has(p) || index.lostAt(p)) continue;
+      const cached = cache?.get(p);
+      if (cached !== undefined) {
+        memo.set(p, cached);
+        stats.cacheHits = (stats.cacheHits ?? 0) + 1;
+        continue;
       }
-      if (bySource.size === 0) return true;
-      const records = await this.readRows([...bySource.keys()], stats);
-      if (records !== null) {
-        for (const [uuid, list] of bySource) {
-          for (const p of list) {
-            const event = index.decode(p, records.get(uuid)!);
-            memo.set(p, event);
-            cache?.put(p, event, epoch);
-          }
-        }
-        return true;
+      const uuid = index.sourceOf(p);
+      if (uuid === null) {
+        memo.set(p, index.decode(p, null)); // no row: its form keeps it whole (B-3)
+        continue;
       }
-      if (this.source.epoch() !== epoch) {
-        if (attempt === 0) continue; // a reload swapped the rows under the read: once more, against the new ones
-        return false; // moved twice: not ready
-      }
-      countProbe('fs.index.unreadable'); // a page whose rows cannot be read now is not ready (§6's stat table)
-      if (this.source.reloading()) return false;
-      this.source.invalidate(epoch); // the file changed below the cursor, unseen by a stat (§7), or is not there
-      return false;
+      const list = bySource.get(uuid);
+      if (list === undefined) bySource.set(uuid, [p]);
+      else list.push(p);
     }
+    if (bySource.size === 0) return true;
+    const records = await this.readRows([...bySource.keys()], stats);
+    if (this.source.reloading()) return NOT_READY;
+    if (this.source.epoch() !== epoch) return this.moved(reading); // read on the old rows, or failed on the new ones
+    if (records === null) {
+      countProbe('fs.index.unreadable'); // a page whose rows cannot be read now is not ready (§6's stat table)
+      this.source.invalidate(epoch); // the file changed below the cursor, unseen by a stat (§7), or is not there
+      return NOT_READY;
+    }
+    for (const [uuid, list] of bySource) for (const p of list) decoded.push([p, index.decode(p, records.get(uuid)!)]);
+    for (const [p, event] of decoded) {
+      memo.set(p, event);
+      cache?.put(p, event, epoch);
+    }
+    return true;
+  }
+
+  // The rows moved under an answer: once, it is placed again against the new ones; twice, it is not ready
+  private moved(reading: Reading): typeof MOVED | NotReady {
+    if (reading.moved) return NOT_READY;
+    reading.moved = true;
+    reading.epoch = this.source.epoch();
+    return MOVED;
   }
 
   // The rows' parses, each read again by its range in the reading the follower holds now and checked (B-8): its

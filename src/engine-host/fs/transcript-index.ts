@@ -443,10 +443,13 @@ export class TranscriptIndex implements DeliveryRecorder {
     return this.sizes.get(p);
   }
 
-  /** Keeps the sizes of the occurrence's materialised event (B-6): measured once, kept, lost or not. */
+  /**
+   * Keeps the sizes of the occurrence's materialised event (B-6): measured once and kept, lost or not; a lost one takes
+   * no first size, since what was read of it was another reading's (it counts 0 where none was kept before its loss).
+   */
   keepSizes(p: number, json: number, utf8: number): void {
     this.within(p);
-    if (this.sizes.has(p)) return;
+    if (this.sizes.has(p) || this.lostAt(p)) return;
     this.sizes.set(p, { json, utf8 });
     this.changes += 1;
   }
