@@ -804,6 +804,7 @@ export class ChainFollower {
   // The transcript index's epoch (its spec, Terms): moved by every reload that swaps the rows, so a page read that began
   // before it knows its rows' byte ranges are another reading's
   private reloads = 0;
+  private reloadOwed = false; // an interrupted pass left records undelivered behind the read cursor (`sync`)
   private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
   private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
   private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead` (`counted`)
@@ -975,6 +976,7 @@ export class ChainFollower {
   // and the materialised list are discarded. `message` says why, when a reader must know (FOLLOW_RELEASED).
   stop(message: string | null = null): void {
     this.stopped = true;
+    this.reloadOwed = false;
     this.deliveryCounts = new Uint8Array(0);
     this.manyDeliveries.clear();
     this.core = this.freshCore();
@@ -1173,7 +1175,9 @@ export class ChainFollower {
   // whole before the interruption is the old file's and is delivered; nothing of the new file is ever read under the
   // old inode's cursor. 'absent': no file (not there yet, or gone); 'interrupted': every attempt was.
   private async sync(flushEachPage: boolean, force = false, firstStat?: { ino: number; size: number } | null): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
-    let interrupted = force; // an invalidated read (B-8) reloads as an interrupted one does
+    // an invalidated read (B-8) reloads as an interrupted one does, and so does a sync after one whose interrupted pass
+    // was never reconciled (`reloadOwed`)
+    let interrupted = force || this.reloadOwed;
     for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt++) {
       const stat = attempt === 0 && firstStat !== undefined ? firstStat : await this.reader.stat();
       if (this.stopped) return 'stopped';
@@ -1190,10 +1194,15 @@ export class ChainFollower {
         // a read cut short
         const cause: ReloadCause = stat.ino !== core.ino ? 'replaced' : stat.size < core.offset ? 'shrunk' : force && attempt === 0 ? 'changed' : 'interrupted';
         whole = await this.reload(stat, cause);
+        if (whole) this.reloadOwed = false;
       } else {
         if (core.ino === null) core.ino = stat.ino;
         whole = stat.size > core.offset ? await this.readForward(core, stat.size, flushEachPage) : true;
         if (this.stopped) return 'stopped';
+        // a pass interrupted after reading past records it did not deliver (a re-read that failed its check): its offset
+        // has moved on, so only a reload delivers them, and one is owed until one reconciles, whatever fails meanwhile (the
+        // confirming review's R2)
+        if (!whole && core.interrupted) this.reloadOwed = true;
         this.flush(core);
       }
       if (this.stopped) return 'stopped';

@@ -346,6 +346,42 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     expect(result).toMatchObject({ diffs: 0, notReady: 0 });
   });
 
+  // the confirming review's R2: the interrupted pass read past the rejoined record and its continuation without delivering
+  // them, so the reload it owes is owed until one reconciles, through a retry that fails or finds no file between
+  it.each(['a stat that throws', 'no file'] as const)('a rejoin whose re-read failed its check, then %s on the retry: the next poke still reloads and delivers the continuation', async (between) => {
+    const record = (uuid: string, parent: string | null, n: number, text: string) => JSON.stringify({ type: 'user', uuid, parentUuid: parent, sessionId: LONG_SESSION, cwd: '/d', timestamp: stamp(n), message: { role: 'user', content: text } });
+    const result = await compared(async () => {
+      const inner = new MemoryFileReader(joinLines([record('u1', null, 1, 'one'), record('u2', 'u1', 2, 'aaaa'), record('u3', 'u1', 3, 'three')]));
+      let stats = 0;
+      let failFrom = Infinity; // the stats from this one on fail
+      const reader = {
+        get path() {
+          return inner.path;
+        },
+        stat: async () => {
+          if ((stats += 1) >= failFrom) {
+            if (between === 'no file') return null;
+            throw new Error('a stat that fails');
+          }
+          return inner.stat();
+        },
+        read: (offset: number, length: number) => inner.read(offset, length),
+      };
+      const follow = await startOn(Buffer.alloc(0), reader as unknown as MemoryFileReader);
+      inner.rewrite(joinLines([record('u1', null, 1, 'one'), record('u2', 'u1', 2, 'bbbb'), record('u3', 'u1', 3, 'three'), record('u4', 'u2', 4, 'four')]));
+      failFrom = stats + 2; // the poke's first stat passes; its retry's does not
+      await follow.poke();
+      expect(follow.log.some((event) => event.id.startsWith('u4'))).toBe(false);
+      failFrom = Infinity;
+      await follow.poke();
+      expect(causes).toEqual(['interrupted']);
+      expect(follow.log.some((event) => event.id.startsWith('u4'))).toBe(true);
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0 });
+  });
+
   // the panel's scalpel-3#2: a page before a cursor whose every event a reload lost, with older history left, would be a
   // complete page with no events and a cursor, which the renderer's pager reads as still reading and refuses. Under the
   // rule for the lost it is the next window back that keeps events, with that window's cursor, on the index and the
