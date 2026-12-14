@@ -13,6 +13,9 @@
 //   each switch back (`switchBack.perSwitch[]`): until the follow was ready (`readThroughMs`), how (`hit`, `caught-up`,
 //   `rebuild`) and its cause, the bytes it read, whether a serving read waited for the wake, and why it is invalid if it is
 //   each release's kept index report (releases[].kept)
+//   the session's newest-window reads outside the seam before the step (`newestWindowReads[]`: its tab opened while it was
+//   disk-only, as the launch was built), each with its time; one `complete` from the index or the cache is placement over
+//   the whole index, the newest window with the cron history before it
 //
 // It reads nothing but that file, prints names and sizes only, and asserts nothing: the readings are the spec author's.
 // A file that is not followRelease.json is a usage error (exit 2).
@@ -63,6 +66,8 @@ export function indexReading(followRelease) {
   const stepReady = followRelease.stepReady ?? null;
   if (step === null) notes.push(stepReady !== null && stepReady.how !== 'rebuild' ? `stepReadThrough is absent: the step's follow was ready without a read-through (${stepReady.how})` : 'stepReadThrough is absent: the step\'s own read-through is not in the file');
   // a file written before M2 carries no how, cause, bytesRead or waited: each reads null
+  // a file written before the index's lookups carries no newestWindowReads: null, said apart from none
+  const newestWindowReads = followRelease.newestWindowReads ?? null;
   const switches = (followRelease.switchBack?.perSwitch ?? []).map((s) => ({ cycle: s.cycle, kind: s.kind, readThroughMs: s.readThroughMs, how: s.how ?? null, cause: s.cause ?? null, bytesRead: s.bytesRead ?? null, waited: s.waited ?? null, invalid: s.invalid ?? null }));
   return {
     Q,
@@ -74,6 +79,7 @@ export function indexReading(followRelease) {
     firstReadThrough: first,
     stepReadThrough: step,
     stepReady,
+    newestWindowReads,
     switches,
     kept: (followRelease.releases ?? []).map((r) => ({ cycle: r.cycle, kept: r.kept ?? null })),
     notes,
@@ -102,6 +108,14 @@ export function readingLines(reading) {
   out.push(`stepReadThrough.ms: ${step === null ? 'unread' : `${step.ms} (pid ${step.pid})`}`);
   const ready = reading.stepReady;
   if (ready !== null) out.push(ready.how === 'following' ? 'stepReady: following, already through when its tab was shown' : `stepReady: ${ready.how}${ready.cause === null ? '' : ` (${ready.cause})`}, ${ready.ms} ms, ${ready.bytesRead === null ? 'bytes read unread' : `${size(ready.bytesRead)} read`}`);
+  const newest = reading.newestWindowReads;
+  if (newest === null) out.push('newestWindowReads[]: unread');
+  else if (newest.length === 0) out.push('newestWindowReads[]: none before the step');
+  for (const r of newest ?? []) {
+    const from = r.from === null ? 'from unread' : `from ${r.from}`;
+    const read = r.bytesRead === null ? 'bytes read unread' : `${size(r.bytesRead)} read`;
+    out.push(`newestWindowReads[] (before the step, outside the seam): ${r.ms} ms, ${r.outcome}, ${from}, ${read}${r.waited ? ', waited for a wake' : ''}`);
+  }
   if (reading.switches.length === 0) out.push('switchBack.perSwitch[]: unread');
   for (const s of reading.switches) {
     const how = s.how === null ? 'how unread' : `${s.how}${s.cause === null ? '' : ` (${s.cause})`}`;

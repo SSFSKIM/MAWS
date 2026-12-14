@@ -200,6 +200,16 @@ export function servingReads(lines: readonly ReleaseLine[], session: string, fro
   return { serving: inSpan.filter(serves), other: inSpan.filter((r) => !serves(r)) };
 }
 
+/**
+ * The session's newest-window reads outside a seam that began before `before`: `eventsSnapshot`'s first pages, which the
+ * engine host serves a session with no live process (its tab opened while it was disk-only, as a launch is built). One
+ * answered `complete` from the index or the cache is placement over the whole index (the newest window and the cron
+ * history before it); one still `reading` was answered before the read-through, as an empty page or the transcript's end.
+ */
+export function newestWindowReads(lines: readonly ReleaseLine[], session: string, before: number): ReadEntry[] {
+  return hostEntries(lines, 'reads').map(({ entry }) => entry).filter((r) => r.session === session && r.read === 'eventsSnapshot' && r.page === 'first' && r.at < before);
+}
+
 const median = (values: readonly number[]): number | null => {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);

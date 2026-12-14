@@ -55,7 +55,9 @@
 //               sleeps and the switch back wakes it, so each wait is for the follow to be ready (load-release.ts
 //               `readyAfter`: a wake, a reload or a fresh read-through, K-13), and each switch says how it was ready, with
 //               its cause, the bytes it read and whether a serving read waited for it; an ordinary cycle whose switch back
-//               was a rebuild is invalid and says why. `node scripts/index-reading.mjs followRelease.json` prints that
+//               was a rebuild is invalid and says why; and the session's newest-window reads before the step, outside
+//               the seam (`newestWindowReads`: its tab opened while it was disk-only, as the launch was built). `node
+//               scripts/index-reading.mjs followRelease.json` prints that
 //               reading
 //   memory      MAWS #1048, whether mawsd and the engine host give physical memory back (test/support/load-memory.ts):
 //               for each at once, footprint's regions by category, then the probe's memory reading (V8's statistics
@@ -85,7 +87,7 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { FOLLOW_CLASSES, followingAfter, footprintAround, indexReports, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { FOLLOW_CLASSES, followingAfter, footprintAround, indexReports, newestWindowReads, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
@@ -521,6 +523,9 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     stepFrom,
     firstReadThrough: throughs.first,
     stepReadThrough: throughs.step, // null when the step's follow woke rather than read through
+    // the session's newest-window reads outside the seam before the step: its tab opened while it was disk-only, as the
+    // launch was built (load-release.ts newestWindowReads says which of them placement over the whole index answered)
+    newestWindowReads: newestWindowReads(lines, longest.id, stepFrom).map(named),
     // how the step's follow was ready: a wake, a reload or a read-through, or already following at the show
     stepReady: stepReady === 'following' ? { how: 'following' } : { how: stepReady.how, cause: stepReady.cause, ms: stepReady.ms, bytesRead: stepReady.bytesRead, pid: stepReady.pid },
     releases,

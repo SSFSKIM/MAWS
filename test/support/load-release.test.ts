@@ -3,7 +3,7 @@
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, ownersReading, ownersHostChange, followingAfter, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
+import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -59,6 +59,16 @@ describe("the engine host's release entries", () => {
     const late = read('eventsSnapshot', 11_500, 1_900, S, 'complete'); // a first page that ended after live
     const more = [...lines, line(13_000, { reads: [scroll, late, read('historySeam', 11_000, 1, 'other'), read('historySeam', 10_900, 2)] })];
     expect(servingReads(more, S, 11_000, 13_200)).toEqual({ serving: [read('historySeam', 11_100, 2_004.2)], other: [late, scroll] });
+  });
+});
+
+describe('newestWindowReads (the transcript index, §2 and §4)', () => {
+  test("the session's eventsSnapshot first pages before a moment: no seam read, no older page, no other session's", () => {
+    const first = read('eventsSnapshot', 1_000, 30, S, 'reading');
+    const after = read('eventsSnapshot', 2_000, 310, S, 'complete');
+    const lines = [line(3_000, { reads: [after, first, read('historySeam', 1_500, 3), read('eventsSnapshot', 1_600, 4, S, 'complete', 'older'), read('eventsSnapshot', 1_700, 5, 'other', 'complete')] }), line(9_000, { reads: [read('eventsSnapshot', 8_000, 2, S, 'complete')] })];
+    expect(newestWindowReads(lines, S, 5_000)).toEqual([first, after]);
+    expect(newestWindowReads(lines, S, 1_000)).toEqual([]);
   });
 });
 

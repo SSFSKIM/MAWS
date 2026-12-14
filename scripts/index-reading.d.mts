@@ -13,6 +13,7 @@ export interface IndexReading {
   firstReadThrough: { at: number; ms: number; pid: number; beforeStep?: boolean } | null;
   stepReadThrough: { at: number; ms: number; pid: number } | null;
   stepReady: { how: string; cause?: string | null; ms?: number; bytesRead?: number | null; pid?: number } | null; // `how: 'following'` alone when the follow needed neither
+  newestWindowReads: { read: string; page: string; ms: number; outcome: string; bytesRead: number | null; from: string | null; waited: boolean | null }[] | null; // null in a file that predates them
   switches: { cycle: number; kind: string; readThroughMs: number; how: string | null; cause: string | null; bytesRead: number | null; waited: boolean | null; invalid: string | null }[];
   kept: { cycle: number; kept: (IndexReportEntry & { dormant: boolean }) | null }[];
   notes: string[];

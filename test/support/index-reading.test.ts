@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { indexBytes, indexReading, readingLines, size } from '../../scripts/index-reading.mjs';
-import { indexReports, ownersReading, readThroughs, releasedAfter, type IndexEntry, type ReleaseLine } from './load-release';
+import { indexReports, newestWindowReads, ownersReading, readThroughs, releasedAfter, type IndexEntry, type ReadEntry, type ReleaseLine } from './load-release';
 
 const S300 = 'app-300';
 const MIB = 1_048_576;
@@ -15,12 +15,18 @@ const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ 
 const bytes = (rows: number) => ({ rows: rows * MIB, occurrences: 12 * MIB, literal: 2 * MIB, dictionaries: 11_264, resolver: 10 * MIB });
 const entry = (session: string, role: IndexEntry['role'], rowsMiB: number): IndexEntry => ({ session, role, state: 'following', rows: 200_000, occurrences: 300_000, lost: 0, bytes: bytes(rowsMiB) });
 const owner = (name: string, retainedMiB: number) => ({ name, count: 1, selfKiB: 1, retainedKiB: retainedMiB * 1_024 });
+const snapshotRead = (at: number, ms: number, outcome: string, more: Partial<ReadEntry> = {}): ReadEntry => ({ read: 'eventsSnapshot', page: 'first', session: S300, at, ms, outcome, ...more });
+// a read as followRelease names it in the file
+const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome, bytesRead: r.bytesRead ?? null, from: r.from ?? null, waited: r.waited ?? null });
 
 // a followRelease.json's index fields, as followRelease writes them from these lines and owners
 function followRelease(o: { quietMiB?: number; withIndexes?: boolean; first?: boolean } = {}) {
   const kept = { rows: 200_000, occurrences: 300_000, lost: 0, bytes: bytes(100), dormant: false };
   const lines: ReleaseLine[] = [
-    line(500, { backfills: [{ session: S300, quiet: true, at: 100, ms: 1_950 }] }),
+    // the tab opened while the session was disk-only: a first page before the read-through, then one after it
+    line(500, { backfills: [{ session: S300, quiet: true, at: 100, ms: 1_950 }], reads: [snapshotRead(120, 30.5, 'reading', { bytesRead: 0, from: 'log', waited: false })] }),
+    line(2_500, { reads: [snapshotRead(2_100, 312.4, 'complete', { bytesRead: 900 * 1_024, from: 'index', waited: false }), { ...snapshotRead(2_200, 5, 'cursor'), read: 'historySeam' }, snapshotRead(2_300, 4, 'complete', { session: 'app-100' })] }),
+    line(18_500, { reads: [snapshotRead(18_100, 2, 'complete', { from: 'cache', bytesRead: 0, waited: false })] }), // the step's own: not before it
     line(9_000, { releases: [{ session: S300, quiet: true, at: 8_900, kept }] }),
     line(19_000, { backfills: [{ session: S300, quiet: true, at: 18_000, ms: 1_700 }] }),
     line(20_400, o.withIndexes === false ? {} : { indexes: [entry(S300, 'history', 100), entry('app-100', 'history', 30), entry('app-x', 'events', 50)] }),
@@ -35,6 +41,7 @@ function followRelease(o: { quietMiB?: number; withIndexes?: boolean; first?: bo
     stepFrom: 18_000,
     firstReadThrough: throughs.first,
     stepReadThrough: throughs.step,
+    newestWindowReads: newestWindowReads(lines, S300, 18_000).map(named),
     // cycle 1 as a file written before M2 holds it; cycle 3 with readyAfter's fields
     switchBack: { perSwitch: [{ cycle: 1, kind: 'after-footprint-wait', readThroughMs: 1_800 }, { cycle: 3, kind: 'ordinary', readThroughMs: 40, how: 'caught-up', cause: null, bytesRead: 2_048, waited: true, invalid: null }, { cycle: 4, kind: 'ordinary', readThroughMs: 1_750, how: 'rebuild', cause: 'eviction', bytesRead: 3 * MIB, waited: false, invalid: 'the switch back was a rebuild (cause eviction), not a wake' }] },
     releases: [{ cycle: 1, afterUnshownS: 21, pid: 41, kept: releasedAfter(lines, S300, 0)!.kept }, { cycle: 2, afterUnshownS: 22, pid: 41, kept: releasedAfter(lines, S300, 20_000)!.kept }],
@@ -74,6 +81,8 @@ describe("the index reading from followRelease.json", () => {
       "  (not a check of S: the rows term is the follower's skeletons, held by ChainFollower, outside this row)",
       'firstReadThrough.ms: 1950 (pid 41, begun before the step, while the launch was built: contended)',
       'stepReadThrough.ms: 1700 (pid 41)',
+      'newestWindowReads[] (before the step, outside the seam): 30.5 ms, reading, from log, 0.0 KiB read',
+      'newestWindowReads[] (before the step, outside the seam): 312.4 ms, complete, from index, 900.0 KiB read',
       'switchBack.perSwitch[] cycle 1 (after-footprint-wait): readThroughMs 1800, how unread, bytes read unread, waited unread',
       'switchBack.perSwitch[] cycle 3 (ordinary): readThroughMs 40, caught-up, 2.0 KiB read, a serving read waited',
       'switchBack.perSwitch[] cycle 4 (ordinary): readThroughMs 1750, rebuild (eviction), 3.00 MiB read, no serving read waited; invalid: the switch back was a rebuild (cause eviction), not a wake',
@@ -90,6 +99,11 @@ describe("the index reading from followRelease.json", () => {
     expect(over.ratio).toBeNull();
     expect(over.notes).toEqual(['Q (150 MiB) is not above S (178.02 MiB): the reports overstate what the follows hold (B-16)']);
     expect(() => indexReading({ driver: 'test' })).toThrow('not a followRelease.json');
+    const older: Partial<ReturnType<typeof followRelease>> = followRelease(); // a file written before the reads were kept
+    delete older.newestWindowReads;
+    expect(indexReading(older).newestWindowReads).toBeNull();
+    expect(readingLines(indexReading(older))).toContain('newestWindowReads[]: unread');
+    expect(readingLines(indexReading({ ...followRelease(), newestWindowReads: [] }))).toContain('newestWindowReads[]: none before the step');
   });
 
   test("a step whose follow woke has no read-through of its own, and says how it was ready instead", () => {
