@@ -10,10 +10,12 @@
 // fixtures.test.mjs holds the committed records to). The model is the scenario's stand-in on loopback: it spends nothing.
 //
 // It prints one line on stdout:
-//   {"build","builtAt","valid","authorization","provenance","compaction","addDirAtLaunch","same"}
+//   {"build","builtAt","valid","authorization","provenance","compaction","compactionCarries","addDirAtLaunch","same"}
 // and exits 0 only where `same` is true: the run is valid in both halves and every fact is what it was on the build
-// already proved. Why a run is not valid or not the same goes to stderr, with the scratch root, which keeps the records
-// and reprobe.json (the line, the halves' exits and every control and fact) for the composite's holder.
+// already proved. `compactionCarries` ({wire, terminal}: `contents`, `reference` or null) and `addDirAtLaunch` are
+// recorded and bear on `same` in no way (qsheet-c9-facts.mjs says why). Why a run is not valid or not the same goes to
+// stderr, with the scratch root, which keeps the records and reprobe.json (the line, the halves' exits and every
+// control and fact) for the composite's holder.
 //
 // Judging records already made, as the tests do (nothing is run; `--build` stands for the engine's own build; `--legacy`
 // judges M0's committed records, made before the rerun, which lack the cell wd-launch and the terminal's read of the
@@ -66,7 +68,7 @@ else{
 
 let j;
 try{j=judgeQc9(records,{build,legacy});}
-catch(e){j={line:{build,builtAt:null,valid:false,authorization:'invalid',provenance:'invalid',compaction:'invalid',addDirAtLaunch:{wire:null,terminal:null},same:false},invalid:[`the records could not be judged: ${e.message}`],differs:[],controls:[],facts:[]};}
+catch(e){j={line:{build,builtAt:null,valid:false,authorization:'invalid',provenance:'invalid',compaction:'invalid',compactionCarries:{wire:null,terminal:null},addDirAtLaunch:{wire:null,terminal:null},same:false},invalid:[`the records could not be judged: ${e.message}`],differs:[],controls:[],facts:[]};}
 // A half that exited other than 0 threw somewhere, its records say where or not: the run is not valid.
 for(const [half,x] of Object.entries(halves??{}))if(x.status!==0)j.invalid.push(`the ${half} half exited ${JSON.stringify(x)}`);
 if(j.invalid.length){j.line.valid=false;j.line.same=false;}
