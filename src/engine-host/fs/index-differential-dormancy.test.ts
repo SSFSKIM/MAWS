@@ -3,12 +3,12 @@
 // wakes, and answers every read as the log does. The rows that fail after the epoch moved (one retry, no reload) and the
 // epoch moving twice (not ready) are index-differential-reloads.test.ts's; an eviction attempted between a request and
 // its wake is index-dormancy.test.ts's, through the service. Synthetic content only.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
 import { compared, coverIndexSources, joinLines, LONG_WINDOW, TestReader, until, withAndWithoutCache } from '../../../test/support/index-differential';
 import { shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
-import { Follow } from './follow';
+import { Follow, QuietFollow } from './follow';
 import { PageCache } from './page-cache';
 import { PAGE_CACHE_BYTES } from './service';
 
@@ -176,6 +176,58 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
       follow.stop();
     });
     expect(result.diffs).toBe(0);
+  });
+});
+
+describe("what enters the cache (§5): a first read's newest window, then what is delivered", () => {
+  it('a first read puts only its newest window, at its end; once through, what it delivers goes in as it passes', async () => {
+    const reader = new TestReader(head(30));
+    const cache = new PageCache(PAGE_CACHE_BYTES);
+    const follow = new QuietFollow({ appSessionId: 'app-fill' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, index: true, cache, window: LONG_WINDOW, reader });
+    await follow.started;
+    const id = (follow as unknown as { cacheId: number }).cacheId;
+    const index = follow.transcriptIndex!;
+    const page = await follow.snapshot(); // waits for the window's priming: answered from the cache
+    const window = page.events.map((event) => index.position(event.id)!);
+    const held = () => cache.order().map((key) => key - id * 0x1_0000_0000);
+    // the newest window, with the turn before it that placement sized, and nothing older: nothing the first read mapped
+    // (an occurrence with no row is decoded from its form alone and never cached)
+    for (const p of window.filter((p) => index.sourceOf(p) !== null)) expect(held()).toContain(p);
+    expect(held().length).toBeGreaterThan(0);
+    expect(Math.min(...held())).toBeGreaterThanOrEqual(index.occurrences - 3 * window.length);
+    const before = index.occurrences;
+    reader.inner.append(turns(30, 32));
+    await follow.poke();
+    const added = Array.from({ length: index.occurrences - before }, (_, i) => before + i);
+    expect(added.length).toBeGreaterThan(0);
+    for (const p of added) expect(held()).toContain(p); // delivered after the first read: put as it passed
+    follow.stop();
+  });
+});
+
+describe('a read the system refuses while answering (IX-18 is for the index, not the file)', () => {
+  it('is not ready, reloads nothing and lets the index keep; the next ask is answered', async () => {
+    const reader = new TestReader(head(16));
+    const follow = new QuietFollow({ appSessionId: 'app-eio' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, index: true, window: LONG_WINDOW, reader });
+    await follow.started;
+    const newest = await follow.snapshot();
+    const epoch = (follow as unknown as { follower: { epoch: number } }).follower.epoch;
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      reader.failReads(1);
+      const refused = await follow.snapshot({ before: newest.earlier! });
+      expect(refused).toMatchObject({ events: [], complete: false, earlier: newest.earlier }); // B-12's not-ready page
+      expect(follow.transcriptIndex).not.toBeNull();
+      expect((follow as unknown as { follower: { epoch: number } }).follower.epoch).toBe(epoch);
+      await follow.poke();
+      expect((follow as unknown as { follower: { epoch: number } }).follower.epoch).toBe(epoch); // no reload was queued
+      const page = await follow.snapshot({ before: newest.earlier! });
+      expect(page.events.length).toBeGreaterThan(0);
+      expect(said).not.toHaveBeenCalled(); // nothing let go
+    } finally {
+      said.mockRestore();
+      follow.stop();
+    }
   });
 });
 

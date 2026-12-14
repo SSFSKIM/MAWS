@@ -51,6 +51,16 @@ export interface ReadStats {
   cacheHits?: number; // occurrences the page cache answered (§10's `from: 'cache'` only when it answered some and nothing was read)
 }
 
+/**
+ * The file refused a page's read (EIO, EMFILE, EACCES): the system's, not the index's, so the answer is not ready and
+ * nothing is let go or reloaded (IX-18 is for an index that throws); the next ask reads again.
+ */
+export class RowReadError extends Error {
+  constructor(readonly reason: unknown) {
+    super(`a page's rows could not be read: ${reason instanceof Error ? ((reason as NodeJS.ErrnoException).code ?? reason.name) : 'unknown'}`);
+  }
+}
+
 // Placement met an occurrence whose size it needs and the index has not measured
 class SizeNeeded {
   constructor(readonly index: number) {}
@@ -278,7 +288,9 @@ export class IndexPages {
         end = Math.max(end, rows[j]!.place.offset + rows[j]!.place.length);
         j += 1;
       }
-      const bytes = await this.source.reader.read(start, end - start);
+      const bytes = await this.source.reader.read(start, end - start).catch((error: unknown) => {
+        throw new RowReadError(error);
+      });
       stats.bytesRead += bytes.length;
       countProbe('fs.index.bytesRead', bytes.length);
       for (; i < j; i++) {

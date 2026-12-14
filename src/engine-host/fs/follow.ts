@@ -19,7 +19,7 @@ import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
 import { ChainFollower, type ChainFollowerOptions, type DeliveryOrigin, type FileReader, type FollowState, type LastWord, type OwedCall, type ReloadReport, type WakeReport } from './chain-follower';
 import { agentSliceOf, messageOf, notThrough, pageOf, placeAnswer, placeSeam, SEAM, SEAM_READING, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
-import { IndexPages, NOT_READY, type ReadStats } from './index-pages';
+import { IndexPages, NOT_READY, RowReadError, type ReadStats } from './index-pages';
 import type { PageCache } from './page-cache';
 import { isMissing } from './sidecars';
 import { TranscriptIndex, type IndexReport, type TranscriptIndexOptions } from './transcript-index';
@@ -173,6 +173,7 @@ export class Follow {
   private index: TranscriptIndex | null;
   private pages: { index: TranscriptIndex; pages: IndexPages } | null = null; // `pagesOf`'s
   private phase: FollowState = 'backfilling';
+  private priming: Promise<void> | null = null; // the newest window entering the cache at the first read's end (§5)
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
   private stopped = false;
   // M2 (IX-5): whether this follow keeps the log. A quiet follow with an index holds the index and no log, unless the
@@ -209,6 +210,7 @@ export class Follow {
             if (event.state === 'following' && !this.backfilled) {
               this.backfilled = true;
               if (!options.quiet) this.emitBatches(this.delivered.slice(this.windowStart(this.delivered.length)));
+              this.primeCache();
             }
             if (options.quiet) return;
             options.emit('fs.followState', {
@@ -348,8 +350,27 @@ export class Follow {
   private record(event: SessionEvent, origin: DeliveryOrigin | null): void {
     this.guarded((index) => {
       index.add(event, origin);
-      // M2 (§5): what a follow that is not dormant delivers goes into the cache as it passes
-      if (this.cache !== null && this.restState === 'awake') this.cache.put(this.cacheId, index.occurrences - 1, event, this.chargeOf(index, index.occurrences - 1));
+      // M2 (§5): what a follow that is not dormant delivers goes into the cache as it passes, once its first read is
+      // through; a first read puts nothing (on a long transcript nearly all of it would be pushed out again), and its
+      // newest window enters at its end (`primeCache`)
+      if (this.cache !== null && this.restState === 'awake' && this.backfilled) this.cache.put(this.cacheId, index.occurrences - 1, event, this.chargeOf(index, index.occurrences - 1));
+    });
+  }
+
+  // §5, at the first read's end: the newest window's events enter the cache, materialised as a first page's answer
+  // materialises them (their rows read by range and checked); the answer itself goes nowhere. The cache is never the
+  // truth, so one that cannot be read now simply leaves the window out. A read asked meanwhile waits for it (`priming`),
+  // so the first page after a first read takes the window from the cache rather than reading its rows a second time
+  private primeCache(): void {
+    const index = this.index;
+    if (this.cache === null || index === null || this.restState !== 'awake') return;
+    const priming = this.answering(index, () => this.pagesOf(index).answer({}, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: true, backfilled: true }, { bytesRead: 0 })).then(
+      () => undefined,
+      () => undefined,
+    );
+    this.priming = priming;
+    void priming.then(() => {
+      if (this.priming === priming) this.priming = null;
     });
   }
 
@@ -384,13 +405,17 @@ export class Follow {
   }
 
   // IX-18 while answering: a follow that holds no log answers from its index, and an index that throws there (anything
-  // but a host command's own refusal, an unknown cursor) is let go as one that throws in delivery is; the request is
-  // then not ready (B-12)
+  // but a host command's own refusal, an unknown cursor, or the file refusing a read) is let go as one that throws in
+  // delivery is; the request is then not ready (B-12)
   private async answering<T>(index: TranscriptIndex, call: () => T | Promise<T>): Promise<T | typeof NOT_READY> {
     try {
       return await call();
     } catch (error) {
       if (error instanceof HostCommandError) throw error;
+      if (error instanceof RowReadError) {
+        count('fs.index.unreadable'); // the file refused the read: not ready, and nothing let go
+        return NOT_READY;
+      }
       this.letGo(index, error);
       return NOT_READY;
     }
@@ -451,6 +476,7 @@ export class Follow {
   private async indexAnswer(request: HistoryRequest, info: AnswerInfo | undefined): Promise<HistoryPage> {
     const index = this.index;
     if (index === null || !this.backfilled) return notThrough(request.before ?? null);
+    if (this.priming !== null) await this.priming;
     const stats: ReadStats = { bytesRead: 0 };
     const page = await this.answering(index, () => this.pagesOf(index).answer(request, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: this.phase === 'following', backfilled: true }, stats));
     if (info) {
@@ -625,7 +651,7 @@ export class Follow {
     try {
       indexed = { value: await this.pagesOf(index).answer(request, cut, { budget: this.budget, sessionId: this.options.sessionId, complete, backfilled }) };
     } catch (error) {
-      indexed = { refused: error };
+      indexed = error instanceof RowReadError ? { value: NOT_READY } : { refused: error }; // the file refused the read: not ready, as an answer would be
     }
     if (this.stopped) return; // the log is let go: nothing to compare with
     if ('value' in indexed && indexed.value === NOT_READY) {

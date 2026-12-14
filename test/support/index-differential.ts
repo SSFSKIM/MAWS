@@ -98,6 +98,7 @@ export class TestReader implements FileReader {
   private reads = 0;
   private cuts = new Set<number>();
   private failing = 0;
+  private readFailures = 0;
 
   constructor(bytes: Buffer) {
     this.inner = new MemoryFileReader(bytes);
@@ -117,6 +118,10 @@ export class TestReader implements FileReader {
 
   async read(offset: number, length: number): Promise<Buffer> {
     const n = (this.reads += 1);
+    if (this.readFailures > 0) {
+      this.readFailures -= 1;
+      throw Object.assign(new Error('EIO: a test reader that cannot read'), { code: 'EIO' });
+    }
     if (this.gated || offset >= this.gatedFrom) await new Promise<void>((resolve) => this.held.push(resolve));
     if (this.cuts.delete(n)) return Buffer.alloc(0); // answered by another file, as FsFileReader answers one
     return this.inner.read(offset, length);
@@ -150,6 +155,11 @@ export class TestReader implements FileReader {
   // the `from`-th read from now, and the `count` - 1 after it, read nothing
   cut(from = 1, count = 1): void {
     for (let i = 0; i < count; i++) this.cuts.add(this.reads + from + i);
+  }
+
+  // the next `count` reads reject, as a read the system refuses (EIO, EMFILE) does
+  failReads(count: number): void {
+    this.readFailures = count;
   }
 
   failStats(count: number): void {
