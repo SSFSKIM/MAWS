@@ -319,6 +319,32 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     expect(result).toEqual({ checks: 2, diffs: 0, notReady: 2 });
     follow.stop();
   });
+
+  // the panel's scalpel-1#1: a record that rejoins the chain is re-read by its range and checked as a page's row is (B-8),
+  // its length and fingerprint as well as its uuid; one rewritten in place under its uuid since it was read takes the
+  // interrupted path, and the reload delivers it from the fresh read, so nothing is encoded against another line's row
+  it('an off-chain row rewritten in place under its uuid, then rejoined by a continuation: its new delivery is from the fresh read, never lost', async () => {
+    const record = (uuid: string, parent: string | null, n: number, text: string) => JSON.stringify({ type: 'user', uuid, parentUuid: parent, sessionId: LONG_SESSION, cwd: '/d', timestamp: stamp(n), message: { role: 'user', content: text } });
+    const result = await compared(async () => {
+      const reader = new MemoryFileReader(joinLines([record('u1', null, 1, 'one'), record('u2', 'u1', 2, 'aaaa'), record('u3', 'u1', 3, 'three')]));
+      const follow = await startOn(Buffer.alloc(0), reader);
+      expect(follow.log.filter((event) => event.kind === 'boundary.retraction').length).toBe(1); // u3 took u2 off the chain
+      reader.rewrite(joinLines([record('u1', null, 1, 'one'), record('u2', 'u1', 2, 'bbbb'), record('u3', 'u1', 3, 'three'), record('u4', 'u2', 4, 'four')]));
+      await follow.poke();
+      expect(follow.state).toBe('following');
+      expect(causes).toEqual(['interrupted']);
+      await walkAnswers(follow);
+      // u2's first delivery is lost with its old bytes (B-9); its second, from the fresh read, is not
+      const index = follow.transcriptIndex!;
+      const lostIds = follow.log.flatMap((event, p) => (index.lostAt(p) ? [event.id] : []));
+      expect(lostIds).toEqual(['u2', 'u2#1']);
+      expect(causes).toEqual(['interrupted']); // and no page read failed B-8 after it
+      const texts = (await follow.snapshot()).events.flatMap((event) => (event.kind === 'user.message' ? [event.content] : []));
+      expect(texts).toContain('bbbb');
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
 });
 
 withAndWithoutCache('what a read reads (acceptance 2: no read begins below the lowest row its placement names)', () => {

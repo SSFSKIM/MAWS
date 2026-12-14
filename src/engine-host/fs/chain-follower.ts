@@ -670,13 +670,19 @@ class FollowerCore {
       this.emitted.add(uuid);
       return;
     }
-    const record = parseLine(await this.reader.read(this.rows.offsetOf(id), this.rows.lengthOf(id)));
+    // checked as a page's row is (B-8; the panel's scalpel-1#1): the bytes read must be the line that was read there, its
+    // length and fingerprint, not merely a line with the uuid, or its events would be mapped from (and encoded against)
+    // other bytes than the row the index keeps
+    const length = this.rows.lengthOf(id);
+    const bytes = await this.reader.read(this.rows.offsetOf(id), length);
+    const record = bytes.length === length && lineFingerprint(bytes) === this.rows.fingerprintOf(id) ? parseLine(bytes) : null;
     if (record !== null && record.uuid === uuid) {
       if (publish) this.emit(record, uuid, id);
       else recordToEvents(record, this.ctx);
     }
-    // The file changed under the read (a rename-over, or a rewrite in place): the record stays undelivered and the
-    // retry reloads the file, which delivers it (a reload in progress is abandoned and retried at once).
+    // The file changed under the read (a rename-over, or a rewrite in place, even one that keeps the uuid): the record
+    // stays undelivered and the retry reloads the file, which delivers it (a reload in progress is abandoned and retried
+    // at once).
     else this.interrupted = true;
   }
 
