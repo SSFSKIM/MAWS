@@ -176,7 +176,7 @@ export class Follow {
   private phase: FollowState = 'backfilling';
   private priming: Promise<void> | null = null; // the newest window entering the cache at the first read's end (§5)
   private primingOverdue: Promise<void> | null = null; // that priming, once one read's wait for it ran out
-  private dormantReport: { index: TranscriptIndex; revision: number; epoch: number; report: IndexReport } | null = null; // `indexReport` while dormant
+  private heldReport: { index: TranscriptIndex; revision: number; follower: number; report: IndexReport } | null = null; // `indexReport`'s, while it stands
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
   private stopped = false;
   // M2 (IX-5): whether this follow keeps the log. A quiet follow with an index holds the index and no log, unless the
@@ -309,7 +309,6 @@ export class Follow {
       index.compact();
       this.follower.compact(); // the rows' columns too (M2b): a dormant index holds what it reports and no more
       this.cache?.dropFollow(this.cacheId);
-      this.dormantReport = null;
       slept?.();
     };
     return this.follower.serialized(commit) ? now : true;
@@ -481,17 +480,13 @@ export class Follow {
   indexReport(): IndexReport | null {
     const index = this.index;
     if (index === null) return null;
-    // a dormant index changes only as a page read below its end keeps sizes, or a B-8 reload: its report is taken once
-    // and again only when the index's revision or the follower's epoch moves, so the budget's every pass costs nothing
-    // for it (the branch's xhigh review); an awake one is reported afresh
-    if (this.restState !== 'dormant') {
-      this.dormantReport = null;
-      return index.report(this.follower.footprint());
-    }
-    const held = this.dormantReport;
-    if (held !== null && held.index === index && held.revision === index.revision && held.epoch === this.follower.epoch) return held.report;
+    // a report is taken once and again only when the index's revision or its follower's moves, so the budget's every pass,
+    // and every probe line's `indexes`, costs nothing for an index that did not change: a dormant one (the branch's xhigh
+    // review), and an awake one that read nothing since (the panel's sweep#6)
+    const held = this.heldReport;
+    if (held !== null && held.index === index && held.revision === index.revision && held.follower === this.follower.revision) return held.report;
     const report = index.report(this.follower.footprint());
-    this.dormantReport = { index, revision: index.revision, epoch: this.follower.epoch, report };
+    this.heldReport = { index, revision: index.revision, follower: this.follower.revision, report };
     return report;
   }
 

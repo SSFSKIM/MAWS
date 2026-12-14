@@ -807,6 +807,7 @@ export class ChainFollower {
   private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
   private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
   private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead`
+  private changes = 0; // moved by every change to what `footprint` counts (`revision`)
 
   constructor(
     private readonly reader: FileReader,
@@ -974,6 +975,7 @@ export class ChainFollower {
     this.delivered.length = 0;
     this.deliveries.clear();
     this.startedDelivered = false;
+    this.changes += 1;
     this.report('stopped', message);
   }
 
@@ -1002,6 +1004,7 @@ export class ChainFollower {
     // UX wave U3 (the U3a document, M3): the mapping reads what is written after as past the gone process's end, so a
     // fire's meta row written later opens the engine's turn rather than continuing the one the exit closed
     endedByExit(this.core.ctx);
+    this.changes += 1;
     this.exitArmed = false;
   }
 
@@ -1071,6 +1074,13 @@ export class ChainFollower {
     return this.reloads;
   }
 
+  // Moved by every change to what `footprint` counts: a page of the file read through the resolver, a delivery, a reload's
+  // swap of the rows, a compaction, the supplied exit's mark on the mapping, a stop. A report taken at one revision is the
+  // follower's part of the report while it stands (Follow.indexReport; the panel's sweep#6)
+  get revision(): number {
+    return this.changes;
+  }
+
   // Every byte this follower has read of its file (a first read, a catch-up, a reload)
   get readSoFar(): number {
     return this.bytesRead;
@@ -1106,6 +1116,7 @@ export class ChainFollower {
     this.keys.compact();
     this.core.rows.compact();
     if (this.deliveryCounts.length > this.keys.size) this.deliveryCounts = this.deliveryCounts.slice(0, this.keys.size);
+    this.changes += 1;
   }
 
   private freshCore(): FollowerCore {
@@ -1131,6 +1142,7 @@ export class ChainFollower {
       this.bytesRead += chunk.length;
       if (this.stopped || chunk.length === 0) return false;
       await core.consume(chunk);
+      this.changes += 1;
       if (this.stopped || core.interrupted) return false;
       if (flushEachPage) this.flush(core);
     }
@@ -1237,6 +1249,7 @@ export class ChainFollower {
     this.options.index?.reloaded?.((uuid) => sameRow(old.rows, fresh.rows, uuid));
     this.core = fresh;
     this.reloads += 1;
+    this.changes += 1;
     this.deliver(produced);
     // Past the reconcile every record may be delivered again (a rewind's continuation, a branch flip back), and the old
     // core must not stay reachable through the predicate
@@ -1265,6 +1278,7 @@ export class ChainFollower {
   // continuation, a branch flip, a reload) carries `<uuid>@<g>` / `<uuid>@<g>#<n>` with `g` its delivery count.
   private deliver(produced: Produced[]): void {
     if (this.stopped || produced.length === 0) return;
+    this.changes += 1;
     const events: SessionEvent[] = [];
     const index = this.options.index;
     let currentGroup: { source: MessageUuid; group: number; g: number } | null = null;

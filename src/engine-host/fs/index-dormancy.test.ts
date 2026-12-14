@@ -565,7 +565,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     // changes, and the awake ones are summed only when nothing dormant is left, so a pass over nothing changed reports
     // nothing, and what it weighs is still each index's own report (B-16)
     it('a pass with nothing changed computes no report, and the report it holds is the report', async () => {
-      await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
       await fixture.addTranscript('/work/long-other', OTHER, otherTranscript(8));
       const fs = await start({}, [{ sessionId: SESSION, appSessionId: APP }, { sessionId: OTHER, appSessionId: OTHER_APP }]);
       const interest = interestOf([APP, OTHER_APP]);
@@ -594,12 +594,24 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         keepBudget();
         expect(reports).not.toHaveBeenCalled();
         expect(historyOf(fs, APP).indexReport()).toEqual(fresh(historyOf(fs, APP)));
-        // nothing dormant left: the awake ones are summed for the diagnostic, each pass
+        // nothing dormant left: the awake ones are summed for the diagnostic, each by the report it holds while its index
+        // and its follower's state are unchanged (the panel's sweep#6), so a pass over nothing changed reports nothing
         interest.show(APP);
         await awake(fs, APP);
+        keepBudget();
         reports.mockClear();
         keepBudget();
-        expect(reports).toHaveBeenCalledTimes(2);
+        keepBudget();
+        expect(reports).not.toHaveBeenCalled();
+        for (const app of [APP, OTHER_APP]) expect(historyOf(fs, app).indexReport()).toEqual(fresh(historyOf(fs, app)));
+        // one that read more is reported afresh, once; the other is not
+        await fixture.appendLines(path, longTranscript(9).slice(8 * 5));
+        await historyOf(fs, APP).poke();
+        reports.mockClear();
+        keepBudget();
+        keepBudget();
+        expect(reports).toHaveBeenCalledTimes(1);
+        expect(historyOf(fs, APP).indexReport()).toEqual(fresh(historyOf(fs, APP)));
       } finally {
         reports.mockRestore();
       }
