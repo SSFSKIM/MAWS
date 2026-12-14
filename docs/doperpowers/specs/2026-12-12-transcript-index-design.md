@@ -42,7 +42,7 @@ Memory moves both ways in Stage 1. A shown session MAWS runs sheds its log, whic
 - [x] (2026-12-13, `a5850c9d4..d46331e5a`, reviewed clean) M1c: the bench, the diagnostic's rows. Its measured run did not complete (the self-hosted lane's link, not the job); the hold ruled on the bench's counted figures instead (IX-22), and the measured reading moves to M3.
 - [x] (2026-12-13) Hold: the limits set by the spec's author on counted figures (IX-19 to IX-22); the owner told the trade in MiB (IX-11).
 - [x] (2026-12-13, `d46331e5a..94c100666` with master merged at `3b3e6a4e0`, reviewed clean) M2: a history follow answers from the index and holds no log; release keeps the index.
-- [ ] M2b: the rows packed (IX-19).
+- [x] (2026-12-13, `24aeded1c..00551a6d2`, reviewed clean) M2b: the rows packed (IX-19), and IX-24's eviction cycle, first run on the hosted lane in `e2e:load-counts`' shadow launch (rebuild caused by eviction, shadowDiff 0, the real session's dormant index 29.9 MiB).
 - [ ] M3: Stage 1 on the measured lane; its comparison; its review; its landing.
 - [ ] M4's entry decision: how a reader waiting through a reload is brought back (acceptance 9).
 - [ ] M4: no follow holds a log.
