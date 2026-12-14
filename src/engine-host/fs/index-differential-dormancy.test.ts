@@ -177,6 +177,32 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
     });
     expect(result.diffs).toBe(0);
   });
+
+  // the panel's scalpel-5#4: a wake whose sync did not complete read nothing it could answer from, so it is no hit
+  it.each([
+    ['a stat that fails on every attempt', 'failed', null],
+    ['every read cut short', 'failed', 'interrupted'],
+  ] as const)('a wake with %s says so (%s), never a hit', async (what, kind, cause) => {
+    const wakes: { kind: string; cause: string | null }[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12), { onWake: (wake: { kind: string; cause: string | null }) => wakes.push({ kind: wake.kind, cause: wake.cause }) });
+      follow.sleep();
+      reader.inner.append(turns(12, 14));
+      if (what === 'a stat that fails on every attempt') reader.failStats(2); // the wake's and the sync's
+      else reader.cut(1, 100);
+      await follow.wake();
+      expect(follow.rest).toBe('awake'); // never left waking: its next poke reads on
+      reader.failStats(0);
+      reader.cut(1, 0);
+      (reader as unknown as { cuts: Set<number> }).cuts.clear();
+      await follow.poke();
+      expect((await follow.snapshot()).events.some((event) => event.id === 'u14')).toBe(true);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(wakes).toEqual([{ kind, cause }]);
+    expect(result.diffs).toBe(0);
+  });
 });
 
 describe("what enters the cache (§5): a first read's newest window, then what is delivered", () => {

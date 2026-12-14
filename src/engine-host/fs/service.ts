@@ -37,7 +37,7 @@ import { SearchTextReader } from './search-text';
 import { readSpill } from './artifacts';
 import { Bindings } from './bindings';
 import { readContinuation, readConversationPast, storeTranscript } from './continuation';
-import type { FileReader, FollowState, LastWord } from './chain-follower';
+import type { FileReader, FollowState, LastWord, WakeReport } from './chain-follower';
 import { Discovery, mapConcurrent, matchesKnown, SUMMARY_CONCURRENCY, type ListedTranscript, type StoreHooks } from './discovery';
 import { Follow, FsFileReader, QuietFollow, SEAM_READING, SNAPSHOT_WAIT_MS, type AnswerInfo, type FollowOptions, type HistoryPage, type HistoryRequest, type ShadowMode } from './follow'; // perf-under-load M12: QuietFollow, SEAM_READING
 import { PageCache } from './page-cache';
@@ -1283,7 +1283,7 @@ export class FsService {
   }
 
   // The transcript index (§10): a wake, a reload or a read again, counted by kind and listed under `wakes`
-  private noteWake(session: string, at: number, ms: number, kind: 'hit' | 'caught-up' | 'rebuild' | 'absent', cause: string | null, bytesRead: number): void {
+  private noteWake(session: string, at: number, ms: number, kind: WakeReport['kind'], cause: string | null, bytesRead: number): void {
     count(`fs.index.wake.${kind === 'caught-up' ? 'caughtUp' : kind}`);
     lineEntry('wakes', { session, at, ms, kind, cause, bytesRead });
   }

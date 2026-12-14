@@ -540,7 +540,9 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
                     : null
               : back.how === 'rebuild'
                 ? `the switch back was a rebuild (cause ${back.cause ?? 'none named'}), not a wake: the follow read the transcript again`
-                : null;
+                : back.how !== 'hit' && back.how !== 'caught-up'
+                  ? `the switch back was ${String(back.how)}, not a wake that was a hit or caught up`
+                  : null;
     perSwitch.push({ cycle, kind: kindOf(cycle), clickToLiveMs: round(ms, 1), serving, other, readThroughMs: back.ms, how: back.how, cause: back.cause, bytesRead: back.bytesRead, waited: serving.some((r) => r.waited === true), invalid });
   }
   // the engine host's own counters over the step's five ordinary cycles (read before the sixth), beside its entries: each

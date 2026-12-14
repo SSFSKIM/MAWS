@@ -143,11 +143,12 @@ export interface ReloadReport {
 
 /**
  * What a wake did (the transcript index's spec, §6 and §10): `hit`, the file had not changed and nothing was read;
- * `caught-up`, only appended bytes were read; `rebuild`, a reload (with its cause); `absent`, no file was there.
- * `bytesRead`, what the wake's syncs read of the file.
+ * `caught-up`, only appended bytes were read; `rebuild`, a reload (with its cause); `absent`, no file was there;
+ * `failed`, its sync did not complete (an error, cause null, or every attempt cut short, cause `interrupted`), so it
+ * read nothing it can be said to be ready from. `bytesRead`, what the wake's syncs read of the file.
  */
 export interface WakeReport {
-  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent';
+  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed';
   cause: ReloadCause | null;
   bytesRead: number;
 }
@@ -881,7 +882,7 @@ export class ChainFollower {
   wake(owed: readonly OwedCall[], prepare?: () => Promise<void> | null): Promise<WakeReport | null> {
     const causes: ReloadCause[] = [];
     let bytes = 0;
-    let absent = false;
+    let outcome: Awaited<ReturnType<ChainFollower['syncHere']>> = 'complete';
     const reloadsBefore = this.reloadCauses.length;
     const bytesBefore = this.bytesRead;
     const first = this.enqueue(async () => {
@@ -892,7 +893,7 @@ export class ChainFollower {
       if (this.stopped) return;
       const core = this.core;
       if (prepare && (stat === undefined || (stat !== null && stat.ino === core.ino && stat.size > core.offset))) await prepare();
-      if ((await this.syncHere(false, stat, true)) === 'absent') absent = true;
+      outcome = await this.syncHere(false, stat, true);
     });
     for (const call of owed) void (call === 'refold' ? this.refold() : this.poke());
     return this.enqueue(async () => {
@@ -902,7 +903,9 @@ export class ChainFollower {
       bytes = this.bytesRead - bytesBefore;
     }).then(() => {
       if (this.stopped) return null;
-      const kind = causes.length > 0 ? 'rebuild' : absent ? 'absent' : bytes > 0 ? 'caught-up' : 'hit';
+      // the sync's own outcome first (the panel's scalpel-5#4): one that did not complete is no hit, whatever it read
+      if (outcome === 'failed' || outcome === 'interrupted') return { kind: 'failed', cause: outcome === 'interrupted' ? 'interrupted' : null, bytesRead: bytes };
+      const kind = causes.length > 0 ? 'rebuild' : outcome === 'absent' ? 'absent' : bytes > 0 ? 'caught-up' : 'hit';
       return { kind, cause: causes[0] ?? null, bytesRead: bytes };
     });
   }

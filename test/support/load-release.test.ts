@@ -102,7 +102,7 @@ describe('newestWindowReads (the transcript index, §2 and §4)', () => {
 });
 
 describe('readyAfter (the transcript index, §10; K-13)', () => {
-  const wake = (at: number, kind: 'hit' | 'caught-up' | 'rebuild' | 'absent', cause: 'replaced' | 'index-error' | null = null, bytesRead = 0) => ({ session: S, at, ms: 40, kind, cause, bytesRead });
+  const wake = (at: number, kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed', cause: 'replaced' | 'index-error' | null = null, bytesRead = 0) => ({ session: S, at, ms: 40, kind, cause, bytesRead });
   const kept = (dormant: boolean) => ({ rows: 1, occurrences: 1, lost: 0, bytes: { rows: 1, occurrences: 1, literal: 0, dictionaries: 1, resolver: 1 }, dormant });
 
   test("a dormant follow's wake after the moment, as it names itself, with the host that wrote it", () => {
@@ -110,6 +110,13 @@ describe('readyAfter (the transcript index, §10; K-13)', () => {
     expect(readyAfter(lines, S, 4_000)).toEqual({ how: 'hit', cause: null, at: 4_500, ms: 40, bytesRead: 0, pid: 41 });
     expect(readyAfter(lines, S, 5_000)).toEqual({ how: 'caught-up', cause: null, at: 8_000, ms: 40, bytesRead: 1_200, pid: 52 });
     expect(readyAfter(lines, S, 8_001)).toBeNull();
+  });
+
+  // the panel's scalpel-5#4: a wake that found no file or whose sync failed read nothing to be ready from
+  test('a wake that found no file or failed is not ready: the next ready one is read, or none', () => {
+    const lines = [line(5_000, { wakes: [wake(4_100, 'absent'), wake(4_200, 'failed')] }), line(9_000, { wakes: [wake(8_000, 'hit')] })];
+    expect(readyAfter(lines, S, 4_000)).toMatchObject({ how: 'hit', at: 8_000 });
+    expect(readyAfter(lines.slice(0, 1), S, 4_000)).toBeNull();
   });
 
   test('a reload outside a wake is a rebuild with its cause', () => {

@@ -68,7 +68,7 @@ export interface WakeEntry {
   session: string;
   at: number; // when it began
   ms: number; // until it was through
-  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent';
+  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed'; // `absent` and `failed` are not ready (readyAfter)
   cause: 'replaced' | 'shrunk' | 'changed' | 'interrupted' | 'refold' | 'index-error' | null;
   bytesRead: number;
 }
@@ -145,7 +145,7 @@ export function readThroughAfter(lines: readonly ReleaseLine[], session: string,
 
 /** How a history follow was ready after a moment (readyAfter). */
 export interface Ready {
-  how: WakeEntry['kind'];
+  how: 'hit' | 'caught-up' | 'rebuild';
   // a wake's or reload's cause; for a fresh follow's read-through, `eviction` or `release` (what let the one before go),
   // or null when there was none before it
   cause: WakeEntry['cause'] | 'eviction' | 'release';
@@ -159,11 +159,12 @@ export interface Ready {
  * The first moment `session`'s history follow was ready after `since` (the transcript index's spec, §10; K-13): a wake of
  * its dormant index or a reload, as the `wakes` entry names it, or a fresh follow's read-through (`backfills`), a rebuild
  * whose cause is what let the follow before it go: the budget's eviction, or a release that stopped it. A read again
- * after the index threw (IX-18) writes both, and the wake, which names the cause, is the one read. Null when neither has
+ * after the index threw (IX-18) writes both, and the wake, which names the cause, is the one read. A wake that found no
+ * file (`absent`) or whose sync failed (`failed`) read nothing to be ready from, and is passed over. Null when neither has
  * finished.
  */
 export function readyAfter(lines: readonly ReleaseLine[], session: string, since: number): Ready | null {
-  const wakes = hostEntries(lines, 'wakes').filter(({ entry: w }) => w.session === session && w.at >= since);
+  const wakes = hostEntries(lines, 'wakes').filter((found): found is { entry: WakeEntry & { kind: Ready['how'] }; pid: number } => found.entry.session === session && found.entry.at >= since && found.entry.kind !== 'absent' && found.entry.kind !== 'failed');
   const backfills = hostEntries(lines, 'backfills').filter(({ entry: b }) => b.session === session && b.quiet && b.at >= since && !wakes.some(({ entry: w }) => w.cause === 'index-error' && w.at === b.at));
   const wake = wakes[0];
   const backfill = backfills[0];
