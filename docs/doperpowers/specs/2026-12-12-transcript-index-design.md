@@ -671,4 +671,23 @@ What the two reviews of 2026-12-13 found that this spec's first writing had miss
 
 ## Outcomes & Retrospective
 
-Pending.
+### Stage 1 (2026-12-14, `ux-wave/switch-back` at `88229ae3c`)
+
+**What it does.** A history follow (the quiet follow of a session MAWS runs) holds an index and no log once its first read ends, answers every page, the seam, `seek`, cron history and agent slices from it, and keeps it dormant when released. On the measured lane (M3, `b52f9bb6e`), the scene's 300 MiB session switches back in 40.9 ms median (three ordinary cycles, every one a hit with no byte read), against 1.6 to 1.8 s before; its dormant index is 29.64 MiB, kept whole across six releases, where the log the `QuietFollow` held on master read 292.4 MiB. A cold read after an eviction costs 1993 ms, 1.094 times master's whole read of the same session (U-2 met). Event-delivering, agent and tail-first follows are untouched: they are Stage 2's.
+
+**Against the purpose.** Both costs the Purpose names are gone for sessions MAWS runs: no loading state on the switch back, and a session's memory grows with its index, not its content. The budget (IX-21, IX-22) keeps about seven sessions that long instant on switch back.
+
+**What the plan did not foresee.**
+- *The bench was the wrong instrument for a verdict* (IX-23). Shared runners moved the first-read ratio between 1.20 and 1.57 from identical code; the measured cold read decided U-2, and the eviction cycle (IX-24) was the only way to get a quiet cold read on the head at all.
+- *Packing moved into Stage 1* (IX-19). Rows were four fifths of the index; packed, the real session's index fell from 73.7 to 29.6 MiB. §8's packing-ratio rule was never read: the counted share settled it first.
+- *Shapes of the first read that only production showed.* The production-shaped bench arm exposed a quadratic page-cache eviction and a first read filling the cache it then threw away (IX-25), and a newest-window answer that walked every occurrence (fixed through §2's lookups, 1.2 s to 1.2 ms). A bench arm built as the service builds the follow is worth having from the first milestone.
+- *Two not-ready cases beyond the three planned:* a file that refuses a row read (IX-26), and a reload while a page was materialising. And IX-18's read-again needed a bound (amended): a deterministic index fault would otherwise have read the transcript again on every retry.
+- *The review cadence carried the correctness.* Each milestone review found real defects the executor's own tests passed: a reload pinning every earlier core (M1a), uncompared not-ready answers and lost sizes checked against the index's own values (M1b), the measured run's first read being the contended build-time read (M1c), the budget's tests passing under the rejected rule (M2), and the branch panel's unbounded wake backlog and read-again loop.
+
+**Left open.**
+- U-6's probe, written and approved, waits on devcloud's secret store; nothing rests on it (B-8's full check stays).
+- Stage 2 (M4, M5) on its own branch after this lands; M4 starts with acceptance 9's entry decision and U-5.
+- Recorded rather than fixed: a dormant index can grow after a budget pass while a read is in flight (weighed at the next pass); a small B-16 resolver undercount on branchy transcripts; the page cache keeping an old entry when a re-put is over the cap; file growth in `service.ts` and `follow.ts`; the opt-in coverage merge reading stale files.
+- SSFSKIM/MAWS#1163, the resolver's duplicate id (S-16), predates this work.
+
+**Gates.** Acceptance 10 at `b52f9bb6e`: class 1a, the hosted class-1 set (54 green, `packaged 4/4` on the tracker's known resizer flake), and the three self-hosted groups green; the `*-live` groups out by the recorded deviation. At `88229ae3c` (the review fixes): class 1a, desk-web and unit:darwin green, hosted `e2e:load-counts` red only on the tracker's known `status.out.unchanged` row with its shadow and eviction asserts passing. Acceptance 12's A/B/A: see M3's Progress.
