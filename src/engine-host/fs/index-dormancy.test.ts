@@ -239,6 +239,32 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect(seam).not.toBe(SEAM_READING);
     });
 
+    // the panel's scalpel-2#1: a seam that waited for the wake reads the launch's journal again after it, so a message the
+    // launch wrote meanwhile, which the wake read into the index and the stream already carries, is past the seam
+    it('a seam that waited for the wake places it by the journal as it stands after the wait', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      const fs = await start();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.hide(APP);
+      await dormant(fs);
+      await fixture.appendLines(path, longTranscript(9).slice(8 * 5)); // the launch's first message, u9
+      let asked = 0;
+      const journal = async () => (asked++ === 0 ? [] : ['u9']) as MessageUuid[]; // the stream has it by the second ask
+      const seam = await fs.historySeam(APP, journal);
+      expect(restOf(fs)).toBe('awake');
+      expect(seam).toBe(await fs.historySeam(APP, async () => ['u9'] as MessageUuid[]));
+      expect(seam).not.toBe(await fs.historySeam(APP, async () => [] as MessageUuid[]));
+      // a journal that cannot place the seam after the wait answers none
+      interest.show(APP);
+      interest.hide(APP);
+      await dormant(fs);
+      await fixture.appendLines(path, longTranscript(10).slice(9 * 5));
+      let again = 0;
+      expect(await fs.historySeam(APP, async () => (again++ === 0 ? ([] as MessageUuid[]) : null))).toBeNull();
+    });
+
     it('a dormant follow arms no timer and makes no stat or read until a wake (B-10)', async () => {
       const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
       const fs = await start({ reconcileMs: 20, followStatMs: 20 }); // the timers running: twenty periods in the wait below

@@ -558,12 +558,20 @@ export class Follow {
   // no message is before the seam, or the backfill is not done (the log is no history yet).
   // M2: while dormant or waking it is answered at once when a message of the launch is found below the dormant end, and
   // otherwise waits for the wake, then is SEAM_READING (B-12); one that holds no log answers from its index.
-  async seamCursor(journal: readonly MessageUuid[], info?: AnswerInfo): Promise<EventId | null> {
+  // `again`, the journal read anew: a seam that waited places itself by the journal as it stands after the wait (the
+  // panel's scalpel-2#1), since a message the launch wrote meanwhile may be in both the stream and what the wake read;
+  // null from it, which cannot place the seam, answers null
+  async seamCursor(journal: readonly MessageUuid[], info?: AnswerInfo, again?: () => Promise<readonly MessageUuid[] | null>): Promise<EventId | null> {
     if (!this.backfilled) return null;
     if (info) info.from = this.logged ? 'log' : 'index'; // a seam reads no row: placed over the log, or the index alone
     if (!this.seamEarly(journal)) {
       if (info) info.waited = true;
       if (!(await this.awake())) return SEAM_READING;
+      if (again !== undefined) {
+        const now = await again();
+        if (now === null) return null;
+        journal = now;
+      }
     }
     if (!this.logged) {
       const index = this.index;

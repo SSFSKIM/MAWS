@@ -649,7 +649,7 @@ export class FsService {
     // history before the seam": the caller gets SEAM_READING and asks again. A read that failed has none.
     if (!follow.backfillDone) return follow.state === 'error' ? null : SEAM_READING;
     const launched = await journal();
-    return launched === null ? null : follow.seamCursor(launched, info);
+    return launched === null ? null : follow.seamCursor(launched, info, journal);
   }
 
   // The session's own follow, started if none follows it (quiet: a live process writes the transcript, and only its
