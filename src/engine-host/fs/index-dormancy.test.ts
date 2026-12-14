@@ -696,7 +696,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         expect(reading.counters['fs.index.dropped']?.n).toBe(1);
         expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1);
         expect(reading.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'rebuild', cause: 'index-error', bytesRead: (await statOf(path)).size }]);
-        expect(said).toHaveBeenCalledWith('[fs] transcript index let go: transcript index: a test failure for user.message u7');
+        expect(said).toHaveBeenCalledWith('[fs] transcript index let go taking an event: Error'); // its class, never its text (B-17)
         const page = await fs.eventsSnapshot(APP, null, {}, true);
         expect(page.events.some((event) => event.id === 'u7')).toBe(true);
       } finally {
@@ -777,7 +777,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         expect(reading.counters['fs.index.dropped']?.n).toBe(1);
         expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1);
         expect(reading.fields.wakes).toEqual([expect.objectContaining({ session: APP, kind: 'rebuild', cause: 'index-error' })]);
-        expect(said).toHaveBeenCalledWith(expect.stringMatching(/^\[fs\] transcript index let go: transcript index: a test failure/));
+        expect(said).toHaveBeenCalledWith('[fs] transcript index let go answering: Error');
         expect((await fs.eventsSnapshot(APP, null, { before: newest.earlier! }, true)).events.length).toBeGreaterThan(0); // the fresh follow answers
       } finally {
         said.mockRestore();
@@ -794,6 +794,52 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect(historyOf(fs)).toBe(first);
       expect(first.transcriptIndex).not.toBeNull();
       expect(readProbe()!.counters['fs.index.dropped']).toBeUndefined();
+    });
+  });
+
+  // The panel's gap-sweep#5: a launch-wide count of comparisons does not say a given read was compared; each read's entry
+  // says what its comparison found, so the shadow launch can require a match for the older page after a wake
+  describe("each read's shadow outcome on its probe entry (§10's reads)", () => {
+    it('match for a page and a seam compared equal, after a wake too; mismatch for one that differs', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(12));
+      const fs = await start({ followShadow: 'count' });
+      probe = holdProbe();
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const interest = interestOf([APP]);
+        fs.watchInterest(interest.value);
+        const newest = await fs.eventsSnapshot(APP, null, {}, true);
+        const older = await fs.eventsSnapshot(APP, null, { before: newest.earlier! }, true);
+        await fs.historySeam(APP, async () => ['u3' as MessageUuid]);
+        interest.hide(APP);
+        await dormant(fs);
+        interest.show(APP);
+        await awake(fs);
+        await fs.eventsSnapshot(APP, null, { before: newest.earlier! }, true);
+        const index = historyOf(fs).transcriptIndex!;
+        const decode = index.decode.bind(index);
+        index.decode = (p, record) => ({ ...decode(p, record), at: '1999-01-01T00:00:00.000Z' });
+        await fs.eventsSnapshot(APP, null, { before: older.earlier! }, true); // a page not read before: its rows decoded
+        const reads = readProbe()!.fields.reads as { read: string; page: string; shadow?: string }[];
+        expect(reads.map((r) => [r.read, r.page, r.shadow])).toEqual([
+          ['eventsSnapshot', 'first', 'match'],
+          ['eventsSnapshot', 'older', 'match'],
+          ['historySeam', 'first', 'match'],
+          ['eventsSnapshot', 'older', 'match'], // after the wake
+          ['eventsSnapshot', 'older', 'mismatch'],
+        ]);
+      } finally {
+        said.mockRestore();
+      }
+    });
+
+    it('none outside the shadow', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const fs = await start();
+      probe = holdProbe();
+      const newest = await fs.eventsSnapshot(APP, null, {}, true);
+      await fs.eventsSnapshot(APP, null, { before: newest.earlier! }, true);
+      expect((readProbe()!.fields.reads as { shadow?: string }[]).map((r) => r.shadow)).toEqual([undefined, undefined]);
     });
   });
 
@@ -852,6 +898,23 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         index.decode = (p, record) => ({ ...decode(p, record), at: '1999-01-01T00:00:00.000Z' }); // a difference the shadow must find
         await fs.eventsSnapshot(APP, null, {}, true);
         await fs.eventsSnapshot(APP, null, {}, true);
+        // the panel's scalpel-5#1: an exception whose text carries the mark, from the index answering (a refusal the shadow
+        // compares) and from the index taking an event (let go), and then a cursor no follow gave, carrying the mark too:
+        // each is said by a fixed category, never by its text
+        index.decode = () => {
+          throw new Error(`a failure carrying ${MARK}`);
+        };
+        await fs.eventsSnapshot(APP, null, {}, true);
+        index.add = () => {
+          throw new Error(`a failure carrying ${MARK}`);
+        };
+        await fixture.appendLines(path, longTranscript(12).slice(11 * 5).map((line) => line.replaceAll('prompt 12', `prompt 12 ${MARK}`)));
+        await historyOf(fs).poke();
+        expect(historyOf(fs).transcriptIndex).toBeNull(); // let go
+        await expect(fs.eventsSnapshot(APP, null, { before: `cursor-${MARK}` as EventId }, true)).rejects.toThrow();
+        expect(logged).toContain('[fs] transcript index let go taking an event: Error');
+        expect(logged.some((line) => line.includes('(the index refused: Error)'))).toBe(true);
+        expect(logged.some((line) => line.includes('page before a cursor the log does not hold: the index was let go'))).toBe(true);
         const reading = readProbe()!;
         expect(reading.counters['fs.index.shadowDiff']?.n).toBeGreaterThan(0);
         expect(reading.counters['fs.index.shadowChecks']?.n).toBeGreaterThan(0);

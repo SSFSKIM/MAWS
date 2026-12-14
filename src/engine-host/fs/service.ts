@@ -583,7 +583,8 @@ export class FsService {
   // its outcome, so a tab switch is paired with the read that served it. The callers ask `probing()` first: off, each is
   // its one plain call.
   // The transcript index (§10): an eventsSnapshot's entry also says what it read of the file to answer (`bytesRead`),
-  // whence (`from`: the log, the index's rows, or the page cache alone) and whether it waited for a wake (`waited`).
+  // whence (`from`: the log, the index's rows, or the page cache alone) and whether it waited for a wake (`waited`); under
+  // the shadow switch, what its comparison found (`shadow`: match, mismatch or skip; the panel's gap-sweep#5).
   private async probedRead<T>(read: 'eventsSnapshot' | 'historySeam', page: 'first' | 'older', appSessionId: AppSessionId, run: () => Promise<T>, outcome: (value: T) => string, info?: AnswerInfo): Promise<T> {
     const at = Date.now();
     const started = performance.now();
@@ -591,7 +592,7 @@ export class FsService {
     const ms = performance.now() - started;
     count(`fs.${read}`);
     count(`fs.${read}.ms`, ms);
-    lineEntry('reads', { read, page, session: sessionTag(appSessionId), at, ms: Math.round(ms * 10) / 10, outcome: outcome(value), ...(info && { bytesRead: info.bytesRead, from: info.from, waited: info.waited }) });
+    lineEntry('reads', { read, page, session: sessionTag(appSessionId), at, ms: Math.round(ms * 10) / 10, outcome: outcome(value), ...(info && { bytesRead: info.bytesRead, from: info.from, waited: info.waited }), ...(info?.shadow !== undefined && { shadow: info.shadow }) });
     return value;
   }
 
@@ -735,7 +736,7 @@ export class FsService {
       if (!next.has(id)) this.quietReleased.delete(id);
       else if (shown.has(id)) {
         this.quietReleased.delete(id);
-        this.historyFollow(id, true).catch((error: unknown) => this.log(`[fs] cannot follow ${id} again: ${error instanceof Error ? error.message : String(error)}`));
+        this.historyFollow(id, true).catch((error: unknown) => this.log(`[fs] cannot follow ${id} again: ${errorClass(error)}`));
       }
     }
     // A session some client holds open again has its list read from now on: the changes gathered meanwhile are read.
@@ -1322,7 +1323,7 @@ export class FsService {
     }
     this.indexThrew.add(appSessionId);
     if (probing()) this.indexErrors.add(appSessionId);
-    this.historyFollow(appSessionId, true).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${error instanceof Error ? error.message : String(error)}`));
+    this.historyFollow(appSessionId, true).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${errorClass(error)}`));
   }
 
   // The session's agents from a walk that begins after this call (one asked for and not yet begun is shared). Board 940:
@@ -2127,6 +2128,9 @@ async function snapshotOf(follow: Follow, request: HistoryRequest, info?: Answer
   await backfilled(follow);
   return follow.snapshot(request, info);
 }
+
+// An error said by its class, never its text, on the transcript index's paths (B-17; the panel's scalpel-5#1)
+const errorClass = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
 
 // An index's report summed over its five terms (B-16), what the budget counts
 const bytesOf = (bytes: IndexBytes): number => bytes.rows + bytes.occurrences + bytes.literal + bytes.dictionaries + bytes.resolver;

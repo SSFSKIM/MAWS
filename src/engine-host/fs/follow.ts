@@ -127,7 +127,13 @@ export interface AnswerInfo {
   bytesRead: number;
   from: 'log' | 'index' | 'cache';
   waited: boolean;
+  // under the shadow check (Design §9): whether the index's answer to this read was compared and matched the log's,
+  // differed, or was not compared (not ready, a reload running; or the follow stopped meanwhile). Absent outside it
+  shadow?: ShadowOutcome;
 }
+
+/** One read's shadow comparison (§10's `reads[].shadow`; the panel's gap-sweep#5). */
+export type ShadowOutcome = 'match' | 'mismatch' | 'skip';
 
 /**
  * A follow with an index at rest (the transcript index's spec, Design §6): `awake` (reading, following or reloading as its
@@ -434,7 +440,7 @@ export class Follow {
     try {
       call(index);
     } catch (error) {
-      this.letGo(index, error);
+      this.letGo(index, error, 'delivery');
     }
   }
 
@@ -450,21 +456,23 @@ export class Follow {
         count('fs.index.unreadable'); // the file refused the read: not ready, and nothing let go
         return NOT_READY;
       }
-      this.letGo(index, error);
+      this.letGo(index, error, 'answer');
       return NOT_READY;
     }
   }
 
   // An index that threw is let go (IX-18), unless the check is on outside a test launch's counted shadow, which throws to
   // the test
-  private letGo(index: TranscriptIndex, error: unknown): void {
+  // the line says where and the error's class, never its text (B-17; the panel's scalpel-5#1): an error's message may carry
+  // what it was given, a transcript's text among it
+  private letGo(index: TranscriptIndex, error: unknown, where: 'delivery' | 'answer'): void {
     if (index.checking && this.options.shadow !== 'count') throw error;
     if (this.index !== index) return; // already let go
     this.index = null;
     this.pages = null;
     this.cache?.dropFollow(this.cacheId);
     count('fs.index.dropped');
-    console.error(`[fs] transcript index let go: ${error instanceof Error ? error.message : String(error)}`); // a kind, an id or a depth, never text (B-17)
+    console.error(`[fs] transcript index let go ${where === 'delivery' ? 'taking an event' : 'answering'}: ${errorKind(error)}`);
     if (this.options.shadow) count('fs.index.shadowDiff');
     // IX-18 from M2: with no log to answer from, the follow is stopped and read again by its owner (out of the delivery
     // or the answer this call is inside)
@@ -508,7 +516,10 @@ export class Follow {
     const backfilled = this.backfilled;
     const served = outcomeOf(() => this.logAnswer(request, cut, complete, null));
     if (info) info.from = 'log';
-    if (this.options.shadow && this.options.index) await this.shadowPage(request, cut, complete, backfilled);
+    if (this.options.shadow && this.options.index) {
+      const outcome = await this.shadowPage(request, cut, complete, backfilled);
+      if (info) info.shadow = outcome;
+    }
     if ('refused' in served) throw served.refused;
     return served.value;
   }
@@ -610,12 +621,16 @@ export class Follow {
     const served = placeSeam(this.logView(cut, null), journal);
     if (this.options.shadow && this.options.index) {
       const index = this.index;
-      if (index === null) this.shadowLost('seam');
+      let outcome: ShadowOutcome;
+      if (index === null) outcome = this.shadowLost('seam');
       else {
         const indexed = outcomeOf(() => this.pagesOf(index).seam(journal, cut));
-        if ('value' in indexed && indexed.value === NOT_READY) count('fs.index.shadowNotReady');
-        else this.judge('seam', { value: served }, indexed);
+        if ('value' in indexed && indexed.value === NOT_READY) {
+          count('fs.index.shadowNotReady');
+          outcome = 'skip';
+        } else outcome = this.judge('seam', { value: served }, indexed);
       }
+      if (info) info.shadow = outcome;
     }
     return served;
   }
@@ -726,37 +741,49 @@ export class Follow {
 
   // The shadow check of one read (Design §9): the index's answer, taken at the same cut, against the log's under the
   // rule for the lost. One the index cannot give because a reload runs is counted apart and not compared (IX-17).
-  private async shadowPage(request: HistoryRequest, cut: number, complete: boolean, backfilled: boolean): Promise<void> {
-    const what = readKind(request);
+  private async shadowPage(request: HistoryRequest, cut: number, complete: boolean, backfilled: boolean): Promise<ShadowOutcome> {
+    const what = this.readKind(request);
     const index = this.index;
-    if (index === null) {
-      this.shadowLost(what);
-      return;
-    }
+    if (index === null) return this.shadowLost(what);
     let indexed: Outcome<HistoryPage | typeof NOT_READY>;
     try {
       indexed = { value: await this.pagesOf(index).answer(request, cut, { budget: this.budget, sessionId: this.options.sessionId, complete, backfilled }) };
     } catch (error) {
       indexed = error instanceof RowReadError ? { value: NOT_READY } : { refused: error }; // the file refused the read: not ready, as an answer would be
     }
-    if (this.stopped) return; // the log is let go: nothing to compare with
+    if (this.stopped) return 'skip'; // the log is let go: nothing to compare with
     if ('value' in indexed && indexed.value === NOT_READY) {
       count('fs.index.shadowNotReady');
-      return;
+      return 'skip';
     }
-    this.judge(what, outcomeOf(() => (backfilled ? this.logAnswer(request, cut, complete, index) : notThrough(request.before ?? null))), indexed);
+    return this.judge(what, outcomeOf(() => (backfilled ? this.logAnswer(request, cut, complete, index) : notThrough(request.before ?? null))), indexed);
   }
 
   // A shadow read of a follow whose index was let go: counted as checked and as differing
-  private shadowLost(what: string): void {
+  private shadowLost(what: string): ShadowOutcome {
     count('fs.index.shadowChecks');
     this.differs(`${what}: the index was let go`);
+    return 'mismatch';
   }
 
-  private judge(what: string, expected: Outcome<unknown>, indexed: Outcome<unknown>): void {
+  // The two answers compared as JSON text, a refusal by its whole text (here only: it is never said)
+  private judge(what: string, expected: Outcome<unknown>, indexed: Outcome<unknown>): ShadowOutcome {
     count('fs.index.shadowChecks');
-    if (textOf(expected) === textOf(indexed)) return;
+    if (textOf(expected) === textOf(indexed)) return 'match';
     this.differs(`${what} ${whereApart(expected, indexed)}`);
+    return 'mismatch';
+  }
+
+  // What a read is, as the shadow's line names it: its kind, and its cursor only when the log holds that id (a cursor
+  // asked of a follow may be anything its caller sent; B-17, the panel's scalpel-5#1)
+  private readKind(request: HistoryRequest): string {
+    if (request.agentId) return 'agent slice';
+    const before = request.before ?? null;
+    if (before === null && request.limit != null) return 'first events';
+    const bounded = request.maxBytes != null ? 'bounded ' : '';
+    if (before === null) return `${bounded}newest window`;
+    const id = before.startsWith(SEAM) ? before.slice(SEAM.length) : before;
+    return `${bounded}page before ${this.positions.has(id as EventId) ? before : 'a cursor the log does not hold'}`;
   }
 
   private differs(detail: string): void {
@@ -843,14 +870,6 @@ export class Follow {
   }
 }
 
-// What a read is, as the shadow's log line names it
-function readKind(request: HistoryRequest): string {
-  if (request.agentId) return 'agent slice';
-  if ((request.before ?? null) === null && request.limit != null) return 'first events';
-  const bounded = request.maxBytes != null ? 'bounded ' : '';
-  return (request.before ?? null) === null ? `${bounded}newest window` : `${bounded}page before ${request.before}`;
-}
-
 function outcomeOf<T>(run: () => T): Outcome<T> {
   try {
     return { value: run() };
@@ -861,9 +880,16 @@ function outcomeOf<T>(run: () => T): Outcome<T> {
 
 const textOf = (outcome: Outcome<unknown>): string => ('value' in outcome ? JSON.stringify(outcome.value) ?? 'undefined' : `refused: ${outcome.refused instanceof Error ? outcome.refused.message : String(outcome.refused)}`);
 
-// Where two answers part, by kind and id only (B-17): a refusal, the first event whose text differs, or a field
+// An error by its category alone, never its text (B-17): a host command's refusal by its code, any other by its class
+function errorKind(error: unknown): string {
+  if (error instanceof HostCommandError) return error.ipcError.code;
+  return error instanceof Error ? error.name : typeof error;
+}
+
+// Where two answers part, by kind and id only (B-17): a refusal by its category, the first event whose text differs, or
+// a field
 function whereApart(expected: Outcome<unknown>, indexed: Outcome<unknown>): string {
-  if ('refused' in indexed) return `(the index refused: ${textOf(indexed).slice('refused: '.length)})`;
+  if ('refused' in indexed) return `(the index refused: ${errorKind(indexed.refused)})`;
   if ('refused' in expected) return '(the log refused, the index answered)';
   const a = expected.value;
   const b = indexed.value;

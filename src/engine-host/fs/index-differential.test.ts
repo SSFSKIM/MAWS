@@ -386,7 +386,7 @@ withAndWithoutCache('the shadow check itself', () => {
       expect(follow.state).toBe('following');
       expect(follow.transcriptIndex).toBeNull();
       expect(counts()['fs.index.dropped']?.n).toBe(1);
-      expect(lines).toEqual(['[fs] transcript index let go: transcript index: a test failure at a reload']);
+      expect(lines).toEqual(['[fs] transcript index let go taking an event: Error']); // its class, never its text (B-17)
       expect(lost).toBe(1); // its owner stops it and reads it again (service.test.ts)
       expect(await follow.snapshot()).toEqual({ events: [], complete: false }); // B-12 until then
       follow.stop();

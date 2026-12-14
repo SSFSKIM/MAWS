@@ -180,7 +180,7 @@ describe('the occurrence table, filled at delivery (M1a)', () => {
     f.deliver([odd]);
     expect(f.transcriptIndex).toBeNull();
     expect(f.log.at(-1)).toBe(odd);
-    expect(said).toHaveBeenCalledWith('[fs] transcript index let go: a BigInt has no JSON form');
+    expect(said).toHaveBeenCalledWith('[fs] transcript index let go taking an event: TypeError');
     expect(readProbe()?.counters['fs.index.dropped']?.n).toBe(1); // IX-18
     release();
     said.mockRestore();
