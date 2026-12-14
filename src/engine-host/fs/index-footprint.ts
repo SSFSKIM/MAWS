@@ -13,10 +13,13 @@ const VIEW_BYTES = 160;
 
 export const objectBytes = (fields: number): number => align(WORD * (3 + fields));
 
-// A character past Latin-1 makes V8 hold the whole string at two bytes a character (a long one is priced at one)
+// A character past Latin-1 makes V8 hold the whole string at two bytes a character, however long it is (the panel's
+// scalpel-4#5: a long text in Korean, priced at one, was half its heap). The test stops at the first such character, and a
+// report of a follow is taken again only when what it holds changed (Follow.indexReport), so a long one-byte text is
+// scanned once a change, not once a budget pass
 const PAST_LATIN1 = /[\u0100-\uffff]/;
 const twoByte = (value: string): boolean => PAST_LATIN1.test(value);
-export const stringBytes = (value: string | null | undefined): number => (typeof value !== 'string' ? 0 : align(WORD + 8 + value.length * (value.length < 4096 && twoByte(value) ? 2 : 1)));
+export const stringBytes = (value: string | null | undefined): number => (typeof value !== 'string' ? 0 : align(WORD + 8 + value.length * (twoByte(value) ? 2 : 1)));
 
 const capacity = (size: number): number => {
   let cap = 4;
