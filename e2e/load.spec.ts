@@ -132,6 +132,11 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     console.log(`load-counts: shadow ${JSON.stringify(shadow)}`);
     expect.soft(shadow!.counters.shadowDiff, 'the shadow launch counted no difference between the index and the log').toBe(0);
     expect.soft(shadow!.counters.shadowChecks, 'the shadow launch compared reads').toBeGreaterThan(0);
+    // the comparison crossed a dormancy and a wake: the first release kept the index, the switch back woke it without a
+    // rebuild, and a page was compared after the wake
+    expect.soft(shadow!.release.dormant, 'the shadow launch\'s first release kept the index dormant').toBe(true);
+    expect.soft(['hit', 'caught-up'], 'the shadow launch\'s first switch back woke the dormant index').toContain(shadow!.back.how);
+    expect.soft(shadow!.olderPages.after, 'the shadow launch compared an older page after the wake').toBeGreaterThan(0);
     // the eviction seam's first run in the real app (IX-24), before a measured one: its timing is for the record only
     const evicted = shadow!.evicted;
     console.log(`load-counts: shadow eviction: readThroughMs ${evicted.back?.ms ?? 'none'}, bytesRead ${evicted.back?.bytesRead ?? 'none'} (recorded, not bounded: hosted timing is no figure)`);
