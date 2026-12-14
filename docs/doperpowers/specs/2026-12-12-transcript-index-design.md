@@ -510,6 +510,8 @@ The spec's author reads M1c's figures, sets the two limits and the packing fract
 
 **Observable result.** The differential suite green, its M1b and M2 shares, with the rows packed; the counted r per row on the generator and the bench's retained memory for the index-only arm, written here.
 
+*Reading (2026-12-13, at `6b6e6f434`):* the suite green with the rows packed (1397 under the sweep). r on the 8 MiB generator 103.3 B a row live and 84.3 compacted at dormancy, against 528 before. The bench's production-shaped arm retains 42.5 MiB with the cache let go (median; 122.0 at M2), its report 42.4 MiB (B-16 at 0.998). First read on/off, ratios of medians, 1.369 at load 17.1 and 1.545 at load 21.0 from identical code, no verdict (IX-23). Projected for the real session at S-17's 180,632 rows: about 29 to 33 MiB dormant, which M3's `releases[].kept` measures against IX-22's 50 MiB.
+
 **Does not touch.** What the resolver decides, what any follow sends, any answer.
 
 #### M3: Stage 1 on the measured lane, and its landing
