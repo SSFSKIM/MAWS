@@ -774,7 +774,8 @@ export class FsService {
       const superseded = this.superseded(entry);
       if (rest === 'waking' || (rest === 'dormant' && inInterest && !superseded)) continue;
       if (rest === 'awake' && now - entry.usedAt < this.releaseMs) continue;
-      if (entry.follow.sleeping) continue; // its sleep, asked already, waits on the follower's queued work
+      const sleeps = history && inInterest && rest === 'awake' && !superseded;
+      if (sleeps && entry.follow.sleeping) continue; // its sleep, asked already, waits on the follower's queued work
       // the transcript index (its spec, §10): the report of the index this release keeps or lets go, taken before the
       // stop drops it or the sleep compacts it; `dormant`, whether the index stayed
       const probed = probing() && entry.agentId === null;
@@ -786,7 +787,7 @@ export class FsService {
         count(entry.quiet ? 'fs.release.quiet' : 'fs.release.follow');
         lineEntry('releases', { session: sessionTag(entry.follow.appSessionId), quiet: entry.quiet, at, cause: rest === 'dormant' ? 'left-interest' : 'unshown', kept: report === null ? null : { ...report, dormant } });
       };
-      if (history && inInterest && rest === 'awake' && !superseded) {
+      if (sleeps) {
         // the panel's sweep#2: the sleep is serialized with the follower's queue (Follow.sleep), so it may come after this
         // pass; then it is asked again whether the follow is still this entry's, neither read nor wanted since the pass,
         // its session in interest and not superseded. If not, it stays awake, and a later pass decides again

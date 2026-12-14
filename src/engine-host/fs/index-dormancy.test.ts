@@ -270,6 +270,26 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect(ops).toEqual([]);
     });
 
+    it('a release deferred behind work that does not finish is no reason to keep a follow whose session left interest', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      const fs = await start();
+      let apps = new Set([APP]);
+      const listeners = new Set<() => void>();
+      fs.watchInterest({ set: () => apps, shown: () => apps, onChange: (listener) => (listeners.add(listener), () => listeners.delete(listener)) });
+      await fs.eventsSnapshot(APP, null, {}, true);
+      await fixture.appendLines(path, longTranscript(9).slice(8 * 5));
+      statGate = held();
+      void historyOf(fs).poke(); // held for good
+      apps = new Set();
+      listeners.forEach((listener) => listener()); // unshown, and out of interest at the next pass
+      (fs as unknown as { interested: Set<AppSessionId> }).interested = new Set([APP]); // the pass that asks the sleep still has it in interest
+      releasePass(fs);
+      expect(restOf(fs)).toBe('awake');
+      (fs as unknown as { interested: Set<AppSessionId> }).interested = new Set();
+      releasePass(fs);
+      expect(restOf(fs)).toBe('none');
+    });
+
     it('a release deferred behind queued work is let go when its session is shown again meanwhile', async () => {
       const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
       const fs = await start();
