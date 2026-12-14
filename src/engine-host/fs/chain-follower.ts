@@ -852,11 +852,13 @@ export class ChainFollower {
   }
 
   // One poke's work, on the queue: a sync, and once it completes the state it leaves and the holders asked again.
-  // `stat`, a stat the caller already made (a wake's), taken as the first attempt's. Answers the sync's outcome.
-  private async syncHere(force: boolean, stat?: { ino: number; size: number } | null): Promise<'complete' | 'interrupted' | 'absent' | 'stopped' | 'failed'> {
+  // `stat`, a stat the caller already made (a wake's), taken as the first attempt's. `flushEachPage`, a wake's: what was
+  // appended while dormant may be a long backlog, delivered a page at a time as the first read delivers it, so its events
+  // and parses are never all held at once. Answers the sync's outcome.
+  private async syncHere(force: boolean, stat?: { ino: number; size: number } | null, flushEachPage = false): Promise<'complete' | 'interrupted' | 'absent' | 'stopped' | 'failed'> {
     if (this.stopped) return 'stopped';
     try {
-      const outcome = await this.sync(false, force, stat);
+      const outcome = await this.sync(flushEachPage, force, stat);
       if (outcome === 'complete') {
         this.endBackfill(); // a start whose every read was interrupted ends its backfill here
         this.report('following');
@@ -890,7 +892,7 @@ export class ChainFollower {
       if (this.stopped) return;
       const core = this.core;
       if (prepare && (stat === undefined || (stat !== null && stat.ino === core.ino && stat.size > core.offset))) await prepare();
-      if ((await this.syncHere(false, stat)) === 'absent') absent = true;
+      if ((await this.syncHere(false, stat, true)) === 'absent') absent = true;
     });
     for (const call of owed) void (call === 'refold' ? this.refold() : this.poke());
     return this.enqueue(async () => {

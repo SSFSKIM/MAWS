@@ -323,3 +323,46 @@ describe("the index's source numbers are the follower's keys, and outlive what t
     expect(seen(woken.length)).toEqual(woken); // the stop renumbered nothing the index held
   });
 });
+
+// The wake's catch-up (the branch's xhigh review): what a dormant follow's agent appended is read page by page and each
+// page delivered (rows into the index) before the next is read, as the first read does, so a wake after a long dormancy
+// never holds the whole backlog's events and parses at once, nor blocks the host for one delivery of all of it.
+describe("a wake's catch-up delivers page by page (M2b)", () => {
+  it('a multi-page suffix is delivered in pieces of at most a page, into the index an awake poke of it makes in one', async () => {
+    const PAGE = 1024 * 1024; // chain-follower.ts PAGE_BYTES
+    const lines = loadTranscriptLines({ sessionId: SESSION, cwd: '/work/load', bytes: 4 * PAGE }).lines;
+    const text = (from: number, to: number) => `${lines.slice(from, to).join('\n')}\n`;
+    let cut = 0;
+    for (let bytes = 0; bytes < PAGE / 2; cut++) bytes += Buffer.byteLength(lines[cut]!) + 1;
+    const reader = new MemoryFileReader(text(0, cut));
+    const follow = new QuietFollow({ appSessionId: 'app-wake-pages' as AppSessionId, sessionId: SESSION, agent: null, emit: () => true, index: true, reader });
+    const awakeReader = new MemoryFileReader(text(0, cut));
+    const awake = new QuietFollow({ appSessionId: 'app-wake-awake' as AppSessionId, sessionId: SESSION, agent: null, emit: () => true, index: true, reader: awakeReader });
+    try {
+      await Promise.all([follow.started, awake.started]);
+      expect(follow.sleep()).toBe(true);
+      const suffix = text(cut, lines.length);
+      reader.append(suffix);
+      const follower = (follow as unknown as { follower: { deliver(produced: unknown[]): void } }).follower;
+      const deliver = vi.spyOn(follower as never as { deliver(produced: unknown[]): void }, 'deliver');
+      const before = follow.transcriptIndex!.occurrences;
+      await follow.wake();
+      awakeReader.append(suffix);
+      await awake.poke(); // the same bytes, read by an awake follow's catch-up (one delivery)
+      const batches = deliver.mock.calls.map(([produced]) => produced.length).filter((n) => n > 0);
+      const pages = Math.ceil(Buffer.byteLength(suffix) / PAGE);
+      expect(pages).toBeGreaterThanOrEqual(3);
+      expect(batches.length).toBeGreaterThanOrEqual(pages); // a delivery a page, not one for the backlog
+      const total = batches.reduce((a, b) => a + b, 0);
+      expect(Math.max(...batches)).toBeLessThan((total * 2) / pages); // none near the whole backlog
+      const index = follow.transcriptIndex!;
+      const other = awake.transcriptIndex!;
+      expect(index.occurrences).toBeGreaterThan(before);
+      const occurrences = (i: TranscriptIndex) => Array.from({ length: i.occurrences }, (_, p) => ({ id: i.idAt(p), source: i.sourceOf(p) }));
+      expect(occurrences(index)).toEqual(occurrences(other));
+    } finally {
+      follow.stop();
+      awake.stop();
+    }
+  });
+});
