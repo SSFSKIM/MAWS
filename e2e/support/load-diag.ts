@@ -89,7 +89,7 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, writeRequest, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
@@ -415,8 +415,10 @@ const EVICTION_QUIET_MS = 10 * SEC;
  * takes no heap snapshot, so an ordinary release is read with no diagnostic GC in the process; the second takes the heap
  * owners before and after its release; the third to the fifth only time their switch back, M12's median of three; the
  * sixth drops the dormant index through the eviction seam before its switch back, the head's cold read (IX-24).
+ * `beforeEviction` runs once the fifth cycle is through and before the sixth begins, and the step's counters are read
+ * there too, so what was read after five cycles before the eviction cycle existed is still read after five.
  */
-async function followRelease(scene: Scene, write: (name: string, body: unknown) => void): Promise<void> {
+async function followRelease(scene: Scene, write: (name: string, body: unknown) => void, beforeEviction: () => Promise<void>): Promise<void> {
   const longest = scene.sessions.find((s) => s.role === 'resumed' && s.transcriptMiB === 300);
   if (longest === undefined) throw new Error('followRelease: the scene has no session resumed from the 300 MiB transcript');
   const bundles = mainBundles();
@@ -466,7 +468,14 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   let ownersAfter: Awaited<ReturnType<typeof ownersWithPid>> | null = null;
   let ownersInvalid: string | null = null;
   let eviction: { at: number; bytes: number; pid: number; quietMs: number } | null = null;
+  let stepCounts: Record<string, number> | null = null;
   for (const cycle of [1, 2, 3, 4, 5, 6]) {
+    if (cycle === 6) {
+      // the engine host's own counters over the ordinary step and the memory point after it, both before the eviction
+      // cycle, like for like with the runs before it
+      stepCounts = probeDelta(probeLines(scene.probeDir), stepFrom, Date.now()).counters;
+      await beforeEviction();
+    }
     if (cycle === 2) ownersBefore = await ownersWithPid(scene, 'engine-host', bundles); // held and read through again by now
     const unshownAt = Date.now();
     await select(shownOne);
@@ -494,11 +503,15 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     if (cycle === 6 && released.kept?.dormant === true) {
       // the eviction seam (src/engine-host/fs/service.ts indexEvictSeamOf, armed in this launch only): the engine host's
       // probe drops the session's dormant index as the budget drops one, and logs it; then the quiet before the click
+      // probe drops the session's dormant index as the budget drops one, and logs it; then the quiet before the click. A
+      // seam that drops nothing leaves `eviction` null, and the cycle is invalid for it rather than the step lost
       const askedAt = Date.now();
-      writeFileSync(join(scene.probeDir, INDEX_EVICT_REQUEST_FILE), longest.id);
-      const evicted = await until(() => evictedAfter(hostLines(), longest.id, askedAt - SEC), 30 * SEC, 'the dormant index was not dropped within 30 s of the eviction request');
-      await sleep(evicted.at + EVICTION_QUIET_MS - Date.now());
-      eviction = { ...evicted, quietMs: Date.now() - evicted.at };
+      writeRequest(scene.probeDir, INDEX_EVICT_REQUEST_FILE, longest.id);
+      const evicted = await until(() => evictedAfter(hostLines(), longest.id, askedAt - SEC), 30 * SEC, 'the dormant index was not dropped within 30 s of the eviction request').catch(() => null);
+      if (evicted !== null) {
+        await sleep(evicted.at + EVICTION_QUIET_MS - Date.now());
+        eviction = { ...evicted, quietMs: Date.now() - evicted.at };
+      }
     }
     const { ms, clickAt, liveAt } = await clickToLive(scene.page, longTab, longest.address);
     await scene.page.mouse.move(700, 20);
@@ -528,9 +541,9 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
                 : null;
     perSwitch.push({ cycle, kind: kindOf(cycle), clickToLiveMs: round(ms, 1), serving, other, readThroughMs: back.ms, how: back.how, cause: back.cause, bytesRead: back.bytesRead, waited: serving.some((r) => r.waited === true), invalid });
   }
-  // the engine host's own counters over the step, beside its entries: each read by name and each quiet release
-  const stepCounts = probeDelta(probeLines(scene.probeDir), stepFrom, Date.now()).counters;
-  const counted = Object.fromEntries(['fs.historySeam', 'fs.historySeam.ms', 'fs.eventsSnapshot', 'fs.eventsSnapshot.ms', 'fs.release.quiet', 'fs.release.follow'].map((name) => [name, round(stepCounts[`engine-host:${name}`] ?? 0, 1)]));
+  // the engine host's own counters over the step's five ordinary cycles (read before the sixth), beside its entries: each
+  // read by name and each quiet release
+  const counted = Object.fromEntries(['fs.historySeam', 'fs.historySeam.ms', 'fs.eventsSnapshot', 'fs.eventsSnapshot.ms', 'fs.release.quiet', 'fs.release.follow'].map((name) => [name, round(stepCounts![`engine-host:${name}`] ?? 0, 1)]));
   // the transcript index's spec (§8, §10): beside each owners reading, the indexes alive at its snapshot, which the packing
   // rule's S is summed from; and the session's first read-through in this launch, U-2's absolute time (K-22: nothing of
   // the probe's own lines leaves the run, so the reading is all in this file)
@@ -554,7 +567,7 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     // how the step's follow was ready: a wake, a reload or a read-through, or already following at the show
     stepReady: stepReady === 'following' ? { how: 'following' } : { how: stepReady.how, cause: stepReady.cause, ms: stepReady.ms, bytesRead: stepReady.bytesRead, pid: stepReady.pid },
     releases,
-    counted, // every session's, over the whole step
+    counted, // every session's, over the step's five ordinary cycles
     // the switch back to live and the follow made ready again, by the kind of cycle each closed and never pooled; `reads` are
     // the first-page reads that served the switch, each switch's other reads of the session listed apart
     switchBack: {
@@ -825,8 +838,8 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
   try {
     await buildLoad(release, o);
     await sleep(60 * SEC); // a settle, as the main launch's
-    await followRelease(release, write);
-    await memoryAt(release, 'after-follow-release', 'diag-release');
+    // the memory point after the five ordinary cycles, before the eviction cycle, as it was read before that cycle existed
+    await followRelease(release, write, () => memoryAt(release, 'after-follow-release', 'diag-release'));
   } finally {
     leftover = await release.close();
   }
