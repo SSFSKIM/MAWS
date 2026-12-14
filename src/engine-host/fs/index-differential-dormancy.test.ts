@@ -244,7 +244,7 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
       reads.read = (offset, length) => (order.push('read'), read(offset, length));
       await follow.wake();
       expect(order.includes('prepare')).toBe(prepared);
-      if (prepared && change !== 'unchanged') expect(order.indexOf('prepare')).toBeLessThan(order.indexOf('read'));
+      if (prepared) expect(order.indexOf('prepare')).toBeLessThan(order.indexOf('read'));
       if (change !== 'unchanged') expect(follow.transcriptIndex!.occurrences).toBeGreaterThanOrEqual(before);
       await walkAnswers(follow, { cursors: 20, pages: 10 });
       follow.stop();
