@@ -282,7 +282,7 @@ function hashBytes(bytes: Uint8Array, start: number, end: number): number {
   return h >>> 0;
 }
 
-function grownBuffer(bytes: Buffer, need: number): Buffer {
+function grownBuffer(bytes: Buffer, need: number) {
   const grown = Buffer.alloc(Math.max(need, Math.ceil(bytes.length * 1.5)));
   bytes.copy(grown);
   return grown;
@@ -361,7 +361,7 @@ export class TimeColumn {
   }
 }
 
-function grownFloat64(column: Float64Array, need: number): Float64Array {
+function grownFloat64(column: Float64Array, need: number) {
   const grown = new Float64Array(Math.max(need, Math.ceil(column.length * 1.5), 16));
   grown.set(column);
   return grown;
@@ -606,12 +606,12 @@ export class RowTable {
 
   private resize(capacity: number): void {
     const keep = Math.min(this.capacity, capacity);
-    const int32 = (column: Int32Array): Int32Array => {
+    const int32 = (column: Int32Array) => {
       const out = new Int32Array(capacity).fill(NO_KEY);
       out.set(column.subarray(0, keep));
       return out;
     };
-    const uint32 = (column: Uint32Array): Uint32Array => {
+    const uint32 = (column: Uint32Array) => {
       const out = new Uint32Array(capacity);
       out.set(column.subarray(0, keep));
       return out;
