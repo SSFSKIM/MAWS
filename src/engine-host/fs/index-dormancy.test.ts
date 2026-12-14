@@ -16,6 +16,7 @@ import { StoreFixture } from '../../../test/support/store-fixture';
 import type { FileReader } from './chain-follower';
 import { FsFileReader, QuietFollow, SEAM_READING, type Follow } from './follow';
 import { FsService, type FsServiceOptions, type InterestSource } from './service';
+import { TranscriptIndex } from './transcript-index';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
 
 const APP = 'app-dormant' as AppSessionId;
@@ -515,6 +516,42 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         const page = await fs.eventsSnapshot(APP, null, {}, true);
         expect(page.events.some((event) => event.id === 'u7')).toBe(true);
       } finally {
+        said.mockRestore();
+      }
+    });
+  });
+
+  // IX-18 as amended (2026-12-14, the branch's xhigh review): the read again happens once a session; an index that throws
+  // in the follow the read again made too is a fault the input brings every time, so that follow is made again with no
+  // index, answering from its log as before M2, logged once and counted, and no page retry reads the transcript again
+  describe('IX-18 amended: an index that throws on every reading of the session', () => {
+    it('is read again once, then followed with no index, answering from its log; no loop', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const lines: string[] = [];
+      const fs = await start({ log: (line: string) => lines.push(line) });
+      probe = holdProbe();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      const made = vi.spyOn(fs as never as { quietFollow(...args: unknown[]): Promise<unknown> }, 'quietFollow');
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const add = vi.spyOn(TranscriptIndex.prototype, 'add').mockImplementation(() => {
+        throw new Error('transcript index: a test failure for user.message u1');
+      });
+      try {
+        await fs.eventsSnapshot(APP, null, {}, true);
+        await expect.poll(() => historyOf(fs)?.transcriptIndex === null && made.mock.calls.length === 3, { timeout: 3_000, interval: 10 }).toBe(true);
+        await historyOf(fs).started;
+        await pause(200); // and nothing reads it again after
+        expect(made.mock.calls.length).toBe(3); // the first, its one read again, the follow with no index
+        const page = await fs.eventsSnapshot(APP, null, {}, true);
+        expect(page.events.some((event) => event.id === 'u6')).toBe(true); // answered from its log
+        expect(made.mock.calls.length).toBe(3);
+        const reading = readProbe()!;
+        expect(reading.counters['fs.index.dropped']?.n).toBe(2);
+        expect(reading.counters['fs.index.fallback']?.n).toBe(1);
+        expect(lines.filter((line) => line.includes('no index'))).toEqual([expect.stringContaining(APP)]);
+      } finally {
+        add.mockRestore();
         said.mockRestore();
       }
     });

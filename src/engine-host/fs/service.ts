@@ -284,6 +284,10 @@ export class FsService {
   private overBudget = false; // the last budget pass ended over it with nothing dormant left to drop (counted once)
   // IX-18: the sessions whose history follow is read again because its index threw, until that read is through
   private readonly indexErrors = new Set<AppSessionId>();
+  // IX-18 as amended (2026-12-14): the sessions whose history index has thrown once (read again with an index), and those
+  // whose read again threw too, followed from then on with no index (answering from a log, as before M2)
+  private readonly indexThrew = new Set<AppSessionId>();
+  private readonly indexless = new Set<AppSessionId>();
   private readonly agentRetryMs: number;
   private interest: InterestSource | null = null; // absent (tests, diagnostics), follows are never released for it
   private interested: ReadonlySet<AppSessionId> = new Set();
@@ -1233,7 +1237,7 @@ export class FsService {
     // perf-under-load M12: named apart in a heap snapshot. The transcript index (its spec, M1a and M1b): a history follow,
     // the one quiet follow made here, builds an occurrence table beside its log, which answers every read; under the
     // shadow switch each read is answered from the index too and compared, with the index's check on (B-18)
-    const index = this.followIndex && (this.followShadow === undefined ? true : { check: true });
+    const index = this.followIndex && !(quiet && this.indexless.has(appSessionId)) && (this.followShadow === undefined ? true : { check: true });
     // M2: the history follow holds its index and no log (outside the shadow), reads through the service's page cache, goes
     // dormant at its release and says what each wake and each reload did (§10); an index that throws is read again (IX-18)
     const tag = sessionTag(appSessionId);
@@ -1275,13 +1279,21 @@ export class FsService {
   }
 
   // IX-18 from M2: a history follow whose index threw holds no log to answer from, so it is stopped and read again, the
-  // read named a rebuild caused by `index-error` once it is through
+  // read named a rebuild caused by `index-error` once it is through. Amended (2026-12-14): once a session. A second throw,
+  // from the follow that read again, is a fault its input brings every time: the next follow holds no index and answers
+  // from its log, logged once and counted, so no page retry reads the transcript again for it
   private readAgain(appSessionId: AppSessionId, follow: Follow): void {
     const key = historyKey(appSessionId);
     const entry = this.follows.get(key);
     if (entry === undefined || entry.follow !== follow) return;
     this.drop(key, entry);
     if (this.stopped) return;
+    if (this.indexThrew.has(appSessionId)) {
+      this.indexless.add(appSessionId);
+      count('fs.index.fallback');
+      this.log(`[fs] transcript index of ${sessionTag(appSessionId)} threw again on its read again: followed with no index, from its log`);
+    }
+    this.indexThrew.add(appSessionId);
     if (probing()) this.indexErrors.add(appSessionId);
     this.historyFollow(appSessionId, true).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${error instanceof Error ? error.message : String(error)}`));
   }
