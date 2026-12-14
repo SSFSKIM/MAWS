@@ -181,7 +181,10 @@ export class Follow {
   private index: TranscriptIndex | null;
   private pages: { index: TranscriptIndex; pages: IndexPages } | null = null; // `pagesOf`'s
   private phase: FollowState = 'backfilling';
-  private priming: Promise<void> | null = null; // the newest window entering the cache at the first read's end (§5), which a newest window's read waits for
+  // the newest window entering the cache at the first read's end (§5), with the cut and epoch it was placed at; the same
+  // newest window asked meanwhile waits for it (`indexAnswer`)
+  private priming: Promise<void> | null = null;
+  private primedAt: { count: number; epoch: number } | null = null;
   private primingOverdue: Promise<void> | null = null; // that priming, once one read's wait for it ran out
   private heldReport: { index: TranscriptIndex; revision: number; follower: number; report: IndexReport } | null = null; // `indexReport`'s, while it stands
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
@@ -414,11 +417,12 @@ export class Follow {
 
   // §5, at the first read's end: the newest window's events enter the cache, materialised as a first page's answer
   // materialises them (their rows read by range and checked); the answer itself goes nowhere. The cache is never the
-  // truth, so one that cannot be read now simply leaves the window out. A newest window asked meanwhile waits for it
-  // (`priming`), so it takes the window from the cache rather than reading its rows a second time
+  // truth, so one that cannot be read now simply leaves the window out. The same newest window asked meanwhile waits for
+  // it (`priming`), so it takes the window from the cache rather than reading its rows a second time
   private primeCache(): void {
     const index = this.index;
     if (this.cache === null || index === null || this.restState !== 'awake') return;
+    this.primedAt = { count: index.occurrences, epoch: this.follower.epoch };
     const priming = this.answering(index, () => this.pagesOf(index).answer({}, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: true, backfilled: true }, { bytesRead: 0 })).then(
       () => undefined,
       () => undefined,
@@ -552,10 +556,12 @@ export class Follow {
     const count = index.occurrences;
     const complete = this.phase === 'following';
     const epoch = this.follower.epoch;
-    // only a newest window waits for the priming, whose rows are its own; any other read names other rows and does not
-    // wait on these (the panel's scalpel-3#5)
-    const newest = (request.before ?? null) === null && !request.agentId && request.limit == null;
-    if (newest && this.priming !== null && this.priming !== this.primingOverdue) {
+    // only the priming's own answer waits for it: the newest window, unbounded and with no seek, at the cut and epoch the
+    // priming was placed at. Any other read names other rows and does not wait on these (the panel's scalpel-3#5, the
+    // confirming review's R6)
+    const primedAt = this.primedAt;
+    const same = (request.before ?? null) === null && !request.agentId && request.limit == null && request.maxBytes == null && !request.seek && primedAt !== null && primedAt.count === count && primedAt.epoch === epoch;
+    if (same && this.priming !== null && this.priming !== this.primingOverdue) {
       await this.primed(this.priming);
       if (this.index !== index || this.follower.epoch !== epoch) return notThrough(request.before ?? null);
     }

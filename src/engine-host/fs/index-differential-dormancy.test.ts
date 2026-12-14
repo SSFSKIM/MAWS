@@ -440,6 +440,37 @@ describe("an answer asked while the newest window's priming runs is cut when it 
 
   // the panel's scalpel-3#5: only a newest window shares the priming's rows; a page before a cursor (one the seam gave while
   // the priming is held) names other rows, and is answered without waiting on it
+  // the confirming review's R6: the priming is the newest window at its own cut, epoch and budget; a newest window asked
+  // at another cut (turns appended since) or under another budget (`maxBytes`) names other rows, and does not wait on it
+  it.each([
+    ['after turns appended since the priming began', {}, true],
+    ['bounded by maxBytes', { maxBytes: 3_000 }, false],
+  ] as const)('a newest window %s does not wait for it: answered with no time passing, as the log answers it', async (_name, request, append) => {
+    const { reader, follow } = await primingHeld(`app-cut-newest-${append}`);
+    const oracleReader = new TestReader(head(30));
+    const oracle = new Follow({ appSessionId: `app-cut-newest-oracle-${append}` as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, quiet: true, window: LONG_WINDOW, reader: oracleReader });
+    try {
+      await oracle.started;
+      if (append) {
+        for (const r of [reader, oracleReader]) r.inner.append(turns(30, 34));
+        await follow.poke();
+        await oracle.poke();
+      }
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let answered = false;
+      const page = follow.snapshot(request).then((answer) => ((answered = true), answer));
+      for (let i = 0; i < 100 && !answered; i++) await new Promise((resolve) => setImmediate(resolve));
+      expect(answered).toBe(true);
+      expect(reader.waiting).toBeGreaterThan(0); // the priming is still held
+      expect(JSON.stringify(await page)).toBe(JSON.stringify(await oracle.snapshot(request)));
+    } finally {
+      vi.useRealTimers();
+      reader.release();
+      follow.stop();
+      oracle.stop();
+    }
+  });
+
   it('a page before a cursor does not wait for it: answered with no time passing, as the log answers it', async () => {
     const { reader, follow } = await primingHeld('app-cut-older');
     const oracle = new Follow({ appSessionId: 'app-cut-older-oracle' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, quiet: true, window: LONG_WINDOW, reader: new TestReader(head(30)) });
