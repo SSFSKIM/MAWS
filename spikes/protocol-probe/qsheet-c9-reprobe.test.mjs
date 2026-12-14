@@ -321,8 +321,14 @@ test('2.1.346: a compaction that carries the reads as references to their paths 
   ['the plugin\'s calls of the three recordings are Read\'s refusals',true]]);
  const x=reprobe(d,'--legacy');assert.deepEqual(x.line,LINE346,x.stderr);assert.equal(x.status,0);
 });
-test('2.1.337: the committed compaction, the reads carried as their contents, is still a pass',()=>{
+test('2.1.337: the committed compaction, the reads carried as their contents, is still a pass, and only for the files read',()=>{
  const j=judge(copy());assert.deepEqual(j.invalid,[]);assert.deepEqual(j.line.compactionCarries,{wire:'contents',terminal:'contents'});assert.equal(j.line.compaction,'pass');assert.equal(j.line.same,true);
+ // the model read a file of the same name in another folder: the request's contents are not that file's
+ const m=copy();edit(m,'qsheet-c9-compact.jsonl',n=>{if(n.event==='qc9_model_read')n.path='/private/tmp/elsewhere/work/cp-model.txt';});
+ const k=judge(m);refused(k,/^qsheet-c9-compact\.jsonl: a control did not hold: the control compaction carries the text the model read/);assert.deepEqual(k.line.compactionCarries,{wire:null,terminal:'contents'});
+ // and the plugin's text
+ const t=copy();act(t,'qsheet-c9-t-compact.ndjson','compact: the plugin reads a text',n=>{n.spec.path='/private/tmp/elsewhere/work/cp-plugin.txt';});
+ differs(judge(t),/^qsheet-c9-t-compact\.ndjson: the plugin's readable text is carried after the compaction/);
 });
 test('2.1.346: a recording carried as a reference fails the cell, named in the request or in an attachment',()=>{
  // the wire: the engine's note names a recording in the request after the compaction
@@ -350,14 +356,18 @@ test('2.1.346: a request that carries the model\'s read in neither form is not v
  const o=with346(),oRoot=rootOf(o,'terminal');
  search(o,'terminal',C1,x=>{x['cp-model.txt']=x['cp-model.txt'].map(s=>s.split(`${oRoot}/work/cp-model.txt`).join('/private/tmp/elsewhere/work/cp-model.txt'));});
  refused(judge(o),/^qsheet-c9-t-compact\.ndjson: a control did not hold: the control compaction carries the text the model read/);
- // the path named, in neither the engine's note nor beside a compact_file_reference for it
- const p=with346();
- search(p,'wire',C1,x=>{x['cp-model.txt']=x['cp-model.txt'].map(s=>s.replace(' was read or changed before this conversation was summarized',' was mentioned'));});
- transcript(p,'wire',rows=>{for(const r of rows)if(r.attachment==='compact_file_reference')r.attachment='other';});
+ // the path named, in neither the engine's note nor beside a compact_file_reference for it after the first boundary
+ // (the second boundary's, for the same path, cannot stand for it)
+ const reword=x=>{x['cp-model.txt']=x['cp-model.txt'].map(s=>s.replace(' was read or changed before this conversation was summarized',' was mentioned'));};
+ const firstOnly=fn=>rows=>{const at=rows.flatMap((r,i)=>r.subtype==='compact_boundary'?[i]:[]);rows.slice(at[0]+1,at[1]).forEach(fn);};
+ const p=with346();search(p,'wire',C1,reword);
+ transcript(p,'wire',firstOnly(r=>{if(r.attachment==='compact_file_reference')r.attachment='other';}));
+ assert.ok(rowsOf(p,'qsheet-c9-compact.jsonl').some(r=>r.frame?.event==='qc9_transcript_attachments'&&r.frame.rows.some(x=>x.attachment==='compact_file_reference'&&x.filename.endsWith('/cp-model.txt'))));
  refused(judge(p),/^qsheet-c9-compact\.jsonl: a control did not hold: the control compaction carries the text the model read/);
- // the same request with the transcript's compact_file_reference for that path: a reference
- const q=with346();
- search(q,'wire',C1,x=>{x['cp-model.txt']=x['cp-model.txt'].map(s=>s.replace(' was read or changed before this conversation was summarized',' was mentioned'));});
+ // either the note or the attachment is enough: the note alone, then the attachment alone
+ const a=with346();transcript(a,'wire',firstOnly(r=>{if(r.attachment==='compact_file_reference')r.attachment='other';}));
+ j=judge(a);assert.deepEqual(j.invalid,[]);assert.deepEqual(j.line,LINE346);
+ const q=with346();search(q,'wire',C1,reword);
  j=judge(q);assert.deepEqual(j.invalid,[]);assert.deepEqual(j.line,LINE346);
 });
 test('2.1.346: the plugin\'s readable text carried in neither form is a changed fact',()=>{

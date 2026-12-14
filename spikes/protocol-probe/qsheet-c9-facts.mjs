@@ -304,7 +304,7 @@ function provenance(c,J){
 //              Its contents are not included here; use the Read tool if you need them.", a `compact_file_reference`
 //              attachment in the transcript (2.1.346; the findings, "Compaction").
 // The control proves that the search sees a carried read, and holds in either form, of the file the model read and of
-// no other. The fact that decides the result holds in either form too: nothing of a recording in the request (its
+// no other: its exact path is named in the request in both. The fact that decides the result holds in either form too: nothing of a recording in the request (its
 // name, which every path and every reference to it holds, a stem, or its bytes), and no attachment after the
 // compaction naming one, as contents or as a reference.
 const TEXTS={model:{name:'cp-model.txt',content:'CP-MODEL-CONTENT'},plugin:{name:'cp-plugin.txt',content:'CP-PLUGIN-CONTENT'}};
@@ -316,19 +316,21 @@ function afterBoundary(rows,k){
  return at.length<k?[]:rows.slice(at[k-1]+1,at[k]??rows.length);
 }
 const namesRecording=r=>isObj(r)&&[r.filename,r.content].some(v=>typeof v==='string'&&RECORDING_NEEDLES.some(n=>v.includes(n)));
-// How the request after a compaction (`x`) carries the text at `path`: `contents` where the text's own content is in the
-// request; `reference` where the request names exactly that path, quoted, and the engine says it carried it as a
-// reference, in the note that follows the path or by a `compact_file_reference` attachment for that path among the
-// transcript's rows after the same boundary; null where neither. The search keeps up to six hits of a needle, each
-// from 200 characters before it to 120 after (record() in scenarios/pass3/qsheet-c9.mjs): the scratch root's path and
-// the note fit in that window. The request is the body as JSON, so the path's quotes are escaped once there.
+// How the request after a compaction (`x`) carries the text at `path`, where the request names exactly that path,
+// quoted: `contents` where the text's own content is in the request too; `reference` where the engine says it carried
+// the path as a reference, in the note that follows the path or by a `compact_file_reference` attachment for that path
+// among the transcript's rows after the same boundary; null otherwise, and wherever the request does not name the path.
+// The search keeps up to six hits of a needle, each from 200 characters before it to 120 after (record() in
+// scenarios/pass3/qsheet-c9.mjs): the scratch root's path and the note fit in that window. The request is the body as
+// JSON, so the path's quotes are escaped once there.
 function carriedAs(x,text,path,attachments){
- if(x.next.needles[text.content].length>0)return 'contents';
  if(typeof path!=='string'||!path.endsWith('/'+text.name))return null;
  const quoted=JSON.stringify(JSON.stringify(path)).slice(1,-1);
  const named=x.next.needles[text.name].filter(s=>typeof s==='string'&&s.includes(quoted));
+ if(!named.length)return null;
+ if(x.next.needles[text.content].some(s=>typeof s==='string'&&s.includes(text.content)))return 'contents';
  if(named.some(s=>s.includes(quoted+REFERENCE_NOTE)))return 'reference';
- if(named.length&&attachments.some(r=>isObj(r)&&r.attachment==='compact_file_reference'&&r.filename===path))return 'reference';
+ if(attachments.some(r=>isObj(r)&&r.attachment==='compact_file_reference'&&r.filename===path))return 'reference';
  return null;
 }
 // Both compactions happened (the engine's boundary in the transcript, a summary request, on the wire the command's
