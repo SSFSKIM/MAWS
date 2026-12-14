@@ -3,7 +3,8 @@
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { FOLLOW_CLASSES, followReleaseEnv, followRows, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
+import { INDEX_EVICT_REQUEST } from '../../src/engine-host/fs/service';
+import { evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -23,6 +24,20 @@ describe("the engine host's release entries", () => {
     expect(releasedAfter(lines, S, 0)).toEqual({ at: 8_800, pid: 41, kept: null });
     expect(releasedAfter(lines, S, 8_801)).toBeNull();
     expect(releasedAfter([...lines, line(20_000, { pid: 77, releases: [{ session: S, quiet: true, at: 19_000 }] })], S, 9_000)).toEqual({ at: 19_000, pid: 77, kept: null });
+  });
+
+  test("the session's eviction at or after a moment, the engine host's only, with its bytes and pid", () => {
+    const evicted = [line(30_000, { evictions: [{ session: 'other', at: 29_000, bytes: 5 }, { session: S, at: 29_500, bytes: 7_000 }] }), line(31_000, { role: 'main', evictions: [{ session: S, at: 30_500, bytes: 1 }] })];
+    expect(evictedAfter(evicted, S, 0)).toEqual({ at: 29_500, bytes: 7_000, pid: 41 });
+    expect(evictedAfter(evicted, S, 29_501)).toBeNull();
+    expect(evictedAfter(lines, S, 0)).toBeNull();
+  });
+
+  test('the eviction seam is armed only where asked, and its request file is the one the engine host serves', () => {
+    expect(indexEvictEnv(undefined)).toEqual({});
+    expect(indexEvictEnv(false)).toEqual({});
+    expect(indexEvictEnv(true)).toEqual({ MAWS_E2E_INDEX_EVICT: '1' });
+    expect(INDEX_EVICT_REQUEST_FILE).toBe(`${INDEX_EVICT_REQUEST}-request-engine-host`);
   });
 
   test("a dormant follow stopped because its session left interest is not the switch's release", () => {

@@ -98,6 +98,15 @@ export function followReleaseMsOf(env: Record<string, string | undefined>): numb
 export function followShadowOf(env: Record<string, string | undefined>): boolean {
   return env.MAWS_E2E === '1' && env.MAWS_E2E_FOLLOW_SHADOW === '1';
 }
+// The transcript index's eviction seam (its spec, IX-24): a test launch's load diagnostic drops a session's dormant index
+// as the budget drops one (`FsService.evictDormant`, through B-11's eviction), so the next switch back is the cold read a
+// person meets over the budget. MAWS_E2E_INDEX_EVICT=1 read under MAWS_E2E=1 only, by B-15's rule; never a setting. The
+// request itself is a file in the load probe's directory (`index-evict-request-engine-host`, holding the app session
+// id), served by the probe (onProbeRequest), so it adds no IPC name.
+export const INDEX_EVICT_REQUEST = 'index-evict';
+export function indexEvictSeamOf(env: Record<string, string | undefined>): boolean {
+  return env.MAWS_E2E === '1' && env.MAWS_E2E_INDEX_EVICT === '1';
+}
 // The least time between two passes a session's agent-file changes drive: a change after a quiet spell is read at once
 // (a followed transcript's next `Agent` tool result looks its child's meta up), and what changes while a pass runs or
 // within this of its end gathers into one more. A workflow writing many agents at once costs a pass per window, and each
@@ -382,8 +391,17 @@ export class FsService {
     await Promise.all([this.registryRead, this.enqueueScan(null, 'refresh').finally(() => void (this.listedOnce = true))]);
   }
 
+  // What is undone when the service stops, beside its own timers (a test seam's registration, `onStop`)
+  private readonly stopHooks: Array<() => void> = [];
+
+  /** Runs `undo` when the service stops (registerFs: the eviction seam's probe request). */
+  onStop(undo: () => void): void {
+    this.stopHooks.push(undo);
+  }
+
   stop(): void {
     this.stopped = true;
+    for (const undo of this.stopHooks.splice(0)) undo();
     if (this.fallback) clearTimeout(this.fallback);
     this.watcher.stop();
     this.holders.stop();
@@ -788,7 +806,7 @@ export class FsService {
       dormantTotal -= bytes;
       total -= bytes;
       left -= 1;
-      this.evict(key, entry, bytes);
+      this.evict(key, entry, bytes, 'for the budget');
     }
     const over = total > this.indexBudget && left === 0;
     if (over && !this.overBudget) {
@@ -799,13 +817,33 @@ export class FsService {
   }
 
   // B-11: a dormant index dropped for the budget, its follow stopped as a release stops one
-  private evict(key: string, entry: FollowEntry, bytes: number): void {
+  private evict(key: string, entry: FollowEntry, bytes: number, why: 'for the budget' | 'by the test seam'): void {
     const session = sessionTag(entry.follow.appSessionId);
     this.drop(key, entry, FOLLOW_RELEASED);
     if (this.interested.has(entry.follow.appSessionId)) this.quietReleased.add(entry.follow.appSessionId);
     count('fs.index.evicted');
     lineEntry('evictions', { session, at: Date.now(), bytes });
-    this.log(`[fs] transcript index of ${session} dropped for the budget: ${bytes} bytes freed`);
+    this.log(`[fs] transcript index of ${session} dropped ${why}: ${bytes} bytes freed`);
+  }
+
+  /**
+   * The eviction seam (IX-24, `indexEvictSeamOf`): the dormant history index of `appSessionId` (each dormant one, for
+   * null) dropped through the budget's own eviction, as if the budget had passed: counted, logged in `evictions`, its
+   * follow stopped as a release stops one, so the next show reads the transcript again and the diagnostics call that a
+   * rebuild caused by eviction. A follow that is not dormant is never dropped, as the budget never drops one. Answers
+   * how many it dropped.
+   */
+  evictDormant(appSessionId: string | null): number {
+    let dropped = 0;
+    for (const [key, entry] of [...this.follows]) {
+      if (!entry.quiet || entry.agentId !== null || entry.follow.rest !== 'dormant') continue;
+      if (appSessionId !== null && entry.follow.appSessionId !== appSessionId) continue;
+      const report = entry.follow.indexReport();
+      if (report === null) continue;
+      this.evict(key, entry, bytesOf(report.bytes), 'by the test seam');
+      dropped += 1;
+    }
+    return dropped;
   }
 
   // `fs.agentEvents`: the child's transcript as X1 events, following it from now on. The agent must be listed under the

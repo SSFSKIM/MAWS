@@ -357,6 +357,35 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect((readProbe()!.fields.backfills as { session: string }[]).map((b) => b.session)).toEqual([APP]);
     });
 
+    it("the eviction seam (IX-24) drops the named session's dormant index through the budget's eviction, and nothing awake", async () => {
+      const { fs, interest, lines } = await twoSessions({ indexBudgetBytes: 1 << 30 });
+      probe = holdProbe();
+      interest.hide(APP);
+      await dormant(fs, APP);
+      expect(restOf(fs, OTHER_APP)).toBe('awake');
+      expect(fs.evictDormant(OTHER_APP)).toBe(0); // awake: never dropped, as the budget never drops it
+      expect(fs.evictDormant(APP)).toBe(1);
+      expect(restOf(fs, APP)).toBe('none');
+      expect(restOf(fs, OTHER_APP)).toBe('awake');
+      const reading = readProbe()!;
+      expect(reading.counters['fs.index.evicted']?.n).toBe(1);
+      expect(reading.fields.evictions).toEqual([{ session: APP, at: expect.any(Number), bytes: expect.any(Number) }]);
+      expect(lines.filter((line) => line.includes('dropped by the test seam'))).toEqual([expect.stringContaining(APP)]);
+      // the next show is a fresh read, which the diagnostics call a rebuild caused by eviction (load-release.ts readyAfter)
+      const shownAt = Date.now();
+      interest.show(APP);
+      await expect.poll(() => restOf(fs, APP), { timeout: 2_000, interval: 10 }).toBe('awake');
+      await historyOf(fs, APP).started;
+      expect((readProbe()!.fields.backfills as { session: string; at: number }[]).filter((b) => b.at >= shownAt).map((b) => b.session)).toEqual([APP]);
+      // with no session named, every dormant one goes
+      interest.hide(APP);
+      interest.hide(OTHER_APP);
+      await dormant(fs, APP);
+      await dormant(fs, OTHER_APP);
+      expect(fs.evictDormant(null)).toBe(2);
+      expect([restOf(fs, APP), restOf(fs, OTHER_APP)]).toEqual(['none', 'none']);
+    });
+
     it('a page request marks its dormant follow waking before any await, so a budget pass between the request and its wake drops nothing', async () => {
       const { fs, interest } = await twoSessions({ indexBudgetBytes: 1 << 30 });
       probe = holdProbe();

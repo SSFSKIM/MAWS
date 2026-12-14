@@ -342,3 +342,19 @@ export function ownersReading(summary: { totalKiB: number; owners: readonly Heap
 export function followReleaseEnv(graceMs: number | undefined): Record<string, string> {
   return graceMs === undefined ? {} : { MAWS_E2E_FOLLOW_RELEASE_MS: String(graceMs) };
 }
+
+/**
+ * The transcript index's eviction seam (its spec, IX-24; src/engine-host/fs/service.ts indexEvictSeamOf): the launch
+ * environment that arms it, set only in the follow-release step's own launch, and the request file that asks the engine
+ * host's probe for it (service.ts INDEX_EVICT_REQUEST, `<name>-request-<role>`), whose text is the app session id.
+ */
+export function indexEvictEnv(on: boolean | undefined): Record<string, string> {
+  return on === true ? { MAWS_E2E_INDEX_EVICT: '1' } : {};
+}
+export const INDEX_EVICT_REQUEST_FILE = 'index-evict-request-engine-host';
+
+/** The session's eviction at or after a moment (`evictions`, the engine host's only), with the host's pid; null for none. */
+export function evictedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; bytes: number; pid: number } | null {
+  const found = hostEntries(lines, 'evictions').find(({ entry: e }) => e.session === session && e.at >= since);
+  return found === undefined ? null : { at: found.entry.at, bytes: found.entry.bytes, pid: found.pid };
+}
