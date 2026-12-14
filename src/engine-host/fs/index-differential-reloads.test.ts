@@ -8,7 +8,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import { eventBytes, eventUtf8Bytes, type WindowBudget } from '@shared/graph/history-window';
 import type { AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { changedRow, compared, sessionOf, coverIndexSources, expectedLost, indexPages, joinLines, linesIn, LONG, LONG_WINDOW, lostOf, reloadsOf, stamp, TestReader, until, withoutUuid, withAndWithoutCache } from '../../../test/support/index-differential';
+import { assistantRow, changedRow, compared, durationRow, GEN_SESSION, sessionOf, coverIndexSources, expectedLost, indexPages, joinLines, linesIn, LONG, LONG_WINDOW, lostOf, reloadsOf, stamp, TestReader, until, userRow, withoutUuid, withAndWithoutCache } from '../../../test/support/index-differential';
 import { SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
@@ -545,4 +545,36 @@ withAndWithoutCache('what a read reads (acceptance 2: no read begins below the l
     expect(new Set(sizedAt).size).toBe(sizedAt.length); // none sized twice
     follow.stop();
   });
+});
+
+// The panel's scalpel-1#4: a row of many small events spans several sizing steps (each estimates every sibling by the
+// whole row), and each step read the row again. A row's verified parse is kept for the answer while the rows' reading
+// stands, so a row is read at most once an answer (the page cache at zero: nothing else keeps it)
+it('a row of many small events is read once an answer, however many sizing steps it spans', async () => {
+  const lines: string[] = [];
+  let parent: string | null = null;
+  let n = 0;
+  for (let turn = 1; turn <= 8; turn++) {
+    const u = `u${turn}`;
+    const a = `a${turn}`;
+    lines.push(userRow(u, parent, (n += 1), `prompt ${turn}`));
+    const tools = Array.from({ length: 10 }, (_, i) => ({ type: 'tool_use', id: `toolu_${turn}_${i}`, name: 'Read', input: { path: `/work/f${turn}-${i}` } }));
+    lines.push(assistantRow(a, u, (n += 1), [{ type: 'text', text: `reply ${turn}` }, ...tools], { pad: 'p'.repeat(6_000) })); // a large row, small events
+    lines.push(durationRow(`d${turn}`, a, (n += 1)));
+    parent = `d${turn}`;
+  }
+  const reader = new MemoryFileReader(joinLines(lines));
+  const follow = new Follow({ appSessionId: 'app-row-once' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, shadow: 'throw', reader, sessionId: GEN_SESSION, window: LONG_WINDOW });
+  await follow.started;
+  const follower = (follow as unknown as { follower: { rowOf(uuid: MessageUuid): RowPlace | undefined } }).follower;
+  const rows = Array.from({ length: 8 }, (_, i) => follower.rowOf(`a${i + 1}` as MessageUuid)!);
+  let page = (await follow.indexSnapshot({}))!;
+  for (let k = 0; page.earlier !== undefined && k < 8; k++) {
+    const from = reader.ranges.length;
+    page = (await follow.indexSnapshot({ before: page.earlier }))!;
+    expect(page).not.toBeNull();
+    const reads = reader.ranges.slice(from);
+    for (const row of rows) expect(reads.filter((read) => read.offset <= row.offset && read.offset + read.length >= row.offset + row.length).length).toBeLessThanOrEqual(1);
+  }
+  follow.stop();
 });
