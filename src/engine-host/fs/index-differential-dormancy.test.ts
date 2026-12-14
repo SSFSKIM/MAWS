@@ -178,6 +178,38 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
     expect(result.diffs).toBe(0);
   });
 
+  // the panel's scalpel-1#3: the agent listing is brought up to date before any wake work that maps records (an append,
+  // a reload of a replaced or shrunk file, an owed re-fold), and not waited on by a wake that maps nothing
+  it.each([
+    ['unchanged', [], false],
+    ['unchanged', ['poke'], false],
+    ['unchanged', ['refold'], true],
+    ['appended', [], true],
+    ['replaced', [], true],
+    ['shrunk', [], true],
+  ] as const)('a wake of a file %s, owing %j, catches the listing up first: %s', async (change, owed, prepared) => {
+    const order: string[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12), { prepareWake: () => (order.push('prepare'), Promise.resolve()) });
+      follow.sleep();
+      for (const call of owed) await follow.holderChanged(call === 'refold');
+      if (change === 'appended') reader.inner.append(turns(12, 13));
+      else if (change === 'replaced') reader.inner.replace(Buffer.from(head(12).toString('utf8').replace('reply 3 ', 'reply 3 changed ')));
+      else if (change === 'shrunk') reader.inner.truncate(head(10).length);
+      const before = follow.transcriptIndex!.occurrences;
+      const reads = reader.inner as unknown as { read: (offset: number, length: number) => Promise<Buffer> };
+      const read = reads.read.bind(reads);
+      reads.read = (offset, length) => (order.push('read'), read(offset, length));
+      await follow.wake();
+      expect(order.includes('prepare')).toBe(prepared);
+      if (prepared && change !== 'unchanged') expect(order.indexOf('prepare')).toBeLessThan(order.indexOf('read'));
+      if (change !== 'unchanged') expect(follow.transcriptIndex!.occurrences).toBeGreaterThanOrEqual(before);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
   // the panel's scalpel-5#4: a wake whose sync did not complete read nothing it could answer from, so it is no hit
   it.each([
     ['a stat that fails on every attempt', 'failed', null],

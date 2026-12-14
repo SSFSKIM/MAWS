@@ -876,8 +876,9 @@ export class ChainFollower {
   /**
    * The transcript index's wake (its spec, §6): one poke, then each holder change owed while the follow slept, in the
    * order told, as the call it was (IX-14). The poke stats once: the same inode at the read cursor reads nothing; larger,
-   * the appended bytes, after `prepare` (the agent listing caught up, which a wake with nothing to map does not wait on);
-   * another inode or smaller, a reload. Answers what it did, or null when the follower was stopped meanwhile.
+   * the appended bytes; another inode or smaller, a reload. Any of those, or an owed re-fold, waits on `prepare` first
+   * (the agent listing caught up, which a wake with nothing to map does not wait on). Answers what it did, or null when
+   * the follower was stopped meanwhile.
    */
   wake(owed: readonly OwedCall[], prepare?: () => Promise<void> | null): Promise<WakeReport | null> {
     const causes: ReloadCause[] = [];
@@ -891,8 +892,12 @@ export class ChainFollower {
       // answers either way, so no follow is left waking
       const stat = await this.reader.stat().catch(() => undefined);
       if (this.stopped) return;
+      // the agent listing caught up before any work that maps records (the panel's scalpel-1#3): an append, a reload of a
+      // replaced or shrunk file, an owed re-fold, or a stat that failed and leaves the sync to find out; a wake that maps
+      // nothing (the same file at the cursor, or none) does not wait on it
       const core = this.core;
-      if (prepare && (stat === undefined || (stat !== null && stat.ino === core.ino && stat.size > core.offset))) await prepare();
+      const unchanged = stat === null || (stat !== undefined && stat.ino === core.ino && stat.size === core.offset);
+      if (prepare && (!unchanged || owed.includes('refold'))) await prepare();
       outcome = await this.syncHere(false, stat, true);
     });
     for (const call of owed) void (call === 'refold' ? this.refold() : this.poke());
