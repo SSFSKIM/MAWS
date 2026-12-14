@@ -335,6 +335,23 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect(await fs.historySeam(APP, async () => (again++ === 0 ? ([] as MessageUuid[]) : null))).toBeNull();
     });
 
+    // the confirming review's R5: a journal is the launch's first page and its rolling ring, not a list that only grows,
+    // so a launch message the first sample held may have rolled out of the second; the seam keeps both samples' messages
+    it('a seam that waited keeps the launch messages of its first journal sample that the second no longer holds', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      const fs = await start();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.hide(APP);
+      await dormant(fs);
+      await fixture.appendLines(path, longTranscript(10).slice(8 * 5)); // the launch's u9 and u10
+      let asked = 0;
+      const seam = await fs.historySeam(APP, async () => (asked++ === 0 ? ['u9'] : ['u10']) as MessageUuid[]); // u9 rolled out of the ring
+      expect(asked).toBe(2);
+      expect(seam).toBe(await fs.historySeam(APP, async () => ['u9', 'u10'] as MessageUuid[]));
+    });
+
     it('a dormant follow arms no timer and makes no stat or read until a wake (B-10)', async () => {
       const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
       const fs = await start({ reconcileMs: 20, followStatMs: 20 }); // the timers running: twenty periods in the wait below

@@ -608,7 +608,9 @@ export class Follow {
       if (again !== undefined) {
         const now = await again();
         if (now === null) return null;
-        journal = now;
+        // both samples: a journal is the launch's first page and its rolling ring, so a message the first held may have
+        // rolled out of the second (the confirming review's R5)
+        journal = [...new Set([...journal, ...now])];
       }
     }
     if (!this.logged) {
