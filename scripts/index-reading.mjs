@@ -12,6 +12,9 @@
 //   follow woke rather than read through; `stepReady` says how it was ready)
 //   each switch back (`switchBack.perSwitch[]`): until the follow was ready (`readThroughMs`), how (`hit`, `caught-up`,
 //   `rebuild`) and its cause, the bytes it read, whether a serving read waited for the wake, and why it is invalid if it is
+//   the head's cold read (`coldRead`, IX-24): the eviction cycle's switch back, after the dormant index was dropped
+//   through the eviction seam and a quiet: until ready (`readThroughMs`, the fresh read) and the click to live, how and
+//   its cause, the bytes read, the bytes the eviction freed, the quiet, and why it is invalid if it is
 //   each release's kept index report (releases[].kept)
 //   the session's newest-window reads outside the seam before the step (`newestWindowReads[]`: its tab opened while it was
 //   disk-only, as the launch was built), each with its time; one `complete` from the index or the cache is placement over
@@ -68,6 +71,8 @@ export function indexReading(followRelease) {
   // a file written before M2 carries no how, cause, bytesRead or waited: each reads null
   // a file written before the index's lookups carries no newestWindowReads: null, said apart from none
   const newestWindowReads = followRelease.newestWindowReads ?? null;
+  // a file written before the eviction cycle carries no coldRead: null, said as unread
+  const coldRead = followRelease.coldRead ?? null;
   const switches = (followRelease.switchBack?.perSwitch ?? []).map((s) => ({ cycle: s.cycle, kind: s.kind, readThroughMs: s.readThroughMs, how: s.how ?? null, cause: s.cause ?? null, bytesRead: s.bytesRead ?? null, waited: s.waited ?? null, invalid: s.invalid ?? null }));
   return {
     Q,
@@ -80,6 +85,7 @@ export function indexReading(followRelease) {
     stepReadThrough: step,
     stepReady,
     newestWindowReads,
+    coldRead,
     switches,
     kept: (followRelease.releases ?? []).map((r) => ({ cycle: r.cycle, kept: r.kept ?? null })),
     notes,
@@ -100,7 +106,7 @@ export function readingLines(reading) {
   }
   const t = reading.transcriptIndex;
   out.push(`TranscriptIndex owners row: ${t === null ? 'absent' : t.listed ? `${t.retainedMiB.toFixed(1)} MiB, ${t.objects} objects` : `not listed (below ${t.belowMiB} MiB)`}`);
-  out.push('  (not a check of S: the rows term is the follower\'s skeletons, held by ChainFollower, outside this row)');
+  out.push('  (not a check of S: the rows term is the follower\'s rows, held by ChainFollower, outside this row)');
   const first = reading.firstReadThrough;
   const when = first === null || first.beforeStep === undefined ? '' : first.beforeStep ? ', begun before the step, while the launch was built: contended' : ', the step\'s own';
   out.push(`firstReadThrough.ms: ${first === null ? 'unread' : `${first.ms} (pid ${first.pid}${when})`}`);
@@ -122,6 +128,14 @@ export function readingLines(reading) {
     const read = s.bytesRead === null ? 'bytes read unread' : `${size(s.bytesRead)} read`;
     const waited = s.waited === null ? 'waited unread' : s.waited ? 'a serving read waited' : 'no serving read waited';
     out.push(`switchBack.perSwitch[] cycle ${s.cycle} (${s.kind}): readThroughMs ${s.readThroughMs}, ${how}, ${read}, ${waited}${s.invalid === null ? '' : `; invalid: ${s.invalid}`}`);
+  }
+  const cold = reading.coldRead;
+  if (cold === null) out.push("coldRead (IX-24, the head's cold read): unread");
+  else {
+    const how = cold.how === null ? 'how unread' : `${cold.how}${cold.cause === null ? '' : ` (${cold.cause})`}`;
+    const read = cold.bytesRead === null ? 'bytes read unread' : `${size(cold.bytesRead)} read`;
+    const freed = cold.evictedBytes === null ? 'no eviction' : `the eviction freed ${size(cold.evictedBytes)} after which ${(cold.quietMs / 1_000).toFixed(1)} s of quiet`;
+    out.push(`coldRead (IX-24, the head's cold read, cycle ${cold.cycle}): readThroughMs ${cold.readThroughMs}, clickToLiveMs ${cold.clickToLiveMs}, ${how}, ${read}; ${freed}${cold.invalid === null ? '' : `; invalid: ${cold.invalid}`}`);
   }
   for (const { cycle, kept } of reading.kept) out.push(`  release, cycle ${cycle}: ${kept === null ? 'no index' : `kept ${size(indexBytes(kept.bytes))} (${kept.rows} rows, ${kept.occurrences} occurrences, ${kept.lost} lost), ${kept.dormant ? 'dormant' : 'stopped'}`}`);
   for (const note of reading.notes) out.push(`note: ${note}`);

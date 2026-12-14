@@ -24,7 +24,7 @@ import { createGitRunner } from '../../src/services/git/runner';
 import { trustKeyOf } from '../../src/services/sessions/trust';
 import { writeLatencyEngine } from '../../test/support/latency-engine';
 import { PROFILE_FIXTURE, toolFileOf } from '../../test/support/load-profile.mjs';
-import { followReleaseEnv } from '../../test/support/load-release';
+import { followReleaseEnv, indexEvictEnv } from '../../test/support/load-release';
 import { writeLoadTranscript } from '../../test/support/load-transcript';
 import { unanswered, type LoadConfig, type StubCounts, type SurfaceFacts } from '../../test/support/load';
 import { writeSpineFixture } from '../../test/support/spine-fixture';
@@ -138,6 +138,7 @@ export interface SceneInput {
   retention?: boolean; // the diagnostics' 40 sessions to open and close: five transcripts in each of eight more folders
   followReleaseMs?: number; // perf-under-load M12: the release grace of the follow-release step's own launch; absent, the product's
   followShadow?: boolean; // the transcript index's shadow launch (e2e/support/load-shadow.ts): every history read compared and counted
+  indexEvict?: boolean; // the transcript index's eviction seam (IX-24), armed in the follow-release step's own launch only
 }
 
 // The retention replay's sessions (Design §1): five discovered transcripts in each of eight folders of their own, so each
@@ -207,6 +208,9 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
       ...followReleaseEnv(o.followReleaseMs),
       // the transcript index's shadow check, in its own launch only (src/engine-host/fs/service.ts followShadowOf)
       ...(o.followShadow === true && { MAWS_E2E_FOLLOW_SHADOW: '1' }),
+      // the transcript index's eviction seam, in the follow-release launch only (service.ts indexEvictSeamOf): armed, it
+      // drops a dormant index only when followRelease's eviction cycle asks for it
+      ...indexEvictEnv(o.indexEvict),
     },
     // the checkout trusted under its key and the default mode `default`, so a start asks no trust question and a launch
     // runs no trust bootstrap and no auto-mode fallback

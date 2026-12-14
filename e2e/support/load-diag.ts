@@ -56,9 +56,11 @@
 //               `readyAfter`: a wake, a reload or a fresh read-through, K-13), and each switch says how it was ready, with
 //               its cause, the bytes it read and whether a serving read waited for it; an ordinary cycle whose switch back
 //               was a rebuild is invalid and says why; and the session's newest-window reads before the step, outside
-//               the seam (`newestWindowReads`: its tab opened while it was disk-only, as the launch was built). `node
-//               scripts/index-reading.mjs followRelease.json` prints that
-//               reading
+//               the seam (`newestWindowReads`: its tab opened while it was disk-only, as the launch was built). A sixth
+//               cycle (`eviction`, IX-24) drops the released session's dormant index through the eviction seam (the
+//               budget's own path), waits EVICTION_QUIET_MS with nothing asked, and switches back: a rebuild caused by
+//               eviction, the head's cold read, written apart as `coldRead` and never counted as an ordinary switch.
+//               `node scripts/index-reading.mjs followRelease.json` prints that reading
 //   memory      MAWS #1048, whether mawsd and the engine host give physical memory back (test/support/load-memory.ts):
 //               for each at once, footprint's regions by category, then the probe's memory reading (V8's statistics
 //               around its last-resort collection), the regions again as that reading appears and 60 s later, with the
@@ -87,7 +89,7 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { FOLLOW_CLASSES, followingAfter, footprintAround, indexReports, newestWindowReads, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
@@ -402,12 +404,17 @@ async function clickToLive(page: Page, target: Locator, key: string): Promise<{ 
   }
 }
 
+// The eviction cycle's quiet (IX-24): from the dormant index's drop to the click, nothing asked of the engine host, so the
+// switch back's read is a cold read alone, as a person's after the budget dropped an index while they looked elsewhere
+const EVICTION_QUIET_MS = 10 * SEC;
+
 /**
  * followRelease (perf-under-load M12), in a launch of its own whose grace is DIAG_FOLLOW_RELEASE_MS, so the shortened
  * grace reaches none of the other diagnostics: the scene's longest transcript, its quiet follow let go while its tab
- * stays open, then switched back to, over five release cycles (see the header). The first cycle reads the footprint and
+ * stays open, then switched back to, over six release cycles (see the header). The first cycle reads the footprint and
  * takes no heap snapshot, so an ordinary release is read with no diagnostic GC in the process; the second takes the heap
- * owners before and after its release; the third to the fifth only time their switch back, M12's median of three.
+ * owners before and after its release; the third to the fifth only time their switch back, M12's median of three; the
+ * sixth drops the dormant index through the eviction seam before its switch back, the head's cold read (IX-24).
  */
 async function followRelease(scene: Scene, write: (name: string, body: unknown) => void): Promise<void> {
   const longest = scene.sessions.find((s) => s.role === 'resumed' && s.transcriptMiB === 300);
@@ -448,8 +455,8 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
 
   // what each cycle does to the engine host between its release and the click: the third to the fifth do nothing, so they
   // are the ordinary switch back, M12's figure (DL-52), a median of three; the others are figures of their own, never
-  // pooled with it
-  const kindOf = (cycle: number) => (cycle === 1 ? 'after-footprint-wait' : cycle === 2 ? 'after-heap-snapshot' : 'ordinary');
+  // pooled with it; the sixth drops the dormant index through the eviction seam (IX-24), the head's cold read
+  const kindOf = (cycle: number) => (cycle === 1 ? 'after-footprint-wait' : cycle === 2 ? 'after-heap-snapshot' : cycle === 6 ? 'eviction' : 'ordinary');
   const releases: { cycle: number; afterUnshownS: number; pid: number; kept: NonNullable<ReleaseEntry['kept']> | null }[] = [];
   // readThroughMs: until the follow was ready again (readyAfter's ms: its wake, reload or read-through); how, cause and
   // bytesRead as readyAfter says them; waited, whether a read that served the switch waited for the wake
@@ -458,7 +465,8 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   let ownersBefore: Awaited<ReturnType<typeof ownersWithPid>> | null = null;
   let ownersAfter: Awaited<ReturnType<typeof ownersWithPid>> | null = null;
   let ownersInvalid: string | null = null;
-  for (const cycle of [1, 2, 3, 4, 5]) {
+  let eviction: { at: number; bytes: number; pid: number; quietMs: number } | null = null;
+  for (const cycle of [1, 2, 3, 4, 5, 6]) {
     if (cycle === 2) ownersBefore = await ownersWithPid(scene, 'engine-host', bundles); // held and read through again by now
     const unshownAt = Date.now();
     await select(shownOne);
@@ -483,6 +491,15 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
       ownersAfter = await ownersWithPid(scene, 'engine-host', bundles);
       ownersInvalid = ownersHostChange(released.pid, ownersBefore!.pid, ownersAfter.pid);
     }
+    if (cycle === 6 && released.kept?.dormant === true) {
+      // the eviction seam (src/engine-host/fs/service.ts indexEvictSeamOf, armed in this launch only): the engine host's
+      // probe drops the session's dormant index as the budget drops one, and logs it; then the quiet before the click
+      const askedAt = Date.now();
+      writeFileSync(join(scene.probeDir, INDEX_EVICT_REQUEST_FILE), longest.id);
+      const evicted = await until(() => evictedAfter(hostLines(), longest.id, askedAt - SEC), 30 * SEC, 'the dormant index was not dropped within 30 s of the eviction request');
+      await sleep(evicted.at + EVICTION_QUIET_MS - Date.now());
+      eviction = { ...evicted, quietMs: Date.now() - evicted.at };
+    }
     const { ms, clickAt, liveAt } = await clickToLive(scene.page, longTab, longest.address);
     await scene.page.mouse.move(700, 20);
     const back = await ready(clickAt); // a follow still reading would make the next cycle's release another one
@@ -498,9 +515,17 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
           ? footprint!.invalid
           : cycle === 2
             ? ownersInvalid
-            : back.how === 'rebuild'
-              ? `the switch back was a rebuild (cause ${back.cause ?? 'none named'}), not a wake: the follow read the transcript again`
-              : null;
+            : cycle === 6
+              ? eviction === null
+                ? 'the release did not keep the index dormant, so the eviction seam had none to drop'
+                : eviction.pid !== released.pid
+                  ? `the engine host that dropped the index (pid ${eviction.pid}) is not the one that released it (pid ${released.pid})`
+                  : back.how !== 'rebuild' || back.cause !== 'eviction'
+                    ? `the switch back after the eviction was ${back.how} (cause ${back.cause ?? 'none named'}), not a rebuild caused by eviction`
+                    : null
+              : back.how === 'rebuild'
+                ? `the switch back was a rebuild (cause ${back.cause ?? 'none named'}), not a wake: the follow read the transcript again`
+                : null;
     perSwitch.push({ cycle, kind: kindOf(cycle), clickToLiveMs: round(ms, 1), serving, other, readThroughMs: back.ms, how: back.how, cause: back.cause, bytesRead: back.bytesRead, waited: serving.some((r) => r.waited === true), invalid });
   }
   // the engine host's own counters over the step, beside its entries: each read by name and each quiet release
@@ -537,6 +562,13 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
       byKind: switchBackByKind(perSwitch.map((s) => ({ kind: s.kind, invalid: s.invalid, clickToLiveMs: s.clickToLiveMs, reads: s.serving, readThroughMs: s.readThroughMs, how: s.how, bytesRead: s.bytesRead }))),
       perSwitch: perSwitch.map((s) => ({ ...s, serving: s.serving.map(named), other: s.other.map(named) })),
     },
+    // IX-24: the head's cold read, from the eviction cycle: the switch back after the dormant index was dropped (by the
+    // budget's own path) and EVICTION_QUIET_MS of quiet; `readThroughMs` until the fresh read was through, and the click
+    // to live; U-2's figure against master's ordinary switch back in the same span. Never pooled with `ordinary`
+    coldRead: (() => {
+      const cold = perSwitch.find((s) => s.kind === 'eviction')!;
+      return { figure: 'the head’s cold read (IX-24): the switch back after the eviction seam dropped the dormant index, after quiet', cycle: cold.cycle, readThroughMs: cold.readThroughMs, clickToLiveMs: cold.clickToLiveMs, how: cold.how, cause: cold.cause, bytesRead: cold.bytesRead, evictedBytes: eviction?.bytes ?? null, quietMs: eviction?.quietMs ?? null, invalid: cold.invalid };
+    })(),
     footprint: { role: 'engine-host', cycle: 1, afterMs: 30 * SEC, ...footprint! },
     owners: { cycle: 2, before: ownersSide(ownersBefore!), after: ownersSide(ownersAfter!), invalid: ownersInvalid },
   });
@@ -789,7 +821,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
 
   // followRelease in a launch of its own, the only one with the shortened grace, over the same checkout put back as it was
   resetCheckout(o.checkout);
-  const release = await launchScene({ config: o.config, root: o.root, label: 'diag-release', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples-followRelease.jsonl'), arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS });
+  const release = await launchScene({ config: o.config, root: o.root, label: 'diag-release', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples-followRelease.jsonl'), arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS, indexEvict: true });
   try {
     await buildLoad(release, o);
     await sleep(60 * SEC); // a settle, as the main launch's
