@@ -64,13 +64,11 @@ export class RowReadError extends Error {
 // An answer's rows moved under it (a reload swapped them): it is placed again against the new ones
 const MOVED = Symbol('moved');
 
-// The reading of the rows an answer is placed against: its epoch, whether it has moved once already, and the rows it has
-// read and checked at that epoch, each parsed once for the whole answer however many sizing steps name its events (the
-// panel's scalpel-1#4); a move lets them go, since the rows are another reading's then
+// The reading of the rows an answer is placed against: its epoch, and whether it has moved once already
 interface Reading {
   epoch: number;
   moved: boolean;
-  parses: Map<MessageUuid, TranscriptRecord>;
+  count: number; // the occurrences the answer is cut at
   wanted: number; // the bytes of the rows the answer has asked to read
   gaps: number; // and of what lay between them that its reads took too (`readRows`)
 }
@@ -127,7 +125,7 @@ export class IndexPages {
     // The rows' reading the answer is placed against (§6): a reload that swaps them during the answer (a read of the old
     // file that still passed B-8, or one that failed on the new rows) moves the epoch and the lost set with it, so the
     // answer is placed again at the same count against the rows as they are then, once; a second move is not ready
-    const reading: Reading = { epoch: this.source.epoch(), moved: false, parses: new Map(), wanted: 0, gaps: 0 };
+    const reading: Reading = { epoch: this.source.epoch(), moved: false, count, wanted: 0, gaps: 0 };
     return (async () => {
       for (let placed = first; ; placed = place(request)) {
         const page = await this.realise(request, placed, place, count, options, memo, stats, reading);
@@ -297,19 +295,27 @@ export class IndexPages {
       else list.push(p);
     }
     if (bySource.size === 0) return true;
-    const unread = [...bySource.keys()].filter((uuid) => !reading.parses.has(uuid));
-    if (unread.length > 0) {
-      const records = await this.readRows(unread, stats, reading);
-      if (this.source.reloading()) return NOT_READY;
-      if (this.source.epoch() !== epoch) return this.moved(reading); // read on the old rows, or failed on the new ones
-      if (records === null) {
-        countProbe('fs.index.unreadable'); // a page whose rows cannot be read now is not ready (§6's stat table)
-        this.source.invalidate(epoch); // the file changed below the cursor, unseen by a stat (§7), or is not there
-        return NOT_READY;
-      }
-      for (const [uuid, record] of records) reading.parses.set(uuid, record);
+    const records = await this.readRows([...bySource.keys()], stats, reading);
+    if (this.source.reloading()) return NOT_READY;
+    if (this.source.epoch() !== epoch) return this.moved(reading); // read on the old rows, or failed on the new ones
+    if (records === null) {
+      countProbe('fs.index.unreadable'); // a page whose rows cannot be read now is not ready (§6's stat table)
+      this.source.invalidate(epoch); // the file changed below the cursor, unseen by a stat (§7), or is not there
+      return NOT_READY;
     }
-    for (const [uuid, list] of bySource) for (const p of list) decoded.push([p, index.decode(p, reading.parses.get(uuid)!)]);
+    // A row read is decoded whole while its parse is in hand: the events asked for, and their siblings below the cut (the
+    // row's other events, delivered with them), which a later sizing step of this answer may ask for (the panel's
+    // scalpel-1#4). The memo keeps what those events hold of the record and no more, so the parse, with whatever no event
+    // reads of it, goes when this step does (the confirming review's R7)
+    for (const [uuid, list] of bySource) {
+      const record = records.get(uuid)!;
+      const runs = new Set<number>();
+      for (const p of list) {
+        const [start, end] = index.rowRun(p, reading.count);
+        for (let q = start; q < end; q++) if (q === p || (!memo.has(q) && !index.lostAt(q) && !runs.has(q))) runs.add(q);
+      }
+      for (const q of runs) decoded.push([q, index.decode(q, record)]);
+    }
     for (const [p, event] of decoded) {
       memo.set(p, event);
       cache?.put(p, event, epoch);
@@ -322,7 +328,6 @@ export class IndexPages {
     if (reading.moved) return NOT_READY;
     reading.moved = true;
     reading.epoch = this.source.epoch();
-    reading.parses.clear();
     return MOVED;
   }
 

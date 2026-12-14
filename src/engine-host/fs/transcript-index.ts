@@ -454,6 +454,22 @@ export class TranscriptIndex implements DeliveryRecorder {
     this.changes += 1;
   }
 
+  /**
+   * The run of occurrences around `p`, below `count`, that name the same source row as `p` (a record's events, delivered
+   * together): [start, end). `p` alone for one with no row.
+   */
+  rowRun(p: number, count: number): [number, number] {
+    this.within(p);
+    const source = this.cols.source[p]!;
+    if (source < 0) return [p, p + 1];
+    const end = Math.min(count, this.count);
+    let start = p;
+    while (start > 0 && this.cols.source[start - 1] === source) start -= 1;
+    let after = p + 1;
+    while (after < end && this.cols.source[after] === source) after += 1;
+    return [start, after];
+  }
+
   /** Whether a reload lost the occurrence (B-9): its row is gone, or its bytes differ, in a read after its delivery. */
   lostAt(p: number): boolean {
     return ((this.lostBits[p >> 3] ?? 0) & (1 << (p & 7))) !== 0;

@@ -2,6 +2,8 @@
 // files that broke the append-only assumption (acceptance 4), reads across and during a reload, and what a read reads
 // (acceptance 2's bound on reads, for the sizing steps of index-pages.ts).
 import { readdirSync, readFileSync } from 'node:fs';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
@@ -640,6 +642,63 @@ it('a row of many small events is read once an answer, however many sizing steps
     const reads = reader.ranges.slice(from);
     for (const row of rows) expect(reads.filter((read) => read.offset <= row.offset && read.offset + read.length >= row.offset + row.length).length).toBeLessThanOrEqual(1);
   }
+  follow.stop();
+});
+
+// The confirming review's R7: a row read for an answer is parsed once (scalpel-1#4), but the whole parse is not kept to
+// the answer's end: what its events need of it is taken when it is read, and the rest of the record (here, metadata no
+// event reads) can go before the answer's next read. Each read after an answer's first finds every record parsed for its
+// earlier reads collectable
+it("an answer's earlier rows' parses are not held through its later reads", async () => {
+  setFlagsFromString('--expose_gc');
+  const gc = runInNewContext('gc') as () => void;
+  const lines: string[] = [];
+  let parent: string | null = null;
+  let n = 0;
+  for (let turn = 1; turn <= 8; turn++) {
+    const u = `u${turn}`;
+    const a = `a${turn}`;
+    lines.push(userRow(u, parent, (n += 1), `prompt ${turn}`));
+    const tools = Array.from({ length: 10 }, (_, i) => ({ type: 'tool_use', id: `toolu_${turn}_${i}`, name: 'Read', input: { path: `/work/f${turn}-${i}` } }));
+    lines.push(assistantRow(a, u, (n += 1), [{ type: 'text', text: `reply ${turn}` }, ...tools], { pad: 'p'.repeat(6_000) })); // metadata no event reads
+    lines.push(durationRow(`d${turn}`, a, (n += 1)));
+    parent = `d${turn}`;
+  }
+  const memory = new MemoryFileReader(joinLines(lines));
+  let parsed: Array<WeakRef<object>> = [];
+  let alive = 0;
+  let reads = 0;
+  const reader = {
+    path: memory.path,
+    stat: () => memory.stat(),
+    read: async (offset: number, length: number) => {
+      if (reads++ > 0 && parsed.length > 0) {
+        await new Promise((resolve) => setImmediate(resolve)); // a WeakRef's target is kept to the end of the job that made it
+        gc();
+        alive = Math.max(alive, parsed.filter((ref) => ref.deref() !== undefined).length);
+      }
+      return memory.read(offset, length);
+    },
+  };
+  const follow = new Follow({ appSessionId: 'app-parse-life' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: GEN_SESSION, window: LONG_WINDOW });
+  await follow.started;
+  const index = follow.transcriptIndex!;
+  const decode = index.decode.bind(index);
+  index.decode = (p, record) => {
+    if (record !== null && !parsed.some((ref) => ref.deref() === record)) parsed.push(new WeakRef(record));
+    return decode(p, record);
+  };
+  let page = (await follow.indexSnapshot({}))!;
+  let answers = 0;
+  for (let k = 0; page.earlier !== undefined && k < 8; k++) {
+    parsed = [];
+    reads = 0;
+    page = (await follow.indexSnapshot({ before: page.earlier }))!;
+    expect(page).not.toBeNull();
+    if (reads > 1) answers += 1;
+  }
+  expect(answers).toBeGreaterThan(0); // some answers read more than once (several sizing steps)
+  expect(alive).toBe(0);
   follow.stop();
 });
 
