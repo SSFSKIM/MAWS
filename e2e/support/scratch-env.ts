@@ -42,6 +42,7 @@ export function launchEnvironment(runner: Env, userData: string, sminosHome?: st
   delete env.MAWS_LOAD_PROBE_MS;
   delete env.MAWS_E2E_FOLLOW_RELEASE_MS;
   delete env.MAWS_E2E_INDEX_EVICT; // the transcript index's eviction seam: the follow-release launch's own to arm
+  delete env.MAWS_E2E_FOLLOW_SHADOW; // the transcript index's shadow: the shadow launch's own; a runner's would answer every read twice
   return {
     ...env,
     MAWS_E2E: '1',
