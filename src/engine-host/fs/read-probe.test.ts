@@ -103,7 +103,8 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
   });
 
   // The transcript index (its spec, §10): each live index's report by the memory model's five terms, and the report of
-  // the index a release let go, taken before the stop (`kept`; `dormant` says whether the index stayed, never at M1c)
+  // the index a release kept, taken once it is dormant, or let go, taken before the stop (`kept`; `dormant` says whether
+  // the index stayed)
   it("lists each live index by its follow's role and state, and a release carries the report of the index it kept", async () => {
     await fixture.addTranscript(DIR, SESSION, transcript(6));
     const fs = await start();
@@ -121,11 +122,12 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     interest.hide();
     await expect.poll(() => fs.indexEntries().map((entry) => entry.state), { timeout: 2_000, interval: 20 }).toEqual(['dormant']);
     const { rows, occurrences, lost, bytes } = live[0]!;
-    // the report taken before the release; dormant, its index compacted (the occurrences term gives back its slack)
-    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), cause: 'unshown', kept: { rows, occurrences, lost, bytes, dormant: true } }]);
+    // dormant, its index compacted (the columns give back their growth's slack); the release reports what it keeps, the
+    // report taken after the compaction (the panel's scalpel-4#7), which IX-22's tripwire reads
     const kept = fs.indexEntries()[0]!;
     expect(kept).toMatchObject({ session: APP, role: 'history', state: 'dormant', rows, occurrences, lost });
-    expect(kept.bytes.occurrences).toBeLessThanOrEqual(bytes.occurrences);
+    expect(kept.bytes.occurrences + kept.bytes.rows).toBeLessThan(bytes.occurrences + bytes.rows);
+    expect(readProbe()!.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number), cause: 'unshown', kept: { rows, occurrences, lost, bytes: kept.bytes, dormant: true } }]);
     // its session closed: the dormant follow is stopped, a release of another cause, which a switch's reading never takes
     interest.leave();
     await expect.poll(() => fs.indexEntries(), { timeout: 2_000, interval: 20 }).toEqual([]);

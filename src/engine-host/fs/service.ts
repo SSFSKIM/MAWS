@@ -776,8 +776,9 @@ export class FsService {
       if (rest === 'awake' && now - entry.usedAt < this.releaseMs) continue;
       const sleeps = history && inInterest && rest === 'awake' && !superseded;
       if (sleeps && entry.follow.sleeping) continue; // its sleep, asked already, waits on the follower's queued work
-      // the transcript index (its spec, §10): the report of the index this release keeps or lets go, taken before the
-      // stop drops it or the sleep compacts it; `dormant`, whether the index stayed
+      // the transcript index (its spec, §10): the report of the index this release keeps, taken once it is dormant and
+      // compacted (what it holds from then on, which IX-22's tripwire reads; the panel's scalpel-4#7), or lets go, taken
+      // before the stop drops it; `dormant`, whether the index stayed
       const probed = probing() && entry.agentId === null;
       // perf-under-load M12's Mac diagnostic: the release itself, so a run confirms one happened rather than assume it.
       // `cause`: `unshown`, the release after the grace (the follow put to sleep, or stopped); `left-interest`, a dormant
@@ -792,15 +793,10 @@ export class FsService {
         // pass; then it is asked again whether the follow is still this entry's, neither read nor wanted since the pass,
         // its session in interest and not superseded. If not, it stays awake, and a later pass decides again
         const stamp = entry.usedAt;
-        let report: IndexReport | null = null;
         let later = false;
-        const confirm = () => {
-          if (this.stopped || this.follows.get(key) !== entry || entry.usedAt !== stamp || !this.interested.has(entry.follow.appSessionId) || this.wanted(entry) || this.superseded(entry)) return false;
-          report = probed ? entry.follow.indexReport() : null;
-          return true;
-        };
+        const confirm = () => !(this.stopped || this.follows.get(key) !== entry || entry.usedAt !== stamp || !this.interested.has(entry.follow.appSessionId) || this.wanted(entry) || this.superseded(entry));
         const slept = () => {
-          said(report, true, later ? Date.now() : now);
+          said(probed ? entry.follow.indexReport() : null, true, later ? Date.now() : now);
           if (later) this.keepBudget(); // weighed now that it is dormant
         };
         const kept = entry.follow.sleep(confirm, slept);
