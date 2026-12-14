@@ -369,6 +369,29 @@ describe("an answer asked while the newest window's priming runs is cut when it 
     }
   });
 
+  // the panel's scalpel-3#5: only a newest window shares the priming's rows; a page before a cursor (one the seam gave while
+  // the priming is held) names other rows, and is answered without waiting on it
+  it('a page before a cursor does not wait for it: answered with no time passing, as the log answers it', async () => {
+    const { reader, follow } = await primingHeld('app-cut-older');
+    const oracle = new Follow({ appSessionId: 'app-cut-older-oracle' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, quiet: true, window: LONG_WINDOW, reader: new TestReader(head(30)) });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await oracle.started;
+      const cursor = (await oracle.snapshot()).earlier!;
+      let answered = false;
+      const page = follow.snapshot({ before: cursor }).then((answer) => ((answered = true), answer));
+      for (let i = 0; i < 100 && !answered; i++) await new Promise((resolve) => setImmediate(resolve));
+      expect(answered).toBe(true);
+      expect(reader.waiting).toBeGreaterThan(0); // the priming is still held
+      expect(JSON.stringify(await page)).toBe(JSON.stringify(await oracle.snapshot({ before: cursor })));
+    } finally {
+      vi.useRealTimers();
+      reader.release();
+      follow.stop();
+      oracle.stop();
+    }
+  });
+
   it('a reload during the wait answers not ready, its cut being of rows the reload swapped', async () => {
     const { reader, follow } = await primingHeld('app-cut-reload');
     try {
