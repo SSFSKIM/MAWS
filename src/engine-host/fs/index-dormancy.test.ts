@@ -405,10 +405,11 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       await dormant(fs);
       const follow = historyOf(fs);
       const calls: string[] = [];
-      const follower = (follow as unknown as { follower: { refold(): Promise<void>; poke(): Promise<void> } }).follower;
-      const [refold, poke] = [follower.refold.bind(follower), follower.poke.bind(follower)];
-      follower.refold = () => (calls.push('refold'), refold());
-      follower.poke = () => (calls.push('poke'), poke());
+      // the wake runs each owed call's work in its own task (`refoldHere`, a poke's `syncHere`), after its own sync
+      const follower = (follow as unknown as { follower: { refoldHere(...args: unknown[]): Promise<unknown>; syncHere(...args: unknown[]): Promise<unknown> } }).follower;
+      const [refold, poke] = [follower.refoldHere.bind(follower), follower.syncHere.bind(follower)];
+      follower.refoldHere = (...args) => (calls.push('refold'), refold(...args));
+      follower.syncHere = (...args) => (calls.push('poke'), poke(...args));
       ops.length = 0;
       await follow.holderChanged(false);
       await follow.holderChanged(true);
@@ -416,7 +417,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect(ops).toEqual([]); // owed, not read
       expect(calls).toEqual([]);
       await follow.wake();
-      expect(calls).toEqual(['poke', 'refold', 'poke']); // each as the call it was, never merged (IX-14)
+      expect(calls).toEqual(['poke', 'poke', 'refold', 'poke']); // the wake's own sync, then each as the call it was, never merged (IX-14)
     });
   });
 

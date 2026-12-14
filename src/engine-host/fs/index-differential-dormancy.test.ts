@@ -225,7 +225,7 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
   it.each([
     ['unchanged', [], false],
     ['unchanged', ['poke'], false],
-    ['unchanged', ['refold'], true],
+    ['unchanged', ['refold'], false], // nothing held back, nothing appended: the re-fold maps no row (R3's fast path)
     ['appended', [], true],
     ['replaced', [], true],
     ['shrunk', [], true],
@@ -249,6 +249,47 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
       await walkAnswers(follow, { cursors: 20, pages: 10 });
       follow.stop();
     });
+    expect(result.diffs).toBe(0);
+  });
+
+  // the confirming review's R3 and R9: each sync of a wake (its own, then each owed call's) catches the listing up against
+  // the stat it uses, and the wake reports the outcome of the last of them
+  it.each([
+    ['poke', 'appended', 'caught-up'],
+    ['poke', 'a stat that throws', 'failed'],
+    ['refold', 'appended', 'caught-up'],
+    ['refold', 'a stat that throws', 'failed'],
+  ] as const)('a wake whose own stat finds the file unchanged and whose owed %s finds it %s: prepared against that call\'s stat, and reported as %s', async (call, then, kind) => {
+    const order: string[] = [];
+    const wakes: string[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12), { prepareWake: () => (order.push('prepare'), Promise.resolve()), onWake: (wake: { kind: string }) => wakes.push(wake.kind) });
+      follow.sleep();
+      await follow.holderChanged(call === 'refold'); // an owed call
+      const stats = reader as unknown as { stat: () => Promise<{ ino: number; size: number } | null> };
+      const stat = stats.stat.bind(reader);
+      let n = 0;
+      stats.stat = async () => {
+        n += 1;
+        if (n === 2 && then === 'a stat that throws') throw new Error('a stat that fails');
+        const found = await stat();
+        if (n === 1 && then === 'appended') reader.inner.append(turns(12, 13)); // after the wake's own stat
+        return found;
+      };
+      const reads = reader.inner as unknown as { read: (offset: number, length: number) => Promise<Buffer> };
+      const read = reads.read.bind(reads);
+      reads.read = (offset, length) => (order.push('read'), read(offset, length));
+      await follow.wake();
+      stats.stat = stat;
+      if (then === 'appended') {
+        expect(order[0]).toBe('prepare');
+        expect(order).toContain('read');
+      }
+      await follow.poke();
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(wakes).toEqual([kind]);
     expect(result.diffs).toBe(0);
   });
 

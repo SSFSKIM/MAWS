@@ -153,6 +153,11 @@ export interface WakeReport {
   bytesRead: number;
 }
 
+// A sync's end (`syncHere`): `failed`, it threw (the follower reports `error`)
+type SyncOutcome = 'complete' | 'interrupted' | 'absent' | 'stopped' | 'failed';
+// A wake's wait on the agent listing (the service's), before a sync maps a row; null when none is needed
+type Prepare = () => Promise<void> | null;
+
 /** A holder change told to a follow while it slept, replayed at its wake as the call it was (IX-14). */
 export type OwedCall = 'poke' | 'refold';
 
@@ -884,10 +889,10 @@ export class ChainFollower {
   // `stat`, a stat the caller already made (a wake's), taken as the first attempt's. `flushEachPage`, a wake's: what was
   // appended while dormant may be a long backlog, delivered a page at a time as the first read delivers it, so its events
   // and parses are never all held at once. Answers the sync's outcome.
-  private async syncHere(force: boolean, stat?: { ino: number; size: number } | null, flushEachPage = false): Promise<'complete' | 'interrupted' | 'absent' | 'stopped' | 'failed'> {
+  private async syncHere(force: boolean, stat?: { ino: number; size: number } | null, flushEachPage = false, prepare?: Prepare): Promise<SyncOutcome> {
     if (this.stopped) return 'stopped';
     try {
-      const outcome = await this.sync(flushEachPage, force, stat);
+      const outcome = await this.sync(flushEachPage, force, stat, prepare);
       if (outcome === 'complete') {
         this.endBackfill(); // a start whose every read was interrupted ends its backfill here
         this.report('following');
@@ -908,35 +913,28 @@ export class ChainFollower {
    * (the agent listing caught up, which a wake with nothing to map does not wait on). Answers what it did, or null when
    * the follower was stopped meanwhile.
    */
-  wake(owed: readonly OwedCall[], prepare?: () => Promise<void> | null): Promise<WakeReport | null> {
-    const causes: ReloadCause[] = [];
-    let bytes = 0;
-    let outcome: Awaited<ReturnType<ChainFollower['syncHere']>> = 'complete';
+  wake(owed: readonly OwedCall[], prepare?: Prepare): Promise<WakeReport | null> {
     const reloadsBefore = this.reloadCauses.length;
     const bytesBefore = this.bytesRead;
-    const first = this.enqueue(async () => {
+    let outcome: SyncOutcome = 'stopped';
+    // one task on the queue: the wake's own sync, then each owed call as the call it was, each catching the agent listing
+    // up against the stat it uses before it maps a row (`sync`'s `prepare`; the confirming review's R3), and the outcome
+    // of the last of them is the wake's (R9): a final drain that failed, was cut short or found no file is no ready wake
+    return this.enqueue(async () => {
       if (this.stopped) return;
       // a stat that throws is left to the sync, which stats again and reports what fails as a poke's does: the wake
       // answers either way, so no follow is left waking
       const stat = await this.reader.stat().catch(() => undefined);
       if (this.stopped) return;
-      // the agent listing caught up before any work that maps records (the panel's scalpel-1#3): an append, a reload of a
-      // replaced or shrunk file, an owed re-fold, or a stat that failed and leaves the sync to find out; a wake that maps
-      // nothing (the same file at the cursor, or none) does not wait on it
-      const core = this.core;
-      const unchanged = stat === null || (stat !== undefined && stat.ino === core.ino && stat.size === core.offset);
-      if (prepare && (!unchanged || owed.includes('refold'))) await prepare();
-      outcome = await this.syncHere(false, stat, true);
-    });
-    for (const call of owed) void (call === 'refold' ? this.refold() : this.poke());
-    return this.enqueue(async () => {
-      await first;
-      if (this.stopped) return;
-      causes.push(...this.reloadCauses.slice(reloadsBefore));
-      bytes = this.bytesRead - bytesBefore;
+      outcome = await this.syncHere(false, stat, true, prepare);
+      for (const call of owed) {
+        if (this.stopped) return;
+        outcome = call === 'refold' ? await this.refoldHere(prepare) : await this.syncHere(false, undefined, false, prepare);
+      }
     }).then(() => {
-      if (this.stopped) return null;
-      // the sync's own outcome first (the panel's scalpel-5#4): one that did not complete is no hit, whatever it read
+      if (this.stopped || outcome === 'stopped') return null;
+      const causes = this.reloadCauses.slice(reloadsBefore);
+      const bytes = this.bytesRead - bytesBefore;
       if (outcome === 'failed' || outcome === 'interrupted') return { kind: 'failed', cause: outcome === 'interrupted' ? 'interrupted' : null, bytesRead: bytes };
       const kind = causes.length > 0 ? 'rebuild' : outcome === 'absent' ? 'absent' : bytes > 0 ? 'caught-up' : 'hit';
       return { kind, cause: causes[0] ?? null, bytesRead: bytes };
@@ -955,21 +953,35 @@ export class ChainFollower {
   refold(admit?: () => boolean): Promise<void> {
     return this.enqueue(async () => {
       if (this.stopped || (admit !== undefined && !admit())) return;
-      this.exitOwed = this.agent === null;
-      try {
-        if (this.core.held) {
-          const stat = await this.reader.stat();
-          if (this.stopped) return;
-          if (stat !== null && (await this.reload(stat, 'refold'))) this.report('following');
-        }
-        if ((await this.sync(false)) !== 'complete') return;
-        this.endBackfill();
-        this.report('following');
-        this.supplyExit();
-      } catch (error) {
-        this.report('error', messageOf(error));
-      }
+      await this.refoldHere();
     });
+  }
+
+  // A re-fold's work, on the queue; its drain's outcome. `prepare`, a wake's: waited on before the held branch's reload
+  // or the drain maps a row
+  private async refoldHere(prepare?: Prepare): Promise<SyncOutcome> {
+    if (this.stopped) return 'stopped';
+    this.exitOwed = this.agent === null;
+    try {
+      if (this.core.held) {
+        const stat = await this.reader.stat();
+        if (this.stopped) return 'stopped';
+        if (stat !== null) {
+          if (prepare) await prepare();
+          if (this.stopped) return 'stopped';
+          if (await this.reload(stat, 'refold')) this.report('following');
+        }
+      }
+      const outcome = await this.sync(false, false, undefined, prepare);
+      if (outcome !== 'complete') return outcome;
+      this.endBackfill();
+      this.report('following');
+      this.supplyExit();
+      return outcome;
+    } catch (error) {
+      this.report('error', messageOf(error));
+      return 'failed';
+    }
   }
 
   // Effective across awaits: work in flight finds `stopped` when its read resolves and delivers nothing; the skeleton
@@ -1174,7 +1186,9 @@ export class ChainFollower {
   // or a shrink (`readForward` answers false) is retried from a fresh stat, up to SYNC_ATTEMPTS times: what was read
   // whole before the interruption is the old file's and is delivered; nothing of the new file is ever read under the
   // old inode's cursor. 'absent': no file (not there yet, or gone); 'interrupted': every attempt was.
-  private async sync(flushEachPage: boolean, force = false, firstStat?: { ino: number; size: number } | null): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
+  // `prepare`, a wake's: waited on before an attempt that maps rows (a reload, or bytes past the cursor), against that
+  // attempt's own stat
+  private async sync(flushEachPage: boolean, force = false, firstStat?: { ino: number; size: number } | null, prepare?: Prepare): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
     // an invalidated read (B-8) reloads as an interrupted one does, and so does a sync after one whose interrupted pass
     // was never reconciled (`reloadOwed`)
     let interrupted = force || this.reloadOwed;
@@ -1189,7 +1203,12 @@ export class ChainFollower {
       // After an interrupted attempt the file is reloaded whatever the stat says: a rewrite in place (same inode, same
       // or greater size) looks unchanged to it, and the interrupted pass holds chain records it never delivered.
       let whole: boolean;
-      if (core.ino !== null && ((interrupted && !nothingRead) || stat.ino !== core.ino || stat.size < core.offset)) {
+      const reloads = core.ino !== null && ((interrupted && !nothingRead) || stat.ino !== core.ino || stat.size < core.offset);
+      if (prepare && (reloads || stat.size > core.offset)) {
+        await prepare();
+        if (this.stopped) return 'stopped';
+      }
+      if (reloads) {
         // the cause the diagnostics name (§10): what the stat shows first, else a B-8 failure (forced, first attempt), else
         // a read cut short
         const cause: ReloadCause = stat.ino !== core.ino ? 'replaced' : stat.size < core.offset ? 'shrunk' : force && attempt === 0 ? 'changed' : 'interrupted';
