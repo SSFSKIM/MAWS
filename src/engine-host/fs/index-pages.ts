@@ -110,9 +110,9 @@ export class IndexPages {
     if (this.source.reloading()) return Promise.resolve(NOT_READY);
     const view = this.view(count);
     const memo = new Map<number, SessionEvent>();
-    const place = (asked: HistoryRequest): PlacedAnswer | SizeNeeded => {
+    const place = (asked: HistoryRequest, at?: number): PlacedAnswer | SizeNeeded => {
       try {
-        return placeAnswer(view, asked, options);
+        return placeAnswer(view, asked, options, at);
       } catch (error) {
         if (error instanceof SizeNeeded) return error;
         throw error;
@@ -139,22 +139,24 @@ export class IndexPages {
   // An answer placed and realised: each size placement needs and the index has not measured is measured (B-6), a window
   // whose every event is lost is passed for the one before it (`pastLost`), and its events are materialised. MOVED when a
   // reload swapped the rows meanwhile, for the caller to place it again.
-  private async realise(request: HistoryRequest, first: PlacedAnswer | SizeNeeded, place: (asked: HistoryRequest) => PlacedAnswer | SizeNeeded, count: number, options: IndexAnswerOptions, memo: Map<number, SessionEvent>, stats: ReadStats, reading: Reading): Promise<HistoryPage | NotReady | typeof MOVED> {
+  private async realise(request: HistoryRequest, first: PlacedAnswer | SizeNeeded, place: (asked: HistoryRequest, at?: number) => PlacedAnswer | SizeNeeded, count: number, options: IndexAnswerOptions, memo: Map<number, SessionEvent>, stats: ReadStats, reading: Reading): Promise<HistoryPage | NotReady | typeof MOVED> {
     const lostAt = (p: number) => this.source.index.lostAt(p);
     let asked = request;
+    let at: number | undefined; // a walk past lost windows' end, by position (`pastLost`)
     let placed = first;
     let passedSought = false;
     for (;;) {
       while (placed instanceof SizeNeeded) {
-        const measured = await this.measure(this.step(asked, count, options, placed.index), memo, stats, reading);
+        const measured = await this.measure(this.step(asked, count, options, placed.index, at), memo, stats, reading);
         if (measured !== true) return measured;
-        placed = place(asked);
+        placed = place(asked, at);
       }
       const next = pastLost(asked, placed, lostAt);
       if (next === null) break;
       passedSought ||= placed.sought?.at === 'page';
-      asked = next;
-      placed = place(asked);
+      asked = next.request;
+      at = next.at;
+      placed = place(asked, at);
     }
     const wanted = [...placed.shown, ...placed.crons];
     const read = await this.materialise(wanted, memo, stats, reading);
@@ -217,7 +219,7 @@ export class IndexPages {
   // The unmeasured occurrences placement will size next, `needed` first among them: placement run with each sized at
   // its estimate, every one it asks for (an occurrence with no row is measured here and now: its form holds it whole,
   // nothing is read)
-  private step(request: HistoryRequest, count: number, options: IndexAnswerOptions, needed: number): number[] {
+  private step(request: HistoryRequest, count: number, options: IndexAnswerOptions, needed: number, at?: number): number[] {
     const index = this.source.index;
     const asked = new Set<number>([needed]);
     const estimate = (p: number, utf8: boolean): number => {
@@ -232,7 +234,7 @@ export class IndexPages {
       return row === undefined ? Infinity : this.bound(p, row.length) + this.overshoot;
     };
     try {
-      placeAnswer(this.view(count, estimate), request, options);
+      placeAnswer(this.view(count, estimate), request, options, at);
     } catch (error) {
       // the real placement refuses nothing it did not refuse at its first pass (an unknown cursor); a step of `needed`
       // alone still moves it. Anything else is a defect, and goes to the caller

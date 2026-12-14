@@ -421,6 +421,34 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     follow.stop();
   });
 
+  // the confirming review's R1: the walk past lost windows goes by position, strictly back, never by a cursor's lookup.
+  // A record whose uuid is another's `#1` id (S-16's duplicate ids) puts one id at two positions: an all-lost window
+  // that starts at the first would name, as its `earlier`, the cursor it was asked before, and a walk by cursor repeats
+  it('a lost window that starts at an id the log holds twice: the walk goes back by position and ends', async () => {
+    const record = (uuid: string, parent: string | null, n: number, text: string) => JSON.stringify({ type: 'user', uuid, parentUuid: parent, sessionId: LONG_SESSION, cwd: '/d', timestamp: stamp(n), message: { role: 'user', content: text } });
+    const big = (c: string) => c.repeat(LONG_WINDOW.hard + 1024); // fills the hard window alone
+    const lines = (text: string) => joinLines([record('u1', null, 1, 'one'), record('u2', 'u1', 2, 'two'), record('x', 'u2', 3, text), record('x#1', 'x', 4, 'after'), record('u5', 'x#1', 5, 'five')]);
+    const reader = new MemoryFileReader(lines(big('a')));
+    const follow = new Follow({ appSessionId: 'app-dup' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: LONG_SESSION, window: LONG_WINDOW });
+    await follow.started;
+    const index = follow.transcriptIndex!;
+    const cursor = 'x#1' as EventId;
+    expect((await follow.snapshot({ before: cursor })).events.map((event) => event.id)).toEqual(['x#1']); // x's message alone: its id is the cursor's
+    reader.replace(lines(big('b'))); // x's row changed: its occurrences lost at the reload
+    await follow.poke();
+    expect(index.lost).toBeGreaterThan(0);
+    let placements = 0;
+    const fields = index.fields.bind(index);
+    index.fields = (p) => {
+      if ((placements += 1) > 100_000) throw new Error('the walk past lost windows does not end');
+      return fields(p);
+    };
+    const page = await follow.snapshot({ before: cursor });
+    expect(page.events.length).toBeGreaterThan(0);
+    expect(page.events.every((event) => !index.lostAt(index.position(event.id)!))).toBe(true);
+    follow.stop();
+  });
+
   // the panel's gap-sweep#1: a page whose rows were read while its follow was stopped (a rebind, a release) is not served
   it('a page whose read was held while its follow was stopped is not served', async () => {
     const reader = new TestReader(LONG);

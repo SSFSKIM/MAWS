@@ -96,14 +96,15 @@ const range = (from: number, to: number): number[] => Array.from({ length: Math.
  * Places an answer to `request` over `view` (the follow has read its transcript through). A cursor the view does not
  * hold throws UNKNOWN_CURSOR.
  */
-export function placeAnswer(view: HistoryView, request: HistoryRequest, context: { budget: WindowBudget; sessionId: SessionId; complete: boolean }): PlacedAnswer {
+export function placeAnswer(view: HistoryView, request: HistoryRequest, context: { budget: WindowBudget; sessionId: SessionId; complete: boolean }, at?: number): PlacedAnswer {
   const { budget, complete } = context;
   const before = request.before ?? null;
   const maxBytes = request.maxBytes ?? null;
   if (request.agentId) return { complete, shown: sliceOf(view, request.agentId, budget.hard), exit: null, crons: [] };
   if (before === null && request.limit != null) return { complete, shown: range(0, firstEventsEnd(view, request.limit, maxBytes === null ? null : maxBytes - ENVELOPE_RESERVE, budget.hard)), exit: null, crons: [] };
-  const seam = before !== null && before.startsWith(SEAM);
-  const end = before === null ? view.events.length : seam ? seamEnd(view, before) : view.position(before);
+  const seam = before !== null && at === undefined && before.startsWith(SEAM);
+  // `at`, a walk past lost windows' own end (`pastLost`): a position, not the cursor's lookup, which may name another
+  const end = at !== undefined ? at : before === null ? view.events.length : seam ? seamEnd(view, before) : view.position(before);
   if (end === undefined) throw new HostCommandError({ code: 'invalid_input', message: `${UNKNOWN_CURSOR}: ${before}` });
   const exit = seam ? seamExit(view, end, context.sessionId) : null;
   if (maxBytes !== null) {
@@ -125,15 +126,17 @@ export function placeAnswer(view: HistoryView, request: HistoryRequest, context:
 /**
  * The rule for an index's lost occurrences (the transcript index's spec, B-9), for a page before a cursor: a window whose
  * every event a reload lost, with older history before it, would be a complete page holding nothing and naming a cursor,
- * which a reader takes for a page still being read. Its answer is the window before it instead, placed as a page before
- * its `earlier` (exclusive, whole turns, within the budgets, with its own `earlier`), and so on back to a window that
- * keeps an event or ends the history. The request for that window, or null when `placed` stands. The index and the
- * oracle cut under the rule both walk it, so their answers compare as before.
+ * which a reader takes for a page still being read. Its answer is the window before it instead, placed as a page that
+ * ends at its first position (exclusive, whole turns, within the budgets, with its own `earlier`), and so on back to a
+ * window that keeps an event or ends the history. The walk goes by position, strictly back, so it ends: `earlier`'s own
+ * lookup could name a later position, the log holding an id twice (S-16). The request and end for that window, to place
+ * with `placeAnswer`'s `at`, or null when `placed` stands. The index and the oracle cut under the rule both walk it, so
+ * their answers compare as before.
  */
-export function pastLost(request: HistoryRequest, placed: PlacedAnswer, lostAt: (index: number) => boolean): HistoryRequest | null {
+export function pastLost(request: HistoryRequest, placed: PlacedAnswer, lostAt: (index: number) => boolean): { request: HistoryRequest; at: number } | null {
   if ((request.before ?? null) === null || request.agentId || placed.earlier === undefined || placed.exit !== null || placed.omitted !== undefined) return null;
   if (placed.shown.length === 0 || placed.crons.length > 0 || !placed.shown.every(lostAt)) return null;
-  return { ...request, before: placed.earlier };
+  return { request: { ...request, before: placed.earlier }, at: placed.shown[0]! };
 }
 
 /**

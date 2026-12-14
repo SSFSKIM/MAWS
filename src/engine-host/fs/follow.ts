@@ -666,9 +666,9 @@ export class Follow {
     let placed = placeAnswer(view, request, context);
     let passedSought = false;
     if (lost !== null) {
-      for (let next = pastLost(request, placed, (p) => lost.lostAt(p)); next !== null; next = pastLost(next, placed, (p) => lost.lostAt(p))) {
+      for (let next = pastLost(request, placed, (p) => lost.lostAt(p)); next !== null; next = pastLost(next.request, placed, (p) => lost.lostAt(p))) {
         passedSought ||= placed.sought?.at === 'page';
-        placed = placeAnswer(view, next, context);
+        placed = placeAnswer(view, next.request, context, next.at);
       }
     }
     placed = pastLostAnswer(placed, passedSought);
