@@ -5,9 +5,10 @@
 //                     LOAD_COUNT_BUDGET and the git status pass (test/support/load.ts), never a time. A macOS lane only, never Linux: there
 //                     the watch tree prunes and a hidden window is not macOS's, so its git and hidden-window counts
 //                     would be another product's. After them, one more launch with the transcript index's shadow
-//                     check on (e2e/support/load-shadow.ts, its spec's acceptance 13): asserts no difference was counted
-//                     and that some reads were compared (shadow.json), and that its eviction switch back (IX-24's
-//                     seam) was a rebuild caused by eviction that read through, its readThroughMs and bytesRead printed.
+//                     check on (e2e/support/load-shadow.ts, its spec's acceptance 13): asserts no difference was counted,
+//                     that some reads were compared (shadow.json) and that the older page after the wake and the one
+//                     after the eviction rebuild each matched, and that its eviction switch back (IX-24's seam) was a
+//                     rebuild caused by eviction that read through, its readThroughMs and bytesRead printed.
 //   e2e:load          the measured scene once (about 28 minutes), recording the sampled metrics; asserts validity only.
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
@@ -136,13 +137,17 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     // rebuild, and a page was compared after the wake
     expect.soft(shadow!.release.dormant, 'the shadow launch\'s first release kept the index dormant').toBe(true);
     expect.soft(['hit', 'caught-up'], 'the shadow launch\'s first switch back woke the dormant index').toContain(shadow!.back.how);
-    expect.soft(shadow!.olderPages.after, 'the shadow launch compared an older page after the wake').toBeGreaterThan(0);
+    expect.soft(shadow!.olderPages.after, 'the shadow launch read an older page after the wake').toBeGreaterThan(0);
+    // and that page itself was compared and matched (the panel's gap-sweep#5): the launch's counts alone could be met by
+    // earlier reads while this one was skipped
+    expect.soft(shadow!.afterWakeShadow[0], 'the older page read after the wake was compared in shadow and matched').toBe('match');
     // the eviction seam's first run in the real app (IX-24), before a measured one: its timing is for the record only
     const evicted = shadow!.evicted;
     console.log(`load-counts: shadow eviction: readThroughMs ${evicted.back?.ms ?? 'none'}, bytesRead ${evicted.back?.bytesRead ?? 'none'} (recorded, not bounded: hosted timing is no figure)`);
     expect.soft(evicted.dormant, 'the shadow launch\'s second release kept the index dormant, for the eviction seam to drop').toBe(true);
     expect.soft(evicted.back === null ? null : `${evicted.back.how} (${evicted.back.cause ?? 'no cause'})`, 'the switch back after the eviction seam was a rebuild caused by eviction').toBe('rebuild (eviction)');
     expect.soft(evicted.olderPages, 'the rebuilt follow read through and answered an older page').toBeGreaterThan(0);
+    expect.soft(evicted.shadow[0], 'the older page read after the eviction rebuild was compared in shadow and matched').toBe('match');
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);

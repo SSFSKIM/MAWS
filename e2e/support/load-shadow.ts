@@ -27,11 +27,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.
 export interface ShadowReading {
   counters: { shadowChecks: number; shadowDiff: number; shadowNotReady: number; dropped: number; lost: number };
   olderPages: { before: number; after: number }; // the complete older pages read before the release and after the switch back
+  // each complete older page's shadow outcome, in order, read after the wake: the first is the page the scroll asked for
+  // (the panel's gap-sweep#5: the launch's count alone does not say that page was compared)
+  afterWakeShadow: Array<ReadEntry['shadow'] | null>;
   release: { at: number; dormant: boolean | null };
   back: Pick<Ready, 'how' | 'cause' | 'ms' | 'bytesRead'>;
   // the second release, its dormant index dropped through the eviction seam, and the switch back after it: `back.ms` its
   // read-through; null fields for what did not happen (a release that kept no dormant index has none to drop)
-  evicted: { dormant: boolean | null; evictedBytes: number | null; back: Pick<Ready, 'how' | 'cause' | 'ms' | 'bytesRead'> | null; olderPages: number };
+  evicted: { dormant: boolean | null; evictedBytes: number | null; back: Pick<Ready, 'how' | 'cause' | 'ms' | 'bytesRead'> | null; olderPages: number; shadow: Array<ReadEntry['shadow'] | null> };
 }
 
 async function until<T>(read: () => T | null, timeoutMs: number, what: string | (() => string)): Promise<T> {
@@ -117,15 +120,16 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
         await until(() => (olderPagesSince(hostLines(), longest.id, from - SEC).length >= n ? true : null), 5 * SEC, `older page ${n} was not read`);
       }).toPass({ timeout: 120 * SEC });
     }
-    return olderPagesSince(hostLines(), longest.id, from - SEC).length;
+    return olderPagesSince(hostLines(), longest.id, from - SEC);
   };
+  const outcomes = (pages: readonly ReadEntry[]) => pages.map((r) => r.shadow ?? null);
 
   // the first show: the follow made ready (woken, or read through afresh), or already awake and through, which the
   // engine host's `indexes` field says on a line written after the show (a follow the load's build left shown)
   const from = Date.now();
   await select(longest);
   await until(() => readyAfter(hostLines(), longest.id, from - SEC) ?? followingAfter(hostLines(), longest.id, from + SEC), 180 * SEC, () => `the 300 MiB session's follow was not ready within 180 s of its tab being shown first; ${sessionTrail(hostLines(), longest.id, from)}`);
-  const before = await scrollPages(2);
+  const before = (await scrollPages(2)).length;
   // another tab in front until the release: the session stays in interest (its tab is open), so its follow sleeps
   const unshownAt = Date.now();
   await select(other);
@@ -133,12 +137,12 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   const clickAt = Date.now();
   await select(longest);
   const back = await ready(clickAt);
-  const after = await scrollPages(1);
+  const afterPages = await scrollPages(1);
   // the release again, then the eviction seam drops what it kept, then the switch back reads the transcript afresh
   const againAt = Date.now();
   await select(other);
   const again = await until(() => releasedAfter(hostLines(), longest.id, againAt), DIAG_FOLLOW_RELEASE_MS + 150 * SEC, 'the 300 MiB session\'s follow was not released the second time its tab left the front');
-  let evicted: ShadowReading['evicted'] = { dormant: again.kept?.dormant ?? null, evictedBytes: null, back: null, olderPages: 0 };
+  let evicted: ShadowReading['evicted'] = { dormant: again.kept?.dormant ?? null, evictedBytes: null, back: null, olderPages: 0, shadow: [] };
   // a seam that drops nothing leaves `back` null, which the spec's soft assertion reports, so the shadow's reading is kept
   const askedAt = Date.now();
   if (again.kept?.dormant === true) writeRequest(scene.probeDir, INDEX_EVICT_REQUEST_FILE, longest.id);
@@ -148,7 +152,8 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
     const backAt = Date.now();
     await select(longest);
     const rebuilt = await ready(backAt);
-    evicted = { ...evicted, evictedBytes: dropped.bytes, back: { how: rebuilt.how, cause: rebuilt.cause, ms: rebuilt.ms, bytesRead: rebuilt.bytesRead }, olderPages: await scrollPages(1) };
+    const pages = await scrollPages(1);
+    evicted = { ...evicted, evictedBytes: dropped.bytes, back: { how: rebuilt.how, cause: rebuilt.cause, ms: rebuilt.ms, bytesRead: rebuilt.bytesRead }, olderPages: pages.length, shadow: outcomes(pages) };
   }
   await sleep(2 * SEC); // two probe periods, so the engine host's last line holds the step's counts
 
@@ -157,7 +162,8 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   const counter = (name: string) => counts[`engine-host:fs.index.${name}`] ?? 0;
   return {
     counters: { shadowChecks: counter('shadowChecks'), shadowDiff: counter('shadowDiff'), shadowNotReady: counter('shadowNotReady'), dropped: counter('dropped'), lost: counter('lost') },
-    olderPages: { before, after },
+    olderPages: { before, after: afterPages.length },
+    afterWakeShadow: outcomes(afterPages),
     release: { at: released.at, dormant: released.kept?.dormant ?? null },
     back: { how: back.how, cause: back.cause, ms: back.ms, bytesRead: back.bytesRead },
     evicted,

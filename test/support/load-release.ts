@@ -22,6 +22,9 @@ export interface ReadEntry {
   bytesRead?: number;
   from?: 'log' | 'index' | 'cache';
   waited?: boolean;
+  // under the shadow switch (Design §9): whether its index answer was compared and matched the log's, differed, or was
+  // not compared (absent outside the shadow)
+  shadow?: 'match' | 'mismatch' | 'skip';
 }
 /** An index's bytes by the memory model's five terms (the transcript index's spec, §8; B-16). */
 export interface IndexBytes {
