@@ -195,6 +195,7 @@ export class Follow {
   private readonly owed: OwedCall[] = []; // holder changes told while dormant, in order, never merged (IX-14)
   private waking: Promise<void> | null = null;
   private sleepAsked = false; // a sleep waits on the follower's queue (`sleep`)
+  private owedInvalidate: number | null = null; // a page's failed check while dormant: the epoch it saw (`invalidated`)
 
   constructor(private readonly options: FollowOptions) {
     this.appSessionId = options.appSessionId;
@@ -320,6 +321,18 @@ export class Follow {
     return this.follower.serialized(commit) ? now : true;
   }
 
+  // A page read whose rows failed B-8 with the epoch unmoved asks the follower to sync (a reload). A dormant follow reads
+  // nothing (B-10): one asked while it is dormant, or whose turn on the queue comes once it is (a read begun while awake),
+  // is owed to the wake, which makes it after its own sync, the agent listing caught up (the confirming review's R4)
+  private invalidated(epoch: number): void {
+    const owe = () => {
+      this.owedInvalidate = epoch;
+      return false;
+    };
+    if (this.restState === 'dormant') owe();
+    else void this.follower.invalidate(epoch, () => this.restState !== 'dormant' || owe());
+  }
+
   // A sleep asked and waiting on the follower's queue (`sleep`)
   get sleeping(): boolean {
     return this.sleepAsked;
@@ -336,7 +349,9 @@ export class Follow {
     this.restState = 'waking';
     const started = performance.now();
     const owed = this.owed.splice(0);
-    const done = this.follower.wake(owed, this.options.prepareWake).then(
+    const invalidated = this.owedInvalidate ?? undefined;
+    this.owedInvalidate = null;
+    const done = this.follower.wake(owed, this.options.prepareWake, invalidated).then(
       (report) => {
         if (this.stopped || report === null) return;
         this.restState = 'awake';
@@ -721,7 +736,7 @@ export class Follow {
         rowOf: (uuid) => this.follower.rowOf(uuid),
         epoch: () => this.follower.epoch,
         reloading: () => this.follower.reloading,
-        invalidate: (epoch) => void this.follower.invalidate(epoch),
+        invalidate: (epoch) => this.invalidated(epoch),
         ...(this.cache !== null && { cache: this.cacheView(this.cache, index) }),
       });
       this.pages = { index, pages };
@@ -844,6 +859,7 @@ export class Follow {
     this.pages = null;
     this.cache?.dropFollow(this.cacheId);
     this.owed.length = 0;
+    this.owedInvalidate = null;
     this.delivered.length = 0;
     this.positions.clear();
     this.sizes.length = 0;

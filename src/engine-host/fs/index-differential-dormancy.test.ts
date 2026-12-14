@@ -252,6 +252,34 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
     expect(result.diffs).toBe(0);
   });
 
+  // the confirming review's R4: a page read begun while awake that fails B-8 after the follow went dormant does not make
+  // the follower read the file then (B-10); the forced sync it asks for is owed to the wake, which makes it with the rest
+  it('a page read that fails its check after the follow went dormant: no read until the wake, which reloads', async () => {
+    const wakes: { kind: string; cause: string | null }[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(20), { cache: undefined, onWake: (wake: { kind: string; cause: string | null }) => wakes.push({ kind: wake.kind, cause: wake.cause }) });
+      const at = Math.floor(follow.log.length / 2);
+      reader.hold();
+      const asked = follow.indexSnapshot({ before: follow.log[at]!.id }); // its rows' read held
+      await until(() => reader.waiting > 0);
+      expect(follow.sleep()).toBe(true);
+      expect(follow.rest).toBe('dormant');
+      reader.inner.rewrite(Buffer.from(head(20).toString('utf8').replaceAll('reply ', 'Reply '))); // every row changed, in place
+      reader.release();
+      expect(await asked).toBeNull(); // not ready
+      const epoch = () => (follow as unknown as { follower: { epoch: number } }).follower.epoch;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(epoch()).toBe(0); // nothing read while dormant
+      expect(follow.rest).toBe('dormant');
+      await follow.wake();
+      expect(epoch()).toBe(1); // the owed forced sync, at the wake
+      expect(wakes).toEqual([{ kind: 'rebuild', cause: 'changed' }]);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
   // the confirming review's R3 and R9: each sync of a wake (its own, then each owed call's) catches the listing up against
   // the stat it uses, and the wake reports the outcome of the last of them
   it.each([

@@ -878,9 +878,10 @@ export class ChainFollower {
   // The follower syncs as a poke does, but reloads whatever the stat says: the reload, or no file.
   // `epoch`, the epoch the failed read saw: a reload since has already read the file again, so the forced one is skipped
   // (several page reads failing on one change queue one reload, not one each).
-  invalidate(epoch?: number): Promise<void> {
+  // `admit`, asked when its turn on the queue comes: false lets it go (a dormant follow owes it to its wake)
+  invalidate(epoch?: number, admit?: () => boolean): Promise<void> {
     return this.enqueue(async () => {
-      if (this.stopped || (epoch !== undefined && epoch !== this.reloads)) return;
+      if (this.stopped || (epoch !== undefined && epoch !== this.reloads) || (admit !== undefined && !admit())) return;
       await this.syncHere(true);
     });
   }
@@ -913,7 +914,7 @@ export class ChainFollower {
    * (the agent listing caught up, which a wake with nothing to map does not wait on). Answers what it did, or null when
    * the follower was stopped meanwhile.
    */
-  wake(owed: readonly OwedCall[], prepare?: Prepare): Promise<WakeReport | null> {
+  wake(owed: readonly OwedCall[], prepare?: Prepare, invalidated?: number): Promise<WakeReport | null> {
     const reloadsBefore = this.reloadCauses.length;
     const bytesBefore = this.bytesRead;
     let outcome: SyncOutcome = 'stopped';
@@ -927,6 +928,9 @@ export class ChainFollower {
       const stat = await this.reader.stat().catch(() => undefined);
       if (this.stopped) return;
       outcome = await this.syncHere(false, stat, true, prepare);
+      // a page's failed check owed while dormant (`invalidate` with its epoch): the forced sync, unless a reload since
+      // has read the file again
+      if (invalidated !== undefined && invalidated === this.reloads && !this.stopped) outcome = await this.syncHere(true, undefined, false, prepare);
       for (const call of owed) {
         if (this.stopped) return;
         outcome = call === 'refold' ? await this.refoldHere(prepare) : await this.syncHere(false, undefined, false, prepare);
