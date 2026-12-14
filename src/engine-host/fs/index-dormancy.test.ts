@@ -321,6 +321,41 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     expect(restOf(fs)).toBe('dormant');
   });
 
+  // the branch's xhigh review: once the session's event follow exists it answers every request (historyFollow), so a
+  // history follow beside it is kept for nothing; released, it is dropped rather than put to sleep, and a show does not
+  // wake it
+  it('a history follow the session\'s event follow supersedes is dropped at its release, not kept dormant', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+    const fs = await start();
+    const interest = interestOf([APP]);
+    fs.watchInterest(interest.value);
+    // awake when the event follow arrives: its release drops it
+    await fs.eventsSnapshot(APP, null, {}, true);
+    expect((await fs.eventsSnapshot(APP, null, {}, false)).events.length).toBeGreaterThan(0);
+    expect(restOf(fs)).toBe('awake');
+    interest.hide(APP);
+    releasePass(fs);
+    expect(restOf(fs)).toBe('none');
+    expect(follows(fs).has(`${APP}\0`)).toBe(true); // the event follow stays while its session is in interest
+  });
+
+  it('a dormant history follow the event follow then supersedes is not woken by a show, and goes at the next release', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+    const fs = await start();
+    const interest = interestOf([APP]);
+    fs.watchInterest(interest.value);
+    await fs.eventsSnapshot(APP, null, {}, true);
+    interest.hide(APP);
+    await dormant(fs);
+    await fs.eventsSnapshot(APP, null, {}, false); // the event follow
+    interest.show(APP);
+    await pause(50);
+    expect(restOf(fs)).toBe('dormant'); // not woken: it would answer nothing
+    interest.hide(APP);
+    releasePass(fs);
+    expect(restOf(fs)).toBe('none');
+  });
+
   describe('acceptance 5: the budget holds and says what it did', () => {
     const reportBytes = (follow: Follow) => Object.values(follow.indexReport()!.bytes).reduce((sum, bytes) => sum + bytes, 0);
     const twoSessions = async (options: Partial<FsServiceOptions> = {}) => {

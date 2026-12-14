@@ -724,7 +724,8 @@ export class FsService {
     // asks for an older page (a transcript that stayed mounted, under the board or in a minimised window, asks for no
     // first page when it shows again). One that left interest is forgotten: its next mount asks a first page.
     // The transcript index (§6): a dormant history follow wakes the moment its session is shown again
-    for (const entry of this.follows.values()) if (entry.follow.rest === 'dormant' && entry.quiet && shown.has(entry.follow.appSessionId)) void entry.follow.wake();
+    // (not one the session's event follow supersedes: that one answers every request, so this would answer none)
+    for (const entry of this.follows.values()) if (entry.follow.rest === 'dormant' && entry.quiet && shown.has(entry.follow.appSessionId) && !this.superseded(entry)) void entry.follow.wake();
     for (const id of [...this.quietReleased]) {
       if (!next.has(id)) this.quietReleased.delete(id);
       else if (shown.has(id)) {
@@ -734,6 +735,14 @@ export class FsService {
     }
     // A session some client holds open again has its list read from now on: the changes gathered meanwhile are read.
     for (const [sessionId, sync] of this.agentSyncs) if ((sync.changed.size > 0 || sync.stale) && this.agentsRead(sessionId)) this.scheduleAgentPass(sessionId, sync);
+  }
+
+  // A session's history follow (`historyKey`) beside its event follow: `historyFollow` answers every request of the
+  // session from the event follow then, so the history follow answers nothing (the branch's xhigh review)
+  private superseded(entry: FollowEntry): boolean {
+    if (!entry.quiet || entry.agentId !== null) return false;
+    const own = this.follows.get(followKey(entry.follow.appSessionId, null));
+    return own !== undefined && own !== entry;
   }
 
   // perf-under-load M12 (DL-52): a follow that sends events is wanted while its session is in interest; a quiet one, while
@@ -755,16 +764,18 @@ export class FsService {
       const history = entry.quiet && entry.agentId === null;
       const inInterest = this.interested.has(entry.follow.appSessionId);
       const rest = entry.follow.rest;
-      if (rest === 'waking' || (rest === 'dormant' && inInterest)) continue;
+      // a history follow the session's event follow supersedes is kept for nothing: dropped at its release, dormant or not
+      const superseded = this.superseded(entry);
+      if (rest === 'waking' || (rest === 'dormant' && inInterest && !superseded)) continue;
       if (rest === 'awake' && now - entry.usedAt < this.releaseMs) continue;
       // the transcript index (its spec, §10): the report of the index this release keeps or lets go, taken before the
       // stop drops it; `dormant`, whether the index stayed
       const probed = probing() && entry.agentId === null;
       const report = probed ? entry.follow.indexReport() : null;
-      const dormant = history && inInterest && rest === 'awake' && entry.follow.sleep();
+      const dormant = history && inInterest && rest === 'awake' && !superseded && entry.follow.sleep();
       if (!dormant) {
         this.drop(key, entry, FOLLOW_RELEASED); // a source still attached knows to read the history again
-        if (history && inInterest) this.quietReleased.add(entry.follow.appSessionId); // M12's review
+        if (history && inInterest && !superseded) this.quietReleased.add(entry.follow.appSessionId); // M12's review
       }
       // perf-under-load M12's Mac diagnostic: the release itself, so a run confirms one happened rather than assume it
       if (probed) {
