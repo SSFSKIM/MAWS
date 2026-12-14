@@ -178,6 +178,48 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
     expect(result.diffs).toBe(0);
   });
 
+  // the panel's sweep#2: a sleep asked while the follower's queue holds work goes after that work; a poke or a holder
+  // change queued behind it finds the follow dormant when it runs, and is let go or owed as one told while dormant is
+  it('a sleep behind queued work: dormant after it, and what is queued behind it is let go or owed, never run dormant', async () => {
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12));
+      reader.inner.append(turns(12, 13));
+      reader.hold();
+      const poked = follow.poke(); // its read held
+      await until(() => reader.waiting > 0);
+      const confirmed: string[] = [];
+      expect(follow.sleep(() => (confirmed.push('asked'), true))).toBe(true);
+      expect(follow.rest).toBe('awake'); // not under the read
+      const behind = [follow.poke(), follow.holderChanged(true), follow.holderChanged(false)];
+      reader.release();
+      await poked;
+      await Promise.all(behind);
+      expect(follow.rest).toBe('dormant');
+      expect(confirmed).toEqual(['asked']);
+      expect(follow.transcriptIndex!.occurrences).toBe(follow.log.length); // the appended turn read before it slept
+      expect((follow as unknown as { owed: string[] }).owed).toEqual(['refold', 'poke']);
+      await follow.wake();
+      expect(follow.rest).toBe('awake');
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  it('a sleep behind queued work that its owner no longer wants when the work is through stays awake', async () => {
+    const { reader, follow } = await startOn(head(12));
+    reader.inner.append(turns(12, 13));
+    reader.hold();
+    const poked = follow.poke();
+    await until(() => reader.waiting > 0);
+    expect(follow.sleep(() => false)).toBe(true);
+    reader.release();
+    await poked;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(follow.rest).toBe('awake');
+    follow.stop();
+  });
+
   // the panel's scalpel-1#3: the agent listing is brought up to date before any wake work that maps records (an append,
   // a reload of a replaced or shrunk file, an owed re-fold), and not waited on by a wake that maps nothing
   it.each([

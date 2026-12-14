@@ -774,22 +774,42 @@ export class FsService {
       const superseded = this.superseded(entry);
       if (rest === 'waking' || (rest === 'dormant' && inInterest && !superseded)) continue;
       if (rest === 'awake' && now - entry.usedAt < this.releaseMs) continue;
+      if (entry.follow.sleeping) continue; // its sleep, asked already, waits on the follower's queued work
       // the transcript index (its spec, §10): the report of the index this release keeps or lets go, taken before the
-      // stop drops it; `dormant`, whether the index stayed
+      // stop drops it or the sleep compacts it; `dormant`, whether the index stayed
       const probed = probing() && entry.agentId === null;
-      const report = probed ? entry.follow.indexReport() : null;
-      const dormant = history && inInterest && rest === 'awake' && !superseded && entry.follow.sleep();
-      if (!dormant) {
-        this.drop(key, entry, FOLLOW_RELEASED); // a source still attached knows to read the history again
-        if (history && inInterest && !superseded) this.quietReleased.add(entry.follow.appSessionId); // M12's review
-      }
-      // perf-under-load M12's Mac diagnostic: the release itself, so a run confirms one happened rather than assume it
-      if (probed) {
+      // perf-under-load M12's Mac diagnostic: the release itself, so a run confirms one happened rather than assume it.
+      // `cause`: `unshown`, the release after the grace (the follow put to sleep, or stopped); `left-interest`, a dormant
+      // follow stopped because its session left interest, which no switch back reads as its release
+      const said = (report: IndexReport | null, dormant: boolean, at: number) => {
+        if (!probed) return;
         count(entry.quiet ? 'fs.release.quiet' : 'fs.release.follow');
-        // `cause`: `unshown`, the release after the grace (the follow put to sleep, or stopped); `left-interest`, a dormant
-        // follow stopped because its session left interest, which no switch back reads as its release
-        lineEntry('releases', { session: sessionTag(entry.follow.appSessionId), quiet: entry.quiet, at: now, cause: rest === 'dormant' ? 'left-interest' : 'unshown', kept: report === null ? null : { ...report, dormant } });
+        lineEntry('releases', { session: sessionTag(entry.follow.appSessionId), quiet: entry.quiet, at, cause: rest === 'dormant' ? 'left-interest' : 'unshown', kept: report === null ? null : { ...report, dormant } });
+      };
+      if (history && inInterest && rest === 'awake' && !superseded) {
+        // the panel's sweep#2: the sleep is serialized with the follower's queue (Follow.sleep), so it may come after this
+        // pass; then it is asked again whether the follow is still this entry's, neither read nor wanted since the pass,
+        // its session in interest and not superseded. If not, it stays awake, and a later pass decides again
+        const stamp = entry.usedAt;
+        let report: IndexReport | null = null;
+        let later = false;
+        const confirm = () => {
+          if (this.stopped || this.follows.get(key) !== entry || entry.usedAt !== stamp || !this.interested.has(entry.follow.appSessionId) || this.wanted(entry) || this.superseded(entry)) return false;
+          report = probed ? entry.follow.indexReport() : null;
+          return true;
+        };
+        const slept = () => {
+          said(report, true, later ? Date.now() : now);
+          if (later) this.keepBudget(); // weighed now that it is dormant
+        };
+        const kept = entry.follow.sleep(confirm, slept);
+        later = true;
+        if (kept) continue;
       }
+      const report = probed ? entry.follow.indexReport() : null;
+      this.drop(key, entry, FOLLOW_RELEASED); // a source still attached knows to read the history again
+      if (history && inInterest && !superseded) this.quietReleased.add(entry.follow.appSessionId); // M12's review
+      said(report, false, now);
     }
     this.keepBudget();
   }

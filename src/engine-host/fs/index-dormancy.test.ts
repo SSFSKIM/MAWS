@@ -239,6 +239,56 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect(seam).not.toBe(SEAM_READING);
     });
 
+    // the panel's sweep#2: a release is serialized with the follower's queue. A poke the reconcile queued before it (or a
+    // reload under way) runs first, with the follow awake and not evictable; the follow goes dormant after it, once its
+    // owner still wants it so, and reads nothing from then on
+    it('a release while the follower has work queued goes dormant after that work, not under it', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      const fs = await start();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      await fixture.appendLines(path, longTranscript(9).slice(8 * 5));
+      statGate = held();
+      const follow = historyOf(fs);
+      const poked = follow.poke(); // the reconcile's poke, its stat held
+      interest.hide(APP);
+      const budget = fs as unknown as { indexBudget: number; keepBudget(): void };
+      const room = budget.indexBudget;
+      budget.indexBudget = 1;
+      releasePass(fs);
+      expect(restOf(fs)).toBe('awake'); // not dormant under the poke, so no budget pass drops it
+      budget.keepBudget();
+      expect(restOf(fs)).toBe('awake');
+      budget.indexBudget = room;
+      statGate.release();
+      await poked;
+      await expect.poll(() => restOf(fs), { timeout: 2_000, interval: 10 }).toBe('dormant');
+      expect(follow.transcriptIndex!.position('u9' as EventId)).toBeDefined(); // the poke read u9, before the sleep
+      ops.length = 0;
+      await pause(50);
+      expect(ops).toEqual([]);
+    });
+
+    it('a release deferred behind queued work is let go when its session is shown again meanwhile', async () => {
+      const path = await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      const fs = await start();
+      const interest = interestOf([APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      await fixture.appendLines(path, longTranscript(9).slice(8 * 5));
+      statGate = held();
+      const poked = historyOf(fs).poke();
+      interest.hide(APP);
+      releasePass(fs);
+      interest.show(APP); // wanted again before the queued work is through
+      statGate.release();
+      await poked;
+      await pause(50);
+      expect(restOf(fs)).toBe('awake');
+      expect((await fs.eventsSnapshot(APP, null, {}, true)).events.some((event) => event.id === 'u9')).toBe(true);
+    });
+
     // the panel's scalpel-2#1: a seam that waited for the wake reads the launch's journal again after it, so a message the
     // launch wrote meanwhile, which the wake read into the index and the stream already carries, is past the seam
     it('a seam that waited for the wake places it by the journal as it stands after the wait', async () => {

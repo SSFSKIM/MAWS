@@ -781,6 +781,7 @@ export function parseLine(lineBytes: Buffer): TranscriptRecord | null {
 export class ChainFollower {
   private core: FollowerCore;
   private queue: Promise<unknown> = Promise.resolve();
+  private pending = 0; // tasks queued or running (`serialized`)
   private stopped = false;
   private phase: FollowState = 'backfilling';
   private lastReported: string | null = null;
@@ -836,8 +837,27 @@ export class ChainFollower {
     });
   }
 
-  poke(): Promise<void> {
-    return this.resync(false);
+  // `admit`, asked when the poke's turn on the queue comes: false lets it go (a follow that went dormant meanwhile)
+  poke(admit?: () => boolean): Promise<void> {
+    return this.enqueue(async () => {
+      if (admit !== undefined && !admit()) return;
+      await this.syncHere(false);
+    });
+  }
+
+  /**
+   * Runs `task` on the follower's queue, after every read and holder change already queued: at once when nothing is
+   * (the transcript index's sleep, §6's one writer). Answers whether it ran then.
+   */
+  serialized(task: () => void): boolean {
+    if (this.pending === 0) {
+      task();
+      return true;
+    }
+    void this.enqueue(async () => {
+      if (!this.stopped) task();
+    });
+    return false;
   }
 
   // The transcript index (its spec, B-8): a row read again for a page did not match what was read of it, with no reload
@@ -849,12 +869,6 @@ export class ChainFollower {
     return this.enqueue(async () => {
       if (this.stopped || (epoch !== undefined && epoch !== this.reloads)) return;
       await this.syncHere(true);
-    });
-  }
-
-  private resync(force: boolean): Promise<void> {
-    return this.enqueue(async () => {
-      await this.syncHere(force);
     });
   }
 
@@ -929,9 +943,10 @@ export class ChainFollower {
   // supplied (`supplyExit`). A read still pending, or a holder back meanwhile, is decided on as it stands then, never on
   // the callback's word. A drain that cannot read the file (absent, interrupted, failed) leaves the decision owed to the
   // next read that completes, since the registry tells a holder's going once.
-  refold(): Promise<void> {
+  // `admit`, asked when the re-fold's turn on the queue comes: false lets it go (a follow that went dormant meanwhile owes it)
+  refold(admit?: () => boolean): Promise<void> {
     return this.enqueue(async () => {
-      if (this.stopped) return;
+      if (this.stopped || (admit !== undefined && !admit())) return;
       this.exitOwed = this.agent === null;
       try {
         if (this.core.held) {
@@ -1100,7 +1115,8 @@ export class ChainFollower {
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
-    const run = this.queue.then(task);
+    this.pending += 1;
+    const run = this.queue.then(task).finally(() => void (this.pending -= 1));
     this.queue = run.catch(() => undefined);
     return run;
   }

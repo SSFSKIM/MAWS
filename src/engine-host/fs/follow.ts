@@ -188,6 +188,7 @@ export class Follow {
   private dormantEnd = 0; // the occurrence count when it went dormant: positions below it are final (K-7)
   private readonly owed: OwedCall[] = []; // holder changes told while dormant, in order, never merged (IX-14)
   private waking: Promise<void> | null = null;
+  private sleepAsked = false; // a sleep waits on the follower's queue (`sleep`)
 
   constructor(private readonly options: FollowOptions) {
     this.appSessionId = options.appSessionId;
@@ -252,46 +253,71 @@ export class Follow {
     this.started = this.follower.start();
   }
 
-  // A dormant follow is poked by nothing (B-10): what a watcher or a timer asks of it is let go, and its wake reads it.
+  // A dormant follow is poked by nothing (B-10): what a watcher or a timer asks of it is let go, and its wake reads it. A
+  // poke queued before the follow went dormant (a sleep behind queued work) is let go when its turn comes.
   poke(): Promise<void> {
     if (this.restState === 'dormant') return Promise.resolve();
-    return this.follower.poke();
+    return this.follower.poke(() => this.restState !== 'dormant');
   }
 
   // W7: the contest ended; a branch held back while it lasted is folded in (ChainFollower.refold). Owed while dormant.
   refold(): Promise<void> {
-    if (this.restState === 'dormant') {
-      this.owed.push('refold');
-      return Promise.resolve();
-    }
-    return this.follower.refold();
+    return this.holderChanged(true);
   }
 
   // K-10: the session's holder changed, told once: `gone`, its holder went (a refold), else a poke. While dormant it is
-  // owed, kept in order and replayed at the wake as the call it was (IX-14).
+  // owed, kept in order and replayed at the wake as the call it was (IX-14); so is one queued before the follow went
+  // dormant whose turn comes after (a sleep behind queued work).
   holderChanged(gone: boolean): Promise<void> {
+    const call: OwedCall = gone ? 'refold' : 'poke';
     if (this.restState === 'dormant') {
-      this.owed.push(gone ? 'refold' : 'poke');
+      this.owed.push(call);
       return Promise.resolve();
     }
-    return gone ? this.follower.refold() : this.follower.poke();
+    const admit = () => {
+      if (this.restState !== 'dormant') return true;
+      this.owed.push(call);
+      return false;
+    };
+    return gone ? this.follower.refold(admit) : this.follower.poke(admit);
   }
 
   /**
    * M2, release (Design §6): a follow with an index goes dormant, keeping its index and its resolver's state. Its cache
-   * entries go, its index gives back the slack its growth left, and nothing is sent; what it was reading, if anything,
-   * finishes on its queue. False when it cannot (no index, stopped, not awake).
+   * entries go, its index gives back the slack its growth left, and nothing is sent. The panel's sweep#2: the change is
+   * serialized with the follower's queue (§6's one writer), so a read or a holder change already queued (a reconcile's
+   * poke, a reload under way) runs first with the follow awake, and nothing reads while it is dormant. Then `confirm`,
+   * the owner's word that it still wants the follow asleep (asked at that moment: its session may have been shown or left
+   * interest meanwhile); `slept`, once it is. Its pages read off the queue finish as they are.
+   * True when it is dormant now or will be once the queued work is through, unless `confirm` says otherwise then; false
+   * when it cannot (no index, stopped, not awake, not through its first read).
    */
-  sleep(): boolean {
+  sleep(confirm: () => boolean = () => true, slept?: () => void): boolean {
     const index = this.index;
     if (index === null || this.stopped || this.restState !== 'awake' || !this.backfilled) return false;
-    this.restState = 'dormant';
-    this.dormantEnd = index.occurrences;
-    index.compact();
-    this.follower.compact(); // the rows' columns too (M2b): a dormant index holds what it reports and no more
-    this.cache?.dropFollow(this.cacheId);
-    this.dormantReport = null;
-    return true;
+    if (this.sleepAsked) return true;
+    this.sleepAsked = true;
+    let now = true;
+    const commit = () => {
+      this.sleepAsked = false;
+      if (this.index !== index || this.stopped || this.restState !== 'awake' || !confirm()) {
+        now = false;
+        return;
+      }
+      this.restState = 'dormant';
+      this.dormantEnd = index.occurrences;
+      index.compact();
+      this.follower.compact(); // the rows' columns too (M2b): a dormant index holds what it reports and no more
+      this.cache?.dropFollow(this.cacheId);
+      this.dormantReport = null;
+      slept?.();
+    };
+    return this.follower.serialized(commit) ? now : true;
+  }
+
+  // A sleep asked and waiting on the follower's queue (`sleep`)
+  get sleeping(): boolean {
+    return this.sleepAsked;
   }
 
   /**
