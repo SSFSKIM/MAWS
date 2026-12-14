@@ -530,7 +530,9 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
             ? ownersInvalid
             : cycle === 6
               ? eviction === null
-                ? 'the release did not keep the index dormant, so the eviction seam had none to drop'
+                ? released.kept?.dormant === true
+                  ? 'the eviction seam dropped nothing within 30 s'
+                  : 'the release did not keep the index dormant, so the eviction seam had none to drop'
                 : eviction.pid !== released.pid
                   ? `the engine host that dropped the index (pid ${eviction.pid}) is not the one that released it (pid ${released.pid})`
                   : back.how !== 'rebuild' || back.cause !== 'eviction'

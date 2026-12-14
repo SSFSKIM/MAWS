@@ -139,10 +139,11 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   await select(other);
   const again = await until(() => releasedAfter(hostLines(), longest.id, againAt), DIAG_FOLLOW_RELEASE_MS + 150 * SEC, 'the 300 MiB session\'s follow was not released the second time its tab left the front');
   let evicted: ShadowReading['evicted'] = { dormant: again.kept?.dormant ?? null, evictedBytes: null, back: null, olderPages: 0 };
-  if (again.kept?.dormant === true) {
-    const askedAt = Date.now();
-    writeRequest(scene.probeDir, INDEX_EVICT_REQUEST_FILE, longest.id);
-    const dropped = await until(() => evictedAfter(hostLines(), longest.id, askedAt - SEC), 30 * SEC, 'the dormant index was not dropped within 30 s of the eviction request');
+  // a seam that drops nothing leaves `back` null, which the spec's soft assertion reports, so the shadow's reading is kept
+  const askedAt = Date.now();
+  if (again.kept?.dormant === true) writeRequest(scene.probeDir, INDEX_EVICT_REQUEST_FILE, longest.id);
+  const dropped = again.kept?.dormant === true ? await until(() => evictedAfter(hostLines(), longest.id, askedAt - SEC), 30 * SEC, 'the dormant index was not dropped within 30 s of the eviction request').catch(() => null) : null;
+  if (dropped !== null) {
     await sleep(dropped.at + SHADOW_EVICTION_QUIET_MS - Date.now());
     const backAt = Date.now();
     await select(longest);
