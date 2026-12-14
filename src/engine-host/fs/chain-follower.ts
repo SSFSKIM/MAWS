@@ -809,7 +809,7 @@ export class ChainFollower {
   // The transcript index's epoch (its spec, Terms): moved by every reload that swaps the rows, so a page read that began
   // before it knows its rows' byte ranges are another reading's
   private reloads = 0;
-  private reloadOwed = false; // an interrupted pass left records undelivered behind the read cursor (`sync`)
+  private reloadOwed = false; // a reload owed until one reconciles: an interrupted pass left records undelivered behind the read cursor (`sync`), or a wake owes a page's failed check (`wake`)
   private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
   private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
   private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead` (`counted`)
@@ -927,10 +927,13 @@ export class ChainFollower {
       // answers either way, so no follow is left waking
       const stat = await this.reader.stat().catch(() => undefined);
       if (this.stopped) return;
-      outcome = await this.syncHere(false, stat, true, prepare);
-      // a page's failed check owed while dormant (`invalidate` with its epoch): the forced sync, unless a reload since
-      // has read the file again
-      if (invalidated !== undefined && invalidated === this.reloads && !this.stopped) outcome = await this.syncHere(true, undefined, false, prepare);
+      // a page's failed check owed while dormant (`invalidate` with its epoch), unless a reload since has read the file
+      // again: the wake's own sync is the forced one, so what was appended meanwhile is read by that reload from the file as
+      // it stands, never folded as an append onto a prefix already proved changed (wave C's review of R4). The reload stays
+      // owed until one reconciles (`reloadOwed`), so a wake that finds no file leaves it to the next sync
+      const force = invalidated !== undefined && invalidated === this.reloads;
+      if (force) this.reloadOwed = true;
+      outcome = await this.syncHere(force, stat, true, prepare);
       for (const call of owed) {
         if (this.stopped) return;
         outcome = call === 'refold' ? await this.refoldHere(prepare) : await this.syncHere(false, undefined, false, prepare);

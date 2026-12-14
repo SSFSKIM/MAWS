@@ -280,6 +280,45 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
     expect(result.diffs).toBe(0);
   });
 
+  // wave C's review of R4: a reload owed for the current epoch is the wake's first sync, forced, so rows appended while
+  // dormant are read by that reload from the file as it now stands and never folded as an append against a prefix a page
+  // already proved changed. With no file at the wake, the reload stays owed to the next sync
+  it.each(['appended', 'appended, then no file at the wake'] as const)('a page read that fails its check while dormant, then rows %s: the wake reloads first and reads nothing as an append', async (then) => {
+    const wakes: { kind: string; cause: string | null }[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(20), { cache: undefined, onWake: (wake: { kind: string; cause: string | null }) => wakes.push({ kind: wake.kind, cause: wake.cause }) });
+      const at = Math.floor(follow.log.length / 2);
+      reader.hold();
+      const asked = follow.indexSnapshot({ before: follow.log[at]!.id });
+      await until(() => reader.waiting > 0);
+      expect(follow.sleep()).toBe(true);
+      const size = reader.inner.size;
+      reader.inner.rewrite(Buffer.from(head(20).toString('utf8').replaceAll('reply ', 'Reply '))); // every row changed, in place
+      reader.release();
+      expect(await asked).toBeNull();
+      reader.inner.append(turns(20, 22)); // then rows appended, same inode
+      const offsets: number[] = [];
+      const reads = reader.inner as unknown as { read: (offset: number, length: number) => Promise<Buffer> };
+      const read = reads.read.bind(reads);
+      reads.read = (offset, length) => (offsets.push(offset), read(offset, length));
+      if (then === 'appended, then no file at the wake') {
+        reader.inner.remove();
+        await follow.wake();
+        expect(wakes).toEqual([{ kind: 'absent', cause: null }]);
+        reader.inner.rewrite(Buffer.concat([Buffer.from(head(20).toString('utf8').replaceAll('reply ', 'Reply ')), turns(20, 22)]));
+        await follow.poke();
+      } else {
+        await follow.wake();
+        expect(wakes).toEqual([{ kind: 'rebuild', cause: 'changed' }]);
+      }
+      expect(offsets).not.toContain(size); // the appended rows were never read on from the old cursor
+      expect(follow.log.some((event) => event.id.startsWith('u22'))).toBe(true);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
   // the confirming review's R3 and R9: each sync of a wake (its own, then each owed call's) catches the listing up against
   // the stat it uses, and the wake reports the outcome of the last of them
   it.each([
