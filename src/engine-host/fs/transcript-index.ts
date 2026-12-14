@@ -233,6 +233,8 @@ export class TranscriptIndex implements DeliveryRecorder {
     toolUseIdAt: (p) => (this.cols.toolUseId[p] === NO_TOOL ? null : this.toolUseIdAt(this.cols.toolUseId[p]!)),
   });
 
+  private changes = 0;
+
   constructor(options: TranscriptIndexOptions = {}) {
     this.sources = options.keys ?? new UuidKeys();
     this.sharedKeys = options.keys !== undefined;
@@ -244,6 +246,12 @@ export class TranscriptIndex implements DeliveryRecorder {
     return this.count;
   }
 
+  // Moved by every change to what `report` counts (an add, kept sizes, a reload's losses, a compaction), so a report
+  // taken at one revision is the report while it stands (a dormant follow's, cached for the budget's passes)
+  get revision(): number {
+    return this.changes;
+  }
+
   // Whether the check is on (TranscriptIndexOptions.check): a failure then throws to the test, never let go
   get checking(): boolean {
     return this.check;
@@ -251,6 +259,7 @@ export class TranscriptIndex implements DeliveryRecorder {
 
   /** Records one delivered event at the next position (DeliveryRecorder): its form, its placement fields, its lookups. */
   add(event: SessionEvent, origin: DeliveryOrigin | null): void {
+    this.changes += 1;
     const record = origin?.record ?? null;
     if (this.check) {
       deepFreeze(event);
@@ -437,7 +446,9 @@ export class TranscriptIndex implements DeliveryRecorder {
   /** Keeps the sizes of the occurrence's materialised event (B-6): measured once, kept, lost or not. */
   keepSizes(p: number, json: number, utf8: number): void {
     this.within(p);
-    if (!this.sizes.has(p)) this.sizes.set(p, { json, utf8 });
+    if (this.sizes.has(p)) return;
+    this.sizes.set(p, { json, utf8 });
+    this.changes += 1;
   }
 
   /** Whether a reload lost the occurrence (B-9): its row is gone, or its bytes differ, in a read after its delivery. */
@@ -457,6 +468,7 @@ export class TranscriptIndex implements DeliveryRecorder {
    * judged against the rows they were encoded from.
    */
   reloaded(same: (uuid: MessageUuid) => boolean): void {
+    this.changes += 1;
     const sources = this.sourceSpan;
     if (sources === 0) return;
     const gone = new Uint8Array(sources);
@@ -497,6 +509,7 @@ export class TranscriptIndex implements DeliveryRecorder {
    * from its exact size on the next event.
    */
   compact(): void {
+    this.changes += 1;
     const sources = this.sourceSpan;
     if (!this.sharedKeys) this.sources.compact();
     this.sourceAt.compact(sources);

@@ -433,6 +433,50 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect(restOf(fs, APP)).toBe('awake');
     });
 
+    // the branch's xhigh review: the budget's pass runs every reconcile; a dormant index's report is held until the index
+    // changes, and the awake ones are summed only when nothing dormant is left, so a pass over nothing changed reports
+    // nothing, and what it weighs is still each index's own report (B-16)
+    it('a pass with nothing changed computes no report, and the report it holds is the report', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+      await fixture.addTranscript('/work/long-other', OTHER, otherTranscript(8));
+      const fs = await start({}, [{ sessionId: SESSION, appSessionId: APP }, { sessionId: OTHER, appSessionId: OTHER_APP }]);
+      const interest = interestOf([APP, OTHER_APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      await fs.eventsSnapshot(OTHER_APP, null, {}, true);
+      interest.hide(APP);
+      await dormant(fs, APP); // one dormant, one awake
+      const keepBudget = () => (fs as unknown as { keepBudget(): void }).keepBudget();
+      const fresh = (follow: Follow) => follow.transcriptIndex!.report((follow as unknown as { follower: { footprint(): never } }).follower.footprint());
+      keepBudget();
+      const reports = vi.spyOn(TranscriptIndex.prototype, 'report');
+      try {
+        keepBudget();
+        keepBudget();
+        expect(reports).not.toHaveBeenCalled();
+        expect(historyOf(fs, APP).indexReport()).toEqual(fresh(historyOf(fs, APP)));
+        // woken and asleep again: its report is taken afresh, once
+        interest.show(APP);
+        await awake(fs, APP);
+        await fs.eventsSnapshot(APP, null, {}, true);
+        interest.hide(APP);
+        await dormant(fs, APP);
+        reports.mockClear();
+        keepBudget();
+        keepBudget();
+        expect(reports).not.toHaveBeenCalled();
+        expect(historyOf(fs, APP).indexReport()).toEqual(fresh(historyOf(fs, APP)));
+        // nothing dormant left: the awake ones are summed for the diagnostic, each pass
+        interest.show(APP);
+        await awake(fs, APP);
+        reports.mockClear();
+        keepBudget();
+        expect(reports).toHaveBeenCalledTimes(2);
+      } finally {
+        reports.mockRestore();
+      }
+    });
+
     // IX-21: drops are weighed on the dormant indexes alone; the total over every live history index only counts, and
     // only once none is dormant
     it('a large awake index never causes a drop: over the budget summed, under it dormant, nothing goes; awake alone over it with none dormant, the excess is counted and nothing goes', async () => {

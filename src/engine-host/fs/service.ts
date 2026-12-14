@@ -801,16 +801,16 @@ export class FsService {
    * they are back under it (a diagnostic: what shown sessions hold is not the budget's to drop).
    */
   private keepBudget(): void {
-    let total = 0;
+    const history = (entry: FollowEntry) => entry.quiet && entry.agentId === null;
+    // the dormant indexes alone decide the drops (IX-21), each by its report (B-16), which a dormant follow holds until its
+    // index changes (Follow.indexReport): a pass over nothing changed computes no report
     let dormantTotal = 0;
     const dormant: { key: string; entry: FollowEntry; bytes: number }[] = [];
     for (const [key, entry] of this.follows) {
-      if (!entry.quiet || entry.agentId !== null) continue;
+      if (!history(entry) || entry.follow.rest !== 'dormant') continue;
       const report = entry.follow.indexReport();
       if (report === null) continue;
       const bytes = bytesOf(report.bytes);
-      total += bytes;
-      if (entry.follow.rest !== 'dormant') continue;
       dormant.push({ key, entry, bytes });
       dormantTotal += bytes;
     }
@@ -819,9 +819,17 @@ export class FsService {
     for (const { key, entry, bytes } of dormant) {
       if (dormantTotal <= this.indexBudget) break;
       dormantTotal -= bytes;
-      total -= bytes;
       left -= 1;
       this.evict(key, entry, bytes, 'for the budget');
+    }
+    // the diagnostic (every live history index together over the budget, none dormant left) is read only when no dormant
+    // index is left, the only case it can be true in: the awake indexes' reports are taken then and not otherwise
+    let total = 0;
+    if (left === 0) {
+      for (const entry of this.follows.values()) {
+        const report = history(entry) ? entry.follow.indexReport() : null;
+        if (report !== null) total += bytesOf(report.bytes);
+      }
     }
     const over = total > this.indexBudget && left === 0;
     if (over && !this.overBudget) {
