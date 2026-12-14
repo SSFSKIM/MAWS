@@ -806,16 +806,22 @@ export class ChainFollower {
   private reloads = 0;
   private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
   private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
-  private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead`
+  private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead` (`counted`)
   private changes = 0; // moved by every change to what `footprint` counts (`revision`)
 
+  // The follow's file as this follower and its cores read it: every byte any read returns is counted in `bytesRead`, the
+  // pages read forward, a sealed oversized line read again and a rejoining record's re-read alike (the panel's
+  // scalpel-4#6). A page of history the index reads is not the resolver's and goes through the follow's own reader
+  private readonly reader: FileReader;
+
   constructor(
-    private readonly reader: FileReader,
+    reader: FileReader,
     private readonly sessionId: SessionId,
     private readonly agent: { agentId: AgentId; parentToolUseId: ParentToolUseId | null } | null,
     private readonly sink: (e: FollowerEvent) => void,
     private readonly options: ChainFollowerOptions = {},
   ) {
+    this.reader = this.counted(reader);
     this.keys = options.keys ?? new UuidKeys();
     this.core = this.freshCore();
   }
@@ -1125,6 +1131,20 @@ export class ChainFollower {
     return core;
   }
 
+  private counted(reader: FileReader): FileReader {
+    return {
+      get path() {
+        return reader.path;
+      },
+      stat: () => reader.stat(),
+      read: async (offset, length) => {
+        const bytes = await reader.read(offset, length);
+        this.bytesRead += bytes.length;
+        return bytes;
+      },
+    };
+  }
+
   private enqueue(task: () => Promise<void>): Promise<void> {
     this.pending += 1;
     const run = this.queue.then(task).finally(() => void (this.pending -= 1));
@@ -1139,7 +1159,6 @@ export class ChainFollower {
     core.interrupted = false;
     while (core.offset < toSize) {
       const chunk = await this.reader.read(core.offset, Math.min(PAGE_BYTES, toSize - core.offset));
-      this.bytesRead += chunk.length;
       if (this.stopped || chunk.length === 0) return false;
       await core.consume(chunk);
       this.changes += 1;
