@@ -194,7 +194,7 @@ An answer is placed (§4), then its occurrences are materialised: the rows they 
 **The cache.** Materialised events are kept in one byte-capped cache for the whole engine host, least recently used out first. It belongs to the service, not to a follow.
 
 - **What it counts.** Heap bytes, by a bound known without measuring the event: an entry is charged twice its source line's bytes, or twice its form's bytes when it has no row. V8 holds a string with any character beyond Latin-1 at two bytes a unit, so twice the line bounds two-byte text, and for one-byte text the second half is room for the objects around it.
-- **What enters.** A follow that is not dormant puts the events it delivers into it as they pass, so the newest window and the first older page are usually there.
+- **What enters.** Once its first read is through, a follow that is not dormant puts the events it delivers into it as they pass; at the first read's end the newest window's events enter. So the newest window is usually there, and a page once read stays there while it is recent. A first read does not put every event it maps: on a long transcript nearly all of them would be pushed out again, at a cost the first read pays (M2: the production-shaped bench arm read 1.7 times today's with every event put).
 - **What leaves.** A dormant follow's entries go at its release. All of a follow's entries go at its reload (B-9).
 - **What is pinned (Stage 2).** The first window of an event-delivering follow stays in the cache until it has been sent, so it is sent without a read and before `following` (B-13).
 - The cache is never the truth: every answer is the same with the cache at zero.
