@@ -7,12 +7,14 @@ import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, EventId, SessionId } from '@shared/graph/ids';
+import { CRON_HISTORY_BYTES, cronHistoryAt } from '@shared/graph/history-window';
+import type { AgentId, AppSessionId, EventId, SessionId } from '@shared/graph/ids';
 import { holdProbe, readProbe } from '@shared/perf/counters';
 import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { ChainFollower, parseLine, type FollowerEvent } from './chain-follower';
 import { Follow, messageOf } from './follow';
+import { agentSliceAt } from './history-answer';
 import { placementFieldsOf, type TranscriptIndex } from './transcript-index';
 
 const FIXTURES = readdirSync(TRANSCRIPT_FIXTURE_DIR).filter((name) => name.endsWith('.jsonl')).sort();
@@ -69,6 +71,23 @@ function expectTableMatchesLog(index: TranscriptIndex, log: readonly SessionEven
   for (const [message, p] of firstMessage) expect(index.firstMessage(message)).toBe(p);
   expect(index.firstMessage('no-such-message')).toBe(-1);
   for (const unknown of ['no-such-id', `${log.at(-1)?.id ?? 'x'}@999`, `${log.at(-1)?.id ?? 'x'}#999`]) expect(index.position(unknown)).toBeUndefined();
+  expectLookupsMatchWalks(index, log);
+}
+
+// The table's two whole-history lookups against the walks they stand for (cronHistoryAt, agentSliceAt), over prefixes of
+// the log as placement asks them (the index as it stood when a request was taken), each event sized alike on both sides
+function expectLookupsMatchWalks(index: TranscriptIndex, log: readonly SessionEvent[]): void {
+  const sizeOf = (i: number) => 40 + ((i * 7919) % 600);
+  const agents = new Set<string>(['no-such-agent']);
+  for (const event of log) for (const id of [event.agentId, (event as { taskId?: unknown }).taskId]) if (typeof id === 'string') agents.add(id);
+  const n = log.length;
+  for (const count of new Set([0, 1, Math.floor(n / 3), Math.floor(n / 2), n - 1, n].filter((c) => c >= 0 && c <= n))) {
+    const prefix = log.slice(0, count);
+    for (const start of new Set([0, Math.min(1, count), Math.floor(count / 2), count])) {
+      for (const bytes of [CRON_HISTORY_BYTES, 1500]) expect(index.cronHistoryAt(count, start, sizeOf, bytes), `crons of ${count} before ${start}`).toEqual(cronHistoryAt(prefix, start, sizeOf, bytes));
+    }
+    for (const agent of agents) for (const hard of [null, 2500]) expect(index.agentSliceAt(count, agent, hard, sizeOf), `${agent}'s slice of ${count}`).toEqual(agentSliceAt(prefix, agent as AgentId, hard, sizeOf));
+  }
 }
 
 describe('the occurrence table, filled at delivery (M1a)', () => {

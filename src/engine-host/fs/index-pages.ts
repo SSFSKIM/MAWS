@@ -166,6 +166,8 @@ export class IndexPages {
       },
       sizeOf: (p) => size(p, false),
       utf8SizeOf: (p) => size(p, true),
+      cronHistory: (start, sizeOf, bytes) => index.cronHistoryAt(count, start, sizeOf, bytes),
+      agentSlice: (agentId, hard, sizeOf) => index.agentSliceAt(count, agentId, hard, sizeOf),
     };
   }
 

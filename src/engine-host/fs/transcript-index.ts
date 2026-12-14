@@ -1,7 +1,7 @@
 // The transcript index's occurrence table (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, Design §2 and §4;
 // M1a): one entry per delivered event, in delivery order, each naming its source row (or none, K-4) and holding its form
-// (index-form.ts) and its placement fields (B-5), with the lookups today's whole-log scans compute: an id's position and
-// a message's first position. It holds no event payload: what a page needs of an event beyond its placement fields is
+// (index-form.ts) and its placement fields (B-5), with the lookups today's whole-log scans compute: an id's position, a
+// message's first position, and the newest window's cron history and an agent's slice (history-lookups.ts). It holds no event payload: what a page needs of an event beyond its placement fields is
 // in its form and its row's bytes. It only grows, as the log does (K-7).
 //
 // Columns are typed arrays, so an occurrence costs a fixed number of bytes; the few fields most events do not carry are
@@ -14,6 +14,7 @@ import type { EventId, MessageUuid } from '@shared/graph/ids';
 import type { TranscriptRecord } from '@shared/wire/transcript';
 import type { DeliveryOrigin, DeliveryRecorder, ResolverFootprint } from './chain-follower';
 import { arrayBytes, bufferBytes, mapBytes, objectBytes, stringBytes } from './index-footprint';
+import { HistoryLookups } from './history-lookups';
 import { ByteWriter, deepFreeze, derivedId, FormCodec } from './index-form';
 
 /** What placement reads of an occurrence (B-5): the fields today's placement functions read of an event, and nothing else. */
@@ -133,6 +134,11 @@ class Pool {
     return id;
   }
 
+  // The value's number, or -1 when it was never interned (and is not now)
+  find(value: string): number {
+    return this.ids.get(value) ?? -1;
+  }
+
   bytes(): number {
     return arrayBytes(this.values.length) + mapBytes(this.ids.size) + this.strings;
   }
@@ -206,6 +212,13 @@ export class TranscriptIndex implements DeliveryRecorder {
   // B-9: the occurrences a reload lost (their rows gone or changed in the fresh read), each a bit by position
   private lostBits = new Uint8Array(0);
   private lostCount = 0;
+  // The newest window's cron history and an agent's slice, noted at delivery (history-lookups.ts)
+  private readonly lookups = new HistoryLookups({
+    row: (uuid) => this.sourceNumber.get(uuid) ?? -1,
+    key: (uuid) => this.keys.find(uuid),
+    name: (value) => this.names.find(value),
+    toolUseIdAt: (p) => (this.cols.toolUseId[p] === NO_TOOL ? null : this.toolUseIdAt(this.cols.toolUseId[p]!)),
+  });
 
   constructor(options: TranscriptIndexOptions = {}) {
     this.check = options.check ?? false;
@@ -299,6 +312,7 @@ export class TranscriptIndex implements DeliveryRecorder {
         this.keyStrings += stringBytes(message);
       }
     }
+    this.lookups.add(p, fields, source, own);
     this.count = p + 1;
 
     if (this.check) this.verify(p, event, record);
@@ -331,6 +345,20 @@ export class TranscriptIndex implements DeliveryRecorder {
       retractedMessageUuids: list(extras?.retractedMessageUuids),
       supersedes: list(extras?.supersedes),
     };
+  }
+
+  /**
+   * The newest window's cron history over the first `count` occurrences (history-window.ts `cronHistoryAt`, as it answers
+   * over the same events), from the lookups noted at delivery: it visits the cron calls before `start`, their results and
+   * their turns' starts, never the occurrences between them.
+   */
+  cronHistoryAt(count: number, start: number, sizeOf: (index: number) => number, bytes?: number): number[] {
+    return this.lookups.cronHistoryAt(Math.min(count, this.count), start, sizeOf, bytes);
+  }
+
+  /** An agent's slice over the first `count` occurrences (history-answer.ts `agentSliceAt`), from the lookups: it visits the agent's events and the top-level exits alone. */
+  agentSliceAt(count: number, agentId: string, hard: number | null, sizeOf: (index: number) => number): number[] {
+    return this.lookups.agentSliceAt(Math.min(count, this.count), agentId, hard, sizeOf);
   }
 
   /** The id of the occurrence at `p`. */
@@ -462,6 +490,7 @@ export class TranscriptIndex implements DeliveryRecorder {
       this.sourceFirst = resized(this.sourceFirst, sources, sources);
       this.sourceMessage = resized(this.sourceMessage, sources, sources);
     }
+    this.lookups.compact(sources);
   }
 
   /** The report (B-16), with the follower's rows and state (`ChainFollower.footprint`). */
@@ -479,6 +508,7 @@ export class TranscriptIndex implements DeliveryRecorder {
     const arenaBytes = bufferBytes(this.arena.capacity);
     let occurrences = columnBytes + extrasBytes + this.keys.bytes() + bufferBytes(this.idArena.capacity) + messages + (arenaBytes - this.literal);
     occurrences += mapBytes(this.sizes.size) + this.sizes.size * objectBytes(2) + bufferBytes(this.lostBits.byteLength); // B-6's sizes, B-9's lost set
+    occurrences += this.lookups.bytes(); // the cron history's and the agents' lookups
     let laterGroups = mapBytes(this.laterGroups.size);
     for (const list of this.laterGroups.values()) laterGroups += arrayBytes(list.length);
     // The source table's uuid and timestamp strings are the rows' own (the skeletons hold the same strings)

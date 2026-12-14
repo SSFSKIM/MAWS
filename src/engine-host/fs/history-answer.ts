@@ -65,7 +65,15 @@ export interface HistoryView {
   firstOfAny(uuids: ReadonlySet<MessageUuid>): number; // the first position whose message (messageOf) is one of them, or -1
   sizeOf(index: number): number; // eventBytes of the event at a position
   utf8SizeOf(index: number): number; // eventUtf8Bytes of the event at a position
+  // The two whole-history reads, when the list keeps lookups that answer them without walking it (the transcript index,
+  // history-lookups.ts): each answers what cronHistoryAt and agentSliceAt answer over `events`
+  cronHistory?(start: number, sizeOf: (index: number) => number, bytes?: number): number[];
+  agentSlice?(agentId: AgentId, hard: number | null, sizeOf: (index: number) => number): number[];
 }
+
+// The newest window's cron history and an agent's slice over a view: from its lookups when it keeps them, else walked
+const cronsOf = (view: HistoryView, start: number, bytes?: number): number[] => (view.cronHistory ? view.cronHistory(start, (i) => view.sizeOf(i), bytes) : cronHistoryAt(view.events, start, (i) => view.sizeOf(i), bytes));
+const sliceOf = (view: HistoryView, agentId: AgentId, hard: number): number[] => (view.agentSlice ? view.agentSlice(agentId, hard, (i) => view.sizeOf(i)) : agentSliceAt(view.events, agentId, hard, (i) => view.sizeOf(i)));
 
 /** An answer placed and not yet realised: its envelope, the positions of its events and cron history, and its seam exit. */
 export interface PlacedAnswer {
@@ -92,7 +100,7 @@ export function placeAnswer(view: HistoryView, request: HistoryRequest, context:
   const { budget, complete } = context;
   const before = request.before ?? null;
   const maxBytes = request.maxBytes ?? null;
-  if (request.agentId) return { complete, shown: agentSliceAt(view.events, request.agentId, budget.hard, (i) => view.sizeOf(i)), exit: null, crons: [] };
+  if (request.agentId) return { complete, shown: sliceOf(view, request.agentId, budget.hard), exit: null, crons: [] };
   if (before === null && request.limit != null) return { complete, shown: range(0, firstEventsEnd(view, request.limit, maxBytes === null ? null : maxBytes - ENVELOPE_RESERVE, budget.hard)), exit: null, crons: [] };
   const seam = before !== null && before.startsWith(SEAM);
   const end = before === null ? view.events.length : seam ? seamEnd(view, before) : view.position(before);
@@ -110,7 +118,7 @@ export function placeAnswer(view: HistoryView, request: HistoryRequest, context:
   const sought = request.seek ? soughtAt(view.firstMessage(request.seek), start, end) : null;
   // The newest window carries what its older history holds of the session's crons, which the Scheduled section lists
   // whatever is loaded; a page before a cursor needs none (the window it extends carried them).
-  const crons = before === null ? cronHistoryAt(view.events, start, (i) => view.sizeOf(i)) : [];
+  const crons = before === null ? cronsOf(view, start) : [];
   return { complete, ...(start > 0 && { earlier: view.events.at(start)!.id }), ...(sought && { sought }), shown: range(start, end), exit, crons };
 }
 
@@ -194,7 +202,7 @@ function boundedPage(view: HistoryView, before: EventId | null, end: number, see
   const room = maxBytes - answerBytes(page, page.shown.length) - eventBytes - utf8Length(',"cronHistory":[]');
   for (const share of [Math.min(CRON_HISTORY_BYTES, room), Math.floor(room / 3)]) {
     if (share <= 0) break;
-    const crons = cronHistoryAt(view.events, start, (i) => view.sizeOf(i), share);
+    const crons = cronsOf(view, start, share);
     if (crons.length === 0) break;
     if (crons.reduce((bytes, i) => bytes + utf8(i), 0) - 1 <= room) return { ...page, crons };
   }
