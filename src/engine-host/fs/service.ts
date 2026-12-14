@@ -39,6 +39,7 @@ import { Bindings } from './bindings';
 import { readContinuation, readConversationPast, storeTranscript } from './continuation';
 import type { FileReader, FollowState, LastWord, WakeReport } from './chain-follower';
 import { Discovery, mapConcurrent, matchesKnown, SUMMARY_CONCURRENCY, type ListedTranscript, type StoreHooks } from './discovery';
+import { errorClass } from './error-class';
 import { Follow, FsFileReader, QuietFollow, SEAM_READING, SNAPSHOT_WAIT_MS, type AnswerInfo, type FollowOptions, type HistoryPage, type HistoryRequest, type ShadowMode } from './follow'; // perf-under-load M12: QuietFollow, SEAM_READING
 import { PageCache } from './page-cache';
 import { HolderRegistry, type HolderDeps } from './holders';
@@ -2128,9 +2129,6 @@ async function snapshotOf(follow: Follow, request: HistoryRequest, info?: Answer
   await backfilled(follow);
   return follow.snapshot(request, info);
 }
-
-// An error said by its class, never its text, on the transcript index's paths (B-17; the panel's scalpel-5#1)
-const errorClass = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
 
 // An index's report summed over its five terms (B-16), what the budget counts
 const bytesOf = (bytes: IndexBytes): number => bytes.rows + bytes.occurrences + bytes.literal + bytes.dictionaries + bytes.resolver;

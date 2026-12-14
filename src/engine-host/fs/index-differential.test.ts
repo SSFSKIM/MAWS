@@ -332,19 +332,20 @@ withAndWithoutCache('the shadow check itself', () => {
     };
   };
 
-  it('throws on a difference in a unit test, naming the read and the event by kind and id, never the text', async () => {
+  it('throws on a difference in a unit test, naming the read and the event by fixed labels (its position and kind), never an id or the text', async () => {
     const follow = shadowFollow(new MemoryFileReader(marked), { cache: undefined, sessionId: GEN_SESSION });
     await follow.started;
     corrupt(follow, 'u1#1');
     const failure = await follow.snapshot().then(() => null, (error: unknown) => error);
     expect(failure).toBeInstanceOf(IndexShadowError);
     expect((failure as Error).message).toContain('newest window');
-    expect((failure as Error).message).toContain('user.message u1#1');
+    expect((failure as Error).message).toMatch(/\(events \d+: user\.message against user\.message\)/);
+    expect((failure as Error).message).not.toContain('u1#1'); // an id a row's uuid makes (the confirming review's R8)
     expect((failure as Error).message).not.toContain(MARKED);
     follow.stop();
   });
 
-  it('in a test launch counts the difference, logs kinds and ids only, and serves the log', async () => {
+  it('in a test launch counts the difference, logs fixed labels only, and serves the log', async () => {
     const lines: string[] = [];
     const spy = vi.spyOn(console, 'error').mockImplementation((line: string) => void lines.push(line));
     try {
@@ -359,7 +360,7 @@ withAndWithoutCache('the shadow check itself', () => {
       expect(got['fs.index.shadowChecks']?.n).toBe(3);
       expect(got['fs.index.shadowDiff']?.n).toBe(1);
       expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain('assistant.block.complete a1');
+      expect(lines[0]).toMatch(/\(events \d+: assistant\.block\.complete against assistant\.block\.complete\)/);
       expect(lines.join('\n')).not.toContain(MARKED);
       follow.stop();
     } finally {

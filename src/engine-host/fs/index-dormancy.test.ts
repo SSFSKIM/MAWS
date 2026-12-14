@@ -895,7 +895,9 @@ describe('a history follow at rest (the transcript index, M2)', () => {
 
     it('a marked transcript followed, released, woken, reloaded and compared in shadow with a difference forced: no probe entry, counter or log line holds the mark (B-17)', async () => {
       const MARK = 'PRIVATE-MARK-7f3a9c';
-      const marked = longTranscript(12).map((line) => line.replace(/prompt (\d+) /, `prompt $1 ${MARK} `).replace(/reply (\d+) /, `reply $1 ${MARK} `));
+      // the eighth turn's rows carry the mark in their uuids too, so its events' ids and a cursor the log holds carry it
+      const markIds = (line: string) => line.replace(/"([a-z])8"/g, (_, kind: string) => `"${kind}8-${MARK}"`);
+      const marked = longTranscript(12).map((line) => markIds(line.replace(/prompt (\d+) /, `prompt $1 ${MARK} `).replace(/reply (\d+) /, `reply $1 ${MARK} `)));
       const path = await fixture.addTranscript(DIR, SESSION, marked);
       const logged: string[] = [];
       const fs = await start({ followShadow: 'count', log: (line) => logged.push(line) });
@@ -916,15 +918,26 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         index.decode = (p, record) => ({ ...decode(p, record), at: '1999-01-01T00:00:00.000Z' }); // a difference the shadow must find
         await fs.eventsSnapshot(APP, null, {}, true);
         await fs.eventsSnapshot(APP, null, {}, true);
+        // the confirming review's R8: a page whose differing events carry the mark in their ids, one asked before a cursor
+        // the log holds that carries it, and a seam whose two answers differ and carry it: each said by a fixed label
+        await fs.eventsSnapshot(APP, null, { before: 'u9' as EventId }, true);
+        await fs.eventsSnapshot(APP, null, { before: `u8-${MARK}` as EventId }, true);
+        const firstMessage = index.firstMessage.bind(index);
+        index.firstMessage = (uuid) => Math.max(0, firstMessage(uuid) - 1); // a seam one event earlier than the log's
+        await fs.historySeam(APP, async () => ['u9' as MessageUuid]);
+        index.firstMessage = firstMessage;
+                expect(logged.filter((line) => line.includes('transcript index shadow: the seam'))).toHaveLength(1);
         // the panel's scalpel-5#1: an exception whose text carries the mark, from the index answering (a refusal the shadow
         // compares) and from the index taking an event (let go), and then a cursor no follow gave, carrying the mark too:
         // each is said by a fixed category, never by its text
+        // R8: an error's class is said from a fixed list, never by its name, which any code may set
+        const marking = () => Object.assign(new Error(`a failure carrying ${MARK}`), { name: MARK });
         index.decode = () => {
-          throw new Error(`a failure carrying ${MARK}`);
+          throw marking();
         };
         await fs.eventsSnapshot(APP, null, {}, true);
         index.add = () => {
-          throw new Error(`a failure carrying ${MARK}`);
+          throw marking();
         };
         await fixture.appendLines(path, longTranscript(12).slice(11 * 5).map((line) => line.replaceAll('prompt 12', `prompt 12 ${MARK}`)));
         await historyOf(fs).poke();
@@ -932,7 +945,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         await expect(fs.eventsSnapshot(APP, null, { before: `cursor-${MARK}` as EventId }, true)).rejects.toThrow();
         expect(logged).toContain('[fs] transcript index let go taking an event: Error');
         expect(logged.some((line) => line.includes('(the index refused: Error)'))).toBe(true);
-        expect(logged.some((line) => line.includes('page before a cursor the log does not hold: the index was let go'))).toBe(true);
+        expect(logged.some((line) => line.includes('page before a cursor: the index was let go'))).toBe(true);
         const reading = readProbe()!;
         expect(reading.counters['fs.index.shadowDiff']?.n).toBeGreaterThan(0);
         expect(reading.counters['fs.index.shadowChecks']?.n).toBeGreaterThan(0);

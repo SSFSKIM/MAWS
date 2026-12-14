@@ -11,7 +11,7 @@
 // `fstat` on the opened handle; no descriptor is held between reads, so a rename-over or a relocation shows as an inode
 // change at the next poke.
 import { open, type FileHandle } from 'node:fs/promises';
-import type { SessionEvent } from '@shared/graph/events';
+import { EVENT_KINDS, type SessionEvent } from '@shared/graph/events';
 import { eventBytes, eventUtf8Bytes, HISTORY_WINDOW_BUDGET, historyWindowStart, ofMessage, type PlacementList, type WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
@@ -21,6 +21,7 @@ import { ChainFollower, type ChainFollowerOptions, type DeliveryOrigin, type Fil
 import { agentSliceOf, messageOf, notThrough, pageOf, pastLost, pastLostAnswer, placeAnswer, placeSeam, SEAM, SEAM_READING, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
 import { IndexPages, NOT_READY, RowReadError, type ReadStats } from './index-pages';
 import type { PageCache } from './page-cache';
+import { errorClass } from './error-class';
 import { UuidKeys } from './row-columns';
 import { isMissing } from './sidecars';
 import { TranscriptIndex, type IndexReport, type TranscriptIndexOptions } from './transcript-index';
@@ -487,7 +488,7 @@ export class Follow {
     this.pages = null;
     this.cache?.dropFollow(this.cacheId);
     count('fs.index.dropped');
-    console.error(`[fs] transcript index let go ${where === 'delivery' ? 'taking an event' : 'answering'}: ${errorKind(error)}`);
+    console.error(`[fs] transcript index let go ${where === 'delivery' ? 'taking an event' : 'answering'}: ${errorClass(error)}`);
     if (this.options.shadow) count('fs.index.shadowDiff');
     // IX-18 from M2: with no log to answer from, the follow is stopped and read again by its owner (out of the delivery
     // or the answer this call is inside)
@@ -639,13 +640,13 @@ export class Follow {
     if (this.options.shadow && this.options.index) {
       const index = this.index;
       let outcome: ShadowOutcome;
-      if (index === null) outcome = this.shadowLost('seam');
+      if (index === null) outcome = this.shadowLost('the seam');
       else {
         const indexed = outcomeOf(() => this.pagesOf(index).seam(journal, cut));
         if ('value' in indexed && indexed.value === NOT_READY) {
           count('fs.index.shadowNotReady');
           outcome = 'skip';
-        } else outcome = this.judge('seam', { value: served }, indexed);
+        } else outcome = this.judge('the seam', { value: served }, indexed);
       }
       if (info) info.shadow = outcome;
     }
@@ -759,7 +760,7 @@ export class Follow {
   // The shadow check of one read (Design §9): the index's answer, taken at the same cut, against the log's under the
   // rule for the lost. One the index cannot give because a reload runs is counted apart and not compared (IX-17).
   private async shadowPage(request: HistoryRequest, cut: number, complete: boolean, backfilled: boolean): Promise<ShadowOutcome> {
-    const what = this.readKind(request);
+    const what = readKind(request);
     const index = this.index;
     if (index === null) return this.shadowLost(what);
     let indexed: Outcome<HistoryPage | typeof NOT_READY>;
@@ -791,21 +792,9 @@ export class Follow {
     return 'mismatch';
   }
 
-  // What a read is, as the shadow's line names it: its kind, and its cursor only when the log holds that id (a cursor
-  // asked of a follow may be anything its caller sent; B-17, the panel's scalpel-5#1)
-  private readKind(request: HistoryRequest): string {
-    if (request.agentId) return 'agent slice';
-    const before = request.before ?? null;
-    if (before === null && request.limit != null) return 'first events';
-    const bounded = request.maxBytes != null ? 'bounded ' : '';
-    if (before === null) return `${bounded}newest window`;
-    const id = before.startsWith(SEAM) ? before.slice(SEAM.length) : before;
-    return `${bounded}page before ${this.positions.has(id as EventId) ? before : 'a cursor the log does not hold'}`;
-  }
-
   private differs(detail: string): void {
     count('fs.index.shadowDiff');
-    const line = `[fs] transcript index shadow: ${detail}`; // kinds and ids only (B-17)
+    const line = `[fs] transcript index shadow: ${detail}`; // fixed labels only (B-17)
     if (this.options.shadow === 'throw') throw new IndexShadowError(line);
     console.error(line);
   }
@@ -898,31 +887,41 @@ function outcomeOf<T>(run: () => T): Outcome<T> {
 
 const textOf = (outcome: Outcome<unknown>): string => ('value' in outcome ? JSON.stringify(outcome.value) ?? 'undefined' : `refused: ${outcome.refused instanceof Error ? outcome.refused.message : String(outcome.refused)}`);
 
-// An error by its category alone, never its text (B-17): a host command's refusal by its code, any other by its class
-function errorKind(error: unknown): string {
-  if (error instanceof HostCommandError) return error.ipcError.code;
-  return error instanceof Error ? error.name : typeof error;
+// What a read is, as the shadow's line names it: a fixed label, never its cursor, which may carry an id made from a
+// transcript's row or anything its caller sent (B-17; the confirming review's R8)
+function readKind(request: HistoryRequest): string {
+  if (request.agentId) return 'agent slice';
+  const before = request.before ?? null;
+  if (before === null && request.limit != null) return 'first events';
+  const bounded = request.maxBytes != null ? 'bounded ' : '';
+  if (before === null) return `${bounded}newest window`;
+  return `${bounded}page before a cursor${request.seek ? ', with a seek' : ''}`;
 }
 
-// Where two answers part, by kind and id only (B-17): a refusal by its category, the first event whose text differs, or
-// a field
+const KINDS: ReadonlySet<string> = new Set(EVENT_KINDS);
+const PAGE_FIELDS: ReadonlySet<string> = new Set(['events', 'complete', 'earlier', 'cronHistory', 'omitted', 'sought', 'provisional']);
+const kindOf = (event: SessionEvent | undefined): string => (event === undefined ? 'none' : KINDS.has(event.kind) ? event.kind : 'an unknown kind');
+
+// Where two answers part, by fixed labels only (B-17): a refusal by its error's class from a fixed list, the first event
+// whose text differs by its position and kind (never its id, which a row's uuid makes), a field of the page by its name,
+// and two seams by nothing but that they differ
 function whereApart(expected: Outcome<unknown>, indexed: Outcome<unknown>): string {
-  if ('refused' in indexed) return `(the index refused: ${errorKind(indexed.refused)})`;
+  if ('refused' in indexed) return `(the index refused: ${errorClass(indexed.refused)})`;
   if ('refused' in expected) return '(the log refused, the index answered)';
   const a = expected.value;
   const b = indexed.value;
-  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return `(${String(a)} against ${String(b)})`;
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return '(the two answers differ)';
   const left = a as unknown as HistoryPage;
   const right = b as unknown as HistoryPage;
   for (const key of ['events', 'cronHistory'] as const) {
     const x = left[key] ?? [];
     const y = right[key] ?? [];
     for (let i = 0; i < Math.max(x.length, y.length); i++) {
-      if (JSON.stringify(x[i]) !== JSON.stringify(y[i])) return `(${key} ${i}: ${x[i]?.kind ?? 'none'} ${x[i]?.id ?? ''} against ${y[i]?.kind ?? 'none'} ${y[i]?.id ?? ''})`;
+      if (JSON.stringify(x[i]) !== JSON.stringify(y[i])) return `(${key} ${i}: ${kindOf(x[i])} against ${kindOf(y[i])})`;
     }
   }
   const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-  for (const key of keys) if (JSON.stringify((left as unknown as Record<string, unknown>)[key]) !== JSON.stringify((right as unknown as Record<string, unknown>)[key])) return `(in ${key})`;
+  for (const key of keys) if (JSON.stringify((left as unknown as Record<string, unknown>)[key]) !== JSON.stringify((right as unknown as Record<string, unknown>)[key])) return `(in ${PAGE_FIELDS.has(key) ? key : 'another field'})`;
   return '(in key order)';
 }
 
