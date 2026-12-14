@@ -25,6 +25,11 @@
 // arenas in typed arrays, whose bytes `heapUsed` leaves out. The on arm's retained figure is what B-16's report is
 // checked against (sizes only).
 //
+// Each arm also times a newest-window read (`snapshot({})`, a first page as a switch to the session asks for it) once
+// its read-through is done (`answerMs`): the log arms answer it from the log, the on arms from the index, after the
+// newest window entered the cache, so it times placement (the window and the cron history before it) and no row read.
+// `primeMs` is the on arms' first such answer, which reads the window's rows.
+//
 // The on arms' retained figure is read twice: with the cache's entries held (what the follow retains as it ships) and
 // after they are let go, which is what B-16's report is checked against (the report counts the index, not the cache).
 //
@@ -82,6 +87,7 @@ interface Reading {
   retainedMiB: number; // heap and ArrayBuffers after a collection with the read's result held, less the same before the read
   indexOnlyMiB: number | null; // the on arms': the same after the cache's entries are let go (B-16's figure)
   cache: { entries: number; chargeMiB: number; primeMs?: number } | null; // the on arms': what the cache held once the newest window entered, and how long that took
+  answerMs: number; // a newest-window read once the read-through is done: from the log, or from the index with the window in the cache
   index: IndexReport | null;
   fingerprint: number | undefined; // one row's, so the CRC stub is seen to reach the follower (0 in the off arm alone)
 }
@@ -101,12 +107,13 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
     const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, emit: () => true, index: false });
     await follow.started;
     const ms = Math.round(performance.now() - started);
+    const answerMs = await timed(() => follow.snapshot({}));
     gc();
     const retainedMiB = mib(held() - base);
     const events = follow.log.length;
     const fingerprint = firstRow((follow as unknown as { follower: ChainFollower }).follower, follow.log);
     follow.stop();
-    return { ms, events, retainedMiB, indexOnlyMiB: null, cache: null, index: null, fingerprint };
+    return { ms, events, retainedMiB, indexOnlyMiB: null, cache: null, answerMs, index: null, fingerprint };
   }
   const cache = new PageCache(PAGE_CACHE_BYTES);
   const started = performance.now();
@@ -119,6 +126,7 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
   const primed = performance.now();
   await (follow as unknown as { priming: Promise<void> | null }).priming;
   const primeMs = Math.round(performance.now() - primed);
+  const answerMs = await timed(() => follow.snapshot({}));
   const follower = (follow as unknown as { follower: ChainFollower }).follower;
   expect(follow.log).toEqual([]); // no log kept
   expect(follower.materialized()).toEqual([]);
@@ -136,7 +144,16 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
     if (uuid !== null) fingerprint = follower.rowOf(uuid)?.fingerprint;
   }
   follow.stop();
-  return { ms, events: indexReport.occurrences, retainedMiB, indexOnlyMiB, cache: { ...cacheHeld, primeMs }, index: indexReport, fingerprint };
+  return { ms, events: indexReport.occurrences, retainedMiB, indexOnlyMiB, cache: { ...cacheHeld, primeMs }, answerMs, index: indexReport, fingerprint };
+}
+
+// How long `run` takes, in milliseconds, and that it answered a page with events
+async function timed(run: () => Promise<{ events: readonly unknown[] }>): Promise<number> {
+  const started = performance.now();
+  const page = await run();
+  const ms = Math.round((performance.now() - started) * 10) / 10;
+  expect(page.events.length).toBeGreaterThan(0);
+  return ms;
 }
 
 // The fingerprint of the row of the log's first event that has one
@@ -194,6 +211,8 @@ describe.skipIf(process.platform !== 'darwin')("the index's cost to a history fo
       report('fingerprint (log, fingerprints, no index) ms', readings.fingerprint.map((r) => r.ms));
       report('on (index, no log) ms', readings.on.map((r) => r.ms));
       report('ms per arm, minimum and median', Object.fromEntries(ARMS.map((arm) => [arm, { min: least(arm), median: ms(arm) }])));
+      report('newest-window read once read through, ms: log arms from the log, on arms from the index with the window cached; minimum and median', Object.fromEntries(ARMS.map((arm) => [arm, { min: Math.min(...readings[arm].map((r) => r.answerMs)), median: median(readings[arm].map((r) => r.answerMs)) }])));
+      report('on arms: the first newest-window answer (its rows read into the cache), ms', Object.fromEntries(INDEXED.map((arm) => [arm, readings[arm].map((r) => r.cache!.primeMs)])));
       report('retained after the read (heapUsed + arrayBuffers), MiB', Object.fromEntries(ARMS.map((arm) => [arm, readings[arm].map((r) => r.retainedMiB)])));
       report('on arms: retained with the cache let go, MiB; the cache once the newest window entered', Object.fromEntries(INDEXED.map((arm) => [arm, { indexOnly: readings[arm].map((r) => r.indexOnlyMiB), cache: readings[arm][0]!.cache }])));
       const indexReport = readings.on[0]!.index!;
