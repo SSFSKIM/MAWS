@@ -175,6 +175,7 @@ export class Follow {
   private pages: { index: TranscriptIndex; pages: IndexPages } | null = null; // `pagesOf`'s
   private phase: FollowState = 'backfilling';
   private priming: Promise<void> | null = null; // the newest window entering the cache at the first read's end (§5)
+  private primingOverdue: Promise<void> | null = null; // that priming, once one read's wait for it ran out
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
   private stopped = false;
   // M2 (IX-5): whether this follow keeps the log. A quiet follow with an index holds the index and no log, unless the
@@ -376,6 +377,7 @@ export class Follow {
     this.priming = priming;
     void priming.then(() => {
       if (this.priming === priming) this.priming = null;
+      if (this.primingOverdue === priming) this.primingOverdue = null;
     });
   }
 
@@ -481,7 +483,7 @@ export class Follow {
   private async indexAnswer(request: HistoryRequest, info: AnswerInfo | undefined): Promise<HistoryPage> {
     const index = this.index;
     if (index === null || !this.backfilled) return notThrough(request.before ?? null);
-    if (this.priming !== null) await this.primed(this.priming);
+    if (this.priming !== null && this.priming !== this.primingOverdue) await this.primed(this.priming);
     const stats: ReadStats = { bytesRead: 0 };
     const page = await this.answering(index, () => this.pagesOf(index).answer(request, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: this.phase === 'following', backfilled: true }, stats));
     if (info) {
@@ -510,11 +512,13 @@ export class Follow {
   }
 
   // Waits for the newest window's priming (§5), as long as a read waits for a first read (SNAPSHOT_WAIT_MS): a priming
-  // whose rows do not come back in that time (a read the file holds up) leaves the answer to read them itself, uncached
+  // whose rows do not come back in that time (a read the file holds up) leaves the answer to read them itself, uncached,
+  // and every read after it while it stays held, which waits no more for it
   private async primed(priming: Promise<void>): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([priming, new Promise((resolve) => (timer = setTimeout(resolve, SNAPSHOT_WAIT_MS)))]);
+    const late = await Promise.race([priming.then(() => false), new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(true), SNAPSHOT_WAIT_MS)))]);
     clearTimeout(timer);
+    if (late && this.priming === priming) this.primingOverdue = priming;
   }
 
   // Waits for a wake under way, as long as a read waits for a first read (SNAPSHOT_WAIT_MS); whether it is done

@@ -206,7 +206,7 @@ describe("what enters the cache (§5): a first read's newest window, then what i
 });
 
 describe('a priming the file holds up (§5; M2b, from M2\'s review)', () => {
-  it('holds the first page no longer than SNAPSHOT_WAIT_MS: the page is then read and answered uncached, as the log answers it', async () => {
+  it('holds the first page no longer than SNAPSHOT_WAIT_MS, and no later page at all: each is read and answered uncached, as the log answers it', async () => {
     const reader = new TestReader(head(30));
     reader.holdFrom(1); // the first read's one read is at 0; every row read after it, the priming's, waits
     const follow = new QuietFollow({ appSessionId: 'app-prime-held' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, index: true, cache: new PageCache(PAGE_CACHE_BYTES), window: LONG_WINDOW, reader });
@@ -225,6 +225,13 @@ describe('a priming the file holds up (§5; M2b, from M2\'s review)', () => {
       expect(answered).toBe(true);
       expect(JSON.stringify(await page)).toBe(JSON.stringify(await oracle.snapshot()));
       expect(reader.waiting).toBeGreaterThan(0); // the priming is still held: the answer read its rows itself
+      // a priming that already outlasted one wait is not waited for again while it stays held: the next page is answered
+      // with no time passing
+      let again = false;
+      const next = follow.snapshot().then((answer) => ((again = true), answer));
+      for (let i = 0; i < 100 && !again; i++) await new Promise((resolve) => setImmediate(resolve));
+      expect(again).toBe(true);
+      expect(JSON.stringify(await next)).toBe(JSON.stringify(await oracle.snapshot()));
     } finally {
       vi.useRealTimers();
       reader.release();
