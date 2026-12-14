@@ -720,8 +720,9 @@ export class FsService {
     const now = Date.now();
     const next = new Set(this.interest.set());
     const shown = new Set(this.interest.shown?.() ?? next);
-    // A follow wanted now, or wanted until now, was wanted until this moment.
-    for (const entry of this.follows.values()) if (this.wanted(entry, next, shown) || this.wanted(entry)) entry.usedAt = now;
+    // A follow wanted now, or wanted until now, was wanted until this moment; a superseded history follow is wanted by
+    // nothing, as the release pass reads it (`releaseUnwanted`), so no notification keeps it past its grace
+    for (const entry of this.follows.values()) if ((this.wanted(entry, next, shown) || this.wanted(entry)) && !this.superseded(entry)) entry.usedAt = now;
     this.interested = next;
     this.shown = shown;
     // M12's review: a session whose quiet follow was let go is followed again the moment it is shown, before its reader

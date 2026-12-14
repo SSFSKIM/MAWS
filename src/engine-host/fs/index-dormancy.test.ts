@@ -356,6 +356,22 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     expect(follows(fs).has(`${APP}\0`)).toBe(true);
   });
 
+  // the panel's sweep#4: an interest notification about something else does not refresh a superseded follow's grace, so
+  // notifications that keep coming within each grace do not keep it, as the release pass does not
+  it('one its session still shows is not kept by interest notifications about other sessions within each grace', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+    const fs = await start();
+    const interest = interestOf([APP]);
+    fs.watchInterest(interest.value);
+    await fs.eventsSnapshot(APP, null, {}, true);
+    expect((await fs.eventsSnapshot(APP, null, {}, false)).events.length).toBeGreaterThan(0);
+    const release = (now: number) => (fs as unknown as { releaseUnwanted(now: number): void }).releaseUnwanted(now);
+    await pause(200); // past the grace since the history follow was last read
+    interest.show(OTHER_APP); // a notification about another session
+    release(Date.now() + 100); // within a grace of the notification, past it since the follow was wanted
+    expect(restOf(fs)).toBe('none');
+  });
+
   it('a dormant history follow the event follow then supersedes is not woken by a show, and goes at the next release', async () => {
     await fixture.addTranscript(DIR, SESSION, longTranscript(8));
     const fs = await start();
