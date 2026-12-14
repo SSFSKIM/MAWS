@@ -340,6 +340,22 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     expect(follows(fs).has(`${APP}\0`)).toBe(true); // the event follow stays while its session is in interest
   });
 
+  it('one its session still shows goes too, after the release grace and by the drop, with nothing marked to follow again', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(8));
+    const fs = await start();
+    const interest = interestOf([APP]);
+    fs.watchInterest(interest.value);
+    await fs.eventsSnapshot(APP, null, {}, true);
+    expect((await fs.eventsSnapshot(APP, null, {}, false)).events.length).toBeGreaterThan(0);
+    const release = (now: number) => (fs as unknown as { releaseUnwanted(now: number): void }).releaseUnwanted(now);
+    release(Date.now()); // within the grace: kept
+    expect(restOf(fs)).toBe('awake');
+    releasePass(fs); // past it: shown, but superseded
+    expect(restOf(fs)).toBe('none');
+    expect((fs as unknown as { quietReleased: Set<AppSessionId> }).quietReleased.has(APP)).toBe(false);
+    expect(follows(fs).has(`${APP}\0`)).toBe(true);
+  });
+
   it('a dormant history follow the event follow then supersedes is not woken by a show, and goes at the next release', async () => {
     await fixture.addTranscript(DIR, SESSION, longTranscript(8));
     const fs = await start();

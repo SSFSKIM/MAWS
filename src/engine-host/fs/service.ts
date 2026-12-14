@@ -761,7 +761,8 @@ export class FsService {
   private releaseUnwanted(now = Date.now()): void {
     if (this.interest === null) return;
     for (const [key, entry] of this.follows) {
-      if (this.wanted(entry)) {
+      // a superseded history follow is wanted by nothing, shown or not: it leaves after the grace by the drop below
+      if (this.wanted(entry) && !this.superseded(entry)) {
         entry.usedAt = now;
         continue;
       }

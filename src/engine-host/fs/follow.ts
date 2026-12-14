@@ -498,8 +498,9 @@ export class Follow {
   private async indexAnswer(request: HistoryRequest, info: AnswerInfo | undefined): Promise<HistoryPage> {
     const index = this.index;
     if (index === null || !this.backfilled) return notThrough(request.before ?? null);
-    // §6's Order: the answer is cut when it is asked, its end and occurrence count fixed before any wait; a reload or a let
-    // go during the wait leaves that cut naming rows no longer there, so the answer is not ready
+    // §6's Order: the answer is cut when it is asked, its end and occurrence count fixed before any wait. A reload during
+    // the wait keeps the table and re-points it (IX-8), and a let go drops it; either way the cut was taken against a table
+    // that has moved since, so the answer is not ready, the difference IX-17 allows
     const count = index.occurrences;
     const complete = this.phase === 'following';
     const epoch = this.follower.epoch;
