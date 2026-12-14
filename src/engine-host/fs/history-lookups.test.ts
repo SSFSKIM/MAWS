@@ -21,8 +21,9 @@ import { placementFieldsOf, TranscriptIndex, type PlacementFields } from './tran
 const sizeOf = (i: number) => 40 + ((i * 7919) % 600);
 
 // A seeded sequence of events, added to a table as a follow delivers them: about two in three from a row (often a new
-// one), each event's message usually its row's own
-function generated(seed: number, steps: number): { index: TranscriptIndex; fields: PlacementFields[]; agents: string[] } {
+// one), each event's message usually its row's own, and now and then a row's uuid named before its row exists (a
+// message the lookups key apart until it is a row, then find under either)
+function generated(seed: number, steps: number): { index: TranscriptIndex; fields: PlacementFields[]; agents: string[]; rowAt: Map<string, number> } {
   const random = seeded(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const chance = (p: number) => random() < p;
@@ -34,14 +35,17 @@ function generated(seed: number, steps: number): { index: TranscriptIndex; field
   const turnIds: string[] = [];
   let row: { uuid: string; record: TranscriptRecord } | null = null;
   let rows = 0;
+  const rowAt = new Map<string, number>(); // each row's uuid, and the position its first event has
   for (let p = 0; p < steps; p++) {
     if (chance(0.3)) row = null;
     else if (row === null || chance(0.4)) {
       const uuid = `row-${seed}-${(rows += 1)}`;
       row = { uuid, record: { type: 'assistant', uuid, timestamp: `2026-12-01T00:00:${String(rows % 60).padStart(2, '0')}.000Z` } as TranscriptRecord };
       messages.push(uuid);
+      rowAt.set(uuid, p);
     }
     if (chance(0.1)) messages.push(`m-free-${p}`);
+    if (chance(0.06)) messages.push(`row-${seed}-${rows + 1 + Math.floor(random() * 3)}`); // a row to come
     if (chance(0.3)) toolIds.push(`toolu-${p}`);
     const message = (): string | null => (chance(0.1) ? null : row !== null && chance(0.6) ? row.uuid : pick(messages));
     const lane = chance(0.15) ? { agentId: pick(agents) } : chance(0.05) ? { parentToolUseId: pick(toolIds) } : {};
@@ -74,7 +78,7 @@ function generated(seed: number, steps: number): { index: TranscriptIndex; field
     fields.push(placementFieldsOf(event));
   }
   index.endBatch();
-  return { index, fields, agents: [...agents, 'no-such-agent'] };
+  return { index, fields, agents: [...agents, 'no-such-agent'], rowAt };
 }
 
 describe("the index's lookups for the cron history and an agent's slice", () => {
@@ -96,8 +100,21 @@ describe("the index's lookups for the cron history and an agent's slice", () => 
     let paired = 0;
     let cut = 0;
     let lifecycle = 0;
+    let early = 0; // events that name a row's uuid before the row's first event, its turn's prompt or its message
+    let earlyThenRow = 0; // and the row's own events after them, naming it again
     for (let seed = 1; seed <= 40; seed++) {
-      const { fields } = generated(seed, 220);
+      const { fields, rowAt } = generated(seed, 220);
+      const named = new Set<string>();
+      fields.forEach((f, p) => {
+        for (const uuid of [f.messageUuid, f.userMessageUuid, f.targetMessageUuid]) {
+          if (uuid === null) continue;
+          const at = rowAt.get(uuid);
+          if (at !== undefined && p < at) {
+            early += 1;
+            named.add(uuid);
+          } else if (at !== undefined && named.has(uuid)) earlyThenRow += 1;
+        }
+      });
       const all = cronHistoryAt(fields, fields.length, sizeOf);
       const short = cronHistoryAt(fields, fields.length, sizeOf, 1200);
       paired += all.filter((i) => fields[i]!.kind === 'tool.result').length;
@@ -107,6 +124,8 @@ describe("the index's lookups for the cron history and an agent's slice", () => 
     expect(paired).toBeGreaterThan(20);
     expect(cut).toBeGreaterThan(10);
     expect(lifecycle).toBeGreaterThan(20);
+    expect(early).toBeGreaterThan(20);
+    expect(earlyThenRow).toBeGreaterThan(20);
   });
 });
 
