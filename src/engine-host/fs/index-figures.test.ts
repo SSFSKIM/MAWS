@@ -89,12 +89,12 @@ describe('the index\'s counted figures (U-1, U-4)', () => {
     const scene = await figures('generator (1 MiB)', Buffer.from(`${generated.lines.join('\n')}\n`), SESSION, false);
     // The form leaves the payload to the line, so what it keeps is a small share of the index; and the index stays under
     // half the file, the log being about its size or more (K-15). Compacted, an occurrence costs at most 60 B besides its
-    // literal (IX-18's aim is about 45), and a row, held in columns (M2b, IX-19), at most 128 B (§8 plans about 64; an
+    // literal (IX-18's aim is about 45), and a row, held in columns (M2b, IX-19), at most 100 B (§8 plans about 64, 84 measured; an
     // object a row was 528)
     expect(scene.report.bytes.literal).toBeLessThan(total(scene.report) / 10);
     expect(total(scene.report)).toBeLessThan(scene.bytes / 2);
     expect(scene.compacted.bytes.occurrences / scene.compacted.occurrences).toBeLessThan(60);
-    expect(scene.compacted.bytes.rows / scene.compacted.rows).toBeLessThan(128);
+    expect(scene.compacted.bytes.rows / scene.compacted.rows).toBeLessThan(100);
   });
 
   it.runIf(PRINT)('reads them over 8 MiB of the generator and every recorded transcript', async () => {

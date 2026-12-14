@@ -98,6 +98,13 @@ describe('timestamps', () => {
     expect(column.get(2)).toBe('2026-01-01T00:00:00.000Z');
     column.compact(values.length);
     expect(column.get(3)).toBe('yesterday');
+    // a number past what was set holds no value: null, and only null is it
+    for (const past of [values.length, values.length + 1000]) {
+      expect(column.get(past)).toBeNull();
+      expect(column.is(past, null)).toBe(true);
+      expect(column.is(past, '2026-12-12T10:11:12.345Z')).toBe(false);
+    }
+    expect(new TimeColumn().get(0)).toBeNull();
   });
 });
 

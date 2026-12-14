@@ -338,15 +338,20 @@ export class TimeColumn {
     }
   }
 
+  // a number past the column was never set: NaN there, so null unless a text was kept for it
+  private msOf(id: number): number {
+    return id < this.ms.length ? this.ms[id]! : NaN;
+  }
+
   get(id: number): string | null {
-    const ms = this.ms[id]!;
+    const ms = this.msOf(id);
     if (!Number.isNaN(ms)) return isoOf(ms);
     return this.texts.size === 0 ? null : (this.texts.get(id) ?? null);
   }
 
   /** Whether the value at `id` is `value` (the same text), without making the stored one's text. */
   is(id: number, value: string | null): boolean {
-    const ms = this.ms[id]!;
+    const ms = this.msOf(id);
     if (value === null) return Number.isNaN(ms) && !this.texts.has(id);
     if (!Number.isNaN(ms)) return isoMs(value) === ms;
     return this.texts.get(id) === value;
