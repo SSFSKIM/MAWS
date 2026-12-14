@@ -257,4 +257,22 @@ describe('the form: decode(encode(event, record), record) is the event (B-1 to B
     expect(encode(new FormCodec({ measureSlices: true }), event, record).stats.sliceBytes).toBe(1 + 1 + Buffer.byteLength(event.content));
     expect(encode(new FormCodec(), event, record).stats.sliceBytes).toBe(0);
   });
+
+  // The panel's gap-sweep#2: a line's long strings of one length were found by comparing each with every one before it,
+  // so a wide record of many distinct strings of one length cost the square of their number to index. Past a few, they
+  // are found by value: 40,000 such strings index in a small fraction of what the comparisons took (seconds), and the
+  // first of two equal strings is still the place found
+  it('indexes a wide line of many distinct strings of one length in time that grows with their number, not its square', () => {
+    const wide = (n: number) => JSON.parse(JSON.stringify({ uuid: 'abcdef01-placed', message: { content: Array.from({ length: n }, (_, i) => ({ type: 'text', text: `${String(i).padStart(8, '0')}-${'v'.repeat(55)}` })) } })) as { message: { content: Array<{ text: string }> } };
+    const record = wide(40_000);
+    const event = { content: record.message.content, last: `${String(39_999).padStart(8, '0')}-${'v'.repeat(55)}`, first: `${String(0).padStart(8, '0')}-${'v'.repeat(55)}` };
+    const codec = new FormCodec();
+    const started = performance.now();
+    const { buf, stats } = encode(codec, event, record);
+    const ms = performance.now() - started;
+    expect(stats.literal).toBe(0); // the subtree by identity, both strings found in the line
+    expect(buf.length).toBeLessThan(40);
+    expect(JSON.stringify(decode(codec, buf, JSON.parse(JSON.stringify(record))))).toBe(JSON.stringify(event));
+    expect(ms).toBeLessThan(1_000);
+  });
 });

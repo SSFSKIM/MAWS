@@ -197,8 +197,26 @@ interface LineIndex {
   record: object;
   objects: Map<object, Reached | null>; // null: the root
   strings: Map<string, Reached | null>; // the shorter ones, by value
-  long: Map<number, Array<{ value: string; reached: Reached }>>; // from LONG_STRING, by length: found by comparison, never hashed
+  long: Map<number, LongBucket>; // from LONG_STRING, by length: found by comparison, never hashed, while a length has few
   all: string[] | null; // every string in the line, built only when slices are measured
+}
+
+// A line's long strings of one length: a short list compared one by one (a message's text is never hashed to index its
+// row), promoted to a map by value once it holds LONG_BUCKET of them, so a wide record of many strings of one length is
+// indexed in time that grows with their number, not its square (the panel's gap-sweep#2). Either keeps the first place a
+// value was reached at.
+type LongBucket = Array<{ value: string; reached: Reached }> | Map<string, Reached>;
+const LONG_BUCKET = 16;
+
+function addLong(index: LineIndex, value: string, reached: Reached): void {
+  const same = index.long.get(value.length);
+  if (same === undefined) index.long.set(value.length, [{ value, reached }]);
+  else if (same instanceof Map) {
+    if (!same.has(value)) same.set(value, reached);
+  } else if (!same.some((entry) => entry.value === value)) {
+    if (same.length < LONG_BUCKET) same.push({ value, reached });
+    else index.long.set(value.length, new Map([...same.map((entry): [string, Reached] => [entry.value, entry.reached]), [value, reached]]));
+  }
 }
 
 // `deepMin`: the least length of a string below the record's own fields that is indexed by value (the matching dial,
@@ -230,11 +248,8 @@ function indexLine(record: object, deepMin = MIN_PLACED_STRING): LineIndex {
     const key = keys.pop()!;
     if (typeof value === 'string') {
       if (value.length < (parent === null ? MIN_PLACED_STRING : deepMin)) continue;
-      if (value.length >= LONG_STRING) {
-        const same = index.long.get(value.length);
-        if (same === undefined) index.long.set(value.length, [{ value, reached: { parent, key } }]);
-        else if (!same.some((entry) => entry.value === value)) same.push({ value, reached: { parent, key } });
-      } else if (!index.strings.has(value)) index.strings.set(value, { parent, key });
+      if (value.length >= LONG_STRING) addLong(index, value, { parent, key });
+      else if (!index.strings.has(value)) index.strings.set(value, { parent, key });
       continue;
     }
     if (typeof value !== 'object' || value === null || index.objects.has(value)) continue;
@@ -251,6 +266,7 @@ function stringIn(line: LineIndex, value: string): Reached | null | undefined {
   if (value.length < LONG_STRING) return line.strings.get(value);
   const same = line.long.get(value.length);
   if (same === undefined) return undefined;
+  if (same instanceof Map) return same.get(value);
   for (const entry of same) if (entry.value === value) return entry.reached;
   return undefined;
 }
