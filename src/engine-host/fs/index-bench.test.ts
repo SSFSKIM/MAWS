@@ -7,8 +7,8 @@
 //                follower's), and no row fingerprinted (the CRC is stubbed out for this arm alone, below)
 //   fingerprint  the same with each row fingerprinted (B-8), as every follow is at M1: the fingerprint's share
 //   on           what ships: a history follow built as the service builds one (a QuietFollow with an index and the
-//                service's PageCache at PAGE_CACHE_BYTES), which keeps no log once its first read ends and puts what it
-//                delivers into the cache as it passes
+//                service's PageCache at PAGE_CACHE_BYTES), which keeps no log once its first read ends; its newest
+//                window enters the cache at that end (§5), timed apart (`primeMs`)
 //   on-32, on-256  the same with the matching dial turned down (IX-20): strings below a record's own fields shorter than
 //                32 or 256 characters kept in the form rather than looked for in the line; each prints its literal share
 //
@@ -81,7 +81,7 @@ interface Reading {
   events: number; // delivered: the off arm's log, the on arm's occurrences, so both arms are seen to read the same
   retainedMiB: number; // heap and ArrayBuffers after a collection with the read's result held, less the same before the read
   indexOnlyMiB: number | null; // the on arms': the same after the cache's entries are let go (B-16's figure)
-  cache: { entries: number; chargeMiB: number } | null; // the on arms': what the cache held at the read's end
+  cache: { entries: number; chargeMiB: number; primeMs?: number } | null; // the on arms': what the cache held once the newest window entered, and how long that took
   index: IndexReport | null;
   fingerprint: number | undefined; // one row's, so the CRC stub is seen to reach the follower (0 in the off arm alone)
 }
@@ -114,6 +114,11 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
   const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, emit: () => true, index: DIAL[arm] === undefined ? true : { deepStringMin: DIAL[arm] }, cache });
   await follow.started;
   const ms = Math.round(performance.now() - started);
+  // the newest window entering the cache at the first read's end (§5), after the read and outside its time: waited for,
+  // so the retained figure with the cache held is what a follow holds once that is done
+  const primed = performance.now();
+  await (follow as unknown as { priming: Promise<void> | null }).priming;
+  const primeMs = Math.round(performance.now() - primed);
   const follower = (follow as unknown as { follower: ChainFollower }).follower;
   expect(follow.log).toEqual([]); // no log kept
   expect(follower.materialized()).toEqual([]);
@@ -131,7 +136,7 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
     if (uuid !== null) fingerprint = follower.rowOf(uuid)?.fingerprint;
   }
   follow.stop();
-  return { ms, events: indexReport.occurrences, retainedMiB, indexOnlyMiB, cache: cacheHeld, index: indexReport, fingerprint };
+  return { ms, events: indexReport.occurrences, retainedMiB, indexOnlyMiB, cache: { ...cacheHeld, primeMs }, index: indexReport, fingerprint };
 }
 
 // The fingerprint of the row of the log's first event that has one
@@ -190,7 +195,7 @@ describe.skipIf(process.platform !== 'darwin')("the index's cost to a history fo
       report('on (index, no log) ms', readings.on.map((r) => r.ms));
       report('ms per arm, minimum and median', Object.fromEntries(ARMS.map((arm) => [arm, { min: least(arm), median: ms(arm) }])));
       report('retained after the read (heapUsed + arrayBuffers), MiB', Object.fromEntries(ARMS.map((arm) => [arm, readings[arm].map((r) => r.retainedMiB)])));
-      report('on arms: retained with the cache let go, MiB; the cache at the read\'s end', Object.fromEntries(INDEXED.map((arm) => [arm, { indexOnly: readings[arm].map((r) => r.indexOnlyMiB), cache: readings[arm][0]!.cache }])));
+      report('on arms: retained with the cache let go, MiB; the cache once the newest window entered', Object.fromEntries(INDEXED.map((arm) => [arm, { indexOnly: readings[arm].map((r) => r.indexOnlyMiB), cache: readings[arm][0]!.cache }])));
       const indexReport = readings.on[0]!.index!;
       const reportMiB = mib(Object.values(indexReport.bytes).reduce((sum, bytes) => sum + bytes, 0));
       const retainedOn = median(readings.on.map((r) => r.indexOnlyMiB!));
