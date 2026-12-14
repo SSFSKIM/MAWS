@@ -5,17 +5,25 @@
 // from its index, and each difference is counted (`fs.index.shadowDiff`), never thrown. The step shows the 300 MiB
 // resumed session, scrolls up two pages, shows another tab until the follow is released (put to sleep: its tab stays
 // open), switches back and scrolls up again, so the comparison covers a first read, older pages, a dormancy and a wake.
+// Then the same release once more, its dormant index dropped through the eviction seam (MAWS_E2E_INDEX_EVICT, the
+// budget's own path, as followRelease's eviction cycle drops it, IX-24), a short quiet, and a switch back that reads the
+// transcript afresh and scrolls up a page: the comparison covers that rebuild too, before any measured run depends on it.
 // It reads the engine host's counters over the launch and its entries for the session; it asserts nothing itself (the
 // spec does) and writes only counts and names.
 import { expect, type Page } from '@playwright/test';
 import { probeDelta, type LoadConfig } from '../../test/support/load';
-import { followingAfter, readyAfter, releasedAfter, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { evictedAfter, followingAfter, INDEX_EVICT_REQUEST_FILE, readyAfter, releasedAfter, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
 import { DIAG_FOLLOW_RELEASE_MS, buildLoad, launchScene, type Scene, type SceneSession } from './load-scene';
 import type { LoadPages } from './load-pages';
 import { probeLines } from './load-scratch';
 import { mainTabById } from './shell';
 
 const SEC = 1_000;
+// between the eviction and the click: enough that the switch back is not met by the eviction's own work; not a measured
+// quiet (followRelease's EVICTION_QUIET_MS is), since hosted timing is no figure
+const SHADOW_EVICTION_QUIET_MS = 5 * SEC;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 export interface ShadowReading {
@@ -23,6 +31,9 @@ export interface ShadowReading {
   olderPages: { before: number; after: number }; // the complete older pages read before the release and after the switch back
   release: { at: number; dormant: boolean | null };
   back: Pick<Ready, 'how' | 'cause' | 'ms' | 'bytesRead'>;
+  // the second release, its dormant index dropped through the eviction seam, and the switch back after it: `back.ms` its
+  // read-through; null fields for what did not happen (a release that kept no dormant index has none to drop)
+  evicted: { dormant: boolean | null; evictedBytes: number | null; back: Pick<Ready, 'how' | 'cause' | 'ms' | 'bytesRead'> | null; olderPages: number };
 }
 
 async function until<T>(read: () => T | null, timeoutMs: number, what: string | (() => string)): Promise<T> {
@@ -72,7 +83,7 @@ async function scrollToTop(page: Page): Promise<void> {
 }
 
 export async function shadowLaunch(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; samples: string }): Promise<ShadowReading> {
-  const scene = await launchScene({ config: o.config, root: o.root, label: 'shadow', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: o.samples, arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS, followShadow: true });
+  const scene = await launchScene({ config: o.config, root: o.root, label: 'shadow', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: o.samples, arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS, followShadow: true, indexEvict: true });
   let leftover: unknown;
   let reading: ShadowReading;
   try {
@@ -125,6 +136,21 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   await select(longest);
   const back = await ready(clickAt);
   const after = await scrollPages(1);
+  // the release again, then the eviction seam drops what it kept, then the switch back reads the transcript afresh
+  const againAt = Date.now();
+  await select(other);
+  const again = await until(() => releasedAfter(hostLines(), longest.id, againAt), DIAG_FOLLOW_RELEASE_MS + 150 * SEC, 'the 300 MiB session\'s follow was not released the second time its tab left the front');
+  let evicted: ShadowReading['evicted'] = { dormant: again.kept?.dormant ?? null, evictedBytes: null, back: null, olderPages: 0 };
+  if (again.kept?.dormant === true) {
+    const askedAt = Date.now();
+    writeFileSync(join(scene.probeDir, INDEX_EVICT_REQUEST_FILE), longest.id);
+    const dropped = await until(() => evictedAfter(hostLines(), longest.id, askedAt - SEC), 30 * SEC, 'the dormant index was not dropped within 30 s of the eviction request');
+    await sleep(dropped.at + SHADOW_EVICTION_QUIET_MS - Date.now());
+    const backAt = Date.now();
+    await select(longest);
+    const rebuilt = await ready(backAt);
+    evicted = { ...evicted, evictedBytes: dropped.bytes, back: { how: rebuilt.how, cause: rebuilt.cause, ms: rebuilt.ms, bytesRead: rebuilt.bytesRead }, olderPages: await scrollPages(1) };
+  }
   await sleep(2 * SEC); // two probe periods, so the engine host's last line holds the step's counts
 
   // the whole launch's counts, the load's build included: a difference anywhere in it is one
@@ -135,5 +161,6 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
     olderPages: { before, after },
     release: { at: released.at, dormant: released.kept?.dormant ?? null },
     back: { how: back.how, cause: back.cause, ms: back.ms, bytesRead: back.bytesRead },
+    evicted,
   };
 }

@@ -6,7 +6,8 @@
 //                     the watch tree prunes and a hidden window is not macOS's, so its git and hidden-window counts
 //                     would be another product's. After them, one more launch with the transcript index's shadow
 //                     check on (e2e/support/load-shadow.ts, its spec's acceptance 13): asserts no difference was counted
-//                     and that some reads were compared (shadow.json).
+//                     and that some reads were compared (shadow.json), and that its eviction switch back (IX-24's
+//                     seam) was a rebuild caused by eviction that read through, its readThroughMs and bytesRead printed.
 //   e2e:load          the measured scene once (about 28 minutes), recording the sampled metrics; asserts validity only.
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
@@ -131,6 +132,12 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     console.log(`load-counts: shadow ${JSON.stringify(shadow)}`);
     expect.soft(shadow!.counters.shadowDiff, 'the shadow launch counted no difference between the index and the log').toBe(0);
     expect.soft(shadow!.counters.shadowChecks, 'the shadow launch compared reads').toBeGreaterThan(0);
+    // the eviction seam's first run in the real app (IX-24), before a measured one: its timing is for the record only
+    const evicted = shadow!.evicted;
+    console.log(`load-counts: shadow eviction: readThroughMs ${evicted.back?.ms ?? 'none'}, bytesRead ${evicted.back?.bytesRead ?? 'none'} (recorded, not bounded: hosted timing is no figure)`);
+    expect.soft(evicted.dormant, 'the shadow launch\'s second release kept the index dormant, for the eviction seam to drop').toBe(true);
+    expect.soft(evicted.back === null ? null : `${evicted.back.how} (${evicted.back.cause ?? 'no cause'})`, 'the switch back after the eviction seam was a rebuild caused by eviction').toBe('rebuild (eviction)');
+    expect.soft(evicted.olderPages, 'the rebuilt follow read through and answered an older page').toBeGreaterThan(0);
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
