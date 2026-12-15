@@ -583,7 +583,14 @@ export class Follow {
       this.held = null;
     }
     // IX-18 from M2: with no log to answer from, the follow is stopped and read again by its owner (out of the delivery
-    // or the answer this call is inside)
+    // or the answer this call is inside); a first window still waiting never goes out, so what waited behind it is let go
+    // and nothing more is held until the stop (§5's retry bounded, 2026-12-15: a delivery that let the index go and goes
+    // on sending holds nothing, never past the budget)
+    if (this.logged === null && this.held !== null) {
+      this.windowAbandoned = true;
+      this.held = [];
+      this.heldBytes = 0;
+    }
     if (this.logged === null) queueMicrotask(() => this.options.onIndexLost?.());
   }
 

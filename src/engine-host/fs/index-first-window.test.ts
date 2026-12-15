@@ -357,7 +357,8 @@ describe("a first window that stays unreadable is bounded (§5's retry, 2026-12-
       for (let i = BASE.length; i < ALL.length && lost.mock.calls.length === 0; i += 10) {
         reader.inner.append(`${ALL.slice(i, i + 10).join('\n')}\n`);
         await subject.poke();
-        expect(jsonFloor(heldOf(subject)?.map((h) => (h as { payload: unknown }).payload) ?? [])).toBeLessThanOrEqual(LONG_WINDOW.hard + 64 * 1024);
+        const heldBytes = (heldOf(subject) ?? []).reduce<number>((sum, h) => sum + jsonFloor((h as { payload: unknown }).payload), 0);
+        expect(heldBytes).toBeLessThanOrEqual(LONG_WINDOW.hard);
       }
       await Promise.resolve();
       expect(lost).toHaveBeenCalledTimes(1);
@@ -408,6 +409,29 @@ describe("a first window that stays unreadable is bounded (§5's retry, 2026-12-
       subject.stop();
       errors.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it('an index let go in delivery while its window waits: nothing more is held until the stop', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const lost = vi.fn();
+    const { reader, sent, subject } = unreadable(lost);
+    try {
+      await subject.started;
+      const indexed = (subject as unknown as { indexed: { record: () => void } }).indexed;
+      indexed.record = () => {
+        throw new Error('a fault taking an event');
+      };
+      // one delivery: the first event lets the index go, the rest of the append still goes to `send`
+      reader.inner.append(`${ALL.slice(BASE.length).join('\n')}\n`);
+      await subject.poke();
+      expect(heldOf(subject)).toEqual([]);
+      await Promise.resolve();
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(sent.filter((s) => s.name === 'session.eventBatch')).toEqual([]);
+    } finally {
+      subject.stop();
+      errors.mockRestore();
     }
   });
 });
