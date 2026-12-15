@@ -12,15 +12,15 @@
 // from a follow that sends events and holds an index: the step shows it and scrolls up two pages, so its first window,
 // its sends and its older pages are compared too.
 // Last, after its counts are read (IX-31): load-diag's event-follow step on this path, before a measured run depends on
-// it: a session read from disk, its transcript (20 MiB here) written then in a folder of its own, discovered, its tab
-// opened and never started, and its event follow's first read beside the eviction rebuild's (load-scene.ts
+// it: a session read from disk, its transcript (one of 20 MiB here) written then in a folder of its own, discovered, its
+// tab opened and never started, timed in the page from the click to its `following`, and closed (load-scene.ts
 // eventFollowStep). Under the shadow switch and on a hosted lane its timing is no figure; the reading proves the path.
 // It reads the engine host's counters over the launch and its entries for the session; it asserts nothing itself (the
 // spec does) and writes only counts and names.
 import { expect, type Page } from '@playwright/test';
 import { probeDelta, type LoadConfig } from '../../test/support/load';
 import { evictedAfter, followingAfter, INDEX_EVICT_REQUEST_FILE, readyAfter, releasedAfter, writeRequest, type ReadEntry, type Ready, type ReleaseLine } from '../../test/support/load-release';
-import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ_TRANSCRIPT, buildLoad, eventFollowStep, launchScene, type Scene, type SceneSession } from './load-scene';
+import { DIAG_FOLLOW_RELEASE_MS, buildLoad, eventFollowStep, launchScene, type Scene, type SceneSession } from './load-scene';
 import type { LoadPages } from './load-pages';
 import { probeLines } from './load-scratch';
 import { mainTabById } from './shell';
@@ -182,10 +182,8 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   // the whole launch's counts, the load's build included: a difference anywhere in it is one
   const counts = probeDelta(probeLines(scene.probeDir), 0, Date.now()).counters;
   const counter = (name: string) => counts[`engine-host:fs.index.${name}`] ?? 0;
-  // IX-31: last, after the counts, so the launch's comparison above is as it was; the baseline is the eviction rebuild's
-  // read-through, invalid when the seam dropped nothing
-  const cold = evicted.back === null ? { readThroughMs: 0, bytesRead: null, invalid: 'the eviction seam dropped nothing, so there was no rebuild' } : { readThroughMs: evicted.back.ms, bytesRead: evicted.back.bytesRead, invalid: evicted.back.how === 'rebuild' && evicted.back.cause === 'eviction' ? null : `the switch back after the eviction was ${evicted.back.how} (cause ${evicted.back.cause ?? 'none named'})` };
-  const eventFollow = await eventFollowStep(scene, { ...EVENT_READ_TRANSCRIPT, bytes: SHADOW_EVENT_READ_BYTES }, SHADOW_EVICTION_QUIET_MS, cold).catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
+  // IX-31: last, after the counts, so the launch's comparison above is as it was; one open, to prove the path
+  const eventFollow = await eventFollowStep(scene, { count: 1, bytes: SHADOW_EVENT_READ_BYTES, quietMs: SHADOW_EVICTION_QUIET_MS }).catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
   return {
     counters: { shadowChecks: counter('shadowChecks'), shadowDiff: counter('shadowDiff'), shadowNotReady: counter('shadowNotReady'), dropped: counter('dropped'), lost: counter('lost') },
     olderPages: { before, after: afterPages.length },

@@ -24,7 +24,7 @@ import { createGitRunner } from '../../src/services/git/runner';
 import { trustKeyOf } from '../../src/services/sessions/trust';
 import { writeLatencyEngine } from '../../test/support/latency-engine';
 import { PROFILE_FIXTURE, toolFileOf } from '../../test/support/load-profile.mjs';
-import { eventFollowReading, eventReadThroughAfter, followReleaseEnv, indexEvictEnv, type ReleaseLine } from '../../test/support/load-release';
+import { eventFollowFigures, eventReadThroughAfter, followReleaseEnv, indexEvictEnv, openTiming, type ReleaseLine, type RowClick, type StateSeen } from '../../test/support/load-release';
 import { writeLoadTranscript } from '../../test/support/load-transcript';
 import { unanswered, type LoadConfig, type StubCounts, type SurfaceFacts } from '../../test/support/load';
 import { writeSpineFixture } from '../../test/support/spine-fixture';
@@ -34,6 +34,7 @@ import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { clickRevealed } from './hover';
 import { launchMaws, type MawsLaunch } from './launch';
+import { menu } from './menu';
 import type { LoadPages } from './load-pages';
 import { LOAD_PAGES, PLACED_PAGE } from './load-pages';
 import { pageReader, type PageReader } from './load-page';
@@ -332,60 +333,98 @@ async function discovered(page: Page, t: { sessionId: string; bytes: number }): 
   return found.id!;
 }
 
-// The transcript index's IX-31: a session read from disk and never started, added last to a built scene (load-diag.ts
-// followRelease, after its cycles; load-shadow.ts, after its counts, to prove the path on the hosted lane). Its transcript
-// is written only then, so nothing before reads it, and at 100 MiB in the measured launch, so a first read's fixed costs
-// do not swamp its figure per MiB. Its own engine session id, apart from the shadow launch's DISK_TRANSCRIPT
-export const EVENT_READ_TRANSCRIPT = { sessionId: '10ad0000-0000-4000-8000-000000001100', bytes: 100 * 1_048_576 };
+// The transcript index's IX-31 (as amended: the event follow's first read, head against master in one measured span):
+// sessions read from disk and never started, added last to a built scene (load-diag.ts followRelease, after its cycles;
+// load-shadow.ts, after its counts, to prove the path on the hosted lane). Three of 100 MiB in the measured launch, each
+// opened in turn for a median of three, so a first read's fixed costs do not swamp its figure per MiB; each its own
+// engine session id, apart from the shadow launch's DISK_TRANSCRIPT
+export const EVENT_READ = { count: 3, bytes: 100 * 1_048_576 };
+const eventReadSession = (n: number) => `10ad0000-0000-4000-8000-${String(1_100 + n).padStart(12, '0')}`;
 
-/**
- * A session read from disk, added to a built scene and never started (IX-31): its transcript written into a folder of its
- * own, as the retention sessions are, so its project's group holds it alone and its sidebar row is drawn whatever the
- * transcript's dates (the generator dates a long one weeks back, under the checkout's fresh sessions, past the group's
- * eight); the session discovery makes of it waited for, `quietMs` with nothing asked, and its tab opened (sidebarRow adds
- * the discovered project), which reads it through an event-delivering follow. Returns the session and when its transcript
- * was written (`writtenAt`) and its tab opened (`openedAt`); the write's milliseconds (`writeMs`) say what it added.
- */
-export async function openDiskSession(scene: Scene, t: { sessionId: string; bytes: number }, quietMs: number): Promise<{ session: SceneSession; writtenAt: number; writeMs: number; openedAt: number }> {
-  const folder = join(scene.dir, 'event-read');
-  mkdirSync(folder, { recursive: true });
-  const cwd = realpathSync(folder);
-  const slugDir = join(scene.configHome, 'projects', slugOf(cwd));
-  mkdirSync(slugDir, { recursive: true });
-  const writtenAt = Date.now();
-  writeLoadTranscript(join(slugDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd });
-  const writeMs = Date.now() - writtenAt;
-  const id = await discovered(scene.page, t);
-  const session: SceneSession = { id, address: await addressed(scene.page, id), role: 'disk', tab: false, directives: 0, transcriptMiB: t.bytes / 1_048_576 };
-  await sleep(quietMs);
-  const openedAt = Date.now();
-  await openTab(scene.page, session);
-  return { session, writtenAt, writeMs, openedAt };
+interface EventReadRecorder {
+  clicks: RowClick[];
+  states: StateSeen[];
 }
 
 /**
- * IX-31's step (openDiskSession) and its reading: the disk session's first event-delivering read-through, waited for
- * within 180 s of its tab, beside a history follow's cold read (load-release.ts eventFollowReading). Throws when the
- * engine host records no `quiet: false` read-through of it, so an empty run never reads as one.
+ * IX-31's step and its reading, the same on a head and on master. `count` transcripts of `bytes`, written up front, each
+ * into a folder of its own, as the retention sessions are, so its project's group holds it alone and its sidebar row is
+ * drawn whatever the transcript's dates (the generator dates a long one weeks back, under the checkout's fresh sessions,
+ * past the group's eight); each session discovery makes of them waited for. Then for each in turn: `quietMs` with nothing
+ * asked, its row ⌘-clicked (sidebarRow adds the discovered project), which reads it through an event-delivering follow,
+ * and its tab closed once it is following, so its follow is stopped before the next is read. Each open is timed in the
+ * page (load-release.ts openTiming): from the click to its first `backfilling` and its first `following`; beside it the
+ * probe's read-through (`backfills`, null when none was written within 15 s), a diagnostic. Throws when an open is not
+ * following within 180 s of its click, so an empty run never reads as one.
  */
-export async function eventFollowStep(scene: Scene, t: { sessionId: string; bytes: number }, quietMs: number, cold: Parameters<typeof eventFollowReading>[1]) {
-  const disk = await openDiskSession(scene, t, quietMs);
-  const deadline = Date.now() + 180 * SEC;
-  let read = eventReadThroughAfter(probeLines(scene.probeDir) as unknown as ReleaseLine[], disk.session.id, disk.writtenAt - SEC);
-  while (read === null) {
-    if (Date.now() > deadline) throw new Error("IX-31: the disk session's event follow did not read its transcript through within 180 s of its tab being opened");
-    await sleep(SEC);
-    read = eventReadThroughAfter(probeLines(scene.probeDir) as unknown as ReleaseLine[], disk.session.id, disk.writtenAt - SEC);
+export async function eventFollowStep(scene: Scene, o: { count: number; bytes: number; quietMs: number }) {
+  const { page } = scene;
+  const writeFrom = Date.now();
+  const written = Array.from({ length: o.count }, (_, i) => {
+    const t = { sessionId: eventReadSession(i + 1), bytes: o.bytes };
+    const folder = join(scene.dir, `event-read-${i + 1}`);
+    mkdirSync(folder, { recursive: true });
+    const cwd = realpathSync(folder);
+    const slugDir = join(scene.configHome, 'projects', slugOf(cwd));
+    mkdirSync(slugDir, { recursive: true });
+    return { t, transcriptBytes: writeLoadTranscript(join(slugDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd }).bytes };
+  });
+  const writeMs = Date.now() - writeFrom;
+  const sessions: { session: SceneSession; transcriptBytes: number }[] = [];
+  for (const { t, transcriptBytes } of written) {
+    const id = await discovered(page, t);
+    sessions.push({ session: { id, address: await addressed(page, id), role: 'disk', tab: false, directives: 0, transcriptMiB: t.bytes / 1_048_576 }, transcriptBytes });
   }
-  if (read.quiet !== false) throw new Error("IX-31: the disk session's read-through is a quiet follow's, not an event follow's");
+  // the page's record: each ⌘-click on a session row, and each `fs.followState` as the page receives it
+  await page.evaluate(() => {
+    const w = window as unknown as { __eventRead?: EventReadRecorder };
+    if (w.__eventRead !== undefined) return;
+    const record: EventReadRecorder = { clicks: [], states: [] };
+    w.__eventRead = record;
+    document.addEventListener(
+      'click',
+      (event) => {
+        const row = event.metaKey && event.target instanceof Element ? event.target.closest('[data-menu^="session:"]') : null;
+        if (row !== null) record.clicks.push({ address: row.getAttribute('data-menu')!.slice('session:'.length), at: Date.now() });
+      },
+      true,
+    );
+    window.maws.on('fs.followState', (state) => void record.states.push({ appSessionId: state.appSessionId, agentId: state.agentId, state: state.state, at: Date.now() }));
+  });
+  const recorded = () => page.evaluate(() => (window as unknown as { __eventRead: EventReadRecorder }).__eventRead);
+  const opens = [];
+  for (const { session, transcriptBytes } of sessions) {
+    await sleep(o.quietMs);
+    const since = Date.now();
+    await openTab(page, session);
+    const deadline = since + 180 * SEC;
+    const following = async () => {
+      for (;;) {
+        const { clicks, states } = await recorded();
+        const timing = openTiming(clicks, states, session.address, session.id, since - SEC);
+        if (timing !== null) return timing;
+        if (Date.now() > deadline) throw new Error(`IX-31: the session read from disk (${opens.length + 1} of ${o.count}) was not following within 180 s of its tab being opened`);
+        await sleep(100);
+      }
+    };
+    const timing = await following();
+    let backfill = eventReadThroughAfter(probeLines(scene.probeDir) as unknown as ReleaseLine[], session.id, since - SEC);
+    for (const until = Date.now() + 15 * SEC; backfill === null && Date.now() < until; ) {
+      await sleep(SEC);
+      backfill = eventReadThroughAfter(probeLines(scene.probeDir) as unknown as ReleaseLine[], session.id, since - SEC);
+    }
+    await menu(scene.app, 'tab.close');
+    await expect(mainTabById(page, `session:${session.address}`)).toHaveCount(0, { timeout: 10 * SEC });
+    session.tab = false;
+    opens.push({ transcriptBytes, clickToBackfillingMs: timing.clickToBackfillingMs, clickToFollowingMs: timing.clickToFollowingMs, backfill: backfill === null ? null : { ms: backfill.ms, bytesRead: backfill.bytesRead ?? null, pid: backfill.pid } });
+  }
   return {
-    figure: 'IX-31: a session read from disk and never started, its event follow’s first read beside the cold read, each in ms per MiB read; the event follow’s at most 10% over the history follow’s',
-    transcriptMiB: t.bytes / 1_048_576,
-    writeMs: disk.writeMs, // what writing the transcript added to the step
-    sinceTabMs: read.at - disk.openedAt, // when its read began, from its tab's opening
-    pid: read.pid,
-    quiet: read.quiet,
-    ...eventFollowReading(read, cold),
+    figure: 'IX-31 as amended: sessions read from disk and never started, each opened in turn; from the ⌘-click to the first fs.followState following, timed in the page, the same measure on a head and on master (U-2: head over master at most 1.25)',
+    count: o.count,
+    transcriptMiB: o.bytes / 1_048_576,
+    quietMs: o.quietMs,
+    writeMs, // what writing the transcripts added to the step
+    ...eventFollowFigures(opens),
   };
 }
 

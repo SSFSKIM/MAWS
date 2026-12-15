@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
 import { INDEX_EVICT_REQUEST } from '../../src/engine-host/fs/service';
-import { eventFollowReading, eventReadThroughAfter, evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
+import { eventFollowFigures, eventReadThroughAfter, openTiming, evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -113,7 +113,7 @@ describe('pinReading (IX-30)', () => {
   });
 });
 
-describe("an event follow's first read beside the history follow's cold read (IX-31)", () => {
+describe("an event follow's first read, head against master (IX-31 as amended)", () => {
   const D = 'app-disk';
   const MiB = 1_048_576;
   const lines: ReleaseLine[] = [
@@ -131,32 +131,29 @@ describe("an event follow's first read beside the history follow's cold read (IX
     expect(eventReadThroughAfter([line(1_000, { backfills: [{ session: D, quiet: true, at: 900, ms: 50 }] })], D, 0)).toBeNull(); // quiet only: none
   });
 
-  test("each read per MiB read, and the event follow's over the history follow's cold read", () => {
-    const reading = eventFollowReading({ ms: 3_000, bytesRead: 100 * MiB }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: null });
-    expect(reading.event).toEqual({ ms: 3_000, bytesRead: 100 * MiB, msPerMiB: 30 });
-    expect(reading.historyColdRead).toEqual({ readThroughMs: 9_900, bytesRead: 300 * MiB, msPerMiB: 33, invalid: null });
-    expect(reading.ratio).toBe(0.909);
+  const state = (at: number, s: string, id = D, agentId: string | null = null) => ({ appSessionId: id, agentId, state: s, at });
+  test("an open's times: from the last click before its read began to its first backfilling and its first following", () => {
+    const clicks = [{ address: 'a-disk', at: 1_000 }, { address: 'a-other', at: 1_900 }, { address: 'a-disk', at: 2_000 }, { address: 'a-disk', at: 9_000 }];
+    const states = [state(1_500, 'following', 'other'), state(2_100, 'backfilling', D, 'agent-1'), state(2_150, 'backfilling'), state(2_200, 'following', 'other'), state(5_150, 'following'), state(5_300, 'following')];
+    // a retried click: the one the read followed is the last before its backfilling
+    expect(openTiming(clicks, states, 'a-disk', D, 0)).toEqual({ clickAt: 2_000, clickToBackfillingMs: 150, clickToFollowingMs: 3_150 });
+    expect(openTiming(clicks, states, 'a-disk', D, 6_000)).toBeNull(); // nothing since a later moment
+    expect(openTiming(clicks, states.slice(0, 3), 'a-disk', D, 0)).toBeNull(); // not following yet
+    // a read begun before any click of its row is no open's
+    expect(() => openTiming([{ address: 'a-disk', at: 3_000 }], states, 'a-disk', D, 0)).toThrow('began before its tab was opened');
   });
 
-  test('the ratio is of the raw times and bytes, never of the rounded rates', () => {
-    // 2 ms and 1 ms over 3 MiB each: rates 0.667 and 0.333 as written, whose ratio would read 2.003
-    expect(eventFollowReading({ ms: 2, bytesRead: 3 * MiB }, { readThroughMs: 1, bytesRead: 3 * MiB, invalid: null })).toMatchObject({ event: { msPerMiB: 0.667 }, historyColdRead: { msPerMiB: 0.333 }, ratio: 2 });
-  });
-
-  test('a cold read marked invalid is shown with its rate, and no ratio is made against it', () => {
-    const invalid = eventFollowReading({ ms: 3_000, bytesRead: 100 * MiB }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: 'the switch back after the eviction was hit' });
-    expect(invalid.historyColdRead).toEqual({ readThroughMs: 9_900, bytesRead: 300 * MiB, msPerMiB: 33, invalid: 'the switch back after the eviction was hit' });
-    expect(invalid.ratio).toBeNull();
-  });
-
-  test('a side with no bytes read has no figure per MiB, and no ratio is made without both', () => {
-    const noBytes = eventFollowReading({ ms: 3_000, bytesRead: undefined }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: null });
-    expect(noBytes.event.msPerMiB).toBeNull();
-    expect(noBytes.ratio).toBeNull();
-    const coldUnread = eventFollowReading({ ms: 3_000, bytesRead: 100 * MiB }, { readThroughMs: 9_900, bytesRead: null, invalid: 'the seam dropped nothing' });
-    expect(coldUnread.historyColdRead).toEqual({ readThroughMs: 9_900, bytesRead: null, msPerMiB: null, invalid: 'the seam dropped nothing' });
-    expect(coldUnread.ratio).toBeNull();
-    expect(eventFollowReading({ ms: 3_000, bytesRead: 0 }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: null }).event.msPerMiB).toBeNull();
+  test('the opens summarised: each in ms and ms per MiB of its transcript, and the median of each', () => {
+    const opens = [
+      { transcriptBytes: 100 * MiB, clickToBackfillingMs: 40, clickToFollowingMs: 3_000, backfill: { ms: 2_900, bytesRead: 100 * MiB, pid: 41 } },
+      { transcriptBytes: 100 * MiB, clickToBackfillingMs: 50, clickToFollowingMs: 2_000, backfill: null },
+      { transcriptBytes: 50 * MiB, clickToBackfillingMs: 30, clickToFollowingMs: 2_500, backfill: { ms: 2_400, bytesRead: 50 * MiB, pid: 41 } },
+    ];
+    const figures = eventFollowFigures(opens);
+    expect(figures.opens.map((o) => o.msPerMiB)).toEqual([30, 20, 50]);
+    expect(figures.opens[0]).toEqual({ ...opens[0], msPerMiB: 30 });
+    expect(figures.median).toEqual({ clickToFollowingMs: 2_500, msPerMiB: 30, backfillMs: 2_650 });
+    expect(eventFollowFigures([]).median).toEqual({ clickToFollowingMs: null, msPerMiB: null, backfillMs: null });
   });
 });
 

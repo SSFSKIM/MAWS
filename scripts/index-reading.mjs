@@ -15,8 +15,9 @@
 //   the head's cold read (`coldRead`, IX-24): the eviction cycle's switch back, after the dormant index was dropped
 //   through the eviction seam and a quiet: until ready (`readThroughMs`, the fresh read) and the click to live, how and
 //   its cause, the bytes read, the bytes the eviction freed, the quiet, and why it is invalid if it is
-//   an event follow's first read beside the cold read (`eventFollow`, IX-31): a session read from disk and never started,
-//   its read's ms, bytes and ms per MiB, the cold read's ms per MiB, and the ratio of the two
+//   the event follow's first read (`eventFollow`, IX-31 as amended, the figure a head and master are compared by): sessions
+//   read from disk and never started, each opened in turn and timed in the page from the click to its first `following`;
+//   the median and its ms per MiB, and each open with its time to `backfilling` and the probe's `backfills.ms`
 //   each release's kept index report (releases[].kept)
 //   the session's newest-window reads outside the seam before the step (`newestWindowReads[]`: its tab opened while it was
 //   disk-only, as the launch was built), each with its time; one `complete` from the index or the cache is placement over
@@ -145,10 +146,11 @@ export function readingLines(reading) {
   const event = reading.eventFollow;
   if (event === null) out.push('eventFollow (IX-31): unread');
   else {
+    const ms = (v) => (v === null ? 'unread' : `${v} ms`);
     const perMiB = (v) => (v === null ? 'unread per MiB' : `${v.toFixed(3)} ms per MiB`);
-    const read = event.event.bytesRead === null ? 'bytes read unread' : `${size(event.event.bytesRead)} read`;
-    const cold = `the cold read's ${perMiB(event.historyColdRead.msPerMiB)}${event.historyColdRead.invalid === null ? '' : ` (invalid: ${event.historyColdRead.invalid})`}`;
-    out.push(`eventFollow (IX-31, a session read from disk, ${event.transcriptMiB} MiB): its first read ${event.event.ms} ms, ${read}, ${perMiB(event.event.msPerMiB)}; ${cold}; ratio ${event.ratio === null ? 'unread' : event.ratio.toFixed(3)} (pid ${event.pid}, begun ${Math.abs(event.sinceTabMs)} ms ${event.sinceTabMs < 0 ? 'before' : 'after'} its tab opened)`);
+    const { median } = event;
+    out.push(`eventFollow (IX-31, ${event.count} sessions read from disk, ${event.transcriptMiB} MiB each): from the click to following, median ${ms(median.clickToFollowingMs)}, ${perMiB(median.msPerMiB)} (backfills.ms median ${median.backfillMs ?? 'unread'})`);
+    event.opens.forEach((o, i) => out.push(`  open ${i + 1}: ${o.clickToFollowingMs} ms to following, ${perMiB(o.msPerMiB)}; ${o.clickToBackfillingMs} ms to backfilling; backfills.ms ${o.backfill === null ? 'unread' : `${o.backfill.ms} (pid ${o.backfill.pid})`}`));
   }
   for (const { cycle, kept } of reading.kept) out.push(`  release, cycle ${cycle}: ${kept === null ? 'no index' : `kept ${size(indexBytes(kept.bytes))} (${kept.rows} rows, ${kept.occurrences} occurrences, ${kept.lost} lost), ${kept.dormant ? 'dormant' : 'stopped'}`}`);
   for (const note of reading.notes) out.push(`note: ${note}`);

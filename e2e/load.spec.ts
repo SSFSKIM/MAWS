@@ -159,11 +159,11 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     expect.soft(disk.olderPages, 'the session read from disk answered an older page').toBeGreaterThan(0);
     expect.soft(disk.shadow[0], 'the session read from disk: its first older page was compared in shadow and matched').toBe('match');
     // IX-31's step, proven here before load-diag's measured run depends on it: a session read from disk in a folder of its
-    // own, its tab opened, and its event follow's first read recorded (timing recorded, not bounded)
+    // own, its tab opened and timed in the page to its following, then closed (timing recorded, not bounded)
     const eventFollow = shadow!.eventFollow;
     console.log(`load-counts: shadow eventFollow ${JSON.stringify(eventFollow)}`);
     expect.soft('error' in eventFollow ? eventFollow.error : null, "IX-31's step opened the disk session and recorded its event follow's first read").toBeNull();
-    if (!('error' in eventFollow)) expect.soft(eventFollow.event.msPerMiB, "IX-31's event follow read bytes, so it has a figure per MiB").not.toBeNull();
+    if (!('error' in eventFollow)) expect.soft(eventFollow.median.clickToFollowingMs, "IX-31's open was timed in the page, from its click to its following").not.toBeNull();
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);

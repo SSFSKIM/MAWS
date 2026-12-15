@@ -60,9 +60,10 @@
 //               cycle (`eviction`, IX-24) drops the released session's dormant index through the eviction seam (the
 //               budget's own path), waits EVICTION_QUIET_MS with nothing asked, and switches back: a rebuild caused by
 //               eviction, the head's cold read, written apart as `coldRead` and never counted as an ordinary switch.
-//               Last (IX-31, `eventFollow`): a session read from disk and never started, its 100 MiB transcript written
-//               only then in a folder of its own, and its event-delivering follow's first read beside the cold read, each
-//               in ms per MiB read (e2e:load-counts' shadow launch runs the same step on a 20 MiB one, to prove the path);
+//               Last (IX-31 as amended, `eventFollow`): three sessions read from disk and never started, their 100 MiB
+//               transcripts written only then, each in a folder of its own, each opened in turn and timed in the page from
+//               the ⌘-click to its first `fs.followState` `following`, the figure a head and master are compared by, with
+//               the median of three (e2e:load-counts' shadow launch runs the same step once on 20 MiB, to prove the path);
 //               the file is written before that step and again after it, and a run that records no such read fails.
 //               `node scripts/index-reading.mjs followRelease.json` prints that reading
 //   memory      MAWS #1048, whether mawsd and the engine host give physical memory back (test/support/load-memory.ts):
@@ -100,7 +101,7 @@ import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
 import type { LoadPages } from './load-pages';
-import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ_TRANSCRIPT, RETENTION, buildLoad, engineIdOf, eventFollowStep, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
+import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ, RETENTION, buildLoad, engineIdOf, eventFollowStep, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
 import { probeLines, resetCheckout } from './load-scratch';
 import { menu } from './menu';
 import { mainTabById } from './shell';
@@ -561,7 +562,6 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   // contended) apart from the step's own, which it waited on with nothing else asked of the host
   const throughs = readThroughs(lines, longest.id, stepFrom - SEC);
   const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome, bytesRead: r.bytesRead ?? null, from: r.from ?? null, waited: r.waited ?? null });
-  const cold = perSwitch.find((s) => s.kind === 'eviction')!;
   const body = {
     unit: 'ms; MiB; index reports in bytes',
     session: 'resumed, 300 MiB transcript, live',
@@ -590,18 +590,21 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     // IX-24: the head's cold read, from the eviction cycle: the switch back after the dormant index was dropped (by the
     // budget's own path) and EVICTION_QUIET_MS of quiet; `readThroughMs` until the fresh read was through, and the click
     // to live; U-2's figure against master's ordinary switch back in the same span. Never pooled with `ordinary`
-    coldRead: { figure: 'the head’s cold read (IX-24): the switch back after the eviction seam dropped the dormant index, after quiet', cycle: cold.cycle, readThroughMs: cold.readThroughMs, clickToLiveMs: cold.clickToLiveMs, how: cold.how, cause: cold.cause, bytesRead: cold.bytesRead, evictedBytes: eviction?.bytes ?? null, quietMs: eviction?.quietMs ?? null, invalid: cold.invalid },
+    coldRead: (() => {
+      const cold = perSwitch.find((s) => s.kind === 'eviction')!;
+      return { figure: 'the head’s cold read (IX-24): the switch back after the eviction seam dropped the dormant index, after quiet', cycle: cold.cycle, readThroughMs: cold.readThroughMs, clickToLiveMs: cold.clickToLiveMs, how: cold.how, cause: cold.cause, bytesRead: cold.bytesRead, evictedBytes: eviction?.bytes ?? null, quietMs: eviction?.quietMs ?? null, invalid: cold.invalid };
+    })(),
     footprint: { role: 'engine-host', cycle: 1, afterMs: 30 * SEC, ...footprint! },
     owners: { cycle: 2, before: ownersSide(ownersBefore!), after: ownersSide(ownersAfter!), invalid: ownersInvalid },
   };
   // written before IX-31's step, every reading above taken from the lines before it, so a failed step loses none of them
   write('followRelease', body);
 
-  // IX-31: an event-delivering follow's first read, beside the cold read above, each per MiB read. Last, so it disturbs no
-  // reading above: a session read from disk, its 100 MiB transcript written only now in a folder of its own, discovered,
-  // EVICTION_QUIET_MS with nothing asked (the cold read's quiet), then its tab opened and never started. A run that
-  // records no such read fails (load-scene.ts eventFollowStep)
-  write('followRelease', { ...body, eventFollow: await eventFollowStep(scene, EVENT_READ_TRANSCRIPT, EVICTION_QUIET_MS, cold) });
+  // IX-31 (as amended): an event-delivering follow's first read, the figure compared head against master. Last, so it
+  // disturbs no reading above: three sessions read from disk, their 100 MiB transcripts written only now, each in a folder
+  // of its own; each opened in turn after EVICTION_QUIET_MS with nothing asked, timed in the page from the click to its
+  // `following`, and closed. A run that records no such read fails (load-scene.ts eventFollowStep)
+  write('followRelease', { ...body, eventFollow: await eventFollowStep(scene, { ...EVENT_READ, quietMs: EVICTION_QUIET_MS }) });
 }
 
 export async function runDiagnostics(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; out: string; driver: string }): Promise<void> {

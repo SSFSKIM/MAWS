@@ -177,24 +177,53 @@ function backfillAfter(lines: readonly ReleaseLine[], session: string, since: nu
   return found === undefined ? null : { ...found.entry, pid: found.pid };
 }
 
-const MIB_BYTES = 1_048_576;
-const rate = (ms: number, bytes: number | null | undefined) => (bytes == null || bytes <= 0 ? null : ms / (bytes / MIB_BYTES));
-const rounded = (v: number | null) => (v === null ? null : Math.round(v * 1_000) / 1_000);
+/** A ⌘-click on a session's sidebar row, recorded in the page (load-scene.ts eventFollowStep): its row's address and time. */
+export interface RowClick {
+  address: string;
+  at: number;
+}
+/** An `fs.followState` the page received, with the time it received it. */
+export interface StateSeen {
+  appSessionId: string;
+  agentId: string | null;
+  state: string;
+  at: number;
+}
 
 /**
- * IX-31's reading, within one run: an event-delivering follow's first read and, beside it, the history follow's cold read
- * (IX-24's `coldRead`), each in ms per MiB read, and the event follow's over the history's, made from the raw times and
- * bytes and rounded only as written. A side with no bytes read (a host that wrote none, an invalid cold read that read
- * none) has no figure per MiB; the ratio needs both, and none is made against a cold read marked invalid. It holds no
- * verdict: the rule (at most 10% over) is the spec's author's to read.
+ * IX-31 (as amended): one open of a session read from disk, timed in the page, the same on a head and on master (both send
+ * the first window before the `following` that says so, K-19). From the click that opened it (the last click of its row
+ * before its first `backfilling` at or after `since`: a retried click is the one the read followed) to that `backfilling`
+ * and to its first `following`; the session's own follow only (`agentId` null). Null until it is following; throws when
+ * its read began with no click of its row before it, which is no open's.
  */
-export function eventFollowReading(event: { ms: number; bytesRead?: number | null }, cold: { readThroughMs: number; bytesRead: number | null; invalid: string | null }) {
-  const eventRate = rate(event.ms, event.bytesRead);
-  const coldRate = rate(cold.readThroughMs, cold.bytesRead);
+export function openTiming(clicks: readonly RowClick[], states: readonly StateSeen[], address: string, appSessionId: string, since: number): { clickAt: number; clickToBackfillingMs: number; clickToFollowingMs: number } | null {
+  const own = states.filter((s) => s.appSessionId === appSessionId && s.agentId === null && s.at >= since);
+  const backfilling = own.find((s) => s.state === 'backfilling');
+  if (backfilling === undefined) return null;
+  const following = own.find((s) => s.state === 'following' && s.at >= backfilling.at);
+  if (following === undefined) return null;
+  const click = clicks.filter((c) => c.address === address && c.at >= since && c.at <= backfilling.at).at(-1);
+  if (click === undefined) throw new Error(`IX-31: the read of ${appSessionId} began before its tab was opened`);
+  return { clickAt: click.at, clickToBackfillingMs: backfilling.at - click.at, clickToFollowingMs: following.at - click.at };
+}
+
+const MIB_BYTES = 1_048_576;
+
+/**
+ * IX-31's figures over the opens: each open's time to `following` per MiB of its transcript (the bytes written, the same
+ * file on both builds), and the medians of the time, of that rate and of the probe's read-through (`backfills.ms`, a
+ * diagnostic: on a head whose first window is read from its rows it ends before that read, so it is no figure).
+ */
+export function eventFollowFigures<O extends { transcriptBytes: number; clickToFollowingMs: number; backfill: { ms: number } | null }>(opens: readonly O[]) {
+  const each = opens.map((o) => ({ ...o, msPerMiB: Math.round((o.clickToFollowingMs / (o.transcriptBytes / MIB_BYTES)) * 1_000) / 1_000 }));
   return {
-    event: { ms: event.ms, bytesRead: event.bytesRead ?? null, msPerMiB: rounded(eventRate) },
-    historyColdRead: { readThroughMs: cold.readThroughMs, bytesRead: cold.bytesRead, msPerMiB: rounded(coldRate), invalid: cold.invalid },
-    ratio: eventRate === null || coldRate === null || coldRate === 0 || cold.invalid !== null ? null : rounded(eventRate / coldRate),
+    opens: each,
+    median: {
+      clickToFollowingMs: median(each.map((o) => o.clickToFollowingMs)),
+      msPerMiB: median(each.map((o) => o.msPerMiB)),
+      backfillMs: median(each.flatMap((o) => (o.backfill === null ? [] : [o.backfill.ms]))),
+    },
   };
 }
 
