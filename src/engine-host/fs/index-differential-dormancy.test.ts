@@ -5,10 +5,12 @@
 // its wake is index-dormancy.test.ts's, through the service. Synthetic content only.
 import { describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
-import { compared, coverIndexSources, joinLines, LONG_WINDOW, TestReader, until, withAndWithoutCache } from '../../../test/support/index-differential';
+import { changedRow, compared, coverIndexSources, joinLines, LONG_WINDOW, TestReader, until, withAndWithoutCache } from '../../../test/support/index-differential';
 import { shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
+import { oracleFollow } from '../../../test/support/oracle-follow';
 import { Follow, QuietFollow, SNAPSHOT_WAIT_MS } from './follow';
+import { FollowLog } from './follow-log';
 import { PageCache } from './page-cache';
 import { PAGE_CACHE_BYTES } from './service';
 
@@ -676,27 +678,37 @@ describe("an answer asked while the newest window's priming runs is cut when it 
   });
 
   // M4 (the review's finding 3; §6's Order as amended 2026-12-14): a reload during the wait keeps the answer's cut, which
-  // is answered against the rows the reload left, what it lost left out
-  it('a reload during the wait keeps its cut, answered against the rows the reload left', async () => {
+  // is answered against the rows the reload left under B-9's rule for the lost: the oracle's log cut at the same count,
+  // what the reload lost left out (the review wave 2: a window that lost an occurrence, as well as a shrunk file)
+  it.each([
+    ['the file shrunk below the window', () => head(16)],
+    ['a row inside the window rewritten under its own uuid', () => changedRow(head(30), 'a30', 'reply 30', 'REPLY 30')],
+  ])('a reload during the wait keeps its cut, answered against the rows the reload left: %s', async (_name, after) => {
     const { reader, follow } = await primingHeld('app-cut-reload');
+    const oracle = oracleFollow({ appSessionId: 'app-cut-reload-oracle' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, quiet: true, window: LONG_WINDOW, reader: new TestReader(head(30)) });
     try {
+      await oracle.started;
+      const index = follow.transcriptIndex!;
+      const cut = index.occurrences;
       const page = follow.snapshot();
-      reader.inner.replace(head(16)); // shrunk: the poke reloads
+      reader.inner.replace(after()); // another inode: the poke reloads
       await follow.poke();
       await until(() => !(follow as unknown as { follower: { reloading: boolean } }).follower.reloading);
       reader.release();
       const answered = await page;
-      expect(answered.complete).toBe(true);
-      expect(answered.events.length).toBeGreaterThan(0);
-      const index = follow.transcriptIndex!;
+      // the window the answer was placed over lost occurrences in the reload, and none of them is in it
+      const first = index.position(answered.events[0]!.id)!;
+      expect(Array.from({ length: cut - first }, (_, i) => first + i).some((p) => index.lostAt(p))).toBe(true);
       expect(answered.events.every((event) => !index.lostAt(index.position(event.id)!))).toBe(true);
-      // the cut taken when it was asked: what the reload delivered after (its retraction of the rows it lost) is not in it
-      const now = await follow.snapshot();
-      expect(JSON.stringify(now.events.slice(0, answered.events.length))).toBe(JSON.stringify(answered.events));
-      expect(now.events.slice(answered.events.length).map((event) => event.kind)).toEqual(['boundary.retraction']);
+      // the oracle's log at the same cut, under the rule for the lost
+      const log = new FollowLog(LONG_WINDOW, LONG_SESSION);
+      log.push(oracle.log.slice(0, cut));
+      expect(JSON.stringify(answered)).toBe(JSON.stringify(log.answer({}, cut, true, index)));
+      expect(answered.complete).toBe(true);
     } finally {
       reader.release();
       follow.stop();
+      oracle.stop();
     }
   });
 });

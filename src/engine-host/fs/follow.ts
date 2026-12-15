@@ -27,7 +27,7 @@ import { FollowIndex, type IndexedFollow, type PinBudget } from './follow-index'
 import { FollowLog } from './follow-log';
 import { outcomeOf, readKind, Shadow, type Outcome, type Sent, type ShadowMode, type ShadowOutcome } from './follow-shadow';
 import { agentSliceOf, messageOf, notThrough, SEAM_READING, type HistoryPage, type HistoryRequest } from './history-answer';
-import { NOT_READY, RowReadError, type ReadStats } from './index-pages';
+import { NOT_READY, RowReadError, type AnswerReading, type ReadStats } from './index-pages';
 import type { PageCache } from './page-cache';
 import { UuidKeys } from './row-columns';
 import { isMissing } from './sidecars';
@@ -305,35 +305,59 @@ export class Follow {
     indexed.prime((run) => this.answering(indexed, run));
   }
 
-  // The first window read from its rows, at the count its `following` came at, and sent with what waited behind it. A read
-  // that fails (the file refused it, or the rows failed their check, B-8, which has the follower reload) is read again
-  // once the follower's queued work is through and after a wait that grows to WINDOW_RETRY_MAX_MS, until it is read or the
-  // follow stops: no send goes before it, and a follow stopped first sends its `stopped` and none of what waited, as one
-  // stopped during its first read. A reload since keeps the positions below that count (B-9), what it lost left out, as in
-  // every answer after a reload. An index let go meanwhile has its follow read again (IX-18), whose stop does the same.
+  // The first window read from its rows, at the count its `following` came at, and sent with what waited behind it (§5 as
+  // amended). A read that fails (the file refused it, or the rows failed their check, B-8, which has the follower reload)
+  // is read again once the follower's queued work is through and after a wait from WINDOW_RETRY_MS doubling to
+  // WINDOW_RETRY_MAX_MS, logged once and counted (`fs.index.window.retry`); no send goes before it. Two exits bound it: a
+  // failure at an epoch a reload has reached since the first failure is the same window failing on two readings of the
+  // file, an index fault, which takes IX-18's path (`fs.index.window.fault`); and a sync that finds the file gone ends the
+  // first read as the oracle ends one whose file is gone: what waited goes out, with no window
+  // (`fs.index.window.absent`). A follow stopped first sends its `stopped` and none of what waited, as one stopped during
+  // its first read. A reload since keeps the positions below the count (B-9), what it lost left out.
   private async readWindow(indexed: FollowIndex, cut: number): Promise<void> {
     let wait = WINDOW_RETRY_MS;
-    let told = false;
+    let failedAt: number | null = null; // the epoch the first failure came at
     for (;;) {
       const page = await this.answering(indexed, () => indexed.window(cut));
       if (this.stopped || this.held === null || this.indexed !== indexed) return;
       if (page !== NOT_READY) {
-        const held = this.held;
-        this.held = null;
-        for (const events of batches(page.events)) this.indexSend(this.batch(events));
-        for (const sent of held) this.indexSend(sent);
+        this.flushHeld(page.events);
         indexed.prime((run) => this.answering(indexed, run));
         return;
       }
+      const epoch = this.follower.epoch;
+      if (failedAt !== null && epoch !== failedAt) {
+        count('fs.index.window.fault');
+        try {
+          this.letGo(indexed, new Error('the first window failed on two readings of the file'), 'answer');
+        } catch (error) {
+          this.shadowFailure ??= error; // the check on in a test: thrown by the next answer
+        }
+        return;
+      }
+      if (failedAt === null) console.error('[fs] transcript index: a first window could not be read; its sends wait until it is');
+      failedAt ??= epoch;
       count('fs.index.window.retry');
-      if (!told) console.error('[fs] transcript index: a first window could not be read; its sends wait until it is');
-      told = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.all([this.follower.settled(), new Promise((resolve) => (timer = setTimeout(resolve, wait)))]);
       clearTimeout(timer);
       wait = Math.min(wait * 2, WINDOW_RETRY_MAX_MS);
-      if (this.stopped || this.held === null) return;
+      if (this.stopped || this.held === null || this.indexed !== indexed) return;
+      if (this.follower.absent) {
+        count('fs.index.window.absent');
+        console.error('[fs] transcript index: a first window not sent: its file is gone');
+        this.flushHeld([]);
+        return;
+      }
     }
+  }
+
+  // The first window's batches, then every send that waited behind it, in order
+  private flushHeld(window: readonly SessionEvent[]): void {
+    const held = this.held ?? [];
+    this.held = null;
+    for (const events of batches(window)) this.indexSend(this.batch(events));
+    for (const sent of held) this.indexSend(sent);
   }
 
   private batch(events: SessionEvent[]): Sent {
@@ -560,19 +584,20 @@ export class Follow {
     if (indexed === null || !this.backfilled || this.follower.reloading) return notThrough(request.before ?? null);
     const count = indexed.index.occurrences;
     const complete = this.phase === 'following';
-    const epoch = this.follower.epoch;
-    const priming = indexed.primingFor(request, count, epoch);
+    // the reading the cut is placed against, and its one retry (§6), shared by every ask of this answer below
+    const reading: AnswerReading = { epoch: this.follower.epoch, moved: false };
+    const priming = indexed.primingFor(request, count, reading.epoch);
     if (priming !== null) await this.primed(indexed, priming);
     for (;;) {
       if (this.stopped || this.indexed !== indexed) return notThrough(request.before ?? null);
-      const reading = this.follower.epoch;
-      const page = await this.answering(indexed, () => indexed.answer(request, count, complete, stats));
+      const page = await this.answering(indexed, () => indexed.answer(request, count, complete, stats, reading));
       // a follow stopped meanwhile (a rebind, a release, an unfollow), or whose index was let go, holds none of what was
       // read: the page is another follow's history now, and answered as a stopped follow answers (the panel's gap-sweep#1)
       if (this.stopped || this.indexed !== indexed) return notThrough(request.before ?? null);
-      if (page === NOT_READY && this.reloadUnder(until)) {
+      if (page === NOT_READY && !reading.moved && this.reloadUnder(until)) {
         await this.reloadEnded(until);
-        if (!this.follower.reloading && this.follower.epoch !== reading) continue; // the reload is through: the same cut, against its rows
+        // the reload is through: the same cut, against its rows, as the answer's one retry; a second move is not ready
+        if (!this.follower.reloading && this.follower.epoch !== reading.epoch) continue;
       }
       if (info) {
         info.bytesRead = stats.bytesRead;
@@ -701,16 +726,16 @@ export class Follow {
     const indexed = this.indexed;
     if (indexed === null) return shadow.lost(what); // let go by IX-18
     let answered: Outcome<HistoryPage | typeof NOT_READY>;
+    const reading: AnswerReading = { epoch: this.follower.epoch, moved: false }; // one retry, as `indexAnswer`'s
     for (;;) {
-      const reading = this.follower.epoch;
       try {
-        answered = { value: backfilled ? await indexed.answer(request, cut, complete) : notThrough(request.before ?? null) };
+        answered = { value: backfilled ? await indexed.answer(request, cut, complete, undefined, reading) : notThrough(request.before ?? null) };
       } catch (error) {
         answered = error instanceof RowReadError ? { value: NOT_READY } : { refused: error }; // the file refused the read: not ready, as an answer would be
       }
-      if (this.stopped || !('value' in answered) || answered.value !== NOT_READY || !this.reloadUnder(until)) break;
+      if (this.stopped || !('value' in answered) || answered.value !== NOT_READY || reading.moved || !this.reloadUnder(until)) break;
       await this.reloadEnded(until);
-      if (this.stopped || this.follower.reloading || this.follower.epoch === reading) break;
+      if (this.stopped || this.follower.reloading || this.follower.epoch === reading.epoch) break;
     }
     if (this.stopped) return 'skip'; // the log is let go: nothing to compare with
     if ('value' in answered && answered.value === NOT_READY) return shadow.notReady();

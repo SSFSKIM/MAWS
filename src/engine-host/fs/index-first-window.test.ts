@@ -102,6 +102,19 @@ describe('the first window is sent from the pin, with no read, before its `follo
     }
   });
 
+  it('a pin is charged by what it holds (IX-30 as amended): rows far larger than their events are not refused a pin', async () => {
+    const counts = collectCounts();
+    const budget = new PinBudget(3 * LONG_WINDOW.hard); // far under the rows' bytes, over the window's events
+    const reader = new OnceReader(OVERSIZED);
+    const { subject, oracle, ours, theirs } = twins(reader, OVERSIZED, LONG_WINDOW, { pins: budget });
+    await Promise.all([subject.started, oracle.started]);
+    expect(counts()['fs.index.pin.refused']).toBeUndefined();
+    expect(shown(ours)).toEqual(shown(theirs)); // sent at the call, from the pin
+    expect(reader.refused).toBe(0);
+    subject.stop();
+    oracle.stop();
+  });
+
   it('a stop at once after the first read sends what the oracle sends: the window, `following`, `stopped`', async () => {
     const { subject, oracle, ours, theirs } = twins(new MemoryFileReader(WITH_CRON), WITH_CRON, LONG_WINDOW, { cache: new PageCache(64 * 1024 * 1024) });
     await Promise.all([subject.started, oracle.started]);
@@ -137,17 +150,20 @@ describe('the first window is sent from the pin, with no read, before its `follo
 
 describe('a first read refused a pin, or ended without `following`, reads its window when placed (IX-30)', () => {
   it('many first reads at once: the pins together stay within the budget, and every window goes out before its `following`', async () => {
+    let pairs: Array<ReturnType<typeof twins>> = [];
+    let mostOne = 0; // the most one follow's pin held at any take
     class Watched extends PinBudget {
       most = 0;
       override take(bytes: number): boolean {
         const taken = super.take(bytes);
         this.most = Math.max(this.most, this.bytes);
+        for (const { subject } of pairs) mostOne = Math.max(mostOne, pinOf(subject)?.pinnedBytes ?? 0);
         return taken;
       }
     }
     const budget = new Watched(600 * 1024);
     const counts = collectCounts();
-    const pairs = Array.from({ length: 6 }, () => twins(new MemoryFileReader(LARGE), LARGE, BIG_WINDOW, { pins: budget }));
+    pairs = Array.from({ length: 6 }, () => twins(new MemoryFileReader(LARGE), LARGE, BIG_WINDOW, { pins: budget }));
     await Promise.all(pairs.flatMap(({ subject, oracle }) => [subject.started, oracle.started]));
     for (const { ours, theirs } of pairs) {
       await expect.poll(() => ours.length, { timeout: 5_000, interval: 2 }).toBe(theirs.length);
@@ -156,6 +172,9 @@ describe('a first read refused a pin, or ended without `following`, reads its wi
     }
     const counted = counts();
     expect(budget.most).toBeLessThanOrEqual(budget.capBytes);
+    // one pin: at most the hard budget and the event that crosses it (each event of this transcript under 2 KB of JSON)
+    expect(mostOne).toBeGreaterThan(BIG_WINDOW.hard);
+    expect(mostOne).toBeLessThanOrEqual(BIG_WINDOW.hard + 2048);
     expect(counted['fs.index.pin.refused']?.n ?? 0).toBeGreaterThan(0);
     expect(counted['fs.index.pin.peak']?.n).toBe(budget.peak);
     expect(budget.bytes).toBe(0); // every pin given back
@@ -212,14 +231,63 @@ describe('a first read refused a pin, or ended without `following`, reads its wi
   });
 });
 
-// A file whose reads, by their number, are refused (`fails`) or answered by another file (`cuts`)
+describe("a failed first-window read's two exits (§5 as amended)", () => {
+  it('the same window failing on two readings of the file is an index fault: IX-18, counted and logged once', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const counts = collectCounts();
+    const lost = vi.fn();
+    const reader = new PlannedReader(WITH_CRON, { cutWhen: (offset) => offset > 0 }); // every read of a row after the first read's
+    const { subject, oracle, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onIndexLost: lost });
+    try {
+      await Promise.all([subject.started, oracle.started]);
+      await expect.poll(() => lost.mock.calls.length, { timeout: 5_000, interval: 5 }).toBe(1);
+      expect(subject.transcriptIndex).toBeNull(); // let go, for its owner to read it again
+      const counted = counts();
+      expect(counted['fs.index.window.fault']?.n).toBe(1);
+      expect(counted['fs.index.dropped']?.n).toBe(1);
+      expect(errors.mock.calls).toEqual([['[fs] transcript index: a first window could not be read; its sends wait until it is'], ['[fs] transcript index let go answering: Error']]);
+      expect(followingAt(ours)).toBe(-1); // nothing sent ahead of the window: the owner's stop drops it
+    } finally {
+      subject.stop();
+      oracle.stop();
+      errors.mockRestore();
+    }
+  });
+
+  it('a sync that finds the file gone ends the first read as the oracle ends one whose file is gone: no window, `following`', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const counts = collectCounts();
+    // the file gone as the window is read: the read fails its check, and the sync that asks for finds no file
+    const reader: PlannedReader = new PlannedReader(WITH_CRON, { cutWhen: (offset) => offset > 0 && (reader.inner.remove(), true) });
+    const { subject, oracle, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0) });
+    try {
+      await Promise.all([subject.started, oracle.started]);
+      await expect.poll(() => followingAt(ours), { timeout: 5_000, interval: 5 }).toBeGreaterThan(0);
+      // the oracle whose file is gone at its first read: `backfilling`, then `following`, and no batch
+      const gone = recorder();
+      const absent = oracleFollow({ appSessionId: 'app-first' as AppSessionId, agent: null, emit: gone.emit, reader: new MemoryFileReader(Buffer.alloc(0), { exists: false }), sessionId: SESSION, window: LONG_WINDOW });
+      await absent.started;
+      const kinds = (sent: readonly Sent[]) => sent.map((s) => (s.name === 'fs.followState' ? (JSON.parse(s.text) as { state: string }).state : 'batch'));
+      expect(kinds(ours)).toEqual(kinds(gone.sent));
+      expect(counts()['fs.index.window.absent']?.n).toBe(1);
+      expect(errors.mock.calls.at(-1)).toEqual(['[fs] transcript index: a first window not sent: its file is gone']);
+      absent.stop();
+    } finally {
+      subject.stop();
+      oracle.stop();
+      errors.mockRestore();
+    }
+  });
+});
+
+// A file whose reads, by their number, are refused (`fails`) or answered by another file (`cuts`, `cutWhen`)
 class PlannedReader implements FileReader {
   readonly inner: MemoryFileReader;
   private reads = 0;
 
   constructor(
     bytes: Buffer,
-    private readonly plan: { fails?: readonly number[]; cuts?: readonly number[] },
+    private readonly plan: { fails?: readonly number[]; cuts?: readonly number[]; cutWhen?: (offset: number) => boolean },
   ) {
     this.inner = new MemoryFileReader(bytes);
   }
@@ -235,7 +303,7 @@ class PlannedReader implements FileReader {
   async read(offset: number, length: number): Promise<Buffer> {
     const n = (this.reads += 1);
     if (this.plan.fails?.includes(n)) throw Object.assign(new Error('EIO: refused'), { code: 'EIO' });
-    if (this.plan.cuts?.includes(n)) return Buffer.alloc(0);
+    if (this.plan.cuts?.includes(n) || (n > 1 && this.plan.cutWhen?.(offset))) return Buffer.alloc(0);
     return this.inner.read(offset, length);
   }
 }
@@ -256,6 +324,40 @@ describe("§6's Order: an answer is cut at the call", () => {
     expect(want!.events.some((event) => event.kind === 'workflow.progress')).toBe(false);
     subject.stop();
     oracle.stop();
+  });
+
+  // the re-review's finding 4: the answer's one retry (§6) is shared by the follow's ask again after a reload (IX-27), so a
+  // read cut short by one reload and then by another is not ready, not answered at a third reading
+  it('a read cut short by a reload, then by a second on its one retry, is not ready', async () => {
+    const reader = new TestReader(WITH_CRON);
+    const follow = new Follow({ appSessionId: 'app-two-reloads' as AppSessionId, agent: null, emit: () => true, index: true, reader, sessionId: SESSION, window: LONG_WINDOW, quiet: true });
+    try {
+      await follow.started;
+      const newest = await follow.snapshot();
+      const reloading = () => (follow as unknown as { follower: { reloading: boolean } }).follower.reloading;
+      reader.hold(); // every read from now waits until it is let go, one at a time
+      const page = follow.snapshot({ before: newest.earlier! });
+      await until(() => reader.waiting === 1); // the page's rows
+      reader.inner.replace(WITH_CRON); // another inode: reload A
+      const a = follow.poke();
+      await until(() => reader.waiting === 2 && reloading());
+      reader.releaseOne(); // the page's read returns while A runs: not ready, and the follow waits for A
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      reader.releaseOne(); // A's read: A is through
+      await a;
+      await until(() => reader.waiting === 1); // the one retry, against A's rows
+      reader.inner.replace(WITH_CRON); // reload B
+      const b = follow.poke();
+      await until(() => reader.waiting === 2 && reloading());
+      reader.releaseOne(); // the retry's read returns while B runs
+      reader.releaseOne(); // B's read: B is through, well within the wait
+      await b;
+      reader.release(); // and nothing held from now: a third reading would be answered
+      expect(await page).toMatchObject({ events: [], complete: false, earlier: newest.earlier }); // B-12's not-ready page
+    } finally {
+      reader.release();
+      follow.stop();
+    }
   });
 
   it('under the shadow check: the two cut at the call, compared alike', async () => {

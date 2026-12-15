@@ -64,10 +64,17 @@ export class RowReadError extends Error {
 // An answer's rows moved under it (a reload swapped them): it is placed again against the new ones
 const MOVED = Symbol('moved');
 
-// The reading of the rows an answer is placed against: its epoch, and whether it has moved once already
-interface Reading {
+/**
+ * The reading of the rows an answer is placed against (§6's Order): its epoch, and whether it has moved once already, the
+ * one retry. A caller that asks the same answer again (a follow waiting out a reload begun under its read, IX-27) passes
+ * the same one, so the retry is shared and a second move is not ready.
+ */
+export interface AnswerReading {
   epoch: number;
   moved: boolean;
+}
+
+interface Reading extends AnswerReading {
   count: number; // the occurrences the answer is cut at
   wanted: number; // the bytes of the rows the answer has asked to read
   gaps: number; // and of what lay between them that its reads took too (`readRows`)
@@ -104,7 +111,7 @@ export class IndexPages {
    * The answer to `request` over the first `count` occurrences, or NOT_READY. Its first placement runs before this
    * returns, so the lookups it makes answer as the index stood when the request was taken.
    */
-  answer(request: HistoryRequest, count: number, options: IndexAnswerOptions, stats: ReadStats = { bytesRead: 0 }): Promise<HistoryPage | NotReady> {
+  answer(request: HistoryRequest, count: number, options: IndexAnswerOptions, stats: ReadStats = { bytesRead: 0 }, shared?: AnswerReading): Promise<HistoryPage | NotReady> {
     if (!options.backfilled) return Promise.resolve(notThrough(request.before ?? null));
     if (this.source.reloading()) return Promise.resolve(NOT_READY);
     const view = this.view(count, undefined, options.crons !== false);
@@ -126,7 +133,8 @@ export class IndexPages {
     // The rows' reading the answer is placed against (§6): a reload that swaps them during the answer (a read of the old
     // file that still passed B-8, or one that failed on the new rows) moves the epoch and the lost set with it, so the
     // answer is placed again at the same count against the rows as they are then, once; a second move is not ready
-    const reading: Reading = { epoch: this.source.epoch(), moved: false, count, wanted: 0, gaps: 0 };
+    const token = shared ?? { epoch: this.source.epoch(), moved: false };
+    const reading: Reading = Object.assign(token, { count, wanted: 0, gaps: 0 });
     return (async () => {
       for (let placed = first; ; placed = place(request)) {
         const page = await this.realise(request, placed, place, count, options, memo, stats, reading);

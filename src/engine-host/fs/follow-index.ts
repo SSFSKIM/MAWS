@@ -8,7 +8,7 @@ import type { EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { count } from '@shared/perf/counters';
 import type { ChainFollower, DeliveryOrigin, FileReader } from './chain-follower';
 import { SEAM, type HistoryPage, type HistoryRequest } from './history-answer';
-import { IndexPages, NOT_READY, type IndexSource, type NotReady, type ReadStats } from './index-pages';
+import { IndexPages, NOT_READY, type AnswerReading, type IndexSource, type NotReady, type ReadStats } from './index-pages';
 import type { PageCache } from './page-cache';
 import type { IndexReport, TranscriptIndex } from './transcript-index';
 
@@ -25,8 +25,10 @@ export interface IndexedFollow {
 
 /**
  * IX-30: the bytes the first windows' pins hold together, shared by every follow of a service and kept outside the page
- * cache's cap. A pin counts its rows' bytes (each row once, an event with no row by its form's), as the cache's charge
- * does. Past the budget a first read pins nothing (`take` refuses), and its window is read from its rows when placed.
+ * cache's cap. A pin is charged by `jsonFloor`, the same bound on each event's JSON it rolls by (IX-30 as amended), so
+ * the budget counts what the pins hold and one pin holds at most the hard budget and the event that crosses it: a size,
+ * not a heap bound. Past the budget a first read pins nothing (`take` refuses), and its window is read from its rows
+ * when placed.
  * The probe carries the bytes held now (the engine host's `pinned` line field), their peak (`fs.index.pin.peak`, counted
  * by each rise, so its count is the peak since the probe was armed) and the first reads refused (`fs.index.pin.refused`).
  */
@@ -68,13 +70,9 @@ export class PinBudget {
 interface Pin {
   events: Array<SessionEvent | undefined>;
   floors: number[];
-  charges: number[]; // the bytes each holds of the budget: its row's, on the first of the row's events kept
-  rows: Array<MessageUuid | null>;
   start: number; // the position of `events[0]`
   head: number; // the first kept (`events` before it are let go)
-  floor: number; // the kept events' floors
-  charged: number; // the kept events' charges
-  lastRow: MessageUuid | null;
+  floor: number; // the kept events' floors: what the pin holds of the budget
 }
 
 // A window's event the pin does not hold (`firstWindow`)
@@ -102,7 +100,7 @@ export class FollowIndex {
   ) {
     this.cacheId = cache?.newFollow() ?? 0;
     this.pins = pins;
-    this.pin = pins ? { events: [], floors: [], charges: [], rows: [], start: 0, head: 0, floor: 0, charged: 0, lastRow: null } : null;
+    this.pin = pins ? { events: [], floors: [], start: 0, head: 0, floor: 0 } : null;
   }
 
   /** One delivered event into the index, and into the pin or the cache (§5). */
@@ -111,7 +109,7 @@ export class FollowIndex {
     index.add(event, origin);
     const p = index.occurrences - 1;
     if (!this.follow.backfilled()) {
-      if (this.pin !== null) this.pinned(this.pin, p, event, origin);
+      if (this.pin !== null) this.pinned(this.pin, p, event);
       return;
     }
     // M2 (§5): what a follow that is not dormant delivers goes into the cache as it passes, once its first read is
@@ -120,40 +118,32 @@ export class FollowIndex {
     if (this.cache !== null && this.follow.follower().rest === 'awake') this.cache.put(this.cacheId, p, event, this.chargeOf(p));
   }
 
-  private pinned(pin: Pin, p: number, event: SessionEvent, origin: DeliveryOrigin | null): void {
+  private pinned(pin: Pin, p: number, event: SessionEvent): void {
     if (pin.events.length === 0) pin.start = p;
-    const row = origin?.uuid ?? null;
-    const charge = origin === null ? this.index.formBytes(p) : row === pin.lastRow ? 0 : (this.follow.follower().rowOf(origin.uuid)?.length ?? 0);
-    pin.lastRow = row;
-    if (!this.budget.take(charge)) {
-      this.unpin(true); // past the budget (IX-30): this first read pins nothing
-      return;
-    }
-    const floor = jsonFloor(event);
-    pin.events.push(event);
-    pin.floors.push(floor);
-    pin.charges.push(charge);
-    pin.rows.push(row);
-    pin.floor += floor;
-    pin.charged += charge;
+    const floor = jsonFloor(event); // measured before anything is taken of the budget, so nothing taken is left unrecorded
+    // what rolls out once this is in is given back first: the pin never holds more than the hard budget and the one event
+    // that crosses it (IX-30, as amended)
     const hard = this.follow.budget.hard;
-    while (pin.events.length - pin.head > 1 && pin.floor - pin.floors[pin.head]! > hard) {
+    let rest = pin.floor + floor;
+    while (pin.events.length > pin.head && rest - pin.floors[pin.head]! > hard) {
       const h = pin.head;
-      pin.floor -= pin.floors[h]!;
-      const held = pin.charges[h]!;
-      if (held > 0 && pin.rows[h] !== null && pin.rows[h + 1] === pin.rows[h]) pin.charges[h + 1]! += held; // its row stays, with its next event
-      else {
-        pin.charged -= held;
-        this.budget.give(held);
-      }
+      const gone = pin.floors[h]!;
+      rest -= gone;
+      pin.floor -= gone;
+      this.budget.give(gone);
       pin.events[h] = undefined; // let go now, not at the next splice
       pin.head += 1;
     }
+    if (!this.budget.take(floor)) {
+      this.unpin(true); // past the budget (IX-30): this first read pins nothing
+      return;
+    }
+    pin.events.push(event);
+    pin.floors.push(floor);
+    pin.floor += floor;
     if (pin.head > 1024 && pin.head * 2 > pin.events.length) {
       pin.events.splice(0, pin.head);
       pin.floors.splice(0, pin.head);
-      pin.charges.splice(0, pin.head);
-      pin.rows.splice(0, pin.head);
       pin.start += pin.head;
       pin.head = 0;
     }
@@ -167,13 +157,13 @@ export class FollowIndex {
     const pin = this.pin;
     if (pin === null) return;
     this.pin = null;
-    this.budget.give(pin.charged);
+    this.budget.give(pin.floor);
     if (refused) count('fs.index.pin.refused');
   }
 
   /** The bytes this follow's pin holds of the budget now (a test's view). */
   get pinnedBytes(): number {
-    return this.pin?.charged ?? 0;
+    return this.pin?.floor ?? 0;
   }
 
   /**
@@ -271,8 +261,8 @@ export class FollowIndex {
   }
 
   /** The answer to `request` over the first `count` occurrences (index-pages.ts), or NOT_READY. */
-  answer(request: HistoryRequest, count: number, complete: boolean, stats?: ReadStats): Promise<HistoryPage | NotReady> {
-    return this.pagesOf().answer(request, count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete, backfilled: true }, stats);
+  answer(request: HistoryRequest, count: number, complete: boolean, stats?: ReadStats, reading?: AnswerReading): Promise<HistoryPage | NotReady> {
+    return this.pagesOf().answer(request, count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete, backfilled: true }, stats, reading);
   }
 
   /** The seam over the first `count` occurrences, or NOT_READY through a reload. */

@@ -838,6 +838,7 @@ export class ChainFollower {
   private listingOwed = false;
   private listingCaughtUp = false;
   private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
+  private fileAbsent = false; // the last sync's stat found no file (`absent`)
   private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
   private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead` (`counted`)
   private changes = 0; // moved by every change to what `footprint` counts (`revision`)
@@ -1234,6 +1235,12 @@ export class ChainFollower {
     return this.reloadRunning;
   }
 
+  // Whether the last sync's stat found no file: a reload owed then is not made until it is there again (M4: a first window
+  // whose read failed ends its wait here, §5)
+  get absent(): boolean {
+    return this.fileAbsent;
+  }
+
   // Every event delivered so far, in order, for the snapshot command.
   materialized(): SessionEvent[] {
     return [...this.delivered];
@@ -1323,6 +1330,7 @@ export class ChainFollower {
     for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt++) {
       const stat = await this.statOnce();
       if (this.stopped) return 'stopped';
+      this.fileAbsent = stat === null;
       if (stat === null) return 'absent';
       const core = this.core;
       // Nothing read yet (a start interrupted before its first byte): the new file is simply the file.
