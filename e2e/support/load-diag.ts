@@ -89,7 +89,7 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, writeRequest, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, pinReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, writeRequest, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
@@ -565,6 +565,9 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
     stepFrom,
     firstReadThrough: throughs.first,
     stepReadThrough: throughs.step, // null when the step's follow woke rather than read through
+    // IX-30: the first windows' pins over this launch: their peak together, the first reads refused a pin, and the most a
+    // probe line found held (null on a host that predates it); the spec's author revisits PIN_BUDGET_BYTES with it
+    pins: pinReading(lines),
     // the session's newest-window reads outside the seam before the step: its tab opened while it was disk-only, as the
     // launch was built (load-release.ts newestWindowReads says which of them placement over the whole index answered)
     newestWindowReads: newestWindowReads(lines, longest.id, stepFrom).map(named),

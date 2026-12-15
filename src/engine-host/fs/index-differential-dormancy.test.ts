@@ -675,7 +675,9 @@ describe("an answer asked while the newest window's priming runs is cut when it 
     }
   });
 
-  it('a reload during the wait answers not ready, its cut being of rows the reload swapped', async () => {
+  // M4 (the review's finding 3; §6's Order as amended 2026-12-14): a reload during the wait keeps the answer's cut, which
+  // is answered against the rows the reload left, what it lost left out
+  it('a reload during the wait keeps its cut, answered against the rows the reload left', async () => {
     const { reader, follow } = await primingHeld('app-cut-reload');
     try {
       const page = follow.snapshot();
@@ -683,7 +685,15 @@ describe("an answer asked while the newest window's priming runs is cut when it 
       await follow.poke();
       await until(() => !(follow as unknown as { follower: { reloading: boolean } }).follower.reloading);
       reader.release();
-      expect(await page).toMatchObject({ events: [], complete: false });
+      const answered = await page;
+      expect(answered.complete).toBe(true);
+      expect(answered.events.length).toBeGreaterThan(0);
+      const index = follow.transcriptIndex!;
+      expect(answered.events.every((event) => !index.lostAt(index.position(event.id)!))).toBe(true);
+      // the cut taken when it was asked: what the reload delivered after (its retraction of the rows it lost) is not in it
+      const now = await follow.snapshot();
+      expect(JSON.stringify(now.events.slice(0, answered.events.length))).toBe(JSON.stringify(answered.events));
+      expect(now.events.slice(answered.events.length).map((event) => event.kind)).toEqual(['boundary.retraction']);
     } finally {
       reader.release();
       follow.stop();

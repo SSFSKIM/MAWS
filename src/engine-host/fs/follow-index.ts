@@ -3,7 +3,7 @@
 // service's page cache. `Follow` (follow.ts) owns one while its index stands; an index that throws is let go there
 // (IX-18), and whatever this module throws reaches it.
 import type { SessionEvent } from '@shared/graph/events';
-import type { PlacementList, WindowBudget } from '@shared/graph/history-window';
+import { historyWindowStart, utf8Length, type PlacementList, type WindowBudget } from '@shared/graph/history-window';
 import type { EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { count } from '@shared/perf/counters';
 import type { ChainFollower, DeliveryOrigin, FileReader } from './chain-follower';
@@ -23,24 +23,68 @@ export interface IndexedFollow {
   invalidated(epoch: number): void; // a page's rows failed B-8 with the epoch unmoved: a reload is owed for that reading
 }
 
+/**
+ * IX-30: the bytes the first windows' pins hold together, shared by every follow of a service and kept outside the page
+ * cache's cap. A pin counts its rows' bytes (each row once, an event with no row by its form's), as the cache's charge
+ * does. Past the budget a first read pins nothing (`take` refuses), and its window is read from its rows when placed.
+ * The probe carries the bytes held now (the engine host's `pinned` line field), their peak (`fs.index.pin.peak`, counted
+ * by each rise, so its count is the peak since the probe was armed) and the first reads refused (`fs.index.pin.refused`).
+ */
+export class PinBudget {
+  private held = 0;
+  private top = 0;
+
+  constructor(readonly capBytes: number) {}
+
+  /** `bytes` more held, unless that passes the budget. */
+  take(bytes: number): boolean {
+    if (this.held + bytes > this.capBytes) return false;
+    this.held += bytes;
+    if (this.held > this.top) {
+      count('fs.index.pin.peak', this.held - this.top);
+      this.top = this.held;
+    }
+    return true;
+  }
+
+  give(bytes: number): void {
+    this.held -= bytes;
+  }
+
+  get bytes(): number {
+    return this.held;
+  }
+
+  get peak(): number {
+    return this.top;
+  }
+}
+
 // §5's pin (Stage 2): the events a follow that sends them delivers during its first read, the newest of them, kept until
-// its first window is placed and sent, so the window goes out with no read and before the `following` that announces it
-// (B-13, K-19). Rolling: what is kept stops at the hard budget's worth of the rows' bytes (each row counted once, an event
-// with no row by its form's), which holds every window but one whose walk finds no turn start in that much; such a window
-// reads the rest of its rows, as any answer does.
+// its first `following`, so its first window is placed and sent then with no read and before that `following` (B-13,
+// K-19). Rolling: an event goes once the events after it are past the hard budget by `jsonFloor`, a bound no larger than
+// their JSON, so what is kept always holds the window and every event placement sizes to find its start (a window is
+// within the hard budget, and placement sizes no event past the one that crosses it). Each slot is let go as it rolls out.
 interface Pin {
-  events: SessionEvent[];
-  costs: number[];
+  events: Array<SessionEvent | undefined>;
+  floors: number[];
+  charges: number[]; // the bytes each holds of the budget: its row's, on the first of the row's events kept
+  rows: Array<MessageUuid | null>;
   start: number; // the position of `events[0]`
   head: number; // the first kept (`events` before it are let go)
-  bytes: number;
+  floor: number; // the kept events' floors
+  charged: number; // the kept events' charges
   lastRow: MessageUuid | null;
 }
+
+// A window's event the pin does not hold (`firstWindow`)
+const UNPINNED = Symbol('unpinned');
 
 export class FollowIndex {
   private pages: IndexPages | null = null;
   private readonly cacheId: number;
   private pin: Pin | null;
+  private readonly pins: boolean;
   // the newest window entering the cache at the first read's end (§5), with the cut and epoch it was placed at; the same
   // newest window asked meanwhile waits for it (`same`)
   private priming: Promise<unknown> | null = null;
@@ -54,9 +98,11 @@ export class FollowIndex {
     readonly index: TranscriptIndex,
     private readonly cache: PageCache | null,
     pins: boolean, // a follow that sends events: its first window is pinned (§5)
+    private readonly budget: PinBudget = new PinBudget(Infinity),
   ) {
     this.cacheId = cache?.newFollow() ?? 0;
-    this.pin = pins ? { events: [], costs: [], start: 0, head: 0, bytes: 0, lastRow: null } : null;
+    this.pins = pins;
+    this.pin = pins ? { events: [], floors: [], charges: [], rows: [], start: 0, head: 0, floor: 0, charged: 0, lastRow: null } : null;
   }
 
   /** One delivered event into the index, and into the pin or the cache (§5). */
@@ -75,28 +121,102 @@ export class FollowIndex {
   }
 
   private pinned(pin: Pin, p: number, event: SessionEvent, origin: DeliveryOrigin | null): void {
-    if (pin.events.length === pin.head) {
-      pin.events.length = 0;
-      pin.costs.length = 0;
-      pin.head = 0;
-      pin.start = p;
+    if (pin.events.length === 0) pin.start = p;
+    const row = origin?.uuid ?? null;
+    const charge = origin === null ? this.index.formBytes(p) : row === pin.lastRow ? 0 : (this.follow.follower().rowOf(origin.uuid)?.length ?? 0);
+    pin.lastRow = row;
+    if (!this.budget.take(charge)) {
+      this.unpin(true); // past the budget (IX-30): this first read pins nothing
+      return;
     }
-    const cost = origin === null ? this.index.formBytes(p) : origin.uuid === pin.lastRow ? 0 : (this.follow.follower().rowOf(origin.uuid)?.length ?? 0);
-    pin.lastRow = origin?.uuid ?? null;
+    const floor = jsonFloor(event);
     pin.events.push(event);
-    pin.costs.push(cost);
-    pin.bytes += cost;
+    pin.floors.push(floor);
+    pin.charges.push(charge);
+    pin.rows.push(row);
+    pin.floor += floor;
+    pin.charged += charge;
     const hard = this.follow.budget.hard;
-    while (pin.events.length - pin.head > 1 && pin.bytes - pin.costs[pin.head]! >= hard) {
-      pin.bytes -= pin.costs[pin.head]!;
+    while (pin.events.length - pin.head > 1 && pin.floor - pin.floors[pin.head]! > hard) {
+      const h = pin.head;
+      pin.floor -= pin.floors[h]!;
+      const held = pin.charges[h]!;
+      if (held > 0 && pin.rows[h] !== null && pin.rows[h + 1] === pin.rows[h]) pin.charges[h + 1]! += held; // its row stays, with its next event
+      else {
+        pin.charged -= held;
+        this.budget.give(held);
+      }
+      pin.events[h] = undefined; // let go now, not at the next splice
       pin.head += 1;
     }
     if (pin.head > 1024 && pin.head * 2 > pin.events.length) {
       pin.events.splice(0, pin.head);
-      pin.costs.splice(0, pin.head);
+      pin.floors.splice(0, pin.head);
+      pin.charges.splice(0, pin.head);
+      pin.rows.splice(0, pin.head);
       pin.start += pin.head;
       pin.head = 0;
     }
+  }
+
+  /**
+   * The pin given back (IX-30): at the first `following` once the window is sent, at a first read that ended without one
+   * (interrupted, or failed: its window is then read when placed), at a stop and at a release. `refused`, past the budget.
+   */
+  unpin(refused = false): void {
+    const pin = this.pin;
+    if (pin === null) return;
+    this.pin = null;
+    this.budget.give(pin.charged);
+    if (refused) count('fs.index.pin.refused');
+  }
+
+  /** The bytes this follow's pin holds of the budget now (a test's view). */
+  get pinnedBytes(): number {
+    return this.pin?.charged ?? 0;
+  }
+
+  /**
+   * B-13 at the first `following`: the newest window over the first `count` occurrences, placed as the log's first window
+   * is (no cron history: batches never carry it) and taken from the pin with no read; its events enter the cache. Null
+   * when the pin does not hold it (none kept, or refused one): the window is then read (`window`).
+   */
+  firstWindow(count: number): SessionEvent[] | null {
+    if (this.pin === null) return null;
+    const index = this.index;
+    const held = (p: number): SessionEvent | undefined => this.pinnedAt(p) ?? (index.sourceOf(p) === null && !index.lostAt(p) ? index.decode(p, null) : undefined);
+    const sizeOf = (p: number): number => {
+      const kept = index.sizesAt(p);
+      if (kept !== undefined) return kept.json;
+      if (index.lostAt(p)) return 0; // B-6
+      const event = held(p);
+      if (event === undefined) throw UNPINNED;
+      const text = JSON.stringify(event);
+      index.keepSizes(p, text.length, utf8Length(text) + 1);
+      return text.length;
+    };
+    let start: number;
+    try {
+      start = historyWindowStart(this.fields(count), count, sizeOf, this.follow.budget);
+    } catch (error) {
+      if (error === UNPINNED) return null;
+      throw error;
+    }
+    const events: SessionEvent[] = [];
+    for (let p = start; p < count; p++) {
+      if (index.lostAt(p)) continue;
+      const event = held(p);
+      if (event === undefined) return null;
+      events.push(event);
+    }
+    const cache = this.cache;
+    if (cache !== null && this.follow.follower().rest === 'awake') for (let p = start, i = 0; p < count; p++) if (!index.lostAt(p)) cache.put(this.cacheId, p, events[i++]!, this.chargeOf(p));
+    return events;
+  }
+
+  /** The newest window over the first `count` occurrences read from its rows (the cache first), with no cron history. */
+  window(count: number): Promise<HistoryPage | NotReady> {
+    return this.pagesOf().answer({}, count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete: true, backfilled: true, crons: false });
   }
 
   private pinnedAt(p: number): SessionEvent | undefined {
@@ -114,30 +234,24 @@ export class FollowIndex {
   }
 
   /**
-   * §5, at the first read's end: the newest window, placed and materialised as a first page's answer is, its events taken
-   * from the pin where it holds them and entering the cache. The answer, for a follow that sends events to send as its
-   * first window (B-13); null when there is nothing to prime (no cache and no pin). The same newest window asked
-   * meanwhile waits for it, so it takes the window from the cache rather than reading its rows a second time.
+   * §5, at the first read's end: the newest window, placed and materialised as a first page's answer is, entering the
+   * cache with its cron history (a follow that sends events put its window's events there as it sent them, so this reads
+   * the cron history's rows alone). The same newest window asked meanwhile waits for it, so it takes the window from the
+   * cache rather than reading its rows a second time. Nothing with no cache, or a follow not awake.
    */
-  prime(answer: (run: () => Promise<HistoryPage | NotReady>) => Promise<HistoryPage | NotReady>): Promise<HistoryPage | NotReady> | null {
-    if ((this.cache === null && this.pin === null) || this.follow.follower().rest !== 'awake') {
-      this.pin = null;
-      return null;
-    }
+  prime(answer: (run: () => Promise<HistoryPage | NotReady>) => Promise<HistoryPage | NotReady>): void {
+    if (this.cache === null || this.follow.follower().rest !== 'awake') return;
     const at = { count: this.index.occurrences, epoch: this.follow.follower().epoch };
     this.primedAt = at;
-    const page = answer(() => this.pagesOf().answer({}, at.count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete: true, backfilled: true }, { bytesRead: 0 }));
-    const priming = page.then(
+    const priming = answer(() => this.pagesOf().answer({}, at.count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete: true, backfilled: true }, { bytesRead: 0 })).then(
       () => undefined,
       () => undefined,
     );
     this.priming = priming;
     void priming.then(() => {
-      this.pin = null; // sent, or never to be: what it held is in the cache now, or is read
       if (this.priming === priming) this.priming = null;
       if (this.primingOverdue === priming) this.primingOverdue = null;
     });
-    return page;
   }
 
   /**
@@ -189,10 +303,10 @@ export class FollowIndex {
     return false;
   }
 
-  /** The occurrences' placement fields, as a list (a tail-first read's checks, `mapTail`'s scan). */
-  fields(): PlacementList {
+  /** The first `count` occurrences' placement fields, as a list (a tail-first read's checks, `mapTail`'s scan). */
+  fields(count = this.index.occurrences): PlacementList {
     const index = this.index;
-    return { length: index.occurrences, at: (p) => (p >= 0 && p < index.occurrences ? index.fields(p) : undefined) };
+    return { length: count, at: (p) => (p >= 0 && p < count ? index.fields(p) : undefined) };
   }
 
   /** B-9 at a reload: the occurrences pointed at the fresh rows, what was lost counted, and the cache's entries let go. */
@@ -217,7 +331,7 @@ export class FollowIndex {
 
   /** Let go: its cache entries and its pin with it. */
   close(): void {
-    this.pin = null;
+    this.unpin();
     this.pages = null;
     this.dropCache();
   }
@@ -247,7 +361,7 @@ export class FollowIndex {
         epoch: () => follower.epoch,
         reloading: () => follower.reloading,
         invalidate: (epoch) => this.follow.invalidated(epoch),
-        ...((this.cache !== null || this.pin !== null) && { cache: this.cacheView() }),
+        ...((this.cache !== null || this.pins) && { cache: this.cacheView() }),
       });
     }
     return this.pages;
@@ -274,3 +388,38 @@ export class FollowIndex {
 }
 
 export { NOT_READY };
+
+/**
+ * A bound no larger than an event's JSON text (`eventBytes`), known without writing it: its structure and every string
+ * counted at its length, short only by what escaping adds. A walk of the event's values, with no text made.
+ */
+export function jsonFloor(value: unknown): number {
+  switch (typeof value) {
+    case 'string':
+      return value.length + 2;
+    case 'number':
+      return Number.isFinite(value) ? String(value).length : 4;
+    case 'boolean':
+      return value ? 4 : 5;
+    case 'object': {
+      if (value === null) return 4;
+      if (Array.isArray(value)) {
+        let n = 1 + Math.max(value.length, 1); // its brackets and commas
+        for (const item of value as unknown[]) n += item === undefined || typeof item === 'function' || typeof item === 'symbol' ? 4 : jsonFloor(item);
+        return n;
+      }
+      let n = 2; // its braces
+      let members = 0;
+      for (const key in value) {
+        if (!Object.hasOwn(value, key)) continue;
+        const item = (value as Record<string, unknown>)[key];
+        if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue;
+        n += key.length + 3 + jsonFloor(item); // its quotes and colon
+        members += 1;
+      }
+      return n + Math.max(members - 1, 0); // and the commas between
+    }
+    default:
+      return 0; // undefined, a function, a symbol, a BigInt: no text, or none JSON can make
+  }
+}

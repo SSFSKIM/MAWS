@@ -3,6 +3,7 @@
 // what it sends, its batches and states, both ways too: the log's sent, the index's compared with them in order (Stage
 // 2). `throw`: a difference throws (unit tests); `count`: it is counted and logged by kind and position only (B-17), as
 // in a test launch.
+import { isDeepStrictEqual } from 'node:util';
 import { EVENT_KINDS, type SessionEvent } from '@shared/graph/events';
 import { count } from '@shared/perf/counters';
 import { errorClass } from './error-class';
@@ -40,7 +41,7 @@ export interface Sent {
 export class Shadow {
   // Stage 2: what the log's sends were, as JSON text, that the index's have not reached yet (the index's lag the log's by
   // its first window's read, never lead them)
-  private readonly sent: Array<{ name: Sent['name']; text: string }> = [];
+  private readonly sent: Array<{ name: Sent['name']; text: string | null; payload: unknown }> = [];
   private sends = 0; // the index's sends compared so far: a difference's position, never its text
   private abandoned = false;
 
@@ -75,7 +76,7 @@ export class Shadow {
   /** One send of the log's, kept for the index's to be compared with. */
   logSent(sent: Sent): void {
     if (this.abandoned) return;
-    this.sent.push({ name: sent.name, text: jsonOf(sent.payload) });
+    this.sent.push({ name: sent.name, text: jsonOf(sent.payload), payload: sent.payload });
   }
 
   /** One send of the index's, compared with the log's at the same place in their order (B-13, acceptance 8). */
@@ -89,7 +90,7 @@ export class Shadow {
       return;
     }
     if (expected.name !== sent.name) this.differs(`send ${n}: a ${labelOf(sent.name)} where the log sent a ${labelOf(expected.name)}`);
-    else if (expected.text !== jsonOf(sent.payload)) this.differs(`send ${n}: the ${labelOf(sent.name)} differs`);
+    else if (!sameSend(expected, sent.payload)) this.differs(`send ${n}: the ${labelOf(sent.name)} differs`);
   }
 
   /** The follow stopped while its index's first window was placed: its sends are not compared from here. */
@@ -106,13 +107,20 @@ export class Shadow {
   }
 }
 
-// A send's text; one that has none (a value JSON cannot hold, which no wire would carry either) by that fact alone
-const jsonOf = (payload: unknown): string => {
+// A send's text, or null when it has none (a value JSON cannot hold, such as a BigInt, which no wire would carry either)
+const jsonOf = (payload: unknown): string | null => {
   try {
     return JSON.stringify(payload);
   } catch {
-    return '(no JSON text)';
+    return null;
   }
+};
+
+// Two sends alike: by their JSON text, or, when either has none, by their structure (two payloads with no text are never
+// taken for alike because of it)
+const sameSend = (expected: { text: string | null; payload: unknown }, payload: unknown): boolean => {
+  const text = jsonOf(payload);
+  return expected.text !== null && text !== null ? expected.text === text : isDeepStrictEqual(expected.payload, payload);
 };
 
 const labelOf = (name: Sent['name']): string => (name === 'session.eventBatch' ? 'batch' : 'state');

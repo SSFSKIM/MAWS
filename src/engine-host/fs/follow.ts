@@ -23,7 +23,7 @@ import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
 import { ChainFollower, type ChainFollowerOptions, type FileReader, type FollowerEvent, type FollowRest, type FollowState, type LastWord, type ReloadReport, type WakeReport } from './chain-follower';
 import { errorClass } from './error-class';
-import { FollowIndex, type IndexedFollow } from './follow-index';
+import { FollowIndex, type IndexedFollow, type PinBudget } from './follow-index';
 import { FollowLog } from './follow-log';
 import { outcomeOf, readKind, Shadow, type Outcome, type Sent, type ShadowMode, type ShadowOutcome } from './follow-shadow';
 import { agentSliceOf, messageOf, notThrough, SEAM_READING, type HistoryPage, type HistoryRequest } from './history-answer';
@@ -39,6 +39,9 @@ import { TranscriptIndex, type IndexReport, type TranscriptIndexOptions } from '
 // `session.eventBatch`.
 export const SNAPSHOT_WAIT_MS = 2_000;
 const BATCH_EVENTS = 500; // session.eventBatch's bound (its schema's max)
+// A first window that could not be read is read again after this, doubling up to the most (`readWindow`)
+const WINDOW_RETRY_MS = 100;
+const WINDOW_RETRY_MAX_MS = 5_000;
 
 export class FsFileReader implements FileReader {
   // The inode the follower last stat'ed: a read whose opened handle is another file answers no bytes, so the rename-over
@@ -120,6 +123,8 @@ export interface FollowOptions {
   shadow?: ShadowMode;
   // M2: the service's page cache (page-cache.ts), which a follow with an index reads first and fills (Design §5)
   cache?: PageCache;
+  // IX-30: the budget the first windows' pins share (follow-index.ts); absent, one of its own with no bound
+  pins?: PinBudget;
   // M2, a released history follow's wake (Design §6): what each wake did; and the agent listing caught up, which a drain
   // waits on before it maps a row while the follow has slept since the listing was last caught up (IX-29; null: nothing
   // to wait for)
@@ -165,7 +170,7 @@ export class Follow {
   private readonly shadow: Shadow | null;
   // Stage 2 (B-13): what a follow that sends events sends is placed and materialised from its index, not cut from a log:
   // a follow with an index that is not quiet, its sends compared with the log's under the shadow check
-  private readonly indexSends: boolean;
+  private indexSends: boolean;
   // The index's sends held while its first window is placed (§5's pin): the window goes out first, then these in order
   private held: Sent[] | null = null;
   private shadowFailure: unknown = null; // a send that differed under the `throw` check, thrown by the next answer
@@ -192,7 +197,7 @@ export class Follow {
       // own sync is that reload, the agent listing caught up first (the confirming review's R4; IX-29)
       invalidated: (epoch) => void this.follower.invalidate(epoch),
     };
-    this.indexed = index === null ? null : new FollowIndex(host, index, options.cache ?? null, !options.quiet);
+    this.indexed = index === null ? null : new FollowIndex(host, index, options.cache ?? null, !options.quiet, options.pins);
     this.logged = index === null || options.shadow !== undefined ? new FollowLog(this.budget, options.sessionId) : null;
     this.shadow = index !== null && options.shadow !== undefined ? new Shadow(options.shadow) : null;
     this.indexSends = index !== null && !options.quiet;
@@ -232,6 +237,11 @@ export class Follow {
       },
     );
     this.started = this.follower.start();
+    // a first read that ended without its `following` (every read interrupted, or failed) gives its pin back now: the
+    // window is read from its rows when a later read reaches `following` (IX-30)
+    void this.started.then(() => {
+      if (!this.backfilled) this.indexed?.unpin();
+    });
   }
 
   // Events the follower delivered: into the log a follow keeps, and out as batches once the backfill is done
@@ -248,12 +258,8 @@ export class Follow {
       this.backfilled = true;
       const logged = this.logged;
       if (logged !== null && !this.options.quiet) for (const events of batches(logged.events.slice(logged.windowStart()))) this.logSend(this.batch(events));
-      // §5: the newest window enters the cache; a follow that sends events places it from its index, its events from the
-      // pin, and holds what it sends meanwhile so the window goes first (B-13)
-      if (this.indexSends) this.held = [];
       const indexed = this.indexed;
-      const window = indexed === null ? null : indexed.prime((run) => this.answering(indexed, run));
-      if (this.held !== null) void this.announce(window);
+      if (indexed !== null) this.firstFollowing(indexed);
     }
     if (this.options.quiet) return;
     this.send({
@@ -271,17 +277,63 @@ export class Follow {
     });
   }
 
-  // B-13: the first window, placed and materialised from the index, sent before the `following` that announces it and
-  // what was held behind it. One the index cannot give (its rows unreadable now, its index let go) is not sent: the
-  // reader asks for the newest window at `following` all the same
-  private async announce(window: Promise<HistoryPage | typeof NOT_READY> | null): Promise<void> {
-    const page: HistoryPage | typeof NOT_READY = await (window ?? Promise.resolve(NOT_READY)).catch((): typeof NOT_READY => NOT_READY);
-    const held = this.held;
+  // B-13 and §5 at the first `following`, from the index. A follow that sends events places its first window over the
+  // occurrences delivered by then and sends it now, from its pin, before the `following` (and the pin is given back); one
+  // the pin cannot give (refused a pin, IX-30, or its first read ended without `following`) is read from its rows, and
+  // every send waits behind it until it is out (`readWindow`). Then the newest window enters the cache (`prime`).
+  private firstFollowing(indexed: FollowIndex): void {
+    if (!this.indexSends) {
+      indexed.prime((run) => this.answering(indexed, run));
+      return;
+    }
+    const cut = indexed.index.occurrences;
+    this.held = []; // until the window is out: a window that cannot be placed (the index let go) holds them for the stop
+    let window: SessionEvent[] | null;
+    try {
+      window = indexed.firstWindow(cut);
+    } catch (error) {
+      this.letGo(indexed, error, 'answer');
+      return;
+    }
+    indexed.unpin();
+    if (window === null) {
+      void this.readWindow(indexed, cut);
+      return;
+    }
     this.held = null;
-    if (this.stopped || held === null) return;
-    if (page === NOT_READY) console.error('[fs] transcript index: a first window not sent (its rows could not be read)');
-    else for (const events of batches(page.events)) this.indexSend(this.batch(events));
-    for (const sent of held) this.indexSend(sent);
+    for (const events of batches(window)) this.indexSend(this.batch(events));
+    indexed.prime((run) => this.answering(indexed, run));
+  }
+
+  // The first window read from its rows, at the count its `following` came at, and sent with what waited behind it. A read
+  // that fails (the file refused it, or the rows failed their check, B-8, which has the follower reload) is read again
+  // once the follower's queued work is through and after a wait that grows to WINDOW_RETRY_MAX_MS, until it is read or the
+  // follow stops: no send goes before it, and a follow stopped first sends its `stopped` and none of what waited, as one
+  // stopped during its first read. A reload since keeps the positions below that count (B-9), what it lost left out, as in
+  // every answer after a reload. An index let go meanwhile has its follow read again (IX-18), whose stop does the same.
+  private async readWindow(indexed: FollowIndex, cut: number): Promise<void> {
+    let wait = WINDOW_RETRY_MS;
+    let told = false;
+    for (;;) {
+      const page = await this.answering(indexed, () => indexed.window(cut));
+      if (this.stopped || this.held === null || this.indexed !== indexed) return;
+      if (page !== NOT_READY) {
+        const held = this.held;
+        this.held = null;
+        for (const events of batches(page.events)) this.indexSend(this.batch(events));
+        for (const sent of held) this.indexSend(sent);
+        indexed.prime((run) => this.answering(indexed, run));
+        return;
+      }
+      count('fs.index.window.retry');
+      if (!told) console.error('[fs] transcript index: a first window could not be read; its sends wait until it is');
+      told = true;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.all([this.follower.settled(), new Promise((resolve) => (timer = setTimeout(resolve, wait)))]);
+      clearTimeout(timer);
+      wait = Math.min(wait * 2, WINDOW_RETRY_MAX_MS);
+      if (this.stopped || this.held === null) return;
+    }
   }
 
   private batch(events: SessionEvent[]): Sent {
@@ -440,6 +492,11 @@ export class Follow {
     count('fs.index.dropped');
     console.error(`[fs] transcript index let go ${where === 'delivery' ? 'taking an event' : 'answering'}: ${errorClass(error)}`);
     this.shadow?.dropped();
+    // under the shadow the log's sends are what went out: with no index, nothing more is compared or held for it
+    if (this.logged !== null) {
+      this.indexSends = false;
+      this.held = null;
+    }
     // IX-18 from M2: with no log to answer from, the follow is stopped and read again by its owner (out of the delivery
     // or the answer this call is inside)
     if (this.logged === null) queueMicrotask(() => this.options.onIndexLost?.());
@@ -470,14 +527,16 @@ export class Follow {
     const logged = this.logged;
     if (logged === null) return this.indexAnswer(request, info);
     if (info) info.from = 'log';
-    // IX-27: the shadow waits out a reload as its index does, and compares the two at the cut taken after the wait
-    if (this.shadow !== null) await this.reloadEnded(performance.now() + SNAPSHOT_WAIT_MS);
+    // IX-27: the shadow waits out a reload running at the call as its index does, and compares the two at the cut taken
+    // after the wait; with none running, both are cut at the call (§6's Order)
+    const until = performance.now() + SNAPSHOT_WAIT_MS;
+    if (this.shadow !== null && this.follower.reloading) await this.reloadEnded(until);
     const cut = logged.length;
     const complete = this.phase === 'following';
     const backfilled = this.backfilled;
     const served = outcomeOf(() => (backfilled ? logged.answer(request, cut, complete, null) : notThrough(request.before ?? null)));
     if (this.shadow !== null) {
-      const outcome = await this.shadowPage(this.shadow, logged, request, cut, complete, backfilled);
+      const outcome = await this.shadowPage(this.shadow, logged, request, cut, complete, backfilled, until);
       if (info) info.shadow = outcome;
     }
     if ('refused' in served) throw served.refused;
@@ -487,38 +546,46 @@ export class Follow {
   // The answer of a follow that holds no log (its spec, §4 and §5), in B-12's shapes when it cannot answer yet: the empty
   // incomplete page naming the same cursor (a first read not through, a reload running past the wait, rows moved twice
   // under the read, an index let go).
-  // IX-27: one asked while a reload runs waits for it to end, as long as a read waits for a first read (SNAPSHOT_WAIT_MS),
-  // and is then cut and answered; so is one a reload began under. Past the wait it is not ready, and the reload's
-  // `following` brings its reader back.
+  // §6's Order: the answer is cut at the call, its occurrence count and `complete` fixed before any await, so what is
+  // delivered after the call (the service's own events, K-17) is not in it. IX-27: one asked while a reload runs waits for
+  // it to end, as long as a read waits for a first read (SNAPSHOT_WAIT_MS), and is cut then; one a reload began under
+  // waits for that reload the same way and is answered at its own cut, against the rows the reload left (the positions
+  // below the cut stand; what it lost is left out, B-9). Past the wait it is not ready, and the reload's `following`
+  // brings its reader back.
   private async indexAnswer(request: HistoryRequest, info: AnswerInfo | undefined): Promise<HistoryPage> {
     const until = performance.now() + SNAPSHOT_WAIT_MS;
     const stats: ReadStats = { bytesRead: 0 };
+    if (this.follower.reloading) await this.reloadEnded(until);
+    const indexed = this.indexed;
+    if (indexed === null || !this.backfilled || this.follower.reloading) return notThrough(request.before ?? null);
+    const count = indexed.index.occurrences;
+    const complete = this.phase === 'following';
+    const epoch = this.follower.epoch;
+    const priming = indexed.primingFor(request, count, epoch);
+    if (priming !== null) await this.primed(indexed, priming);
     for (;;) {
-      await this.reloadEnded(until);
-      const indexed = this.indexed;
-      if (indexed === null || !this.backfilled || this.follower.reloading) return notThrough(request.before ?? null);
-      // §6's Order: the answer is cut when it is asked, its end and occurrence count fixed before any wait. A reload during
-      // the wait keeps the table and re-points it (IX-8), and a let go drops it; either way the cut was taken against a
-      // table that has moved since, so the answer is not ready, the difference IX-17 allows
-      const count = indexed.index.occurrences;
-      const complete = this.phase === 'following';
-      const epoch = this.follower.epoch;
-      const priming = indexed.primingFor(request, count, epoch);
-      if (priming !== null) {
-        await this.primed(indexed, priming);
-        if (this.indexed !== indexed || this.follower.epoch !== epoch) return notThrough(request.before ?? null);
-      }
+      if (this.stopped || this.indexed !== indexed) return notThrough(request.before ?? null);
+      const reading = this.follower.epoch;
       const page = await this.answering(indexed, () => indexed.answer(request, count, complete, stats));
       // a follow stopped meanwhile (a rebind, a release, an unfollow), or whose index was let go, holds none of what was
       // read: the page is another follow's history now, and answered as a stopped follow answers (the panel's gap-sweep#1)
       if (this.stopped || this.indexed !== indexed) return notThrough(request.before ?? null);
-      if (page === NOT_READY && this.phase === 'reloading' && performance.now() < until) continue; // a reload began under the read
+      if (page === NOT_READY && this.reloadUnder(until)) {
+        await this.reloadEnded(until);
+        if (!this.follower.reloading && this.follower.epoch !== reading) continue; // the reload is through: the same cut, against its rows
+      }
       if (info) {
         info.bytesRead = stats.bytesRead;
         info.from = stats.bytesRead === 0 && (stats.cacheHits ?? 0) > 0 ? 'cache' : 'index'; // `cache` only when the cache answered
       }
       return page === NOT_READY ? notThrough(request.before ?? null) : page;
     }
+  }
+
+  // A reload began under a read that is not ready, with time left to wait for it (one that swaps the rows is asked again
+  // at the same cut; one abandoned leaves it not ready)
+  private reloadUnder(until: number): boolean {
+    return (this.follower.reloading || this.phase === 'reloading') && performance.now() < until;
   }
 
   // IX-27: while a reload runs, until it ends or `until` passes. A reload abandoned (its read cut short on every attempt)
@@ -585,7 +652,7 @@ export class Follow {
         journal = [...new Set([...journal, ...now])];
       }
     }
-    if (logged === null || this.shadow !== null) await this.reloadEnded(performance.now() + SNAPSHOT_WAIT_MS);
+    if ((logged === null || this.shadow !== null) && this.follower.reloading) await this.reloadEnded(performance.now() + SNAPSHOT_WAIT_MS);
     if (logged === null) {
       const indexed = this.indexed;
       if (indexed === null) return SEAM_READING;
@@ -598,7 +665,8 @@ export class Follow {
     if (shadow !== null) {
       const indexed = this.indexed;
       let outcome: ShadowOutcome;
-      if (indexed === null) outcome = shadow.lost('the seam');
+      if (this.stopped) outcome = 'skip'; // as `shadowPage`
+      else if (indexed === null) outcome = shadow.lost('the seam');
       else {
         const seam = outcomeOf(() => indexed.seam(journal, cut));
         outcome = 'value' in seam && seam.value === NOT_READY ? shadow.notReady() : shadow.judge('the seam', { value: served }, seam);
@@ -626,15 +694,23 @@ export class Follow {
 
   // The shadow check of one read (Design §9): the index's answer, taken at the same cut, against the log's under the
   // rule for the lost. One the index cannot give because a reload runs is counted apart and not compared (IX-17).
-  private async shadowPage(shadow: Shadow, logged: FollowLog, request: HistoryRequest, cut: number, complete: boolean, backfilled: boolean): Promise<ShadowOutcome> {
+  // A reload begun under the index's read is waited for as `indexAnswer` waits, and the index asked again at the same cut.
+  private async shadowPage(shadow: Shadow, logged: FollowLog, request: HistoryRequest, cut: number, complete: boolean, backfilled: boolean, until: number): Promise<ShadowOutcome> {
     const what = readKind(request);
+    if (this.stopped) return 'skip'; // stopped (a release, a rebind, an unfollow): its log and index let go, nothing to compare
     const indexed = this.indexed;
-    if (indexed === null) return shadow.lost(what);
+    if (indexed === null) return shadow.lost(what); // let go by IX-18
     let answered: Outcome<HistoryPage | typeof NOT_READY>;
-    try {
-      answered = { value: backfilled ? await indexed.answer(request, cut, complete) : notThrough(request.before ?? null) };
-    } catch (error) {
-      answered = error instanceof RowReadError ? { value: NOT_READY } : { refused: error }; // the file refused the read: not ready, as an answer would be
+    for (;;) {
+      const reading = this.follower.epoch;
+      try {
+        answered = { value: backfilled ? await indexed.answer(request, cut, complete) : notThrough(request.before ?? null) };
+      } catch (error) {
+        answered = error instanceof RowReadError ? { value: NOT_READY } : { refused: error }; // the file refused the read: not ready, as an answer would be
+      }
+      if (this.stopped || !('value' in answered) || answered.value !== NOT_READY || !this.reloadUnder(until)) break;
+      await this.reloadEnded(until);
+      if (this.stopped || this.follower.reloading || this.follower.epoch === reading) break;
     }
     if (this.stopped) return 'skip'; // the log is let go: nothing to compare with
     if ('value' in answered && answered.value === NOT_READY) return shadow.notReady();
@@ -681,15 +757,15 @@ export class Follow {
     const events = logged.events;
     const start = logged.windowStart();
     const served = this.tailHolds(events, start) ? { events: events.slice(start), complete: false, ...(start > 0 && { earlier: events[start]!.id }), provisional: true as const } : null;
-    // the shadow (Design §9): the index's tail window, from the same reading, compared with the log's
-    if (this.shadow !== null) {
+    // the shadow (Design §9): the index's tail window, from the same reading, compared with the log's (not once stopped)
+    if (this.shadow !== null && !this.stopped) {
       let indexed: Outcome<HistoryPage | null>;
       try {
         indexed = { value: await this.indexTailWindow() };
       } catch (error) {
         indexed = { refused: error };
       }
-      this.shadow.judge('the tail window', { value: served }, indexed);
+      if (!this.stopped) this.shadow.judge('the tail window', { value: served }, indexed);
     }
     return served;
   }

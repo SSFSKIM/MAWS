@@ -85,7 +85,7 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     const after = readProbe()!;
     expect((after.fields.reads as { page: string; from: string; waited: boolean }[]).map((r) => [r.page, r.from, r.waited])).toEqual([['older', 'index', true]]); // a still-reading cursor's page, which waited for the wake
     // the seam over an empty journal needs the suffix, so it woke the dormant follow and waited: an unchanged file, a hit
-    expect(after.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
+    expect(after.fields.wakes).toEqual([{ session: APP, role: 'history', at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
     expect(after.counters['fs.index.wake.hit']?.n).toBe(1);
     expect(reading.fields.backfills).toEqual([{ session: APP, quiet: true, at: expect.any(Number), ms: expect.any(Number), bytesRead: expect.any(Number) }]);
   });

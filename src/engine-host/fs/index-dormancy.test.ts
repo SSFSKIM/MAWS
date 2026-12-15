@@ -129,7 +129,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       expect(await fs.historySeam(APP, async () => ['u12'] as MessageUuid[])).toMatch(/^history-seam:/);
       expect(ops.map((op) => op.kind)).toEqual(['stat']);
       const reading = readProbe()!;
-      expect(reading.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
+      expect(reading.fields.wakes).toEqual([{ session: APP, role: 'history', at: expect.any(Number), ms: expect.any(Number), kind: 'hit', cause: null, bytesRead: 0 }]);
       expect(reading.counters['fs.index.wake.hit']?.n).toBe(1);
     });
 
@@ -179,7 +179,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       await awake(fs);
       expect(readsOf(ops).reduce((sum, op) => sum + op.bytes!, 0)).toBe(k);
       expect(readsOf(ops)[0]!.offset).toBe(before);
-      expect(readProbe()!.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'caught-up', cause: null, bytesRead: k }]);
+      expect(readProbe()!.fields.wakes).toEqual([{ session: APP, role: 'history', at: expect.any(Number), ms: expect.any(Number), kind: 'caught-up', cause: null, bytesRead: k }]);
       const page = await fs.eventsSnapshot(APP, null, {}, true);
       expect(page.events.some((event) => event.id === 'u24')).toBe(true);
     });
@@ -713,7 +713,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         const reading = readProbe()!;
         expect(reading.counters['fs.index.dropped']?.n).toBe(1);
         expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1);
-        expect(reading.fields.wakes).toEqual([{ session: APP, at: expect.any(Number), ms: expect.any(Number), kind: 'rebuild', cause: 'index-error', bytesRead: (await statOf(path)).size }]);
+        expect(reading.fields.wakes).toEqual([{ session: APP, role: 'history', at: expect.any(Number), ms: expect.any(Number), kind: 'rebuild', cause: 'index-error', bytesRead: (await statOf(path)).size }]);
         expect(said).toHaveBeenCalledWith('[fs] transcript index let go taking an event: Error'); // its class, never its text (B-17)
         const page = await fs.eventsSnapshot(APP, null, {}, true);
         expect(page.events.some((event) => event.id === 'u7')).toBe(true);
@@ -752,6 +752,37 @@ describe('a history follow at rest (the transcript index, M2)', () => {
         expect(reading.counters['fs.index.dropped']?.n).toBe(2);
         expect(reading.counters['fs.index.fallback']?.n).toBe(1);
         expect(lines.filter((line) => line.includes('no index'))).toEqual([expect.stringContaining(APP)]);
+      } finally {
+        add.mockRestore();
+        said.mockRestore();
+      }
+    });
+  });
+
+  // M4: the session's own event follow and an agent's are read again as a history follow is, and their rebuilds are listed
+  // too, each with its role (the review's finding 5)
+  describe('IX-18 for a follow that sends events: its rebuilds listed', () => {
+    it('an event follow whose index throws on every reading: its read again and the follow with no index, the rebuild named index-error', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const lines: string[] = [];
+      const fs = await start({ log: (line: string) => lines.push(line) });
+      probe = holdProbe();
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const add = vi.spyOn(TranscriptIndex.prototype, 'add').mockImplementation(() => {
+        throw new Error('transcript index: a test failure for user.message u1');
+      });
+      const own = () => follows(fs).get(`${APP}\0`)?.follow;
+      try {
+        await fs.eventsSnapshot(APP, null);
+        await expect.poll(() => own() !== undefined && own()!.transcriptIndex === null && own()!.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+        await own()!.started;
+        await pause(20); // the read-through's entries written
+        const reading = readProbe()!; // once: a reading takes the period's entries
+        expect(reading.fields.wakes).toEqual([{ session: APP, role: 'events', at: expect.any(Number), ms: expect.any(Number), kind: 'rebuild', cause: 'index-error', bytesRead: expect.any(Number) }]);
+        expect(reading.counters['fs.index.fallback']?.n).toBe(1);
+        expect(reading.counters['fs.index.dropped']?.n).toBe(2);
+        expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1);
+        expect(lines.filter((line) => line.includes('no index'))).toHaveLength(1);
       } finally {
         add.mockRestore();
         said.mockRestore();
@@ -849,6 +880,17 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       } finally {
         said.mockRestore();
       }
+    });
+
+    // the review's finding 6: a read that takes a provisional window, the read from the start answering it (a transcript no
+    // longer than the tail's first rung), carries its comparison too
+    it('a provisional read the follow answers: its comparison on its entry', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(12));
+      const fs = await start({ followShadow: 'count' });
+      probe = holdProbe();
+      const page = await fs.eventsSnapshot(APP, null, { provisional: true });
+      expect(page.complete).toBe(true);
+      expect((readProbe()!.fields.reads as { shadow?: string }[]).map((r) => r.shadow)).toEqual(['match']);
     });
 
     it('none outside the shadow', async () => {

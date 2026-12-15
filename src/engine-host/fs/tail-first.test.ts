@@ -10,7 +10,10 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { longTranscript, turnLines, LONG_DIR as DIR, LONG_SESSION as SESSION } from '../../../test/support/long-transcript';
 import { StoreFixture } from '../../../test/support/store-fixture';
+import { MemoryFileReader } from '../../../test/support/memory-reader';
+import { QuietFollow, type Follow } from './follow';
 import { FsService } from './service';
+import { readTail } from './tail-first';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
 
 const APP = 'app-tail' as AppSessionId;
@@ -226,5 +229,38 @@ describe('a provisional window read from the transcript\'s end', () => {
     const second = await fs.eventsSnapshot(APP, null, { provisional: true });
     expect(second.provisional).toBeUndefined();
     await reading;
+  });
+
+  it('lets each tail\'s follow go when its read is over: none held after the answer', async () => {
+    const { first } = await both(longTranscript(200));
+    expect(first.provisional).toBe(true);
+    expect((service as unknown as { tails: Set<Follow> }).tails.size).toBe(0);
+  });
+});
+
+describe('a tail whose mapping fails (M4)', () => {
+  it('stops every follow it made: the agents written since an `Agent` tool use could not be read', async () => {
+    const use = 'toolu_lost';
+    const lines = [
+      ...longTranscript(200),
+      JSON.stringify({ ...base(201), type: 'user', uuid: 'u201', parentUuid: 'd200', message: { role: 'user', content: 'prompt 201' } }),
+      JSON.stringify({ ...base(201), type: 'assistant', uuid: 't201', parentUuid: 'u201', message: { id: 'msg_t201', role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: use, name: 'Agent', input: { description: 'look', prompt: 'look around', subagent_type: 'Explore' } }] } }),
+    ];
+    const made: Follow[] = [];
+    const read = readTail({
+      reader: new MemoryFileReader(`${lines.join('\n')}\n`),
+      follow: (reader, startAt, subagents) => {
+        const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, startAt, subagents, emit: () => true, index: true, window: SMALL });
+        made.push(follow);
+        return follow;
+      },
+      agents: { listed: () => [], recent: () => Promise.reject(new Error('cannot list')), lookup: () => ({ byToolUseId: () => null }) },
+      accept: () => null,
+      live: () => true,
+      rungs: RUNGS,
+    });
+    await expect(read).rejects.toThrow('cannot list');
+    expect(made.length).toBeGreaterThan(0);
+    expect(made.map((follow) => follow.state)).toEqual(made.map(() => 'stopped'));
   });
 });

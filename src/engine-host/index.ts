@@ -259,6 +259,7 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   gauge('follows', () => fs.state().followed.length);
   lineField('engines', () => engineEntries(probed.all()));
   lineField('indexes', () => fs.indexEntries()); // the transcript index's spec, §10: each live index's report, on every line
+  lineField('pinned', () => fs.pinnedBytes()); // IX-30: the bytes the first windows' pins hold now
   // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts); perf-under-load
   // M12: a quiet one, while some client shows it
   const interested = table;

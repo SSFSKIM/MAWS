@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
 import { INDEX_EVICT_REQUEST } from '../../src/engine-host/fs/service';
-import { evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
+import { evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -101,6 +101,18 @@ describe('newestWindowReads (the transcript index, §2 and §4)', () => {
   });
 });
 
+describe('pinReading (IX-30)', () => {
+  test("the engine hosts' pins: the peak and refusals their counters reached, and the most a line found held", () => {
+    const lines = [
+      line(1_000, { pinned: 3_000, counters: { 'fs.index.pin.peak': { n: 3_000 } } }),
+      line(2_000, { pinned: 0, counters: { 'fs.index.pin.peak': { n: 9_000 }, 'fs.index.pin.refused': { n: 2 } } }),
+      { ...line(3_000, { pinned: 50_000 }), role: 'main' },
+    ];
+    expect(pinReading(lines)).toEqual({ peak: 9_000, refused: 2, heldMost: 3_000 });
+    expect(pinReading([line(1_000, {})])).toBeNull(); // a host that predates it
+  });
+});
+
 describe('readyAfter (the transcript index, §10; K-13)', () => {
   const wake = (at: number, kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed', cause: 'replaced' | 'index-error' | null = null, bytesRead = 0) => ({ session: S, at, ms: 40, kind, cause, bytesRead });
   const kept = (dormant: boolean) => ({ rows: 1, occurrences: 1, lost: 0, bytes: { rows: 1, occurrences: 1, literal: 0, dictionaries: 1, resolver: 1 }, dormant });
@@ -121,6 +133,11 @@ describe('readyAfter (the transcript index, §10; K-13)', () => {
 
   test('a reload outside a wake is a rebuild with its cause', () => {
     expect(readyAfter([line(3_000, { wakes: [wake(2_000, 'rebuild', 'replaced', 9_000)] })], S, 0)).toMatchObject({ how: 'rebuild', cause: 'replaced', bytesRead: 9_000 });
+  });
+
+  test("an event or agent follow's rebuild of the same session is not its history follow's readiness (M4)", () => {
+    const lines = [line(3_000, { wakes: [{ ...wake(2_000, 'rebuild', 'replaced'), role: 'events' as const }, { ...wake(2_100, 'rebuild', 'index-error'), role: 'agent' as const }, { ...wake(2_500, 'hit'), role: 'history' as const }] })];
+    expect(readyAfter(lines, S, 0)).toMatchObject({ how: 'hit', at: 2_500 });
   });
 
   test("a fresh follow's read-through is a rebuild whose cause is what let the one before go: the eviction or a stopping release", () => {

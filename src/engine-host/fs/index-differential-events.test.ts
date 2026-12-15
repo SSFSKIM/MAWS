@@ -189,6 +189,14 @@ describe('an event-delivering follow under the shadow check (Design §9: its sen
     shadow.logSent({ name: 'fs.followState', payload: { state: 'following' } });
     expect(() => shadow.indexSent({ name: 'session.eventBatch', payload: { events: [] } })).toThrow(/send 2: a batch where the log sent a state$/);
   });
+
+  it('two sends JSON cannot write are compared by their structure, never taken for alike by that alone', () => {
+    const shadow = new Shadow('throw');
+    shadow.logSent({ name: 'session.eventBatch', payload: { events: [{ id: 'a', seq: 1n }] } });
+    expect(() => shadow.indexSent({ name: 'session.eventBatch', payload: { events: [{ id: 'b', seq: 2n }] } })).toThrow(/send 1: the batch differs$/);
+    shadow.logSent({ name: 'session.eventBatch', payload: { events: [{ id: 'a', seq: 1n }] } });
+    expect(() => shadow.indexSent({ name: 'session.eventBatch', payload: { events: [{ id: 'a', seq: 1n }] } })).not.toThrow();
+  });
 });
 
 describe('a tail-first read\'s follow from its index (Design §9, M4)', () => {

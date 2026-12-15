@@ -69,6 +69,9 @@ export interface BackfillEntry {
 /** A dormant follow's wake, a reload outside one, or a read again (the transcript index's spec, §10; IX-18). */
 export interface WakeEntry {
   session: string;
+  // the follow's role: a history follow's, the session's own event follow's, an agent's (M4; absent on a host that
+  // predates it, where every entry is a history follow's)
+  role?: 'history' | 'events' | 'agent';
   at: number; // when it began
   ms: number; // until it was through
   kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed'; // `absent` and `failed` are not ready (readyAfter)
@@ -92,6 +95,8 @@ export interface ReleaseLine {
   wakes?: WakeEntry[];
   evictions?: EvictionEntry[];
   indexes?: IndexEntry[]; // every live index, on every line of a host that carries it (an empty list when none is alive)
+  pinned?: number; // IX-30: the bytes the first windows' pins held at the line (absent on a host that predates it)
+  counters?: Record<string, { n: number }>; // the probe's counters since it was armed
 }
 
 // The engine host's entries of one kind, oldest first, each with the pid of the host whose line carried it
@@ -140,6 +145,20 @@ export function indexReports(lines: readonly ReleaseLine[], at: number, pid: num
   return found?.indexes === undefined ? null : { at: found.at, pid: found.pid, entries: found.indexes };
 }
 
+/**
+ * IX-30: the first windows' pins over a launch, by the engine host's lines: `peak`, the most they held together
+ * (`fs.index.pin.peak`, counted by each rise, so its count is the peak since the probe was armed); `refused`, the first
+ * reads refused a pin (`fs.index.pin.refused`); and `heldMost`, the most any line found held (`pinned`). Each the most of
+ * any host's lines (a host's counters only grow while it is armed). Null when no line carries the field (a host that
+ * predates it).
+ */
+export function pinReading(lines: readonly ReleaseLine[]): { peak: number; refused: number; heldMost: number } | null {
+  const host = lines.filter((l) => l.role === 'engine-host' && l.pinned !== undefined);
+  if (host.length === 0) return null;
+  const most = (read: (l: ReleaseLine) => number) => Math.max(...host.map(read));
+  return { peak: most((l) => l.counters?.['fs.index.pin.peak']?.n ?? 0), refused: most((l) => l.counters?.['fs.index.pin.refused']?.n ?? 0), heldMost: most((l) => l.pinned ?? 0) };
+}
+
 /** The first read-through of `session`'s quiet follow that began at or after `since`, with its host's pid; null when none has finished. */
 export function readThroughAfter(lines: readonly ReleaseLine[], session: string, since: number): (BackfillEntry & { pid: number }) | null {
   const found = hostEntries(lines, 'backfills').find(({ entry: b }) => b.session === session && b.quiet && b.at >= since);
@@ -161,13 +180,14 @@ export interface Ready {
 /**
  * The first moment `session`'s history follow was ready after `since` (the transcript index's spec, §10; K-13): a wake of
  * its dormant index or a reload, as the `wakes` entry names it, or a fresh follow's read-through (`backfills`), a rebuild
- * whose cause is what let the follow before it go: the budget's eviction, or a release that stopped it. A read again
+ * whose cause is what let the follow before it go: the budget's eviction, or a release that stopped it. Only the history
+ * follow's entries: an event or agent follow's rebuild of the same session is not its readiness. A read again
  * after the index threw (IX-18) writes both, and the wake, which names the cause, is the one read. A wake that found no
  * file (`absent`) or whose sync failed (`failed`) read nothing to be ready from, and is passed over. Null when neither has
  * finished.
  */
 export function readyAfter(lines: readonly ReleaseLine[], session: string, since: number): Ready | null {
-  const wakes = hostEntries(lines, 'wakes').filter((found): found is { entry: WakeEntry & { kind: Ready['how'] }; pid: number } => found.entry.session === session && found.entry.at >= since && found.entry.kind !== 'absent' && found.entry.kind !== 'failed');
+  const wakes = hostEntries(lines, 'wakes').filter((found): found is { entry: WakeEntry & { kind: Ready['how'] }; pid: number } => found.entry.session === session && (found.entry.role ?? 'history') === 'history' && found.entry.at >= since && found.entry.kind !== 'absent' && found.entry.kind !== 'failed');
   const backfills = hostEntries(lines, 'backfills').filter(({ entry: b }) => b.session === session && b.quiet && b.at >= since && !wakes.some(({ entry: w }) => w.cause === 'index-error' && w.at === b.at));
   const wake = wakes[0];
   const backfill = backfills[0];

@@ -92,6 +92,7 @@ export interface IndexAnswerOptions {
   sessionId: SessionId;
   complete: boolean;
   backfilled: boolean;
+  crons?: boolean; // false: a newest window with no cron history (a first window's send, which batches never carry)
 }
 
 export class IndexPages {
@@ -106,7 +107,7 @@ export class IndexPages {
   answer(request: HistoryRequest, count: number, options: IndexAnswerOptions, stats: ReadStats = { bytesRead: 0 }): Promise<HistoryPage | NotReady> {
     if (!options.backfilled) return Promise.resolve(notThrough(request.before ?? null));
     if (this.source.reloading()) return Promise.resolve(NOT_READY);
-    const view = this.view(count);
+    const view = this.view(count, undefined, options.crons !== false);
     const memo = new Map<number, SessionEvent>();
     const place = (asked: HistoryRequest, at?: number): PlacedAnswer | SizeNeeded => {
       try {
@@ -171,7 +172,7 @@ export class IndexPages {
   }
 
   // The index as a placement view of its first `count` occurrences; an unmeasured size is `unmeasured`'s answer
-  private view(count: number, unmeasured: (p: number, utf8: boolean) => number = (p) => { throw new SizeNeeded(p); }): HistoryView {
+  private view(count: number, unmeasured: (p: number, utf8: boolean) => number = (p) => { throw new SizeNeeded(p); }, crons = true): HistoryView {
     const index = this.source.index;
     const positions = new Map<EventId, number | undefined>();
     const events: PlacementList = { length: count, at: (p) => (p >= 0 && p < count ? index.fields(p) : undefined) };
@@ -209,7 +210,7 @@ export class IndexPages {
       },
       sizeOf: (p) => size(p, false),
       utf8SizeOf: (p) => size(p, true),
-      cronHistory: (start, sizeOf, bytes) => index.cronHistoryAt(count, start, sizeOf, bytes),
+      cronHistory: crons ? (start, sizeOf, bytes) => index.cronHistoryAt(count, start, sizeOf, bytes) : () => [],
       agentSlice: (agentId, hard, sizeOf) => index.agentSliceAt(count, agentId, hard, sizeOf),
     };
   }
@@ -232,7 +233,7 @@ export class IndexPages {
       return row === undefined ? Infinity : this.bound(p, row.length) + this.overshoot;
     };
     try {
-      placeAnswer(this.view(count, estimate), request, options, at);
+      placeAnswer(this.view(count, estimate, options.crons !== false), request, options, at);
     } catch (error) {
       // the real placement refuses nothing it did not refuse at its first pass (an unknown cursor); a step of `needed`
       // alone still moves it. Anything else is a defect, and goes to the caller
