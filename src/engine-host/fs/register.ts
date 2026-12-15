@@ -9,12 +9,17 @@ import type { FsHoldersQuery, FsScanKnown } from '@shared/ipc/schema/fs';
 import { resolveStorePaths } from './paths';
 import { ReplayHost } from './replay/host';
 import { engineNormalizer } from './replay/normalizer';
-import { followReleaseMsOf, FsService } from './service';
+import { onProbeRequest } from '@shared/perf/load-probe';
+import { followReleaseMsOf, followShadowOf, FsService, INDEX_EVICT_REQUEST, indexEvictSeamOf } from './service';
 
 // W7: `ownPids` names MAWS's own live engine processes (C3's process table), whose registry records are never holders.
 export function registerFs(on: HostOn, emit: HostEmit, env: NodeJS.ProcessEnv = process.env, options: { ownPids?: () => ReadonlySet<number>; activity?: () => void /* P5 Decision Log 273 */ } = {}): FsService {
   const releaseMs = followReleaseMsOf(env); // perf-under-load M12: a test launch's shorter grace, never a setting
-  const service = new FsService({ paths: resolveStorePaths(env), emit, holders: { ownPids: options.ownPids }, activity: options.activity, ...(releaseMs !== undefined && { releaseMs }) });
+  // the transcript index's shadow switch (B-15): a test launch's, counted, never a setting
+  const service = new FsService({ paths: resolveStorePaths(env), emit, holders: { ownPids: options.ownPids }, activity: options.activity, ...(releaseMs !== undefined && { releaseMs }), ...(followShadowOf(env) && { followShadow: 'count' as const }) });
+  // the transcript index's eviction seam (IX-24): a test launch's, served by the load probe, never a setting; a request
+  // naming no session (empty, as a file read between its writer's open and write is) drops nothing
+  if (indexEvictSeamOf(env)) service.onStop(onProbeRequest(INDEX_EVICT_REQUEST, (text) => void (text === '' ? 0 : service.evictDormant(text))));
   // The runtime hands a handler the schema's parsed value, typed as its input; the ids in it passed the branded
   // id schemas, which is what the brands stand for.
   on('fs.sessionText', async ({ sessionId, cursor, resume }) => service.searchText(sessionId as SessionId, cursor, resume));

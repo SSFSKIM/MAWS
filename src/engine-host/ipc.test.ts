@@ -831,6 +831,10 @@ describe('the live first page while the transcript is read again (perf-under-loa
       emit: () => true,
       reconcileMs: 20,
       releaseMs: 100,
+      // no index, so the release stops the follow and the switch back reads the whole transcript again, the case this
+      // test is about (with the transcript index a follow in interest sleeps instead, and its wake reads only what was
+      // appended: src/engine-host/fs/index-dormancy.test.ts)
+      followIndex: false,
       openReader: (locate) => {
         const reader = new FsFileReader(locate);
         return { stat: () => reader.stat(), read: async (offset, length) => (slowMs > 0 && (await new Promise((resolve) => setTimeout(resolve, slowMs))), reader.read(offset, length)) };

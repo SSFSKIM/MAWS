@@ -15,34 +15,45 @@ import { isRingDropRecord } from '@shared/maws/sheet-ring'; // the question shee
 import { branchName } from '@shared/sessions/branch';
 import type { TranscriptSummary } from '@shared/wire/store';
 import { TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
+import { crc32 } from 'node:zlib';
 import { continuedSuccessor } from './summarize';
+import { arrayBytes, bufferBytes, mapBytes, objectBytes, roughBytes, setBytes, WORD } from './index-footprint';
+import { NO_KEY, ROW_DIAGNOSTIC, ROW_ENDS_TURN, ROW_HUMAN_PROMPT, ROW_LOCAL_CAVEAT, ROW_LOCAL_COMMAND, ROW_NO_RESPONSE, ROW_OPENS_TURN, ROW_OWN, ROW_PROGRESS, ROW_SIDECHAIN, ROW_STARTS_TURN, ROW_TOOL_RESULT, RowTable, TYPE_ASSISTANT, TYPE_ATTACHMENT, TYPE_USER, UuidKeys, type Skeleton } from './row-columns';
 import { createBackfillContext, endedByExit, eventBase, recordToEvents, isTaskNotification, isHumanPrompt, isNoResponseMarker, localCommandKind, opensTurn, singleText, startsTurn, type BackfillContext, type SubagentLookup } from './backfill';
 
-export interface Skeleton {
+// A row as the resolver keeps it (the transcript index's spec, M2b): in columns (row-columns.ts), read by its key number;
+// `Skeleton` is a row's fields materialised, for a snapshot's and a test's view
+export type { Skeleton } from './row-columns';
+
+/** The fingerprint a row records of its line's bytes (B-8): CRC-32, over the whole line, leading NULs included. */
+export const lineFingerprint = (lineBytes: Uint8Array): number => crc32(lineBytes);
+
+/**
+ * Where the transcript index learns of each delivered event (the index's spec, Design §2): the event as it was sent,
+ * and for one a row's mapping made, the row's uuid, its delivery count (`g`, 0 for an event whose id names no delivery:
+ * the session's start) and the record the mapping read, its line's parse. Null for an event no row made (K-4).
+ */
+export interface DeliveryOrigin {
   uuid: MessageUuid;
-  parentUuid: MessageUuid | null;
-  type: string;
-  messageId: string | null; // assistant API response group; never the message payload
-  sourceToolAssistantUuid: MessageUuid | null;
-  isToolResult: boolean;
-  agentId: string | null;
-  isSidechain: boolean;
-  isDiagnostic: boolean;
-  delivery: 'tail' | 'interleave' | null;
-  deliveryOwner: MessageUuid | null; // proved at adoption, never inferred across a branch
-  localCommand: boolean;
-  localTurnUuid: MessageUuid | null; // mapper turn owning the delivered local history
-  humanPrompt: boolean; // includes blocked prompts and human queued-command attachments
-  localCaveat: boolean;
-  noResponse: boolean;
-  isProgress: boolean;
-  startsTurn: boolean; // a prompt that opens a turn (backfill's `startsTurn`): what the terminal-rewind rule reads boundaries by
-  opensTurn: boolean; // E7: `startsTurn` or a peer message's record (backfill's `opensTurn`): what the unended-turn rule reads
-  endsTurn: boolean; // a `system/turn_duration` record (backfill's `turn.ended`); not a blocked prompt's record, also written for a steer dropped mid-turn
-  own: boolean; // holder-backed writer attribution at ingestion, not entrypoint alone
-  timestamp: string | null;
-  offset: number; // byte position of the line (leading NULs included); re-reading [offset, offset + length) yields the record
-  length: number;
+  g: number;
+  record: TranscriptRecord | null;
+}
+export interface DeliveryRecorder {
+  add(event: SessionEvent, origin: DeliveryOrigin | null): void;
+  endBatch(): void; // one delivery's events are all told: what it held of their records goes
+  // B-9: a reload swapped the rows; `same(uuid)` says whether the fresh read holds a row with the bytes the old one had.
+  // Told before the reload delivers anything.
+  reloaded?(same: (uuid: MessageUuid) => boolean): void;
+}
+
+/** Where a row's line is in the file, and what its bytes were when first read (B-8): what a page reads it again by. */
+export type RowPlace = Pick<Skeleton, 'offset' | 'length' | 'fingerprint'>;
+
+/** What a follower holds besides what it delivered, for the index's report (B-16): its rows, and the rest of its state. */
+export interface ResolverFootprint {
+  rows: number;
+  rowBytes: number;
+  resolverBytes: number;
 }
 
 export type RewindState =
@@ -103,7 +114,52 @@ export interface ChainFollowerOptions {
   // from there, every offset and every id derived from one still the file's own, so its events carry the ids the read
   // from the start gives them.
   startAt?: number;
+  // The transcript index (its spec, M1a): told of every event delivered, in delivery order, with the record each row's
+  // events were mapped from. Absent, no record outlives its mapping.
+  index?: DeliveryRecorder;
+  // The transcript index (its spec, M2): `false` keeps no list of what was delivered (`materialized()` answers nothing),
+  // for a follow that holds the index and no log. Absent, the list is kept, as every follow kept it before the index.
+  keepDelivered?: boolean;
+  // The transcript index (its spec, §7 and §10): told after each reload that reconciled, with its cause, how long its
+  // fresh read took and how many bytes it read, so the diagnostics name it a rebuild with that cause.
+  reloaded?: (reload: ReloadReport) => void;
+  // The transcript index (its spec, M2b): the numbering of the rows' uuids, shared with the index that records this
+  // follower's deliveries (TranscriptIndexOptions.keys), so a uuid is held once. Absent, the follower's own.
+  keys?: UuidKeys;
 }
+
+/**
+ * Why a reload read the file again (the transcript index's spec, §7 and §10): another inode (`replaced`), smaller than
+ * the read cursor (`shrunk`), a page whose rows failed B-8 with the epoch unmoved (`changed`: a row rewritten in place,
+ * or the page's own read cut short or answered by another file), the follower's own catch-up read cut short or
+ * answered by another file (`interrupted`), or a held branch folded in (`refold`).
+ */
+export type ReloadCause = 'replaced' | 'shrunk' | 'changed' | 'interrupted' | 'refold';
+export interface ReloadReport {
+  cause: ReloadCause;
+  ms: number;
+  bytesRead: number;
+}
+
+/**
+ * What a wake did (the transcript index's spec, §6 and §10): `hit`, the file had not changed and nothing was read;
+ * `caught-up`, only appended bytes were read; `rebuild`, a reload (with its cause); `absent`, no file was there;
+ * `failed`, its sync did not complete (an error, cause null, or every attempt cut short, cause `interrupted`), so it
+ * read nothing it can be said to be ready from. `bytesRead`, what the wake's syncs read of the file.
+ */
+export interface WakeReport {
+  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed';
+  cause: ReloadCause | null;
+  bytesRead: number;
+}
+
+// A sync's end (`syncHere`): `failed`, it threw (the follower reports `error`)
+type SyncOutcome = 'complete' | 'interrupted' | 'absent' | 'stopped' | 'failed';
+// A wake's wait on the agent listing (the service's), before a sync maps a row; null when none is needed
+type Prepare = () => Promise<void> | null;
+
+/** A holder change told to a follow while it slept, replayed at its wake as the call it was (IX-14). */
+export type OwedCall = 'poke' | 'refold';
 
 const PAGE_BYTES = 1024 * 1024;
 const MAX_PARTIAL_BYTES = 8 * 1024 * 1024;
@@ -125,8 +181,10 @@ const KNOWN_SILENT_TYPES = new Set([
 
 interface Produced {
   source: MessageUuid | null; // the record the event derives from; null for anchor-, branch- and line-derived events
+  key: number; // the source's key number (UuidKeys), NO_KEY with no source
   group: number; // one `emit` call: the events of one record mapped once; a re-delivery is a new group
   event: SessionEvent;
+  record?: TranscriptRecord; // the source's parse, kept until delivery only for an index (`keepRecord`)
 }
 
 // The per-file state and its line dispatch. A reload builds a fresh core over the rewritten file and the follower
@@ -136,10 +194,11 @@ class FollowerCore {
   offset: number;
   partial: Buffer = Buffer.alloc(0);
   private deferredLine: number | null = null; // oversized unsealed line: keep its offset, not its bytes
-  readonly skeletons = new Map<MessageUuid, Skeleton>();
+  readonly rows: RowTable; // every uuid-bearing record, chain or not, in columns; payloads are not retained
   chain: MessageUuid[] = [];
   onChain = new Set<MessageUuid>();
   leaf: MessageUuid | null = null;
+  private leafKey = NO_KEY; // the leaf's key number, beside it (`setLeaf`)
   readonly emitted = new Set<MessageUuid>();
   rewind: RewindState = null;
   skippedLines = 0;
@@ -157,16 +216,44 @@ class FollowerCore {
   // it, and each successor whose row one did follow (`LastWord`)
   continued: SessionId | null = null;
   readonly diverged = new Set<SessionId>();
+  // The transcript index (its spec, M1a): whether a row's events carry its record to delivery, where the index encodes
+  // them. Null: none do. A reload's fresh run keeps only those of records not delivered before, which are the only ones
+  // it can deliver (`ChainFollower.reload`).
+  keepRecord: ((uuid: MessageUuid) => boolean) | null = null;
 
   constructor(
     private readonly reader: FileReader,
     readonly ctx: BackfillContext,
+    keys: UuidKeys, // the follower's, shared by every reading it makes (a reload's fresh core too)
     private readonly holders: () => number = () => 0,
     private readonly pinned: () => boolean = () => false,
     private readonly isOwnRecord: (record: TranscriptRecord) => boolean = () => false,
     readonly startAt = 0,
   ) {
     this.offset = startAt;
+    this.rows = new RowTable(keys);
+  }
+
+  // The row's key number when this reading holds a row for `uuid`, else NO_KEY
+  row(uuid: MessageUuid | null): number {
+    return this.rows.find(uuid);
+  }
+
+  // Whether this reading holds a row for `uuid` with the ROW_ flag `flag` (a missing row has none)
+  rowIs(uuid: MessageUuid | null, flag: number): boolean {
+    const id = this.rows.find(uuid);
+    return id !== NO_KEY && this.rows.flag(id, flag);
+  }
+
+  // Whether this reading holds a row for `uuid` of the record type numbered `code` (row-columns.ts TYPE_)
+  private typeIs(uuid: MessageUuid | null, code: number): boolean {
+    const id = this.rows.find(uuid);
+    return id !== NO_KEY && this.rows.typeCode(id) === code;
+  }
+
+  private setLeaf(uuid: MessageUuid | null, key: number): void {
+    this.leaf = uuid;
+    this.leafKey = key;
   }
 
   // One chunk read at the cursor: dispatch every complete line, keep the remainder, advance the cursor.
@@ -218,47 +305,53 @@ class FollowerCore {
       this.continued = null;
     }
     const uuid = record.uuid as MessageUuid;
-    if (this.skeletons.has(uuid)) return; // the engine's dedup-transcript rule: a uuid is written once
+    const rows = this.rows;
+    const keys = rows.keys;
+    const id = keys.intern(uuid);
+    if (rows.has(id)) return; // the engine's dedup-transcript rule: a uuid is written once
     const message = record.message as { id?: unknown; content?: unknown } | null | undefined;
     const humanPrompt = isHumanPrompt(record);
-    const skeleton: Skeleton = {
-      uuid,
-      parentUuid: typeof record.parentUuid === 'string' ? (record.parentUuid as MessageUuid) : null,
+    const parent = typeof record.parentUuid === 'string' ? keys.intern(record.parentUuid) : NO_KEY;
+    const local = localCommandKind(record);
+    const isProgress = record.type === 'progress';
+    const timestamp = typeof record.timestamp === 'string' ? record.timestamp : null;
+    let flags = 0;
+    if (record.type === 'user' && Array.isArray(message?.content) && message.content.some((block: unknown) => typeof block === 'object' && block !== null && 'type' in block && block.type === 'tool_result')) flags |= ROW_TOOL_RESULT;
+    if (record.isSidechain === true) flags |= ROW_SIDECHAIN;
+    if (record.type === 'assistant' && record.isApiErrorMessage === true) flags |= ROW_DIAGNOSTIC;
+    if (humanPrompt) flags |= ROW_HUMAN_PROMPT;
+    if (isNoResponseMarker(record)) flags |= ROW_NO_RESPONSE;
+    if (local === 'caveat') flags |= ROW_LOCAL_CAVEAT;
+    // UX wave U3: a command a terminal wrote as a `system` row is its echo now (backfill's `localCommandKind`), and as
+    // engine-written local history as when it read as an output, under no caveat
+    if (local === 'caveat' || local === 'output'
+      || (local === 'echo' && (record.type === 'system' || (parent !== NO_KEY && rows.has(parent) && rows.flag(parent, ROW_LOCAL_CAVEAT))))
+      || (record.type === 'user' && singleText(record) === '/compact')) flags |= ROW_LOCAL_COMMAND;
+    if (isProgress) flags |= ROW_PROGRESS;
+    if (startsTurn(record)) flags |= ROW_STARTS_TURN;
+    if (opensTurn(record)) flags |= ROW_OPENS_TURN; // E7
+    if (record.type === 'system' && record.subtype === 'turn_duration') flags |= ROW_ENDS_TURN;
+    if (this.isOwnRecord(record)) flags |= ROW_OWN;
+    rows.add(id, {
+      parent,
       type: record.type,
       messageId: record.type === 'assistant' && typeof message?.id === 'string' ? message.id : null,
-      sourceToolAssistantUuid: record.type === 'user' && typeof record.sourceToolAssistantUUID === 'string' ? record.sourceToolAssistantUUID as MessageUuid : null,
-      isToolResult: record.type === 'user' && Array.isArray(message?.content) && message.content.some((block: unknown) => typeof block === 'object' && block !== null && 'type' in block && block.type === 'tool_result'),
+      sourceToolAssistant: record.type === 'user' && typeof record.sourceToolAssistantUUID === 'string' ? keys.intern(record.sourceToolAssistantUUID) : NO_KEY,
       agentId: typeof record.agentId === 'string' ? record.agentId : null,
-      isSidechain: record.isSidechain === true,
-      isDiagnostic: record.type === 'assistant' && record.isApiErrorMessage === true,
-      humanPrompt,
+      flags,
       delivery: humanPrompt || record.isCompactSummary === true || (record.type === 'system' && record.subtype === 'compact_boundary') ? null
         : record.type === 'attachment' || record.type === 'system' || isTaskNotification(record) ? 'interleave'
         : (record.type === 'user' && record.isMeta === true) || (record.type === 'assistant' && record.isApiErrorMessage === true) ? 'tail' : null,
-      deliveryOwner: null,
-      noResponse: isNoResponseMarker(record),
-      localTurnUuid: null,
-      localCaveat: localCommandKind(record) === 'caveat',
-      // UX wave U3: a command a terminal wrote as a `system` row is its echo now (backfill's `localCommandKind`), and as
-      // engine-written local history as when it read as an output, under no caveat
-      localCommand: localCommandKind(record) === 'caveat' || localCommandKind(record) === 'output'
-        || (localCommandKind(record) === 'echo' && (record.type === 'system' || (typeof record.parentUuid === 'string' && this.skeletons.get(record.parentUuid as MessageUuid)?.localCaveat === true)))
-        || (record.type === 'user' && singleText(record) === '/compact'),
-      isProgress: record.type === 'progress',
-      startsTurn: startsTurn(record),
-      opensTurn: opensTurn(record), // E7
-      endsTurn: record.type === 'system' && record.subtype === 'turn_duration',
-      own: this.isOwnRecord(record),
-      timestamp: typeof record.timestamp === 'string' ? record.timestamp : null,
+      timestamp,
       offset,
       length: lineBytes.length,
-    };
-    this.skeletons.set(uuid, skeleton);
+      fingerprint: lineFingerprint(lineBytes),
+    });
     if (typeof record.gitBranch === 'string') this.facts.gitBranch = branchName(record.gitBranch); // W9 (H2): HEAD is no branch
     if (typeof record.version === 'string') this.facts.engineVersion = record.version;
-    if (skeleton.timestamp !== null && !isRingDropRecord(record)) this.facts.lastRecordAt = skeleton.timestamp; // the question sheet's C5 (F39): a dropped ring is no activity
-    if (skeleton.isProgress) return; // never the leaf, no event; a child naming it as parent walks through it
-    await this.handleRecord(record, skeleton);
+    if (timestamp !== null && !isRingDropRecord(record)) this.facts.lastRecordAt = timestamp; // the question sheet's C5 (F39): a dropped ring is no activity
+    if (isProgress) return; // never the leaf, no event; a child naming it as parent walks through it
+    await this.handleRecord(record, uuid, id);
   }
 
   private handleAnonymous(record: TranscriptRecord, offset: number): void {
@@ -295,7 +388,7 @@ class FollowerCore {
     if (leafUuid === null) return;
     this.facts.leafUuid = leafUuid;
     if (record.rewound !== true) return;
-    if (!this.skeletons.has(leafUuid)) this.unrootedAt = Math.max(this.unrootedAt, offset);
+    if (this.row(leafUuid) === NO_KEY) this.unrootedAt = Math.max(this.unrootedAt, offset);
     // Board ticket 740: no text. The anchor's `lastPrompt` is the session's latest prompt when the rewind was made, not the
     // rewound message (p5-o3-rewind-resume-post: T3 cut, the anchor reads T4; often it is empty), trimmed and on one line;
     // the window reads the rewound message's own row from the branch the rewind hid
@@ -314,8 +407,8 @@ class FollowerCore {
       this.onChain.delete(uuid);
       this.emitted.delete(uuid);
     }
-    this.leaf = leafUuid;
-    const targetMessageUuid = segment.find((uuid) => this.skeletons.get(uuid)?.type === 'user') ?? null;
+    this.setLeaf(leafUuid, this.row(leafUuid));
+    const targetMessageUuid = segment.find((uuid) => this.typeIs(uuid, TYPE_USER)) ?? null;
     if (targetMessageUuid !== null) {
       // A cut segment with no user record is attachments only, invisible to consumers: no boundary.
       this.invalidateHiddenLocalHistory(segment);
@@ -324,118 +417,126 @@ class FollowerCore {
     this.rewind = { phase: 'announced', leafUuid, targetMessageUuid, prefillText, anchorOffset: offset };
   }
 
-  private async handleRecord(record: TranscriptRecord, skeleton: Skeleton): Promise<void> {
-    const parent = this.throughProgress(skeleton.parentUuid);
-    if (parent === this.leaf) {
-      const group = parent === null ? null : this.responseGroup(parent);
-      if (group !== null && skeleton.delivery !== null && this.sameScope(skeleton, group)) skeleton.deliveryOwner = group.uuid;
-      this.extend(record, skeleton.uuid);
+  // `id`, the record's key number (its row in this reading); its parent and every row it reaches are read by number
+  private async handleRecord(record: TranscriptRecord, uuid: MessageUuid, id: number): Promise<void> {
+    const rows = this.rows;
+    const parent = this.throughProgress(rows.parentOf(id));
+    if (parent === this.leafKey) {
+      const group = parent === NO_KEY ? NO_KEY : this.responseGroup(parent);
+      if (group !== NO_KEY && rows.delivery(id) !== null && this.sameScope(id, group)) rows.setOwner(id, group);
+      this.extend(record, uuid, id);
       return;
     }
     if (this.rewind?.phase === 'announced') {
-      const walked = this.walkToAnnouncedLeaf(parent, this.rewind.leafUuid);
+      const walked = this.walkToAnnouncedLeaf(parent, rows.keys.find(this.rewind.leafUuid));
       if (walked !== null) {
-        await this.rejoin(walked, record, skeleton.uuid);
+        await this.rejoin(walked, record, uuid, id);
         return;
       }
     }
-    if (parent === null && this.chain.length > 0 && record.type === 'system' && record.subtype === 'compact_boundary') {
+    if (parent === NO_KEY && this.chain.length > 0 && record.type === 'system' && record.subtype === 'compact_boundary') {
       // The compaction boundary is written with `parentUuid: null` (SPEC 35.5.13): the chain restarts at it, the
       // history before it stays delivered, and the boundary.compaction event carries `logicalParentUuid`.
-      this.restart(record, skeleton.uuid);
+      this.restart(record, uuid, id);
       return;
     }
-    await this.branch(record, skeleton.uuid, parent);
+    await this.branch(record, uuid, id, parent);
   }
 
-  private extend(record: TranscriptRecord, uuid: MessageUuid): void {
+  private extend(record: TranscriptRecord, uuid: MessageUuid, id: number): void {
     this.chain.push(uuid);
     this.onChain.add(uuid);
-    this.leaf = uuid;
-    this.emit(record, uuid);
+    this.setLeaf(uuid, id);
+    this.emit(record, uuid, id);
     this.rewind = null;
   }
 
   // Rewind continuation: the walked records rejoin (mapped again, though attachments carry nothing), then this record.
-  private async rejoin(walked: MessageUuid[], record: TranscriptRecord, uuid: MessageUuid): Promise<void> {
+  private async rejoin(walked: MessageUuid[], record: TranscriptRecord, uuid: MessageUuid, id: number): Promise<void> {
     for (const member of walked) {
       this.chain.push(member);
       this.onChain.add(member);
       if (!this.emitted.has(member)) await this.reemit(member);
-      else if (this.skeletons.get(member)?.localCommand) await this.reemit(member, false);
+      else if (this.rowIs(member, ROW_LOCAL_COMMAND)) await this.reemit(member, false);
     }
-    this.extend(record, uuid);
+    this.extend(record, uuid, id);
   }
 
-  private restart(record: TranscriptRecord, uuid: MessageUuid): void {
+  private restart(record: TranscriptRecord, uuid: MessageUuid, id: number): void {
     for (const member of this.chain) this.emitted.delete(member);
     this.chain = [];
     this.onChain = new Set();
     this.gap = null;
-    this.extend(record, uuid);
+    this.extend(record, uuid, id);
   }
 
-  // Branch: walk this record's ancestry through the skeletons; the walk is the new chain (C1's gap rule: stop at a
+  // Branch: walk this record's ancestry through the rows; the walk is the new chain (C1's gap rule: stop at a
   // missing parent, report, never bridge). The old chain's members not on it are retracted.
-  private async branch(record: TranscriptRecord, uuid: MessageUuid, parent: MessageUuid | null): Promise<void> {
+  private async branch(record: TranscriptRecord, uuid: MessageUuid, id: number, parentKey: number): Promise<void> {
+    const rows = this.rows;
+    const keys = rows.keys;
+    const parent = parentKey === NO_KEY ? null : keys.uuidOf(parentKey);
     let newChain: MessageUuid[] = [uuid];
-    const visited = new Set<MessageUuid>([uuid]);
+    const visited = new Set<number>([id]);
     let gap: FollowerState['gap'] = null;
     let child: MessageUuid = uuid;
-    let current = parent;
-    while (current !== null) {
-      const ancestor = this.skeletons.get(current);
-      if (ancestor === undefined || visited.has(current)) {
-        gap = { parentUuid: current, childUuid: child };
-        if (ancestor === undefined) this.unrootedAt = Math.max(this.unrootedAt, this.skeletons.get(uuid)!.offset);
+    let current = parentKey;
+    while (current !== NO_KEY) {
+      const known = rows.has(current);
+      if (!known || visited.has(current)) {
+        gap = { parentUuid: keys.uuidOf(current), childUuid: child };
+        if (!known) this.unrootedAt = Math.max(this.unrootedAt, rows.offsetOf(id));
         break;
       }
-      if (this.onChain.has(current)) {
+      const ancestor = keys.uuidOf(current);
+      if (this.onChain.has(ancestor)) {
         // The adopted prefix can contain recovered parallel results outside raw parentUuid ancestry. Keep it;
         // a fork still removes every member after this ancestor, recovered records included.
-        newChain = newChain.concat(this.chain.slice(0, this.chain.indexOf(current) + 1).reverse());
+        newChain = newChain.concat(this.chain.slice(0, this.chain.indexOf(ancestor) + 1).reverse());
         gap = this.gap;
         break;
       }
       visited.add(current);
-      if (!ancestor.isProgress) newChain.push(current);
-      child = current;
-      current = ancestor.parentUuid;
+      if (!rows.flag(current, ROW_PROGRESS)) newChain.push(ancestor);
+      child = ancestor;
+      current = rows.parentOf(current);
     }
     newChain.reverse();
     const newSet = new Set(newChain);
     const removed = this.chain.filter((member) => !newSet.has(member));
     // Attachments can be leaf siblings of the next tool result, not another writer's branch. An attachment-only
     // removal swaps silently, even when MAWS wrote the attachments: neither W7 nor the rewind heuristic reads it.
-    const leafSibling = removed.length > 0 && removed.every((member) => this.skeletons.get(member)?.type === 'attachment');
+    const leafSibling = removed.length > 0 && removed.every((member) => this.typeIs(member, TYPE_ATTACHMENT));
     // FX6: split assistants share an API message id; each tool result parents on its issuing assistant (SPEC 11.2.2).
     // Like the engine's recovery (SPEC 35.12.3), retain the whole response group, in file order, without a boundary.
     // The incoming record must belong too: a prompt or a different response at an older tool is still a real fork.
     if (!leafSibling && parent !== null && this.onChain.has(parent) && removed.length > 0) {
-      const group = this.responseGroup(parent);
-      const incoming = this.skeletons.get(uuid)!;
-      const delivery = group !== null && incoming.delivery === 'interleave' && this.sameScope(incoming, group)
+      const group = this.responseGroup(parentKey);
+      const delivery = group !== NO_KEY && rows.delivery(id) === 'interleave' && this.sameScope(id, group)
         // Two delivery tails selecting the same older parent are ambiguous; only core siblings can be crossed.
-        && removed.every((member) => this.skeletons.get(member)?.delivery === null || this.skeletons.get(member)?.type === 'attachment');
-      if (group !== null && (this.inResponseGroup(uuid, group) || delivery) && removed.every((member) => this.inResponseGroup(member, group))) {
-        if (delivery) incoming.deliveryOwner = group.uuid;
-        this.extend(record, uuid);
+        && removed.every((member) => {
+          const m = this.row(member);
+          return m !== NO_KEY && (rows.delivery(m) === null || rows.typeCode(m) === TYPE_ATTACHMENT);
+        });
+      if (group !== NO_KEY && (this.inResponseGroup(id, group) || delivery) && removed.every((member) => this.inResponseGroup(this.row(member), group))) {
+        if (delivery) rows.setOwner(id, group);
+        this.extend(record, uuid, id);
         return;
       }
     }
     // FX8 C: these records are local history rather than model conversation; swapping them must not retract
     // their already-delivered output. Attachments may accompany a deferred bare /compact echo.
     const localOnly = removed.length > 0 && removed.every((member) => {
-      const skeleton = this.skeletons.get(member)!;
-      return skeleton.localCommand || (skeleton.type === 'attachment' && !skeleton.humanPrompt);
+      const m = this.row(member);
+      return m !== NO_KEY && (rows.flag(m, ROW_LOCAL_COMMAND) || (rows.typeCode(m) === TYPE_ATTACHMENT && !rows.flag(m, ROW_HUMAN_PROMPT)));
     });
-    const noResponseOnly = removed.length > 0 && removed.every((member) => this.skeletons.get(member)?.noResponse === true);
+    const noResponseOnly = removed.length > 0 && removed.every((member) => this.rowIs(member, ROW_NO_RESPONSE));
     // FX8 E: a continuation can add previously off-chain ancestry without removing anything. Keep the
     // normal swap/re-delivery path (including a rejected rewind), but there is nothing to retract or announce.
     const silentSwap = removed.length === 0 || leafSibling || localOnly || noResponseOnly;
     // W7: decided before any reading of the branch as a rewind: while a foreign process holds the session, its branch
     // never retracts what MAWS wrote (after MAWS's exit one live holder is left, which the terminal-rewind reading would
-    // otherwise accept). MAWS's branch stays in view; this record joins the skeletons only, and one notice says why.
+    // otherwise accept). MAWS's branch stays in view; this record joins the rows only, and one notice says why.
     if (!silentSwap && this.holdsBack(record, removed)) {
       if (!this.held) this.produce(null, { ...eventBase(this.ctx, `branch:${uuid}:held`), kind: 'notice.posted', level: 'warning', text: HELD_NOTICE, key: 'transcript_branch_held' });
       this.held = true;
@@ -445,14 +546,14 @@ class FollowerCore {
     for (const member of removed) {
       // A silent local-history swap leaves these events visible. Keep their delivery identity if the
       // record later rejoins; conversational records removed by a real cut must still be mapped again.
-      if (!(silentSwap && this.skeletons.get(member)?.localCommand)) this.emitted.delete(member);
+      if (!(silentSwap && this.rowIs(member, ROW_LOCAL_COMMAND))) this.emitted.delete(member);
     }
     if (!silentSwap && this.chain.length > 0) {
       if (terminal !== null) {
         this.invalidateHiddenLocalHistory(removed);
         this.produce(null, { ...eventBase(this.ctx, `branch:${uuid}:rewind`), kind: 'boundary.rewind', ...terminal, prefillText: null });
       } else if (this.rewind?.phase === 'unanchored') {
-        const targetMessageUuid = removed.find((member) => this.skeletons.get(member)?.type === 'user') ?? null;
+        const targetMessageUuid = removed.find((member) => this.typeIs(member, TYPE_USER)) ?? null;
         if (targetMessageUuid !== null) {
           this.invalidateHiddenLocalHistory(removed);
           this.produce(null, { ...eventBase(this.ctx, `anchor:${this.rewind.anchorOffset}`), kind: 'boundary.rewind', targetMessageUuid, precedingAssistantUuid: this.rewind.leafUuid, prefillText: this.rewind.prefillText });
@@ -465,13 +566,13 @@ class FollowerCore {
     const previousChain = this.onChain;
     this.chain = newChain;
     this.onChain = newSet;
-    this.leaf = uuid;
+    this.setLeaf(uuid, id);
     this.gap = gap;
     this.rewind = null;
     for (const member of newChain) {
-      if (member === uuid) this.emit(record, uuid);
+      if (member === uuid) this.emit(record, uuid, id);
       else if (!this.emitted.has(member)) await this.reemit(member);
-      else if (!previousChain.has(member) && this.skeletons.get(member)?.localCommand) await this.reemit(member, false);
+      else if (!previousChain.has(member) && this.rowIs(member, ROW_LOCAL_COMMAND)) await this.reemit(member, false);
     }
   }
 
@@ -479,39 +580,43 @@ class FollowerCore {
   // eligibility when its owning turn is hidden. An off-chain command can itself own a turn beneath a cut
   // prompt; follow only that local ownership ancestry, leaving earlier still-visible history delivered.
   private invalidateHiddenLocalHistory(removed: MessageUuid[]): void {
-    const hiddenTurns = new Set(removed.filter((uuid) => this.skeletons.get(uuid)?.startsTurn));
+    const rows = this.rows;
+    const hiddenTurns = new Set<number>();
+    for (const uuid of removed) if (this.rowIs(uuid, ROW_STARTS_TURN)) hiddenTurns.add(this.row(uuid));
     for (const uuid of this.emitted) {
-      const local = this.skeletons.get(uuid);
-      if (!local?.localCommand || this.onChain.has(uuid)) continue;
-      let owner = local.localTurnUuid;
-      for (let hops = 0; owner !== null && hops < this.skeletons.size; hops++) {
+      const local = this.row(uuid);
+      if (local === NO_KEY || !rows.flag(local, ROW_LOCAL_COMMAND) || this.onChain.has(uuid)) continue;
+      let owner = rows.localTurnOf(local);
+      for (let hops = 0; owner !== NO_KEY && hops < rows.size; hops++) {
         if (hiddenTurns.has(owner)) {
           this.emitted.delete(uuid);
           break;
         }
-        owner = this.skeletons.get(owner)?.parentUuid ?? null;
+        owner = rows.has(owner) ? rows.parentOf(owner) : NO_KEY;
       }
     }
   }
 
   // A diagnostic never owns a response. Delivery ownership is recorded only on an unbranched extension or a
   // proved interleave; ancestry alone cannot turn an older prompt or a branched meta tail into a group member.
-  private responseGroup(uuid: MessageUuid): Skeleton | null {
-    const skeleton = this.skeletons.get(uuid);
-    if (skeleton === undefined) return null;
-    if (skeleton.type === 'assistant' && !skeleton.isDiagnostic) return skeleton.messageId === null ? null : skeleton;
-    const source = skeleton.isToolResult ? skeleton.sourceToolAssistantUuid ?? skeleton.parentUuid : skeleton.deliveryOwner;
-    const assistant = source === null ? undefined : this.skeletons.get(source);
-    return assistant?.type === 'assistant' && !assistant.isDiagnostic && assistant.messageId !== null && this.sameScope(skeleton, assistant) ? assistant : null;
+  // The group's assistant row, by key number, or NO_KEY (rows are read by number: `id` may be NO_KEY, no row)
+  private responseGroup(id: number): number {
+    const rows = this.rows;
+    if (!rows.has(id)) return NO_KEY;
+    if (rows.typeCode(id) === TYPE_ASSISTANT && !rows.flag(id, ROW_DIAGNOSTIC)) return rows.messageIdOf(id) === -1 ? NO_KEY : id;
+    const tool = rows.sourceToolOf(id);
+    const source = rows.flag(id, ROW_TOOL_RESULT) ? (tool !== NO_KEY ? tool : rows.parentOf(id)) : rows.ownerOf(id);
+    if (source === NO_KEY || !rows.has(source)) return NO_KEY;
+    return rows.typeCode(source) === TYPE_ASSISTANT && !rows.flag(source, ROW_DIAGNOSTIC) && rows.messageIdOf(source) !== -1 && this.sameScope(id, source) ? source : NO_KEY;
   }
 
-  private sameScope(a: Skeleton, b: Skeleton): boolean {
-    return a.agentId === b.agentId && a.isSidechain === b.isSidechain;
+  private sameScope(a: number, b: number): boolean {
+    return this.rows.agentOf(a) === this.rows.agentOf(b) && this.rows.flag(a, ROW_SIDECHAIN) === this.rows.flag(b, ROW_SIDECHAIN);
   }
 
-  private inResponseGroup(uuid: MessageUuid, group: Skeleton): boolean {
-    const owner = this.responseGroup(uuid);
-    return owner !== null && owner.messageId === group.messageId && this.sameScope(owner, group);
+  private inResponseGroup(id: number, group: number): boolean {
+    const owner = this.responseGroup(id);
+    return owner !== NO_KEY && this.rows.messageIdOf(owner) === this.rows.messageIdOf(group) && this.sameScope(owner, group);
   }
 
   // W7: a second writer's branch that would retract records MAWS wrote, while a foreign process holds the session. A
@@ -519,7 +624,7 @@ class FollowerCore {
   // MAWS's records where they are (two foreign writers flip as before).
   private holdsBack(record: TranscriptRecord, removed: MessageUuid[]): boolean {
     if (this.chain.length === 0 || this.isOwnRecord(record) || !this.pinned()) return false;
-    return removed.some((member) => this.skeletons.get(member)?.own === true);
+    return removed.some((member) => this.rowIs(member, ROW_OWN));
   }
 
   // A terminal `/rewind` (the interactive engine, 2.1.284) writes no anchor: the next prompt simply parents onto the
@@ -531,11 +636,11 @@ class FollowerCore {
     if (parent === null || !startsTurn(record) || !this.onChain.has(parent)) return null;
     const at = this.chain.indexOf(parent);
     const next = this.chain[at + 1];
-    if (next === undefined || this.skeletons.get(next)?.startsTurn !== true) return null;
+    if (next === undefined || !this.rowIs(next, ROW_STARTS_TURN)) return null;
     const precedingAssistantUuid = this.chain
       .slice(0, at + 1)
       .reverse()
-      .find((member) => this.skeletons.get(member)?.type === 'assistant');
+      .find((member) => this.typeIs(member, TYPE_ASSISTANT));
     if (precedingAssistantUuid === undefined || this.holders() > 1) return null;
     return { targetMessageUuid: next, precedingAssistantUuid };
   }
@@ -544,46 +649,55 @@ class FollowerCore {
   // delivered: the reload that follows delivers every chain record not in `emitted`, in chain order, so none is lost or
   // delivered ahead of a record before it. Anchor- and branch-derived boundaries of the pass still go out: the chain
   // keeps their cuts, and the reload reconciles against that chain.
-  private emit(record: TranscriptRecord, uuid: MessageUuid): void {
+  private emit(record: TranscriptRecord, uuid: MessageUuid, id: number): void {
     if (this.interrupted) return;
-    this.produce(uuid, ...recordToEvents(record, this.ctx));
-    const skeleton = this.skeletons.get(uuid);
-    if (skeleton?.localCommand) skeleton.localTurnUuid = this.ctx.lastTurnUserUuid;
+    const events = recordToEvents(record, this.ctx);
+    const group = ++this.groups;
+    const kept = this.keepRecord !== null && this.keepRecord(uuid) ? record : undefined;
+    for (const event of events) this.out.push({ source: uuid, key: id, group, event, ...(kept && { record: kept }) });
+    const rows = this.rows;
+    if (rows.has(id) && rows.flag(id, ROW_LOCAL_COMMAND)) rows.setLocalTurn(id, this.ctx.lastTurnUserUuid === null ? NO_KEY : rows.keys.intern(this.ctx.lastTurnUserUuid));
     this.emitted.add(uuid);
   }
 
-  private produce(source: MessageUuid | null, ...events: SessionEvent[]): void {
+  private produce(source: null, ...events: SessionEvent[]): void {
     const group = ++this.groups;
-    for (const event of events) this.out.push({ source, group, event });
+    for (const event of events) this.out.push({ source, key: NO_KEY, group, event });
   }
 
   // A record that came onto the chain after its line was read: re-read it by offset (attachments carry no events, so
   // their bytes are not fetched). Silently retained local history restores mapper context on rejoin without
   // publishing its events again: its command turn, not the abandoned branch's turn, owns the continuation.
   private async reemit(uuid: MessageUuid, publish = true): Promise<void> {
-    const skeleton = this.skeletons.get(uuid);
-    if (skeleton === undefined || this.interrupted) return;
-    if (skeleton.type === 'attachment') {
+    const id = this.row(uuid);
+    if (id === NO_KEY || this.interrupted) return;
+    if (this.rows.typeCode(id) === TYPE_ATTACHMENT) {
       this.emitted.add(uuid);
       return;
     }
-    const record = parseLine(await this.reader.read(skeleton.offset, skeleton.length));
+    // checked as a page's row is (B-8; the panel's scalpel-1#1): the bytes read must be the line that was read there, its
+    // length and fingerprint, not merely a line with the uuid, or its events would be mapped from (and encoded against)
+    // other bytes than the row the index keeps
+    const length = this.rows.lengthOf(id);
+    const bytes = await this.reader.read(this.rows.offsetOf(id), length);
+    const record = bytes.length === length && lineFingerprint(bytes) === this.rows.fingerprintOf(id) ? parseLine(bytes) : null;
     if (record !== null && record.uuid === uuid) {
-      if (publish) this.emit(record, uuid);
+      if (publish) this.emit(record, uuid, id);
       else recordToEvents(record, this.ctx);
     }
-    // The file changed under the read (a rename-over, or a rewrite in place): the record stays undelivered and the
-    // retry reloads the file, which delivers it (a reload in progress is abandoned and retried at once).
+    // The file changed under the read (a rename-over, or a rewrite in place, even one that keeps the uuid): the record
+    // stays undelivered and the retry reloads the file, which delivers it (a reload in progress is abandoned and retried
+    // at once).
     else this.interrupted = true;
   }
 
   // The engine re-points a record whose parent is a progress record to that record's parent (SPEC 35.12.3).
-  private throughProgress(parentUuid: MessageUuid | null): MessageUuid | null {
-    let current = parentUuid;
-    for (let hops = 0; current !== null && hops < this.skeletons.size; hops++) {
-      const skeleton = this.skeletons.get(current);
-      if (skeleton === undefined || !skeleton.isProgress) break;
-      current = skeleton.parentUuid;
+  private throughProgress(parent: number): number {
+    const rows = this.rows;
+    let current = parent;
+    for (let hops = 0; current !== NO_KEY && hops < rows.size; hops++) {
+      if (!rows.has(current) || !rows.flag(current, ROW_PROGRESS)) break;
+      current = rows.parentOf(current);
     }
     return current;
   }
@@ -593,8 +707,9 @@ class FollowerCore {
   // result. It ends the agents the transcript left running, and an unended last turn by the superseding start's rule,
   // whether or not the last turn ended (X-168's terminal ends after its turn). Null when no turn started on the chain.
   exitAtLeaf(): SessionEvent | null {
-    if (!this.chain.some((uuid) => this.skeletons.get(uuid)?.opensTurn)) return null; // E7: a peer message's turn too
-    const at = (this.leaf === null ? null : this.skeletons.get(this.leaf)?.timestamp) ?? this.ctx.lastAt;
+    if (!this.chain.some((uuid) => this.rowIs(uuid, ROW_OPENS_TURN))) return null; // E7: a peer message's turn too
+    const leaf = this.row(this.leaf);
+    const at = (leaf === NO_KEY ? null : this.rows.timestampOf(leaf)) ?? this.ctx.lastAt;
     return {
       ...eventBase(this.ctx, `session:${this.ctx.sessionId}:exited`),
       at,
@@ -608,20 +723,21 @@ class FollowerCore {
     };
   }
 
-  // The rewind continuation walk: from `parent` up through the skeletons to the announced leaf without crossing a
+  // The rewind continuation walk: from `parent` up through the rows to the announced leaf without crossing a
   // `user` record; the walked records in root → leaf order, or null when this is not a continuation.
-  private walkToAnnouncedLeaf(parent: MessageUuid | null, leafUuid: MessageUuid): MessageUuid[] | null {
+  // By key number: `leaf` the announced leaf's (NO_KEY when no row or parent ever named it, so no walk reaches it)
+  private walkToAnnouncedLeaf(parent: number, leaf: number): MessageUuid[] | null {
+    const rows = this.rows;
     const walked: MessageUuid[] = [];
-    const visited = new Set<MessageUuid>();
+    const visited = new Set<number>();
     let current = parent;
-    while (current !== null && current !== leafUuid) {
-      const skeleton = this.skeletons.get(current);
-      if (skeleton === undefined || visited.has(current) || skeleton.type === 'user') return null;
+    while (current !== NO_KEY && current !== leaf) {
+      if (!rows.has(current) || visited.has(current) || rows.typeCode(current) === TYPE_USER) return null;
       visited.add(current);
-      if (!skeleton.isProgress) walked.push(current);
-      current = skeleton.parentUuid;
+      if (!rows.flag(current, ROW_PROGRESS)) walked.push(rows.keys.uuidOf(current));
+      current = rows.parentOf(current);
     }
-    return current === null ? null : walked.reverse();
+    return current === NO_KEY ? null : walked.reverse();
   }
 }
 
@@ -649,8 +765,9 @@ function skipped(lineBytes: Buffer, start: number): TranscriptRecord | null {
   return SKIPPED.get(lineBytes.toString('latin1', from, from + quote)) ?? null;
 }
 
-// One line's bytes to a record: leading NULs stripped, unparseable lines are null (the engine's own reader rule).
-function parseLine(lineBytes: Buffer): TranscriptRecord | null {
+// One line's bytes to a record: leading NULs stripped, unparseable lines are null (the engine's own reader rule). The
+// transcript index materialises an event from the parse this gives of its row's bytes (B-1).
+export function parseLine(lineBytes: Buffer): TranscriptRecord | null {
   let start = 0;
   while (start < lineBytes.length && lineBytes[start] === 0) start++;
   if (start === lineBytes.length) return null;
@@ -669,27 +786,49 @@ function parseLine(lineBytes: Buffer): TranscriptRecord | null {
 export class ChainFollower {
   private core: FollowerCore;
   private queue: Promise<unknown> = Promise.resolve();
+  private pending = 0; // tasks queued or running (`serialized`)
   private stopped = false;
   private phase: FollowState = 'backfilling';
   private lastReported: string | null = null;
   private lastFactsLeaf: MessageUuid | null = null;
   private readonly delivered: SessionEvent[] = [];
-  // Deliveries per record uuid and per synthesised base id over the follower's life (reset only by `stop`): a record
+  // The uuids of the rows this follower has read, numbered for its life: every reading's rows (a reload's fresh one too)
+  // are held by these numbers, and so are the deliveries per record below
+  private readonly keys: UuidKeys;
+  // Deliveries per record and per synthesised base id over the follower's life (reset only by `stop`): a record
   // delivered again after a boundary removed it carries `<uuid>@<g>`, a boundary or notice whose base id was already
   // delivered carries `<base>@<g>`, so the delivery log never holds an id twice and a consumer deduplicates by id alone.
+  // A record's count by its key number, a byte each (the rare count past 255 beside it); a base id's in a map
+  private deliveryCounts = new Uint8Array(0);
+  private readonly manyDeliveries = new Map<number, number>();
   private readonly deliveries = new Map<string, number>();
   private startedDelivered = false; // `session.started` goes out at most once per follow
   private backfillEnded = false; // the first complete read of this follow has happened
   private exitArmed = true; // X-168: no exit was supplied since the last record delivered or the last live process seen
   private exitOwed = false; // X-168: a holder's going was told and its decision not yet made (the file could not be read)
+  // The transcript index's epoch (its spec, Terms): moved by every reload that swaps the rows, so a page read that began
+  // before it knows its rows' byte ranges are another reading's
+  private reloads = 0;
+  private reloadOwed = false; // a reload owed until one reconciles: an interrupted pass left records undelivered behind the read cursor (`sync`), or a wake owes a page's failed check (`wake`)
+  private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
+  private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
+  private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead` (`counted`)
+  private changes = 0; // moved by every change to what `footprint` counts (`revision`)
+
+  // The follow's file as this follower and its cores read it: every byte any read returns is counted in `bytesRead`, the
+  // pages read forward, a sealed oversized line read again and a rejoining record's re-read alike (the panel's
+  // scalpel-4#6). A page of history the index reads is not the resolver's and goes through the follow's own reader
+  private readonly reader: FileReader;
 
   constructor(
-    private readonly reader: FileReader,
+    reader: FileReader,
     private readonly sessionId: SessionId,
     private readonly agent: { agentId: AgentId; parentToolUseId: ParentToolUseId | null } | null,
     private readonly sink: (e: FollowerEvent) => void,
     private readonly options: ChainFollowerOptions = {},
   ) {
+    this.reader = this.counted(reader);
+    this.keys = options.keys ?? new UuidKeys();
     this.core = this.freshCore();
   }
 
@@ -711,19 +850,101 @@ export class ChainFollower {
     });
   }
 
-  poke(): Promise<void> {
+  // `admit`, asked when the poke's turn on the queue comes: false lets it go (a follow that went dormant meanwhile)
+  poke(admit?: () => boolean): Promise<void> {
+    return this.enqueue(async () => {
+      if (admit !== undefined && !admit()) return;
+      await this.syncHere(false);
+    });
+  }
+
+  /**
+   * Runs `task` on the follower's queue, after every read and holder change already queued: at once when nothing is
+   * (the transcript index's sleep, §6's one writer). Answers whether it ran then.
+   */
+  serialized(task: () => void): boolean {
+    if (this.pending === 0) {
+      task();
+      return true;
+    }
+    void this.enqueue(async () => {
+      if (!this.stopped) task();
+    });
+    return false;
+  }
+
+  // The transcript index (its spec, B-8): a row read again for a page did not match what was read of it, with no reload
+  // since, so the file changed below the read cursor in a way no stat shows (a rewrite under the same inode, no smaller).
+  // The follower syncs as a poke does, but reloads whatever the stat says: the reload, or no file.
+  // `epoch`, the epoch the failed read saw: a reload since has already read the file again, so the forced one is skipped
+  // (several page reads failing on one change queue one reload, not one each).
+  // `admit`, asked when its turn on the queue comes: false lets it go (a dormant follow owes it to its wake)
+  invalidate(epoch?: number, admit?: () => boolean): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.stopped || (epoch !== undefined && epoch !== this.reloads) || (admit !== undefined && !admit())) return;
+      await this.syncHere(true);
+    });
+  }
+
+  // One poke's work, on the queue: a sync, and once it completes the state it leaves and the holders asked again.
+  // `stat`, a stat the caller already made (a wake's), taken as the first attempt's. `flushEachPage`, a wake's: what was
+  // appended while dormant may be a long backlog, delivered a page at a time as the first read delivers it, so its events
+  // and parses are never all held at once. Answers the sync's outcome.
+  private async syncHere(force: boolean, stat?: { ino: number; size: number } | null, flushEachPage = false, prepare?: Prepare): Promise<SyncOutcome> {
+    if (this.stopped) return 'stopped';
+    try {
+      const outcome = await this.sync(flushEachPage, force, stat, prepare);
+      if (outcome === 'complete') {
+        this.endBackfill(); // a start whose every read was interrupted ends its backfill here
+        this.report('following');
+        if (this.exitOwed) this.supplyExit(); // a decision a failed final drain left owed (`refold`)
+        else this.noteHolders();
+      }
+      return outcome;
+    } catch (error) {
+      this.report('error', messageOf(error));
+      return 'failed';
+    }
+  }
+
+  /**
+   * The transcript index's wake (its spec, §6): one poke, then each holder change owed while the follow slept, in the
+   * order told, as the call it was (IX-14). The poke stats once: the same inode at the read cursor reads nothing; larger,
+   * the appended bytes; another inode or smaller, a reload. Any of those, or an owed re-fold, waits on `prepare` first
+   * (the agent listing caught up, which a wake with nothing to map does not wait on). Answers what it did, or null when
+   * the follower was stopped meanwhile.
+   */
+  wake(owed: readonly OwedCall[], prepare?: Prepare, invalidated?: number): Promise<WakeReport | null> {
+    const reloadsBefore = this.reloadCauses.length;
+    const bytesBefore = this.bytesRead;
+    let outcome: SyncOutcome = 'stopped';
+    // one task on the queue: the wake's own sync, then each owed call as the call it was, each catching the agent listing
+    // up against the stat it uses before it maps a row (`sync`'s `prepare`; the confirming review's R3), and the outcome
+    // of the last of them is the wake's (R9): a final drain that failed, was cut short or found no file is no ready wake
     return this.enqueue(async () => {
       if (this.stopped) return;
-      try {
-        if ((await this.sync(false)) === 'complete') {
-          this.endBackfill(); // a start whose every read was interrupted ends its backfill here
-          this.report('following');
-          if (this.exitOwed) this.supplyExit(); // a decision a failed final drain left owed (`refold`)
-          else this.noteHolders();
-        }
-      } catch (error) {
-        this.report('error', messageOf(error));
+      // a stat that throws is left to the sync, which stats again and reports what fails as a poke's does: the wake
+      // answers either way, so no follow is left waking
+      const stat = await this.reader.stat().catch(() => undefined);
+      if (this.stopped) return;
+      // a page's failed check owed while dormant (`invalidate` with its epoch), unless a reload since has read the file
+      // again: the wake's own sync is the forced one, so what was appended meanwhile is read by that reload from the file as
+      // it stands, never folded as an append onto a prefix already proved changed (wave C's review of R4). The reload stays
+      // owed until one reconciles (`reloadOwed`), so a wake that finds no file leaves it to the next sync
+      const force = invalidated !== undefined && invalidated === this.reloads;
+      if (force) this.reloadOwed = true;
+      outcome = await this.syncHere(force, stat, true, prepare);
+      for (const call of owed) {
+        if (this.stopped) return;
+        outcome = call === 'refold' ? await this.refoldHere(prepare) : await this.syncHere(false, undefined, false, prepare);
       }
+    }).then(() => {
+      if (this.stopped || outcome === 'stopped') return null;
+      const causes = this.reloadCauses.slice(reloadsBefore);
+      const bytes = this.bytesRead - bytesBefore;
+      if (outcome === 'failed' || outcome === 'interrupted') return { kind: 'failed', cause: outcome === 'interrupted' ? 'interrupted' : null, bytesRead: bytes };
+      const kind = causes.length > 0 ? 'rebuild' : outcome === 'absent' ? 'absent' : bytes > 0 ? 'caught-up' : 'hit';
+      return { kind, cause: causes[0] ?? null, bytesRead: bytes };
     });
   }
 
@@ -735,34 +956,53 @@ export class ChainFollower {
   // supplied (`supplyExit`). A read still pending, or a holder back meanwhile, is decided on as it stands then, never on
   // the callback's word. A drain that cannot read the file (absent, interrupted, failed) leaves the decision owed to the
   // next read that completes, since the registry tells a holder's going once.
-  refold(): Promise<void> {
+  // `admit`, asked when the re-fold's turn on the queue comes: false lets it go (a follow that went dormant meanwhile owes it)
+  refold(admit?: () => boolean): Promise<void> {
     return this.enqueue(async () => {
-      if (this.stopped) return;
-      this.exitOwed = this.agent === null;
-      try {
-        if (this.core.held) {
-          const stat = await this.reader.stat();
-          if (this.stopped) return;
-          if (stat !== null && (await this.reload(stat, 'refold'))) this.report('following');
-        }
-        if ((await this.sync(false)) !== 'complete') return;
-        this.endBackfill();
-        this.report('following');
-        this.supplyExit();
-      } catch (error) {
-        this.report('error', messageOf(error));
-      }
+      if (this.stopped || (admit !== undefined && !admit())) return;
+      await this.refoldHere();
     });
+  }
+
+  // A re-fold's work, on the queue; its drain's outcome. `prepare`, a wake's: waited on before the held branch's reload
+  // or the drain maps a row
+  private async refoldHere(prepare?: Prepare): Promise<SyncOutcome> {
+    if (this.stopped) return 'stopped';
+    this.exitOwed = this.agent === null;
+    try {
+      if (this.core.held) {
+        const stat = await this.reader.stat();
+        if (this.stopped) return 'stopped';
+        if (stat !== null) {
+          if (prepare) await prepare();
+          if (this.stopped) return 'stopped';
+          if (await this.reload(stat, 'refold')) this.report('following');
+        }
+      }
+      const outcome = await this.sync(false, false, undefined, prepare);
+      if (outcome !== 'complete') return outcome;
+      this.endBackfill();
+      this.report('following');
+      this.supplyExit();
+      return outcome;
+    } catch (error) {
+      this.report('error', messageOf(error));
+      return 'failed';
+    }
   }
 
   // Effective across awaits: work in flight finds `stopped` when its read resolves and delivers nothing; the skeleton
   // and the materialised list are discarded. `message` says why, when a reader must know (FOLLOW_RELEASED).
   stop(message: string | null = null): void {
     this.stopped = true;
+    this.reloadOwed = false;
+    this.deliveryCounts = new Uint8Array(0);
+    this.manyDeliveries.clear();
     this.core = this.freshCore();
     this.delivered.length = 0;
     this.deliveries.clear();
     this.startedDelivered = false;
+    this.changes += 1;
     this.report('stopped', message);
   }
 
@@ -787,10 +1027,11 @@ export class ChainFollower {
     if (this.noteHolders() || !this.exitArmed) return;
     const exit = this.core.exitAtLeaf();
     if (exit === null) return;
-    this.deliver([{ source: null, group: 0, event: exit }]);
+    this.deliver([{ source: null, key: NO_KEY, group: 0, event: exit }]);
     // UX wave U3 (the U3a document, M3): the mapping reads what is written after as past the gone process's end, so a
     // fire's meta row written later opens the engine's turn rather than continuing the one the exit closed
     endedByExit(this.core.ctx);
+    this.changes += 1;
     this.exitArmed = false;
   }
 
@@ -819,7 +1060,7 @@ export class ChainFollower {
       ino: core.ino,
       offset: core.offset,
       partial: Buffer.from(core.partial),
-      skeletons: new Map(core.skeletons),
+      skeletons: core.rows.skeletons(),
       chain: [...core.chain],
       leaf: core.leaf,
       emitted: new Set(core.emitted),
@@ -838,12 +1079,44 @@ export class ChainFollower {
   // 2026-11-24, tail-first: whether the chain holds a record that opens a turn, which a synthesised exit needs
   // (exitAtLeaf): a tail whose chain holds none cannot say whether the chain before it does.
   chainOpensTurn(): boolean {
-    return this.core.chain.some((uuid) => this.core.skeletons.get(uuid)?.opensTurn === true);
+    return this.core.chain.some((uuid) => this.core.rowIs(uuid, ROW_OPENS_TURN));
   }
 
   // The byte position of the record `uuid`, when it was read.
   offsetOf(uuid: MessageUuid): number | null {
-    return this.core.skeletons.get(uuid)?.offset ?? null;
+    const id = this.core.row(uuid);
+    return id === NO_KEY ? null : this.core.rows.offsetOf(id);
+  }
+
+  // The transcript index (its spec, §5): where the row `uuid` is in the reading the follower holds now, and what its bytes
+  // were when read (B-8); undefined when that reading holds no such row.
+  rowOf(uuid: MessageUuid): RowPlace | undefined {
+    const rows = this.core.rows;
+    const id = rows.find(uuid);
+    return id === NO_KEY ? undefined : { offset: rows.offsetOf(id), length: rows.lengthOf(id), fingerprint: rows.fingerprintOf(id) };
+  }
+
+  // The index's epoch: how many reloads have swapped the rows (its spec, §6's order).
+  get epoch(): number {
+    return this.reloads;
+  }
+
+  // Moved by every change to what `footprint` counts: a page of the file read through the resolver, a delivery, a reload's
+  // swap of the rows, a compaction, the supplied exit's mark on the mapping, a stop. A report taken at one revision is the
+  // follower's part of the report while it stands (Follow.indexReport; the panel's sweep#6)
+  get revision(): number {
+    return this.changes;
+  }
+
+  // Every byte this follower has read of its file (a first read, a catch-up, a reload)
+  get readSoFar(): number {
+    return this.bytesRead;
+  }
+
+  // A reload is reading the file again now (IX-17). Not the state: one abandoned leaves it `reloading` while the rows it
+  // would have replaced stand, readable and checked (B-8), until the next sync.
+  get reloading(): boolean {
+    return this.reloadRunning;
   }
 
   // Every event delivered so far, in order, for the snapshot command.
@@ -851,12 +1124,51 @@ export class ChainFollower {
     return [...this.delivered];
   }
 
+  // The transcript index's report (B-16): the rows this follower holds and what the rest of its state costs, priced as
+  // index-footprint.ts states. The rows are the uuid keys and the reading's columns (row-columns.ts), exact. The chain's
+  // and the emitted set's uuid strings are their own (the rows hold none), each priced as a one-byte string: a uuid is
+  // ASCII. The delivery log (`delivered`, which only tests read) is not the resolver's and is left out.
+  footprint(): ResolverFootprint {
+    const core = this.core;
+    let uuidStrings = 0;
+    for (const uuid of core.chain) uuidStrings += oneByteString(uuid.length);
+    for (const uuid of core.emitted) if (!core.onChain.has(uuid)) uuidStrings += oneByteString(uuid.length);
+    const resolverBytes = objectBytes(24) + arrayBytes(core.chain.length) + setBytes(core.onChain.size) + setBytes(core.emitted.size) + setBytes(core.diverged.size) + uuidStrings
+      + bufferBytes(this.deliveryCounts.byteLength) + mapBytes(this.manyDeliveries.size) + mapBytes(this.deliveries.size) + bufferBytes(core.partial.length) + roughBytes(core.ctx, ['subagents']) + roughBytes(core.rewind) + roughBytes(core.gap);
+    return { rows: core.rows.size, rowBytes: this.keys.bytes() + core.rows.bytes(), resolverBytes };
+  }
+
+  /** Gives back the slack growing leaves in the rows and the delivery counts (a follow going dormant: the index's spec, §6). */
+  compact(): void {
+    this.keys.compact();
+    this.core.rows.compact();
+    if (this.deliveryCounts.length > this.keys.size) this.deliveryCounts = this.deliveryCounts.slice(0, this.keys.size);
+    this.changes += 1;
+  }
+
   private freshCore(): FollowerCore {
-    return new FollowerCore(this.reader, createBackfillContext({ sessionId: this.sessionId, agent: this.agent, subagents: this.options.subagents }), this.options.holders, this.options.pinned, this.options.isOwnRecord, this.options.startAt);
+    const core = new FollowerCore(this.reader, createBackfillContext({ sessionId: this.sessionId, agent: this.agent, subagents: this.options.subagents }), this.keys, this.options.holders, this.options.pinned, this.options.isOwnRecord, this.options.startAt);
+    if (this.options.index) core.keepRecord = () => true;
+    return core;
+  }
+
+  private counted(reader: FileReader): FileReader {
+    return {
+      get path() {
+        return reader.path;
+      },
+      stat: () => reader.stat(),
+      read: async (offset, length) => {
+        const bytes = await reader.read(offset, length);
+        this.bytesRead += bytes.length;
+        return bytes;
+      },
+    };
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
-    const run = this.queue.then(task);
+    this.pending += 1;
+    const run = this.queue.then(task).finally(() => void (this.pending -= 1));
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -870,6 +1182,7 @@ export class ChainFollower {
       const chunk = await this.reader.read(core.offset, Math.min(PAGE_BYTES, toSize - core.offset));
       if (this.stopped || chunk.length === 0) return false;
       await core.consume(chunk);
+      this.changes += 1;
       if (this.stopped || core.interrupted) return false;
       if (flushEachPage) this.flush(core);
     }
@@ -880,25 +1193,42 @@ export class ChainFollower {
   // or a shrink (`readForward` answers false) is retried from a fresh stat, up to SYNC_ATTEMPTS times: what was read
   // whole before the interruption is the old file's and is delivered; nothing of the new file is ever read under the
   // old inode's cursor. 'absent': no file (not there yet, or gone); 'interrupted': every attempt was.
-  private async sync(flushEachPage: boolean): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
-    let interrupted = false;
+  // `prepare`, a wake's: waited on before an attempt that maps rows (a reload, or bytes past the cursor), against that
+  // attempt's own stat
+  private async sync(flushEachPage: boolean, force = false, firstStat?: { ino: number; size: number } | null, prepare?: Prepare): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
+    // an invalidated read (B-8) reloads as an interrupted one does, and so does a sync after one whose interrupted pass
+    // was never reconciled (`reloadOwed`)
+    let interrupted = force || this.reloadOwed;
     for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt++) {
-      const stat = await this.reader.stat();
+      const stat = attempt === 0 && firstStat !== undefined ? firstStat : await this.reader.stat();
       if (this.stopped) return 'stopped';
       if (stat === null) return 'absent';
       const core = this.core;
       // Nothing read yet (a start interrupted before its first byte): the new file is simply the file.
-      const nothingRead = core.offset === core.startAt && core.skeletons.size === 0;
+      const nothingRead = core.offset === core.startAt && core.rows.size === 0;
       if (nothingRead) core.ino = stat.ino;
       // After an interrupted attempt the file is reloaded whatever the stat says: a rewrite in place (same inode, same
       // or greater size) looks unchanged to it, and the interrupted pass holds chain records it never delivered.
       let whole: boolean;
-      if (core.ino !== null && ((interrupted && !nothingRead) || stat.ino !== core.ino || stat.size < core.offset)) {
-        whole = await this.reload(stat);
+      const reloads = core.ino !== null && ((interrupted && !nothingRead) || stat.ino !== core.ino || stat.size < core.offset);
+      if (prepare && (reloads || stat.size > core.offset)) {
+        await prepare();
+        if (this.stopped) return 'stopped';
+      }
+      if (reloads) {
+        // the cause the diagnostics name (§10): what the stat shows first, else a B-8 failure (forced, first attempt), else
+        // a read cut short
+        const cause: ReloadCause = stat.ino !== core.ino ? 'replaced' : stat.size < core.offset ? 'shrunk' : force && attempt === 0 ? 'changed' : 'interrupted';
+        whole = await this.reload(stat, cause);
+        if (whole) this.reloadOwed = false;
       } else {
         if (core.ino === null) core.ino = stat.ino;
         whole = stat.size > core.offset ? await this.readForward(core, stat.size, flushEachPage) : true;
         if (this.stopped) return 'stopped';
+        // a pass interrupted after reading past records it did not deliver (a re-read that failed its check): its offset
+        // has moved on, so only a reload delivers them, and one is owed until one reconciles, whatever fails meanwhile (the
+        // confirming review's R2)
+        if (!whole && core.interrupted) this.reloadOwed = true;
         this.flush(core);
       }
       if (this.stopped) return 'stopped';
@@ -918,20 +1248,38 @@ export class ChainFollower {
   // shrunk) describes no file: it is abandoned, never reconciled — an empty fresh chain would retract everything the
   // consumer holds — the old state stands, and `sync` retries from a fresh stat. Answers whether it reconciled.
   // W7: a re-fold (`refold`) reconciles the same way, its retraction and a notice naming the contest's end.
-  private async reload(stat: { ino: number; size: number }, cause: 'rewrite' | 'refold' = 'rewrite'): Promise<boolean> {
+  private async reload(stat: { ino: number; size: number }, cause: ReloadCause): Promise<boolean> {
+    this.reloadRunning = true;
+    const started = performance.now();
+    const bytesBefore = this.bytesRead;
+    let reconciled = false;
+    try {
+      reconciled = await this.reloadRows(stat, cause);
+      return reconciled;
+    } finally {
+      this.reloadRunning = false;
+      if (reconciled && !this.stopped) {
+        this.reloadCauses.push(cause);
+        this.options.reloaded?.({ cause, ms: Math.round(performance.now() - started), bytesRead: this.bytesRead - bytesBefore });
+      }
+    }
+  }
+
+  private async reloadRows(stat: { ino: number; size: number }, cause: ReloadCause): Promise<boolean> {
     this.report('reloading');
     const fresh = this.freshCore();
     fresh.ino = stat.ino;
+    const old = this.core;
+    if (fresh.keepRecord !== null) fresh.keepRecord = (uuid) => !old.emitted.has(uuid); // what this reload can deliver
     const whole = await this.readForward(fresh, stat.size, false);
     if (this.stopped || !whole) return false;
-    const old = this.core;
     const freshChain = new Set(fresh.chain);
     const retracted = old.chain.filter((uuid) => !freshChain.has(uuid));
     const produced: Produced[] = [];
     if (retracted.length > 0) {
       const id = `${cause === 'refold' ? 'refold' : 'rewrite'}:${fresh.ino}:${fresh.offset}`;
-      produced.push({ source: null, group: 0, event: { ...eventBase(fresh.ctx, id), kind: 'boundary.retraction', retractedMessageUuids: retracted, reason: cause === 'refold' ? 'transcript_branch' : 'transcript_rewritten', fallbackModel: null } });
-      if (cause === 'refold') produced.push({ source: null, group: 0, event: { ...eventBase(fresh.ctx, `${id}:notice`), kind: 'notice.posted', level: 'info', text: REFOLD_NOTICE, key: 'transcript_refold' } });
+      produced.push({ source: null, key: NO_KEY, group: 0, event: { ...eventBase(fresh.ctx, id), kind: 'boundary.retraction', retractedMessageUuids: retracted, reason: cause === 'refold' ? 'transcript_branch' : 'transcript_rewritten', fallbackModel: null } });
+      if (cause === 'refold') produced.push({ source: null, key: NO_KEY, group: 0, event: { ...eventBase(fresh.ctx, `${id}:notice`), kind: 'notice.posted', level: 'info', text: REFOLD_NOTICE, key: 'transcript_refold' } });
     }
     // One event group per record, its final mapping: the suppressed fresh run may have mapped a record more than once
     // while branching away from it and rejoining; only the last group, the one standing on the final chain, counts.
@@ -951,8 +1299,15 @@ export class ChainFollower {
       if (!freshChain.has(uuid) && !old.emitted.has(uuid)) fresh.emitted.delete(uuid);
     }
     fresh.out = [];
+    // B-9: the index points what it delivered at the fresh rows before the reload delivers anything
+    this.options.index?.reloaded?.((uuid) => sameRow(old.rows, fresh.rows, uuid));
     this.core = fresh;
+    this.reloads += 1;
+    this.changes += 1;
     this.deliver(produced);
+    // Past the reconcile every record may be delivered again (a rewind's continuation, a branch flip back), and the old
+    // core must not stay reachable through the predicate
+    if (fresh.keepRecord !== null) fresh.keepRecord = () => true;
     this.flush(fresh);
     return true;
   }
@@ -977,13 +1332,16 @@ export class ChainFollower {
   // continuation, a branch flip, a reload) carries `<uuid>@<g>` / `<uuid>@<g>#<n>` with `g` its delivery count.
   private deliver(produced: Produced[]): void {
     if (this.stopped || produced.length === 0) return;
+    this.changes += 1;
     const events: SessionEvent[] = [];
+    const index = this.options.index;
     let currentGroup: { source: MessageUuid; group: number; g: number } | null = null;
     for (const item of produced) {
       if (item.event.kind === 'session.started') {
         if (this.startedDelivered) continue;
         this.startedDelivered = true;
         events.push(item.event);
+        index?.add(item.event, item.source === null ? null : { uuid: item.source, g: 0, record: item.record ?? null });
         continue;
       }
       if (item.source !== null) this.exitArmed = true; // a record after the last exit (X-168)
@@ -991,18 +1349,40 @@ export class ChainFollower {
         // A synthesised boundary or notice: its base id counts as its own occurrence key.
         const g: number = (this.deliveries.get(item.event.id) ?? 0) + 1;
         this.deliveries.set(item.event.id, g);
-        events.push(g === 1 ? item.event : { ...item.event, id: `${item.event.id}@${g}` as EventId });
+        const event = g === 1 ? item.event : { ...item.event, id: `${item.event.id}@${g}` as EventId };
+        events.push(event);
+        index?.add(event, null);
         continue;
       }
       if (currentGroup === null || currentGroup.source !== item.source || currentGroup.group !== item.group) {
-        const g: number = (this.deliveries.get(item.source) ?? 0) + 1;
-        this.deliveries.set(item.source, g);
+        const g = this.deliveryCount(item.key) + 1;
+        this.setDeliveryCount(item.key, g);
         currentGroup = { source: item.source, group: item.group, g };
       }
-      events.push(currentGroup.g === 1 ? item.event : { ...item.event, id: occurrenceId(item.event.id, item.source, currentGroup.g) });
+      const event = currentGroup.g === 1 ? item.event : { ...item.event, id: occurrenceId(item.event.id, item.source, currentGroup.g) };
+      events.push(event);
+      index?.add(event, { uuid: item.source, g: currentGroup.g, record: item.record ?? null });
     }
-    this.delivered.push(...events);
+    index?.endBatch();
+    if (this.options.keepDelivered !== false) this.delivered.push(...events);
     for (let i = 0; i < events.length; i += BATCH_SIZE) this.sink({ t: 'events', events: events.slice(i, i + BATCH_SIZE) });
+  }
+
+  private deliveryCount(key: number): number {
+    const count = key < this.deliveryCounts.length ? this.deliveryCounts[key]! : 0;
+    return count === 0xff ? this.manyDeliveries.get(key)! : count;
+  }
+
+  private setDeliveryCount(key: number, g: number): void {
+    if (key >= this.deliveryCounts.length) {
+      const grown = new Uint8Array(Math.max(key + 1, Math.ceil(this.deliveryCounts.length * 1.5), 64));
+      grown.set(this.deliveryCounts);
+      this.deliveryCounts = grown;
+    }
+    if (g >= 0xff) {
+      this.deliveryCounts[key] = 0xff;
+      this.manyDeliveries.set(key, g);
+    } else this.deliveryCounts[key] = g;
   }
 
   // State is reported on every transition and whenever the chain's shape changed since the last report; nothing
@@ -1018,6 +1398,16 @@ export class ChainFollower {
     this.sink(payload);
   }
 }
+
+// B-9: whether a fresh read holds a row with the bytes the old reading's row had
+const sameRow = (old: RowTable, fresh: RowTable, uuid: MessageUuid): boolean => {
+  const before = old.find(uuid);
+  const after = fresh.find(uuid);
+  return before !== NO_KEY && after !== NO_KEY && old.lengthOf(before) === fresh.lengthOf(after) && old.fingerprintOf(before) === fresh.fingerprintOf(after);
+};
+
+// A string of `length` one-byte characters, priced as index-footprint.ts prices a string
+const oneByteString = (length: number): number => Math.ceil((WORD + 8 + length) / 8) * 8;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

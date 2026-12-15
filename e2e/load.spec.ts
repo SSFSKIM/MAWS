@@ -4,7 +4,11 @@
 //   e2e:load-counts   the counted scene: `settle` and a minute of each window it counts; asserts every validity check,
 //                     LOAD_COUNT_BUDGET and the git status pass (test/support/load.ts), never a time. A macOS lane only, never Linux: there
 //                     the watch tree prunes and a hidden window is not macOS's, so its git and hidden-window counts
-//                     would be another product's.
+//                     would be another product's. After them, one more launch with the transcript index's shadow
+//                     check on (e2e/support/load-shadow.ts, its spec's acceptance 13): asserts no difference was counted,
+//                     that some reads were compared (shadow.json) and that the older page after the wake and the one
+//                     after the eviction rebuild each matched, and that its eviction switch back (IX-24's seam) was a
+//                     rebuild caused by eviction that read through, its readThroughMs and bytesRead printed.
 //   e2e:load          the measured scene once (about 28 minutes), recording the sampled metrics; asserts validity only.
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
@@ -35,6 +39,7 @@ import { lines } from '../scripts/load-compare.mjs';
 import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, testMinutes, waitsForQuiet, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
+import { shadowLaunch, type ShadowReading } from './support/load-shadow';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
 import { startMachineMeter } from './support/load-sampler';
@@ -48,8 +53,10 @@ const measured = process.env.MAWS_LOAD_PERF === '1';
 const diag = process.env.MAWS_LOAD_DIAG === '1';
 if ((counted ? 'counted' : measured ? 'measured' : diag ? 'diag' : null) !== config.mode) throw new Error(`the load switches and the config disagree (${String(config.mode)})`);
 // Each arm's windows and 8 minutes of setup, and 10 more; an A/B/A's 20 more, pinned or not: a pinned product's own build,
-// or the waits and retakes for the machine's other work (testMinutes, DL-65)
-test.describe.configure({ timeout: (diag ? 90 : testMinutes(config)) * 60_000 });
+// or the waits and retakes for the machine's other work (testMinutes, DL-65); the counted scene's 15 more for the
+// transcript index's shadow launch after its windows (the load built again, a read through, a release)
+const shadowMinutes = counted ? 15 : 0;
+test.describe.configure({ timeout: (diag ? 90 : testMinutes(config) + shadowMinutes) * 60_000 });
 
 test('the load scene: every arm proves its workload, then its numbers', async () => {
   test.skip(!counted && !measured, 'the load scene runs under pnpm e2e:load-counts (MAWS_LOAD_COUNTS=1) or a measured group (MAWS_LOAD_PERF=1)');
@@ -72,6 +79,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
   const arms: Arm[] = [];
   const host: LoadSummary['host'] = [];
   const counts: Record<string, Record<string, number | null>>[] = [];
+  let shadow: ShadowReading | null = null;
   try {
     if (pinned !== null) {
       const refusal = (await prepareProduct(pinned, productRoot!)) ?? productRefusal(pinned, gitIn(productRoot!));
@@ -91,6 +99,13 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       arms.push(result.arm);
       host.push(...result.host);
       counts.push(result.readings);
+    }
+    // the transcript index's shadow (its spec, Design §9): a launch of its own after the counted windows, so nothing
+    // counted above ran with the check's second answer
+    if (counted) {
+      resetCheckout(checkout);
+      shadow = await shadowLaunch({ config, root, checkout, pages, samples: join(out, 'samples-shadow.jsonl') });
+      writeFileSync(join(out, 'shadow.json'), `${JSON.stringify({ driver, ...shadow }, null, 2)}\n`);
     }
   } finally {
     meter?.stop();
@@ -113,6 +128,26 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
 
   for (const arm of arms) expect(arm.validity.filter((v) => !v.ok), `arm ${arm.order} (${arm.build}) ran the workload`).toEqual([]);
   if (counted) {
+    // acceptance 13 first, so a counted bound's miss never hides it: the index answered every compared read as the log
+    // did, and the comparison was not an empty one
+    console.log(`load-counts: shadow ${JSON.stringify(shadow)}`);
+    expect.soft(shadow!.counters.shadowDiff, 'the shadow launch counted no difference between the index and the log').toBe(0);
+    expect.soft(shadow!.counters.shadowChecks, 'the shadow launch compared reads').toBeGreaterThan(0);
+    // the comparison crossed a dormancy and a wake: the first release kept the index, the switch back woke it without a
+    // rebuild, and a page was compared after the wake
+    expect.soft(shadow!.release.dormant, 'the shadow launch\'s first release kept the index dormant').toBe(true);
+    expect.soft(['hit', 'caught-up'], 'the shadow launch\'s first switch back woke the dormant index').toContain(shadow!.back.how);
+    expect.soft(shadow!.olderPages.after, 'the shadow launch read an older page after the wake').toBeGreaterThan(0);
+    // and that page itself was compared and matched (the panel's gap-sweep#5): the launch's counts alone could be met by
+    // earlier reads while this one was skipped
+    expect.soft(shadow!.afterWakeShadow[0], 'the older page read after the wake was compared in shadow and matched').toBe('match');
+    // the eviction seam's first run in the real app (IX-24), before a measured one: its timing is for the record only
+    const evicted = shadow!.evicted;
+    console.log(`load-counts: shadow eviction: readThroughMs ${evicted.back?.ms ?? 'none'}, bytesRead ${evicted.back?.bytesRead ?? 'none'} (recorded, not bounded: hosted timing is no figure)`);
+    expect.soft(evicted.dormant, 'the shadow launch\'s second release kept the index dormant, for the eviction seam to drop').toBe(true);
+    expect.soft(evicted.back === null ? null : `${evicted.back.how} (${evicted.back.cause ?? 'no cause'})`, 'the switch back after the eviction seam was a rebuild caused by eviction').toBe('rebuild (eviction)');
+    expect.soft(evicted.olderPages, 'the rebuilt follow read through and answered an older page').toBeGreaterThan(0);
+    expect.soft(evicted.shadow[0], 'the older page read after the eviction rebuild was compared in shadow and matched').toBe('match');
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);

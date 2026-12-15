@@ -18,7 +18,8 @@
 // arming, `<proc>:<n>` (a probe stopped and started again, or a successor that reused the pid, appends to the same file
 // with counters from zero), and serves a request file found
 // then: `<dir>/snapshot-request-<role>` a heap snapshot, `<dir>/profile-request-<role>` 30 s of CPU profile,
-// `<dir>/memory-request-<role>` a memory reading (files, not a signal: the hosts run with --disable-sigusr1). A CPU
+// `<dir>/memory-request-<role>` a memory reading (files, not a signal: the hosts run with --disable-sigusr1), and
+// `<dir>/<name>-request-<role>` for a name a process's own code registered (`onProbeRequest`). A CPU
 // profile or a memory reading belongs to the probe that started it: a stop or an expiry ends it, and nothing is written
 // once the probe is gone or past its expiry. The directory is the owner's alone:
 // one the probe makes is 0700, and an existing one is taken only if it is already this user's 0700 directory and not a
@@ -384,6 +385,23 @@ const claim = (path: string): boolean => {
   }
 };
 
+// Request files a process's own code serves beside the probe's three (`onProbeRequest`), by name
+const extraRequests = new Map<string, (text: string) => void>();
+export const PROBE_REQUEST_MAX_BYTES = 256;
+
+/**
+ * Serves `<dir>/<name>-request-<role>` while the probe is on: found at a period, claimed as the others are (removed, so
+ * of two processes of one role only one serves it), and `serve` given its text, trimmed (empty for a file longer than
+ * PROBE_REQUEST_MAX_BYTES or not this user's own). A test seam's channel (the transcript index's eviction seam): no
+ * name is registered unless a process's code asks for one. Answers the registration's undoing.
+ */
+export function onProbeRequest(name: string, serve: (text: string) => void): () => void {
+  extraRequests.set(name, serve);
+  return () => {
+    if (extraRequests.get(name) === serve) extraRequests.delete(name);
+  };
+}
+
 // A memory request claimed, with the id its file held (null for none, or for anything MEMORY_REQUEST_ID refuses); null
 // when there is none to claim. Read before the claim: the process that removes it serves it.
 function claimMemory(path: string): { id: string | null } | null {
@@ -399,6 +417,17 @@ function serveRequests(probe: Running, { role, profileMs, memoryLateMs, memoryCo
   if (asked !== null) memory(probe, role, asked.id, named(asked.id === null ? 'memory.json' : `${asked.id}.memory.json`), memoryLateMs, memoryCollect);
   if (probe.memory === null && claim(join(probe.dir, `snapshot-request-${role}`))) snapshot(probe, named('heapsnapshot'));
   if (probe.capture === null && claim(join(probe.dir, `profile-request-${role}`))) profile(probe, named('cpuprofile'), profileMs);
+  for (const [name, serve] of extraRequests) {
+    const path = join(probe.dir, `${name}-request-${role}`);
+    if (!existsSync(path)) continue;
+    const text = (readOwnText(path, PROBE_REQUEST_MAX_BYTES) ?? '').trim();
+    if (!claim(path)) continue;
+    try {
+      serve(text);
+    } catch (error) {
+      console.error(`[load-probe] the ${name} request failed: ${error instanceof Error ? error.name : 'error'}`); // a name, never text
+    }
+  }
 }
 
 // An artifact being written: a new staging file, published whole under `path` or discarded (see the header)

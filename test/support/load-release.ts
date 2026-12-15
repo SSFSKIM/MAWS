@@ -2,7 +2,11 @@
 // diagnostic; e2e/support/load-diag.ts `followRelease`): the engine host's probe entries for its history reads, its
 // releases and its follows' read-throughs (src/engine-host/fs/service.ts), the switch back to a released session
 // summarised, the engine host's physical footprint around a release, and the follow classes' rows of the heap owners.
+// The transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, §10): each live index's report on
+// the engine host's line (`indexes`), and the report of the index a release let go (`releases[].kept`).
 // Only names, session tags of the test launch, times and sizes: nothing a transcript holds (DL-12).
+import { renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { HeapOwner } from '../../scripts/heap-owners.mjs';
 import type { Sample } from './load';
 
@@ -13,17 +17,69 @@ export interface ReadEntry {
   at: number; // ms since epoch, when the read began
   ms: number;
   outcome: string; // historySeam: cursor, none or reading; eventsSnapshot: complete or reading
+  // the transcript index (§10; absent on a host that predates it): the bytes read from the file to answer, what answered
+  // it, and whether it waited for a wake
+  bytesRead?: number;
+  from?: 'log' | 'index' | 'cache';
+  waited?: boolean;
+  // under the shadow switch (Design §9): whether its index answer was compared and matched the log's, differed, or was
+  // not compared (absent outside the shadow)
+  shadow?: 'match' | 'mismatch' | 'skip';
+}
+/** An index's bytes by the memory model's five terms (the transcript index's spec, §8; B-16). */
+export interface IndexBytes {
+  rows: number;
+  occurrences: number;
+  literal: number;
+  dictionaries: number;
+  resolver: number;
+}
+/** An index's report (src/engine-host/fs/transcript-index.ts `IndexReport`, as the probe writes it). */
+export interface IndexReportEntry {
+  rows: number;
+  occurrences: number;
+  lost: number;
+  bytes: IndexBytes;
+}
+/** One live index on the engine host's `indexes` line field (src/engine-host/fs/service.ts `IndexEntry`). */
+export interface IndexEntry extends IndexReportEntry {
+  session: string;
+  role: 'history' | 'events' | 'agent' | 'tail';
+  state: string;
 }
 export interface ReleaseEntry {
   session: string;
   quiet: boolean;
   at: number;
+  // the transcript index (§10, from M2): `unshown`, the release after the grace (the follow put to sleep, or stopped);
+  // `left-interest`, a dormant follow stopped because its session left interest, which is no switch's release. Absent
+  // on a host that predates it, where every release is the grace's
+  cause?: 'unshown' | 'left-interest';
+  // the report of the index the release let go, taken before the stop; `dormant`, whether the index stayed (from M2 on).
+  // Null for a follow that held none; absent on a host that predates it
+  kept?: (IndexReportEntry & { dormant: boolean }) | null;
 }
 export interface BackfillEntry {
   session: string;
   quiet: boolean;
   at: number; // when the follow began reading
   ms: number; // until it had read the transcript through
+  bytesRead?: number; // the bytes that read took (the transcript index's spec, §10; absent on a host that predates it)
+}
+/** A dormant follow's wake, a reload outside one, or a read again (the transcript index's spec, §10; IX-18). */
+export interface WakeEntry {
+  session: string;
+  at: number; // when it began
+  ms: number; // until it was through
+  kind: 'hit' | 'caught-up' | 'rebuild' | 'absent' | 'failed'; // `absent` and `failed` are not ready (readyAfter)
+  cause: 'replaced' | 'shrunk' | 'changed' | 'interrupted' | 'refold' | 'index-error' | null;
+  bytesRead: number;
+}
+/** A dormant index the budget let go (the transcript index's spec, §8, §10). */
+export interface EvictionEntry {
+  session: string;
+  at: number;
+  bytes: number; // its report's total when it went
 }
 /** The fields of a probe line this diagnostic reads (the engine host's line adds them; other roles' lines are skipped). */
 export interface ReleaseLine {
@@ -33,25 +89,109 @@ export interface ReleaseLine {
   reads?: ReadEntry[];
   releases?: ReleaseEntry[];
   backfills?: BackfillEntry[];
+  wakes?: WakeEntry[];
+  evictions?: EvictionEntry[];
+  indexes?: IndexEntry[]; // every live index, on every line of a host that carries it (an empty list when none is alive)
 }
 
 // The engine host's entries of one kind, oldest first, each with the pid of the host whose line carried it
-const hostEntries = <K extends 'reads' | 'releases' | 'backfills'>(lines: readonly ReleaseLine[], field: K): { entry: NonNullable<ReleaseLine[K]>[number]; pid: number }[] =>
+const hostEntries = <K extends 'reads' | 'releases' | 'backfills' | 'wakes' | 'evictions'>(lines: readonly ReleaseLine[], field: K): { entry: NonNullable<ReleaseLine[K]>[number]; pid: number }[] =>
   lines
     .filter((l) => l.role === 'engine-host')
     .flatMap((l) => ((l[field] ?? []) as NonNullable<ReleaseLine[K]>[number][]).map((entry) => ({ entry, pid: l.pid })))
     .sort((a, b) => a.entry.at - b.entry.at);
 
-/** When the engine host let `session`'s quiet follow go, at or after `since`, and which host it was; null when it has not. */
-export function releasedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; pid: number } | null {
-  const found = hostEntries(lines, 'releases').find(({ entry: r }) => r.session === session && r.quiet && r.at >= since);
-  return found === undefined ? null : { at: found.entry.at, pid: found.pid };
+/**
+ * When the engine host let `session`'s quiet follow go after the grace, at or after `since`, which host it was, and the
+ * report of the index it let go (`kept`, null when it held none or the host wrote none); null when it has not. A dormant
+ * follow stopped because its session left interest (`cause: 'left-interest'`) is not that release.
+ */
+export function releasedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; pid: number; kept: NonNullable<ReleaseEntry['kept']> | null } | null {
+  const found = hostEntries(lines, 'releases').find(({ entry: r }) => r.session === session && r.quiet && r.at >= since && r.cause !== 'left-interest');
+  return found === undefined ? null : { at: found.entry.at, pid: found.pid, kept: found.entry.kept ?? null };
+}
+
+/**
+ * The session's read-throughs a reading of the first read needs told apart (the transcript index's spec, U-2): `first`,
+ * the earliest in the launch, which `beforeStep` says began before `stepSince` (while the launch was built, many
+ * sessions resuming at once, so a contended read); and `step`, the first that began at or after `stepSince`, the read
+ * the step itself waited on with nothing else asked of the host. Each null when the lines hold none.
+ */
+export function readThroughs(lines: readonly ReleaseLine[], session: string, stepSince: number) {
+  const first = readThroughAfter(lines, session, -Infinity);
+  const step = readThroughAfter(lines, session, stepSince);
+  return {
+    first: first === null ? null : { at: first.at, ms: first.ms, pid: first.pid, beforeStep: first.at < stepSince },
+    step: step === null ? null : { at: step.at, ms: step.ms, pid: step.pid },
+  };
+}
+
+/**
+ * The live indexes at a heap snapshot requested at `at`: the `indexes` field of the engine host's first line at or after
+ * `at` (of host `pid`, when given). The probe writes its line and then serves the requests it finds
+ * (src/shared/perf/load-probe.ts `tick`), so with no other request holding it that is the line written just before the
+ * snapshot was taken. Null when there is no such line or it carries no field (a host that predates it, or a report that
+ * failed): a later line is another moment, so none stands in for it.
+ */
+export function indexReports(lines: readonly ReleaseLine[], at: number, pid: number | null = null): { at: number; pid: number; entries: IndexEntry[] } | null {
+  const found = lines
+    .filter((l) => l.role === 'engine-host' && l.at >= at && (pid === null || l.pid === pid))
+    .reduce<ReleaseLine | null>((first, l) => (first === null || l.at < first.at ? l : first), null);
+  return found?.indexes === undefined ? null : { at: found.at, pid: found.pid, entries: found.indexes };
 }
 
 /** The first read-through of `session`'s quiet follow that began at or after `since`, with its host's pid; null when none has finished. */
 export function readThroughAfter(lines: readonly ReleaseLine[], session: string, since: number): (BackfillEntry & { pid: number }) | null {
   const found = hostEntries(lines, 'backfills').find(({ entry: b }) => b.session === session && b.quiet && b.at >= since);
   return found === undefined ? null : { ...found.entry, pid: found.pid };
+}
+
+/** How a history follow was ready after a moment (readyAfter). */
+export interface Ready {
+  how: 'hit' | 'caught-up' | 'rebuild';
+  // a wake's or reload's cause; for a fresh follow's read-through, `eviction` or `release` (what let the one before go),
+  // or null when there was none before it
+  cause: WakeEntry['cause'] | 'eviction' | 'release';
+  at: number;
+  ms: number;
+  bytesRead: number | null; // null for a read-through on a host that predates the field
+  pid: number;
+}
+
+/**
+ * The first moment `session`'s history follow was ready after `since` (the transcript index's spec, §10; K-13): a wake of
+ * its dormant index or a reload, as the `wakes` entry names it, or a fresh follow's read-through (`backfills`), a rebuild
+ * whose cause is what let the follow before it go: the budget's eviction, or a release that stopped it. A read again
+ * after the index threw (IX-18) writes both, and the wake, which names the cause, is the one read. A wake that found no
+ * file (`absent`) or whose sync failed (`failed`) read nothing to be ready from, and is passed over. Null when neither has
+ * finished.
+ */
+export function readyAfter(lines: readonly ReleaseLine[], session: string, since: number): Ready | null {
+  const wakes = hostEntries(lines, 'wakes').filter((found): found is { entry: WakeEntry & { kind: Ready['how'] }; pid: number } => found.entry.session === session && found.entry.at >= since && found.entry.kind !== 'absent' && found.entry.kind !== 'failed');
+  const backfills = hostEntries(lines, 'backfills').filter(({ entry: b }) => b.session === session && b.quiet && b.at >= since && !wakes.some(({ entry: w }) => w.cause === 'index-error' && w.at === b.at));
+  const wake = wakes[0];
+  const backfill = backfills[0];
+  if (wake !== undefined && (backfill === undefined || wake.entry.at <= backfill.entry.at)) {
+    const { kind, cause, at, ms, bytesRead } = wake.entry;
+    return { how: kind, cause, at, ms, bytesRead, pid: wake.pid };
+  }
+  if (backfill === undefined) return null;
+  const { at, ms, bytesRead } = backfill.entry;
+  const before = <T extends { at: number }>(entries: { entry: T }[]) => entries.filter(({ entry }) => entry.at <= at).at(-1)?.entry.at ?? -Infinity;
+  const evicted = before(hostEntries(lines, 'evictions').filter(({ entry: e }) => e.session === session));
+  const released = before(hostEntries(lines, 'releases').filter(({ entry: r }) => r.session === session && r.quiet && r.kept?.dormant !== true));
+  const cause = evicted === -Infinity && released === -Infinity ? null : evicted >= released ? 'eviction' : 'release';
+  return { how: 'rebuild', cause, at, ms, bytesRead: bytesRead ?? null, pid: backfill.pid };
+}
+
+/**
+ * Whether `session`'s history follow was awake and through (`following`) on the engine host's latest line written at or
+ * after `since` that carries the `indexes` field: a follow that needed no wake or read when its tab was shown, which
+ * readyAfter has no entry for. Null when it was not, or no such line exists yet.
+ */
+export function followingAfter(lines: readonly ReleaseLine[], session: string, since: number): true | null {
+  const line = lines.filter((l) => l.role === 'engine-host' && l.at >= since && l.indexes !== undefined).reduce<ReleaseLine | null>((last, l) => (last === null || l.at > last.at ? l : last), null);
+  return line?.indexes?.some((e) => e.session === session && e.role === 'history' && e.state === 'following') ? true : null;
 }
 
 /**
@@ -66,6 +206,16 @@ export function servingReads(lines: readonly ReleaseLine[], session: string, fro
   return { serving: inSpan.filter(serves), other: inSpan.filter((r) => !serves(r)) };
 }
 
+/**
+ * The session's newest-window reads outside a seam that began before `before`: `eventsSnapshot`'s first pages, which the
+ * engine host serves a session with no live process (its tab opened while it was disk-only, as a launch is built). One
+ * answered `complete` from the index or the cache is placement over the whole index (the newest window and the cron
+ * history before it); one still `reading` was answered before the read-through, as an empty page or the transcript's end.
+ */
+export function newestWindowReads(lines: readonly ReleaseLine[], session: string, before: number): ReadEntry[] {
+  return hostEntries(lines, 'reads').map(({ entry }) => entry).filter((r) => r.session === session && r.read === 'eventsSnapshot' && r.page === 'first' && r.at < before);
+}
+
 const median = (values: readonly number[]): number | null => {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -76,9 +226,11 @@ const median = (values: readonly number[]): number | null => {
 /**
  * The switches back to a released session: the median from the tab's click to the transcript store's `phase: 'live'`,
  * and beside it each read that served them, by name (`servedBy`, in the order first seen), with its count and median
- * milliseconds; and how long the quiet follow took to read the transcript through again (null where none finished).
+ * milliseconds; how long the quiet follow took to be ready again (`readThroughMs`, its wake or read-through; null where
+ * none finished); and, from the transcript index on (readyAfter), how each was ready and the bytes it read (null where
+ * the host wrote none).
  */
-export function switchBackSummary(switches: readonly { clickToLiveMs: number; reads: readonly ReadEntry[]; readThroughMs: number | null }[]) {
+export function switchBackSummary(switches: readonly { clickToLiveMs: number; reads: readonly ReadEntry[]; readThroughMs: number | null; how?: Ready['how'] | null; bytesRead?: number | null }[]) {
   const reads: Record<string, { count: number; medianMs: number | null; each: number[] }> = {};
   for (const s of switches) {
     for (const r of s.reads) {
@@ -95,6 +247,8 @@ export function switchBackSummary(switches: readonly { clickToLiveMs: number; re
     servedBy: Object.keys(reads),
     reads,
     readThroughMs: { median: median(through.filter((v): v is number => v !== null)), each: through },
+    how: switches.map((s) => s.how ?? null),
+    bytesRead: { median: median(switches.flatMap((s) => (s.bytesRead == null ? [] : [s.bytesRead]))), each: switches.map((s) => s.bytesRead ?? null) },
   };
 }
 
@@ -160,11 +314,13 @@ export function footprintAround(samples: readonly Sample[], role: string, releas
   };
 }
 
-export const FOLLOW_CLASSES = ['QuietFollow', 'Follow'] as const;
+export const FOLLOW_CLASSES = ['QuietFollow', 'Follow', 'TranscriptIndex', 'PageCache'] as const;
 
 /**
  * The follow classes' rows of a heap's owners: a quiet follow (`QuietFollow`, released two minutes unshown) apart from one
- * that sends events (`Follow`). A class not among the listed owners is said so, under the smallest listed size.
+ * that sends events (`Follow`), the transcript index (`TranscriptIndex`), whose row nests inside its follow's, and the
+ * engine host's one page cache (`PageCache`, the transcript index's spec, §5). A
+ * class not among the listed owners is said so, under the smallest listed size.
  */
 export function followRows(owners: readonly HeapOwner[]) {
   const floor = owners.length === 0 ? null : mib(Math.min(...owners.map((o) => o.retainedKiB)));
@@ -175,10 +331,45 @@ export function followRows(owners: readonly HeapOwner[]) {
 }
 
 /**
+ * One side of followRelease's owners cycle as followRelease.json holds it: the snapshot's host, the heap, the follow
+ * classes' rows, and beside them the indexes alive at the snapshot's moment (indexReports at `requestedAt`, the moment
+ * the snapshot was asked for), which the packing rule's S is summed from (the transcript index's spec, §8); null when
+ * the host wrote none.
+ */
+export function ownersReading(summary: { totalKiB: number; owners: readonly HeapOwner[] }, pid: number | null, requestedAt: number, indexes: ReturnType<typeof indexReports>) {
+  return { pid, totalMiB: Math.round((summary.totalKiB / 1_024) * 10) / 10, follows: followRows(summary.owners), indexes: indexes === null ? null : { requestedAt, ...indexes } };
+}
+
+/**
  * The launch environment for a release grace: the test switch (read under MAWS_E2E=1, src/engine-host/fs/service.ts
  * followReleaseMsOf) only in the launch the follow-release step runs in; any other launch sets nothing and keeps the
  * product's two minutes, so its readings compare with runs before the switch existed.
  */
 export function followReleaseEnv(graceMs: number | undefined): Record<string, string> {
   return graceMs === undefined ? {} : { MAWS_E2E_FOLLOW_RELEASE_MS: String(graceMs) };
+}
+
+/**
+ * The transcript index's eviction seam (its spec, IX-24; src/engine-host/fs/service.ts indexEvictSeamOf): the launch
+ * environment that arms it, set only in the follow-release step's own launch, and the request file that asks the engine
+ * host's probe for it (service.ts INDEX_EVICT_REQUEST, `<name>-request-<role>`), whose text is the app session id.
+ */
+export function indexEvictEnv(on: boolean | undefined): Record<string, string> {
+  return on === true ? { MAWS_E2E_INDEX_EVICT: '1' } : {};
+}
+export const INDEX_EVICT_REQUEST_FILE = 'index-evict-request-engine-host';
+/**
+ * A probe request file put in place whole: written beside it under a name no probe reads, then renamed onto its own, so a
+ * probe period never reads it between its open and its write (an empty request).
+ */
+export function writeRequest(dir: string, name: string, text: string): void {
+  const partial = join(dir, `.${name}.partial`);
+  writeFileSync(partial, text);
+  renameSync(partial, join(dir, name));
+}
+
+/** The session's eviction at or after a moment (`evictions`, the engine host's only), with the host's pid; null for none. */
+export function evictedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; bytes: number; pid: number } | null {
+  const found = hostEntries(lines, 'evictions').find(({ entry: e }) => e.session === session && e.at >= since);
+  return found === undefined ? null : { at: found.entry.at, bytes: found.entry.bytes, pid: found.pid };
 }

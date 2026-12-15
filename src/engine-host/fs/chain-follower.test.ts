@@ -1080,6 +1080,24 @@ describe('survives torn tails and rewrites', () => {
     expect(out.of('user.message').map((e) => e.messageUuid)).toEqual(['u1', 'huge', 'u2']);
   });
 
+  // The transcript index's diagnostics (its spec, §10's `bytesRead`; the panel's scalpel-4#6): every byte the resolver reads
+  // is counted, the re-read of a sealed oversized line and a rejoining record's re-read too, so a wake that seals one says
+  // what it read, not the newline that sealed it
+  it('counts every byte it reads, a sealed oversized line read again included, and a wake says what it read', async () => {
+    const first = line({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/d', timestamp: at(0), message: { role: 'user', content: 'one' } });
+    const { reader, follower } = await started(joined([first]), 'S' as SessionId);
+    const returned = () => reader.ranges.reduce((sum, range) => sum + Math.max(0, Math.min(range.length, reader.size - range.offset)), 0);
+    reader.append(Buffer.from('{"type":"user","uuid":"huge","parentUuid":"u1","message":{"role":"user","content":"' + 'x'.repeat(8 * 1024 * 1024) + '"}}'));
+    await follower.poke();
+    expect(follower.readSoFar).toBe(returned());
+    const before = returned();
+    reader.append(Buffer.from('\n'));
+    const report = await follower.wake([]);
+    expect(report!.bytesRead).toBe(returned() - before);
+    expect(report!.bytesRead).toBeGreaterThan(8 * 1024 * 1024); // the line read again whole, not the one byte that sealed it
+    expect(follower.readSoFar).toBe(returned());
+  });
+
   it('a rewrite that drops the abandoned branch (the GC shape) reloads to the same chain with nothing delivered twice', async () => {
     const { reader, follower, out } = await started(joined(REWIND_LINES));
     const before = out.events().length;
