@@ -40,6 +40,7 @@ import { lines } from '../scripts/load-compare.mjs';
 import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, testMinutes, waitsForQuiet, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
+import { keepSceneLines } from './support/load-keep';
 import { shadowLaunch, type ShadowReading } from './support/load-shadow';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
@@ -188,6 +189,7 @@ test('the load diagnostics: replays outside every compared window', async () => 
   } finally {
     await pages.close();
     removeCheckout(checkout);
+    keepSceneLines(root, out); // each launch's probe lines and daemon logs, before the root goes (load-keep.ts)
     rmSync(root, { recursive: true, force: true });
   }
 });
