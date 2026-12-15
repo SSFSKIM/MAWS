@@ -241,6 +241,7 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
     wake?.();
   };
   const ended = watch?.ended.signal ?? null;
+  const remote = machineOf(appSessionId) !== client.localMachine;
   const release = listening(ended, [
     client.on('session.status', (payload) => payload.appSessionId === appSessionId && signal()),
     client.on('session.changed', (payload) => payload.record.appId === appSessionId && signal()),
@@ -275,21 +276,26 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
       if (reading && (ended?.aborted || Date.now() >= until)) return result;
       if (signalled) continue;
       const reask = !reading && indexedTranscript(appSessionId) ? KNOWN_REASK_MS[Math.min(reasks, KNOWN_REASK_MS.length - 1)] : undefined; // board 913
+      // The transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, IX-27): another machine's
+      // `fs.followState` does not cross its link, and a reload that delivers nothing sends no batch, so a read of its
+      // session still reading is asked again this often, while its last answer is empty and incomplete
+      const poll = reading && remote ? REMOTE_FOLLOW_POLL_MS : undefined;
+      const again = reask ?? poll;
       // true at a sign or a re-ask's time; false when the time is up or the subscription ended
       const woke = await new Promise<boolean>((resolve) => {
         const stop = (timedOut: boolean) => {
           clearTimeout(timer);
           ended?.removeEventListener('abort', aborted);
-          resolve(signalled || (timedOut && reask !== undefined && !ended?.aborted && Date.now() < until));
+          resolve(signalled || (timedOut && again !== undefined && !ended?.aborted && Date.now() < until));
         };
         const aborted = () => stop(false);
-        const timer = setTimeout(() => stop(true), Math.min(reask ?? Infinity, until - Date.now()));
+        const timer = setTimeout(() => stop(true), Math.min(again ?? Infinity, until - Date.now()));
         wake = () => stop(false);
         ended?.addEventListener('abort', aborted);
       });
       wake = null;
       if (!woke) return result;
-      if (!signalled) reasks += 1;
+      if (!signalled && reask !== undefined) reasks += 1;
     }
   } finally {
     release();

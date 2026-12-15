@@ -1443,6 +1443,55 @@ describe('child source provenance', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  // The transcript index, Stage 2 (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, IX-27): `fs.followState`
+  // does not cross the machine link, and a reload that delivers nothing sends no batch, so the session source reading
+  // another machine's session asks again every REMOTE_FOLLOW_POLL_MS while its last answer was empty and incomplete, and
+  // stops at the first complete one. A session on this machine waits for its signs, as before.
+  it('on another machine: the session read still reading is asked again at REMOTE_FOLLOW_POLL_MS, and no more once complete', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+    const { parent } = live();
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, REMOTE);
+    const off = source.subscribe(() => {});
+    onTestFinished(off);
+    const snapshot = source.snapshot();
+    const reads = () => fake.calls.filter((call) => call.name === 'session.events').length;
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(REMOTE_FOLLOW_POLL_MS - 1);
+    expect(reads(), 'not before the poll').toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads()).toBe(2);
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(REMOTE_FOLLOW_POLL_MS);
+    expect(reads()).toBe(3);
+    answer(fake, 'session.events', { events: parent, lastSeq: 3, complete: true });
+    await expect(snapshot).resolves.toEqual(parent);
+    await vi.advanceTimersByTimeAsync(10 * REMOTE_FOLLOW_POLL_MS);
+    expect(reads(), 'a complete answer ends the poll').toBe(3);
+  });
+
+  it('on this machine: the session read still reading waits for its signs, with no poll', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { parent } = live();
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, APP);
+    const off = source.subscribe(() => {});
+    onTestFinished(off);
+    const snapshot = source.snapshot();
+    const reads = () => fake.calls.filter((call) => call.name === 'session.events').length;
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(10 * REMOTE_FOLLOW_POLL_MS);
+    expect(reads()).toBe(1);
+    fake.emit('fs.followState', { ...followState('following'), agentId: null });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toBe(2);
+    answer(fake, 'session.events', { events: parent, lastSeq: 3, complete: true });
+    await expect(snapshot).resolves.toEqual(parent);
+  });
+
   // The remote drill-in: a child of another machine's session is read from the session's stream whenever its launch's
   // slice holds the child's start, its end included (main reads that slice in pages the channel carries, while a disk
   // window crosses as one answer), and from its disk transcript only otherwise; a start heard while it is disk-backed (a
