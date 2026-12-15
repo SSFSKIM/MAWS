@@ -445,7 +445,7 @@ test("gate.yml's proven-VM groups run on Solo Mac, or the named VM lane alone; e
   const measured = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: ${own.MEASURED_E2E.split(/\s+/).filter((group) => !own.LIVE_E2E.includes(group)).map((group) => `e2e:${group}`).join(',')}\nRunner: macos\nClass1a: macos` }).outputs;
   // daemon-idle-render's three windows take its own 90 minutes (E2E_MINUTES, P5 O17 M7), and the load scene's groups their
   // own (perf-under-load M1), the home Mac's wait on top.
-  assert.equal(own.E2E_MINUTES, 'daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=60');
+  assert.equal(own.E2E_MINUTES, 'daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=60 transcript=30');
   const ownMinutes = { 'daemon-idle-render': 100, load: 85, 'load-stress': 95, 'load-ab': 180, 'load-ab-idle': 120, 'load-ab-stream': 150, 'load-diag': 120 };
   for (const [group, where] of Object.entries(placement(measured))) assert.deepEqual(where, [homeMac, ownMinutes[group] ?? (UNBUILT_MEASURED.has(group) ? 55 : 70)], group);
   assert.deepEqual(JSON.parse(measured.timeouts), { static: 40, unit: 40, probes: 40, unit_darwin: 40 });
