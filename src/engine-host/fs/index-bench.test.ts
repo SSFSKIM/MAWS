@@ -33,6 +33,14 @@
 // The on arms' retained figure is read twice: with the cache's entries held (what the follow retains as it ships) and
 // after they are let go, which is what B-16's report is checked against (the report counts the index, not the cache).
 //
+// M5, the event follow's arm (a second test, below): what the index, with §5's pin and its `jsonFloor` walk, costs the
+// first read of a follow that sends events. The same transcript read through by the event-delivering follow as the
+// service builds one (not quiet: the index, the service's PageCache and a PinBudget at PIN_BUDGET_BYTES), and by test
+// support's indexless reference (`oracleFollow`, not quiet), which is master's event follow: its log, and no row
+// fingerprinted, as the `off` arm. Three rounds of the two in turn, after an unrecorded warming read; each timed from the
+// follow's making to its first `following`, its first window sent (B-13). U-2's bar for it, read by the spec's author: the
+// on/off ratio of medians at most 1.25.
+//
 // It prints and asserts nothing about time: a timed bound on shared runners is noisy, and a red there would block every
 // landing; the spec's author reads the ratio against U-2's bar. macOS only, so the unit:darwin lane runs it
 // (scripts/darwin-unit-files.sh, gate-offload §6); MAWS_INDEX_BENCH_MB resizes the file.
@@ -49,9 +57,10 @@ import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { writeLoadTranscript } from '../../../test/support/load-transcript';
 import { oracleFollow } from '../../../test/support/oracle-follow';
 import type { ChainFollower } from './chain-follower';
-import { FsFileReader, messageOf, QuietFollow } from './follow';
+import { Follow, FsFileReader, messageOf, QuietFollow } from './follow';
+import { PinBudget } from './follow-index';
 import { PageCache } from './page-cache';
-import { PAGE_CACHE_BYTES } from './service';
+import { PAGE_CACHE_BYTES, PIN_BUDGET_BYTES } from './service';
 import type { IndexReport } from './transcript-index';
 
 // The rows' CRC (chain-follower.ts `lineFingerprint`, over node:zlib's crc32), stubbed to a constant while `fingerprints`
@@ -192,6 +201,51 @@ async function profiled(run: () => Promise<unknown>): Promise<string[]> {
   }
 }
 
+const EVENT_ROUNDS = 3;
+
+interface EventReading {
+  ms: number; // from the follow's making to its first `following`, its first window sent
+  sent: number; // the events its first window's batches carried, so both arms are seen to send the same
+  pinPeakMiB: number | null; // the on arm's: the most its pin held (IX-30)
+  refused: boolean | null; // the on arm's: whether its first read was refused a pin
+}
+
+// One first read-through by an event-delivering follow: `on`, as the service builds one; `off`, test support's indexless
+// reference (master's event follow), no row fingerprinted
+async function eventReadThrough(path: string, arm: 'on' | 'off', gc: () => void): Promise<EventReading> {
+  fingerprints.on = arm === 'on';
+  gc();
+  let sent = 0;
+  let following = false;
+  const emit = ((name: string, payload: { state?: string; events?: unknown[] }) => {
+    if (name === 'session.eventBatch' && !following) sent += payload.events?.length ?? 0;
+    if (name === 'fs.followState' && payload.state === 'following') following = true;
+    return true;
+  }) as never;
+  const reader = new FsFileReader(() => path);
+  // the service's budget, counting its refusals (the probe is off here, so `fs.index.pin.refused` would not)
+  const pins = new (class extends PinBudget {
+    refused = false;
+    override take(bytes: number): boolean {
+      const taken = super.take(bytes);
+      this.refused ||= !taken;
+      return taken;
+    }
+  })(PIN_BUDGET_BYTES);
+  const started = performance.now();
+  const follow =
+    arm === 'on'
+      ? new Follow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, emit, index: true, cache: new PageCache(PAGE_CACHE_BYTES), pins })
+      : oracleFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, emit });
+  await follow.started;
+  const ms = Math.round(performance.now() - started);
+  expect(following).toBe(true);
+  if (arm === 'on') expect(follow.log).toEqual([]); // no log kept
+  const refused = arm === 'on' ? pins.refused : null;
+  follow.stop();
+  return { ms, sent, pinPeakMiB: arm === 'on' ? mib(pins.peak) : null, refused };
+}
+
 describe.skipIf(process.platform !== 'darwin')("the index's cost to a history follow's first read, on M2's shape (U-2)", () => {
   it(`${MB_SET ?? MB} MiB of the scene's generator: read through with the log, with fingerprints, and with the index alone, the ratio printed`, { timeout: 15 * 60_000 }, async () => {
     if (!Number.isFinite(MB)) throw new Error(`MAWS_INDEX_BENCH_MB must be a whole number of MiB above 0, not ${JSON.stringify(MB_SET)}`);
@@ -242,6 +296,36 @@ describe.skipIf(process.platform !== 'darwin')("the index's cost to a history fo
         expect(r.fingerprint).toEqual(expect.any(Number));
         expect(r.fingerprint).not.toBe(0);
       }
+    } finally {
+      fingerprints.on = true;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it(`${MB_SET ?? MB} MiB of the scene's generator: an event-delivering follow's first read with the index and its pin, against master's, the ratio printed (M5)`, { timeout: 15 * 60_000 }, async () => {
+    if (!Number.isFinite(MB)) throw new Error(`MAWS_INDEX_BENCH_MB must be a whole number of MiB above 0, not ${JSON.stringify(MB_SET)}`);
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const dir = await mkdtemp(join(tmpdir(), 'maws-index-bench-events-'));
+    try {
+      const path = join(dir, `${SESSION}.jsonl`);
+      writeLoadTranscript(path, { sessionId: SESSION, cwd: '/work/index-bench', bytes: MB * MIB });
+      await eventReadThrough(path, 'off', gc); // unrecorded: the file into the page cache, the code paths warm
+      const readings: Record<'on' | 'off', EventReading[]> = { on: [], off: [] };
+      for (let round = 0; round < EVENT_ROUNDS; round += 1) for (const arm of ['off', 'on'] as const) readings[arm].push(await eventReadThrough(path, arm, gc));
+      const times = (arm: 'on' | 'off') => readings[arm].map((r) => r.ms);
+      const ratio = (a: number, b: number) => Math.round((a / b) * 1_000) / 1_000;
+      report('event follow: off (master, log, no index) ms', times('off'));
+      report('event follow: on (index, pin, cache) ms', times('on'));
+      report('event follow: on/off, medians and minimums; pin peak MiB; refused', {
+        medians: ratio(median(times('on')), median(times('off'))),
+        minimums: ratio(Math.min(...times('on')), Math.min(...times('off'))),
+        pinPeakMiB: readings.on.map((r) => r.pinPeakMiB),
+        refused: readings.on.map((r) => r.refused),
+      });
+      // what each arm was: the same first window sent by both, of the same events
+      expect(new Set([...readings.on, ...readings.off].map((r) => r.sent)).size).toBe(1);
+      expect(readings.on[0]!.sent).toBeGreaterThan(0);
     } finally {
       fingerprints.on = true;
       await rm(dir, { recursive: true, force: true });
