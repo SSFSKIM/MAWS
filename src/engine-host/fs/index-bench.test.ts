@@ -39,7 +39,7 @@
 // support's indexless reference (`oracleFollow`, not quiet), which is master's event follow: its log, and no row
 // fingerprinted, as the `off` arm. Three rounds of the two in turn, after an unrecorded warming read; each timed from the
 // follow's making to its first `following`, its first window sent (B-13). U-2's bar for it, read by the spec's author: the
-// on/off ratio of medians at most 1.25.
+// on/off ratio of medians at most 1.25. Then one read of each arm under V8's CPU profiler, its functions by self time.
 //
 // It prints and asserts nothing about time: a timed bound on shared runners is noisy, and a red there would block every
 // landing; the spec's author reads the ratio against U-2's bar. macOS only, so the unit:darwin lane runs it
@@ -323,6 +323,10 @@ describe.skipIf(process.platform !== 'darwin')("the index's cost to a history fo
         pinPeakMiB: readings.on.map((r) => r.pinPeakMiB),
         refused: readings.on.map((r) => r.refused),
       });
+      // where each arm's first read spends its time, as the history arm's profile (the off arm's beside it, to read the on
+      // arm's against)
+      report('event follow: top functions by self time in one on read (share of samples)', await profiled(() => eventReadThrough(path, 'on', gc)));
+      report('event follow: top functions by self time in one off read (share of samples)', await profiled(() => eventReadThrough(path, 'off', gc)));
       // what each arm was: the same first window sent by both, of the same events
       expect(new Set([...readings.on, ...readings.off].map((r) => r.sent)).size).toBe(1);
       expect(readings.on[0]!.sent).toBeGreaterThan(0);
