@@ -447,6 +447,63 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
     expect(result.diffs).toBe(0);
   });
 
+  // M4a's review: a sleep asked with a poke, its drain held at the poke's stat, is still pending (`sleeping`), so a second
+  // release asks no second sleep; once dormant, a holder change told then is made at the wake (IX-14), and the wake does
+  // not put the follow back to sleep
+  it('a sleep pending behind a held stat stays asked: a second release adds none, and a holder change told while dormant is made at the wake', async () => {
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12));
+      const told = () => (follow as unknown as { follower: { told: { t: string; call?: string }[] } }).follower.told;
+      const stats = reader as unknown as { stat: () => Promise<{ ino: number; size: number } | null> };
+      const stat = stats.stat.bind(reader);
+      let statHeld: (() => void) | null = null;
+      stats.stat = async () => {
+        stats.stat = stat;
+        await new Promise<void>((resolve) => (statHeld = resolve));
+        return stat();
+      };
+      const poked = follow.poke();
+      expect(follow.sleep()).toBe(true); // told with the poke, before its drain starts
+      await until(() => statHeld !== null);
+      expect(follow.sleeping).toBe(true); // still pending while the poke's stat is out
+      expect(follow.sleep()).toBe(true); // a second release
+      expect(told().filter((item) => item.t === 'sleep')).toHaveLength(1);
+      statHeld!();
+      await poked;
+      await until(() => follow.rest === 'dormant');
+      expect(follow.sleeping).toBe(false);
+      await follow.holderChanged(false); // owed
+      let statted = 0;
+      stats.stat = async () => ((statted += 1), stat());
+      await follow.wake();
+      expect(follow.rest).toBe('awake');
+      expect(told()).toEqual([]);
+      expect(statted).toBe(2); // the wake's own sync, then the owed holder call's
+      stats.stat = stat;
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  // M4a's review: the old wake took a rejected first stat as no stat and let its sync stat again; the drain keeps that one
+  // retry for a wake's first stat (not a null stat, not a poke's), so a passing rejection still catches the wake up
+  it('a wake whose first stat is rejected once stats again and catches up', async () => {
+    const wakes: { kind: string; cause: string | null }[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12), { onWake: (wake: { kind: string; cause: string | null }) => wakes.push({ kind: wake.kind, cause: wake.cause }) });
+      follow.sleep();
+      reader.inner.append(turns(12, 14));
+      reader.failStats(1);
+      await follow.wake();
+      expect(wakes).toEqual([{ kind: 'caught-up', cause: null }]);
+      expect(follow.log.some((event) => event.id === 'u14')).toBe(true);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
   // the panel's scalpel-5#4: a wake whose sync did not complete read nothing it could answer from, so it is no hit
   it.each([
     ['a stat that fails on every attempt', 'failed', null],

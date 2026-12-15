@@ -834,6 +834,7 @@ export class ChainFollower {
   private wakeAsked: { started: number; resolve: (report: WakeReport | null) => void } | null = null;
   private waking: Promise<WakeReport | null> | null = null;
   private wakeDrain = false; // a wake's drain is running: its reloads are named by its report
+  private retryStat = false; // and its first stat, rejected, is made once more (`statOnce`)
   private listingOwed = false;
   private listingCaughtUp = false;
   private reloadRunning = false; // a reload's fresh read is under way (the state stays `reloading` after one abandoned)
@@ -918,7 +919,9 @@ export class ChainFollower {
   /**
    * The transcript index's release (its spec, §6): the follow goes dormant once the work already told is through (§6's
    * one writer), at once when there is none. Then `confirm`, asked at that moment, says whether it is still wanted asleep;
-   * `slept`, once it is. Work told after the sleep was asked finds it dormant: a poke is let go, the rest owed to the wake.
+   * `slept`, once it is. Work told after the sleep was asked waits behind it and finds it dormant: a poke is let go,
+   * holder changes owed to the wake. A reload owed for the current reading is made by the sleep's drain while the follow
+   * is still awake.
    * True when it is dormant now or a sleep is asked; false when it cannot (stopped, not awake) or `confirm` said no at once.
    */
   sleep(confirm: () => boolean = () => true, slept: () => void = () => undefined): boolean {
@@ -961,11 +964,12 @@ export class ChainFollower {
     return this.enqueue(() => this.drain());
   }
 
-  // IX-29, the one owner of the follower's syncs: takes what was told, up to and with the first sleep asked, and does
-  // nothing while dormant but let pokes go (B-10; holder changes and a reload stay owed). Otherwise one sync (a poke, a
-  // wake, or a reload owed for this reading), then each holder call in the order told, never merged (IX-14); the agent
-  // listing is caught up before any of them maps a row while the follow has slept since it last was (`catchUp`). Its
-  // outcome is the last look at the file's (`wakeReport`), which a wake reports and is ready by. Then the sleep it took.
+  // IX-29, the one owner of the follower's syncs: takes what was told before the first sleep asked, and does nothing
+  // while dormant but let pokes go (B-10; holder changes and a reload stay owed). Otherwise one sync (a poke, a wake, or a
+  // reload owed for this reading), then each holder call in the order told, never merged (IX-14); the agent listing is
+  // caught up before any of them maps a row while the follow has slept since it last was (`catchUp`). Its outcome is the
+  // last look at the file's (`wakeReport`), which a wake reports and is ready by. Then the sleep, which stays told (so
+  // `sleeping`, and no second one is asked) until it is settled here.
   private async drain(): Promise<void> {
     if (this.stopped) return;
     if (this.resting === 'dormant') {
@@ -973,7 +977,8 @@ export class ChainFollower {
       return;
     }
     const end = this.told.findIndex((item) => item.t === 'sleep');
-    const taken = this.told.splice(0, end === -1 ? this.told.length : end + 1);
+    const taken = this.told.splice(0, end === -1 ? this.told.length : end);
+    const sleep = end === -1 ? null : (this.told[0] as Extract<Told, { t: 'sleep' }>);
     const wake = this.wakeAsked;
     this.wakeAsked = null;
     const calls = taken.flatMap((item) => (item.t === 'call' ? [item.call] : []));
@@ -982,6 +987,7 @@ export class ChainFollower {
     const bytesBefore = this.bytesRead;
     let outcome: SyncOutcome = 'complete';
     this.wakeDrain = wake !== null;
+    this.retryStat = wake !== null;
     this.listingCaughtUp = false;
     try {
       // a wake's sync delivers a page at a time: what was appended while dormant may be a long backlog, delivered as the
@@ -993,6 +999,7 @@ export class ChainFollower {
       }
     } finally {
       this.wakeDrain = false;
+      this.retryStat = false;
       if (this.listingCaughtUp) this.listingOwed = false;
       if (wake !== null) {
         // a drain that failed or was cut short leaves the follow awake all the same, its next poke reading on: never
@@ -1010,8 +1017,10 @@ export class ChainFollower {
         }
       }
     }
-    const sleep = taken.at(-1);
-    if (sleep?.t === 'sleep') this.settleSleep(sleep);
+    if (sleep !== null && this.told[0] === sleep) {
+      this.told.shift();
+      this.settleSleep(sleep);
+    }
   }
 
   // A sleep's moment: dormant if its owner still wants it, the agent listing owed to the next drain that maps a row, and
@@ -1023,6 +1032,14 @@ export class ChainFollower {
     this.told = this.told.filter((item) => item.t !== 'look');
     sleep.slept();
     return true;
+  }
+
+  // A sync attempt's stat. A wake's first is made once more when it is rejected (a null stat is an answer, and stands), as
+  // the wake did before the drain: a passing refusal does not leave the follow awake on a suffix it never read
+  private statOnce(): Promise<{ ino: number; size: number } | null> {
+    if (!this.retryStat) return this.reader.stat();
+    this.retryStat = false;
+    return this.reader.stat().catch(() => this.reader.stat());
   }
 
   // A reload owed for the reading the follower holds now
@@ -1299,7 +1316,7 @@ export class ChainFollower {
     const owed = this.reloadDue() ? this.owedReload!.cause : null;
     let interrupted = owed !== null;
     for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt++) {
-      const stat = await this.reader.stat();
+      const stat = await this.statOnce();
       if (this.stopped) return 'stopped';
       if (stat === null) return 'absent';
       const core = this.core;

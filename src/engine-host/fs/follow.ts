@@ -298,9 +298,10 @@ export class Follow {
     );
   }
 
-  // A page read whose rows failed B-8 with the epoch unmoved owes the follower a reload of that reading. A dormant follow
-  // reads nothing (B-10): one told while it is dormant, or once a sleep was asked, is owed to the wake, whose own sync is
-  // that reload, the agent listing caught up first (the confirming review's R4; IX-29)
+  // A page read whose rows failed B-8 with the epoch unmoved owes the follower a reload of that reading, made by the next
+  // sync of an awake follow, a pending sleep's drain included (the follow is still awake then). A dormant follow reads
+  // nothing (B-10): one told once it is dormant is owed to the wake, whose own sync is that reload, the agent listing
+  // caught up first (the confirming review's R4; IX-29)
   private invalidated(epoch: number): void {
     void this.follower.invalidate(epoch);
   }
