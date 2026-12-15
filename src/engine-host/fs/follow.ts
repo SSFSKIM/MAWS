@@ -202,7 +202,9 @@ export class Follow {
       // own sync is that reload, the agent listing caught up first (the confirming review's R4; IX-29)
       invalidated: (epoch) => void this.follower.invalidate(epoch),
     };
-    this.indexed = index === null ? null : new FollowIndex(host, index, options.cache ?? null, !options.quiet, options.pins);
+    // §5's pin: a follow that sends events, for its first window; and a tail-first read's (`startAt`), for its tail window
+    // (2026-12-15), given back once that is answered
+    this.indexed = index === null ? null : new FollowIndex(host, index, options.cache ?? null, !options.quiet || options.startAt !== undefined, options.pins);
     // §5's second exit: an index of nothing, for a follow brought back to a first read that found no file (`readWindow`)
     this.emptyIndex = () => new FollowIndex(host, new TranscriptIndex({ ...(options.index === true || !options.index ? {} : options.index), keys }), options.cache ?? null, false, options.pins);
     this.logged = index === null || options.shadow !== undefined ? new FollowLog(this.budget, options.sessionId) : null;
@@ -863,10 +865,20 @@ export class Follow {
     return served;
   }
 
+  // From the pin the read kept (2026-12-15), with no read of its rows; from its rows when the pin was refused or does not
+  // hold the window
   private async indexTailWindow(): Promise<HistoryPage | null> {
     const indexed = this.indexed;
-    if (indexed === null || indexed.index.lost > 0) return null;
+    if (indexed === null || indexed.index.lost > 0) {
+      indexed?.unpin();
+      return null;
+    }
     const count = indexed.index.occurrences;
+    const pinned = indexed.tailWindow(count);
+    if (pinned !== null) {
+      if (!this.tailHolds(indexed.fields(), pinned.start)) return null;
+      return { events: pinned.events, complete: false, ...(pinned.start > 0 && pinned.events.length > 0 && { earlier: pinned.events[0]!.id }), provisional: true };
+    }
     const page = await this.answering(indexed, () => indexed.answer({}, count, false));
     if (page === NOT_READY || this.stopped || this.indexed !== indexed) return null;
     if (!this.tailHolds(indexed.fields(), count - page.events.length)) return null;

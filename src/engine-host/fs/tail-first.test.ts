@@ -4,6 +4,7 @@
 // answer to the read from the start. The shapes the tail cannot see past (a rewind or a branch to before it, a turn
 // longer than it, a task started before it) each fall back; an `Agent` tool use's child is found without the listing.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { collectCounts } from '@shared/perf/counters';
 import type { SessionEvent } from '@shared/graph/events';
 import type { WindowBudget } from '@shared/graph/history-window';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -38,8 +39,8 @@ describe('a provisional window read from the transcript\'s end', () => {
     await fixture.dispose();
   });
 
-  const start = async () => {
-    service = new FsService({ paths: fixture.paths, emit: (name, payload) => (emitted.push({ name, payload } as Emitted), true), window: SMALL, tailRungs: RUNGS });
+  const start = async (pinBudgetBytes?: number) => {
+    service = new FsService({ paths: fixture.paths, emit: (name, payload) => (emitted.push({ name, payload } as Emitted), true), window: SMALL, tailRungs: RUNGS, ...(pinBudgetBytes !== undefined && { pinBudgetBytes }) });
     await service.start();
     await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
     service.bind([{ sessionId: SESSION, appSessionId: APP }]);
@@ -53,9 +54,9 @@ describe('a provisional window read from the transcript\'s end', () => {
     throw new Error('the follow never read the transcript through');
   };
   // The provisional answer, and the window the read from the start answers once it is done.
-  const both = async (lines: string[]) => {
+  const both = async (lines: string[], pinBudgetBytes?: number) => {
     await fixture.addTranscript(DIR, SESSION, lines);
-    const fs = await start();
+    const fs = await start(pinBudgetBytes);
     const first = await fs.eventsSnapshot(APP, null, { provisional: true });
     await followed();
     const full = await fs.eventsSnapshot(APP, null);
@@ -229,6 +230,15 @@ describe('a provisional window read from the transcript\'s end', () => {
     const second = await fs.eventsSnapshot(APP, null, { provisional: true });
     expect(second.provisional).toBeUndefined();
     await reading;
+  });
+
+  it("pins the tail under the service's shared budget (IX-30; 2026-12-15): one it refuses is read back from its rows, the same window", async () => {
+    const counts = collectCounts();
+    const { first, full } = await both(longTranscript(200), 1); // a budget that refuses every first read: the tail's and the follow's
+    expect(first.provisional).toBe(true);
+    sameWindow(first, full);
+    expect(counts()['fs.index.pin.refused']?.n).toBe(2);
+    expect(service!.pinnedBytes()).toBe(0);
   });
 
   it('lets each tail\'s follow go when its read is over: none held after the answer', async () => {

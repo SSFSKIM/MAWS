@@ -95,7 +95,7 @@ export class FollowIndex {
     private readonly follow: IndexedFollow,
     readonly index: TranscriptIndex,
     private readonly cache: PageCache | null,
-    pins: boolean, // a follow that sends events: its first window is pinned (§5)
+    pins: boolean, // a follow that sends events, or a tail-first read's: its first window is pinned (§5)
     private readonly budget: PinBudget = new PinBudget(Infinity),
   ) {
     this.cacheId = cache?.newFollow() ?? 0;
@@ -172,6 +172,31 @@ export class FollowIndex {
    * when the pin does not hold it (none kept, or refused one): the window is then read (`window`).
    */
   firstWindow(count: number): SessionEvent[] | null {
+    const placed = this.pinnedWindow(count);
+    if (placed === null) return null;
+    const { start, events } = placed;
+    const index = this.index;
+    const cache = this.cache;
+    if (cache !== null && this.follow.follower().rest === 'awake') for (let p = start, i = 0; p < count; p++) if (!index.lostAt(p)) cache.put(this.cacheId, p, events[i++]!, this.chargeOf(p));
+    return events;
+  }
+
+  /**
+   * Tail-first's window (2026-12-15): a tail-first read's follow pins its suffix through its one read as a first read
+   * does, and its newest window over the first `count` occurrences is placed from the pin with no read, as the log's
+   * window is (`start` its first position); the pin is given back then, the read being done. Null when the pin does not
+   * hold it, the pin given back too: the window is then read back from its rows.
+   */
+  tailWindow(count: number): { start: number; events: SessionEvent[] } | null {
+    try {
+      return this.pinnedWindow(count);
+    } finally {
+      this.unpin();
+    }
+  }
+
+  // The newest window over the first `count` occurrences placed from the pin (`firstWindow`, `tailWindow`), or null
+  private pinnedWindow(count: number): { start: number; events: SessionEvent[] } | null {
     if (this.pin === null) return null;
     const index = this.index;
     const held = (p: number): SessionEvent | undefined => this.pinnedAt(p) ?? (index.sourceOf(p) === null && !index.lostAt(p) ? index.decode(p, null) : undefined);
@@ -199,9 +224,7 @@ export class FollowIndex {
       if (event === undefined) return null;
       events.push(event);
     }
-    const cache = this.cache;
-    if (cache !== null && this.follow.follower().rest === 'awake') for (let p = start, i = 0; p < count; p++) if (!index.lostAt(p)) cache.put(this.cacheId, p, events[i++]!, this.chargeOf(p));
-    return events;
+    return { start, events };
   }
 
   /** The newest window over the first `count` occurrences read from its rows (the cache first), with no cron history. */

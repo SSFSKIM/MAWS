@@ -716,9 +716,10 @@ export class FsService {
           emit: this.send,
           quiet: true,
         };
-        // the transcript index, M4: a tail's follow holds an index and no log for its one read (its window read back from
-        // the tail's rows), listed among the live indexes while the read lasts
-        const follow = this.oracle !== undefined ? this.oracle(options) : new QuietFollow({ ...options, index: this.followShadow === undefined ? true : { check: true }, ...(this.followShadow && { shadow: this.followShadow }) });
+        // the transcript index, M4: a tail's follow holds an index and no log for its one read, listed among the live
+        // indexes while the read lasts; its window placed from the suffix it pins under the first windows' shared budget
+        // (IX-30; 2026-12-15), or read back from the tail's rows when the budget refused it
+        const follow = this.oracle !== undefined ? this.oracle(options) : new QuietFollow({ ...options, pins: this.pins, index: this.followShadow === undefined ? true : { check: true }, ...(this.followShadow && { shadow: this.followShadow }) });
         made.push(follow);
         this.tails.add(follow);
         return follow;

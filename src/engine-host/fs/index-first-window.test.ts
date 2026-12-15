@@ -14,9 +14,10 @@ import { longTranscript } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { oracleFollow } from '../../../test/support/oracle-follow';
 import type { FileReader } from './chain-follower';
-import { Follow, type AnswerInfo, type FollowOptions } from './follow';
+import { Follow, QuietFollow, type AnswerInfo, type FollowOptions } from './follow';
 import { PinBudget, jsonFloor } from './follow-index';
 import { PageCache } from './page-cache';
+import { readTail } from './tail-first';
 
 interface Sent {
   name: string;
@@ -465,6 +466,122 @@ class PlannedReader implements FileReader {
     return this.inner.read(offset, length);
   }
 }
+
+// Tail-first's window from the pin (2026-12-15, the spec's author): a tail-first read's follow pins its suffix under the
+// shared budget during its one read, as an event follow's first read does, and places the tail window from it with no
+// read of its rows; the pin is given back when the window is answered, at a stop, and before the ladder's next rung
+describe("a tail-first read's window from its pin", () => {
+  const TAIL = Buffer.from(`${longTranscript(900).join('\n')}\n`); // past the follower's 1 MiB page: a read in several
+  const tailSession = sessionOf(TAIL);
+  const tailFollow = (reader: FileReader, startAt: number, pins: PinBudget) => new QuietFollow({ appSessionId: 'app-tail' as AppSessionId, sessionId: tailSession, agent: null, reader, emit: () => true, index: true, window: LONG_WINDOW, startAt, pins });
+  const lineStarts = (every: number) => {
+    const starts: number[] = [];
+    let offset = 0;
+    TAIL.toString('utf8').split('\n').slice(0, -1).forEach((line, i) => {
+      if (i > 0 && i % every === 0) starts.push(offset);
+      offset += Buffer.byteLength(line) + 1;
+    });
+    return starts;
+  };
+  const oracleTail = async (startAt: number) => {
+    const oracle = oracleFollow({ appSessionId: 'app-tail' as AppSessionId, sessionId: tailSession, agent: null, reader: new MemoryFileReader(TAIL), emit: () => true, window: LONG_WINDOW, startAt, quiet: true });
+    await oracle.started;
+    const page = await oracle.tailWindow();
+    oracle.stop();
+    return page;
+  };
+  // the last start a rung could take whose tail holds a window (the oracle's)
+  const withWindow = async () => {
+    for (const startAt of lineStarts(97).reverse()) {
+      const page = await oracleTail(startAt);
+      if (page !== null) return { startAt, page };
+    }
+    throw new Error('no start whose tail holds a window');
+  };
+
+  it("is placed from the pin with no read of its rows, the oracle's window, and the pin given back once answered", async () => {
+    const { startAt, page } = await withWindow();
+    const pins = new PinBudget(32 * 1024 * 1024);
+    const reader = new OnceReader(TAIL); // a row read a second time is refused
+    const follow = tailFollow(reader, startAt, pins);
+    try {
+      await follow.started;
+      expect(pins.bytes).toBeGreaterThan(0); // held through the read, until the window is answered
+      const ours = await follow.tailWindow();
+      expect(JSON.stringify(ours)).toBe(JSON.stringify(page));
+      expect(reader.refused).toBe(0);
+      expect(pins.bytes).toBe(0);
+    } finally {
+      follow.stop();
+    }
+  });
+
+  it('a refused pin reads the window back from its rows: the oracle\'s window from every start, counted', async () => {
+    const counts = collectCounts();
+    let windows = 0;
+    for (const startAt of lineStarts(211)) {
+      const pins = new PinBudget(0);
+      const follow = tailFollow(new MemoryFileReader(TAIL), startAt, pins);
+      await follow.started;
+      const [ours, theirs] = [await follow.tailWindow(), await oracleTail(startAt)];
+      expect(JSON.stringify(ours)).toBe(JSON.stringify(theirs));
+      if (theirs !== null) windows += 1;
+      expect(pins.bytes).toBe(0);
+      follow.stop();
+    }
+    expect(windows).toBeGreaterThan(3); // the comparison is not an empty one
+    expect(counts()['fs.index.pin.refused']?.n).toBeGreaterThan(3);
+  });
+
+  it('a stop mid-read gives the pin back', async () => {
+    let opened = () => {};
+    const gate = { wait: new Promise<void>((resolve) => (opened = resolve)), open: () => opened() };
+    let reads = 0;
+    const reader = new PlannedReader(TAIL, { hold: (n) => ((reads = n), n === 3 ? gate.wait : undefined) });
+    const pins = new PinBudget(32 * 1024 * 1024);
+    const follow = tailFollow(reader, lineStarts(97)[0]!, pins);
+    try {
+      await until(() => reads >= 3);
+      expect(pins.bytes).toBeGreaterThan(0); // the first pages read are pinned
+      follow.stop();
+      expect(pins.bytes).toBe(0);
+      gate.open();
+      await follow.started;
+      expect(pins.bytes).toBe(0);
+    } finally {
+      gate.open();
+      follow.stop();
+    }
+  });
+
+  it("a ladder's climb gives the rung's pin back before the next rung reads", async () => {
+    const pins = new PinBudget(32 * 1024 * 1024);
+    const atMade: number[] = [];
+    const atAccept: number[] = [];
+    let asked = 0;
+    const read = await readTail({
+      reader: new MemoryFileReader(TAIL),
+      follow: (reader, startAt, subagents) => {
+        atMade.push(pins.bytes);
+        return new QuietFollow({ appSessionId: 'app-tail' as AppSessionId, sessionId: tailSession, agent: null, reader, emit: () => true, index: true, window: LONG_WINDOW, startAt, subagents, pins });
+      },
+      agents: null,
+      accept: async (follow) => {
+        atAccept.push(pins.bytes);
+        asked += 1;
+        if (asked === 1) return null; // this rung cannot tell: the next is read
+        const page = await follow.tailWindow();
+        return page === null ? null : { value: page };
+      },
+      live: () => true,
+      rungs: [64 * 1024, 512 * 1024],
+    });
+    expect(read).not.toBeNull();
+    expect(atAccept.every((bytes) => bytes > 0)).toBe(true); // each rung pinned its read
+    expect(atMade).toEqual([0, 0]); // and the first rung's was given back before the second read
+    expect(pins.bytes).toBe(0);
+  });
+});
 
 describe("§6's Order: an answer is cut at the call", () => {
   const progress = (sessionId: SessionId, n: number): SessionEvent =>
