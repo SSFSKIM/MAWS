@@ -159,8 +159,20 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
       follow.sleep();
       const id = (follow as unknown as { cacheId: number }).cacheId;
       expect(cache.heldBy(id)).toBe(0); // its entries went at its release
+      // the wake's stat held, so the page is read while the follow is waking (an in-memory file otherwise wakes within a
+      // few microtasks, before the page's first row is read)
+      const stats = reader as unknown as { stat: () => Promise<{ ino: number; size: number } | null> };
+      const stat = stats.stat.bind(reader);
+      let statHeld: (() => void) | null = null;
+      stats.stat = async () => {
+        stats.stat = stat;
+        await new Promise<void>((resolve) => (statHeld = resolve));
+        return stat();
+      };
       const older = await follow.snapshot({ before: newest.earlier! }); // below the dormant end: woken by it, answered at once
       expect(older.events.length).toBeGreaterThan(0);
+      expect(follow.rest).toBe('waking');
+      statHeld!();
       await until(() => follow.rest === 'awake');
       expect(cache.heldBy(id)).toBe(0); // what a waking follow read was not kept
       await follow.snapshot({ before: newest.earlier! }); // awake: what it reads is kept
@@ -197,7 +209,8 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
       expect(follow.rest).toBe('dormant');
       expect(confirmed).toEqual(['asked']);
       expect(follow.transcriptIndex!.occurrences).toBe(follow.log.length); // the appended turn read before it slept
-      expect((follow as unknown as { owed: string[] }).owed).toEqual(['refold', 'poke']);
+      const told = (follow as unknown as { follower: { told: { t: string; call?: string }[] } }).follower.told;
+      expect(told.map((item) => item.call ?? item.t)).toEqual(['refold', 'poke']); // owed, in order; the poke let go
       await follow.wake();
       expect(follow.rest).toBe('awake');
       await walkAnswers(follow, { cursors: 20, pages: 10 });
@@ -357,6 +370,80 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
       follow.stop();
     });
     expect(wakes).toEqual([kind]);
+    expect(result.diffs).toBe(0);
+  });
+
+  // M4a (IX-29), closing wave C's tracker row on a page invalidation queued while waking: a page whose check fails while
+  // the wake's own stat is still out asks for a reload that runs after the wake. The wake found the file unchanged and
+  // mapped nothing, so the listing was not caught up since the follow slept, and that reload waits on it before it maps
+  it('a page check that fails while the follow is waking: the reload it asks for waits on the agent listing first', async () => {
+    let listing: (() => void) | null = null;
+    let prepared = 0;
+    const wakes: string[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(20), {
+        cache: undefined,
+        prepareWake: () => {
+          prepared += 1;
+          return new Promise<void>((resolve) => (listing = resolve));
+        },
+        onWake: (wake: { kind: string }) => wakes.push(wake.kind),
+      });
+      const epoch = () => (follow as unknown as { follower: { epoch: number } }).follower.epoch;
+      const at = Math.floor(follow.log.length / 2);
+      expect(follow.sleep()).toBe(true);
+      const stats = reader as unknown as { stat: () => Promise<{ ino: number; size: number } | null> };
+      const stat = stats.stat.bind(reader);
+      let statHeld: (() => void) | null = null;
+      stats.stat = async () => {
+        stats.stat = stat; // the wake's own stat waits; every later one passes
+        await new Promise<void>((resolve) => (statHeld = resolve));
+        return stat();
+      };
+      const waking = follow.wake();
+      await until(() => statHeld !== null);
+      expect(follow.rest).toBe('waking');
+      reader.hold();
+      const asked = follow.indexSnapshot({ before: follow.log[at]!.id }); // its rows' read held
+      await until(() => reader.waiting > 0);
+      reader.inner.rewrite(Buffer.from(head(20).toString('utf8').replaceAll('reply ', 'Reply '))); // every row changed, in place
+      reader.release();
+      expect(await asked).toBeNull(); // not ready: its check failed, and a reload is asked for
+      statHeld!();
+      await waking;
+      expect(wakes).toEqual(['hit']); // the same inode and size: nothing read, nothing mapped
+      await until(() => prepared > 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(epoch()).toBe(0); // the reload waits on the listing
+      listing!();
+      await until(() => epoch() === 1);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
+  // M4a (IX-29), closing wave C's tracker row on a final absent drain: the outcome is the last look at the file's, so a wake
+  // that reloaded a replaced file and then, at an owed call's stat, found no file is `absent`, not a ready rebuild
+  it('a wake that reloads a replaced file and then finds no file at an owed call is absent, not a rebuild', async () => {
+    const wakes: { kind: string; cause: string | null }[] = [];
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(12), { onWake: (wake: { kind: string; cause: string | null }) => wakes.push({ kind: wake.kind, cause: wake.cause }) });
+      const epoch = () => (follow as unknown as { follower: { epoch: number } }).follower.epoch;
+      expect(follow.sleep()).toBe(true);
+      await follow.holderChanged(false); // an owed poke
+      reader.inner.replace(Buffer.from(head(12).toString('utf8').replace('reply 3 ', 'reply 3 changed ')));
+      const stats = reader as unknown as { stat: () => Promise<{ ino: number; size: number } | null> };
+      const stat = stats.stat.bind(reader);
+      stats.stat = async () => (epoch() > 0 ? null : stat()); // once the reload has swapped the rows, the file is gone
+      await follow.wake();
+      expect(epoch()).toBe(1);
+      expect(wakes).toEqual([{ kind: 'absent', cause: null }]);
+      stats.stat = stat;
+      await follow.poke();
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
     expect(result.diffs).toBe(0);
   });
 

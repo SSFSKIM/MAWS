@@ -1091,8 +1091,9 @@ describe('survives torn tails and rewrites', () => {
     await follower.poke();
     expect(follower.readSoFar).toBe(returned());
     const before = returned();
+    expect(follower.sleep()).toBe(true);
     reader.append(Buffer.from('\n'));
-    const report = await follower.wake([]);
+    const report = await follower.wake();
     expect(report!.bytesRead).toBe(returned() - before);
     expect(report!.bytesRead).toBeGreaterThan(8 * 1024 * 1024); // the line read again whole, not the one byte that sealed it
     expect(follower.readSoFar).toBe(returned());

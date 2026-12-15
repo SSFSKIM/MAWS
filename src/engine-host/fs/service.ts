@@ -791,7 +791,7 @@ export class FsService {
         lineEntry('releases', { session: sessionTag(entry.follow.appSessionId), quiet: entry.quiet, at, cause: rest === 'dormant' ? 'left-interest' : 'unshown', kept: report === null ? null : { ...report, dormant } });
       };
       if (sleeps) {
-        // the panel's sweep#2: the sleep is serialized with the follower's queue (Follow.sleep), so it may come after this
+        // the panel's sweep#2: the sleep waits on the work already told the follower (Follow.sleep), so it may come after this
         // pass; then it is asked again whether the follow is still this entry's, neither read nor wanted since the pass,
         // its session in interest and not superseded. If not, it stays awake, and a later pass decides again
         const stamp = entry.usedAt;

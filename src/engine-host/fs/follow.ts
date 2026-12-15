@@ -17,7 +17,7 @@ import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, Sess
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
 import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
-import { ChainFollower, type ChainFollowerOptions, type DeliveryOrigin, type FileReader, type FollowState, type LastWord, type OwedCall, type ReloadReport, type WakeReport } from './chain-follower';
+import { ChainFollower, type ChainFollowerOptions, type DeliveryOrigin, type FileReader, type FollowRest, type FollowState, type LastWord, type ReloadReport, type WakeReport } from './chain-follower';
 import { agentSliceOf, messageOf, notThrough, pageOf, pastLost, pastLostAnswer, placeAnswer, placeSeam, SEAM, SEAM_READING, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
 import { IndexPages, NOT_READY, RowReadError, type ReadStats } from './index-pages';
 import type { PageCache } from './page-cache';
@@ -112,11 +112,12 @@ export interface FollowOptions {
   shadow?: ShadowMode;
   // M2: the service's page cache (page-cache.ts), which a follow with an index reads first and fills (Design §5)
   cache?: PageCache;
-  // M2, a released history follow's wake (Design §6): what each wake did, and the wait its catch-up makes on the agent
-  // listing when it has appended bytes to map (null: none to wait for)
+  // M2, a released history follow's wake (Design §6): what each wake did; and the agent listing caught up, which a drain
+  // waits on before it maps a row while the follow has slept since the listing was last caught up (IX-29; null: nothing
+  // to wait for)
   onWake?: (report: WakeReport & { ms: number }) => void;
   prepareWake?: () => Promise<void> | null;
-  // M2 (§10): a reload outside a wake, with its cause, so the diagnostics name it a rebuild
+  // M2 (§10): a reload outside a wake, with its cause, so the diagnostics name it a rebuild (a wake's names its own)
   onRebuild?: (report: ReloadReport) => void;
   // IX-18 from M2: the index of a follow that holds no log threw and was let go; the follow can answer nothing more, so
   // its owner stops it and reads it again
@@ -136,14 +137,8 @@ export interface AnswerInfo {
 /** One read's shadow comparison (§10's `reads[].shadow`; the panel's gap-sweep#5). */
 export type ShadowOutcome = 'match' | 'mismatch' | 'skip';
 
-/**
- * A follow with an index at rest (the transcript index's spec, Design §6): `awake` (reading, following or reloading as its
- * state says), `dormant` (released, its index kept, poked by nothing, its holder changes owed), `waking` (a request or
- * a show took it; its wake's work runs on the follower's queue).
- */
-export type FollowRest = 'awake' | 'dormant' | 'waking';
-
 export { messageOf, SEAM_READING, UNKNOWN_CURSOR, type HistoryPage, type HistoryRequest } from './history-answer';
+export type { FollowRest } from './chain-follower';
 
 // The events of one agent and its parent's reports on it, with the parent's own exits (history-answer.ts
 // `agentSliceAt`): the newest of the agent's own within `hard` (null: none, for a live stream's page).
@@ -194,12 +189,7 @@ export class Follow {
   private readonly logged: boolean;
   private readonly cache: PageCache | null;
   private readonly cacheId: number;
-  private restState: FollowRest = 'awake';
   private dormantEnd = 0; // the occurrence count when it went dormant: positions below it are final (K-7)
-  private readonly owed: OwedCall[] = []; // holder changes told while dormant, in order, never merged (IX-14)
-  private waking: Promise<void> | null = null;
-  private sleepAsked = false; // a sleep waits on the follower's queue (`sleep`)
-  private owedInvalidate: number | null = null; // a page's failed check while dormant: the epoch it saw (`invalidated`)
 
   constructor(private readonly options: FollowOptions) {
     this.appSessionId = options.appSessionId;
@@ -256,19 +246,20 @@ export class Follow {
         ...(this.index && { index: { add: (event, origin) => this.record(event, origin), endBatch: () => this.guarded((index) => index.endBatch()), reloaded: (same) => this.repointed(same) } }),
         ...(!this.logged && { keepDelivered: false }), // M2: no second list of every event (K-2) beside an index
         ...(keys && { keys }),
-        reloaded: (reload) => {
-          if (this.restState !== 'waking') this.options.onRebuild?.(reload); // a wake's own reload is named by the wake
+        reloaded: (reload) => this.options.onRebuild?.(reload),
+        woke: (report) => {
+          if (!this.stopped) this.options.onWake?.(report);
         },
+        ...(options.prepareWake && { listing: options.prepareWake }),
       },
     );
     this.started = this.follower.start();
   }
 
   // A dormant follow is poked by nothing (B-10): what a watcher or a timer asks of it is let go, and its wake reads it. A
-  // poke queued before the follow went dormant (a sleep behind queued work) is let go when its turn comes.
+  // poke told before the follow went dormant (a sleep behind queued work) is let go once it is.
   poke(): Promise<void> {
-    if (this.restState === 'dormant') return Promise.resolve();
-    return this.follower.poke(() => this.restState !== 'dormant');
+    return this.follower.poke();
   }
 
   // W7: the contest ended; a branch held back while it lasted is folded in (ChainFollower.refold). Owed while dormant.
@@ -277,101 +268,55 @@ export class Follow {
   }
 
   // K-10: the session's holder changed, told once: `gone`, its holder went (a refold), else a poke. While dormant it is
-  // owed, kept in order and replayed at the wake as the call it was (IX-14); so is one queued before the follow went
-  // dormant whose turn comes after (a sleep behind queued work).
+  // owed, kept in order and made at the wake as the call it was (IX-14); so is one told after a sleep was asked.
   holderChanged(gone: boolean): Promise<void> {
-    const call: OwedCall = gone ? 'refold' : 'poke';
-    if (this.restState === 'dormant') {
-      this.owed.push(call);
-      return Promise.resolve();
-    }
-    const admit = () => {
-      if (this.restState !== 'dormant') return true;
-      this.owed.push(call);
-      return false;
-    };
-    return gone ? this.follower.refold(admit) : this.follower.poke(admit);
+    return this.follower.holderChanged(gone ? 'refold' : 'poke');
   }
 
   /**
    * M2, release (Design §6): a follow with an index goes dormant, keeping its index and its resolver's state. Its cache
-   * entries go, its index gives back the slack its growth left, and nothing is sent. The panel's sweep#2: the change is
-   * serialized with the follower's queue (§6's one writer), so a read or a holder change already queued (a reconcile's
-   * poke, a reload under way) runs first with the follow awake, and nothing reads while it is dormant. Then `confirm`,
-   * the owner's word that it still wants the follow asleep (asked at that moment: its session may have been shown or left
-   * interest meanwhile); `slept`, once it is. Its pages read off the queue finish as they are.
+   * entries go, its index gives back the slack its growth left, and nothing is sent. The panel's sweep#2: the follower
+   * sleeps once the work already told it is through (ChainFollower.sleep, §6's one writer), so a read or a holder change
+   * already asked for (a reconcile's poke, a reload under way) runs first with the follow awake, and nothing reads while it
+   * is dormant. Then `confirm`, the owner's word that it still wants the follow asleep (asked at that moment: its session
+   * may have been shown or left interest meanwhile); `slept`, once it is. Its pages read off the queue finish as they are.
    * True when it is dormant now or will be once the queued work is through, unless `confirm` says otherwise then; false
    * when it cannot (no index, stopped, not awake, not through its first read).
    */
   sleep(confirm: () => boolean = () => true, slept?: () => void): boolean {
     const index = this.index;
-    if (index === null || this.stopped || this.restState !== 'awake' || !this.backfilled) return false;
-    if (this.sleepAsked) return true;
-    this.sleepAsked = true;
-    let now = true;
-    const commit = () => {
-      this.sleepAsked = false;
-      if (this.index !== index || this.stopped || this.restState !== 'awake' || !confirm()) {
-        now = false;
-        return;
-      }
-      this.restState = 'dormant';
-      this.dormantEnd = index.occurrences;
-      index.compact();
-      this.follower.compact(); // the rows' columns too (M2b): a dormant index holds what it reports and no more
-      this.cache?.dropFollow(this.cacheId);
-      slept?.();
-    };
-    return this.follower.serialized(commit) ? now : true;
+    if (index === null || this.stopped || !this.backfilled) return false;
+    return this.follower.sleep(
+      () => this.index === index && !this.stopped && confirm(),
+      () => {
+        this.dormantEnd = index.occurrences;
+        index.compact();
+        this.follower.compact(); // the rows' columns too (M2b): a dormant index holds what it reports and no more
+        this.cache?.dropFollow(this.cacheId);
+        slept?.();
+      },
+    );
   }
 
-  // A page read whose rows failed B-8 with the epoch unmoved asks the follower to sync (a reload). A dormant follow reads
-  // nothing (B-10): one asked while it is dormant, or whose turn on the queue comes once it is (a read begun while awake),
-  // is owed to the wake, which makes it after its own sync, the agent listing caught up (the confirming review's R4)
+  // A page read whose rows failed B-8 with the epoch unmoved owes the follower a reload of that reading. A dormant follow
+  // reads nothing (B-10): one told while it is dormant, or once a sleep was asked, is owed to the wake, whose own sync is
+  // that reload, the agent listing caught up first (the confirming review's R4; IX-29)
   private invalidated(epoch: number): void {
-    const owe = () => {
-      this.owedInvalidate = epoch;
-      return false;
-    };
-    if (this.restState === 'dormant') owe();
-    else void this.follower.invalidate(epoch, () => this.restState !== 'dormant' || owe());
+    void this.follower.invalidate(epoch);
   }
 
-  // A sleep asked and waiting on the follower's queue (`sleep`)
+  // A sleep asked and waiting on the follower's queued work (`sleep`)
   get sleeping(): boolean {
-    return this.sleepAsked;
+    return this.follower.sleeping;
   }
 
   /**
    * M2, a wake (Design §6): marked waking at the call, before any await, so the budget never drops a follow a request is
-   * waiting on; then one poke and each owed holder change on the follower's queue (ChainFollower.wake). Answers once
-   * the wake's work is done (at once for a follow that is not dormant or waking).
+   * waiting on; then the follower's drain, one sync and each owed holder change (ChainFollower.wake), which tells what it
+   * did (`onWake`). Answers once the wake's work is done (at once for a follow that is not dormant or waking).
    */
-  wake(): Promise<void> {
-    if (this.restState === 'waking') return this.waking!;
-    if (this.restState !== 'dormant') return Promise.resolve();
-    this.restState = 'waking';
-    const started = performance.now();
-    const owed = this.owed.splice(0);
-    const invalidated = this.owedInvalidate ?? undefined;
-    this.owedInvalidate = null;
-    const done = this.follower.wake(owed, this.options.prepareWake, invalidated).then(
-      (report) => {
-        if (this.stopped || report === null) return;
-        this.restState = 'awake';
-        this.waking = null;
-        this.options.onWake?.({ ...report, ms: Math.round(performance.now() - started) });
-      },
-      () => {
-        // a wake that failed leaves the follow awake, its next poke reading on: never waking for good, which the budget
-        // and the release both skip
-        if (this.stopped) return;
-        this.restState = 'awake';
-        this.waking = null;
-      },
-    );
-    this.waking = done;
-    return done;
+  async wake(): Promise<void> {
+    await this.follower.wake();
   }
 
   // Every byte the follower has read of the file so far (a read again's `bytesRead`, §10)
@@ -380,7 +325,7 @@ export class Follow {
   }
 
   get rest(): FollowRest {
-    return this.restState;
+    return this.follower.rest;
   }
 
   // Board 940 (§4): the session the transcript's last word says its conversation continues in, or null.
@@ -411,7 +356,7 @@ export class Follow {
       // M2 (§5): what a follow that is not dormant delivers goes into the cache as it passes, once its first read is
       // through; a first read puts nothing (on a long transcript nearly all of it would be pushed out again), and its
       // newest window enters at its end (`primeCache`)
-      if (this.cache !== null && this.restState === 'awake' && this.backfilled) this.cache.put(this.cacheId, index.occurrences - 1, event, this.chargeOf(index, index.occurrences - 1));
+      if (this.cache !== null && this.follower.rest === 'awake' && this.backfilled) this.cache.put(this.cacheId, index.occurrences - 1, event, this.chargeOf(index, index.occurrences - 1));
     });
   }
 
@@ -421,7 +366,7 @@ export class Follow {
   // it (`priming`), so it takes the window from the cache rather than reading its rows a second time
   private primeCache(): void {
     const index = this.index;
-    if (this.cache === null || index === null || this.restState !== 'awake') return;
+    if (this.cache === null || index === null || this.follower.rest !== 'awake') return;
     this.primedAt = { count: index.occurrences, epoch: this.follower.epoch };
     const priming = this.answering(index, () => this.pagesOf(index).answer({}, index.occurrences, { budget: this.budget, sessionId: this.options.sessionId, complete: true, backfilled: true }, { bytesRead: 0 })).then(
       () => undefined,
@@ -581,7 +526,7 @@ export class Follow {
   // below the dormant end, which is final: a page before a cursor below it, whose sought message, if any, is found below
   // it. A dormant follow is woken here, at the request, before any await.
   private early(request: HistoryRequest): boolean {
-    if (this.restState === 'awake') return true;
+    if (this.follower.rest === 'awake') return true;
     void this.wake();
     const index = this.index;
     const before = request.before ?? null;
@@ -607,9 +552,9 @@ export class Follow {
 
   // Waits for a wake under way, as long as a read waits for a first read (SNAPSHOT_WAIT_MS); whether it is done
   private async awake(): Promise<boolean> {
-    if (this.restState !== 'waking') return true;
+    if (this.follower.rest !== 'waking') return true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([this.waking, new Promise((resolve) => (timer = setTimeout(resolve, SNAPSHOT_WAIT_MS)))]);
+    await Promise.race([this.follower.wake(), new Promise((resolve) => (timer = setTimeout(resolve, SNAPSHOT_WAIT_MS)))]);
     clearTimeout(timer);
     return this.rest === 'awake'; // read again: the wake may have ended in the wait
   }
@@ -660,7 +605,7 @@ export class Follow {
   }
 
   private seamEarly(journal: readonly MessageUuid[]): boolean {
-    if (this.restState === 'awake') return true;
+    if (this.follower.rest === 'awake') return true;
     void this.wake();
     const index = this.index;
     if (index === null) return false;
@@ -757,7 +702,7 @@ export class Follow {
     return {
       get: (p) => cache.get(this.cacheId, p),
       put: (p, event, epoch) => {
-        if (this.stopped || this.restState !== 'awake' || this.index !== index || epoch !== this.follower.epoch) return;
+        if (this.stopped || this.follower.rest !== 'awake' || this.index !== index || epoch !== this.follower.epoch) return;
         cache.put(this.cacheId, p, event, this.chargeOf(index, p));
       },
     };
@@ -853,8 +798,6 @@ export class Follow {
     this.index = null; // a stopped follow holds nothing (the index's spec, Design §6)
     this.pages = null;
     this.cache?.dropFollow(this.cacheId);
-    this.owed.length = 0;
-    this.owedInvalidate = null;
     this.delivered.length = 0;
     this.positions.clear();
     this.sizes.length = 0;
