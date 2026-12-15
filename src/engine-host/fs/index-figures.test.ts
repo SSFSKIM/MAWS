@@ -151,7 +151,7 @@ describe('the index\'s counted figures (U-1, U-4)', () => {
     // A run of `agents` agents and `changes` changes: each change moves one agent on (start, then a token count, then done), as the recorded entries do
     const synthetic = (agents: number, changes: number): WorkflowSnapshot[] => {
       const template = agentEntry[0] as Record<string, unknown>;
-      const entries = Array.from({ length: agents }, (_, i) => ({ ...template, index: i + 1, label: `agent-${i + 1}`, agentId: `a${String(i).padStart(16, '0')}`, state: 'start' as string, tokens: 0, durationMs: 0, resultPreview: undefined as string | undefined }));
+      const entries = Array.from({ length: agents }, (_, i) => ({ ...template, index: i + 1, label: `agent-${i + 1}`, agentId: `a${String(i).padStart(16, '0')}`, state: 'start' as string, tokens: 0, durationMs: 0, lastProgressAt: 0, resultPreview: undefined as string | undefined }));
       const out: WorkflowSnapshot[] = [];
       for (let c = 0; c < changes; c += 1) {
         const entry = entries[c % agents]!;
