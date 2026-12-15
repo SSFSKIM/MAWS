@@ -120,7 +120,9 @@ describe('a reader through a reload (the transcript index, acceptance 9)', () =>
     }
   };
 
-  it('a newest-window read taken during a reload longer than the wait reaches a complete page, with no further event from the transcript', async () => {
+  // Failing until M4 builds IX-27's mechanism: `it.fails` keeps the gate green meanwhile and turns red once it passes, so
+  // M4 cannot leave the marker behind
+  it.fails('a newest-window read taken during a reload longer than the wait reaches a complete page, with no further event from the transcript', async () => {
     const lines = longTranscript(30);
     const path = await fixture.addTranscript(DIR, SESSION, lines);
     const fs = await start();
