@@ -332,6 +332,86 @@ describe('a first window read again across reloads', () => {
   });
 });
 
+// §5's retry bounded (2026-12-15): a first window whose rows the file keeps refusing (IX-26: not ready, no failed check)
+// meets neither exit above; what waits behind it is capped at the hard window budget and the wait at WINDOW_WAIT_MAX_MS,
+// and past either the follow takes IX-18's read again, nothing it held sent
+describe("a first window that stays unreadable is bounded (§5's retry, 2026-12-15)", () => {
+  const BASE = longTranscript(60);
+  const ALL = longTranscript(400); // the same turns and more after them: appends that keep arriving
+  const unreadable = (lost: () => void) => {
+    const reader = new OnceReader(Buffer.from(`${BASE.join('\n')}\n`)); // every row read once: the window's rows refused
+    const pins = new PinBudget(0); // the window is read from its rows
+    const { sent, emit } = recorder();
+    const subject = new Follow({ appSessionId: 'app-first' as AppSessionId, agent: null, emit, index: true, reader, sessionId: sessionOf(Buffer.from(BASE[0]!)), window: LONG_WINDOW, pins, onIndexLost: lost });
+    return { reader, pins, sent, subject };
+  };
+  const heldOf = (follow: Follow) => (follow as unknown as { held: unknown[] | null }).held;
+
+  it('what waits behind it past the hard window budget: read again, counted and logged once, nothing it held sent', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const counts = collectCounts();
+    const lost = vi.fn();
+    const { reader, pins, sent, subject } = unreadable(lost);
+    try {
+      await subject.started;
+      for (let i = BASE.length; i < ALL.length && lost.mock.calls.length === 0; i += 10) {
+        reader.inner.append(`${ALL.slice(i, i + 10).join('\n')}\n`);
+        await subject.poke();
+        expect(jsonFloor(heldOf(subject)?.map((h) => (h as { payload: unknown }).payload) ?? [])).toBeLessThanOrEqual(LONG_WINDOW.hard + 64 * 1024);
+      }
+      await Promise.resolve();
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(subject.transcriptIndex).toBeNull(); // let go, for its owner to read it again
+      expect(pins.bytes).toBe(0);
+      const counted = counts();
+      expect(counted['fs.index.window.overflow']?.n).toBe(1);
+      expect(counted['fs.index.dropped']?.n).toBe(1);
+      expect(sent.filter((s) => s.name === 'session.eventBatch')).toEqual([]); // nothing held went out
+      expect(followingAt(sent)).toBe(-1);
+      // what arrives until its owner stops it is not held
+      reader.inner.append(`${ALL.slice(-10).join('\n')}\n`);
+      await subject.poke();
+      expect(heldOf(subject)).toEqual([]);
+      expect(errors.mock.calls).toEqual([
+        ['[fs] transcript index: a first window could not be read; its sends wait until it is'],
+        ['[fs] transcript index: a first window not sent: what waited behind it passed the hard window budget; read again'],
+        ['[fs] transcript index let go answering: Error'],
+      ]);
+    } finally {
+      subject.stop();
+      errors.mockRestore();
+    }
+  });
+
+  it('a window not read within WINDOW_WAIT_MAX_MS: read again, counted and logged once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const counts = collectCounts();
+    const lost = vi.fn();
+    const { pins, sent, subject } = unreadable(lost);
+    try {
+      await subject.started;
+      for (let s = 0; s < 180 && lost.mock.calls.length === 0; s++) await vi.advanceTimersByTimeAsync(1_000);
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(subject.transcriptIndex).toBeNull();
+      expect(pins.bytes).toBe(0);
+      const counted = counts();
+      expect(counted['fs.index.window.expired']?.n).toBe(1);
+      expect(counted['fs.index.window.overflow']).toBeUndefined();
+      expect(sent.filter((s) => s.name === 'session.eventBatch')).toEqual([]);
+      expect(errors.mock.calls.map(([line]) => line)).toEqual([
+        '[fs] transcript index: a first window could not be read; its sends wait until it is',
+        '[fs] transcript index: a first window not sent: not read within 60 s; read again',
+        '[fs] transcript index let go answering: Error',
+      ]);
+    } finally {
+      subject.stop();
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
 // A file whose reads, by their number, are refused (`fails`), answered by another file (`cuts`, `cutWhen`) or held (`hold`)
 class PlannedReader implements FileReader {
   readonly inner: MemoryFileReader;

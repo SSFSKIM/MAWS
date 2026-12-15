@@ -23,7 +23,7 @@ import { count } from '@shared/perf/counters';
 import type { SubagentLookup } from './backfill';
 import { ChainFollower, type ChainFollowerOptions, type FileReader, type FollowerEvent, type FollowRest, type FollowState, type LastWord, type ReloadReport, type WakeReport } from './chain-follower';
 import { errorClass } from './error-class';
-import { FollowIndex, type IndexedFollow, type PinBudget } from './follow-index';
+import { FollowIndex, jsonFloor, type IndexedFollow, type PinBudget } from './follow-index';
 import { FollowLog } from './follow-log';
 import { outcomeOf, readKind, Shadow, type Outcome, type Sent, type ShadowMode, type ShadowOutcome } from './follow-shadow';
 import { agentSliceOf, messageOf, notThrough, SEAM_READING, type HistoryPage, type HistoryRequest } from './history-answer';
@@ -42,6 +42,8 @@ const BATCH_EVENTS = 500; // session.eventBatch's bound (its schema's max)
 // A first window that could not be read is read again after this, doubling up to the most (`readWindow`)
 const WINDOW_RETRY_MS = 100;
 const WINDOW_RETRY_MAX_MS = 5_000;
+// §5's retry bounded (2026-12-15): a first window not read within this is let go and read again (`abandonWindow`)
+const WINDOW_WAIT_MAX_MS = 60_000;
 
 export class FsFileReader implements FileReader {
   // The inode the follower last stat'ed: a read whose opened handle is another file answers no bytes, so the rename-over
@@ -173,6 +175,8 @@ export class Follow {
   private indexSends: boolean;
   // The index's sends held while its first window is placed (§5's pin): the window goes out first, then these in order
   private held: Sent[] | null = null;
+  private heldBytes = 0; // what `held` holds, by jsonFloor: at most the hard window budget (§5's retry, 2026-12-15)
+  private windowAbandoned = false; // past a bound: nothing more is held, and nothing held goes out (`abandonWindow`)
   private shadowFailure: unknown = null; // a send that differed under the `throw` check, thrown by the next answer
   private readonly emptyIndex: () => FollowIndex;
   private phase: FollowState = 'backfilling';
@@ -291,6 +295,7 @@ export class Follow {
     }
     const cut = indexed.index.occurrences;
     this.held = []; // until the window is out: a window that cannot be placed (the index let go) holds them for the stop
+    this.heldBytes = 0;
     let window: SessionEvent[] | null;
     try {
       window = indexed.firstWindow(cut);
@@ -321,7 +326,11 @@ export class Follow {
   //   empty.
   // A follow stopped first sends its `stopped` and none of what waited, as one stopped during its first read. A reload
   // since keeps the positions below the count (B-9), what it lost left out.
+  // Bounded (2026-12-15): a window that meets neither exit (its rows refused, IX-26: not ready with no failed check) is
+  // let go once what waits behind it passes the hard window budget (`send`) or once WINDOW_WAIT_MAX_MS has passed since
+  // its first reading (`abandonWindow`).
   private async readWindow(indexed: FollowIndex, cut: number): Promise<void> {
+    const giveUpAt = Date.now() + WINDOW_WAIT_MAX_MS;
     let wait = WINDOW_RETRY_MS;
     let failedAt: number | null = null; // the epoch of the reading whose rows first failed their check
     let told = false;
@@ -357,6 +366,29 @@ export class Follow {
         await this.noFile(indexed);
         return;
       }
+      if (Date.now() >= giveUpAt) {
+        this.abandonWindow(indexed, 'expired');
+        return;
+      }
+    }
+  }
+
+  // §5's retry past a bound (2026-12-15): what waited behind the window is let go unsent and nothing more is held, the
+  // index is let go (its pin and cache entries with it) and the follow is read again by its owner as IX-18 reads one
+  // (`letGo`: a history follow's re-read, FOLLOW_RELEASED for one that sends events), which sends afresh; counted
+  // (`fs.index.window.overflow`, `fs.index.window.expired`) and logged once.
+  private abandonWindow(indexed: FollowIndex, bound: 'overflow' | 'expired'): void {
+    if (this.windowAbandoned || this.indexed !== indexed) return;
+    this.windowAbandoned = true;
+    this.held = []; // not null: until the stop, a send is dropped rather than sent ahead of the window
+    this.heldBytes = 0;
+    this.shadow?.sendsAbandoned();
+    count(`fs.index.window.${bound}`);
+    console.error(`[fs] transcript index: a first window not sent: ${bound === 'overflow' ? 'what waited behind it passed the hard window budget' : `not read within ${WINDOW_WAIT_MAX_MS / 1_000} s`}; read again`);
+    try {
+      this.letGo(indexed, new Error(`the first window ${bound === 'overflow' ? 'held past the hard budget' : 'not read in time'}`), 'answer');
+    } catch (error) {
+      this.shadowFailure ??= error; // the check on in a test: thrown by the next answer
     }
   }
 
@@ -365,6 +397,7 @@ export class Follow {
     count('fs.index.window.absent');
     console.error('[fs] transcript index: a first window not sent: its file is gone');
     this.held = []; // what waited was of the file that went; what comes now waits behind the empty chain's `following`
+    this.heldBytes = 0;
     this.logged?.clear();
     const empty = this.emptyIndex();
     this.indexed = empty;
@@ -378,6 +411,7 @@ export class Follow {
   private flushHeld(window: readonly SessionEvent[]): void {
     const held = this.held ?? [];
     this.held = null;
+    this.heldBytes = 0;
     for (const events of batches(window)) this.indexSend(this.batch(events));
     for (const sent of held) this.indexSend(sent);
   }
@@ -397,7 +431,12 @@ export class Follow {
       this.held = null;
       this.shadow?.sendsAbandoned();
       this.indexSend(sent);
-    } else this.held.push(sent);
+    } else if (!this.windowAbandoned) {
+      this.held.push(sent);
+      this.heldBytes += jsonFloor(sent.payload);
+      const indexed = this.indexed;
+      if (this.heldBytes > this.budget.hard && indexed !== null) this.abandonWindow(indexed, 'overflow');
+    }
   }
 
   private logSend(sent: Sent): void {
