@@ -120,9 +120,9 @@ describe('a reader through a reload (the transcript index, acceptance 9)', () =>
     }
   };
 
-  // Failing until M4 builds IX-27's mechanism: `it.fails` keeps the gate green meanwhile and turns red once it passes, so
-  // M4 cannot leave the marker behind
-  it.fails('a newest-window read taken during a reload longer than the wait reaches a complete page, with no further event from the transcript', async () => {
+  // IX-27: the read waits out the reload up to SNAPSHOT_WAIT_MS, answers not ready past it, and the reload's `following`
+  // brings the reader back (written first and held failing until M4 built it)
+  it('a newest-window read taken during a reload longer than the wait reaches a complete page, with no further event from the transcript', async () => {
     const lines = longTranscript(30);
     const path = await fixture.addTranscript(DIR, SESSION, lines);
     const fs = await start();
@@ -145,13 +145,37 @@ describe('a reader through a reload (the transcript index, acceptance 9)', () =>
     gate.release();
     gate = null;
     await poked;
-    const { page } = await reading;
+    const { page, asks } = await reading;
 
+    expect(asks).toBe(2); // the first answer was not ready, past the wait
     expect(follow.state).toBe('following');
     // no event of the transcript was sent after the reload began: what brought the reader back is the reload's end
     const sentSince = emitted.slice(reloadBegan).filter((e) => e.name === 'session.eventBatch' && e.payload.appSessionId === APP);
     expect(sentSince.flatMap((e) => e.payload.events ?? [])).toEqual([]);
     // the reader holds the newest window, whole: the same page as before the reload, `complete`
+    expect(page.complete).toBe(true);
+    expect(JSON.stringify(page)).toBe(JSON.stringify(before));
+  }, 20_000);
+
+  it('a newest-window read taken during a reload shorter than the wait is answered complete, with no not-ready answer', async () => {
+    const lines = longTranscript(30);
+    const path = await fixture.addTranscript(DIR, SESSION, lines);
+    const fs = await start();
+    const before = await fs.eventsSnapshot(APP, null, {});
+    expect(before.complete).toBe(true);
+    const follow = sessionFollow(fs);
+    await fixture.rewriteFile(path, lines);
+    gate = held();
+    const poked = follow.poke();
+    await expect.poll(() => follow.state, { timeout: 2_000, interval: 5 }).toBe('reloading');
+
+    const reading = readAsTheRendererDoes(fs);
+    await pause(SNAPSHOT_WAIT_MS / 4);
+    gate.release();
+    gate = null;
+    await poked;
+    const { page, asks } = await reading;
+    expect(asks).toBe(1); // the one read waited for the reload and answered it
     expect(page.complete).toBe(true);
     expect(JSON.stringify(page)).toBe(JSON.stringify(before));
   }, 20_000);

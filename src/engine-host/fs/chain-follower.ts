@@ -1281,6 +1281,11 @@ export class ChainFollower {
     };
   }
 
+  /** Resolves once the work queued now is through (a read waiting out a reload: the transcript index's IX-27). */
+  settled(): Promise<void> {
+    return this.queue.then(() => undefined);
+  }
+
   private enqueue(task: () => Promise<void>): Promise<void> {
     this.pending += 1;
     const run = this.queue.then(task).finally(() => void (this.pending -= 1));

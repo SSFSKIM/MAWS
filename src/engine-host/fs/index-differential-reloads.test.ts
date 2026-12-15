@@ -18,12 +18,11 @@ import { parseLine, type ReloadCause, type RowPlace } from './chain-follower';
 import { Follow, type AnswerInfo } from './follow';
 import { messageOf, placeAnswer, type HistoryPage, type HistoryRequest, type HistoryView } from './history-answer';
 import { NOT_READY, type IndexPages } from './index-pages';
-import type { TranscriptIndex } from './transcript-index';
 
 coverIndexSources('reloads');
 
 // The follow's own reads of its index: its pages, and their placement view over every occurrence
-const pagesOf = (follow: Follow): IndexPages => (follow as unknown as { pagesOf(index: TranscriptIndex): IndexPages }).pagesOf(follow.transcriptIndex!);
+const pagesOf = (follow: Follow): IndexPages => (follow as unknown as { indexed: { pagesOf(): IndexPages } }).indexed.pagesOf(); // the follow's own reads (follow-index.ts)
 const viewOf = (follow: Follow): HistoryView => (pagesOf(follow) as unknown as { view(count: number): HistoryView }).view(follow.transcriptIndex!.occurrences);
 // The occurrences whose sizes were measured
 const measured = (follow: Follow): Set<number> => {
@@ -294,7 +293,7 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     const cut = follow.log.length;
     follow.deliver([progress(2)]); // the same id again, past the cut
     const index = follow.transcriptIndex!;
-    const pages = (follow as unknown as { pagesOf(index: TranscriptIndex): IndexPages }).pagesOf(index); // the follow's own reads
+    const pages = pagesOf(follow); // the follow's own reads
     const seam = pages.seam([], cut);
     expect(seam).toBe(`history-seam:${follow.log[cut - 1]!.id}`);
     const page = await pages.answer({ before: seam as EventId, maxBytes: 100_000 }, cut, { budget: LONG_WINDOW, sessionId: LONG_SESSION, complete: true, backfilled: true });
@@ -303,7 +302,8 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     follow.stop();
   });
 
-  it('a read asked while a reload runs is not ready, counted apart, and compared when asked again', async () => {
+  // IX-27: a read asked while a reload runs waits for it, as long as a read waits for a first read (SNAPSHOT_WAIT_MS)
+  it('a read asked while a reload runs past the wait is not ready, counted apart, and compared when asked again', async () => {
     const reader = new TestReader(LONG);
     const follow = await startOn(LONG, reader);
     const result = await compared(async () => {
@@ -319,6 +319,26 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
       await follow.seamCursor([]);
     }, { reloading: true });
     expect(result).toEqual({ checks: 2, diffs: 0, notReady: 2 });
+    follow.stop();
+  }, 20_000);
+
+  it('a read asked while a reload runs shorter than the wait waits for it, and is compared at the cut after it', async () => {
+    const reader = new TestReader(LONG);
+    const follow = await startOn(LONG, reader);
+    const result = await compared(async () => {
+      reader.hold();
+      reader.inner.replace(withoutUuid(LONG, ['a2']));
+      const reloading = follow.poke();
+      await until(() => follow.state === 'reloading' && reader.waiting > 0);
+      const page = follow.snapshot();
+      const seam = follow.seamCursor([]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      reader.release();
+      await reloading;
+      expect((await page).complete).toBe(true);
+      await seam;
+    });
+    expect(result).toEqual({ checks: 2, diffs: 0, notReady: 0 });
     follow.stop();
   });
 

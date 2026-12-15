@@ -1,0 +1,276 @@
+// A follow's index path (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, Design §2 to §6): the transcript
+// index one follow records its deliveries into, the reads it answers through (index-pages.ts), and its share of the
+// service's page cache. `Follow` (follow.ts) owns one while its index stands; an index that throws is let go there
+// (IX-18), and whatever this module throws reaches it.
+import type { SessionEvent } from '@shared/graph/events';
+import type { PlacementList, WindowBudget } from '@shared/graph/history-window';
+import type { EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { count } from '@shared/perf/counters';
+import type { ChainFollower, DeliveryOrigin, FileReader } from './chain-follower';
+import { SEAM, type HistoryPage, type HistoryRequest } from './history-answer';
+import { IndexPages, NOT_READY, type IndexSource, type NotReady, type ReadStats } from './index-pages';
+import type { PageCache } from './page-cache';
+import type { IndexReport, TranscriptIndex } from './transcript-index';
+
+/** What a follow's index path reads of its follow. */
+export interface IndexedFollow {
+  follower(): ChainFollower;
+  readonly reader: FileReader;
+  readonly budget: WindowBudget;
+  readonly sessionId: SessionId;
+  stopped(): boolean;
+  backfilled(): boolean;
+  invalidated(epoch: number): void; // a page's rows failed B-8 with the epoch unmoved: a reload is owed for that reading
+}
+
+// §5's pin (Stage 2): the events a follow that sends them delivers during its first read, the newest of them, kept until
+// its first window is placed and sent, so the window goes out with no read and before the `following` that announces it
+// (B-13, K-19). Rolling: what is kept stops at the hard budget's worth of the rows' bytes (each row counted once, an event
+// with no row by its form's), which holds every window but one whose walk finds no turn start in that much; such a window
+// reads the rest of its rows, as any answer does.
+interface Pin {
+  events: SessionEvent[];
+  costs: number[];
+  start: number; // the position of `events[0]`
+  head: number; // the first kept (`events` before it are let go)
+  bytes: number;
+  lastRow: MessageUuid | null;
+}
+
+export class FollowIndex {
+  private pages: IndexPages | null = null;
+  private readonly cacheId: number;
+  private pin: Pin | null;
+  // the newest window entering the cache at the first read's end (§5), with the cut and epoch it was placed at; the same
+  // newest window asked meanwhile waits for it (`same`)
+  private priming: Promise<unknown> | null = null;
+  private primedAt: { count: number; epoch: number } | null = null;
+  private primingOverdue: Promise<unknown> | null = null; // that priming, once one read's wait for it ran out
+  private held: { revision: number; follower: number; report: IndexReport } | null = null; // `report`'s, while it stands
+  dormantEnd = 0; // the occurrence count when it went dormant: positions below it are final (K-7)
+
+  constructor(
+    private readonly follow: IndexedFollow,
+    readonly index: TranscriptIndex,
+    private readonly cache: PageCache | null,
+    pins: boolean, // a follow that sends events: its first window is pinned (§5)
+  ) {
+    this.cacheId = cache?.newFollow() ?? 0;
+    this.pin = pins ? { events: [], costs: [], start: 0, head: 0, bytes: 0, lastRow: null } : null;
+  }
+
+  /** One delivered event into the index, and into the pin or the cache (§5). */
+  record(event: SessionEvent, origin: DeliveryOrigin | null): void {
+    const index = this.index;
+    index.add(event, origin);
+    const p = index.occurrences - 1;
+    if (!this.follow.backfilled()) {
+      if (this.pin !== null) this.pinned(this.pin, p, event, origin);
+      return;
+    }
+    // M2 (§5): what a follow that is not dormant delivers goes into the cache as it passes, once its first read is
+    // through; a first read puts nothing (on a long transcript nearly all of it would be pushed out again), and its newest
+    // window enters at its end (`prime`)
+    if (this.cache !== null && this.follow.follower().rest === 'awake') this.cache.put(this.cacheId, p, event, this.chargeOf(p));
+  }
+
+  private pinned(pin: Pin, p: number, event: SessionEvent, origin: DeliveryOrigin | null): void {
+    if (pin.events.length === pin.head) {
+      pin.events.length = 0;
+      pin.costs.length = 0;
+      pin.head = 0;
+      pin.start = p;
+    }
+    const cost = origin === null ? this.index.formBytes(p) : origin.uuid === pin.lastRow ? 0 : (this.follow.follower().rowOf(origin.uuid)?.length ?? 0);
+    pin.lastRow = origin?.uuid ?? null;
+    pin.events.push(event);
+    pin.costs.push(cost);
+    pin.bytes += cost;
+    const hard = this.follow.budget.hard;
+    while (pin.events.length - pin.head > 1 && pin.bytes - pin.costs[pin.head]! >= hard) {
+      pin.bytes -= pin.costs[pin.head]!;
+      pin.head += 1;
+    }
+    if (pin.head > 1024 && pin.head * 2 > pin.events.length) {
+      pin.events.splice(0, pin.head);
+      pin.costs.splice(0, pin.head);
+      pin.start += pin.head;
+      pin.head = 0;
+    }
+  }
+
+  private pinnedAt(p: number): SessionEvent | undefined {
+    const pin = this.pin;
+    if (pin === null) return undefined;
+    const i = p - pin.start;
+    return i >= pin.head && i < pin.events.length ? pin.events[i] : undefined;
+  }
+
+  // §5's charge: twice the source row's line, or twice the form's bytes for an event with no row
+  private chargeOf(p: number): number {
+    const uuid = this.index.sourceOf(p);
+    const row = uuid === null ? undefined : this.follow.follower().rowOf(uuid);
+    return 2 * (row?.length ?? this.index.formBytes(p));
+  }
+
+  /**
+   * §5, at the first read's end: the newest window, placed and materialised as a first page's answer is, its events taken
+   * from the pin where it holds them and entering the cache. The answer, for a follow that sends events to send as its
+   * first window (B-13); null when there is nothing to prime (no cache and no pin). The same newest window asked
+   * meanwhile waits for it, so it takes the window from the cache rather than reading its rows a second time.
+   */
+  prime(answer: (run: () => Promise<HistoryPage | NotReady>) => Promise<HistoryPage | NotReady>): Promise<HistoryPage | NotReady> | null {
+    if ((this.cache === null && this.pin === null) || this.follow.follower().rest !== 'awake') {
+      this.pin = null;
+      return null;
+    }
+    const at = { count: this.index.occurrences, epoch: this.follow.follower().epoch };
+    this.primedAt = at;
+    const page = answer(() => this.pagesOf().answer({}, at.count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete: true, backfilled: true }, { bytesRead: 0 }));
+    const priming = page.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.priming = priming;
+    void priming.then(() => {
+      this.pin = null; // sent, or never to be: what it held is in the cache now, or is read
+      if (this.priming === priming) this.priming = null;
+      if (this.primingOverdue === priming) this.primingOverdue = null;
+    });
+    return page;
+  }
+
+  /**
+   * Whether `request` is the priming's own answer (the newest window, unbounded and with no seek, at the cut and epoch the
+   * priming was placed at) while that priming is under way; it waits for it (`primed`). Any other read names other rows
+   * and does not wait on these (the panel's scalpel-3#5, the confirming review's R6).
+   */
+  primingFor(request: HistoryRequest, count: number, epoch: number): Promise<unknown> | null {
+    const at = this.primedAt;
+    const same = (request.before ?? null) === null && !request.agentId && request.limit == null && request.maxBytes == null && !request.seek && at !== null && at.count === count && at.epoch === epoch;
+    return same && this.priming !== null && this.priming !== this.primingOverdue ? this.priming : null;
+  }
+
+  // A priming whose wait ran out (`Follow`'s, SNAPSHOT_WAIT_MS): every read after it while it stays held waits no more
+  overdue(priming: Promise<unknown>): void {
+    if (this.priming === priming) this.primingOverdue = priming;
+  }
+
+  /** The answer to `request` over the first `count` occurrences (index-pages.ts), or NOT_READY. */
+  answer(request: HistoryRequest, count: number, complete: boolean, stats?: ReadStats): Promise<HistoryPage | NotReady> {
+    return this.pagesOf().answer(request, count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete, backfilled: true }, stats);
+  }
+
+  /** The seam over the first `count` occurrences, or NOT_READY through a reload. */
+  seam(journal: readonly MessageUuid[], count: number): EventId | null | NotReady {
+    return this.pagesOf().seam(journal, count);
+  }
+
+  // Whether `request` can be answered now from a dormant or waking index (Design §6's order): only what lies below the
+  // dormant end, which is final: a page before a cursor below it, whose sought message, if any, is found below it
+  early(request: HistoryRequest): boolean {
+    const before = request.before ?? null;
+    if (before === null || request.agentId) return false;
+    const p = this.index.position(before.startsWith(SEAM) ? before.slice(SEAM.length) : before);
+    if (p === undefined || p >= this.dormantEnd) return false;
+    if (request.seek) {
+      const sought = this.index.firstMessage(request.seek);
+      if (sought === -1 || sought >= this.dormantEnd) return false;
+    }
+    return true;
+  }
+
+  // And the seam: when a message of the launch is found below the dormant end
+  seamEarly(journal: readonly MessageUuid[]): boolean {
+    for (const uuid of journal) {
+      const p = this.index.firstMessage(uuid);
+      if (p !== -1 && p < this.dormantEnd) return true;
+    }
+    return false;
+  }
+
+  /** The occurrences' placement fields, as a list (a tail-first read's checks, `mapTail`'s scan). */
+  fields(): PlacementList {
+    const index = this.index;
+    return { length: index.occurrences, at: (p) => (p >= 0 && p < index.occurrences ? index.fields(p) : undefined) };
+  }
+
+  /** B-9 at a reload: the occurrences pointed at the fresh rows, what was lost counted, and the cache's entries let go. */
+  repointed(same: (uuid: MessageUuid) => boolean): void {
+    const before = this.index.lost;
+    this.index.reloaded(same);
+    if (this.index.lost > before) count('fs.index.lost', this.index.lost - before);
+    this.dropCache();
+  }
+
+  /** Gone dormant (§6): positions below the count are final, the slack its growth left given back, the cache's entries let go. */
+  slept(): void {
+    this.dormantEnd = this.index.occurrences;
+    this.index.compact();
+    this.follow.follower().compact(); // the rows' columns too (M2b): a dormant index holds what it reports and no more
+    this.dropCache();
+  }
+
+  dropCache(): void {
+    this.cache?.dropFollow(this.cacheId);
+  }
+
+  /** Let go: its cache entries and its pin with it. */
+  close(): void {
+    this.pin = null;
+    this.pages = null;
+    this.dropCache();
+  }
+
+  // The index's report (B-16), with the rows and state of the follower it reads through. Taken once and again only when
+  // the index's revision or its follower's moves, so the budget's every pass, and every probe line's `indexes`, costs
+  // nothing for an index that did not change: a dormant one (the branch's xhigh review), and an awake one that read
+  // nothing since (the panel's sweep#6)
+  report(): IndexReport {
+    const held = this.held;
+    const follower = this.follow.follower();
+    if (held !== null && held.revision === this.index.revision && held.follower === follower.revision) return held.report;
+    const report = this.index.report(follower.footprint());
+    this.held = { revision: this.index.revision, follower: follower.revision, report };
+    return report;
+  }
+
+  // The index's reads, through this follow's reader and its follower's rows: one for the index's life, which learns how
+  // far events pass their rows (its sizing steps)
+  private pagesOf(): IndexPages {
+    if (this.pages === null) {
+      const follower = this.follow.follower();
+      this.pages = new IndexPages({
+        index: this.index,
+        reader: this.follow.reader,
+        rowOf: (uuid) => follower.rowOf(uuid),
+        epoch: () => follower.epoch,
+        reloading: () => follower.reloading,
+        invalidate: (epoch) => this.follow.invalidated(epoch),
+        ...((this.cache !== null || this.pin !== null) && { cache: this.cacheView() }),
+      });
+    }
+    return this.pages;
+  }
+
+  // The page cache as this follow's index reads it, the pin first: what it materialises is kept only while it is awake
+  // and its rows are the reading it was read from (a reload since lets the follow's entries go); what the pin answers
+  // enters the cache as a read's does
+  private cacheView(): NonNullable<IndexSource['cache']> {
+    const cache = this.cache;
+    const keeps = (epoch: number) => !this.follow.stopped() && this.follow.follower().rest === 'awake' && epoch === this.follow.follower().epoch;
+    return {
+      get: (p) => {
+        const pinned = this.pinnedAt(p);
+        if (pinned === undefined) return cache?.get(this.cacheId, p);
+        if (cache !== null && keeps(this.follow.follower().epoch)) cache.put(this.cacheId, p, pinned, this.chargeOf(p));
+        return pinned;
+      },
+      put: (p, event, epoch) => {
+        if (cache !== null && keeps(epoch)) cache.put(this.cacheId, p, event, this.chargeOf(p));
+      },
+    };
+  }
+}
+
+export { NOT_READY };

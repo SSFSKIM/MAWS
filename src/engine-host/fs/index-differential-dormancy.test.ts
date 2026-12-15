@@ -157,7 +157,7 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
       const { reader, follow } = await startOn(head(20), { cache });
       const newest = await follow.snapshot();
       follow.sleep();
-      const id = (follow as unknown as { cacheId: number }).cacheId;
+      const id = (follow as unknown as { indexed: { cacheId: number } }).indexed.cacheId;
       expect(cache.heldBy(id)).toBe(0); // its entries went at its release
       // the wake's stat held, so the page is read while the follow is waking (an in-memory file otherwise wakes within a
       // few microtasks, before the page's first row is read)
@@ -537,7 +537,7 @@ describe("what enters the cache (§5): a first read's newest window, then what i
     const cache = new PageCache(PAGE_CACHE_BYTES);
     const follow = new QuietFollow({ appSessionId: 'app-fill' as AppSessionId, sessionId: LONG_SESSION, agent: null, emit: () => true, index: true, cache, window: LONG_WINDOW, reader });
     await follow.started;
-    const id = (follow as unknown as { cacheId: number }).cacheId;
+    const id = (follow as unknown as { indexed: { cacheId: number } }).indexed.cacheId;
     const index = follow.transcriptIndex!;
     const page = await follow.snapshot(); // waits for the window's priming: answered from the cache
     const window = page.events.map((event) => index.position(event.id)!);

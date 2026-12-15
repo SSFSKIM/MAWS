@@ -47,6 +47,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { writeLoadTranscript } from '../../../test/support/load-transcript';
+import { oracleFollow } from '../../../test/support/oracle-follow';
 import type { ChainFollower } from './chain-follower';
 import { FsFileReader, messageOf, QuietFollow } from './follow';
 import { PageCache } from './page-cache';
@@ -104,7 +105,7 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
   const reader = new FsFileReader(() => path);
   if (!INDEXED.includes(arm)) {
     const started = performance.now();
-    const follow = new QuietFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, emit: () => true, index: false });
+    const follow = oracleFollow({ appSessionId: APP, sessionId: SESSION, agent: null, reader, emit: () => true, quiet: true }); // B-14's oracle, test support's
     await follow.started;
     const ms = Math.round(performance.now() - started);
     const answerMs = await timed(() => follow.snapshot({}));
@@ -124,7 +125,7 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
   // the newest window entering the cache at the first read's end (§5), after the read and outside its time: waited for,
   // so the retained figure with the cache held is what a follow holds once that is done
   const primed = performance.now();
-  await (follow as unknown as { priming: Promise<void> | null }).priming;
+  await (follow as unknown as { indexed: { priming: Promise<unknown> | null } }).indexed.priming;
   const primeMs = Math.round(performance.now() - primed);
   const answerMs = await timed(() => follow.snapshot({}));
   const follower = (follow as unknown as { follower: ChainFollower }).follower;
@@ -133,7 +134,7 @@ async function readThrough(path: string, arm: Arm, gc: () => void): Promise<Read
   gc();
   const retainedMiB = mib(held() - base);
   const cacheHeld = { entries: cache.size, chargeMiB: mib(cache.bytes) };
-  cache.dropFollow((follow as unknown as { cacheId: number }).cacheId);
+  cache.dropFollow((follow as unknown as { indexed: { cacheId: number } }).indexed.cacheId);
   gc();
   const indexOnlyMiB = mib(held() - base);
   const table = follow.transcriptIndex!;

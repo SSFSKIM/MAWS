@@ -22,6 +22,10 @@ let shadowCacheBytes = 0;
 export function setShadowCache(bytes: number): void {
   shadowCacheBytes = bytes;
 }
+/** A page cache at that setting, for a follow a case builds itself; none at zero. */
+export function shadowCacheOf(): PageCache | undefined {
+  return shadowCacheBytes > 0 ? new PageCache(shadowCacheBytes) : undefined;
+}
 
 /** A follow of `reader` with an index under the shadow check that throws: every read compared, a difference thrown. */
 export function shadowFollow(reader: FileReader, options: ShadowFollowOptions): Follow {

@@ -76,7 +76,11 @@ async function mapTail<T>(read: TailRead<T>, reader: FileReader, startAt: number
   await follow.started;
   if (read.agents === null || asked.size === 0 || !read.live()) return follow;
   let since = Infinity;
-  for (const event of follow.log) if (event.kind === 'tool.use' && asked.has(event.toolUseId)) since = Math.min(since, Date.parse(event.at));
+  const placed = follow.placed(); // the transcript index's placement fields (Stage 2: the follow holds no log)
+  for (let i = 0; i < placed.length; i++) {
+    const event = placed.at(i)!;
+    if (event.kind === 'tool.use' && event.toolUseId != null && asked.has(event.toolUseId)) since = Math.min(since, Date.parse(event.at));
+  }
   if (!Number.isFinite(since)) return follow;
   const recent = await read.agents.recent(since - AGENT_SLACK_MS);
   const found = read.agents.lookup(recent);

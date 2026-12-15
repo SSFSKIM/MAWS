@@ -41,7 +41,7 @@ interface NoRow {
 }
 
 async function figures(name: string, bytes: Buffer, sessionId: SessionId, byKind = true): Promise<Figures> {
-  const follow = new Follow({ appSessionId: 'app-figures' as AppSessionId, sessionId, agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: { measureSlices: true } }); // a follow that keeps its log beside the index, for the kinds' reading
+  const follow = new Follow({ appSessionId: 'app-figures' as AppSessionId, sessionId, agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: { measureSlices: true }, shadow: 'throw', quiet: true }); // a follow that keeps its log beside the index (the shadow's, M4), for the kinds' reading; quiet, so no first window is placed (and sized) before the figures are read
   await follow.started;
   const index = follow.transcriptIndex!;
   const report = follow.indexReport()!;
@@ -167,7 +167,7 @@ describe('the index\'s counted figures (U-1, U-4)', () => {
     const base = async (name: string): Promise<{ follow: Follow; bytes: Buffer; session: SessionId }> => {
       const bytes = name === '' ? Buffer.alloc(0) : readFileSync(join(TRANSCRIPT_FIXTURE_DIR, name));
       const session = (name === '' ? SESSION : /"sessionId":"([^"]+)"/.exec(bytes.toString('utf8'))?.[1] ?? SESSION) as SessionId;
-      const follow = new Follow({ appSessionId: 'app-workflow' as AppSessionId, sessionId: session, agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: { measureSlices: true } });
+      const follow = new Follow({ appSessionId: 'app-workflow' as AppSessionId, sessionId: session, agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: { measureSlices: true }, shadow: 'throw', quiet: true });
       await follow.started;
       return { follow, bytes, session };
     };
@@ -208,7 +208,7 @@ describe('the index\'s counted figures (U-1, U-4)', () => {
     const generated = loadTranscriptLines({ sessionId: SESSION, cwd: '/work/load', bytes: GENERATED_BYTES });
     {
       const bytes = Buffer.from(`${generated.lines.join('\n')}\n`);
-      const follow = new Follow({ appSessionId: 'app-workflow' as AppSessionId, sessionId: SESSION, agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: { measureSlices: true } });
+      const follow = new Follow({ appSessionId: 'app-workflow' as AppSessionId, sessionId: SESSION, agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: { measureSlices: true }, shadow: 'throw', quiet: true });
       await follow.started;
       const index = follow.transcriptIndex!;
       const before = total(follow.indexReport()!);

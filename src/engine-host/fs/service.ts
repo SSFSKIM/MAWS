@@ -144,9 +144,10 @@ export interface FsServiceOptions {
   window?: WindowBudget; // tests' smaller pages
   tailRungs?: readonly number[]; // tests' smaller tail-first rungs (TAIL_RUNGS)
   releaseMs?: number; // FOLLOW_RELEASE_MS
-  // The transcript index (its spec, Interfaces): `false` builds none (a test's, the bench's); `followShadow` compares every
-  // history read with the index's (B-15: `count` in a test launch, `throw` in a unit test)
-  followIndex?: false;
+  // The transcript index (its spec, Interfaces): `oracle`, test support's whole-log follow (B-14), made in place of every
+  // follow, which then builds no index (a test's, the bench's); `followShadow` compares every read and send of a follow
+  // with its index's (B-15: `count` in a test launch, `throw` in a unit test)
+  oracle?: (options: FollowOptions) => Follow;
   followShadow?: ShadowMode;
   indexBudgetBytes?: number; // tests' INDEX_BUDGET_BYTES
   pageCacheBytes?: number; // tests' PAGE_CACHE_BYTES (0: no entry is kept)
@@ -277,7 +278,7 @@ export class FsService {
   private readonly window: WindowBudget | undefined;
   private readonly tailRungs: readonly number[] | undefined;
   private readonly releaseMs: number;
-  private readonly followIndex: boolean;
+  private readonly oracle: ((options: FollowOptions) => Follow) | undefined;
   private readonly followShadow: ShadowMode | undefined;
   // The transcript index, M2: the service's page cache (§5) and the budget dormant indexes are dropped for (§8, B-11)
   private readonly pageCache: PageCache;
@@ -285,10 +286,11 @@ export class FsService {
   private overBudget = false; // the last budget pass ended over it with nothing dormant left to drop (counted once)
   // IX-18: the sessions whose history follow is read again because its index threw, until that read is through
   private readonly indexErrors = new Set<AppSessionId>();
-  // IX-18 as amended (2026-12-14): the sessions whose history index has thrown once (read again with an index), and those
+  // IX-18 as amended (2026-12-14): the follows (by key) whose index has thrown once (read again with an index), and those
   // whose read again threw too, followed from then on with no index (answering from a log, as before M2)
-  private readonly indexThrew = new Set<AppSessionId>();
-  private readonly indexless = new Set<AppSessionId>();
+  private readonly indexThrew = new Set<string>();
+  private readonly indexless = new Set<string>();
+  private readonly tails = new Set<Follow>(); // M4: the tail-first reads' follows, each until it is stopped (`indexEntries`)
   private readonly agentRetryMs: number;
   private interest: InterestSource | null = null; // absent (tests, diagnostics), follows are never released for it
   private interested: ReadonlySet<AppSessionId> = new Set();
@@ -338,8 +340,8 @@ export class FsService {
     this.window = options.window;
     this.tailRungs = options.tailRungs;
     this.releaseMs = options.releaseMs ?? FOLLOW_RELEASE_MS;
-    this.followIndex = options.followIndex !== false;
-    this.followShadow = this.followIndex ? options.followShadow : undefined;
+    this.oracle = options.oracle;
+    this.followShadow = this.oracle === undefined ? options.followShadow : undefined;
     this.pageCache = new PageCache(options.pageCacheBytes ?? PAGE_CACHE_BYTES);
     this.indexBudget = options.indexBudgetBytes ?? INDEX_BUDGET_BYTES;
     this.agentRetryMs = options.agentRetryMs ?? AGENT_RETRY_MS;
@@ -421,11 +423,16 @@ export class FsService {
   /**
    * The transcript index (its spec, §10): each live index, by its follow's role and state, with its report by the memory
    * model's five terms (B-16), for the load probe's `indexes` line field; sessions by their probe tag, never more (B-17).
-   * A history follow is the quiet follow under `historyKey`; a tail-first read's follow is not in the map, so it is never
-   * listed here (it builds no index before Stage 2).
+   * A history follow is the quiet follow under `historyKey`; a tail-first read's follow is not in the map, and is listed
+   * from `tails` while it lives.
    */
   indexEntries(): IndexEntry[] {
     const entries: IndexEntry[] = [];
+    for (const follow of this.tails) {
+      const report = follow.indexReport();
+      if (report === null) this.tails.delete(follow); // stopped: its read is over
+      else entries.push({ session: sessionTag(follow.appSessionId), role: 'tail', state: follow.state, ...report });
+    }
     for (const entry of this.follows.values()) {
       const report = entry.follow.indexReport();
       if (report === null) continue;
@@ -604,8 +611,8 @@ export class FsService {
     if (quiet || !takesProvisional(request) || !this.takesTail(appSessionId)) return snapshotOf(await this.historyFollow(appSessionId, quiet), request, info);
     const sessionId = this.sessionOf(appSessionId);
     let wanted = true; // the read still waits on the tail: one it has answered without is let go at its next rung
-    const tail = this.readTail(appSessionId, () => wanted, (follow) => {
-      const page = follow.tailWindow();
+    const tail = this.readTail(appSessionId, () => wanted, async (follow) => {
+      const page = await follow.tailWindow();
       return page === null ? null : { value: page };
     }).then((taken) => (taken !== null && this.bindings.sessionIdOf(appSessionId) === sessionId ? taken : null)); // a rebind meanwhile: another transcript's
     const pending = this.historyFollow(appSessionId, false, tail);
@@ -681,20 +688,30 @@ export class FsService {
     const dir = this.sessionDir(sessionId);
     const read = readTail({
       reader: this.openReader(() => path),
-      follow: (reader, startAt, subagents) => new QuietFollow({
-        ...(this.window && { window: this.window }),
-        appSessionId,
-        sessionId,
-        agent: null,
-        reader,
-        startAt,
-        subagents,
-        holders: () => this.holders.liveCount(sessionId),
-        pinned: () => this.holders.holderOf(sessionId).kind !== 'none',
-        runs: (word) => this.conversationRun(appSessionId, sessionId, word), // board 940
-        isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
-        emit: this.send,
-      }),
+      follow: (reader, startAt, subagents) => {
+        const options: FollowOptions = {
+          ...(this.window && { window: this.window }),
+          appSessionId,
+          sessionId,
+          agent: null,
+          reader,
+          startAt,
+          subagents,
+          holders: () => this.holders.liveCount(sessionId),
+          pinned: () => this.holders.holderOf(sessionId).kind !== 'none',
+          runs: (word) => this.conversationRun(appSessionId, sessionId, word), // board 940
+          isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
+          emit: this.send,
+          quiet: true,
+        };
+        // the transcript index, M4: a tail's follow holds an index and no log for its one read (its window read back from
+        // the tail's rows), listed among the live indexes while it lives
+        if (this.oracle !== undefined) return this.oracle(options);
+        const follow = new QuietFollow({ ...options, index: this.followShadow === undefined ? true : { check: true }, ...(this.followShadow && { shadow: this.followShadow }) });
+        for (const done of this.tails) if (done.transcriptIndex === null) this.tails.delete(done); // stopped: their reads are over
+        this.tails.add(follow);
+        return follow;
+      },
       // board 940: across the folders the session's chain names
       agents: dir === null ? null : { listed: () => this.agentsOf(sessionId), recent: (since) => this.recentAgents(sessionId, since), lookup: (agents) => subagentLookup(() => agents, this.subagentReader) },
       accept,
@@ -1263,28 +1280,34 @@ export class FsService {
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
     };
-    // perf-under-load M12: named apart in a heap snapshot. The transcript index (its spec, M1a and M1b): a history follow,
-    // the one quiet follow made here, builds an occurrence table beside its log, which answers every read; under the
-    // shadow switch each read is answered from the index too and compared, with the index's check on (B-18)
-    const index = this.followIndex && !(quiet && this.indexless.has(appSessionId)) && (this.followShadow === undefined ? true : { check: true });
-    // M2: the history follow holds its index and no log (outside the shadow), reads through the service's page cache, goes
-    // dormant at its release and says what each wake and each reload did (§10); an index that throws is read again (IX-18)
+    // perf-under-load M12: named apart in a heap snapshot. The transcript index (its spec, M2 and M4): every follow holds
+    // an index and no log, reads through the service's page cache, and an index that throws is read again (IX-18); under
+    // the shadow switch it keeps its log beside the index, and every read and send is compared, with the index's check on
+    // (B-18). The history follow goes dormant at its release and says what each wake and each reload did (§10)
+    const key = agent !== null ? followKey(appSessionId, agent.agentId) : quiet ? historyKey(appSessionId) : followKey(appSessionId, null);
+    const index = !this.indexless.has(key) && (this.followShadow === undefined ? true : { check: true });
+    const indexed: Partial<FollowOptions> = {
+      index,
+      ...(this.followShadow && { shadow: this.followShadow }),
+      cache: this.pageCache,
+      onIndexLost: () => this.readAgain(key, follow),
+    };
     const tag = sessionTag(appSessionId);
-    const follow = quiet
-      ? new QuietFollow({
-          ...options,
-          index,
-          ...(this.followShadow && { shadow: this.followShadow }),
-          cache: this.pageCache,
-          prepareWake: () => this.agentsCaughtUp(sessionId),
-          onWake: (wake) => {
-            this.armFollowStat();
-            this.noteWake(tag, Date.now() - wake.ms, wake.ms, wake.kind, wake.cause, wake.bytesRead);
-          },
-          onRebuild: (reload) => this.noteWake(tag, Date.now() - reload.ms, reload.ms, 'rebuild', reload.cause, reload.bytesRead),
-          onIndexLost: () => this.readAgain(appSessionId, follow),
-        })
-      : new Follow(options);
+    const oracle = this.oracle;
+    const follow: Follow = oracle !== undefined
+      ? oracle({ ...options, quiet })
+      : quiet
+        ? new QuietFollow({
+            ...options,
+            ...indexed,
+            prepareWake: () => this.agentsCaughtUp(sessionId),
+            onWake: (wake) => {
+              this.armFollowStat();
+              this.noteWake(tag, Date.now() - wake.ms, wake.ms, wake.kind, wake.cause, wake.bytesRead);
+            },
+            onRebuild: (reload) => this.noteWake(tag, Date.now() - reload.ms, reload.ms, 'rebuild', reload.cause, reload.bytesRead),
+          })
+        : new Follow({ ...options, ...indexed });
     // perf-under-load M12's Mac diagnostic: how long a session's own follow took to read its transcript through, which is
     // the re-read a switch back to a released session waits on (a read answers once it is done or SNAPSHOT_WAIT_MS passes)
     if (probing() && agent === null) {
@@ -1307,24 +1330,27 @@ export class FsService {
     lineEntry('wakes', { session, at, ms, kind, cause, bytesRead });
   }
 
-  // IX-18 from M2: a history follow whose index threw holds no log to answer from, so it is stopped and read again, the
-  // read named a rebuild caused by `index-error` once it is through. Amended (2026-12-14): once a session. A second throw,
-  // from the follow that read again, is a fault its input brings every time: the next follow holds no index and answers
-  // from its log, logged once and counted, so no page retry reads the transcript again for it
-  private readAgain(appSessionId: AppSessionId, follow: Follow): void {
-    const key = historyKey(appSessionId);
+  // IX-18 from M2: a follow whose index threw holds no log to answer from, so it is stopped and read again, a history
+  // follow's read named a rebuild caused by `index-error` once it is through. Amended (2026-12-14): once a follow. A second
+  // throw, from the follow that read again, is a fault its input brings every time: the next follow holds no index and
+  // answers from its log, logged once and counted, so no page retry reads the transcript again for it.
+  // M4: a follow that sends events is stopped as a release stops one (its readers read again), and the session's own is
+  // followed again at once, so its first window and `following` go out; an agent's is followed again when its reader asks
+  private readAgain(key: string, follow: Follow): void {
     const entry = this.follows.get(key);
     if (entry === undefined || entry.follow !== follow) return;
-    this.drop(key, entry);
+    const history = entry.quiet && entry.agentId === null;
+    this.drop(key, entry, history ? undefined : FOLLOW_RELEASED);
     if (this.stopped) return;
-    if (this.indexThrew.has(appSessionId)) {
-      this.indexless.add(appSessionId);
+    const appSessionId = follow.appSessionId;
+    if (this.indexThrew.has(key)) {
+      this.indexless.add(key);
       count('fs.index.fallback');
       this.log(`[fs] transcript index of ${sessionTag(appSessionId)} threw again on its read again: followed with no index, from its log`);
     }
-    this.indexThrew.add(appSessionId);
-    if (probing()) this.indexErrors.add(appSessionId);
-    this.historyFollow(appSessionId, true).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${errorClass(error)}`));
+    this.indexThrew.add(key);
+    if (history && probing()) this.indexErrors.add(appSessionId);
+    if (entry.agentId === null) this.historyFollow(appSessionId, history).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${errorClass(error)}`));
   }
 
   // The session's agents from a walk that begins after this call (one asked for and not yet begun is shared). Board 940:

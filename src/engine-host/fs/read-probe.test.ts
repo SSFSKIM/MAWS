@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { holdProbe, probing, readProbe } from '@shared/perf/counters';
 import { longTranscript as transcript, LONG_SESSION as SESSION, LONG_DIR as DIR } from '../../../test/support/long-transcript';
+import { oracleFollow } from '../../../test/support/oracle-follow';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { FsService, type FsServiceOptions, type InterestSource } from './service';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
@@ -136,7 +137,7 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
 
   it('a follow that builds no index lists none, and its release keeps none', async () => {
     await fixture.addTranscript(DIR, SESSION, transcript(4));
-    service = new FsService({ paths: fixture.paths, emit: () => true, reconcileMs: 20, releaseMs: 150, log: () => {}, followIndex: false });
+    service = new FsService({ paths: fixture.paths, emit: () => true, reconcileMs: 20, releaseMs: 150, log: () => {}, oracle: oracleFollow });
     await service.start();
     await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
     service.bind([{ sessionId: SESSION, appSessionId: APP }]);
