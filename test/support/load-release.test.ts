@@ -138,13 +138,24 @@ describe("an event follow's first read beside the history follow's cold read (IX
     expect(reading.ratio).toBe(0.909);
   });
 
+  test('the ratio is of the raw times and bytes, never of the rounded rates', () => {
+    // 2 ms and 1 ms over 3 MiB each: rates 0.667 and 0.333 as written, whose ratio would read 2.003
+    expect(eventFollowReading({ ms: 2, bytesRead: 3 * MiB }, { readThroughMs: 1, bytesRead: 3 * MiB, invalid: null })).toMatchObject({ event: { msPerMiB: 0.667 }, historyColdRead: { msPerMiB: 0.333 }, ratio: 2 });
+  });
+
+  test('a cold read marked invalid is shown with its rate, and no ratio is made against it', () => {
+    const invalid = eventFollowReading({ ms: 3_000, bytesRead: 100 * MiB }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: 'the switch back after the eviction was hit' });
+    expect(invalid.historyColdRead).toEqual({ readThroughMs: 9_900, bytesRead: 300 * MiB, msPerMiB: 33, invalid: 'the switch back after the eviction was hit' });
+    expect(invalid.ratio).toBeNull();
+  });
+
   test('a side with no bytes read has no figure per MiB, and no ratio is made without both', () => {
     const noBytes = eventFollowReading({ ms: 3_000, bytesRead: undefined }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: null });
     expect(noBytes.event.msPerMiB).toBeNull();
     expect(noBytes.ratio).toBeNull();
-    const coldInvalid = eventFollowReading({ ms: 3_000, bytesRead: 100 * MiB }, { readThroughMs: 9_900, bytesRead: null, invalid: 'the seam dropped nothing' });
-    expect(coldInvalid.historyColdRead).toEqual({ readThroughMs: 9_900, bytesRead: null, msPerMiB: null, invalid: 'the seam dropped nothing' });
-    expect(coldInvalid.ratio).toBeNull();
+    const coldUnread = eventFollowReading({ ms: 3_000, bytesRead: 100 * MiB }, { readThroughMs: 9_900, bytesRead: null, invalid: 'the seam dropped nothing' });
+    expect(coldUnread.historyColdRead).toEqual({ readThroughMs: 9_900, bytesRead: null, msPerMiB: null, invalid: 'the seam dropped nothing' });
+    expect(coldUnread.ratio).toBeNull();
     expect(eventFollowReading({ ms: 3_000, bytesRead: 0 }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: null }).event.msPerMiB).toBeNull();
   });
 });

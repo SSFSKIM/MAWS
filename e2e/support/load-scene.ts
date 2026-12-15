@@ -24,7 +24,7 @@ import { createGitRunner } from '../../src/services/git/runner';
 import { trustKeyOf } from '../../src/services/sessions/trust';
 import { writeLatencyEngine } from '../../test/support/latency-engine';
 import { PROFILE_FIXTURE, toolFileOf } from '../../test/support/load-profile.mjs';
-import { followReleaseEnv, indexEvictEnv } from '../../test/support/load-release';
+import { eventFollowReading, eventReadThroughAfter, followReleaseEnv, indexEvictEnv, type ReleaseLine } from '../../test/support/load-release';
 import { writeLoadTranscript } from '../../test/support/load-transcript';
 import { unanswered, type LoadConfig, type StubCounts, type SurfaceFacts } from '../../test/support/load';
 import { writeSpineFixture } from '../../test/support/spine-fixture';
@@ -38,7 +38,7 @@ import type { LoadPages } from './load-pages';
 import { LOAD_PAGES, PLACED_PAGE } from './load-pages';
 import { pageReader, type PageReader } from './load-page';
 import { startSampler } from './load-sampler';
-import { stubCounts, stubStarts } from './load-scratch';
+import { probeLines, stubCounts, stubStarts } from './load-scratch';
 import { killScratchProcesses } from './processes';
 import { backToTabs, mainTabById, openSurface, sideColumn, surface } from './shell';
 import { sidebarOf, sidebarRow } from './sidebar';
@@ -73,6 +73,7 @@ export interface Scene {
   page: Page;
   app: ElectronApplication;
   reader: PageReader;
+  dir: string; // this launch's scratch (`<root>/<label>`)
   userData: string;
   configHome: string;
   checkout: string;
@@ -261,6 +262,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
     page,
     app,
     reader,
+    dir,
     userData,
     configHome,
     checkout: checkoutReal,
@@ -330,20 +332,28 @@ async function discovered(page: Page, t: { sessionId: string; bytes: number }): 
   return found.id!;
 }
 
-// The transcript index's IX-31 (load-diag.ts followRelease, after its cycles): a session read from disk, its transcript
-// written only then, so nothing before reads it, and at 100 MiB, so a first read's fixed costs do not swamp its figure per
-// MiB. Its own engine session id, apart from the shadow launch's DISK_TRANSCRIPT, which stays as it is
+// The transcript index's IX-31: a session read from disk and never started, added last to a built scene (load-diag.ts
+// followRelease, after its cycles; load-shadow.ts, after its counts, to prove the path on the hosted lane). Its transcript
+// is written only then, so nothing before reads it, and at 100 MiB in the measured launch, so a first read's fixed costs
+// do not swamp its figure per MiB. Its own engine session id, apart from the shadow launch's DISK_TRANSCRIPT
 export const EVENT_READ_TRANSCRIPT = { sessionId: '10ad0000-0000-4000-8000-000000001100', bytes: 100 * 1_048_576 };
 
 /**
- * A session read from disk, added to a built scene and never started (IX-31): its transcript written into the checkout's
- * project folder, the session discovery makes of it waited for, `quietMs` with nothing asked, and its tab opened, which
- * reads it through an event-delivering follow. Returns the session and when its transcript was written (`writtenAt`) and
- * its tab opened (`openedAt`); the write's milliseconds (`writeMs`) say what it added to the step.
+ * A session read from disk, added to a built scene and never started (IX-31): its transcript written into a folder of its
+ * own, as the retention sessions are, so its project's group holds it alone and its sidebar row is drawn whatever the
+ * transcript's dates (the generator dates a long one weeks back, under the checkout's fresh sessions, past the group's
+ * eight); the session discovery makes of it waited for, `quietMs` with nothing asked, and its tab opened (sidebarRow adds
+ * the discovered project), which reads it through an event-delivering follow. Returns the session and when its transcript
+ * was written (`writtenAt`) and its tab opened (`openedAt`); the write's milliseconds (`writeMs`) say what it added.
  */
 export async function openDiskSession(scene: Scene, t: { sessionId: string; bytes: number }, quietMs: number): Promise<{ session: SceneSession; writtenAt: number; writeMs: number; openedAt: number }> {
+  const folder = join(scene.dir, 'event-read');
+  mkdirSync(folder, { recursive: true });
+  const cwd = realpathSync(folder);
+  const slugDir = join(scene.configHome, 'projects', slugOf(cwd));
+  mkdirSync(slugDir, { recursive: true });
   const writtenAt = Date.now();
-  writeLoadTranscript(join(scene.configHome, 'projects', slugOf(scene.checkout), `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd: scene.checkout });
+  writeLoadTranscript(join(slugDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd });
   const writeMs = Date.now() - writtenAt;
   const id = await discovered(scene.page, t);
   const session: SceneSession = { id, address: await addressed(scene.page, id), role: 'disk', tab: false, directives: 0, transcriptMiB: t.bytes / 1_048_576 };
@@ -351,6 +361,32 @@ export async function openDiskSession(scene: Scene, t: { sessionId: string; byte
   const openedAt = Date.now();
   await openTab(scene.page, session);
   return { session, writtenAt, writeMs, openedAt };
+}
+
+/**
+ * IX-31's step (openDiskSession) and its reading: the disk session's first event-delivering read-through, waited for
+ * within 180 s of its tab, beside a history follow's cold read (load-release.ts eventFollowReading). Throws when the
+ * engine host records no `quiet: false` read-through of it, so an empty run never reads as one.
+ */
+export async function eventFollowStep(scene: Scene, t: { sessionId: string; bytes: number }, quietMs: number, cold: Parameters<typeof eventFollowReading>[1]) {
+  const disk = await openDiskSession(scene, t, quietMs);
+  const deadline = Date.now() + 180 * SEC;
+  let read = eventReadThroughAfter(probeLines(scene.probeDir) as unknown as ReleaseLine[], disk.session.id, disk.writtenAt - SEC);
+  while (read === null) {
+    if (Date.now() > deadline) throw new Error("IX-31: the disk session's event follow did not read its transcript through within 180 s of its tab being opened");
+    await sleep(SEC);
+    read = eventReadThroughAfter(probeLines(scene.probeDir) as unknown as ReleaseLine[], disk.session.id, disk.writtenAt - SEC);
+  }
+  if (read.quiet !== false) throw new Error("IX-31: the disk session's read-through is a quiet follow's, not an event follow's");
+  return {
+    figure: 'IX-31: a session read from disk and never started, its event follow’s first read beside the cold read, each in ms per MiB read; the event follow’s at most 10% over the history follow’s',
+    transcriptMiB: t.bytes / 1_048_576,
+    writeMs: disk.writeMs, // what writing the transcript added to the step
+    sinceTabMs: read.at - disk.openedAt, // when its read began, from its tab's opening
+    pid: read.pid,
+    quiet: read.quiet,
+    ...eventFollowReading(read, cold),
+  };
 }
 
 /** The session's row ⌘-clicked: a new tab, made the active one. */

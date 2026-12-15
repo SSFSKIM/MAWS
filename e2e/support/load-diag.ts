@@ -61,7 +61,8 @@
 //               budget's own path), waits EVICTION_QUIET_MS with nothing asked, and switches back: a rebuild caused by
 //               eviction, the head's cold read, written apart as `coldRead` and never counted as an ordinary switch.
 //               Last (IX-31, `eventFollow`): a session read from disk and never started, its 100 MiB transcript written
-//               only then, and its event-delivering follow's first read beside the cold read, each in ms per MiB read;
+//               only then in a folder of its own, and its event-delivering follow's first read beside the cold read, each
+//               in ms per MiB read (e2e:load-counts' shadow launch runs the same step on a 20 MiB one, to prove the path);
 //               the file is written before that step and again after it, and a run that records no such read fails.
 //               `node scripts/index-reading.mjs followRelease.json` prints that reading
 //   memory      MAWS #1048, whether mawsd and the engine host give physical memory back (test/support/load-memory.ts):
@@ -92,14 +93,14 @@ import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/suppor
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { eventFollowReading, eventReadThroughAfter, evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, pinReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, writeRequest, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, pinReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, writeRequest, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
 import type { LoadPages } from './load-pages';
-import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ_TRANSCRIPT, RETENTION, buildLoad, engineIdOf, launchScene, openDiskSession, retentionSession, type Scene, type SceneSession } from './load-scene';
+import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ_TRANSCRIPT, RETENTION, buildLoad, engineIdOf, eventFollowStep, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
 import { probeLines, resetCheckout } from './load-scratch';
 import { menu } from './menu';
 import { mainTabById } from './shell';
@@ -597,23 +598,10 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   write('followRelease', body);
 
   // IX-31: an event-delivering follow's first read, beside the cold read above, each per MiB read. Last, so it disturbs no
-  // reading above: a session read from disk, its 100 MiB transcript written only now, discovered, EVICTION_QUIET_MS with
-  // nothing asked (the cold read's quiet), then its tab opened and never started. A run that records no such read fails
-  const disk = await openDiskSession(scene, EVENT_READ_TRANSCRIPT, EVICTION_QUIET_MS);
-  const read = await until(() => eventReadThroughAfter(hostLines(), disk.session.id, disk.writtenAt - SEC), 180 * SEC, "the disk session's event follow did not read its transcript through within 180 s of its tab being opened");
-  if (read.quiet !== false) throw new Error("followRelease: IX-31's read-through is a quiet follow's, not an event follow's");
-  write('followRelease', {
-    ...body,
-    eventFollow: {
-      figure: 'IX-31: a session read from disk and never started, its event follow’s first read beside the cold read (coldRead), each in ms per MiB read; the event follow’s at most 10% over the history follow’s',
-      transcriptMiB: EVENT_READ_TRANSCRIPT.bytes / 1_048_576,
-      writeMs: disk.writeMs, // what writing the transcript added to the step
-      sinceTabMs: read.at - disk.openedAt, // when its read began, from its tab's opening
-      pid: read.pid,
-      quiet: read.quiet,
-      ...eventFollowReading(read, cold),
-    },
-  });
+  // reading above: a session read from disk, its 100 MiB transcript written only now in a folder of its own, discovered,
+  // EVICTION_QUIET_MS with nothing asked (the cold read's quiet), then its tab opened and never started. A run that
+  // records no such read fails (load-scene.ts eventFollowStep)
+  write('followRelease', { ...body, eventFollow: await eventFollowStep(scene, EVENT_READ_TRANSCRIPT, EVICTION_QUIET_MS, cold) });
 }
 
 export async function runDiagnostics(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; out: string; driver: string }): Promise<void> {

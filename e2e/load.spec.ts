@@ -106,7 +106,10 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     if (counted) {
       resetCheckout(checkout);
       shadow = await shadowLaunch({ config, root, checkout, pages, samples: join(out, 'samples-shadow.jsonl') });
-      writeFileSync(join(out, 'shadow.json'), `${JSON.stringify({ driver, ...shadow }, null, 2)}\n`);
+      const { eventFollow, ...reading } = shadow;
+      writeFileSync(join(out, 'shadow.json'), `${JSON.stringify({ driver, ...reading }, null, 2)}\n`);
+      // IX-31's step on this path, in a file of its own (load-diag's followRelease.json carries the measured one)
+      writeFileSync(join(out, 'eventFollow.json'), `${JSON.stringify({ driver, ...eventFollow }, null, 2)}\n`);
     }
   } finally {
     meter?.stop();
@@ -155,6 +158,12 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     expect.soft(disk.firstReads.at(-1), 'the session read from disk: its complete newest window was compared in shadow and matched').toBe('match');
     expect.soft(disk.olderPages, 'the session read from disk answered an older page').toBeGreaterThan(0);
     expect.soft(disk.shadow[0], 'the session read from disk: its first older page was compared in shadow and matched').toBe('match');
+    // IX-31's step, proven here before load-diag's measured run depends on it: a session read from disk in a folder of its
+    // own, its tab opened, and its event follow's first read recorded (timing recorded, not bounded)
+    const eventFollow = shadow!.eventFollow;
+    console.log(`load-counts: shadow eventFollow ${JSON.stringify(eventFollow)}`);
+    expect.soft('error' in eventFollow ? eventFollow.error : null, "IX-31's step opened the disk session and recorded its event follow's first read").toBeNull();
+    if (!('error' in eventFollow)) expect.soft(eventFollow.event.msPerMiB, "IX-31's event follow read bytes, so it has a figure per MiB").not.toBeNull();
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);

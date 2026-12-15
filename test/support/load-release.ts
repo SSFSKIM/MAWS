@@ -178,21 +178,23 @@ function backfillAfter(lines: readonly ReleaseLine[], session: string, since: nu
 }
 
 const MIB_BYTES = 1_048_576;
-const perMiB = (ms: number, bytes: number | null | undefined) => (bytes == null || bytes <= 0 ? null : Math.round((ms / (bytes / MIB_BYTES)) * 1_000) / 1_000);
+const rate = (ms: number, bytes: number | null | undefined) => (bytes == null || bytes <= 0 ? null : ms / (bytes / MIB_BYTES));
+const rounded = (v: number | null) => (v === null ? null : Math.round(v * 1_000) / 1_000);
 
 /**
  * IX-31's reading, within one run: an event-delivering follow's first read and, beside it, the history follow's cold read
- * (IX-24's `coldRead`), each in ms per MiB read, and the event follow's over the history's. A side with no bytes read
- * (a host that wrote none, an invalid cold read that read none) has no figure per MiB, and the ratio needs both. It
- * holds no verdict: the rule (at most 10% over) is the spec's author's to read.
+ * (IX-24's `coldRead`), each in ms per MiB read, and the event follow's over the history's, made from the raw times and
+ * bytes and rounded only as written. A side with no bytes read (a host that wrote none, an invalid cold read that read
+ * none) has no figure per MiB; the ratio needs both, and none is made against a cold read marked invalid. It holds no
+ * verdict: the rule (at most 10% over) is the spec's author's to read.
  */
 export function eventFollowReading(event: { ms: number; bytesRead?: number | null }, cold: { readThroughMs: number; bytesRead: number | null; invalid: string | null }) {
-  const eventPerMiB = perMiB(event.ms, event.bytesRead);
-  const coldPerMiB = perMiB(cold.readThroughMs, cold.bytesRead);
+  const eventRate = rate(event.ms, event.bytesRead);
+  const coldRate = rate(cold.readThroughMs, cold.bytesRead);
   return {
-    event: { ms: event.ms, bytesRead: event.bytesRead ?? null, msPerMiB: eventPerMiB },
-    historyColdRead: { readThroughMs: cold.readThroughMs, bytesRead: cold.bytesRead, msPerMiB: coldPerMiB, invalid: cold.invalid },
-    ratio: eventPerMiB === null || coldPerMiB === null ? null : Math.round((eventPerMiB / coldPerMiB) * 1_000) / 1_000,
+    event: { ms: event.ms, bytesRead: event.bytesRead ?? null, msPerMiB: rounded(eventRate) },
+    historyColdRead: { readThroughMs: cold.readThroughMs, bytesRead: cold.bytesRead, msPerMiB: rounded(coldRate), invalid: cold.invalid },
+    ratio: eventRate === null || coldRate === null || coldRate === 0 || cold.invalid !== null ? null : rounded(eventRate / coldRate),
   };
 }
 
