@@ -1104,6 +1104,28 @@ export class ChainFollower {
     }
   }
 
+  /**
+   * The transcript index's M4 (§5's second exit): a follow whose file went before its first window was sent is brought to
+   * what a follower started on no file holds: nothing read and nothing delivered, a fresh core, `following` with an empty
+   * chain. A file there later is read from its start, as such a follower reads it. On the queue; the epoch moves, so no
+   * answer under way takes rows from what was let go.
+   */
+  forget(): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.stopped) return;
+      this.owedReload = null;
+      this.deliveryCounts = new Uint8Array(0);
+      this.manyDeliveries.clear();
+      this.core = this.freshCore();
+      this.delivered.length = 0;
+      this.deliveries.clear();
+      this.startedDelivered = false;
+      this.reloads += 1;
+      this.changes += 1;
+      this.report('following');
+    });
+  }
+
   // Effective across awaits: work in flight finds `stopped` when its read resolves and delivers nothing; the skeleton
   // and the materialised list are discarded. `message` says why, when a reader must know (FOLLOW_RELEASED).
   stop(message: string | null = null): void {

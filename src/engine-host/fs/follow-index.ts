@@ -205,8 +205,8 @@ export class FollowIndex {
   }
 
   /** The newest window over the first `count` occurrences read from its rows (the cache first), with no cron history. */
-  window(count: number): Promise<HistoryPage | NotReady> {
-    return this.pagesOf().answer({}, count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete: true, backfilled: true, crons: false });
+  window(count: number, stats?: ReadStats): Promise<HistoryPage | NotReady> {
+    return this.pagesOf().answer({}, count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete: true, backfilled: true, crons: false }, stats);
   }
 
   private pinnedAt(p: number): SessionEvent | undefined {

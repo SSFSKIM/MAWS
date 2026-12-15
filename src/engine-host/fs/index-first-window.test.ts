@@ -267,8 +267,10 @@ describe("a failed first-window read's two exits (§5 as amended)", () => {
       const gone = recorder();
       const absent = oracleFollow({ appSessionId: 'app-first' as AppSessionId, agent: null, emit: gone.emit, reader: new MemoryFileReader(Buffer.alloc(0), { exists: false }), sessionId: SESSION, window: LONG_WINDOW });
       await absent.started;
-      const kinds = (sent: readonly Sent[]) => sent.map((s) => (s.name === 'fs.followState' ? (JSON.parse(s.text) as { state: string }).state : 'batch'));
-      expect(kinds(ours)).toEqual(kinds(gone.sent));
+      // every send, payloads and all (an empty chain, no leaf), and the read after: complete and empty, as the oracle's
+      expect(shown(ours)).toEqual(shown(gone.sent));
+      expect(JSON.stringify(await subject.snapshot())).toBe(JSON.stringify(await absent.snapshot()));
+      expect(await subject.snapshot()).toMatchObject({ events: [], complete: true });
       expect(counts()['fs.index.window.absent']?.n).toBe(1);
       expect(errors.mock.calls.at(-1)).toEqual(['[fs] transcript index: a first window not sent: its file is gone']);
       absent.stop();
@@ -280,14 +282,64 @@ describe("a failed first-window read's two exits (§5 as amended)", () => {
   });
 });
 
-// A file whose reads, by their number, are refused (`fails`) or answered by another file (`cuts`, `cutWhen`)
+// The wave 2 re-review: an attempt a reload under way leaves unread is no second reading of the file. One failed check,
+// its reload reconciled, then a second reload still running when the retry's wait ends: no fault, and the window goes out
+// once that reload is through
+describe('a first window read again across reloads', () => {
+  it('a reload running at the retry is not a second failed reading: no fault, no index let go, the window sent', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const counts = collectCounts();
+    const lost = vi.fn();
+    const gate = (): { wait: Promise<void>; open: () => void } => {
+      let open = () => {};
+      const wait = new Promise<void>((resolve) => (open = resolve));
+      return { wait, open };
+    };
+    const reloadA = gate();
+    const reloadB = gate();
+    let reloadReads = 0;
+    const reader = new PlannedReader(WITH_CRON, {
+      cuts: [2], // the window's first read fails its check: reload A
+      hold: (n, offset) => (n > 1 && offset === 0 ? (reloadReads += 1) === 1 ? reloadA.wait : reloadReads === 2 ? reloadB.wait : undefined : undefined),
+    });
+    const { subject, oracle, ours, theirs } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onIndexLost: lost });
+    try {
+      await Promise.all([subject.started, oracle.started]);
+      await until(() => reloadReads === 1); // reload A, held, after the first failed reading
+      reloadA.open();
+      await until(() => !(subject as unknown as { follower: { reloading: boolean } }).follower.reloading);
+      reader.inner.replace(WITH_CRON); // reload B, started inside the retry's wait and held across it
+      void subject.poke();
+      await until(() => reloadReads === 2);
+      await new Promise((resolve) => setTimeout(resolve, 150)); // the retry's wait (100 ms) ends while B runs
+      reloadB.open();
+      await expect.poll(() => followingAt(ours), { timeout: 5_000, interval: 5 }).toBeGreaterThan(0);
+      const windowOf = (sent: readonly Sent[]) => sent.filter((s) => s.name === 'session.eventBatch').map((s) => s.text);
+      expect(windowOf(ours)).toEqual(windowOf(theirs));
+      expect(lost).not.toHaveBeenCalled();
+      expect(subject.transcriptIndex).not.toBeNull();
+      const counted = counts();
+      expect(counted['fs.index.window.fault']).toBeUndefined();
+      expect(counted['fs.index.dropped']).toBeUndefined();
+      expect(counted['fs.index.window.retry']?.n).toBeGreaterThanOrEqual(2);
+    } finally {
+      reloadA.open();
+      reloadB.open();
+      subject.stop();
+      oracle.stop();
+      errors.mockRestore();
+    }
+  });
+});
+
+// A file whose reads, by their number, are refused (`fails`), answered by another file (`cuts`, `cutWhen`) or held (`hold`)
 class PlannedReader implements FileReader {
   readonly inner: MemoryFileReader;
   private reads = 0;
 
   constructor(
     bytes: Buffer,
-    private readonly plan: { fails?: readonly number[]; cuts?: readonly number[]; cutWhen?: (offset: number) => boolean },
+    private readonly plan: { fails?: readonly number[]; cuts?: readonly number[]; cutWhen?: (offset: number) => boolean; hold?: (n: number, offset: number) => Promise<void> | undefined },
   ) {
     this.inner = new MemoryFileReader(bytes);
   }
@@ -303,6 +355,8 @@ class PlannedReader implements FileReader {
   async read(offset: number, length: number): Promise<Buffer> {
     const n = (this.reads += 1);
     if (this.plan.fails?.includes(n)) throw Object.assign(new Error('EIO: refused'), { code: 'EIO' });
+    const held = this.plan.hold?.(n, offset);
+    if (held !== undefined) await held;
     if (this.plan.cuts?.includes(n) || (n > 1 && this.plan.cutWhen?.(offset))) return Buffer.alloc(0);
     return this.inner.read(offset, length);
   }

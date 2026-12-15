@@ -49,6 +49,9 @@ export interface IndexSource {
 export interface ReadStats {
   bytesRead: number;
   cacheHits?: number; // occurrences the page cache answered (§10's `from: 'cache'` only when it answered some and nothing was read)
+  // the epoch of the reading whose rows failed their check (B-8) in this answer: a read of the file that failed, not one a
+  // reload under way left unread (M4: a first window's two failed readings, §5)
+  failedAt?: number;
 }
 
 /**
@@ -308,6 +311,7 @@ export class IndexPages {
     if (this.source.reloading()) return NOT_READY;
     if (this.source.epoch() !== epoch) return this.moved(reading); // read on the old rows, or failed on the new ones
     if (records === null) {
+      stats.failedAt = epoch;
       countProbe('fs.index.unreadable'); // a page whose rows cannot be read now is not ready (§6's stat table)
       this.source.invalidate(epoch); // the file changed below the cursor, unseen by a stat (§7), or is not there
       return NOT_READY;

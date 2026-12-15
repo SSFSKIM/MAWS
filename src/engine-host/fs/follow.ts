@@ -174,6 +174,7 @@ export class Follow {
   // The index's sends held while its first window is placed (§5's pin): the window goes out first, then these in order
   private held: Sent[] | null = null;
   private shadowFailure: unknown = null; // a send that differed under the `throw` check, thrown by the next answer
+  private readonly emptyIndex: () => FollowIndex;
   private phase: FollowState = 'backfilling';
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
   private stopped = false;
@@ -198,6 +199,8 @@ export class Follow {
       invalidated: (epoch) => void this.follower.invalidate(epoch),
     };
     this.indexed = index === null ? null : new FollowIndex(host, index, options.cache ?? null, !options.quiet, options.pins);
+    // §5's second exit: an index of nothing, for a follow brought back to a first read that found no file (`readWindow`)
+    this.emptyIndex = () => new FollowIndex(host, new TranscriptIndex({ ...(options.index === true || !options.index ? {} : options.index), keys }), options.cache ?? null, false, options.pins);
     this.logged = index === null || options.shadow !== undefined ? new FollowLog(this.budget, options.sessionId) : null;
     this.shadow = index !== null && options.shadow !== undefined ? new Shadow(options.shadow) : null;
     this.indexSends = index !== null && !options.quiet;
@@ -308,25 +311,31 @@ export class Follow {
   // The first window read from its rows, at the count its `following` came at, and sent with what waited behind it (§5 as
   // amended). A read that fails (the file refused it, or the rows failed their check, B-8, which has the follower reload)
   // is read again once the follower's queued work is through and after a wait from WINDOW_RETRY_MS doubling to
-  // WINDOW_RETRY_MAX_MS, logged once and counted (`fs.index.window.retry`); no send goes before it. Two exits bound it: a
-  // failure at an epoch a reload has reached since the first failure is the same window failing on two readings of the
-  // file, an index fault, which takes IX-18's path (`fs.index.window.fault`); and a sync that finds the file gone ends the
-  // first read as the oracle ends one whose file is gone: what waited goes out, with no window
-  // (`fs.index.window.absent`). A follow stopped first sends its `stopped` and none of what waited, as one stopped during
-  // its first read. A reload since keeps the positions below the count (B-9), what it lost left out.
+  // WINDOW_RETRY_MAX_MS, logged once and counted (`fs.index.window.retry`); no send goes before it. Two exits bound it:
+  // - the rows failing their check on a second reading of the file (an epoch other than the first failure's) is the same
+  //   window failing on two readings, an index fault, which takes IX-18's path (`fs.index.window.fault`). Only a read of
+  //   the rows that failed counts: an attempt a reload under way left unread is no reading;
+  // - a sync that finds the file gone ends the first read as the oracle ends one started on no file
+  //   (`fs.index.window.absent`): what waited, every state and batch of the file that went, is let go, the follower and
+  //   index are brought to nothing read, and the `following` of an empty chain goes out, so a read answers complete and
+  //   empty.
+  // A follow stopped first sends its `stopped` and none of what waited, as one stopped during its first read. A reload
+  // since keeps the positions below the count (B-9), what it lost left out.
   private async readWindow(indexed: FollowIndex, cut: number): Promise<void> {
     let wait = WINDOW_RETRY_MS;
-    let failedAt: number | null = null; // the epoch the first failure came at
+    let failedAt: number | null = null; // the epoch of the reading whose rows first failed their check
+    let told = false;
     for (;;) {
-      const page = await this.answering(indexed, () => indexed.window(cut));
+      const stats: ReadStats = { bytesRead: 0 };
+      const page = await this.answering(indexed, () => indexed.window(cut, stats));
       if (this.stopped || this.held === null || this.indexed !== indexed) return;
       if (page !== NOT_READY) {
         this.flushHeld(page.events);
         indexed.prime((run) => this.answering(indexed, run));
         return;
       }
-      const epoch = this.follower.epoch;
-      if (failedAt !== null && epoch !== failedAt) {
+      const failed = stats.failedAt;
+      if (failed !== undefined && failedAt !== null && failed !== failedAt) {
         count('fs.index.window.fault');
         try {
           this.letGo(indexed, new Error('the first window failed on two readings of the file'), 'answer');
@@ -335,8 +344,9 @@ export class Follow {
         }
         return;
       }
-      if (failedAt === null) console.error('[fs] transcript index: a first window could not be read; its sends wait until it is');
-      failedAt ??= epoch;
+      failedAt ??= failed ?? null;
+      if (!told) console.error('[fs] transcript index: a first window could not be read; its sends wait until it is');
+      told = true;
       count('fs.index.window.retry');
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.all([this.follower.settled(), new Promise((resolve) => (timer = setTimeout(resolve, wait)))]);
@@ -344,12 +354,24 @@ export class Follow {
       wait = Math.min(wait * 2, WINDOW_RETRY_MAX_MS);
       if (this.stopped || this.held === null || this.indexed !== indexed) return;
       if (this.follower.absent) {
-        count('fs.index.window.absent');
-        console.error('[fs] transcript index: a first window not sent: its file is gone');
-        this.flushHeld([]);
+        await this.noFile(indexed);
         return;
       }
     }
+  }
+
+  // §5's second exit: the first read brought to one that found no file (`readWindow`)
+  private async noFile(indexed: FollowIndex): Promise<void> {
+    count('fs.index.window.absent');
+    console.error('[fs] transcript index: a first window not sent: its file is gone');
+    this.held = []; // what waited was of the file that went; what comes now waits behind the empty chain's `following`
+    this.logged?.clear();
+    const empty = this.emptyIndex();
+    this.indexed = empty;
+    indexed.close();
+    await this.follower.forget(); // its `following`, of an empty chain, is held first
+    if (this.stopped || this.held === null || this.indexed !== empty) return;
+    this.flushHeld([]);
   }
 
   // The first window's batches, then every send that waited behind it, in order
