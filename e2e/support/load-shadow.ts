@@ -8,6 +8,9 @@
 // Then the same release once more, its dormant index dropped through the eviction seam (MAWS_E2E_INDEX_EVICT, the
 // budget's own path, as followRelease's eviction cycle drops it, IX-24), a short quiet, and a switch back that reads the
 // transcript afresh and scrolls up a page: the comparison covers that rebuild too, before any measured run depends on it.
+// Stage 2 (M4): the scene also holds a session read from disk and never started (`diskTranscript`), whose history comes
+// from a follow that sends events and holds an index: the step shows it and scrolls up two pages, so its first window,
+// its sends and its older pages are compared too.
 // It reads the engine host's counters over the launch and its entries for the session; it asserts nothing itself (the
 // spec does) and writes only counts and names.
 import { expect, type Page } from '@playwright/test';
@@ -35,6 +38,8 @@ export interface ShadowReading {
   // the second release, its dormant index dropped through the eviction seam, and the switch back after it: `back.ms` its
   // read-through; null fields for what did not happen (a release that kept no dormant index has none to drop)
   evicted: { dormant: boolean | null; evictedBytes: number | null; back: Pick<Ready, 'how' | 'cause' | 'ms' | 'bytesRead'> | null; olderPages: number; shadow: Array<ReadEntry['shadow'] | null> };
+  // the session read from disk (Stage 2): its complete first reads' and older pages' shadow outcomes, in order
+  disk: { firstReads: Array<ReadEntry['shadow'] | null>; olderPages: number; shadow: Array<ReadEntry['shadow'] | null> };
 }
 
 async function until<T>(read: () => T | null, timeoutMs: number, what: string | (() => string)): Promise<T> {
@@ -67,11 +72,11 @@ function sessionTrail(lines: readonly ReleaseLine[], session: string, since: num
 }
 
 /** The engine host's complete older pages of `session` read at or after `since` (each a scroll's, Design §9). */
-const olderPagesSince = (lines: readonly ReleaseLine[], session: string, since: number): ReadEntry[] =>
+const olderPagesSince = (lines: readonly ReleaseLine[], session: string, since: number, page: ReadEntry['page'] = 'older'): ReadEntry[] =>
   lines
     .filter((l) => l.role === 'engine-host')
     .flatMap((l) => l.reads ?? [])
-    .filter((r) => r.session === session && r.page === 'older' && r.outcome === 'complete' && r.at >= since);
+    .filter((r) => r.session === session && r.read === 'eventsSnapshot' && r.page === page && r.outcome === 'complete' && r.at >= since);
 
 /** The main region's transcript scrolled to its top, as a reader's wheel takes it, which asks the host for the page before. */
 async function scrollToTop(page: Page): Promise<void> {
@@ -84,7 +89,7 @@ async function scrollToTop(page: Page): Promise<void> {
 }
 
 export async function shadowLaunch(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; samples: string }): Promise<ShadowReading> {
-  const scene = await launchScene({ config: o.config, root: o.root, label: 'shadow', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: o.samples, arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS, followShadow: true, indexEvict: true });
+  const scene = await launchScene({ config: o.config, root: o.root, label: 'shadow', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: o.samples, arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS, followShadow: true, indexEvict: true, diskTranscript: true });
   let leftover: unknown;
   let reading: ShadowReading;
   try {
@@ -102,6 +107,8 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   if (longest === undefined) throw new Error('the shadow launch: the scene has no session resumed from the 300 MiB transcript');
   const other = scene.sessions.find((s) => s.role === 'shown');
   if (other === undefined) throw new Error('the shadow launch: the scene has no shown session');
+  const disk = scene.sessions.find((s) => s.role === 'disk');
+  if (disk === undefined) throw new Error('the shadow launch: the scene has no session read from disk');
   const hostLines = () => probeLines(scene.probeDir) as unknown as ReleaseLine[];
   const select = async (s: SceneSession) => {
     await expect(async () => {
@@ -112,15 +119,15 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
   const ready = (since: number) => until(() => readyAfter(hostLines(), longest.id, since - SEC), 180 * SEC, () => `the 300 MiB session's follow was not ready within 180 s of its tab being shown; ${sessionTrail(hostLines(), longest.id, since)}`);
   // pages up, each a scroll to the top and the host's complete page before the cursor waited for (a page asked while the
   // follow still reads comes back incomplete and the renderer asks again)
-  const scrollPages = async (count: number) => {
+  const scrollPages = async (count: number, session: SceneSession = longest) => {
     const from = Date.now();
     for (let n = 1; n <= count; n += 1) {
       await expect(async () => {
         await scrollToTop(scene.page);
-        await until(() => (olderPagesSince(hostLines(), longest.id, from - SEC).length >= n ? true : null), 5 * SEC, `older page ${n} was not read`);
+        await until(() => (olderPagesSince(hostLines(), session.id, from - SEC).length >= n ? true : null), 5 * SEC, `older page ${n} was not read`);
       }).toPass({ timeout: 120 * SEC });
     }
-    return olderPagesSince(hostLines(), longest.id, from - SEC);
+    return olderPagesSince(hostLines(), session.id, from - SEC);
   };
   const outcomes = (pages: readonly ReadEntry[]) => pages.map((r) => r.shadow ?? null);
 
@@ -155,6 +162,13 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
     const pages = await scrollPages(1);
     evicted = { ...evicted, evictedBytes: dropped.bytes, back: { how: rebuilt.how, cause: rebuilt.cause, ms: rebuilt.ms, bytesRead: rebuilt.bytesRead }, olderPages: pages.length, shadow: outcomes(pages) };
   }
+  // Stage 2: the session read from disk shown, its newest window read complete from its follow's index (the tab was open
+  // since the load's build, so its first read is through), then two pages up
+  const diskAt = Date.now();
+  await select(disk);
+  await until(() => (olderPagesSince(hostLines(), disk.id, 0, 'first').length > 0 ? true : null), 180 * SEC, () => `the session read from disk answered no complete first page within 180 s of its tab being shown; ${sessionTrail(hostLines(), disk.id, diskAt)}`);
+  const diskPages = await scrollPages(2, disk);
+  const diskReading: ShadowReading['disk'] = { firstReads: outcomes(olderPagesSince(hostLines(), disk.id, 0, 'first')), olderPages: diskPages.length, shadow: outcomes(diskPages) };
   await sleep(2 * SEC); // two probe periods, so the engine host's last line holds the step's counts
 
   // the whole launch's counts, the load's build included: a difference anywhere in it is one
@@ -167,5 +181,6 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
     release: { at: released.at, dormant: released.kept?.dormant ?? null },
     back: { how: back.how, cause: back.cause, ms: back.ms, bytesRead: back.bytesRead },
     evicted,
+    disk: diskReading,
   };
 }

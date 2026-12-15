@@ -49,6 +49,9 @@ const LONG_TRANSCRIPTS = [
   { sessionId: '10ad0000-0000-4000-8000-000000000100', bytes: 100 * 1_048_576 },
   { sessionId: '10ad0000-0000-4000-8000-000000000300', bytes: 300 * 1_048_576 },
 ];
+// The transcript index's shadow launch only (Stage 2, acceptance 13): a session read from disk and never started, so its
+// history comes from a follow that sends events, shown in a tab beside the resumed ones
+const DISK_TRANSCRIPT = { sessionId: '10ad0000-0000-4000-8000-000000000020', bytes: 20 * 1_048_576 };
 const BOARD_TASKS = 50;
 // perf-under-load M12: the release grace of the diagnostics' follow-release launch (a launch of its own, so the other
 // diagnostics keep the product's two minutes). A quiet follow is let go at the engine host's next 30 s pass after it, so
@@ -59,10 +62,10 @@ const SEC = 1_000;
 export interface SceneSession {
   id: AppSessionId;
   address: string;
-  role: 'shown' | 'background' | 'untabbed' | 'resumed' | 'idle';
+  role: 'shown' | 'background' | 'untabbed' | 'resumed' | 'idle' | 'disk';
   tab: boolean;
   directives: number; // the `load:` directives it was given
-  transcriptMiB?: number; // a resumed session's: the size of the long transcript it resumes from (100 or 300)
+  transcriptMiB?: number; // a resumed session's: the size of the long transcript it resumes from (100 or 300); a disk one's (20)
 }
 
 export interface Scene {
@@ -77,6 +80,7 @@ export interface Scene {
   countsDir: string;
   startsFile: string;
   sessions: SceneSession[];
+  disk: string | null; // the engine session id of the transcript written for a session read from disk (`diskTranscript`)
   facts: SurfaceFacts;
   label: { window: string | null };
   measured: boolean; // false in the counted scene, which takes no sampled reading (Design §1: counters only)
@@ -139,6 +143,7 @@ export interface SceneInput {
   followReleaseMs?: number; // perf-under-load M12: the release grace of the follow-release step's own launch; absent, the product's
   followShadow?: boolean; // the transcript index's shadow launch (e2e/support/load-shadow.ts): every history read compared and counted
   indexEvict?: boolean; // the transcript index's eviction seam (IX-24), armed in the follow-release step's own launch only
+  diskTranscript?: boolean; // the transcript index's shadow launch: one more transcript, shown and never started (DISK_TRANSCRIPT)
 }
 
 // The retention replay's sessions (Design §1): five discovered transcripts in each of eight folders of their own, so each
@@ -169,6 +174,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   const projectDir = join(configHome, 'projects', slugOf(checkoutReal));
   mkdirSync(projectDir, { recursive: true });
   for (const t of LONG_TRANSCRIPTS) writeLoadTranscript(join(projectDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd: checkoutReal });
+  if (o.diskTranscript) writeLoadTranscript(join(projectDir, `${DISK_TRANSCRIPT.sessionId}.jsonl`), { bytes: DISK_TRANSCRIPT.bytes, sessionId: DISK_TRANSCRIPT.sessionId, cwd: checkoutReal });
   if (o.retention) {
     for (let f = 0; f < RETENTION.folders; f += 1) {
       const folder = join(dir, 'retention', `r-${f}`);
@@ -262,6 +268,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
     countsDir,
     startsFile,
     sessions: [],
+    disk: o.diskTranscript ? DISK_TRANSCRIPT.sessionId : null,
     facts: { expandedDirectories: 0, fileTabs: 0, reviewFiles: 0, sideThread: false, channelRows: 0, boardTasks: 0, browserTabs: 0, placedBrowserTabs: 0, placedIntended: false },
     label,
     measured,
@@ -361,7 +368,7 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   // rows), then resumed
   const make = async (id: AppSessionId, role: SceneSession['role']): Promise<SceneSession> => ({ id, address: await addressed(page, id), role, tab: false, directives: 0 });
   const resumed: SceneSession[] = [];
-  for (const t of LONG_TRANSCRIPTS) {
+  const discovered = async (t: { sessionId: string; bytes: number }): Promise<AppSessionId> => {
     const found: { id: AppSessionId | null } = { id: null };
     await expect
       .poll(async () => {
@@ -369,9 +376,12 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
         return found.id;
       }, { timeout: 120 * SEC, message: `the ${t.bytes / 1_048_576} MB transcript indexed` })
       .not.toBeNull();
-    resumed.push({ ...(await make(found.id!, 'resumed')), transcriptMiB: t.bytes / 1_048_576 });
-  }
-  for (const s of resumed) await openTab(page, s);
+    return found.id!;
+  };
+  for (const t of LONG_TRANSCRIPTS) resumed.push({ ...(await make(await discovered(t), 'resumed')), transcriptMiB: t.bytes / 1_048_576 });
+  // the shadow launch's session read from disk: opened in a tab with them, and never started
+  const disk = scene.disk === null ? [] : [{ ...(await make(await discovered(DISK_TRANSCRIPT), 'disk')), transcriptMiB: DISK_TRANSCRIPT.bytes / 1_048_576 }];
+  for (const s of [...disk, ...resumed]) await openTab(page, s);
   for (const s of resumed) await start(page, s.id, null);
 
   // the new sessions: the untabbed streaming one first, then the rest, all started alike; which of them get tabs is settled
@@ -391,8 +401,8 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
     s.directives = 1;
     fresh.push(s);
   }
-  scene.sessions = [...resumed, ...fresh];
-  for (const s of scene.sessions) await until(page, s.id);
+  scene.sessions = [...resumed, ...disk, ...fresh];
+  for (const s of scene.sessions) if (s.role !== 'disk') await until(page, s.id);
   // A project's group draws at most eight sessions (src/renderer/src/sidebar/derive.ts, SESSIONS_CAP; past them is the
   // Resume… picker's), ranked by its sort, not by when they were made, and a tab opened marks its session read, which
   // moves it down. With more than eight new sessions the newest are not sure to be drawn (board 951: the 20-session

@@ -5,7 +5,8 @@
 //                     LOAD_COUNT_BUDGET and the git status pass (test/support/load.ts), never a time. A macOS lane only, never Linux: there
 //                     the watch tree prunes and a hidden window is not macOS's, so its git and hidden-window counts
 //                     would be another product's. After them, one more launch with the transcript index's shadow
-//                     check on (e2e/support/load-shadow.ts, its spec's acceptance 13): asserts no difference was counted,
+//                     check on (e2e/support/load-shadow.ts, its spec's acceptance 13; at Stage 2 with a session read from
+//                     disk among its tabs, shown and paged): asserts no difference was counted,
 //                     that some reads were compared (shadow.json) and that the older page after the wake and the one
 //                     after the eviction rebuild each matched, and that its eviction switch back (IX-24's seam) was a
 //                     rebuild caused by eviction that read through, its readThroughMs and bytesRead printed.
@@ -148,6 +149,12 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     expect.soft(evicted.back === null ? null : `${evicted.back.how} (${evicted.back.cause ?? 'no cause'})`, 'the switch back after the eviction seam was a rebuild caused by eviction').toBe('rebuild (eviction)');
     expect.soft(evicted.olderPages, 'the rebuilt follow read through and answered an older page').toBeGreaterThan(0);
     expect.soft(evicted.shadow[0], 'the older page read after the eviction rebuild was compared in shadow and matched').toBe('match');
+    // Stage 2 (M4): a session read from disk, whose follow sends events from an index, shown and paged: its newest window
+    // and its first older page compared and matched (its sends are compared too, in the launch's counts above)
+    const disk = shadow!.disk;
+    expect.soft(disk.firstReads.at(-1), 'the session read from disk: its complete newest window was compared in shadow and matched').toBe('match');
+    expect.soft(disk.olderPages, 'the session read from disk answered an older page').toBeGreaterThan(0);
+    expect.soft(disk.shadow[0], 'the session read from disk: its first older page was compared in shadow and matched').toBe('match');
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
