@@ -15,6 +15,8 @@
 //   the head's cold read (`coldRead`, IX-24): the eviction cycle's switch back, after the dormant index was dropped
 //   through the eviction seam and a quiet: until ready (`readThroughMs`, the fresh read) and the click to live, how and
 //   its cause, the bytes read, the bytes the eviction freed, the quiet, and why it is invalid if it is
+//   an event follow's first read beside the cold read (`eventFollow`, IX-31): a session read from disk and never started,
+//   its read's ms, bytes and ms per MiB, the cold read's ms per MiB, and the ratio of the two
 //   each release's kept index report (releases[].kept)
 //   the session's newest-window reads outside the seam before the step (`newestWindowReads[]`: its tab opened while it was
 //   disk-only, as the launch was built), each with its time; one `complete` from the index or the cache is placement over
@@ -73,6 +75,8 @@ export function indexReading(followRelease) {
   const newestWindowReads = followRelease.newestWindowReads ?? null;
   // a file written before the eviction cycle carries no coldRead: null, said as unread
   const coldRead = followRelease.coldRead ?? null;
+  // a file written before IX-31 carries no eventFollow: null, said as unread
+  const eventFollow = followRelease.eventFollow ?? null;
   const switches = (followRelease.switchBack?.perSwitch ?? []).map((s) => ({ cycle: s.cycle, kind: s.kind, readThroughMs: s.readThroughMs, how: s.how ?? null, cause: s.cause ?? null, bytesRead: s.bytesRead ?? null, waited: s.waited ?? null, invalid: s.invalid ?? null }));
   return {
     Q,
@@ -86,6 +90,7 @@ export function indexReading(followRelease) {
     stepReady,
     newestWindowReads,
     coldRead,
+    eventFollow,
     switches,
     kept: (followRelease.releases ?? []).map((r) => ({ cycle: r.cycle, kept: r.kept ?? null })),
     notes,
@@ -136,6 +141,14 @@ export function readingLines(reading) {
     const read = cold.bytesRead === null ? 'bytes read unread' : `${size(cold.bytesRead)} read`;
     const freed = cold.evictedBytes === null ? 'no eviction' : `the eviction freed ${size(cold.evictedBytes)} after which ${(cold.quietMs / 1_000).toFixed(1)} s of quiet`;
     out.push(`coldRead (IX-24, the head's cold read, cycle ${cold.cycle}): readThroughMs ${cold.readThroughMs}, clickToLiveMs ${cold.clickToLiveMs}, ${how}, ${read}; ${freed}${cold.invalid === null ? '' : `; invalid: ${cold.invalid}`}`);
+  }
+  const event = reading.eventFollow;
+  if (event === null) out.push('eventFollow (IX-31): unread');
+  else {
+    const perMiB = (v) => (v === null ? 'unread per MiB' : `${v.toFixed(3)} ms per MiB`);
+    const read = event.event.bytesRead === null ? 'bytes read unread' : `${size(event.event.bytesRead)} read`;
+    const cold = `the cold read's ${perMiB(event.historyColdRead.msPerMiB)}${event.historyColdRead.invalid === null ? '' : ` (invalid: ${event.historyColdRead.invalid})`}`;
+    out.push(`eventFollow (IX-31, a session read from disk, ${event.transcriptMiB} MiB): its first read ${event.event.ms} ms, ${read}, ${perMiB(event.event.msPerMiB)}; ${cold}; ratio ${event.ratio === null ? 'unread' : event.ratio.toFixed(3)} (pid ${event.pid}, begun ${Math.abs(event.sinceTabMs)} ms ${event.sinceTabMs < 0 ? 'before' : 'after'} its tab opened)`);
   }
   for (const { cycle, kept } of reading.kept) out.push(`  release, cycle ${cycle}: ${kept === null ? 'no index' : `kept ${size(indexBytes(kept.bytes))} (${kept.rows} rows, ${kept.occurrences} occurrences, ${kept.lost} lost), ${kept.dormant ? 'dormant' : 'stopped'}`}`);
   for (const note of reading.notes) out.push(`note: ${note}`);

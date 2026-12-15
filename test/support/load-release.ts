@@ -161,8 +161,39 @@ export function pinReading(lines: readonly ReleaseLine[]): { peak: number; refus
 
 /** The first read-through of `session`'s quiet follow that began at or after `since`, with its host's pid; null when none has finished. */
 export function readThroughAfter(lines: readonly ReleaseLine[], session: string, since: number): (BackfillEntry & { pid: number }) | null {
-  const found = hostEntries(lines, 'backfills').find(({ entry: b }) => b.session === session && b.quiet && b.at >= since);
+  return backfillAfter(lines, session, since, true);
+}
+
+/**
+ * IX-31: the first read-through of `session`'s event-delivering follow (`quiet: false`, a session read from disk and never
+ * started) that began at or after `since`, with its host's pid; null when none has finished.
+ */
+export function eventReadThroughAfter(lines: readonly ReleaseLine[], session: string, since: number): (BackfillEntry & { pid: number }) | null {
+  return backfillAfter(lines, session, since, false);
+}
+
+function backfillAfter(lines: readonly ReleaseLine[], session: string, since: number, quiet: boolean): (BackfillEntry & { pid: number }) | null {
+  const found = hostEntries(lines, 'backfills').find(({ entry: b }) => b.session === session && b.quiet === quiet && b.at >= since);
   return found === undefined ? null : { ...found.entry, pid: found.pid };
+}
+
+const MIB_BYTES = 1_048_576;
+const perMiB = (ms: number, bytes: number | null | undefined) => (bytes == null || bytes <= 0 ? null : Math.round((ms / (bytes / MIB_BYTES)) * 1_000) / 1_000);
+
+/**
+ * IX-31's reading, within one run: an event-delivering follow's first read and, beside it, the history follow's cold read
+ * (IX-24's `coldRead`), each in ms per MiB read, and the event follow's over the history's. A side with no bytes read
+ * (a host that wrote none, an invalid cold read that read none) has no figure per MiB, and the ratio needs both. It
+ * holds no verdict: the rule (at most 10% over) is the spec's author's to read.
+ */
+export function eventFollowReading(event: { ms: number; bytesRead?: number | null }, cold: { readThroughMs: number; bytesRead: number | null; invalid: string | null }) {
+  const eventPerMiB = perMiB(event.ms, event.bytesRead);
+  const coldPerMiB = perMiB(cold.readThroughMs, cold.bytesRead);
+  return {
+    event: { ms: event.ms, bytesRead: event.bytesRead ?? null, msPerMiB: eventPerMiB },
+    historyColdRead: { readThroughMs: cold.readThroughMs, bytesRead: cold.bytesRead, msPerMiB: coldPerMiB, invalid: cold.invalid },
+    ratio: eventPerMiB === null || coldPerMiB === null ? null : Math.round((eventPerMiB / coldPerMiB) * 1_000) / 1_000,
+  };
 }
 
 /** How a history follow was ready after a moment (readyAfter). */

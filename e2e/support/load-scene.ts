@@ -65,7 +65,7 @@ export interface SceneSession {
   role: 'shown' | 'background' | 'untabbed' | 'resumed' | 'idle' | 'disk';
   tab: boolean;
   directives: number; // the `load:` directives it was given
-  transcriptMiB?: number; // a resumed session's: the size of the long transcript it resumes from (100 or 300); a disk one's (20)
+  transcriptMiB?: number; // a resumed session's: the size of the long transcript it resumes from (100 or 300); a disk one's (20; IX-31's, 100)
 }
 
 export interface Scene {
@@ -318,6 +318,41 @@ async function start(page: Page, appSessionId: AppSessionId, message: { content:
   if (outcome.status !== 'starting') throw new Error(`session ${appSessionId} did not start: ${JSON.stringify(outcome)}`);
 }
 
+/** The app session discovery made of a transcript the scene wrote, once the session list holds it. */
+async function discovered(page: Page, t: { sessionId: string; bytes: number }): Promise<AppSessionId> {
+  const found: { id: AppSessionId | null } = { id: null };
+  await expect
+    .poll(async () => {
+      found.id = value(await invoke(page, 'session.list', {})).sessions.find((r) => r.engineSessionId === t.sessionId)?.appId ?? null;
+      return found.id;
+    }, { timeout: 120 * SEC, message: `the ${t.bytes / 1_048_576} MB transcript indexed` })
+    .not.toBeNull();
+  return found.id!;
+}
+
+// The transcript index's IX-31 (load-diag.ts followRelease, after its cycles): a session read from disk, its transcript
+// written only then, so nothing before reads it, and at 100 MiB, so a first read's fixed costs do not swamp its figure per
+// MiB. Its own engine session id, apart from the shadow launch's DISK_TRANSCRIPT, which stays as it is
+export const EVENT_READ_TRANSCRIPT = { sessionId: '10ad0000-0000-4000-8000-000000001100', bytes: 100 * 1_048_576 };
+
+/**
+ * A session read from disk, added to a built scene and never started (IX-31): its transcript written into the checkout's
+ * project folder, the session discovery makes of it waited for, `quietMs` with nothing asked, and its tab opened, which
+ * reads it through an event-delivering follow. Returns the session and when its transcript was written (`writtenAt`) and
+ * its tab opened (`openedAt`); the write's milliseconds (`writeMs`) say what it added to the step.
+ */
+export async function openDiskSession(scene: Scene, t: { sessionId: string; bytes: number }, quietMs: number): Promise<{ session: SceneSession; writtenAt: number; writeMs: number; openedAt: number }> {
+  const writtenAt = Date.now();
+  writeLoadTranscript(join(scene.configHome, 'projects', slugOf(scene.checkout), `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd: scene.checkout });
+  const writeMs = Date.now() - writtenAt;
+  const id = await discovered(scene.page, t);
+  const session: SceneSession = { id, address: await addressed(scene.page, id), role: 'disk', tab: false, directives: 0, transcriptMiB: t.bytes / 1_048_576 };
+  await sleep(quietMs);
+  const openedAt = Date.now();
+  await openTab(scene.page, session);
+  return { session, writtenAt, writeMs, openedAt };
+}
+
 /** The session's row ⌘-clicked: a new tab, made the active one. */
 async function openTab(page: Page, s: SceneSession): Promise<void> {
   await expect(async () => {
@@ -368,19 +403,9 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   // rows), then resumed
   const make = async (id: AppSessionId, role: SceneSession['role']): Promise<SceneSession> => ({ id, address: await addressed(page, id), role, tab: false, directives: 0 });
   const resumed: SceneSession[] = [];
-  const discovered = async (t: { sessionId: string; bytes: number }): Promise<AppSessionId> => {
-    const found: { id: AppSessionId | null } = { id: null };
-    await expect
-      .poll(async () => {
-        found.id = value(await invoke(page, 'session.list', {})).sessions.find((r) => r.engineSessionId === t.sessionId)?.appId ?? null;
-        return found.id;
-      }, { timeout: 120 * SEC, message: `the ${t.bytes / 1_048_576} MB transcript indexed` })
-      .not.toBeNull();
-    return found.id!;
-  };
-  for (const t of LONG_TRANSCRIPTS) resumed.push({ ...(await make(await discovered(t), 'resumed')), transcriptMiB: t.bytes / 1_048_576 });
+  for (const t of LONG_TRANSCRIPTS) resumed.push({ ...(await make(await discovered(page, t), 'resumed')), transcriptMiB: t.bytes / 1_048_576 });
   // the shadow launch's session read from disk: opened in a tab with them, and never started
-  const disk = scene.disk === null ? [] : [{ ...(await make(await discovered(DISK_TRANSCRIPT), 'disk')), transcriptMiB: DISK_TRANSCRIPT.bytes / 1_048_576 }];
+  const disk = scene.disk === null ? [] : [{ ...(await make(await discovered(page, DISK_TRANSCRIPT), 'disk')), transcriptMiB: DISK_TRANSCRIPT.bytes / 1_048_576 }];
   for (const s of [...disk, ...resumed]) await openTab(page, s);
   for (const s of resumed) await start(page, s.id, null);
 

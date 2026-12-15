@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
 import { INDEX_EVICT_REQUEST } from '../../src/engine-host/fs/service';
-import { evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
+import { eventFollowReading, eventReadThroughAfter, evictedAfter, FOLLOW_CLASSES, followReleaseEnv, followRows, indexEvictEnv, INDEX_EVICT_REQUEST_FILE, footprintAround, indexReports, newestWindowReads, ownersReading, ownersHostChange, followingAfter, pinReading, readThroughAfter, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, writeRequest, type IndexEntry, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -110,6 +110,42 @@ describe('pinReading (IX-30)', () => {
     ];
     expect(pinReading(lines)).toEqual({ peak: 9_000, refused: 2, heldMost: 3_000 });
     expect(pinReading([line(1_000, {})])).toBeNull(); // a host that predates it
+  });
+});
+
+describe("an event follow's first read beside the history follow's cold read (IX-31)", () => {
+  const D = 'app-disk';
+  const MiB = 1_048_576;
+  const lines: ReleaseLine[] = [
+    line(1_000, { backfills: [{ session: D, quiet: true, at: 900, ms: 50, bytesRead: MiB }] }), // a quiet follow of it: not this one
+    line(2_000, { backfills: [{ session: S, quiet: false, at: 1_900, ms: 80, bytesRead: MiB }] }), // another session's
+    line(3_000, { role: 'main', backfills: [{ session: D, quiet: false, at: 2_900, ms: 5, bytesRead: MiB }] }), // another role's line
+    line(9_000, { pid: 77, backfills: [{ session: D, quiet: false, at: 4_000, ms: 3_000, bytesRead: 100 * MiB }] }),
+    line(12_000, { backfills: [{ session: D, quiet: false, at: 11_000, ms: 900, bytesRead: 100 * MiB }] }), // a later one
+  ];
+
+  test("the session's first event-delivering read-through at or after a moment, the engine host's only, with its pid", () => {
+    expect(eventReadThroughAfter(lines, D, 2_000)).toEqual({ session: D, quiet: false, at: 4_000, ms: 3_000, bytesRead: 100 * MiB, pid: 77 });
+    expect(eventReadThroughAfter(lines, D, 4_001)).toEqual({ session: D, quiet: false, at: 11_000, ms: 900, bytesRead: 100 * MiB, pid: 41 });
+    expect(eventReadThroughAfter(lines, D, 11_001)).toBeNull();
+    expect(eventReadThroughAfter([line(1_000, { backfills: [{ session: D, quiet: true, at: 900, ms: 50 }] })], D, 0)).toBeNull(); // quiet only: none
+  });
+
+  test("each read per MiB read, and the event follow's over the history follow's cold read", () => {
+    const reading = eventFollowReading({ ms: 3_000, bytesRead: 100 * MiB }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: null });
+    expect(reading.event).toEqual({ ms: 3_000, bytesRead: 100 * MiB, msPerMiB: 30 });
+    expect(reading.historyColdRead).toEqual({ readThroughMs: 9_900, bytesRead: 300 * MiB, msPerMiB: 33, invalid: null });
+    expect(reading.ratio).toBe(0.909);
+  });
+
+  test('a side with no bytes read has no figure per MiB, and no ratio is made without both', () => {
+    const noBytes = eventFollowReading({ ms: 3_000, bytesRead: undefined }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: null });
+    expect(noBytes.event.msPerMiB).toBeNull();
+    expect(noBytes.ratio).toBeNull();
+    const coldInvalid = eventFollowReading({ ms: 3_000, bytesRead: 100 * MiB }, { readThroughMs: 9_900, bytesRead: null, invalid: 'the seam dropped nothing' });
+    expect(coldInvalid.historyColdRead).toEqual({ readThroughMs: 9_900, bytesRead: null, msPerMiB: null, invalid: 'the seam dropped nothing' });
+    expect(coldInvalid.ratio).toBeNull();
+    expect(eventFollowReading({ ms: 3_000, bytesRead: 0 }, { readThroughMs: 9_900, bytesRead: 300 * MiB, invalid: null }).event.msPerMiB).toBeNull();
   });
 });
 

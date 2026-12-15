@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { indexBytes, indexReading, readingLines, size } from '../../scripts/index-reading.mjs';
-import { indexReports, newestWindowReads, ownersReading, readThroughs, releasedAfter, type IndexEntry, type ReadEntry, type ReleaseLine } from './load-release';
+import { eventFollowReading, indexReports, newestWindowReads, ownersReading, readThroughs, releasedAfter, type IndexEntry, type ReadEntry, type ReleaseLine } from './load-release';
 
 const S300 = 'app-300';
 const MIB = 1_048_576;
@@ -45,6 +45,7 @@ function followRelease(o: { quietMiB?: number; withIndexes?: boolean; first?: bo
     // cycle 1 as a file written before M2 holds it; cycle 3 with readyAfter's fields
     switchBack: { perSwitch: [{ cycle: 1, kind: 'after-footprint-wait', readThroughMs: 1_800 }, { cycle: 3, kind: 'ordinary', readThroughMs: 40, how: 'caught-up', cause: null, bytesRead: 2_048, waited: true, invalid: null }, { cycle: 4, kind: 'ordinary', readThroughMs: 1_750, how: 'rebuild', cause: 'eviction', bytesRead: 3 * MIB, waited: false, invalid: 'the switch back was a rebuild (cause eviction), not a wake' }] },
     coldRead: { figure: 'the head’s cold read (IX-24)', cycle: 6, readThroughMs: 4_100, clickToLiveMs: 4_650.5, how: 'rebuild', cause: 'eviction', bytesRead: 300 * MIB, evictedBytes: 30 * MIB, quietMs: 10_020, invalid: null },
+    eventFollow: { figure: 'IX-31', transcriptMiB: 100, writeMs: 2_100, sinceTabMs: 120, pid: 41, quiet: false, ...eventFollowReading({ ms: 1_500, bytesRead: 100 * MIB }, { readThroughMs: 4_100, bytesRead: 300 * MIB, invalid: null }) },
     releases: [{ cycle: 1, afterUnshownS: 21, pid: 41, kept: releasedAfter(lines, S300, 0)!.kept }, { cycle: 2, afterUnshownS: 22, pid: 41, kept: releasedAfter(lines, S300, 20_000)!.kept }],
     owners: { cycle: 2, before, after, invalid: null },
   };
@@ -88,6 +89,7 @@ describe("the index reading from followRelease.json", () => {
       'switchBack.perSwitch[] cycle 3 (ordinary): readThroughMs 40, caught-up, 2.0 KiB read, a serving read waited',
       'switchBack.perSwitch[] cycle 4 (ordinary): readThroughMs 1750, rebuild (eviction), 3.00 MiB read, no serving read waited; invalid: the switch back was a rebuild (cause eviction), not a wake',
       "coldRead (IX-24, the head's cold read, cycle 6): readThroughMs 4100, clickToLiveMs 4650.5, rebuild (eviction), 300.00 MiB read; the eviction freed 30.00 MiB after which 10.0 s of quiet",
+      "eventFollow (IX-31, a session read from disk, 100 MiB): its first read 1500 ms, 100.00 MiB read, 15.000 ms per MiB; the cold read's 13.667 ms per MiB; ratio 1.098 (pid 41, begun 120 ms after its tab opened)",
       '  release, cycle 1: kept 124.01 MiB (200000 rows, 300000 occurrences, 0 lost), stopped',
       '  release, cycle 2: kept 124.01 MiB (200000 rows, 300000 occurrences, 0 lost), stopped',
     ]);
@@ -104,7 +106,12 @@ describe("the index reading from followRelease.json", () => {
     const older: Partial<ReturnType<typeof followRelease>> = followRelease(); // a file written before the reads were kept
     delete older.newestWindowReads;
     delete older.coldRead;
+    delete older.eventFollow;
     expect(indexReading(older).newestWindowReads).toBeNull();
+    expect(indexReading(older).eventFollow).toBeNull();
+    expect(readingLines(indexReading(older))).toContain('eventFollow (IX-31): unread');
+    const noRatio = { ...followRelease(), eventFollow: { ...followRelease().eventFollow, ...eventFollowReading({ ms: 1_500, bytesRead: null }, { readThroughMs: 4_100, bytesRead: 300 * MIB, invalid: 'the eviction seam dropped nothing within 30 s' }) } };
+    expect(readingLines(indexReading(noRatio))).toContain("eventFollow (IX-31, a session read from disk, 100 MiB): its first read 1500 ms, bytes read unread, unread per MiB; the cold read's 13.667 ms per MiB (invalid: the eviction seam dropped nothing within 30 s); ratio unread (pid 41, begun 120 ms after its tab opened)");
     expect(indexReading(older).coldRead).toBeNull();
     expect(readingLines(indexReading(older))).toContain("coldRead (IX-24, the head's cold read): unread");
     const invalid = { ...followRelease(), coldRead: { ...followRelease().coldRead, how: 'hit', cause: null, evictedBytes: null, quietMs: null, invalid: 'the release did not keep the index dormant, so the eviction seam had none to drop' } };
