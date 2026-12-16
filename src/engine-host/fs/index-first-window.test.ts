@@ -255,29 +255,163 @@ describe("a failed first-window read's two exits (§5 as amended)", () => {
     }
   });
 
-  it('a sync that finds the file gone ends the first read as the oracle ends one whose file is gone: no window, `following`', async () => {
+  it('a sync that finds the file gone: IX-35 (b), nothing of the window sent and the follow started afresh by its owner', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const counts = collectCounts();
+    const restart = vi.fn();
+    const lost = vi.fn();
     // the file gone as the window is read: the read fails its check, and the sync that asks for finds no file
     const reader: PlannedReader = new PlannedReader(WITH_CRON, { cutWhen: (offset) => offset > 0 && (reader.inner.remove(), true) });
-    const { subject, oracle, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0) });
+    const { subject, oracle, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onRestart: restart, onIndexLost: lost });
     try {
       await Promise.all([subject.started, oracle.started]);
-      await expect.poll(() => followingAt(ours), { timeout: 5_000, interval: 5 }).toBeGreaterThan(0);
-      // the oracle whose file is gone at its first read: `backfilling`, then `following`, and no batch
-      const gone = recorder();
-      const absent = oracleFollow({ appSessionId: 'app-first' as AppSessionId, agent: null, emit: gone.emit, reader: new MemoryFileReader(Buffer.alloc(0), { exists: false }), sessionId: SESSION, window: LONG_WINDOW });
-      await absent.started;
-      // every send, payloads and all (an empty chain, no leaf), and the read after: complete and empty, as the oracle's
-      expect(shown(ours)).toEqual(shown(gone.sent));
-      expect(JSON.stringify(await subject.snapshot())).toBe(JSON.stringify(await absent.snapshot()));
-      expect(await subject.snapshot()).toMatchObject({ events: [], complete: true });
+      await expect.poll(() => restart.mock.calls.length, { timeout: 5_000, interval: 5 }).toBe(1);
+      expect(lost).not.toHaveBeenCalled(); // no index fault: IX-18's fallback is not owed
+      expect(subject.transcriptIndex).toBeNull();
+      expect(followingAt(ours)).toBe(-1); // nothing of the window, nor its `following`
+      expect(batchesBefore(ours, ours.length)).toBe(0);
+      expect(await subject.snapshot()).toMatchObject({ events: [], complete: false }); // not ready, until its owner replaces it
       expect(counts()['fs.index.window.absent']?.n).toBe(1);
-      expect(errors.mock.calls.at(-1)).toEqual(['[fs] transcript index: a first window not sent: its file is gone']);
-      absent.stop();
+      expect(errors.mock.calls.at(-1)).toEqual(['[fs] transcript index: a first window not sent: its file is gone; followed afresh']);
     } finally {
       subject.stop();
       oracle.stop();
+      errors.mockRestore();
+    }
+  });
+});
+
+// IX-35 (the author's, 2026-12-16): the first window is committed as one step on the follower's queue, nothing answered
+// ahead of it, its deadline armed while it is read; and a window that cannot be sent as the oracle sends it restarts the
+// follow rather than being repaired in place
+describe('IX-35: the first window, one step or a fresh follow', () => {
+  const SIZE = WITH_CRON.length;
+  // every read of a row back from the file after the first read (`n > 1`, an offset inside it), until `until` says so
+  const readBacks = (on: (n: number) => Promise<void> | undefined) => (n: number, offset: number) => (n > 1 && offset < SIZE ? on(n) : undefined);
+
+  it('(a) a snapshot while the first window waits is not ready: no cut is served ahead of its send (scalpel-2#1)', async () => {
+    let open = () => {};
+    const held = new Promise<void>((resolve) => (open = resolve));
+    let first = true;
+    const reader = new PlannedReader(WITH_CRON, { hold: readBacks(() => (first ? ((first = false), held) : undefined)) });
+    const { subject, oracle } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0) });
+    try {
+      await Promise.all([subject.started, oracle.started]);
+      await until(() => !first); // the window's read is under way, held
+      expect(await subject.snapshot()).toMatchObject({ events: [], complete: false });
+      open();
+      await expect.poll(async () => (await subject.snapshot()).complete, { timeout: 5_000, interval: 5 }).toBe(true);
+      expect(JSON.stringify(await subject.snapshot())).toBe(JSON.stringify(await oracle.snapshot()));
+    } finally {
+      open();
+      subject.stop();
+      oracle.stop();
+    }
+  });
+
+  it('(a) the deadline holds while the window\'s read is pending: IX-18\'s path at 60 s, a late result sends nothing (scalpel-2#2)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const counts = collectCounts();
+    const lost = vi.fn();
+    let open = () => {};
+    const held = new Promise<void>((resolve) => (open = resolve));
+    const reader = new PlannedReader(WITH_CRON, { hold: readBacks(() => held) }); // the window's read never returns
+    const { subject, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onIndexLost: lost });
+    try {
+      await subject.started;
+      for (let s = 0; s < 90 && lost.mock.calls.length === 0; s++) await vi.advanceTimersByTimeAsync(1_000);
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(counts()['fs.index.window.expired']?.n).toBe(1);
+      open(); // the late result
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(followingAt(ours)).toBe(-1);
+      expect(batchesBefore(ours, ours.length)).toBe(0);
+    } finally {
+      open();
+      subject.stop();
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('(b) a file gone while its window is read, the old bytes read through: nothing sent, followed afresh (scalpel-2#3)', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const counts = collectCounts();
+    const restart = vi.fn();
+    let gone = false;
+    const reader: PlannedReader = new PlannedReader(WITH_CRON, { hold: readBacks(() => (gone ? undefined : ((gone = true), reader.inner.remove(), undefined))) });
+    const { subject, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onRestart: restart });
+    try {
+      await subject.started;
+      await expect.poll(() => restart.mock.calls.length, { timeout: 5_000, interval: 5 }).toBe(1);
+      expect(followingAt(ours)).toBe(-1);
+      expect(batchesBefore(ours, ours.length)).toBe(0);
+      expect(counts()['fs.index.window.absent']?.n).toBe(1);
+    } finally {
+      subject.stop();
+      errors.mockRestore();
+    }
+  });
+
+  // A file replaced during the first read, after its first page was delivered and before its first `following`, a message
+  // of that page rewritten under the same uuid: reconciled, its occurrence is lost and nothing replaces it (its uuid was
+  // emitted), while the oracle's log still holds and sends it (the panel's gap-sweep#1)
+  const OVER_PAGE = (() => {
+    const lines = longTranscript(900);
+    let size = 0;
+    let n = 0;
+    while (size < 1024 * 1024 + 2_000) size += lines[n++]!.length + 1;
+    return lines.slice(0, n);
+  })();
+  const rewritten = (() => {
+    let size = 0;
+    let at = -1;
+    OVER_PAGE.forEach((line, i) => {
+      size += line.length + 1;
+      if (size < 1024 * 1024 && line.includes('"type":"assistant"')) at = i;
+    });
+    const lines = [...OVER_PAGE];
+    lines[at] = lines[at]!.replace(/"text":"[^"]*"/, '"text":"rewritten in the replacement"');
+    return Buffer.from(`${lines.join('\n')}\n`);
+  })();
+  const replacedAtSecondRead = () => {
+    const reader: PlannedReader = new PlannedReader(Buffer.from(`${OVER_PAGE.join('\n')}\n`), { hold: (n) => (n === 2 ? (reader.inner.replace(rewritten), undefined) : undefined), cuts: [2] });
+    return reader;
+  };
+
+  it('(gap-sweep#1) an occurrence lost to a replacement before the first `following` is sent from the pin, as the oracle sends it', async () => {
+    const ours = recorder();
+    const theirs = recorder();
+    const sessionId = sessionOf(Buffer.from(OVER_PAGE[0]!));
+    const subject = new Follow({ appSessionId: 'app-first' as AppSessionId, agent: null, emit: ours.emit, index: true, reader: replacedAtSecondRead(), sessionId, window: BIG_WINDOW });
+    const oracle = oracleFollow({ appSessionId: 'app-first' as AppSessionId, agent: null, emit: theirs.emit, reader: replacedAtSecondRead(), sessionId, window: BIG_WINDOW });
+    try {
+      await Promise.all([subject.started, oracle.started]);
+      expect(subject.transcriptIndex!.lost).toBeGreaterThan(0); // the case: an occurrence lost before the first `following`
+      const windowOf = (sent: readonly Sent[]) => sent.slice(0, followingAt(sent)).filter((s) => s.name === 'session.eventBatch').map((s) => s.text);
+      expect(windowOf(ours.sent)).toEqual(windowOf(theirs.sent));
+      expect(windowOf(ours.sent).join('')).toContain('"text":'); // not an empty comparison
+    } finally {
+      subject.stop();
+      oracle.stop();
+    }
+  });
+
+  it('(gap-sweep#1) one the pin did not keep (refused) cannot be sent: no partial window, followed afresh', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const restart = vi.fn();
+    const counts = collectCounts();
+    const ours = recorder();
+    const subject = new Follow({ appSessionId: 'app-first' as AppSessionId, agent: null, emit: ours.emit, index: true, reader: replacedAtSecondRead(), sessionId: sessionOf(Buffer.from(OVER_PAGE[0]!)), window: BIG_WINDOW, pins: new PinBudget(0), onRestart: restart });
+    try {
+      await subject.started;
+      await expect.poll(() => restart.mock.calls.length, { timeout: 5_000, interval: 5 }).toBe(1);
+      expect(followingAt(ours.sent)).toBe(-1);
+      expect(batchesBefore(ours.sent, ours.sent.length)).toBe(0);
+      expect(counts()['fs.index.window.lost']?.n).toBe(1);
+    } finally {
+      subject.stop();
       errors.mockRestore();
     }
   });
@@ -322,7 +456,8 @@ describe('a first window read again across reloads', () => {
       const counted = counts();
       expect(counted['fs.index.window.fault']).toBeUndefined();
       expect(counted['fs.index.dropped']).toBeUndefined();
-      expect(counted['fs.index.window.retry']?.n).toBeGreaterThanOrEqual(2);
+      // IX-35 (a): an attempt runs on the follower's queue, behind reload B, so it reads once B is through
+      expect(counted['fs.index.window.retry']?.n).toBeGreaterThanOrEqual(1);
     } finally {
       reloadA.open();
       reloadB.open();
@@ -531,7 +666,7 @@ describe("a tail-first read's window from its pin", () => {
     }
     expect(windows).toBeGreaterThan(3); // the comparison is not an empty one
     expect(counts()['fs.index.pin.refused']?.n).toBeGreaterThan(3);
-  });
+  }, 30_000); // every start of the file: seconds of work, more under a loaded machine
 
   it('a stop mid-read gives the pin back', async () => {
     let opened = () => {};

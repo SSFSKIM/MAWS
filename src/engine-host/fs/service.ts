@@ -1311,6 +1311,7 @@ export class FsService {
       cache: this.pageCache,
       pins: this.pins,
       onIndexLost: () => this.readAgain(key, follow),
+      onRestart: () => this.followAfresh(key, follow),
     };
     const tag = sessionTag(appSessionId);
     const role = agent !== null ? 'agent' : quiet ? 'history' : 'events';
@@ -1374,6 +1375,21 @@ export class FsService {
     }
     this.indexThrew.add(key);
     if (probing()) this.indexErrors.add(key);
+    if (entry.agentId === null) this.historyFollow(appSessionId, history).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${errorClass(error)}`));
+  }
+
+  // IX-35 (b): a follow whose first window could not be sent as the oracle sends it (its file gone, an occurrence it needs
+  // lost) is stopped as a release stops one (its readers read again) and started afresh through the same path as any:
+  // a fresh entry, so what is kept per follow (the workflow deliveries already made among it) starts over. The session's
+  // own is followed again at once; an agent's when its reader asks. No index fault: IX-18's count and fallback are not
+  // touched.
+  private followAfresh(key: string, follow: Follow): void {
+    const entry = this.follows.get(key);
+    if (entry === undefined || entry.follow !== follow) return;
+    const history = entry.quiet && entry.agentId === null;
+    this.drop(key, entry, history ? undefined : FOLLOW_RELEASED);
+    if (this.stopped) return;
+    const appSessionId = follow.appSessionId;
     if (entry.agentId === null) this.historyFollow(appSessionId, history).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${errorClass(error)}`));
   }
 

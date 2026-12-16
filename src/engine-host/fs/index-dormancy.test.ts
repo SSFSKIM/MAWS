@@ -790,6 +790,31 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     });
   });
 
+  // IX-35 (b): a first window that cannot be sent as the oracle sends it has its follow stopped and started afresh by the
+  // service, through the path any follow takes: a fresh entry (what it kept per follow, its workflow deliveries, started
+  // over), its readers told to read again, and no IX-18 count or fallback
+  describe('IX-35 (b): an event follow started afresh', () => {
+    it('its owner drops it (FOLLOW_RELEASED) and follows the session again in a fresh entry, no index fault counted', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const sent: { name: string; payload: { appSessionId?: string; state?: string; message?: string | null } }[] = [];
+      const fs = await start({ emit: (name, payload) => (sent.push({ name, payload: payload as never }), true) });
+      probe = holdProbe();
+      const own = () => follows(fs).get(`${APP}\0`) as unknown as { follow: Follow; workflows: Map<string, string> } | undefined;
+      await fs.eventsSnapshot(APP, null);
+      await expect.poll(() => own()?.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+      const before = own()!;
+      before.workflows.set('run-1', 'a delivered snapshot');
+      (before.follow as unknown as { options: { onRestart?: () => void } }).options.onRestart?.();
+      await expect.poll(() => own() !== undefined && own() !== before && own()!.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+      expect(before.follow.state).toBe('stopped');
+      expect(sent).toContainEqual(expect.objectContaining({ name: 'fs.followState', payload: expect.objectContaining({ appSessionId: APP, state: 'stopped', message: expect.any(String) }) }));
+      expect(own()!.workflows.size).toBe(0); // what the service kept for the follow before, started over
+      const reading = readProbe()!;
+      expect(reading.counters['fs.index.fallback']).toBeUndefined();
+      expect(reading.counters['fs.index.dropped']).toBeUndefined();
+    });
+  });
+
   // IX-18 while answering: an index that throws inside a page's answer or the seam's (anything but a host command's own
   // refusal) is let go as one that throws in delivery is; the request is not ready (B-12) and the follow is read again
   describe('IX-18 from M2: an index that throws while answering', () => {

@@ -174,10 +174,14 @@ export class FollowIndex {
   firstWindow(count: number): SessionEvent[] | null {
     const placed = this.pinnedWindow(count);
     if (placed === null) return null;
-    const { start, events } = placed;
+    const { start, events, lost } = placed;
     const index = this.index;
     const cache = this.cache;
-    if (cache !== null && this.follow.follower().rest === 'awake') for (let p = start, i = 0; p < count; p++) if (!index.lostAt(p)) cache.put(this.cacheId, p, events[i++]!, this.chargeOf(p));
+    // a lost occurrence sent from the pin is history no more (B-6): it is not cached for later answers
+    if (cache !== null && this.follow.follower().rest === 'awake') for (let p = start, i = 0; p < count; p++) if (!index.lostAt(p) || lost.has(p)) {
+      const event = events[i++]!;
+      if (!lost.has(p)) cache.put(this.cacheId, p, event, this.chargeOf(p));
+    }
     return events;
   }
 
@@ -189,21 +193,25 @@ export class FollowIndex {
    */
   tailWindow(count: number): { start: number; events: SessionEvent[] } | null {
     try {
-      return this.pinnedWindow(count);
+      const placed = this.pinnedWindow(count);
+      return placed === null || placed.lost.size > 0 ? null : { start: placed.start, events: placed.events };
     } finally {
       this.unpin();
     }
   }
 
-  // The newest window over the first `count` occurrences placed from the pin (`firstWindow`, `tailWindow`), or null
-  private pinnedWindow(count: number): { start: number; events: SessionEvent[] } | null {
+  // The newest window over the first `count` occurrences placed from the pin (`firstWindow`, `tailWindow`), or null.
+  // IX-35 (the panel's gap-sweep#1): an occurrence a replacement during the first read left lost (its row gone, its uuid
+  // already emitted, so nothing replaced it) is still the oracle's to send, with its payload as delivered; the pin holds
+  // that payload, so it is placed and sent from there, at its own size (`lost`, those positions). One the pin does not
+  // hold cannot be sent: null.
+  private pinnedWindow(count: number): { start: number; events: SessionEvent[]; lost: Set<number> } | null {
     if (this.pin === null) return null;
     const index = this.index;
     const held = (p: number): SessionEvent | undefined => this.pinnedAt(p) ?? (index.sourceOf(p) === null && !index.lostAt(p) ? index.decode(p, null) : undefined);
     const sizeOf = (p: number): number => {
       const kept = index.sizesAt(p);
       if (kept !== undefined) return kept.json;
-      if (index.lostAt(p)) return 0; // B-6
       const event = held(p);
       if (event === undefined) throw UNPINNED;
       const text = JSON.stringify(event);
@@ -218,13 +226,14 @@ export class FollowIndex {
       throw error;
     }
     const events: SessionEvent[] = [];
+    const lost = new Set<number>();
     for (let p = start; p < count; p++) {
-      if (index.lostAt(p)) continue;
       const event = held(p);
       if (event === undefined) return null;
+      if (index.lostAt(p)) lost.add(p);
       events.push(event);
     }
-    return { start, events };
+    return { start, events, lost };
   }
 
   /** The newest window over the first `count` occurrences read from its rows (the cache first), with no cron history. */
