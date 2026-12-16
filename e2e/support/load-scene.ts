@@ -24,7 +24,7 @@ import { createGitRunner } from '../../src/services/git/runner';
 import { trustKeyOf } from '../../src/services/sessions/trust';
 import { writeLatencyEngine } from '../../test/support/latency-engine';
 import { PROFILE_FIXTURE, toolFileOf } from '../../test/support/load-profile.mjs';
-import { eventFollowFigures, eventReadThroughAfter, followReleaseEnv, indexEvictEnv, openTiming, type ReleaseLine, type RowClick, type StateSeen } from '../../test/support/load-release';
+import { attemptReadThrough, eventFollowFigures, followEnded, followReleaseEnv, indexEvictEnv, openTiming, type ReleaseLine, type RowClick, type StateSeen } from '../../test/support/load-release';
 import { writeLoadTranscript } from '../../test/support/load-transcript';
 import { unanswered, type LoadConfig, type StubCounts, type SurfaceFacts } from '../../test/support/load';
 import { writeSpineFixture } from '../../test/support/spine-fixture';
@@ -351,11 +351,16 @@ interface EventReadRecorder {
  * into a folder of its own, as the retention sessions are, so its project's group holds it alone and its sidebar row is
  * drawn whatever the transcript's dates (the generator dates a long one weeks back, under the checkout's fresh sessions,
  * past the group's eight); each session discovery makes of them waited for. Then for each in turn: `quietMs` with nothing
- * asked, its row ⌘-clicked (sidebarRow adds the discovered project), which reads it through an event-delivering follow,
- * and its tab closed once it is following, so its follow is stopped before the next is read. Each open is timed in the
- * page (load-release.ts openTiming): from the click to its first `backfilling` and its first `following`; beside it the
- * probe's read-through (`backfills`, null when none was written within 15 s), a diagnostic. Throws when an open is not
- * following within 180 s of its click, so an empty run never reads as one.
+ * asked, its row ⌘-clicked once (sidebarRow adds the discovered project; openTabOnce), which reads it through an
+ * event-delivering follow, and its tab closed once it is following. Before the next open, this one's follow must have
+ * ended (load-release.ts followEnded: the engine host's release after the grace, or the page told it stopped), so no
+ * earlier open's follow, and the transcript it holds, is alive beside the next read on either build (the panel's
+ * scalpel-5#1). Each open is timed in the page (load-release.ts openTiming): from its one click to its first
+ * `backfilling` and its first `following`; beside it the probe's read-through of that same attempt (attemptReadThrough,
+ * null when none was written within 15 s), a diagnostic. An open whose first attempt restarted is kept and said so, with
+ * no read-through tied to it, and left out of the medians (eventFollowFigures). Throws when an open is not following
+ * within 180 s of its click, or its follow has not ended within 120 s of its tab's close, so an empty or confounded run
+ * never reads as one.
  */
 export async function eventFollowStep(scene: Scene, o: { count: number; bytes: number; quietMs: number }) {
   const { page } = scene;
@@ -393,39 +398,69 @@ export async function eventFollowStep(scene: Scene, o: { count: number; bytes: n
   });
   const recorded = () => page.evaluate(() => (window as unknown as { __eventRead: EventReadRecorder }).__eventRead);
   const opens = [];
-  for (const { session, transcriptBytes } of sessions) {
+  for (const [n, { session, transcriptBytes }] of sessions.entries()) {
     await sleep(o.quietMs);
     const since = Date.now();
-    await openTab(page, session);
+    await openTabOnce(page, session);
     const deadline = since + 180 * SEC;
     const following = async () => {
       for (;;) {
         const { clicks, states } = await recorded();
         const timing = openTiming(clicks, states, session.address, session.id, since - SEC);
         if (timing !== null) return timing;
-        if (Date.now() > deadline) throw new Error(`IX-31: the session read from disk (${opens.length + 1} of ${o.count}) was not following within 180 s of its tab being opened`);
+        if (Date.now() > deadline) throw new Error(`IX-31: the session read from disk (${n + 1} of ${o.count}) was not following within 180 s of its tab being opened`);
         await sleep(100);
       }
     };
     const timing = await following();
-    let backfill = eventReadThroughAfter(probeLines(scene.probeDir) as unknown as ReleaseLine[], session.id, since - SEC);
-    for (const until = Date.now() + 15 * SEC; backfill === null && Date.now() < until; ) {
+    // the probe's read-through of the accepted attempt only: a restarted open's is no one attempt's
+    const throughOf = () => (timing.restarted !== null ? null : attemptReadThrough(probeLines(scene.probeDir) as unknown as ReleaseLine[], session.id, timing.clickAt, timing.followingAt));
+    let backfill = throughOf();
+    for (const until = Date.now() + 15 * SEC; timing.restarted === null && backfill === null && Date.now() < until; ) {
       await sleep(SEC);
-      backfill = eventReadThroughAfter(probeLines(scene.probeDir) as unknown as ReleaseLine[], session.id, since - SEC);
+      backfill = throughOf();
     }
+    const closedAt = Date.now();
     await menu(scene.app, 'tab.close');
     await expect(mainTabById(page, `session:${session.address}`)).toHaveCount(0, { timeout: 10 * SEC });
     session.tab = false;
-    opens.push({ transcriptBytes, clickToBackfillingMs: timing.clickToBackfillingMs, clickToFollowingMs: timing.clickToFollowingMs, backfill: backfill === null ? null : { ms: backfill.ms, bytesRead: backfill.bytesRead ?? null, pid: backfill.pid } });
+    // the next open waits until this one's follow has ended; the last one's is not waited for, as nothing is read after it
+    let ended: { how: 'released' | 'stopped'; afterCloseMs: number } | null = null;
+    if (n < sessions.length - 1) {
+      for (const until = closedAt + 120 * SEC; ; ) {
+        const found = followEnded(probeLines(scene.probeDir) as unknown as ReleaseLine[], (await recorded()).states, session.id, closedAt);
+        if (found !== null) {
+          ended = { how: found.how, afterCloseMs: found.at - closedAt };
+          break;
+        }
+        if (Date.now() > until) throw new Error(`IX-31: the follow of the session read from disk (${n + 1} of ${o.count}) was neither released nor stopped within 120 s of its tab's close, so the next open would be read beside it`);
+        await sleep(SEC);
+      }
+    }
+    opens.push({ transcriptBytes, clickToBackfillingMs: timing.clickToBackfillingMs, clickToFollowingMs: timing.clickToFollowingMs, backfill: backfill === null ? null : { ms: backfill.ms, bytesRead: backfill.bytesRead ?? null, pid: backfill.pid }, restarted: timing.restarted, ended });
   }
   return {
-    figure: 'IX-31 as amended: sessions read from disk and never started, each opened in turn; from the ⌘-click to the first fs.followState following, timed in the page, the same measure on a head and on master (U-2: head over master at most 1.25)',
+    figure: "IX-31 as amended: sessions read from disk and never started, each opened in turn once the one before it was let go; from the one ⌘-click to the first fs.followState following, timed in the page, the same measure on a head and on master (the bar is the spec's); an open whose first attempt restarted is kept and left out of the medians",
     count: o.count,
     transcriptMiB: o.bytes / 1_048_576,
     quietMs: o.quietMs,
     writeMs, // what writing the transcripts added to the step
     ...eventFollowFigures(opens),
   };
+}
+
+/**
+ * IX-31: the session's row ⌘-clicked once, and only then its tab waited for as the selected one, so the click openTiming
+ * times is the one that opened it (openTab's retried click could follow a first that had opened it; the panel's
+ * scalpel-5#3). A click that opens nothing fails the step rather than being tried again.
+ */
+async function openTabOnce(page: Page, s: SceneSession): Promise<void> {
+  const row = await sidebarRow(page, { appSessionId: s.id });
+  await expect(row).toBeVisible({ timeout: 30 * SEC });
+  await row.click({ modifiers: ['Meta'], timeout: 30 * SEC });
+  await expect(mainTabById(page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 60 * SEC });
+  await page.mouse.move(700, 20); // off the sidebar: its hover card would cover what follows
+  s.tab = true;
 }
 
 /** The session's row ⌘-clicked: a new tab, made the active one. */

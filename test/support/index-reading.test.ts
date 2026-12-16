@@ -123,6 +123,18 @@ describe("the index reading from followRelease.json", () => {
     expect(readingLines(indexReading({ ...followRelease(), newestWindowReads: [] }))).toContain('newestWindowReads[]: none before the step');
   });
 
+  // the panel's scalpel-5#2: a restarted open is printed with what it went through, and said out of the medians
+  test('a restarted open is said restarted, and the medians say they leave it out', () => {
+    const opens = [
+      { transcriptBytes: 100 * MIB, clickToBackfillingMs: 40, clickToFollowingMs: 3_000, backfill: { ms: 2_900, bytesRead: 100 * MIB, pid: 41 }, restarted: null },
+      { transcriptBytes: 100 * MIB, clickToBackfillingMs: 55, clickToFollowingMs: 9_000, backfill: null, restarted: ['backfilling', 'stopped', 'backfilling', 'following'] },
+    ];
+    const file = { ...followRelease(), eventFollow: { ...followRelease().eventFollow, ...eventFollowFigures(opens) } };
+    const lines = readingLines(indexReading(file));
+    expect(lines).toContain('eventFollow (IX-31, 3 sessions read from disk, 100 MiB each): from the click to following, median 3000 ms, 30.000 ms per MiB (backfills.ms median 2900); 1 restarted open left out of the medians');
+    expect(lines).toContain('  open 2: 9000 ms to following, 90.000 ms per MiB; 55 ms to backfilling; backfills.ms unread; restarted: backfilling, stopped, backfilling, following');
+  });
+
   test("a step whose follow woke has no read-through of its own, and says how it was ready instead", () => {
     const file = { ...followRelease({ first: false }), stepReady: { how: 'hit', cause: null, ms: 12, bytesRead: 0, pid: 41 } };
     const reading = indexReading(file);

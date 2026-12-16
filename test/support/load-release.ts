@@ -161,19 +161,7 @@ export function pinReading(lines: readonly ReleaseLine[]): { peak: number; refus
 
 /** The first read-through of `session`'s quiet follow that began at or after `since`, with its host's pid; null when none has finished. */
 export function readThroughAfter(lines: readonly ReleaseLine[], session: string, since: number): (BackfillEntry & { pid: number }) | null {
-  return backfillAfter(lines, session, since, true);
-}
-
-/**
- * IX-31: the first read-through of `session`'s event-delivering follow (`quiet: false`, a session read from disk and never
- * started) that began at or after `since`, with its host's pid; null when none has finished.
- */
-export function eventReadThroughAfter(lines: readonly ReleaseLine[], session: string, since: number): (BackfillEntry & { pid: number }) | null {
-  return backfillAfter(lines, session, since, false);
-}
-
-function backfillAfter(lines: readonly ReleaseLine[], session: string, since: number, quiet: boolean): (BackfillEntry & { pid: number }) | null {
-  const found = hostEntries(lines, 'backfills').find(({ entry: b }) => b.session === session && b.quiet === quiet && b.at >= since);
+  const found = hostEntries(lines, 'backfills').find(({ entry: b }) => b.session === session && b.quiet && b.at >= since);
   return found === undefined ? null : { ...found.entry, pid: found.pid };
 }
 
@@ -192,20 +180,51 @@ export interface StateSeen {
 
 /**
  * IX-31 (as amended): one open of a session read from disk, timed in the page, the same on a head and on master (both send
- * the first window before the `following` that says so, K-19). From the click that opened it (the last click of its row
- * before its first `backfilling` at or after `since`: a retried click is the one the read followed) to that `backfilling`
- * and to its first `following`; the session's own follow only (`agentId` null). Null until it is following; throws when
- * its read began with no click of its row before it, which is no open's.
+ * the first window before the `following` that says so, K-19). From the click that opened it (the step clicks once, so
+ * the one click of its row at or after `since` and before its first `backfilling`) to that `backfilling` and to its
+ * first `following`; the session's own follow only (`agentId` null). `restarted`, null when the first attempt went
+ * straight from `backfilling` to `following`; else every state from that `backfilling` to the `following` (a first read
+ * abandoned and begun again, the panel's scalpel-5#2): its times are what the person waited, but it is not one attempt,
+ * so no figure reads it. Null until it is following; throws when its read began with no click of its row before it,
+ * which is no open's, or after more than one, which leaves which opened it unknown.
  */
-export function openTiming(clicks: readonly RowClick[], states: readonly StateSeen[], address: string, appSessionId: string, since: number): { clickAt: number; clickToBackfillingMs: number; clickToFollowingMs: number } | null {
+export function openTiming(clicks: readonly RowClick[], states: readonly StateSeen[], address: string, appSessionId: string, since: number): { clickAt: number; clickToBackfillingMs: number; clickToFollowingMs: number; backfillingAt: number; followingAt: number; restarted: string[] | null } | null {
   const own = states.filter((s) => s.appSessionId === appSessionId && s.agentId === null && s.at >= since);
-  const backfilling = own.find((s) => s.state === 'backfilling');
-  if (backfilling === undefined) return null;
-  const following = own.find((s) => s.state === 'following' && s.at >= backfilling.at);
-  if (following === undefined) return null;
-  const click = clicks.filter((c) => c.address === address && c.at >= since && c.at <= backfilling.at).at(-1);
-  if (click === undefined) throw new Error(`IX-31: the read of ${appSessionId} began before its tab was opened`);
-  return { clickAt: click.at, clickToBackfillingMs: backfilling.at - click.at, clickToFollowingMs: following.at - click.at };
+  const first = own.findIndex((s) => s.state === 'backfilling');
+  if (first === -1) return null;
+  const backfilling = own[first]!;
+  const last = own.findIndex((s, i) => i > first && s.state === 'following');
+  if (last === -1) return null;
+  const following = own[last]!;
+  const before = clicks.filter((c) => c.address === address && c.at >= since && c.at <= backfilling.at);
+  if (before.length === 0) throw new Error(`IX-31: the read of ${appSessionId} began before its tab was opened`);
+  if (before.length > 1) throw new Error(`IX-31: the row of ${appSessionId} was clicked ${before.length} times before its read began, so which click opened it is unknown`);
+  const click = before[0]!;
+  const restarted = last === first + 1 ? null : own.slice(first, last + 1).map((s) => s.state);
+  return { clickAt: click.at, clickToBackfillingMs: backfilling.at - click.at, clickToFollowingMs: following.at - click.at, backfillingAt: backfilling.at, followingAt: following.at, restarted };
+}
+
+/**
+ * IX-31: the probe's read-through of an open's accepted attempt (openTiming's, `restarted` null): the session's one
+ * event-delivering read-through (`quiet: false`) that began from the click (`from`, less `slackMs` for two processes'
+ * clocks) to the `following` (`to`), with its host's pid. Null when there is none, or more than one, which is no one
+ * attempt's.
+ */
+export function attemptReadThrough(lines: readonly ReleaseLine[], session: string, from: number, to: number, slackMs = 50): (BackfillEntry & { pid: number }) | null {
+  const found = hostEntries(lines, 'backfills').filter(({ entry: b }) => b.session === session && !b.quiet && b.at >= from - slackMs && b.at <= to);
+  return found.length === 1 ? { ...found[0]!.entry, pid: found[0]!.pid } : null;
+}
+
+/**
+ * IX-31: when an open's follow ended after its tab was closed (`since`), so the next open is read with no earlier one's
+ * follow alive beside it (the panel's scalpel-5#1): the engine host's release of the session's event follow (`releases`,
+ * `quiet: false`), or the page told its own follow `stopped`, whichever came first. Null while neither has.
+ */
+export function followEnded(lines: readonly ReleaseLine[], states: readonly StateSeen[], session: string, since: number): { how: 'released' | 'stopped'; at: number } | null {
+  const released = hostEntries(lines, 'releases').find(({ entry: r }) => r.session === session && !r.quiet && r.at >= since)?.entry.at;
+  const stopped = states.find((s) => s.appSessionId === session && s.agentId === null && s.state === 'stopped' && s.at >= since)?.at;
+  if (released === undefined && stopped === undefined) return null;
+  return stopped === undefined || (released !== undefined && released < stopped) ? { how: 'released', at: released! } : { how: 'stopped', at: stopped };
 }
 
 const MIB_BYTES = 1_048_576;
@@ -213,16 +232,20 @@ const MIB_BYTES = 1_048_576;
 /**
  * IX-31's figures over the opens: each open's time to `following` per MiB of its transcript (the bytes written, the same
  * file on both builds), and the medians of the time, of that rate and of the probe's read-through (`backfills.ms`, a
- * diagnostic: on a head whose first window is read from its rows it ends before that read, so it is no figure).
+ * diagnostic: on a head whose first window is read from its rows it ends before that read, so it is no figure). A
+ * restarted open (openTiming's `restarted`) is kept among the opens and counted in `restarted`, and left out of the
+ * medians, which read one attempt each.
  */
-export function eventFollowFigures<O extends { transcriptBytes: number; clickToFollowingMs: number; backfill: { ms: number } | null }>(opens: readonly O[]) {
+export function eventFollowFigures<O extends { transcriptBytes: number; clickToFollowingMs: number; backfill: { ms: number } | null; restarted?: readonly string[] | null }>(opens: readonly O[]) {
   const each = opens.map((o) => ({ ...o, msPerMiB: Math.round((o.clickToFollowingMs / (o.transcriptBytes / MIB_BYTES)) * 1_000) / 1_000 }));
+  const accepted = each.filter((o) => (o.restarted ?? null) === null);
   return {
     opens: each,
+    restarted: each.length - accepted.length,
     median: {
-      clickToFollowingMs: median(each.map((o) => o.clickToFollowingMs)),
-      msPerMiB: median(each.map((o) => o.msPerMiB)),
-      backfillMs: median(each.flatMap((o) => (o.backfill === null ? [] : [o.backfill.ms]))),
+      clickToFollowingMs: median(accepted.map((o) => o.clickToFollowingMs)),
+      msPerMiB: median(accepted.map((o) => o.msPerMiB)),
+      backfillMs: median(accepted.flatMap((o) => (o.backfill === null ? [] : [o.backfill.ms]))),
     },
   };
 }

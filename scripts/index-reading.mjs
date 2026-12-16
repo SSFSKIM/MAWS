@@ -17,7 +17,8 @@
 //   its cause, the bytes read, the bytes the eviction freed, the quiet, and why it is invalid if it is
 //   the event follow's first read (`eventFollow`, IX-31 as amended, the figure a head and master are compared by): sessions
 //   read from disk and never started, each opened in turn and timed in the page from the click to its first `following`;
-//   the median and its ms per MiB, and each open with its time to `backfilling` and the probe's `backfills.ms`
+//   the median and its ms per MiB, and each open with its time to `backfilling` and the probe's `backfills.ms`; an open
+//   whose first attempt restarted is said so, with the states it went through, and is out of the medians
 //   each release's kept index report (releases[].kept)
 //   the session's newest-window reads outside the seam before the step (`newestWindowReads[]`: its tab opened while it was
 //   disk-only, as the launch was built), each with its time; one `complete` from the index or the cache is placement over
@@ -149,8 +150,8 @@ export function readingLines(reading) {
     const ms = (v) => (v === null ? 'unread' : `${v} ms`);
     const perMiB = (v) => (v === null ? 'unread per MiB' : `${v.toFixed(3)} ms per MiB`);
     const { median } = event;
-    out.push(`eventFollow (IX-31, ${event.count} sessions read from disk, ${event.transcriptMiB} MiB each): from the click to following, median ${ms(median.clickToFollowingMs)}, ${perMiB(median.msPerMiB)} (backfills.ms median ${median.backfillMs ?? 'unread'})`);
-    event.opens.forEach((o, i) => out.push(`  open ${i + 1}: ${o.clickToFollowingMs} ms to following, ${perMiB(o.msPerMiB)}; ${o.clickToBackfillingMs} ms to backfilling; backfills.ms ${o.backfill === null ? 'unread' : `${o.backfill.ms} (pid ${o.backfill.pid})`}`));
+    out.push(`eventFollow (IX-31, ${event.count} sessions read from disk, ${event.transcriptMiB} MiB each): from the click to following, median ${ms(median.clickToFollowingMs)}, ${perMiB(median.msPerMiB)} (backfills.ms median ${median.backfillMs ?? 'unread'})${event.restarted ? `; ${event.restarted} restarted open${event.restarted === 1 ? '' : 's'} left out of the medians` : ''}`);
+    event.opens.forEach((o, i) => out.push(`  open ${i + 1}: ${o.clickToFollowingMs} ms to following, ${perMiB(o.msPerMiB)}; ${o.clickToBackfillingMs} ms to backfilling; backfills.ms ${o.backfill === null ? 'unread' : `${o.backfill.ms} (pid ${o.backfill.pid})`}${o.restarted ? `; restarted: ${o.restarted.join(', ')}` : ''}`));
   }
   for (const { cycle, kept } of reading.kept) out.push(`  release, cycle ${cycle}: ${kept === null ? 'no index' : `kept ${size(indexBytes(kept.bytes))} (${kept.rows} rows, ${kept.occurrences} occurrences, ${kept.lost} lost), ${kept.dormant ? 'dormant' : 'stopped'}`}`);
   for (const note of reading.notes) out.push(`note: ${note}`);
