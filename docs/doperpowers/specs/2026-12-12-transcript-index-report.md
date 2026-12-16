@@ -46,3 +46,50 @@ See the milestone table; every class 1a run named there was read from its result
 ## Residue
 
 - The resolver delivers one id twice in one log after a bridge row, a fork and a return to the earlier branch (`user.message b2`, `peer.message b2#1`); predates this work; X1 expects unique ids. Registered as SSFSKIM/MAWS#1163 (bug, P3); reproduced by the differential case "a sminos bridge: words into a running turn, an interrupt and its cut, a peer delivered while idle and waiting for the next turn" (`src/engine-host/fs/index-differential-mapping.test.ts`); spec S-16.
+
+---
+
+# Transcript index, Stage 2: execution report
+
+Executor's account of Stage 2 of `docs/doperpowers/specs/2026-12-12-transcript-index-design.md`: M4's entry decision, M4a (added by IX-29), M4 and M5. It ran as subagent-driven execution on `ux-wave/index-stage2`, cut from master `19d7580e6`, with master merged at `7b5484046` (1e8d13e81) and `4ac0cbe2d` (99da83cfb).
+
+## Status
+
+*(Placeholder until the fixed head's `e2e:load-diag`, the A/B/A and the author's xhigh panel land.)* Product code is at `9fdc429b6`; the commits after it are docs only. The author's cross-model xhigh panel ran on `99da83cfb..c70126834`.
+
+## Milestones
+
+| Milestone | Commits | Review | Gates |
+|---|---|---|---|
+| M4's entry | `36db62b13` (acceptance 9, failing first), U-5's reading, `50104df70` | The author ruled IX-27, IX-28 and IX-29 | class 1a RED at `2cdac870c` (TS2339 in the U-5 figures test, run 49437970409); fixed at `50104df70` |
+| M4a | `30cbeefab..e5928a8d8` | opus task-reviewer: 2 Important (a stale second sleep split a wake from its owed calls; a rejected first wake stat lost its retry), fixed at `e5928a8d8`; 1 Minor to the tracker; the author read it and accepted | class 1a and desk-web GREEN at `e5928a8d8` (run 49440922020, tested tree its own) |
+| M4 | `ee7a16dcf..7dcefd152`, master merged at `4ac0cbe2d`; waves `a0cb6801b`, `cfdad2a1f`, `7dcefd152` | Round 1: 5 Important, 2 Minor (wave 1). Round 2: 4 Important (wave 2). Round 3: 2 Important (wave 3). Final diff-only review approved; variants to the tracker by the stopping rule | class 1a and desk-web GREEN 49449577695 (`2bd45b68e`), 49456710328 (`4ac0cbe2d`), 49462755839 (`cfdad2a1f`), 49467406630 (`f82df4089`); hosted load-counts (A13) 49456753862 (39 checks, 0 diff), 49462801810 (41/0), 49467347397 (42/0, the disk session's reads `match`), each red only on the known `status.out.unchanged` row |
+| M5 | Event arm `efa5a2da9`, profile `5dbe71619`; IX-31's field `dbe88d107`, `3349dcc5e`; IX-31's measure `1a0f09567` and the master port `8b5c20821`; §5's retry bound `6501037ab`, `ca647d041`; the keep switch `a16b90ddd`; the tail pin `9fdc429b6` | IX-31's field step: 1 Critical (the disk tab would not open), fixed at `3349dcc5e`, re-review approved. §5's bound: medium review, 2 Important (1 fixed at `ca647d041`, 1 dismissed), 1 Nit fixed. Tail pin: medium review, 1 Important and 1 Nit, both dismissed. Branch: the author's xhigh panel *(placeholder)* | unit:darwin 49468790720 (history on/off 1.304 median; B-16 0.998), 49469120789 (event arm 1.688), 49471856764 (profile); acceptance 10's hosted class-1 set at `f82df4089` 49468847183 (50 green, 8 skipped, 0 failed); class 1a and desk-web 49474875951 (`3349dcc5e`), 49529970200 (`ca647d041`), 49529397175 (master port), 49557183179 (`9fdc429b6`); hosted load-counts 49474927710, 49529398670 (the page recorder's first live run), 49557181597 (`9fdc429b6`: 38 checks, 0 diff), each red only on the known row. Measured lane: run 1 at `ca647d041` and run 2 at `8b5c20821` green; at `9fdc429b6` *(placeholder)* |
+
+## Decisions and spec revisions
+
+- IX-27 to IX-29 at M4's entry; B-14 amended (acceptance 7's one exception); IX-30 and its two amendments (the `jsonFloor` charge, the per-follow bound) during M4; §5's failed first-window retry with two exits, and its bound (2026-12-15).
+- IX-31 three times: no product change, decided by attribution; then head against master, like for like (the within-head confirmation dropped, since delivery is common to both builds); then the event-follow bar relaxed to 1.5 with the profile's attribution.
+- IX-32 (the tail-first window placed from a pin), IX-33 (32 MiB kept, pending the measured refusals), IX-34 (the A/B/A at the fixed head, and the signals that hold it). S-20.
+
+## Escalations and messages to the spec's author
+
+- M4's entry decision (acceptance 9's routes, U-5, the follower's syncs) went to the author, who ruled IX-27 to IX-29.
+- The pin's budget (IX-30) and its charge, the failed first-window read's exits, and a reload during a read were brought as questions during M4's review waves and ruled.
+- The event arm missed U-2's 1.25 (1.688). The executor profiled it before changing product code; the author ruled IX-31.
+- The hang (2026-12-15): the measured lane's machine was switched off by its owner during the `f82df4089` load-diag. A read-only pass for runaways found one real growth path (sends held behind a first window that stays unreadable), which the author had fixed (§5's bound).
+- Run 1's two launch-time regressions (`newestWindowReads`, `firstReadThrough`) went to the author with their diagnosis before any product change. The author ruled fix (1) (IX-32), the keep switch and its Actions condition, IX-33 and IX-34.
+
+## Environment friction
+
+- `pnpm vitest` refuses the worktree's symlinked `node_modules`; `./node_modules/.bin/vitest run <file>` works.
+- An executor started the 300 MiB bench on this MacBook once and stopped it. The author then narrowed the local rule: only unit files with no darwin guard, no bench switch and no 300 MiB scene.
+- The ci-gate calls lost their verdicts for about an hour on 2026-12-15 while the measured lane's machine was off; two `ci/` branches were left behind and later removed.
+- Run 1's probe lines were removed with its scene root before collection; the keep switch (`a16b90ddd`) fixes that for later runs.
+- My `git commit --amend` once landed on an executor's commit made in between in the shared worktree; I split the two back apart with their contents unchanged. Later commits in the shared worktree were checked with `git log -1` first.
+- This laptop's load average ran from 37 to 120 during the unit reproductions, so they are read as ratios.
+
+## Residue
+
+- For SSFSKIM/MAWS#951 (the author registers it at landing): the event follow's and the tail's first-read cost over master. That is the encoder, the pin's per-event `jsonFloor` and `record` during the read, and GC; beside that micro-tuning, the structural route is a stored index, so that a cold open after the first skips the parse.
+- *(Placeholder for further residue from the panel and the measured runs.)*
