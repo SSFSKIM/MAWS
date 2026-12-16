@@ -44,6 +44,11 @@ const WINDOW_RETRY_MS = 100;
 const WINDOW_RETRY_MAX_MS = 5_000;
 // §5's retry bounded (2026-12-15): a first window not read within this is let go and read again (`abandonWindow`)
 const WINDOW_WAIT_MAX_MS = 60_000;
+// An answer the file refused (IX-26) is tried again after this, doubling up to the most, for as long as a reader waits
+// on a page not ready (the renderer's BACKFILL_WAIT_MS), and its state said again once it is given (`refusedAnswer`)
+const REFUSED_RETRY_MS = 250;
+const REFUSED_RETRY_MAX_MS = 5_000;
+const REFUSED_RETRY_FOR_MS = 60_000;
 
 export class FsFileReader implements FileReader {
   // The inode the follower last stat'ed: a read whose opened handle is another file answers no bytes, so the rename-over
@@ -185,6 +190,8 @@ export class Follow {
   private indexSends: boolean;
   // The index's sends held while its first window is placed (§5's pin): the window goes out first, then these in order
   private held: Sent[] | null = null;
+  private lastState: object | null = null; // the state last said (`refusedAnswer` says it again)
+  private refusedRetry: ReturnType<typeof setTimeout> | null = null;
   // the first window out (`held` let go: sent, or nothing to hold it for) or the follow stopped: what `answerable` waits on
   private windowOut!: () => void;
   private readonly windowSent = new Promise<void>((resolve) => (this.windowOut = resolve));
@@ -282,19 +289,48 @@ export class Follow {
       if (indexed !== null) this.firstFollowing(indexed);
     }
     if (this.options.quiet) return;
-    this.send({
-      name: 'fs.followState',
-      payload: {
-        appSessionId: this.appSessionId,
-        agentId: this.agentId,
-        state: event.state,
-        chainLength: event.chainLength,
-        leafUuid: event.leafUuid,
-        gap: event.gap,
-        skippedLines: event.skippedLines,
-        message: event.message,
-      },
-    });
+    this.lastState = {
+      appSessionId: this.appSessionId,
+      agentId: this.agentId,
+      state: event.state,
+      chainLength: event.chainLength,
+      leafUuid: event.leafUuid,
+      gap: event.gap,
+      skippedLines: event.skippedLines,
+      message: event.message,
+    };
+    this.send({ name: 'fs.followState', payload: this.lastState });
+  }
+
+  // The panel's scalpel-3#2: an answer not ready because the file refused its rows' read (IX-26) changes nothing this
+  // follow reports, so a reader waiting on a page not ready has no sign to ask again at. The answer is tried again here,
+  // backing off, while a reader may still wait; once it is given, the follow's state is said again (the sign; a reload or
+  // a stop under it says its own). A follow that reports no state (quiet) has no reader waiting on one.
+  private refusedAnswer(indexed: FollowIndex, request: HistoryRequest, count: number, complete: boolean): void {
+    if (this.options.quiet || this.refusedRetry !== null || this.stopped) return;
+    const until = performance.now() + REFUSED_RETRY_FOR_MS;
+    let wait = REFUSED_RETRY_MS;
+    const attempt = () => {
+      this.refusedRetry = setTimeout(() => {
+        void (async () => {
+          let given: boolean;
+          try {
+            given = (await indexed.answer(request, count, complete)) !== NOT_READY;
+          } catch (error) {
+            given = false;
+            if (error instanceof RowReadError && !this.stopped && this.indexed === indexed && performance.now() + wait < until) {
+              wait = Math.min(wait * 2, REFUSED_RETRY_MAX_MS);
+              attempt();
+              return;
+            }
+          }
+          this.refusedRetry = null;
+          // not ready for another cause (a reload, which says its own state) or refused past the wait: nothing said
+          if (given && !this.stopped && this.indexed === indexed && this.lastState !== null) this.send({ name: 'fs.followState', payload: this.lastState });
+        })();
+      }, wait);
+    };
+    attempt();
   }
 
   // B-13 and §5 at the first `following`, from the index. A follow that sends events places its first window over the
@@ -607,13 +643,14 @@ export class Follow {
   // IX-18 while answering: a follow that holds no log answers from its index, and an index that throws there (anything
   // but a host command's own refusal, an unknown cursor, or the file refusing a read) is let go as one that throws in
   // delivery is; the request is then not ready (B-12)
-  private async answering<T>(indexed: FollowIndex, call: () => T | Promise<T>): Promise<T | typeof NOT_READY> {
+  private async answering<T>(indexed: FollowIndex, call: () => T | Promise<T>, refused?: () => void): Promise<T | typeof NOT_READY> {
     try {
       return await call();
     } catch (error) {
       if (error instanceof HostCommandError) throw error;
       if (error instanceof RowReadError) {
         count('fs.index.unreadable'); // the file refused the read: not ready, and nothing let go
+        refused?.();
         return NOT_READY;
       }
       this.letGo(indexed, error, 'answer');
@@ -718,7 +755,8 @@ export class Follow {
     if (priming !== null) await this.primed(indexed, priming);
     for (;;) {
       if (this.stopped || this.indexed !== indexed) return notThrough(request.before ?? null);
-      const page = await this.answering(indexed, () => indexed.answer(request, count, complete, stats, reading));
+      let refused = false;
+      const page = await this.answering(indexed, () => indexed.answer(request, count, complete, stats, reading), () => (refused = true));
       // a follow stopped meanwhile (a rebind, a release, an unfollow), or whose index was let go, holds none of what was
       // read: the page is another follow's history now, and answered as a stopped follow answers (the panel's gap-sweep#1)
       if (this.stopped || this.indexed !== indexed) return notThrough(request.before ?? null);
@@ -731,6 +769,7 @@ export class Follow {
         info.bytesRead = stats.bytesRead;
         info.from = stats.bytesRead === 0 && (stats.cacheHits ?? 0) > 0 ? 'cache' : 'index'; // `cache` only when the cache answered
       }
+      if (page === NOT_READY && refused) this.refusedAnswer(indexed, request, count, complete);
       return page === NOT_READY ? notThrough(request.before ?? null) : page;
     }
   }
@@ -1003,6 +1042,8 @@ export class Follow {
     this.follower.stop(message); // reports `stopped` through the sink before the gate closes
     this.stopped = true;
     this.clearWindowTimer();
+    if (this.refusedRetry !== null) clearTimeout(this.refusedRetry);
+    this.refusedRetry = null;
     const indexed = this.indexed;
     this.indexed = null; // a stopped follow holds nothing (the index's spec, Design §6)
     indexed?.close();

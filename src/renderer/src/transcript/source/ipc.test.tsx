@@ -20,7 +20,7 @@ import { builder, tool, uuid } from '../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
 import { Transcript } from '../view/Transcript';
-import { ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNATTACHED_SOURCE_MS, UNREACHABLE_REASK_MS } from './ipc';
+import { BACKFILL_WAIT_MS, ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNATTACHED_SOURCE_MS, UNREACHABLE_REASK_MS } from './ipc';
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
@@ -1490,6 +1490,37 @@ describe('child source provenance', () => {
     expect(reads()).toBe(2);
     answer(fake, 'session.events', { events: parent, lastSeq: 3, complete: true });
     await expect(snapshot).resolves.toEqual(parent);
+  });
+
+  // the panel's scalpel-3#2: a read still not ready when the wait for its backfill is over is no history: the snapshot
+  // fails, retryably, rather than start the window with no cursor over an empty page
+  it('on this machine: the session read still not ready at the backfill wait fails, and starts no pager', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, APP);
+    const off = source.subscribe(() => {});
+    onTestFinished(off);
+    const snapshot = source.snapshot();
+    const failed = expect(snapshot).rejects.toThrow(/not read/);
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(BACKFILL_WAIT_MS + 1_000);
+    await failed;
+  });
+
+  it('a child whose parent\'s read is still not ready at the backfill wait fails its hydration, not reads the child working', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const fake = fakeClient();
+    const hydrated = useTranscriptStore.getState().attach(CHILD_KEY, childSource(fake), { agentId: AGENT });
+    onTestFinished(() => useTranscriptStore.getState().detach(CHILD_KEY));
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(BACKFILL_WAIT_MS + 1_000);
+    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: false });
+    await vi.advanceTimersByTimeAsync(0);
+    await hydrated.catch(() => undefined);
+    expect(useTranscriptStore.getState().entries[CHILD_KEY]?.phase).toBe('failed');
+    expect(fake.calls.filter((call) => call.name === 'fs.agentEvents')).toHaveLength(0); // the child's transcript not read over it
   });
 
   // The remote drill-in: a child of another machine's session is read from the session's stream whenever its launch's

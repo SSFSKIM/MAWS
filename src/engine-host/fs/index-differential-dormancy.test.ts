@@ -768,6 +768,30 @@ describe('a read the system refuses while answering (IX-18 is for the index, not
   });
 });
 
+// the panel's scalpel-3#2: an answer refused because the file refused its read (IX-26) changes nothing the follow reports,
+// so its reader would hear nothing to ask again at; the follow tries the answer again itself, backing off, and once the
+// file gives it, says its state again: the reader's sign to ask
+describe('a read the system refused, then gives: the follow says so', () => {
+  it('a follow that sends events reports its state again once the refused answer can be given', async () => {
+    const reader = new TestReader(head(16));
+    const states: string[] = [];
+    const follow = new Follow({ appSessionId: 'app-eio' as AppSessionId, sessionId: LONG_SESSION, agent: null, index: true, window: LONG_WINDOW, reader, emit: (name, payload) => (name === 'fs.followState' && states.push((payload as { state: string }).state), true) });
+    try {
+      await follow.started;
+      const newest = await follow.snapshot();
+      expect(states.at(-1)).toBe('following');
+      const told = states.length;
+      reader.failReads(2); // the answer's read, and the follow's first try again
+      expect(await follow.snapshot({ before: newest.earlier! })).toMatchObject({ events: [], complete: false });
+      await vi.waitFor(() => expect(states.length).toBe(told + 1), { timeout: 4_000, interval: 20 });
+      expect(states.at(-1)).toBe('following'); // the sign
+      expect((await follow.snapshot({ before: newest.earlier! })).events.length).toBeGreaterThan(0);
+    } finally {
+      follow.stop();
+    }
+  });
+});
+
 describe('the page cache (§5)', () => {
   it('keeps what fits its cap by charge, least recently used out first, and lets a follow\'s entries go', () => {
     const cache = new PageCache(100);

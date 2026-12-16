@@ -77,6 +77,9 @@ interface KnownWatch {
 // an empty, incomplete page (never the oldest records), and sends the newest window as a batch once it has; the
 // snapshot asks again at that batch or the follow's next state, for the window and its `earlier` cursor.
 export const BACKFILL_WAIT_MS = 60_000;
+// A session's read still not ready once BACKFILL_WAIT_MS pass (the panel's scalpel-3#2): a failure, retried as one is
+const NOT_READ_IN_TIME_MESSAGE = 'The transcript was not read in time';
+const NOT_READ_IN_TIME: CommandResult<'session.events'> = { ok: false, error: { code: 'timeout', message: NOT_READ_IN_TIME_MESSAGE } };
 const backfilling = (page: CommandOutput<'session.events'>) => !page.complete && page.events.length === 0 && page.historyUnavailable !== true;
 
 // board 952: a snapshot's read of another machine's session that failed for a transport reason, as main words the link's
@@ -273,7 +276,10 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
       const reading = result.ok && backfilling(result.value);
       if (!reading && (result.ok || !notKnownYet(appSessionId, result.error.message) || ended?.aborted)) return result;
       const until = reading ? (backfillDeadline ??= Date.now() + BACKFILL_WAIT_MS) : deadline;
-      if (reading && (ended?.aborted || Date.now() >= until)) return result;
+      if (reading && ended?.aborted) return result;
+      // still not ready when the wait is over: no history, so no window starts over it with no cursor; the read fails, and
+      // is read again as a failed read is (Retry, or the host's next ready; the panel's scalpel-3#2)
+      if (reading && Date.now() >= until) return NOT_READ_IN_TIME;
       if (signalled) continue;
       const reask = !reading && indexedTranscript(appSessionId) ? KNOWN_REASK_MS[Math.min(reasks, KNOWN_REASK_MS.length - 1)] : undefined; // board 913
       // The transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, IX-27): another machine's
@@ -294,7 +300,7 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
         ended?.addEventListener('abort', aborted);
       });
       wake = null;
-      if (!woke) return result;
+      if (!woke) return reading && !ended?.aborted && Date.now() >= until ? NOT_READ_IN_TIME : result;
       if (!signalled && reask !== undefined) reasks += 1;
     }
   } finally {
@@ -996,7 +1002,10 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
       for (;;) {
         signalled = false;
         const page = valueOf(await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, agentId }));
-        if (!backfilling(page) || detached() || Date.now() >= deadline) return page.events;
+        if (!backfilling(page) || detached()) return page.events;
+        // still not ready once the wait is over: the child's lifecycle is not known from it, so the hydration fails, as the
+        // child's own read does at its deadline, rather than read a finished child as working (the panel's scalpel-3#2)
+        if (Date.now() >= deadline) throw new Error(NOT_READ_IN_TIME_MESSAGE);
         if (!signalled) {
           let timer: ReturnType<typeof setTimeout> | undefined;
           await new Promise<void>((resolve) => {
