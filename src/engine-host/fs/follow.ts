@@ -185,6 +185,9 @@ export class Follow {
   private indexSends: boolean;
   // The index's sends held while its first window is placed (§5's pin): the window goes out first, then these in order
   private held: Sent[] | null = null;
+  // the first window out (`held` let go: sent, or nothing to hold it for) or the follow stopped: what `answerable` waits on
+  private windowOut!: () => void;
+  private readonly windowSent = new Promise<void>((resolve) => (this.windowOut = resolve));
   private heldBytes = 0; // what `held` holds, by jsonFloor: at most the hard window budget (§5's retry, 2026-12-15)
   private windowAbandoned = false; // past a bound: nothing more is held, and nothing held goes out (`abandonWindow`)
   private windowTimer: ReturnType<typeof setTimeout> | null = null; // IX-35: the first window's deadline, while it is read
@@ -326,6 +329,7 @@ export class Follow {
       return;
     }
     this.held = null;
+    this.windowOut();
     for (const events of batches(window)) this.indexSend(this.batch(events));
     indexed.prime((run) => this.answering(indexed, run));
     this.options.onWindowSent?.();
@@ -449,6 +453,7 @@ export class Follow {
     if (this.logged !== null) {
       this.indexSends = false;
       this.held = null;
+      this.windowOut();
       return;
     }
     this.held = []; // not null: until the stop, a send is dropped rather than sent ahead of the window
@@ -460,6 +465,7 @@ export class Follow {
   private flushHeld(window: readonly SessionEvent[]): void {
     const held = this.held ?? [];
     this.held = null;
+    this.windowOut();
     this.heldBytes = 0;
     for (const events of batches(window)) this.indexSend(this.batch(events));
     for (const sent of held) this.indexSend(sent);
@@ -478,6 +484,7 @@ export class Follow {
     else if (sent.name === 'fs.followState' && (sent.payload as { state: FollowState }).state === 'stopped') {
       // stopped while its first window is placed: nothing held goes out (the window never will), the stop does
       this.held = null;
+      this.windowOut();
       this.shadow?.sendsAbandoned();
       this.indexSend(sent);
     } else if (!this.windowAbandoned) {
@@ -630,6 +637,7 @@ export class Follow {
     if (this.logged !== null) {
       this.indexSends = false;
       this.held = null;
+      this.windowOut();
     }
     // IX-18 from M2: with no log to answer from, the follow is stopped and read again by its owner (out of the delivery
     // or the answer this call is inside); a first window still waiting never goes out, so what waited behind it is let go
@@ -884,6 +892,15 @@ export class Follow {
     return this.backfilled;
   }
 
+  /**
+   * Settles once a read can be answered from this follow: its first read over and, for one that sends events, its first
+   * window out (IX-35 (a): until then its answers are not ready), or the follow stopped. What a tail-first read races
+   * (the panel's scalpel-4#3); rejects as `started` does.
+   */
+  get answerable(): Promise<void> {
+    return this.started.then(() => (this.held === null || this.stopped ? undefined : this.windowSent));
+  }
+
   // Every event delivered so far, in order, for a follow that keeps its log (the oracle's, the shadow's; a test's checks).
   // None for a follow that holds an index and no log
   get log(): readonly SessionEvent[] {
@@ -990,6 +1007,7 @@ export class Follow {
     this.indexed = null; // a stopped follow holds nothing (the index's spec, Design §6)
     indexed?.close();
     this.held = null;
+    this.windowOut();
     this.logged?.clear();
   }
 }

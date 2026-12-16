@@ -630,10 +630,11 @@ export class FsService {
     if (quiet || !takesProvisional(request) || !this.takesTail(appSessionId)) return snapshotOf(await this.historyFollow(appSessionId, quiet), request, info);
     const sessionId = this.sessionOf(appSessionId);
     let wanted = true; // the read still waits on the tail: one it has answered without is let go at its next rung
-    const tail = this.readTail(appSessionId, () => wanted, async (follow) => {
+    const reading = this.readTail(appSessionId, () => wanted, async (follow) => {
       const page = await follow.tailWindow();
       return page === null ? null : { value: page };
-    }).then((taken) => (taken !== null && this.bindings.sessionIdOf(appSessionId) === sessionId ? taken : null)); // a rebind meanwhile: another transcript's
+    });
+    const tail = reading.read.then((taken) => (taken !== null && this.bindings.sessionIdOf(appSessionId) === sessionId ? taken : null)); // a rebind meanwhile: another transcript's
     const pending = this.historyFollow(appSessionId, false, tail);
     try {
       return await tailOrFull(pending, tail, (follow) => follow.snapshot(request, info), (failure) => {
@@ -642,7 +643,10 @@ export class FsService {
         this.send('fs.followState', { appSessionId, agentId: null, state: 'error', chainLength: 0, leafUuid: null, gap: null, skippedLines: 0, message: failure instanceof Error ? failure.message : String(failure) });
       });
     } finally {
+      // answered: the tail is let go now, its follow stopped (its pin given back) though a read or a lookup of it is still
+      // out (the panel's scalpel-4#4)
       wanted = false;
+      reading.cancel();
     }
   }
 
@@ -699,13 +703,15 @@ export class FsService {
   }
 
   // 2026-11-24, tail-first: a tail of the session's transcript read until `accept` takes it (tail-first.ts), its follows
-  // mapped as the session's own is, quiet. Null when the transcript is not known yet, or the read fails.
-  private readTail<T>(appSessionId: AppSessionId, wanted: () => boolean, accept: TailRead<T>['accept']): Promise<{ value: T } | null> {
+  // mapped as the session's own is, quiet. Null when the transcript is not known yet, or the read fails. `cancel`: the
+  // read is over for its reader: every follow it made is stopped now, and it makes none after.
+  private readTail<T>(appSessionId: AppSessionId, wanted: () => boolean, accept: TailRead<T>['accept']): { read: Promise<{ value: T } | null>; cancel(): void } {
     const sessionId = this.sessionOf(appSessionId);
     const path = this.listed.get(sessionId)?.path ?? null;
-    if (path === null) return Promise.resolve(null);
+    if (path === null) return { read: Promise.resolve(null), cancel: () => undefined };
     const dir = this.sessionDir(sessionId);
     const made: Follow[] = []; // this read's follows: each let go when the read is over, its mapping's failures included
+    let cancelled = false;
     const read = readTail({
       reader: this.openReader(() => path),
       follow: (reader, startAt, subagents) => {
@@ -735,20 +741,27 @@ export class FsService {
       // board 940: across the folders the session's chain names
       agents: dir === null ? null : { listed: () => this.agentsOf(sessionId), recent: (since) => this.recentAgents(sessionId, since), lookup: (agents) => subagentLookup(() => agents, this.subagentReader) },
       accept,
-      live: () => !this.stopped && wanted() && this.bindings.sessionIdOf(appSessionId) === sessionId,
+      live: () => !this.stopped && !cancelled && wanted() && this.bindings.sessionIdOf(appSessionId) === sessionId,
       ...(this.tailRungs && { rungs: this.tailRungs }),
     });
-    return read
-      .catch((error: unknown) => {
-        console.error(`[fs] cannot read the tail of ${sessionId}:`, error instanceof Error ? error.message : error);
-        return null;
-      })
-      .finally(() => {
-        for (const follow of made) {
-          follow.stop();
-          this.tails.delete(follow);
-        }
-      });
+    const letGo = () => {
+      for (const follow of made) {
+        follow.stop();
+        this.tails.delete(follow);
+      }
+    };
+    return {
+      read: read
+        .catch((error: unknown) => {
+          console.error(`[fs] cannot read the tail of ${sessionId}:`, error instanceof Error ? error.message : error);
+          return null;
+        })
+        .finally(letGo),
+      cancel: () => {
+        cancelled = true;
+        letGo();
+      },
+    };
   }
 
   // Main's interest (process-table.ts): a follow whose session no client has held open for FOLLOW_RELEASE_MS is stopped
@@ -2182,24 +2195,24 @@ function historyKey(appSessionId: AppSessionId): string {
 // it stands at the wait's end (`answer`), as a read with no tail is answered.
 // `lost`: the follow failed to start after the tail had answered (no answer is left to carry the failure).
 async function tailOrFull<T>(pending: Promise<Follow>, tail: Promise<{ value: T } | null>, answer: (follow: Follow) => T | Promise<T>, lost: (failure: unknown) => void): Promise<T> {
-  let follow: Follow | null = null;
   let answered = false;
-  const read = pending.then((followed) => {
-    follow = followed;
-    return followed.started;
-  });
+  const read = pending.then((followed) => followed.started);
   read.catch((failure: unknown) => {
     if (answered) lost(failure); // else the race below has passed it on
   });
+  // the full side wins with a page it can answer, not with its read's end: a follow that sends events answers nothing
+  // until its first window is out, which a refused pin reads back after `following` (the panel's scalpel-4#3)
+  const usable = pending.then((followed) => followed.answerable);
+  usable.catch(() => undefined); // its failure is `read`'s
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), SNAPSHOT_WAIT_MS)));
   try {
-    const first = await Promise.race([read.then(() => 'read' as const), tail.then((taken) => taken ?? ('none' as const)), late]);
-    if (typeof first === 'object' && !(follow as Follow | null)?.backfillDone) {
+    const first = await Promise.race([usable.then(() => 'read' as const), tail.then((taken) => taken ?? ('none' as const)), late]);
+    if (typeof first === 'object') {
       answered = true;
       return first.value;
     }
-    if (first === 'none') await Promise.race([read, late]);
+    if (first === 'none') await Promise.race([usable, late]);
     return await answer(await pending);
   } finally {
     clearTimeout(timer);

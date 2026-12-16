@@ -31,7 +31,7 @@ export interface TailRead<T> {
   agents: TailAgents | null;
   // What the tail answers once read: a value, or null when this rung cannot tell (the next one is read)
   accept(follow: Follow): { value: T } | null | Promise<{ value: T } | null>;
-  live(): boolean; // false: nothing more is read (the service stopped)
+  live(): boolean; // false: nothing more is read, and no follow made (the service stopped, or the reader let it go)
   rungs?: readonly number[];
 }
 
@@ -44,6 +44,7 @@ export async function readTail<T>(read: TailRead<T>): Promise<{ value: T } | nul
   for (const rung of read.rungs ?? TAIL_RUNGS) {
     if (!read.live() || stat.size <= rung) return null;
     const startAt = await lineStart(reader, stat.size - rung, stat.size);
+    if (!read.live()) return null; // no follow made once the read is let go (the panel's scalpel-4#4)
     if (startAt === null) continue; // one line longer than the rung
     const follow = await mapTail(read, reader, startAt);
     try {
@@ -84,6 +85,7 @@ async function mapTail<T>(read: TailRead<T>, reader: FileReader, startAt: number
     }
     if (!Number.isFinite(since)) return follow;
     const recent = await read.agents.recent(since - AGENT_SLACK_MS);
+    if (!read.live()) return follow; // let go meanwhile: no second follow (its caller stops this one)
     const found = read.agents.lookup(recent);
     if (![...asked].some((toolUseId) => found.byToolUseId(toolUseId) !== null)) return follow;
     follow.stop();
