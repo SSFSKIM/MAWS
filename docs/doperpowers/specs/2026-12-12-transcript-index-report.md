@@ -55,7 +55,7 @@ Executor's account of Stage 2 of `docs/doperpowers/specs/2026-12-12-transcript-i
 
 ## Status
 
-Ready to land, pending the self-hosted leftovers at `fbd65f8aa` *(placeholder)*. Product code is at `fbd65f8aa`; the commits after it are docs only. The author's cross-model xhigh panel ran on `99da83cfb..c70126834`; its fix wave and the two review rounds after it closed by the stopping rule. On the measured lane: the A/B/A at `9fdc429b6` reads `same` on all 57 rows and stands for `fbd65f8aa` under R10 (met); IX-31 is met at 1.354 under the relaxed bar of 1.5.
+Ready to land. Acceptance 10's self-hosted leftovers are green at `fbd65f8aa` (run 49897745411). Product code is at `fbd65f8aa`; the commits after it are docs only. The author's cross-model xhigh panel ran on `99da83cfb..c70126834`; its fix wave and the two review rounds after it closed by the stopping rule. On the measured lane: the A/B/A at `9fdc429b6` reads `same` on all 57 rows and stands for `fbd65f8aa` under R10 (met); IX-31 is met at 1.354 under the relaxed bar of 1.5.
 
 ## Milestones
 
