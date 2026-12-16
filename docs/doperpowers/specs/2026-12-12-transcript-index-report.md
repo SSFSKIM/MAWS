@@ -91,5 +91,5 @@ Executor's account of Stage 2 of `docs/doperpowers/specs/2026-12-12-transcript-i
 
 ## Residue
 
-- For SSFSKIM/MAWS#951 (the author registers it at landing): the event follow's and the tail's first-read cost over master. That is the encoder, the pin's per-event `jsonFloor` and `record` during the read, and GC; beside that micro-tuning, the structural route is a stored index, so that a cold open after the first skips the parse.
+- For SSFSKIM/MAWS#951 (the author registers it at landing): the event follow's and the tail's first-read cost over master (the tail's newest-window read 110.6 ms against master's 40.4 at `9fdc429b6`, its index encode). That is the encoder, the pin's per-event `jsonFloor` and `record` during the read, and GC; beside that micro-tuning, the structural route is a stored index, so that a cold open after the first skips the parse.
 - *(Placeholder for further residue from the panel and the measured runs.)*
