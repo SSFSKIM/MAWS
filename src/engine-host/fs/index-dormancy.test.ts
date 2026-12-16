@@ -41,6 +41,8 @@ describe('a history follow at rest (the transcript index, M2)', () => {
   // reads at or past `from` wait while held: a catch-up held mid-read
   let gate: { from: number; open: Promise<void>; release: () => void } | null;
   let statGate: { open: Promise<void>; release: () => void } | null;
+  // the file gone once a read is made after this is set: a stat finds no file
+  let vanish: { reads: number } | null;
   beforeEach(async () => {
     fixture = await StoreFixture.create();
     service = null;
@@ -48,6 +50,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     ops = [];
     gate = null;
     statGate = null;
+    vanish = null;
   });
   afterEach(async () => {
     gate?.release();
@@ -72,11 +75,13 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       stat: async () => {
         if (statGate) await statGate.open;
         ops.push({ kind: 'stat', path: inner.path });
+        if (vanish !== null && vanish.reads > 0) return null;
         return inner.stat();
       },
       read: async (offset, length) => {
         if (gate && offset >= gate.from) await gate.open;
         const bytes = await inner.read(offset, length);
+        if (vanish !== null) vanish.reads += 1;
         ops.push({ kind: 'read', path: inner.path, offset, bytes: bytes.length });
         return bytes;
       },
@@ -812,6 +817,69 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       const reading = readProbe()!;
       expect(reading.counters['fs.index.fallback']).toBeUndefined();
       expect(reading.counters['fs.index.dropped']).toBeUndefined();
+    });
+  });
+
+  // IX-35 (b), bounded: neither exit that restarts a follow loops. A file gone restarts it once (the follow started afresh
+  // commits what it read, the oracle's end); a window that cannot be sent again and again restarts it WINDOW_RESTARTS_MAX
+  // times in a row, then IX-18 reads it again (its own bound and fallback); a first window sent starts the count over
+  describe('IX-35 (b), bounded: the restarts end', () => {
+    const optionsOf = (follow: Follow) => (follow as unknown as { options: { onRestart?: () => void; afresh?: boolean } }).options;
+    const own = (fs: FsService) => follows(fs).get(`${APP}\0`);
+
+    it('a file gone, then gone again in the follow started afresh: that follow ends as the oracle\'s does, no second restart', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const fs = await start({ pinBudgetBytes: 0 }); // the window read back from its rows, its commit preceded by a stat
+      probe = holdProbe();
+      await fs.eventsSnapshot(APP, null);
+      await expect.poll(() => own(fs)?.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+      const before = own(fs)!;
+      vanish = { reads: 0 }; // the fresh follow reads the file through, and its window's commit finds it gone
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        optionsOf(before.follow).onRestart?.(); // the first follow's file found gone (IX-35 (b))
+        await expect.poll(() => own(fs) !== undefined && own(fs) !== before && own(fs)!.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+        const fresh = own(fs)!;
+        expect(optionsOf(fresh.follow).afresh).toBe(true);
+        await pause(100);
+        expect(vanish.reads).toBeGreaterThan(0);
+        expect(own(fs)).toBe(fresh); // not restarted again
+        expect(readProbe()!.counters['fs.index.window.absent']).toBeUndefined();
+      } finally {
+        said.mockRestore();
+      }
+    });
+
+    it('restarted again and again before a first window goes out: the third restart is IX-18\'s read again; a window sent starts the count over', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      const logged: string[] = [];
+      const fs = await start({ log: (line: string) => logged.push(line) });
+      probe = holdProbe();
+      // every follow the session's own key stores, restarted once its start is through and before its first window can
+      // go out (an occurrence its window needs lost each time)
+      const map = follows(fs);
+      const starting = (fs as unknown as { starting: Map<string, unknown> }).starting;
+      const set = map.set.bind(map);
+      let restarts = 3;
+      map.set = (key, entry) => {
+        set(key, entry);
+        if (key === `${APP}\0` && restarts-- > 0) {
+          void (async () => {
+            while (starting.has(key)) await Promise.resolve();
+            optionsOf(entry.follow).onRestart?.();
+          })();
+        }
+        return map;
+      };
+      await fs.eventsSnapshot(APP, null);
+      await expect.poll(() => restarts < 0 && own(fs)?.follow.backfillDone === true, { timeout: 3_000, interval: 10 }).toBe(true);
+      await own(fs)!.follow.started;
+      const reading = readProbe()!;
+      expect(reading.counters['fs.index.wake.rebuild']?.n).toBe(1); // IX-18's read again, named a rebuild
+      expect(reading.fields.wakes).toEqual([expect.objectContaining({ session: APP, role: 'events', kind: 'rebuild', cause: 'index-error' })]);
+      expect(logged).toContain(`[fs] transcript index of ${APP}: a first window not sent after 2 restarts; read again`);
+      expect(own(fs)!.follow.transcriptIndex).not.toBeNull(); // IX-18's first read again keeps its index
+      expect((fs as unknown as { restarts: Map<string, number> }).restarts.size).toBe(0); // its window went out
     });
   });
 

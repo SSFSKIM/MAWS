@@ -141,6 +141,12 @@ export interface FollowOptions {
   // lost to a replacement with no payload left to send it from): the follow sends nothing of it and its owner stops it and
   // starts a fresh one, which reads the file anew; no index fault, so no IX-18 fallback is owed for it
   onRestart?: () => void;
+  // IX-35 (b), bounded: this follow is one its owner started afresh, its first window not yet sent since. A file found gone
+  // at its first window's commit does not restart it again: the window is committed as read, the oracle's end for a file
+  // that went (its log's window sent, then `following`, a missing file waiting, following)
+  afresh?: boolean;
+  // IX-35: the first window went out (from the pin, or read and committed): the owner's count of restarts starts over
+  onWindowSent?: () => void;
 }
 
 /** What one read of a follow did (§10's `reads`): the bytes read from the file to answer, whence, and whether it waited for a wake. */
@@ -322,6 +328,7 @@ export class Follow {
     this.held = null;
     for (const events of batches(window)) this.indexSend(this.batch(events));
     indexed.prime((run) => this.answering(indexed, run));
+    this.options.onWindowSent?.();
   }
 
   // The first window read from its rows, at the count its `following` came at, and sent with what waited behind it (§5 as
@@ -335,7 +342,9 @@ export class Follow {
   //   window failing on two readings, an index fault, which takes IX-18's path (`fs.index.window.fault`). Only a read of
   //   the rows that failed counts: an attempt a reload under way left unread is no reading;
   // - its file gone, found by a sync or by the stat each commit is preceded by (bytes read through a handle still open
-  //   after the file went are no window to send): IX-35 (b), the follow starts afresh (`restartWindow`);
+  //   after the file went are no window to send): IX-35 (b), the follow starts afresh (`restartWindow`); once only: a
+  //   follow already started afresh (`afresh`) commits what it read, the oracle's end for a file that went, and a window
+  //   it cannot read keeps the deadline's bound;
   // - IX-35's deadline, WINDOW_WAIT_MAX_MS from the first attempt, armed now and cleared at the commit or the stop, and what
   //   waits behind it past the hard window budget (`send`): §5's bounds (2026-12-15), IX-18's path (`abandonWindow`). An
   //   attempt that ends after the deadline commits nothing.
@@ -356,11 +365,12 @@ export class Follow {
         if (page === NOT_READY) return 'retry';
         const there = await this.follower.present().catch(() => null); // a stat refused: read again, as a row refused
         if (there === null) return 'retry';
-        if (!there) return 'absent';
+        if (!there && this.options.afresh !== true) return 'absent';
         if (!waiting()) return 'gone';
         this.clearWindowTimer();
         this.flushHeld(page.events);
         indexed.prime((run) => this.answering(indexed, run));
+        this.options.onWindowSent?.();
         return 'sent';
       });
       if (outcome === 'gone' || outcome === 'sent') return;
@@ -388,7 +398,7 @@ export class Follow {
       clearTimeout(timer);
       wait = Math.min(wait * 2, WINDOW_RETRY_MAX_MS);
       if (!waiting()) return;
-      if (this.follower.absent) {
+      if (this.follower.absent && this.options.afresh !== true) {
         this.restartWindow(indexed, 'absent');
         return;
       }

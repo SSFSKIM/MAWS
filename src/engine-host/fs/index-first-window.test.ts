@@ -354,6 +354,52 @@ describe('IX-35: the first window, one step or a fresh follow', () => {
     }
   });
 
+  // IX-35 (b), bounded: a file gone restarts its follow once. A follow its owner already started afresh commits what it
+  // read, as the oracle sends its window whatever became of the file; and a window over nothing read is no file's bytes,
+  // so a file missing from the start restarts nothing
+  it('(b) bounded: a follow started afresh whose file goes while its window is read sends the oracle\'s window, no second restart', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const counts = collectCounts();
+    const restart = vi.fn();
+    const sentWindow = vi.fn();
+    let gone = false;
+    const reader: PlannedReader = new PlannedReader(WITH_CRON, { hold: readBacks(() => (gone ? undefined : ((gone = true), reader.inner.remove(), undefined))) });
+    const { subject, oracle, ours, theirs } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onRestart: restart, afresh: true, onWindowSent: sentWindow });
+    try {
+      await Promise.all([subject.started, oracle.started]);
+      await expect.poll(() => followingAt(ours), { timeout: 5_000, interval: 5 }).toBeGreaterThan(0);
+      expect(gone).toBe(true); // the window was read with the file gone
+      expect(shown(ours)).toEqual(shown(theirs));
+      expect(restart).not.toHaveBeenCalled();
+      expect(sentWindow).toHaveBeenCalledTimes(1);
+      expect(counts()['fs.index.window.absent']).toBeUndefined();
+    } finally {
+      subject.stop();
+      oracle.stop();
+      errors.mockRestore();
+    }
+  });
+
+  it('(b) bounded: a file missing from the start, its pin refused: an empty window and `following`, no restart', async () => {
+    const counts = collectCounts();
+    const restart = vi.fn();
+    const sentWindow = vi.fn();
+    const reader = new PlannedReader(WITH_CRON, {});
+    reader.inner.remove();
+    const { subject, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onRestart: restart, onWindowSent: sentWindow });
+    try {
+      await subject.started;
+      await expect.poll(() => followingAt(ours), { timeout: 2_000, interval: 5 }).toBeGreaterThan(0);
+      expect(batchesBefore(ours, ours.length)).toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(restart).not.toHaveBeenCalled();
+      expect(sentWindow).toHaveBeenCalledTimes(1);
+      expect(counts()['fs.index.window.absent']).toBeUndefined();
+    } finally {
+      subject.stop();
+    }
+  });
+
   // A file replaced during the first read, after its first page was delivered and before its first `following`, a message
   // of that page rewritten under the same uuid: reconciled, its occurrence is lost and nothing replaces it (its uuid was
   // emitted), while the oracle's log still holds and sends it (the panel's gap-sweep#1)

@@ -88,6 +88,9 @@ export const INDEX_BUDGET_BYTES = 256 * 1024 * 1024;
 export const PAGE_CACHE_BYTES = 64 * 1024 * 1024;
 // IX-30: the bytes the first windows' pins hold together, outside the page cache's cap (follow-index.ts `PinBudget`)
 export const PIN_BUDGET_BYTES = 32 * 1024 * 1024;
+// IX-35 (b), bounded: the restarts a transcript's follow takes in a row before its first window goes out; past them, a
+// window that still cannot be sent takes IX-18's read again, whose own bound and fallback then hold
+export const WINDOW_RESTARTS_MAX = 2;
 // perf-under-load M12's Mac diagnostic: a test launch's shorter grace, MAWS_E2E_FOLLOW_RELEASE_MS, read under MAWS_E2E=1
 // only, so the load diagnostics can watch a release without waiting two minutes each time. Never a setting: undefined
 // (FOLLOW_RELEASE_MS) unless both are set and the value is a whole number of milliseconds.
@@ -295,6 +298,9 @@ export class FsService {
   // whose read again threw too, followed from then on with no index (answering from a log, as before M2)
   private readonly indexThrew = new Set<string>();
   private readonly indexless = new Set<string>();
+  // IX-35 (b), bounded: the restarts in a row of a follow (by key and the engine transcript bound to it,
+  // `transcriptKey`) whose first window could not be sent, until one is sent
+  private readonly restarts = new Map<string, number>();
   private readonly tails = new Set<Follow>(); // M4: the tail-first reads' follows, each while its read lasts (`indexEntries`)
   private readonly agentRetryMs: number;
   private interest: InterestSource | null = null; // absent (tests, diagnostics), follows are never released for it
@@ -1312,6 +1318,8 @@ export class FsService {
       pins: this.pins,
       onIndexLost: () => this.readAgain(key, follow),
       onRestart: () => this.followAfresh(key, follow),
+      ...(this.restarts.has(transcriptKey(key, sessionId)) && { afresh: true }),
+      onWindowSent: () => this.restarts.delete(transcriptKey(key, sessionId)),
     };
     const tag = sessionTag(appSessionId);
     const role = agent !== null ? 'agent' : quiet ? 'history' : 'events';
@@ -1382,10 +1390,20 @@ export class FsService {
   // lost) is stopped as a release stops one (its readers read again) and started afresh through the same path as any:
   // a fresh entry, so what is kept per follow (the workflow deliveries already made among it) starts over. The session's
   // own is followed again at once; an agent's when its reader asks. No index fault: IX-18's count and fallback are not
-  // touched.
+  // touched. Bounded: past WINDOW_RESTARTS_MAX restarts in a row of the same transcript (its file's rows replaced again
+  // and again), the follow is read again as IX-18 reads one, its bound and its fallback with it; the count starts over
+  // once a first window goes out (`onWindowSent`)
   private followAfresh(key: string, follow: Follow): void {
     const entry = this.follows.get(key);
     if (entry === undefined || entry.follow !== follow) return;
+    const transcript = transcriptKey(key, entry.sessionId);
+    const restarts = (this.restarts.get(transcript) ?? 0) + 1;
+    this.restarts.set(transcript, restarts);
+    if (restarts > WINDOW_RESTARTS_MAX) {
+      this.log(`[fs] transcript index of ${sessionTag(follow.appSessionId)}: a first window not sent after ${WINDOW_RESTARTS_MAX} restarts; read again`);
+      this.readAgain(key, follow);
+      return;
+    }
     const history = entry.quiet && entry.agentId === null;
     this.drop(key, entry, history ? undefined : FOLLOW_RELEASED);
     if (this.stopped) return;
@@ -2142,6 +2160,9 @@ function followKey(appSessionId: AppSessionId, agentId: AgentId | null): string 
   return `${appSessionId}\0${agentId ?? ''}`;
 }
 // P5 O7 M8: a follow as the log names it: its app session and its agent, or `session` for the session's own.
+// IX-35's restart count, kept per transcript: a follow's key and the engine transcript bound to it, so a `/clear` that
+// binds the same app session to another transcript starts that one's count over
+const transcriptKey = (key: string, sessionId: SessionId): string => `${key}\0${sessionId}`;
 const followName = (entry: FollowEntry): string => `${entry.follow.appSessionId}/${entry.agentId ?? 'session'}`;
 
 // The quiet follow of a session a live process writes (eventsSnapshot), under the session's prefix so `fs.unfollow` of
