@@ -307,7 +307,15 @@ export class IndexPages {
       else list.push(p);
     }
     if (bySource.size === 0) return true;
-    const records = await this.readRows([...bySource.keys()], stats, reading);
+    let records: Map<MessageUuid, TranscriptRecord> | null;
+    try {
+      records = await this.readRows([...bySource.keys()], stats, reading);
+    } catch (error) {
+      // a read the file refused (IX-26) is judged by the epoch after it as any other: rows a reload swapped meanwhile
+      // have the answer placed again (the panel's scalpel-3#4); with none, it is refused, not ready to its caller
+      if (!(error instanceof RowReadError) || this.source.reloading() || this.source.epoch() === epoch) throw error;
+      return this.moved(reading);
+    }
     if (this.source.reloading()) return NOT_READY;
     if (this.source.epoch() !== epoch) return this.moved(reading); // read on the old rows, or failed on the new ones
     if (records === null) {

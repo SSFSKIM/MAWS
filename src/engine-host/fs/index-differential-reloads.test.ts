@@ -260,6 +260,34 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     expect(result).toMatchObject({ diffs: 0, notReady: 0 });
   });
 
+  // the panel's scalpel-3#4: a row read the file refused is judged by the epoch after it, as one that failed its check
+  // is: a reload that swapped the rows meanwhile (and is through) has it placed again at the same cut, the one retry
+  it('a page read the file refuses after a reload swapped the rows is read once more against the new rows, and compared', async () => {
+    const result = await compared(async () => {
+      const reader = new TestReader(LONG);
+      const follow = await startOn(LONG, reader, 'every', true);
+      const lines = linesIn(LONG);
+      const silent = lines.findIndex((line) => line.toString('utf8').startsWith('{"type":"file-history-snapshot"'));
+      const shifted = joinLines(lines.filter((_, i) => i !== silent));
+      const before = follow.log[Math.floor(follow.log.length / 2)]!.id;
+      // a read under the shadow (both answers compared), then the index's alone; the file swapped each time
+      for (const [ask, next] of [[() => follow.snapshot({ before }), shifted], [() => follow.indexSnapshot({ before }), LONG]] as const) {
+        reader.hold();
+        const asked = ask();
+        await until(() => reader.waiting > 0);
+        reader.inner.replace(next);
+        reader.open();
+        await follow.poke(); // the reload swaps the rows and is through
+        expect(follow.state).toBe('following');
+        reader.releaseFailing(); // then the page's read, begun on the old rows, is refused
+        expect(await asked).not.toBeNull();
+      }
+      await walkAnswers(follow);
+      follow.stop();
+    });
+    expect(result).toMatchObject({ diffs: 0, notReady: 0 });
+  });
+
   it('a page read across two reloads is not ready: the epoch moved again during its one retry', async () => {
     const reader = new TestReader(LONG);
     const follow = await startOn(LONG, reader, 'every', true);
