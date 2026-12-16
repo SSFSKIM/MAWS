@@ -68,9 +68,11 @@ export class Shadow {
     return 'mismatch';
   }
 
-  // The index was let go: every answer after differs (`lost`), and so does the letting go
+  // The index was let go: every answer after differs (`lost`), and so does the letting go; it sends nothing more, so the
+  // log's sends are no longer kept for it (the panel's scalpel-2#4)
   dropped(): void {
     count('fs.index.shadowDiff');
+    this.sendsAbandoned();
   }
 
   /** One send of the log's, kept for the index's to be compared with. */

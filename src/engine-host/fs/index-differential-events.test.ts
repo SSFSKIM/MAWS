@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
+import { collectCounts } from '@shared/perf/counters';
 import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { compared, coverIndexSources, joinLines, linesIn, LONG_WINDOW, sessionOf, stamp, withAndWithoutCache } from '../../../test/support/index-differential';
 import { shadowCacheOf, SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
@@ -188,6 +189,17 @@ describe('an event-delivering follow under the shadow check (Design §9: its sen
     expect(() => shadow.indexSent({ name: 'session.eventBatch', payload: { appSessionId: 'a', events: [] } })).toThrow(new IndexShadowError('[fs] transcript index shadow: send 1: the batch differs'));
     shadow.logSent({ name: 'fs.followState', payload: { state: 'following' } });
     expect(() => shadow.indexSent({ name: 'session.eventBatch', payload: { events: [] } })).toThrow(/send 2: a batch where the log sent a state$/);
+  });
+
+  // the panel's scalpel-2#4: an index let go sends nothing more to compare, so the log's sends are no longer kept for it
+  it('an index let go: the log\'s sends are no longer queued, the drop still counted as a difference', () => {
+    const counts = collectCounts();
+    const shadow = new Shadow('count');
+    shadow.logSent({ name: 'session.eventBatch', payload: { events: [{ id: 'a' }] } });
+    shadow.dropped();
+    for (let i = 0; i < 3; i++) shadow.logSent({ name: 'fs.followState', payload: { state: 'following' } });
+    expect((shadow as unknown as { sent: unknown[] }).sent).toHaveLength(0);
+    expect(counts()['fs.index.shadowDiff']?.n).toBe(1);
   });
 
   it('two sends JSON cannot write are compared by their structure, never taken for alike by that alone', () => {
