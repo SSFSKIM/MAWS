@@ -764,6 +764,36 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     });
   });
 
+  // the panel's gap-sweep#3: what IX-18 keeps (a fault, the fallback) is the transcript's, not the app session's: a `/clear`
+  // that binds the same app session to another transcript follows that one with its index
+  describe('IX-18 keyed by transcript', () => {
+    it('two faults in one transcript, then the app session bound to another: the other is followed with an index', async () => {
+      await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+      await fixture.addTranscript('/work/long-other', OTHER, otherTranscript(6));
+      const fs = await start();
+      probe = holdProbe();
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const add = vi.spyOn(TranscriptIndex.prototype, 'add').mockImplementation(() => {
+        throw new Error('transcript index: a test failure for user.message u1');
+      });
+      const own = () => follows(fs).get(`${APP}\0`)?.follow;
+      try {
+        await fs.eventsSnapshot(APP, null);
+        await expect.poll(() => own() !== undefined && own()!.transcriptIndex === null && own()!.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+        expect(readProbe()!.counters['fs.index.fallback']?.n).toBe(1); // the first transcript followed with no index
+        add.mockRestore();
+        fs.bind([{ sessionId: OTHER, appSessionId: APP }]);
+        await fs.eventsSnapshot(APP, null);
+        const entry = () => follows(fs).get(`${APP}\0`) as { follow: Follow; sessionId: SessionId } | undefined;
+        await expect.poll(() => entry()?.sessionId === OTHER && entry()!.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
+        expect(own()!.transcriptIndex).not.toBeNull();
+      } finally {
+        add.mockRestore();
+        said.mockRestore();
+      }
+    });
+  });
+
   // M4: the session's own event follow and an agent's are read again as a history follow is, and their rebuilds are listed
   // too, each with its role (the review's finding 5)
   describe('IX-18 for a follow that sends events: its rebuilds listed', () => {

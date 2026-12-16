@@ -292,10 +292,12 @@ export class FsService {
   private readonly pins: PinBudget; // IX-30
   private readonly indexBudget: number;
   private overBudget = false; // the last budget pass ended over it with nothing dormant left to drop (counted once)
-  // IX-18: the follows (by key) read again because their index threw, until that read is through (its rebuild, §10)
+  // IX-18: the follows read again because their index threw, until that read is through (its rebuild, §10)
   private readonly indexErrors = new Set<string>();
-  // IX-18 as amended (2026-12-14): the follows (by key) whose index has thrown once (read again with an index), and those
-  // whose read again threw too, followed from then on with no index (answering from a log, as before M2)
+  // IX-18 as amended (2026-12-14): the follows whose index has thrown once (read again with an index), and those whose
+  // read again threw too, followed from then on with no index (answering from a log, as before M2). Each of these is
+  // kept by the follow's key and the engine transcript bound to it (`transcriptKey`, the panel's gap-sweep#3): a fault is
+  // the transcript's input, so another transcript bound to the same app session starts with none
   private readonly indexThrew = new Set<string>();
   private readonly indexless = new Set<string>();
   // IX-35 (b), bounded: the restarts in a row of a follow (by key and the engine transcript bound to it,
@@ -1310,7 +1312,8 @@ export class FsService {
     // the shadow switch it keeps its log beside the index, and every read and send is compared, with the index's check on
     // (B-18). The history follow goes dormant at its release and says what each wake and each reload did (§10)
     const key = agent !== null ? followKey(appSessionId, agent.agentId) : quiet ? historyKey(appSessionId) : followKey(appSessionId, null);
-    const index = !this.indexless.has(key) && (this.followShadow === undefined ? true : { check: true });
+    const transcript = transcriptKey(key, sessionId);
+    const index = !this.indexless.has(transcript) && (this.followShadow === undefined ? true : { check: true });
     const indexed: Partial<FollowOptions> = {
       index,
       ...(this.followShadow && { shadow: this.followShadow }),
@@ -1318,8 +1321,8 @@ export class FsService {
       pins: this.pins,
       onIndexLost: () => this.readAgain(key, follow),
       onRestart: () => this.followAfresh(key, follow),
-      ...(this.restarts.has(transcriptKey(key, sessionId)) && { afresh: true }),
-      onWindowSent: () => this.restarts.delete(transcriptKey(key, sessionId)),
+      ...(this.restarts.has(transcript) && { afresh: true }),
+      onWindowSent: () => this.restarts.delete(transcript),
     };
     const tag = sessionTag(appSessionId);
     const role = agent !== null ? 'agent' : quiet ? 'history' : 'events';
@@ -1350,7 +1353,7 @@ export class FsService {
         if (!follow.backfillDone) return;
         const ms = Math.round(performance.now() - started);
         if (agent === null) lineEntry('backfills', { session: tag, quiet, at, ms, bytesRead: follow.bytesRead });
-        if (this.indexErrors.delete(key)) this.noteWake(tag, role, at, ms, 'rebuild', 'index-error', follow.bytesRead);
+        if (this.indexErrors.delete(transcript)) this.noteWake(tag, role, at, ms, 'rebuild', 'index-error', follow.bytesRead);
       });
     }
     return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), workflowReads: { owed: 1, done: 0 }, usedAt: Date.now(), quiet, holds: new Map() };
@@ -1376,13 +1379,14 @@ export class FsService {
     this.drop(key, entry, history ? undefined : FOLLOW_RELEASED);
     if (this.stopped) return;
     const appSessionId = follow.appSessionId;
-    if (this.indexThrew.has(key)) {
-      this.indexless.add(key);
+    const transcript = transcriptKey(key, entry.sessionId);
+    if (this.indexThrew.has(transcript)) {
+      this.indexless.add(transcript);
       count('fs.index.fallback');
       this.log(`[fs] transcript index of ${sessionTag(appSessionId)} threw again on its read again: followed with no index, from its log`);
     }
-    this.indexThrew.add(key);
-    if (probing()) this.indexErrors.add(key);
+    this.indexThrew.add(transcript);
+    if (probing()) this.indexErrors.add(transcript);
     if (entry.agentId === null) this.historyFollow(appSessionId, history).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${errorClass(error)}`));
   }
 
@@ -2160,8 +2164,8 @@ function followKey(appSessionId: AppSessionId, agentId: AgentId | null): string 
   return `${appSessionId}\0${agentId ?? ''}`;
 }
 // P5 O7 M8: a follow as the log names it: its app session and its agent, or `session` for the session's own.
-// IX-35's restart count, kept per transcript: a follow's key and the engine transcript bound to it, so a `/clear` that
-// binds the same app session to another transcript starts that one's count over
+// What IX-18 and IX-35 keep per transcript: a follow's key and the engine transcript bound to it, so a `/clear` that
+// binds the same app session to another transcript starts that one with no fault, fallback or restart count
 const transcriptKey = (key: string, sessionId: SessionId): string => `${key}\0${sessionId}`;
 const followName = (entry: FollowEntry): string => `${entry.follow.appSessionId}/${entry.agentId ?? 'session'}`;
 
