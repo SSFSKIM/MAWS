@@ -55,7 +55,7 @@ Executor's account of Stage 2 of `docs/doperpowers/specs/2026-12-12-transcript-i
 
 ## Status
 
-*(Placeholder until the fixed head's `e2e:load-diag`, the A/B/A and the author's xhigh panel land.)* Product code is at `9fdc429b6`; the commits after it are docs only. The author's cross-model xhigh panel ran on `99da83cfb..c70126834`.
+Ready to land, pending the self-hosted leftovers at `fbd65f8aa` *(placeholder)*. Product code is at `fbd65f8aa`; the commits after it are docs only. The author's cross-model xhigh panel ran on `99da83cfb..c70126834`; its fix wave and the two review rounds after it closed by the stopping rule. On the measured lane: the A/B/A at `9fdc429b6` reads `same` on all 57 rows and stands for `fbd65f8aa` under R10 (met); IX-31 is met at 1.354 under the relaxed bar of 1.5.
 
 ## Milestones
 
@@ -64,13 +64,14 @@ Executor's account of Stage 2 of `docs/doperpowers/specs/2026-12-12-transcript-i
 | M4's entry | `36db62b13` (acceptance 9, failing first), U-5's reading, `50104df70` | The author ruled IX-27, IX-28 and IX-29 | class 1a RED at `2cdac870c` (TS2339 in the U-5 figures test, run 49437970409); fixed at `50104df70` |
 | M4a | `30cbeefab..e5928a8d8` | opus task-reviewer: 2 Important (a stale second sleep split a wake from its owed calls; a rejected first wake stat lost its retry), fixed at `e5928a8d8`; 1 Minor to the tracker; the author read it and accepted | class 1a and desk-web GREEN at `e5928a8d8` (run 49440922020, tested tree its own) |
 | M4 | `ee7a16dcf..7dcefd152`, master merged at `4ac0cbe2d`; waves `a0cb6801b`, `cfdad2a1f`, `7dcefd152` | Round 1: 5 Important, 2 Minor (wave 1). Round 2: 4 Important (wave 2). Round 3: 2 Important (wave 3). Final diff-only review approved; variants to the tracker by the stopping rule | class 1a and desk-web GREEN 49449577695 (`2bd45b68e`), 49456710328 (`4ac0cbe2d`), 49462755839 (`cfdad2a1f`), 49467406630 (`f82df4089`); hosted load-counts (A13) 49456753862 (39 checks, 0 diff), 49462801810 (41/0), 49467347397 (42/0, the disk session's reads `match`), each red only on the known `status.out.unchanged` row |
-| M5 | Event arm `efa5a2da9`, profile `5dbe71619`; IX-31's field `dbe88d107`, `3349dcc5e`; IX-31's measure `1a0f09567` and the master port `8b5c20821`; §5's retry bound `6501037ab`, `ca647d041`; the keep switch `a16b90ddd`; the tail pin `9fdc429b6` | IX-31's field step: 1 Critical (the disk tab would not open), fixed at `3349dcc5e`, re-review approved. §5's bound: medium review, 2 Important (1 fixed at `ca647d041`, 1 dismissed), 1 Nit fixed. Tail pin: medium review, 1 Important and 1 Nit, both dismissed. Branch: the author's xhigh panel *(placeholder)* | unit:darwin 49468790720 (history on/off 1.304 median; B-16 0.998), 49469120789 (event arm 1.688), 49471856764 (profile); acceptance 10's hosted class-1 set at `f82df4089` 49468847183 (50 green, 8 skipped, 0 failed); class 1a and desk-web 49474875951 (`3349dcc5e`), 49529970200 (`ca647d041`), 49529397175 (master port), 49557183179 (`9fdc429b6`); hosted load-counts 49474927710, 49529398670 (the page recorder's first live run), 49557181597 (`9fdc429b6`: 38 checks, 0 diff), each red only on the known row. Measured lane: run 1 at `ca647d041` and run 2 at `8b5c20821` green; at `9fdc429b6` *(placeholder)* |
+| M5 | Event arm `efa5a2da9`, profile `5dbe71619`; IX-31's field `dbe88d107`, `3349dcc5e`; IX-31's measure `1a0f09567` and the master port `8b5c20821`; §5's retry bound `6501037ab`, `ca647d041`; the keep switch `a16b90ddd`; the tail pin `9fdc429b6` | IX-31's field step: 1 Critical (the disk tab would not open), fixed at `3349dcc5e`, re-review approved. §5's bound: medium review, 2 Important (1 fixed at `ca647d041`, 1 dismissed), 1 Nit fixed. Tail pin: medium review, 1 Important and 1 Nit, both dismissed. Branch: the author's cross-model xhigh panel on `99da83cfb..c70126834`, 23 findings: IX-35 ruled for the first-window interleavings; 1 Critical and 20 Important fixed in one wave (`8e313c997..b0dda1bb0`, two lanes), 1 to the tracker. The wave's high review: 5 Important, 2 fixed (holes in IX-35 (a)), 3 variants to the tracker; the last diff-only review (medium) found nothing | unit:darwin 49468790720 (history on/off 1.304 median; B-16 0.998), 49469120789 (event arm 1.688), 49471856764 (profile); acceptance 10's hosted class-1 set at `f82df4089` 49468847183 (50 green, 8 skipped, 0 failed); class 1a and desk-web 49474875951 (`3349dcc5e`), 49529970200 (`ca647d041`), 49529397175 (master port), 49557183179 (`9fdc429b6`); hosted load-counts 49474927710, 49529398670 (the page recorder's first live run), 49557181597 (`9fdc429b6`: 38 checks, 0 diff), each red only on the known row. Measured lane, all green: run 1 at `ca647d041`, run 2 at `8b5c20821`; `e2e:load-diag` at `9fdc429b6` (the launch regression fixed) and the A/B/A there (57 rows `same`); `e2e:load-diag` at `fbd65f8aa` (R10 met) and at the port `d28b70101` (IX-31 met, 1.354). At `fbd65f8aa`: class 1a and desk-web 49823212928; hosted load-counts 49823228377 (41 checks, 0 diff); the port `d28b70101` class 1a and desk-web 49806158880 |
 
 ## Decisions and spec revisions
 
 - IX-27 to IX-29 at M4's entry; B-14 amended (acceptance 7's one exception); IX-30 and its two amendments (the `jsonFloor` charge, the per-follow bound) during M4; §5's failed first-window retry with two exits, and its bound (2026-12-15).
 - IX-31 three times: no product change, decided by attribution; then head against master, like for like (the within-head confirmation dropped, since delivery is common to both builds); then the event-follow bar relaxed to 1.5 with the profile's attribution.
-- IX-32 (the tail-first window placed from a pin), IX-33 (32 MiB kept, pending the measured refusals), IX-34 (the A/B/A at the fixed head, and the signals that hold it). S-20.
+- IX-32 (the tail-first window placed from a pin; its bar lowered to one read inside the head start), IX-33 (32 MiB kept; no refusals measured), IX-34 (the A/B/A at the fixed head, and the signals that hold it), IX-35 (the first window as one queue step; exceptional exits restart, bounded). S-20, S-21.
+- IX-31 once more: a run with a restarted open gives no verdict.
 
 ## Escalations and messages to the spec's author
 
@@ -79,6 +80,8 @@ Executor's account of Stage 2 of `docs/doperpowers/specs/2026-12-12-transcript-i
 - The event arm missed U-2's 1.25 (1.688). The executor profiled it before changing product code; the author ruled IX-31.
 - The hang (2026-12-15): the measured lane's machine was switched off by its owner during the `f82df4089` load-diag. A read-only pass for runaways found one real growth path (sends held behind a first window that stays unreadable), which the author had fixed (§5's bound).
 - Run 1's two launch-time regressions (`newestWindowReads`, `firstReadThrough`) went to the author with their diagnosis before any product change. The author ruled fix (1) (IX-32), the keep switch and its Actions condition, IX-33 and IX-34.
+- The panel's triage and IX-35 came from the author; IX-35's checkpoint (both invariants held; the deadline and the overflow kept on IX-18's read-again) and the restart bound went back and forth before the rest of the wave.
+- The fix head's `firstReadThrough` and Q moved; I first read it as the wave's regression and the author agreed to a fix, but the kept lines placed it in a launch race both builds share (S-21), and the author withdrew the fix.
 
 ## Environment friction
 
@@ -88,10 +91,12 @@ Executor's account of Stage 2 of `docs/doperpowers/specs/2026-12-12-transcript-i
 - Run 1's probe lines were removed with its scene root before collection; the keep switch (`a16b90ddd`) fixes that for later runs.
 - My `git commit --amend` once landed on an executor's commit made in between in the shared worktree; I split the two back apart with their contents unchanged. Later commits in the shared worktree were checked with `git log -1` first.
 - This laptop's load average ran from 37 to 120 during the unit reproductions, so they are read as ratios.
+- I ran the panel's fix wave in two parallel lanes, and each ran the node project's whole typecheck; the two runs (about 5.5 and 3.3 GB) were the largest consumers when this machine ran out of memory. From then on one worker ran at a time, with one local typecheck at most and the whole-project check on CI.
+- Local `tsc` in the worktrees reports missing `org-protocol` exports in files Stage 2 does not touch: the symlinked `node_modules` resolves that package to the main checkout's build. CI's static gate is green.
+- My edit closing two tracker rows put the note outside the last cell, and the docs gate failed at `635400e3d`; fixed at `653f84d96`.
 
 ## Residue
 
 - For SSFSKIM/MAWS#951 (the author registers it at landing): the event follow's and the tail's first-read cost over master (the tail's newest-window read 110.6 ms against master's 40.4 at `9fdc429b6`, its index encode). That is the encoder, the pin's per-event `jsonFloor` and `record` during the read, and GC; beside that micro-tuning, the structural route is a stored index, so that a cold open after the first skips the parse.
 - For #951, with the item above (the author registers it at landing): keep the event follow's index across a resume, turning the `Follow` quiet at the unfollow instead of dropping it, so a resumed session's launch read is not discarded partway and read again (S-21).
 - On the same ticket, as a measurement note: make the load scene order a resume's unfollow and the seam's ask in a fixed order, so `firstReadThrough` and Q stop swinging with S-21's race; the next measured comparison needs it.
-- *(Placeholder for further residue from the measured runs.)*
