@@ -714,6 +714,45 @@ describe("a tail-first read's window from its pin", () => {
     expect(counts()['fs.index.pin.refused']?.n).toBeGreaterThan(3);
   }, 30_000); // every start of the file: seconds of work, more under a loaded machine
 
+  // the panel's scalpel-4#2: the tail's window read back from its rows reads the window's and nothing older, so a cron
+  // entry inside the rung, before the window, that cannot be read back keeps no tail from being answered
+  it('a refused pin reads back the window\'s rows only: an older cron row that cannot be read keeps nothing from it', async () => {
+    const lines = longTranscript(900, { cronAt: 880 });
+    const bytes = Buffer.from(`${lines.join('\n')}\n`);
+    const cronLine = lines.findIndex((line) => line.includes('nightly check'));
+    const offsetOf = (n: number) => lines.slice(0, n).reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
+    const [cronStart, cronEnd] = [offsetOf(cronLine), offsetOf(cronLine + 1)];
+    const startAt = offsetOf(cronLine - 40); // the rung reaches back past the cron entry
+    const session = sessionOf(bytes);
+    const options = { appSessionId: 'app-tail' as AppSessionId, sessionId: session, agent: null, emit: () => true, window: LONG_WINDOW, startAt, quiet: true } as const;
+    const oracle = oracleFollow({ ...options, reader: new MemoryFileReader(bytes) });
+    await oracle.started;
+    const theirs = await oracle.tailWindow();
+    oracle.stop();
+    expect(theirs).not.toBeNull();
+    expect(theirs!.events.some((event) => JSON.stringify(event).includes('nightly check'))).toBe(false); // the cron entry is before the window
+    const inner = new MemoryFileReader(bytes);
+    let refuse = false;
+    const reader: FileReader = {
+      get path() {
+        return inner.path;
+      },
+      stat: () => inner.stat(),
+      read: async (offset, length) => {
+        if (refuse && offset < cronEnd && offset + length > cronStart) throw new Error('the cron row cannot be read');
+        return inner.read(offset, length);
+      },
+    };
+    const follow = new QuietFollow({ ...options, reader, index: true, pins: new PinBudget(0) });
+    try {
+      await follow.started;
+      refuse = true;
+      expect(JSON.stringify(await follow.tailWindow())).toBe(JSON.stringify(theirs));
+    } finally {
+      follow.stop();
+    }
+  });
+
   it('a stop mid-read gives the pin back', async () => {
     let opened = () => {};
     const gate = { wait: new Promise<void>((resolve) => (opened = resolve)), open: () => opened() };

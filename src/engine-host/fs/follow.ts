@@ -929,7 +929,9 @@ export class Follow {
       if (!this.tailHolds(indexed.fields(), pinned.start)) return null;
       return { events: pinned.events, complete: false, ...(pinned.start > 0 && pinned.events.length > 0 && { earlier: pinned.events[0]!.id }), provisional: true };
     }
-    const page = await this.answering(indexed, () => indexed.answer({}, count, false));
+    // read back from its rows: the window's alone, as the pin's is placed; no cron history, which the tail does not send
+    // and whose older rows would only be one more read to fail (the panel's scalpel-4#2)
+    const page = await this.answering(indexed, () => indexed.window(count, undefined, false));
     if (page === NOT_READY || this.stopped || this.indexed !== indexed) return null;
     if (!this.tailHolds(indexed.fields(), count - page.events.length)) return null;
     return { events: page.events, complete: false, ...(page.earlier !== undefined && { earlier: page.earlier }), provisional: true };

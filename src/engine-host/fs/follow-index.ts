@@ -236,9 +236,12 @@ export class FollowIndex {
     return { start, events, lost };
   }
 
-  /** The newest window over the first `count` occurrences read from its rows (the cache first), with no cron history. */
-  window(count: number, stats?: ReadStats): Promise<HistoryPage | NotReady> {
-    return this.pagesOf().answer({}, count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete: true, backfilled: true, crons: false }, stats);
+  /**
+   * The newest window over the first `count` occurrences read from its rows (the cache first), with no cron history;
+   * `complete` false for a read that began inside the file (a tail-first read's).
+   */
+  window(count: number, stats?: ReadStats, complete = true): Promise<HistoryPage | NotReady> {
+    return this.pagesOf().answer({}, count, { budget: this.follow.budget, sessionId: this.follow.sessionId, complete, backfilled: true, crons: false }, stats);
   }
 
   private pinnedAt(p: number): SessionEvent | undefined {
