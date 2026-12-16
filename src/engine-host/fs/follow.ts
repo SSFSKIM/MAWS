@@ -786,18 +786,27 @@ export class Follow {
     if (!this.backfilled) return null;
     const logged = this.logged;
     if (info) info.from = logged !== null ? 'log' : 'index'; // a seam reads no row: placed over the log, or the index alone
+    // the launch journal sampled again after any wait, the seam placed over both samples: a journal is the launch's first
+    // page and its rolling ring, so a message the first held may have rolled out of the second (the confirming review's
+    // R5), and a message the launch streamed while the wait brought it onto disk is in the second only
+    const sampleAgain = async (): Promise<boolean> => {
+      if (again === undefined) return true;
+      const now = await again();
+      if (now === null) return false;
+      journal = [...new Set([...journal, ...now])];
+      return true;
+    };
     if (!this.seamEarly(journal)) {
       if (info) info.waited = true;
       if (!(await this.awake())) return SEAM_READING;
-      if (again !== undefined) {
-        const now = await again();
-        if (now === null) return null;
-        // both samples: a journal is the launch's first page and its rolling ring, so a message the first held may have
-        // rolled out of the second (the confirming review's R5)
-        journal = [...new Set([...journal, ...now])];
-      }
+      if (!(await sampleAgain())) return null;
     }
-    if ((logged === null || this.shadow !== null) && this.follower.reloading) await this.reloadEnded(performance.now() + SNAPSHOT_WAIT_MS);
+    // a reload under way: waited out, and the journal sampled after it (the panel's scalpel-3#1); the index places the
+    // seam only once the reload is through (`seam`: not ready while one runs)
+    if ((logged === null || this.shadow !== null) && this.follower.reloading) {
+      await this.reloadEnded(performance.now() + SNAPSHOT_WAIT_MS);
+      if (!(await sampleAgain())) return null;
+    }
     if (logged === null) {
       const indexed = this.indexed;
       if (indexed === null) return SEAM_READING;

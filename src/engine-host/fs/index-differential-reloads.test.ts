@@ -370,6 +370,33 @@ withAndWithoutCache('a file that broke the append-only assumption is reloaded, n
     follow.stop();
   });
 
+  // the panel's scalpel-3#1: the launch journal is sampled again once a reload a seam waited out is through, and the seam
+  // placed over both samples against the rows it brought; a first message the launch streamed while the reload brought it
+  // onto disk is then the seam's, never history again
+  it('a seam that waits out a reload places itself over the journal sampled after it', async () => {
+    const turns = (n: number) => Buffer.from(`${longTranscript(n).join('\n')}\n`);
+    const reader = new TestReader(turns(6));
+    const follow = new Follow({ appSessionId: 'app-seam' as AppSessionId, agent: null, emit: () => true, quiet: true, index: true, reader, sessionId: LONG_SESSION, window: LONG_WINDOW });
+    try {
+      await follow.started;
+      reader.hold();
+      reader.inner.replace(turns(7)); // the launch's first message, u7, written as the file is replaced
+      const reloading = follow.poke();
+      await until(() => follow.state === 'reloading' && reader.waiting > 0);
+      let sampled = 0;
+      const seam = follow.seamCursor([], undefined, async () => ((sampled += 1), ['u7' as MessageUuid]));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      reader.release();
+      await reloading;
+      const placed = await seam;
+      expect(sampled).toBe(1);
+      expect(placed).toBe(await follow.seamCursor(['u7' as MessageUuid]));
+      expect(placed).not.toBe(await follow.seamCursor([])); // u7 left out of history
+    } finally {
+      follow.stop();
+    }
+  });
+
   // the panel's scalpel-1#1: a record that rejoins the chain is re-read by its range and checked as a page's row is (B-8),
   // its length and fingerprint as well as its uuid; one rewritten in place under its uuid since it was read takes the
   // interrupted path, and the reload delivers it from the fresh read, so nothing is encoded against another line's row
