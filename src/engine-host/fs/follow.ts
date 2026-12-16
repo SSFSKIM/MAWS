@@ -398,8 +398,12 @@ export class Follow {
     let told = false;
     for (;;) {
       const stats: ReadStats = { bytesRead: 0 };
-      const outcome = await this.follower.onQueue(async (): Promise<'gone' | 'retry' | 'absent' | 'sent'> => {
+      const outcome = await this.follower.onQueue(async (): Promise<'gone' | 'retry' | 'absent' | 'lost' | 'sent'> => {
         if (!waiting()) return 'gone';
+        // asked on every attempt: a reload since the last (a row rewritten under its uuid while the window was read back)
+        // may have lost an occurrence below the cut, which the pin no longer holds and no row reads back; the window read
+        // now would leave it out, so the follow starts afresh rather than send a partial window (the high-rung review)
+        if (lostBelow(indexed, cut)) return 'lost';
         const page = await this.answering(indexed, () => indexed.window(cut, stats));
         if (!waiting()) return 'gone';
         if (page === NOT_READY) return 'retry';
@@ -414,8 +418,8 @@ export class Follow {
         return 'sent';
       });
       if (outcome === 'gone' || outcome === 'sent') return;
-      if (outcome === 'absent') {
-        this.restartWindow(indexed, 'absent');
+      if (outcome === 'absent' || outcome === 'lost') {
+        this.restartWindow(indexed, outcome);
         return;
       }
       const failed = stats.failedAt;
@@ -1052,6 +1056,14 @@ export class Follow {
     this.logged?.clear();
   }
 }
+
+// Whether an occurrence below `count` is lost (a first window placed over them cannot be read back whole)
+const lostBelow = (indexed: FollowIndex, count: number): boolean => {
+  const index = indexed.index;
+  if (index.lost === 0) return false;
+  for (let p = 0; p < count; p++) if (index.lostAt(p)) return true;
+  return false;
+};
 
 // A delivery's events in `session.eventBatch`'s bounds
 function batches(events: readonly SessionEvent[]): SessionEvent[][] {

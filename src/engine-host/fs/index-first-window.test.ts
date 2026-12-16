@@ -335,6 +335,32 @@ describe('IX-35: the first window, one step or a fresh follow', () => {
     }
   });
 
+  // the high-rung review: a recent row rewritten under its uuid while the window is read back fails its check; the reload
+  // that reconciles marks the first delivery lost and delivers nothing for it (its uuid was emitted), so a window read
+  // after it would leave out what the oracle sends. Each attempt asks again, and the follow starts afresh
+  it('(b) an occurrence lost while the window is read back: nothing sent, followed afresh, never a partial window', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const counts = collectCounts();
+    const restart = vi.fn();
+    let rewritten = false;
+    const changed = Buffer.from(WITH_CRON.toString('utf8').replace('reply 61 ', 'REPLY 61 '));
+    expect(changed.equals(WITH_CRON)).toBe(false);
+    const reader: PlannedReader = new PlannedReader(WITH_CRON, { hold: readBacks(() => (rewritten ? undefined : ((rewritten = true), reader.inner.rewrite(changed), undefined))) });
+    const { subject, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onRestart: restart });
+    try {
+      await subject.started;
+      await expect.poll(() => restart.mock.calls.length + followingAt(ours) + 1, { timeout: 3_000, interval: 5 }).toBeGreaterThan(0); // either end
+      expect(rewritten).toBe(true);
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(followingAt(ours)).toBe(-1);
+      expect(batchesBefore(ours, ours.length)).toBe(0);
+      expect(counts()['fs.index.window.lost']?.n).toBe(1);
+    } finally {
+      subject.stop();
+      errors.mockRestore();
+    }
+  });
+
   it('(b) a file gone while its window is read, the old bytes read through: nothing sent, followed afresh (scalpel-2#3)', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const counts = collectCounts();
