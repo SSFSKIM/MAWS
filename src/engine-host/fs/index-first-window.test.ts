@@ -14,7 +14,7 @@ import { longTranscript } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { oracleFollow } from '../../../test/support/oracle-follow';
 import type { FileReader } from './chain-follower';
-import { Follow, QuietFollow, type AnswerInfo, type FollowOptions } from './follow';
+import { Follow, QuietFollow, SEAM_READING, type AnswerInfo, type FollowOptions } from './follow';
 import { PinBudget, jsonFloor } from './follow-index';
 import { PageCache } from './page-cache';
 import { readTail } from './tail-first';
@@ -332,6 +332,71 @@ describe('IX-35: the first window, one step or a fresh follow', () => {
       subject.stop();
       errors.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  // the high-rung review: a read that waited out a reload of the first read (its scan interrupted, then read again whole)
+  // finds the backfill through and the first window held behind it, read back from its rows: still not ready, so no
+  // answer goes ahead of the window
+  it('(a) a read that waits out the first read\'s reload: not ready while the window that reload placed is held', async () => {
+    let opened = () => {};
+    const gate = new Promise<void>((resolve) => (opened = resolve));
+    let back = () => {};
+    const readBack = new Promise<void>((resolve) => (back = resolve));
+    let reads = 0;
+    let last = -1;
+    let readingBack = false;
+    // its second page cut short (the scan interrupted), the reload's first read held, and the window's read back after it
+    const reader = new PlannedReader(LARGE, {
+      cuts: [2],
+      hold: (n, offset) => {
+        reads = n;
+        if (n === 3) return gate;
+        if (n > 3 && offset < last) readingBack = true;
+        last = Math.max(last, offset);
+        return readingBack ? readBack : undefined;
+      },
+    });
+    const { subject, ours } = twins(reader, LARGE, BIG_WINDOW, { pins: new PinBudget(0) });
+    try {
+      await until(() => reads >= 3 && subject.state === 'reloading');
+      const asked = subject.snapshot();
+      opened();
+      // answered at once, with nothing read: an answer placed ahead of the window would read rows back, held here
+      const page = await Promise.race([asked, new Promise((resolve) => setTimeout(() => resolve('reading rows ahead of the window'), 1_000))]);
+      expect(followingAt(ours)).toBe(-1); // the window still held when the read was answered
+      expect(page).toMatchObject({ events: [], complete: false });
+      back();
+      await subject.started;
+      await expect.poll(() => followingAt(ours), { timeout: 3_000, interval: 5 }).toBeGreaterThan(0);
+      expect(readingBack).toBe(true); // the window was read back from its rows
+    } finally {
+      opened();
+      back();
+      subject.stop();
+    }
+  });
+
+  // the high-rung review: the history's seam asked of the session's own event follow (historyFollow reuses it) waits for
+  // its first window as an answer does
+  it('(a) a seam asked while the first window is held is still reading', async () => {
+    let back = () => {};
+    const readBack = new Promise<void>((resolve) => (back = resolve));
+    let held = false;
+    const reader = new PlannedReader(WITH_CRON, { hold: readBacks(() => ((held = true), readBack)) });
+    const { subject, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0) });
+    try {
+      await subject.started;
+      await until(() => held);
+      expect(held).toBe(true);
+      expect(followingAt(ours)).toBe(-1);
+      expect(await subject.seamCursor([])).toBe(SEAM_READING);
+      back();
+      await expect.poll(() => followingAt(ours), { timeout: 3_000, interval: 5 }).toBeGreaterThan(0);
+      expect(await subject.seamCursor([])).not.toBe(SEAM_READING);
+    } finally {
+      back();
+      subject.stop();
     }
   });
 

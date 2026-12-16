@@ -750,7 +750,9 @@ export class Follow {
     const stats: ReadStats = { bytesRead: 0 };
     if (this.follower.reloading) await this.reloadEnded(until);
     const indexed = this.indexed;
-    if (indexed === null || !this.backfilled || this.follower.reloading) return notThrough(request.before ?? null);
+    // and again after the wait: the reload waited out may have been the first read's, its window held since (the
+    // high-rung review)
+    if (indexed === null || !this.backfilled || this.follower.reloading || this.held !== null) return notThrough(request.before ?? null);
     const count = indexed.index.occurrences;
     const complete = this.phase === 'following';
     // the reading the cut is placed against, and its one retry (§6), shared by every ask of this answer below
@@ -758,7 +760,7 @@ export class Follow {
     const priming = indexed.primingFor(request, count, reading.epoch);
     if (priming !== null) await this.primed(indexed, priming);
     for (;;) {
-      if (this.stopped || this.indexed !== indexed) return notThrough(request.before ?? null);
+      if (this.stopped || this.indexed !== indexed || this.held !== null) return notThrough(request.before ?? null);
       let refused = false;
       const page = await this.answering(indexed, () => indexed.answer(request, count, complete, stats, reading), () => (refused = true));
       // a follow stopped meanwhile (a rebind, a release, an unfollow), or whose index was let go, holds none of what was
@@ -860,7 +862,8 @@ export class Follow {
     }
     if (logged === null) {
       const indexed = this.indexed;
-      if (indexed === null) return SEAM_READING;
+      // an event follow the history reuses places no seam ahead of its first window (IX-35 (a); the high-rung review)
+      if (indexed === null || this.held !== null) return SEAM_READING;
       const seam = await this.answering(indexed, () => indexed.seam(journal, indexed.index.occurrences));
       return seam === NOT_READY ? SEAM_READING : seam;
     }
