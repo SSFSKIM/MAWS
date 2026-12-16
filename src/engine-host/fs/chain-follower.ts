@@ -914,7 +914,9 @@ export class ChainFollower {
   invalidate(epoch: number): Promise<void> {
     if (this.stopped || epoch !== this.reloads) return Promise.resolve();
     this.owedReload = { epoch, cause: 'changed' };
-    return this.resting === 'dormant' ? Promise.resolve() : this.drained();
+    if (this.resting === 'dormant') return Promise.resolve();
+    this.told.push({ t: 'look' }); // in its place among the holder calls told (the panel's scalpel-1#1)
+    return this.drained();
   }
 
   /**
@@ -966,8 +968,9 @@ export class ChainFollower {
   }
 
   // IX-29, the one owner of the follower's syncs: takes what was told before the first sleep asked, and does nothing
-  // while dormant but let pokes go (B-10; holder changes and a reload stay owed). Otherwise one sync (a poke, a wake, or a
-  // reload owed for this reading), then each holder call in the order told, never merged (IX-14); the agent listing is
+  // while dormant but let pokes go (B-10; holder changes and a reload stay owed). Otherwise what was told, in its order: a
+  // run of pokes (and of reloads owed, `invalidate`) one sync, each holder call in its place, never merged (IX-14); a wake
+  // syncs first, and a reload owed before the drain and made by no step is made last; the agent listing is
   // caught up before any of them maps a row while the follow has slept since it last was (`catchUp`). Its outcome is the
   // last look at the file's (`wakeReport`), which a wake reports and is ready by. Then the sleep, which stays told (so
   // `sleeping`, and no second one is asked) until it is settled here.
@@ -982,8 +985,15 @@ export class ChainFollower {
     const sleep = end === -1 ? null : (this.told[0] as Extract<Told, { t: 'sleep' }>);
     const wake = this.wakeAsked;
     this.wakeAsked = null;
-    const calls = taken.flatMap((item) => (item.t === 'call' ? [item.call] : []));
-    const look = wake !== null || this.reloadDue() || taken.some((item) => item.t === 'look');
+    // the steps in the order told, a run of looks one sync (the panel's scalpel-1#1: an awake holder call is made in its
+    // place, so a reload owed after it is told does not replace the reading the call reconciles; a re-fold's own reload
+    // then discharges it, the epoch having moved). A wake's drain syncs first: the debt a dormant follow owes
+    const steps: Array<'look' | OwedCall> = wake !== null ? ['look'] : [];
+    const owed = this.reloadDue(); // owed before this drain began (one owed during it is told, and is the next drain's)
+    for (const item of taken) {
+      if (item.t === 'call') steps.push(item.call);
+      else if (item.t === 'look' && steps.at(-1) !== 'look') steps.push('look');
+    }
     const reloadsBefore = this.reloadCauses.length;
     const bytesBefore = this.bytesRead;
     let outcome: SyncOutcome = 'complete';
@@ -993,11 +1003,13 @@ export class ChainFollower {
     try {
       // a wake's sync delivers a page at a time: what was appended while dormant may be a long backlog, delivered as the
       // first read delivers it, so its events and parses are never all held at once
-      if (look) outcome = await this.syncHere(wake !== null);
-      for (const call of calls) {
+      for (const [i, step] of steps.entries()) {
         if (this.stopped) break;
-        outcome = call === 'refold' ? await this.refoldHere() : await this.syncHere(false);
+        outcome = step === 'look' ? await this.syncHere(wake !== null && i === 0) : step === 'refold' ? await this.refoldHere() : await this.syncHere(false);
       }
+      // a reload owed before this drain for the reading held now and not made by a step above (owed by an earlier drain,
+      // or told after a sleep this drain ends at): made now, while the follow is awake
+      if (owed && !this.stopped && this.reloadDue()) outcome = await this.syncHere(false);
     } finally {
       this.wakeDrain = false;
       this.retryStat = false;
