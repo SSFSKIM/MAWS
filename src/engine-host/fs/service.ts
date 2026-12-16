@@ -1323,6 +1323,9 @@ export class FsService {
       onRestart: () => this.followAfresh(key, follow),
       ...(this.restarts.has(transcript) && { afresh: true }),
       onWindowSent: () => this.restarts.delete(transcript),
+      // the agent listing a drain waits on before it maps rows after a sleep, or for a reload a page's failed check asked
+      // for, awake or not (IX-29; the panel's sweep#5)
+      prepareWake: () => this.agentsCaughtUp(sessionId),
     };
     const tag = sessionTag(appSessionId);
     const role = agent !== null ? 'agent' : quiet ? 'history' : 'events';
@@ -1335,7 +1338,6 @@ export class FsService {
         ? new QuietFollow({
             ...options,
             ...indexed,
-            prepareWake: () => this.agentsCaughtUp(sessionId),
             onWake: (wake) => {
               this.armFollowStat();
               this.noteWake(tag, role, Date.now() - wake.ms, wake.ms, wake.kind, wake.cause, wake.bytesRead);

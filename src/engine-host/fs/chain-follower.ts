@@ -914,6 +914,11 @@ export class ChainFollower {
   invalidate(epoch: number): Promise<void> {
     if (this.stopped || epoch !== this.reloads) return Promise.resolve();
     this.owedReload = { epoch, cause: 'changed' };
+    // the reload maps the file's rows again, a child's `Agent` result among them: the agent listing is caught up first,
+    // awake or not, as after a sleep (the panel's sweep#5); a drain under way that caught it up already does not settle
+    // it for this reload
+    this.listingOwed = true;
+    this.listingCaughtUp = false;
     if (this.resting === 'dormant') return Promise.resolve();
     this.told.push({ t: 'look' }); // in its place among the holder calls told (the panel's scalpel-1#1)
     return this.drained();

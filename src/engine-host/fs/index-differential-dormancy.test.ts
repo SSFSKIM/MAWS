@@ -425,6 +425,35 @@ withAndWithoutCache('dormancy (the differential suite, M2)', () => {
     expect(result.diffs).toBe(0);
   });
 
+  // the panel's sweep#5: an awake follow too. A page whose check fails asks for a reload, which maps the file's rows
+  // again, a child's `Agent` result among them: it waits on the agent listing first, as a wake's reload does, so the
+  // child's meta is there when the mapping looks it up
+  it('a page check that fails while the follow is awake: the reload it asks for waits on the agent listing first', async () => {
+    let listing: (() => void) | null = null;
+    let prepared = 0;
+    const result = await compared(async () => {
+      const { reader, follow } = await startOn(head(20), {
+        cache: undefined,
+        prepareWake: () => {
+          prepared += 1;
+          return new Promise<void>((resolve) => (listing = resolve));
+        },
+      });
+      const epoch = () => (follow as unknown as { follower: { epoch: number } }).follower.epoch;
+      expect(follow.rest).toBe('awake');
+      reader.inner.rewrite(Buffer.from(head(20).toString('utf8').replaceAll('reply ', 'Reply '))); // every row changed, in place
+      expect(await follow.indexSnapshot({ before: follow.log[Math.floor(follow.log.length / 2)]!.id })).toBeNull(); // its check failed
+      await until(() => prepared > 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(epoch()).toBe(0); // the reload waits on the listing
+      listing!();
+      await until(() => epoch() === 1);
+      await walkAnswers(follow, { cursors: 20, pages: 10 });
+      follow.stop();
+    });
+    expect(result.diffs).toBe(0);
+  });
+
   // M4a (IX-29), closing wave C's tracker row on a final absent drain: the outcome is the last look at the file's, so a wake
   // that reloaded a replaced file and then, at an owed call's stat, found no file is `absent`, not a ready rebuild
   it('a wake that reloads a replaced file and then finds no file at an owed call is absent, not a rebuild', async () => {

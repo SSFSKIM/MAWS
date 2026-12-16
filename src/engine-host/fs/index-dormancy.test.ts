@@ -764,6 +764,16 @@ describe('a history follow at rest (the transcript index, M2)', () => {
     });
   });
 
+  // the panel's sweep#5: the session's own event follow is given the agent listing too, which a reload a page's failed
+  // check asks for waits on (chain-follower.ts `invalidate`)
+  it('the session\'s own event follow waits on the agent listing, as a history follow does', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(6));
+    const fs = await start();
+    await fs.eventsSnapshot(APP, null);
+    const own = follows(fs).get(`${APP}\0`)!.follow as unknown as { options: { prepareWake?: () => Promise<void> | null } };
+    expect(own.options.prepareWake).toBeTypeOf('function');
+  });
+
   // the panel's gap-sweep#3: what IX-18 keeps (a fault, the fallback) is the transcript's, not the app session's: a `/clear`
   // that binds the same app session to another transcript follows that one with its index
   describe('IX-18 keyed by transcript', () => {

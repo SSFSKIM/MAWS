@@ -128,8 +128,8 @@ export interface FollowOptions {
   // IX-30: the budget the first windows' pins share (follow-index.ts); absent, one of its own with no bound
   pins?: PinBudget;
   // M2, a released history follow's wake (Design §6): what each wake did; and the agent listing caught up, which a drain
-  // waits on before it maps a row while the follow has slept since the listing was last caught up (IX-29; null: nothing
-  // to wait for)
+  // waits on before it maps a row while the follow has slept since the listing was last caught up (IX-29), or for a reload
+  // a page's failed check asked for (the panel's sweep#5; null: nothing to wait for)
   onWake?: (report: WakeReport & { ms: number }) => void;
   prepareWake?: () => Promise<void> | null;
   // M2 (§10): a reload outside a wake, with its cause, so the diagnostics name it a rebuild (a wake's names its own)
