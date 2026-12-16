@@ -2,7 +2,7 @@
 // from `session.eventBatch`, the snapshot from `session.events`, or `fs.agentEvents` for a child), the default
 // `loadSpill` over `fs.readSpill`, and the receipt's rewind interface over `session.rewindFiles`.
 import type { SessionEvent } from '@shared/graph/events';
-import { FOLLOW_RELEASED } from '@shared/graph/history-window';
+import { FOLLOW_RECOVERED, FOLLOW_RELEASED } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, TaskId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, EventName, EventPayload, EventSource, MawsBridge } from '@shared/ipc/schema';
 import { act, render } from '@testing-library/react';
@@ -1772,6 +1772,32 @@ describe('child source provenance', () => {
     expect(fake.calls).toHaveLength(2); // following again at once would only be released again
     fake.emit('session.changed', { record: { appId: APP, holder: { kind: 'terminal', pid: 7 } }, cause: 'live', revision: 1 } as never);
     await flush();
+    answer(fake, 'session.events', history);
+    await flush();
+    answer(fake, 'fs.agentEvents', { events: disk, complete: true });
+    await vi.waitFor(() => expect([...useTranscriptStore.getState().entries[CHILD_KEY].state.seen]).toEqual(disk.map((e) => e.id)));
+    expect(useTranscriptStore.getState().entries[CHILD_KEY].phase).toBe('live');
+    useTranscriptStore.getState().detach(CHILD_KEY);
+  });
+
+  // the panel's gap-sweep#2: a child's follow the host read again after its index failed (on an append of the child's
+  // alone) is followed again by the host, and nothing on the parent's record may change to say so: the child is read again
+  // at once, as a rebuild, its rows kept meanwhile
+  it('a follow read again is read again at once: the child refreshed with no change of its session\'s record', async () => {
+    const { parent, child } = live();
+    const disk = onDisk(child);
+    const fake = fakeClient();
+    const history = { events: parent.map((e) => ({ ...e, seq: null })), lastSeq: 0, complete: true };
+    const hydrated = useTranscriptStore.getState().attach(CHILD_KEY, childSource(fake), { agentId: AGENT });
+    answer(fake, 'session.events', history);
+    await flush();
+    answer(fake, 'fs.agentEvents', { events: disk.slice(0, 2), complete: true });
+    await hydrated;
+    const rows = useTranscriptStore.getState().entries[CHILD_KEY].rows.length;
+    fake.emit('fs.followState', { ...followState('stopped'), message: FOLLOW_RECOVERED });
+    await flush();
+    expect(fake.calls.length).toBeGreaterThan(2); // read again now, with no `session.changed`
+    expect(useTranscriptStore.getState().entries[CHILD_KEY].rows.length).toBe(rows); // a rebuild, staged: no reset
     answer(fake, 'session.events', history);
     await flush();
     answer(fake, 'fs.agentEvents', { events: disk, complete: true });

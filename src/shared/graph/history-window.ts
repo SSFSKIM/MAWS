@@ -59,6 +59,12 @@ export const HISTORY_WINDOW_BUDGET: WindowBudget = { soft: HISTORY_WINDOW_BYTES,
 // stop (a resume handing the session to its live stream, an unbind) carries no message.
 export const FOLLOW_RELEASED = 'released: the session left every client\'s interest';
 
+// The message of the `stopped` a follow reports when the engine host stopped it to read it again (its transcript index
+// failed, IX-18, or its first window could not be sent, IX-35 (b)): unlike a release, the host follows again, so a source
+// still attached reads its history again at once (the panel's gap-sweep#2: a child's next append may come with no sign
+// on its session's record to wait for).
+export const FOLLOW_RECOVERED = 'recovered: the follow is read again';
+
 // Where a page stands to a message a jump looks for (`seek` on a `before` read; the long-transcript window's jumps into
 // history): the message is on this page; on an earlier one, with `behind` events between it and this page's first; at or
 // after the cursor (`newer`: in what the reader already holds, or arriving); or in none of the history (`absent`: a

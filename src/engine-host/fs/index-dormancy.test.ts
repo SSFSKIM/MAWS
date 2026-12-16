@@ -9,6 +9,7 @@ import { chmod, mkdir, readdir, rename, stat as statOf } from 'node:fs/promises'
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { FOLLOW_RECOVERED } from '@shared/graph/history-window';
 import { holdProbe, probing, readProbe } from '@shared/perf/counters';
 import { longTranscript, LONG_DIR as DIR, LONG_SESSION as SESSION } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
@@ -839,7 +840,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
   // service, through the path any follow takes: a fresh entry (what it kept per follow, its workflow deliveries, started
   // over), its readers told to read again, and no IX-18 count or fallback
   describe('IX-35 (b): an event follow started afresh', () => {
-    it('its owner drops it (FOLLOW_RELEASED) and follows the session again in a fresh entry, no index fault counted', async () => {
+    it('its owner drops it (FOLLOW_RECOVERED, gap-sweep#2) and follows the session again in a fresh entry, no index fault counted', async () => {
       await fixture.addTranscript(DIR, SESSION, longTranscript(6));
       const sent: { name: string; payload: { appSessionId?: string; state?: string; message?: string | null } }[] = [];
       const fs = await start({ emit: (name, payload) => (sent.push({ name, payload: payload as never }), true) });
@@ -852,7 +853,7 @@ describe('a history follow at rest (the transcript index, M2)', () => {
       (before.follow as unknown as { options: { onRestart?: () => void } }).options.onRestart?.();
       await expect.poll(() => own() !== undefined && own() !== before && own()!.follow.backfillDone, { timeout: 3_000, interval: 10 }).toBe(true);
       expect(before.follow.state).toBe('stopped');
-      expect(sent).toContainEqual(expect.objectContaining({ name: 'fs.followState', payload: expect.objectContaining({ appSessionId: APP, state: 'stopped', message: expect.any(String) }) }));
+      expect(sent).toContainEqual(expect.objectContaining({ name: 'fs.followState', payload: expect.objectContaining({ appSessionId: APP, state: 'stopped', message: FOLLOW_RECOVERED }) }));
       expect(own()!.workflows.size).toBe(0); // what the service kept for the follow before, started over
       const reading = readProbe()!;
       expect(reading.counters['fs.index.fallback']).toBeUndefined();

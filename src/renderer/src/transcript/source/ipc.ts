@@ -3,7 +3,7 @@
 // reads a spilled result, `ipcRewind` backs the receipt's Undo, `ipcOpenExternal` opens a markdown link. Each has an
 // `…Over(client)` form so tests drive it with a fake X2 client; the plain forms use the app's validated client.
 import type { SessionEvent } from '@shared/graph/events';
-import { FOLLOW_RELEASED } from '@shared/graph/history-window';
+import { FOLLOW_RECOVERED, FOLLOW_RELEASED } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { CommandName, CommandOutput, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
@@ -707,7 +707,8 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       });
       // A release, not any stop: a resume's handoff to the live stream stops the follow with no message.
       const offReleased = client.on('fs.followState', (state) => {
-        if (state.appSessionId === appSessionId && state.agentId === null && state.state === 'stopped' && state.message === FOLLOW_RELEASED && !subscription.live) stale = true;
+        // a read again (FOLLOW_RECOVERED) as a release: the host follows the session again and says so (IX-27 (b))
+        if (state.appSessionId === appSessionId && state.agentId === null && state.state === 'stopped' && (state.message === FOLLOW_RELEASED || state.message === FOLLOW_RECOVERED) && !subscription.live) stale = true;
       });
       const offLoss = onHostLoss(client, appSessionId, () => subscription.running, (exit) => { // E10
         if (subscription.held) subscription.held.push([exit]);
@@ -1024,6 +1025,17 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
     decide('disk');
     signalReset();
   };
+  // a read again, once for every subscriber told and after the telling (the rebuild subscribes again)
+  let refreshPending = false;
+  const signalRefresh = () => {
+    if (refreshPending) return;
+    refreshPending = true;
+    queueMicrotask(() => {
+      refreshPending = false;
+      stale = false;
+      pager.refresh();
+    });
+  };
   return {
     key: `${appSessionId}:${agentId}`,
     agentId,
@@ -1035,8 +1047,11 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
         // Both resume and the index's live-status handling stop all session followers. The child's stopped event
         // comes after its entry was removed, unlike parent status (which can precede the index's queued unfollow).
         if (state.appSessionId !== appSessionId || state.agentId !== agentId || state.state !== 'stopped' || provenance !== 'disk') return;
-        // A release is no reason to follow again at once, which would only be released again two minutes later.
+        // A release is no reason to follow again at once, which would only be released again two minutes later. A read
+        // again is: the child's history is read again now, as a rebuild, since its next append may come with no change of
+        // its session's record to wait for (the panel's gap-sweep#2)
         if (state.message === FOLLOW_RELEASED) stale = true;
+        else if (state.message === FOLLOW_RECOVERED) signalRefresh();
         else toDisk();
       });
       const offChanged = client.on('session.changed', ({ record }) => {

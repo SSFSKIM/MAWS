@@ -13,7 +13,7 @@ import { open, stat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { SessionEvent } from '@shared/graph/events';
-import { FOLLOW_RELEASED, type WindowBudget } from '@shared/graph/history-window';
+import { FOLLOW_RECOVERED, FOLLOW_RELEASED, type WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import type { ForeignHolder } from '@shared/graph/session';
 import type { HostEmit } from '@shared/host/runtime';
@@ -1020,14 +1020,14 @@ export class FsService {
   }
 
   // A follow stopped and forgotten, its holders' subscriptions with it.
-  private drop(key: string, entry: FollowEntry, reason?: typeof FOLLOW_RELEASED): void {
+  private drop(key: string, entry: FollowEntry, reason?: typeof FOLLOW_RELEASED | typeof FOLLOW_RECOVERED): void {
     this.follows.delete(key);
     for (const off of entry.holds.values()) off();
     entry.holds.clear();
     if (reason === undefined) entry.follow.stop();
     else entry.follow.stop(reason);
     // the host's own stop drops every follow at once: only a drop while it runs is told
-    if (!this.stopped) this.log(`[fs] follow ${followName(entry)}: dropped${reason === undefined ? '' : ' (its session no longer open anywhere)'}`);
+    if (!this.stopped) this.log(`[fs] follow ${followName(entry)}: dropped${reason === undefined ? '' : reason === FOLLOW_RELEASED ? ' (its session no longer open anywhere)' : ' (read again)'}`);
   }
 
   // `fs.unfollow`: stops the follower, and with agentId null every follower of the session (the session's own lifecycle:
@@ -1385,13 +1385,13 @@ export class FsService {
   // follow's read named a rebuild caused by `index-error` once it is through. Amended (2026-12-14): once a follow. A second
   // throw, from the follow that read again, is a fault its input brings every time: the next follow holds no index and
   // answers from its log, logged once and counted, so no page retry reads the transcript again for it.
-  // M4: a follow that sends events is stopped as a release stops one (its readers read again), and the session's own is
+  // M4: a follow that sends events is stopped with FOLLOW_RECOVERED (its readers read again at once), and the session's own is
   // followed again at once, so its first window and `following` go out; an agent's is followed again when its reader asks
   private readAgain(key: string, follow: Follow): void {
     const entry = this.follows.get(key);
     if (entry === undefined || entry.follow !== follow) return;
     const history = entry.quiet && entry.agentId === null;
-    this.drop(key, entry, history ? undefined : FOLLOW_RELEASED);
+    this.drop(key, entry, history ? undefined : FOLLOW_RECOVERED);
     if (this.stopped) return;
     const appSessionId = follow.appSessionId;
     const transcript = transcriptKey(key, entry.sessionId);
@@ -1406,7 +1406,7 @@ export class FsService {
   }
 
   // IX-35 (b): a follow whose first window could not be sent as the oracle sends it (its file gone, an occurrence it needs
-  // lost) is stopped as a release stops one (its readers read again) and started afresh through the same path as any:
+  // lost) is stopped with FOLLOW_RECOVERED (its readers read again at once) and started afresh through the same path as any:
   // a fresh entry, so what is kept per follow (the workflow deliveries already made among it) starts over. The session's
   // own is followed again at once; an agent's when its reader asks. No index fault: IX-18's count and fallback are not
   // touched. Bounded: past WINDOW_RESTARTS_MAX restarts in a row of the same transcript (its file's rows replaced again
@@ -1424,7 +1424,7 @@ export class FsService {
       return;
     }
     const history = entry.quiet && entry.agentId === null;
-    this.drop(key, entry, history ? undefined : FOLLOW_RELEASED);
+    this.drop(key, entry, history ? undefined : FOLLOW_RECOVERED);
     if (this.stopped) return;
     const appSessionId = follow.appSessionId;
     if (entry.agentId === null) this.historyFollow(appSessionId, history).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${errorClass(error)}`));
