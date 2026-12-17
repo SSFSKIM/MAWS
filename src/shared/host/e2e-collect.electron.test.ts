@@ -5,7 +5,7 @@
 // `.collected` rows stand on. Unarmed, the signal reaches nothing and the process lives on. A Mac only: the footprint is
 // macOS's phys_footprint, read as the load scene reads it (test/support/daemon-idle.ts).
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildSync } from 'esbuild';
@@ -58,7 +58,8 @@ describe.skipIf(process.platform !== 'darwin')('the collection trigger on the pi
     const bundle = join(dir, 'entry.cjs');
     buildSync({ entryPoints: [entry], bundle: true, platform: 'node', format: 'cjs', outfile: bundle, logLevel: 'silent' });
     const electron = join(REPO_ROOT, 'node_modules', 'electron', 'dist', readFileSync(join(REPO_ROOT, 'node_modules', 'electron', 'path.txt'), 'utf8').trim());
-    const collect = join(dir, 'collect');
+    const collect = join(dir, 'collect'); // the scene makes it, as here (e2e/support/load-scene.ts)
+    mkdirSync(collect);
     const start = (env: Record<string, string>) => {
       const child = spawn(electron, ['--disable-sigusr1', NO_MEMORY_POOL, bundle], { env: { ELECTRON_RUN_AS_NODE: '1', PATH: process.env.PATH ?? '/usr/bin:/bin', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
       children.push(child);
