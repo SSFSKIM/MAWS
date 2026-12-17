@@ -77,6 +77,9 @@ export function stubCounts(dir: string): Map<string, StubCounts[]> {
 
 /** The commit HEAD is, in full. */
 export const headCommit = (cwd: string = REPO_ROOT): string => execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+// The checkout's source tree (perf-under-load DL-67): an arm's, so a reader can tell an A/B/A of one build against itself
+// even where the gate's own commit over the tested one names the head's product
+export const headTree = (cwd: string = REPO_ROOT): string => execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
 
 /** Runs git in a checkout (the product's build), for productRefusal: the pinned commit fetched first when a shallow checkout lacks it. */
 export const gitIn =

@@ -15,7 +15,8 @@
 // and its reading stays unavailable. Each signal runs V8's last-resort collection (the idle collector's, which these
 // processes already load) and answers with `<dir>/<role>-<pid>.<n>.json`: the count, how long it took and the heap
 // before and after, or why it failed. A file is written whole and then renamed into place, so the scene never reads a
-// part of one; a write that fails is dropped, never fatal.
+// part of one; a write that fails is dropped, never fatal. A capability that cannot be stated removes the listener again:
+// a host the scene counts as unarmed never collects on a signal.
 import { renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { getHeapStatistics } from 'node:v8';
@@ -43,7 +44,7 @@ export interface HeapReading {
 export interface E2eCollectDeps {
   env?: Record<string, string | undefined>; // process.env
   pid?: number; // process.pid
-  listen?(signal: string, run: () => void): void; // process.on
+  listen?(signal: string, run: () => void): () => void; // process.on, answering its removal
   collect?(): void; // lastResortCollect
   heap?(): HeapReading; // getHeapStatistics
   write?(path: string, text: string): void; // whole, then renamed into place
@@ -70,7 +71,12 @@ export function armE2eCollect(role: string, deps: E2eCollectDeps = {}): boolean 
   const heap = deps.heap ?? heapNow;
   const write = deps.write ?? writeWhole;
   const now = deps.now ?? Date.now;
-  const listen = deps.listen ?? ((signal: string, run: () => void) => void process.on(signal as NodeJS.Signals, run));
+  const listen =
+    deps.listen ??
+    ((signal: string, run: () => void) => {
+      process.on(signal as NodeJS.Signals, run);
+      return () => void process.removeListener(signal as NodeJS.Signals, run);
+    });
   let n = 0;
   const answer = (body: CollectAnswer) => {
     try {
@@ -79,7 +85,9 @@ export function armE2eCollect(role: string, deps: E2eCollectDeps = {}): boolean 
       // never fatal: the scene reads a missing answer as no collection
     }
   };
-  listen(E2E_COLLECT_SIGNAL, () => {
+  let live = true;
+  const unlisten = listen(E2E_COLLECT_SIGNAL, () => {
+    if (!live) return;
     n += 1;
     const at = now();
     try {
@@ -96,7 +104,10 @@ export function armE2eCollect(role: string, deps: E2eCollectDeps = {}): boolean 
   try {
     write(collectArmedFile(dir, role, pid), JSON.stringify({ role, pid, signal: E2E_COLLECT_SIGNAL } satisfies CollectArmed));
   } catch {
-    return false; // unstated: the scene will not signal it
+    // unstated: the scene will not signal it, and a stray signal collects nothing
+    live = false;
+    unlisten();
+    return false;
   }
   return true;
 }

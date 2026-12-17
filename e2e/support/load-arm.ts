@@ -416,6 +416,7 @@ export interface ArmInput {
   order: number;
   build: Arm['build'];
   product: string;
+  tree?: string; // the product's source tree (DL-67)
   driver: string;
   buildRoot?: string;
   probeOff?: string; // set: launch with the probe switched off, for this reason (probeOffReason, DL-54)
@@ -556,7 +557,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     }
     // DL-65: the takes set aside, each with its directives' check, which no verdict reads
     const retakes: SetAside[] = (quiet?.setAside ?? []).map(({ run, take, cores }) => ({ window: run.name, take, from: run.from, to: run.to, cores, ...(run.streams.length > 0 && { streams: { ...windowStreamCheck(run, run.streams, expected), check: `streams in ${run.name}` } }) }));
-    const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity), ...(quiet !== null && quiet.waits.length > 0 && { waits: quiet.waits }), ...(retakes.length > 0 && { retakes }), ...(collected !== null && { collection: collected.pass }) };
+    const arm: Arm = { build: o.build, product: o.product, ...(o.tree !== undefined && { tree: o.tree }), driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity), ...(quiet !== null && quiet.waits.length > 0 && { waits: quiet.waits }), ...(retakes.length > 0 && { retakes }), ...(collected !== null && { collection: collected.pass }) };
     result = { arm, host: scene.sampler?.host ?? [], readings };
   } finally {
     leftover = await scene.close();

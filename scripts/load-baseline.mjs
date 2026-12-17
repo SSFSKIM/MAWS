@@ -1,15 +1,16 @@
-// LOAD_BASELINE's entries from one run's arms (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-66, DL-67):
-// `node scripts/load-baseline.mjs <summary.json> --run <run id> [--metrics <regex>]` prints, for each metric of the
-// summary's arms whose `<window>/<metric>` key the pattern matches, the entry test/support/load.ts's LOAD_BASELINE holds
-// (median, min and max over the arms, the unit, and `from`, the run they came from), ready to paste, with each entry's
-// spread. The default pattern is DL-67's: the rows read after `cool`'s collection, which P-mem and P-heap compare, whose
-// three readings are the three arms of one A/B/A of that change against itself. Every arm counts, base or head: in such
-// a run they measure the same product, which is what a spread is for.
+// LOAD_BASELINE's `.collected` entries and DL-67's bar from one A/B/A of a build against itself
+// (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-66, DL-67):
+// `node scripts/load-baseline.mjs <summary.json> --run <run id> [--metrics <regex>]`.
 //
-// It refuses (exit 1, saying why) a run any of whose arms has a matched window void, and prints a key an arm has no
-// reading of as pending, never as a spread of the rest. Under the entries it says whether DL-67's bar is met: identical
-// arms agree within BAR_MIB on every `cool/mem.*.collected` row; a row over it says so. An unreadable summary or a missing
-// `--run` is a usage error (exit 2).
+// Two parts, kept apart. Exploring: the readings of every metric whose `<window>/<metric>` key the pattern matches (by
+// default DL-67's `cool` rows read after its collection), one value per arm in run order with the spread, and no
+// verdict, for any summary. Certifying: only a summary that is DL-67's run, three arms in base, head, base order, every
+// one without the probe, all of one source tree (each arm's recorded `tree`, so the gate's own commit over the tested one
+// counts as the same), and `cool` valid in each, gives the entries LOAD_BASELINE holds for every `.collected` row (median,
+// min and max over the arms, the unit, and `from`, the run), ready to paste, and the bar: identical arms agree within
+// BAR_MIB on every `cool/mem.*.collected` row the arms read, whatever `--metrics` names. Any other summary prints why it
+// is not that run, no entries and no verdict, and exits 1. A key an arm read none of is pending, never a spread of the
+// rest. An unreadable summary or a missing `--run` is a usage error (exit 2).
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import process from 'node:process';
@@ -25,47 +26,80 @@ const medianOf = (values) => {
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
+const armsOf = (summary) => [...summary.arms].sort((x, y) => x.order - y.order);
+const splitKey = (key) => [key.slice(0, key.indexOf('/')), key.slice(key.indexOf('/') + 1)];
 
-/**
- * The entries for `pattern`'s keys over every arm of `summary`, in key order: `{ key, entry }` with the readings, or
- * `{ key, pending }` when an arm read none; `refusals` names each arm whose matched window is void (nothing is entered
- * then). `from` is the run: the commit every arm's product is, or the base arms' when the head's differs (a self-A/B/A's
- * head is the gate's own commit over it), named in `products`.
- */
-export function baselineEntries(summary, { run, pattern = COLLECTED_KEYS }) {
-  const arms = [...summary.arms].sort((x, y) => x.order - y.order);
+/** The keys any arm read that `pattern` matches, in order, each with its arms' values (null: unread) and its unit. */
+export function readingsOf(summary, pattern) {
+  const arms = armsOf(summary);
   const keys = new Set();
   for (const arm of arms) for (const [window, w] of Object.entries(arm.windows)) for (const metric of Object.keys(w.metrics)) if (pattern.test(`${window}/${metric}`)) keys.add(`${window}/${metric}`);
-  const windows = new Set([...keys].map((key) => key.slice(0, key.indexOf('/'))));
-  const refusals = arms.flatMap((arm) => [...windows].flatMap((window) => (arm.windows[window]?.valid === false ? [`arm ${arm.order} (${arm.build}): ${window} void: ${(arm.windows[window].void ?? []).join('; ') || 'invalid'}`] : arm.windows[window] === undefined ? [`arm ${arm.order} (${arm.build}): no ${window} window`] : [])));
-  const products = [...new Set(arms.map((arm) => arm.product))];
-  const base = arms.find((arm) => arm.build === 'base') ?? arms[0];
-  const from = { commit: products.length === 1 ? products[0] : base.product, runs: arms.map((arm) => `${run}#arm${arm.order}`) };
-  const entries = [...keys].sort().map((key) => {
-    const [window, metric] = [key.slice(0, key.indexOf('/')), key.slice(key.indexOf('/') + 1)];
+  return [...keys].sort().map((key) => {
+    const [window, metric] = splitKey(key);
     const read = arms.map((arm) => arm.windows[window]?.metrics[metric] ?? null);
-    const none = read.findIndex((m) => m === null || m.value === null || m.value === undefined);
-    if (none !== -1) return { key, pending: `arm ${arms[none].order} read none (DL-67)` };
-    const values = read.map((m) => m.value);
-    const entry = { median: round(medianOf(values)), min: round(Math.min(...values)), max: round(Math.max(...values)), unit: read[0].unit };
-    return { key, entry, spread: round(entry.max - entry.min) };
+    return { key, values: read.map((m) => (m === null || m.value === null || m.value === undefined ? null : m.value)), unit: read.find((m) => m !== null)?.unit ?? '' };
   });
-  return { from, products, refusals, entries };
 }
 
-/** The printed lines: the run, the entries to paste, and DL-67's bar over the `cool/mem.*.collected` rows. */
+/** Why `summary` is not DL-67's run, an A/B/A of one source tree with no probe and `cool` valid; none when it is. */
+export function notCertified(summary) {
+  const arms = armsOf(summary);
+  const why = [];
+  const builds = arms.map((arm) => arm.build).join(', ');
+  if (arms.length !== 3 || builds !== 'base, head, base') why.push(`not an A/B/A: ${arms.length} arm${arms.length === 1 ? '' : 's'} (${builds})`);
+  const probed = arms.filter((arm) => arm.probe !== false);
+  if (probed.length > 0) why.push(`arm ${probed.map((arm) => arm.order).join(', ')} ran with the probe on`);
+  const trees = arms.map((arm) => arm.tree);
+  if (trees.some((tree) => typeof tree !== 'string')) why.push('an arm records no source tree, so the arms cannot be shown to run one build');
+  else if (new Set(trees).size > 1) why.push(`the arms ran different source trees (${[...new Set(trees)].map((tree) => tree.slice(0, 8)).join(', ')}), not a build against itself`);
+  for (const arm of arms) {
+    const cool = arm.windows.cool;
+    if (cool === undefined) why.push(`arm ${arm.order} (${arm.build}) has no cool window`);
+    else if (cool.valid === false) why.push(`arm ${arm.order} (${arm.build}): cool void: ${(cool.void ?? []).join('; ') || 'invalid'}`);
+  }
+  return why;
+}
+
+/**
+ * What the tool prints from: the pattern's readings; why the summary is not DL-67's run; and, only when it is, the
+ * `.collected` entries (`{ key, entry, spread }`, or `{ key, pending }` when an arm read none), the run they came from,
+ * and the bar over every `cool/mem.*.collected` row.
+ */
+export function baselineEntries(summary, { run, pattern = COLLECTED_KEYS }) {
+  const explored = readingsOf(summary, pattern);
+  const reasons = notCertified(summary);
+  if (reasons.length > 0) return { explored, reasons, from: null, entries: [], bar: null };
+  const arms = armsOf(summary);
+  const from = { commit: arms[0].product, runs: arms.map((arm) => `${run}#arm${arm.order}`) }; // a base arm's: the head's may be the gate's commit over it
+  const entries = readingsOf(summary, COLLECTED_KEYS).map(({ key, values, unit }) => {
+    const none = values.indexOf(null);
+    if (none !== -1) return { key, pending: `arm ${arms[none].order} read none (DL-67)` };
+    const entry = { median: round(medianOf(values)), min: round(Math.min(...values)), max: round(Math.max(...values)), unit };
+    return { key, entry, spread: round(entry.max - entry.min) };
+  });
+  const barred = entries.filter((e) => BAR_KEYS.test(e.key));
+  return { explored, reasons, from, entries, bar: { rows: barred.length, over: barred.filter((e) => 'pending' in e || e.spread > BAR_MIB) } };
+}
+
+const cell = (value) => (value === null ? 'none' : String(value));
+
+/** The printed lines and the exit status: 0 for DL-67's run (its bar met or missed), 1 for any other summary. */
 export function baselineLines(summary, options) {
-  const { from, products, refusals, entries } = baselineEntries(summary, options);
-  if (refusals.length > 0) return { status: 1, lines: ['load-baseline: refused, a matched window is void or missing in an arm:', ...refusals.map((why) => `  ${why}`)] };
-  const out = [`// from ${from.runs.join(', ')}${products.length > 1 ? `; products ${products.join(', ')}, the base arms' named` : ''}`];
+  const { explored, reasons, from, entries, bar } = baselineEntries(summary, options);
+  const out = ['// readings by arm in run order, no verdict:'];
+  for (const { key, values, unit } of explored) {
+    const read = values.filter((v) => v !== null);
+    out.push(`//   ${key}: ${values.map(cell).join(', ')} ${unit}${read.length === values.length && read.length > 1 ? ` (spread ${round(Math.max(...read) - Math.min(...read))})` : ''}`);
+  }
+  if (reasons.length > 0) return { status: 1, lines: [...out, `// not DL-67's run, so no LOAD_BASELINE entries and no bar verdict: ${reasons.join('; ')}`] };
+  out.push(`// DL-67's run: ${from.runs.join(', ')}, one source tree, every arm without the probe`);
   out.push(`const COLLECTED_FROM = { commit: '${from.commit}', runs: [${from.runs.map((id) => `'${id}'`).join(', ')}] };`);
   for (const e of entries) {
     if ('pending' in e) out.push(`    '${e.key}': { pending: '${e.pending}' },`);
     else out.push(`    '${e.key}': { median: ${e.entry.median}, min: ${e.entry.min}, max: ${e.entry.max}, unit: '${e.entry.unit}', from: COLLECTED_FROM }, // spread ${e.spread}`);
   }
-  const barred = entries.filter((e) => BAR_KEYS.test(e.key));
-  const over = barred.filter((e) => 'pending' in e || e.spread > BAR_MIB);
-  if (barred.length > 0) out.push(`// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: ${over.length === 0 ? `met on all ${barred.length}` : `missed on ${over.length} of ${barred.length}: ${over.map((e) => `${e.key} ${'pending' in e ? 'pending' : `${e.spread} MiB`}`).join(', ')}`}`);
+  if (bar.rows === 0) out.push("// DL-67's bar: not met, the arms read no cool/mem.*.collected row");
+  else out.push(`// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: ${bar.over.length === 0 ? `met on all ${bar.rows}` : `missed on ${bar.over.length} of ${bar.rows}: ${bar.over.map((e) => `${e.key} ${'pending' in e ? 'pending' : `${e.spread} MiB`}`).join(', ')}`}`);
   return { status: 0, lines: out };
 }
 
@@ -82,6 +116,6 @@ if (process.argv[1] !== undefined && basename(process.argv[1]) === 'load-baselin
     process.exit(2);
   }
   const { status, lines } = baselineLines(summary, options);
-  for (const line of lines) (status === 0 ? process.stdout : process.stderr).write(`${line}\n`);
+  for (const line of lines) process.stdout.write(`${line}\n`);
   process.exit(status);
 }

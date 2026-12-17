@@ -16,6 +16,10 @@ function harness(env: Record<string, string | undefined>, over: Partial<E2eColle
     listen: (signal, run) => {
       events.push(`listen ${signal}`);
       listeners.set(signal, run);
+      return () => {
+        events.push(`unlisten ${signal}`);
+        listeners.delete(signal);
+      };
     },
     collect: () => {
       events.push('collect');
@@ -29,7 +33,7 @@ function harness(env: Record<string, string | undefined>, over: Partial<E2eColle
     now: () => 1_000,
     ...over,
   };
-  return { deps, events, files, fire: () => listeners.get(E2E_COLLECT_SIGNAL)!(), listeners };
+  return { deps, events, files, fire: () => listeners.get(E2E_COLLECT_SIGNAL)?.(), listeners };
 }
 
 describe('the load scene’s collection trigger', () => {
@@ -69,12 +73,39 @@ describe('the load scene’s collection trigger', () => {
     expect(files.get(collectAnswerFile('/scratch/collect', 'mawsd', 4242, 1))).toEqual({ role: 'mawsd', pid: 4242, n: 1, at: 1_000, failed: 'no gc extension' });
   });
 
-  it('a write that fails is never fatal: an unstated capability is not armed, and an unwritten answer is no collection', () => {
-    const unwritable = () => {
-      throw new Error('EACCES');
+  it('a capability it cannot state is not armed: its listener is removed, and a signal after it neither collects nor writes', () => {
+    const captured: { run: (() => void) | null } = { run: null };
+    const refused = harness(
+      { MAWS_E2E: '1', [E2E_COLLECT_DIR_ENV]: '/scratch/collect' },
+      {
+        write: (path) => {
+          refused.events.push(`write ${path}`);
+          throw new Error('EACCES');
+        },
+      },
+    );
+    const listen = refused.deps.listen!;
+    refused.deps.listen = (signal, handler) => {
+      captured.run = handler;
+      return listen(signal, handler);
     };
-    const refused = harness({ MAWS_E2E: '1', [E2E_COLLECT_DIR_ENV]: '/scratch/collect' }, { write: unwritable });
     expect(armE2eCollect('mawsd', refused.deps)).toBe(false);
-    expect(() => refused.fire()).not.toThrow();
+    expect(refused.listeners.has(E2E_COLLECT_SIGNAL)).toBe(false);
+    refused.fire();
+    captured.run!(); // even one already queued when it was removed
+    expect(refused.events).toEqual(['listen SIGWINCH', 'write /scratch/collect/mawsd-4242.armed', 'unlisten SIGWINCH']);
+  });
+
+  it('an answer it cannot write is dropped, never fatal: the scene reads no collection there', () => {
+    const full = harness({ MAWS_E2E: '1', [E2E_COLLECT_DIR_ENV]: '/scratch/collect' });
+    const write = full.deps.write!;
+    full.deps.write = (path, text) => {
+      if (path.endsWith('.json')) throw new Error('ENOSPC');
+      write(path, text);
+    };
+    expect(armE2eCollect('mawsd', full.deps)).toBe(true);
+    expect(() => full.fire()).not.toThrow();
+    expect(full.events.slice(2)).toEqual(['collect']);
+    expect([...full.files.keys()]).toEqual(['/scratch/collect/mawsd-4242.armed']);
   });
 });

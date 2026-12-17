@@ -43,7 +43,7 @@ import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { keepSceneLines } from './support/load-keep';
 import { shadowLaunch, type ShadowReading } from './support/load-shadow';
-import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
+import { gitIn, headCommit, headTree, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
 import { startMachineMeter } from './support/load-sampler';
 
@@ -88,9 +88,9 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       const refusal = (await prepareProduct(pinned, productRoot!)) ?? productRefusal(pinned, gitIn(productRoot!));
       if (refusal !== null) throw new Error(refusal);
     }
-    const base = () => ({ build: 'base' as const, root: config.peerRoot!, product: headCommit(config.peerRoot!) });
-    const head = { build: 'head' as const, ...(productRoot === null ? {} : { root: productRoot }), product: pinned ?? driver };
-    const builds: { build: Arm['build']; root?: string; product: string }[] = config.ab ? [base(), head, base()] : [head];
+    const base = () => ({ build: 'base' as const, root: config.peerRoot!, product: headCommit(config.peerRoot!), tree: headTree(config.peerRoot!) });
+    const head = { build: 'head' as const, ...(productRoot === null ? {} : { root: productRoot }), product: pinned ?? driver, tree: productRoot === null ? headTree() : headTree(productRoot) };
+    const builds: { build: Arm['build']; root?: string; product: string; tree: string }[] = config.ab ? [base(), head, base()] : [head];
     for (const [order, b] of builds.entries()) {
       if (order > 0) resetCheckout(checkout);
       // an A/B/A runs no arm with the probe; a single run keeps it (DL-54)
@@ -98,7 +98,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       // the wait before the launch reads the machine from here on: the last arm's close, the reset and a pinned build are
       // the instrument's own work, not other work (DL-65)
       const quiet = meter === null ? {} : { quiet: { deadline, armsAfter: builds.length - 1 - order, meter: meter.samples, since: Date.now() } };
-      const result = await runArm({ config, order, build: b.build, product: b.product, driver, buildRoot: b.root, ...(probeOff === null ? {} : { probeOff }), root, checkout, pages, out, ...quiet });
+      const result = await runArm({ config, order, build: b.build, product: b.product, tree: b.tree, driver, buildRoot: b.root, ...(probeOff === null ? {} : { probeOff }), root, checkout, pages, out, ...quiet });
       arms.push(result.arm);
       host.push(...result.host);
       counts.push(result.readings);

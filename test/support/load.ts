@@ -129,6 +129,7 @@ export interface WindowSummary {
 export interface Arm {
   build: 'base' | 'head';
   product: string; // the commit whose src/ this arm ran
+  tree?: string; // that commit's source tree, so an A/B/A of one build against itself is known as one (DL-67; scripts/load-baseline.mjs)
   driver: string; // the commit whose scene drove it
   order: number;
   probe: boolean; // false: outside readings only (every arm of an A/B/A, launched without it, or a build before the probe)
