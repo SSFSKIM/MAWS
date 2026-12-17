@@ -403,7 +403,7 @@ describe('a followed session backfills, then tails its transcript', () => {
     expect(new Set(ids(again.events)).size).toBe(again.events.length);
   });
 
-  it('answers a second snapshot while following with every event once and complete, and stops on fs.unfollow', async () => {
+  it('answers a second snapshot while following with every event once and complete, and sends nothing after fs.unfollow', async () => {
     const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
     const fs = await start();
     fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
@@ -417,7 +417,7 @@ describe('a followed session backfills, then tails its transcript', () => {
 
     await fs.unfollow(APP, null);
     expect(lastState()?.state).toBe('stopped');
-    expect(fs.state().followed).toEqual([]);
+    expect(fs.state().followed).toEqual([{ appSessionId: APP, agentId: null }]); // ticket 1176: its read goes on, quiet, as the session's history
     const count = emitted.length;
     await fixture.appendLines(path, [JSON.stringify({ type: 'user', uuid: 'after', parentUuid: lastState()!.leafUuid, message: { role: 'user', content: 'x' } })]);
     await settled();
@@ -428,7 +428,7 @@ describe('a followed session backfills, then tails its transcript', () => {
   // liveStatus): only a read (eventsSnapshot, agentEvents) starts a session's follow, so nothing a live MAWS process
   // does to the store afterwards starts it again and puts disk-form copies of its live events on session.eventBatch:
   // its own registry record (every `-p` launch writes one), its appends, main's re-sent binding and scan (sync).
-  it('after fs.unfollow, a live process on the session (its registry record, its appends, main\'s re-sent binding and scan) starts no follow', async () => {
+  it('after fs.unfollow, a live process on the session (its registry record, its appends, main\'s re-sent binding and scan) starts no follow that sends', async () => {
     const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines.slice(0, 26));
     const fs = await start();
     fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
@@ -445,7 +445,8 @@ describe('a followed session backfills, then tails its transcript', () => {
     await fs.scan([{ sessionId: REWIND, appSessionId: APP, size, mtimeMs }]);
     await settled();
 
-    expect(fs.state().followed).toEqual([]);
+    // ticket 1176: the one follow is the session's history, handed over at the unfollow, which sends nothing
+    expect(fs.state().followed).toEqual([{ appSessionId: APP, agentId: null }]);
     expect(emitted.slice(count).filter((e) => e.name === 'session.eventBatch' || e.name === 'fs.followState')).toEqual([]);
   });
 
@@ -583,7 +584,7 @@ describe('a followed session backfills, then tails its transcript', () => {
     const now = await fs.eventsSnapshot(APP, null);
     expect(now.complete).toBe(true);
     expect(now.events.every((e) => e.sessionId === REWIND)).toBe(true);
-    // Unfollowing stops the one that stands, and nothing is left running: no follower of the app id reports again.
+    // Unfollowing stops the one that stands (ticket 1176: its read goes on as the session's history, which reports nothing).
     await fs.unfollow(APP, null);
     expect(events('fs.followState').filter((s) => s.appSessionId === APP && s.state === 'stopped')).toHaveLength(3);
   });
@@ -733,7 +734,9 @@ describe('a followed session backfills, then tails its transcript', () => {
     const parentEvents = (await fs.eventsSnapshot(app, null)).events;
     expect(parentEvents.flatMap((e) => (e.kind === 'subagent.started' ? [e.taskId] : []))).toEqual([agentId]);
     expect(fs.state().followed).toEqual(expect.arrayContaining([{ appSessionId: app, agentId }, { appSessionId: app, agentId: null }]));
-    await fs.unfollow(app, null); // the session and its agents
+    await fs.unfollow(app, null); // its agents; the session's own goes on as its history (ticket 1176)
+    expect(fs.state().followed).toEqual([{ appSessionId: app, agentId: null }]);
+    await fs.unbind(app); // the session's history too
     expect(fs.state().followed).toEqual([]);
   });
 

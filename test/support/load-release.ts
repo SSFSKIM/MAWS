@@ -65,6 +65,9 @@ export interface BackfillEntry {
   at: number; // when the follow began reading
   ms: number; // until it had read the transcript through
   bytesRead?: number; // the bytes that read took (the transcript index's spec, §10; absent on a host that predates it)
+  // ticket 1176: the read began in the session's event follow (its tab read from disk, `at` that follow's start) and was
+  // handed over at the session's resume to its history follow, which read it through (`quiet`); absent otherwise
+  handedOver?: boolean;
 }
 /** A dormant follow's wake, a reload outside one, or a read again (the transcript index's spec, §10; IX-18). */
 export interface WakeEntry {
@@ -126,7 +129,7 @@ export function readThroughs(lines: readonly ReleaseLine[], session: string, ste
   const first = readThroughAfter(lines, session, -Infinity);
   const step = readThroughAfter(lines, session, stepSince);
   return {
-    first: first === null ? null : { at: first.at, ms: first.ms, pid: first.pid, beforeStep: first.at < stepSince },
+    first: first === null ? null : { at: first.at, ms: first.ms, pid: first.pid, beforeStep: first.at < stepSince, ...(first.handedOver === true && { handedOver: true }) },
     step: step === null ? null : { at: step.at, ms: step.ms, pid: step.pid },
   };
 }

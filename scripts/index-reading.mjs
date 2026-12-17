@@ -8,7 +8,8 @@
 //          still holds both
 //   each index alive at that snapshot, with its five terms; the `TranscriptIndex` owners row beside them
 //   the session's read-throughs, U-2's absolute time: the launch's first (`firstReadThrough`, said when it began before
-//   the step, while the launch was built and so contended), the step's own (`stepReadThrough`, absent when the step's
+//   the step, while the launch was built and so contended, and when its tab's read from disk began it and the resume
+//   handed it over, ticket 1176), the step's own (`stepReadThrough`, absent when the step's
 //   follow woke rather than read through; `stepReady` says how it was ready)
 //   each switch back (`switchBack.perSwitch[]`): until the follow was ready (`readThroughMs`), how (`hit`, `caught-up`,
 //   `rebuild`) and its cause, the bytes it read, whether a serving read waited for the wake, and why it is invalid if it is
@@ -116,7 +117,9 @@ export function readingLines(reading) {
   out.push('  (not a check of S: the rows term is the follower\'s rows, held by ChainFollower, outside this row)');
   const first = reading.firstReadThrough;
   const when = first === null || first.beforeStep === undefined ? '' : first.beforeStep ? ', begun before the step, while the launch was built: contended' : ', the step\'s own';
-  out.push(`firstReadThrough.ms: ${first === null ? 'unread' : `${first.ms} (pid ${first.pid}${when})`}`);
+  // ticket 1176: a read the session's event follow began (its tab read from disk) and its history follow went on with at the resume
+  const handed = first?.handedOver === true ? ', begun by its tab\'s read from disk and handed over at its resume' : '';
+  out.push(`firstReadThrough.ms: ${first === null ? 'unread' : `${first.ms} (pid ${first.pid}${when}${handed})`}`);
   const step = reading.stepReadThrough;
   out.push(`stepReadThrough.ms: ${step === null ? 'unread' : `${step.ms} (pid ${step.pid})`}`);
   const ready = reading.stepReady;

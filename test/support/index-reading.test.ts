@@ -98,6 +98,13 @@ describe("the index reading from followRelease.json", () => {
     ]);
   });
 
+  test("ticket 1176: a first read-through the resume handed over says so", () => {
+    const file = followRelease();
+    const reading = indexReading({ ...file, firstReadThrough: { ...file.firstReadThrough!, handedOver: true } });
+    expect(reading.firstReadThrough).toEqual({ at: 100, ms: 1_950, pid: 41, beforeStep: true, handedOver: true });
+    expect(readingLines(reading)).toContain("firstReadThrough.ms: 1950 (pid 41, begun before the step, while the launch was built: contended, begun by its tab's read from disk and handed over at its resume)");
+  });
+
   test('a missing figure is unread and says why, never zero', () => {
     const none = indexReading(followRelease({ withIndexes: false, first: false }));
     expect(none).toMatchObject({ Q: 520, S: null, ratio: null, snapshot: null, indexes: [], firstReadThrough: null, stepReadThrough: null });

@@ -290,7 +290,10 @@ describe('a long transcript is read in windows', () => {
     const older = await fs.eventsSnapshot(APP, null, { before: page.earlier! }, true);
     expect(older.events.length).toBeGreaterThan(0);
     expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]);
-    await fs.unfollow(APP, null); // the session's unfollow stops its quiet follow too
+    await fs.unfollow(APP, null); // ticket 1176: the session's unfollow keeps its history follow, quiet as it was
+    expect(fs.state().followed).toEqual([{ appSessionId: APP, agentId: null }]);
+    expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]);
+    await fs.unbind(APP); // the binding cleared: the history goes
     expect(fs.state().followed).toEqual([]);
   });
 

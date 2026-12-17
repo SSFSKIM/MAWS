@@ -1557,13 +1557,18 @@ export class ChainFollower {
   // after `stopped`.
   private report(state: FollowState, message: string | null = null): void {
     if (this.stopped && state !== 'stopped') return;
-    const core = this.core;
-    const payload: FollowerEvent = { t: 'state', state, chainLength: core.chain.length, leafUuid: core.leaf, gap: core.gap, skippedLines: core.skippedLines, message };
+    const payload = this.stateOf(state, message);
     const key = JSON.stringify(payload);
     if (state === this.phase && key === this.lastReported) return;
     this.phase = state;
     this.lastReported = key;
     this.sink(payload);
+  }
+
+  /** The state as a report would say it now, with no report made (ticket 1176: a follow handed over says its `stopped`). */
+  stateOf(state: FollowState, message: string | null = null): Extract<FollowerEvent, { t: 'state' }> {
+    const core = this.core;
+    return { t: 'state', state, chainLength: core.chain.length, leafUuid: core.leaf, gap: core.gap, skippedLines: core.skippedLines, message };
   }
 }
 
