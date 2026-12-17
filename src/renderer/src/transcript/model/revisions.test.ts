@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { rowsOf, turnSummary, withAllExpanded } from './derive';
 import { rowId, turnId } from './keys';
 import { applyEvents, createState } from './reduce';
-import { api, builder, parent, tool, uuid } from './test-events';
+import { api, builder, parent, tool, uuid, type Builder } from './test-events';
 
 const reduce = (events: SessionEvent[]) => applyEvents(createState(null, null), events);
 
@@ -94,6 +94,36 @@ describe('revision regressions', () => {
     const state = applyEvents(before, b.events.slice(offset));
     expect(rowsOf(withAllExpanded(state)).find((row) => row.kind === 'thinking')).toMatchObject({ live: false, durationMs: Date.parse(closedAt) - Date.parse(delta.at), text: 'Working it out' });
     expect(rowsOf(before).find((row) => row.kind === 'thinking')).toMatchObject({ live: true, durationMs: null });
+  });
+
+  // #1163: a peer's record that leaves the chain and comes back is delivered again under a new id. The retraction between
+  // reaches the turn drawing the first delivery, whatever turn runs now, and takes that delivery out; a delivery after
+  // it stands, in the same turn or another.
+  it('draws a peer delivered again after a retraction once, from the delivery after it', () => {
+    const peer = (b: Builder, id: string) => {
+      b.emit('user.message', { messageUuid: uuid('b2'), content: 'are you there?', isReplay: false, isSynthetic: true, origin: 'peer', bash: null }, { id });
+      b.emit('peer.message', { messageUuid: uuid('b2'), from: 'uds:/tmp/socks/9.sock', fromSession: null, fromName: 'docs', fromMode: null, fromPlugin: null, hopChain: [], text: 'are you there?', midTurn: false, lineage: 'peer', replyable: true }, { id: `${id}#1` });
+    };
+    const retract = (b: Builder) => b.emit('boundary.retraction', { retractedMessageUuids: [uuid('b2')], reason: 'transcript_branch', fallbackModel: null });
+    const peerRows = (events: SessionEvent[]) => rowsOf(withAllExpanded(reduce(events))).flatMap((row) => (row.kind === 'agent_message' ? [[row.id, row.turnId]] : []));
+
+    // within one turn: the delivery, the retraction, the delivery again
+    const same = builder();
+    same.turn('one');
+    peer(same, 'b2');
+    retract(same);
+    peer(same, 'b2@2');
+    expect(peerRows(same.events)).toEqual([['agentmsg:b2@2#1', turnId.ofMessage(uuid('one'))]]);
+
+    // the retraction names only the peer, while a later turn runs: it reaches the turn that drew the peer
+    const later = builder();
+    later.turn('one');
+    peer(later, 'b2');
+    later.end(['one']);
+    later.turn('two');
+    retract(later);
+    peer(later, 'b2@2');
+    expect(peerRows(later.events)).toEqual([['agentmsg:b2@2#1', turnId.ofMessage(uuid('two'))]]);
   });
 });
 

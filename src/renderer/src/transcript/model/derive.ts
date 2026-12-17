@@ -437,6 +437,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   const sheetCalls = new Map<ToolUseId, { use: Event<'tool.use'>; result: Event<'tool.result'> | null }>(); // the question sheet's C3 M5
   const toolRecord = (toolUseId: ToolUseId): ToolRecord | undefined => tools.get(toolUseId) ?? messageCalls.get(toolUseId);
   const retracted = new Set<string>();
+  const retractedAt = new Map<string, number>(); // each retracted message's last retraction, by its place in `turn.events`
   const superseded = new Set<string>();
   const byMarker = new Map<string, LiveBlock>();
   const byComplete = new Map<string, LiveBlock>();
@@ -474,9 +475,14 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   // (`priority: 'next'`) is the turn's only other prompt message: a steer bubble, which is never dropped.
   let openerDropped = false;
   const companions = new Set<MessageUuid>(); // UX wave U3: the messages a peer.message of this turn draws (their user.message draws no bubble)
-  for (const event of turn.events) {
+  for (const [at, event] of turn.events.entries()) {
     if (event.kind === 'peer.message' && event.messageUuid !== null) companions.add(event.messageUuid);
-    if (event.kind === 'boundary.retraction') for (const uuid of event.retractedMessageUuids) retracted.add(uuid);
+    if (event.kind === 'boundary.retraction') {
+      for (const uuid of event.retractedMessageUuids) {
+        retracted.add(uuid);
+        retractedAt.set(uuid, at);
+      }
+    }
     if (event.kind === 'assistant.block.complete') for (const uuid of event.supersedes) superseded.add(uuid);
     if (event.kind === 'command.lifecycle') openerDropped = true;
   }
@@ -908,8 +914,10 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         break;
       }
       // E3 end
-      // E7 start: a message from another session, at its arrival position (its user.message draws no bubble)
+      // E7 start: a message from another session, at its arrival position (its user.message draws no bubble). #1163: a
+      // delivery a later retraction names is gone; one after it (the record back on the chain) stands
       case 'peer.message':
+        if (event.messageUuid !== null && (retractedAt.get(event.messageUuid) ?? -1) > at) break;
         arrive({ kind: 'row', row: inboundRow(event, turn.id, event.messageUuid === null ? null : (peerOwners.get(event.messageUuid) ?? null)) }, 'peer');
         break;
       // E7 end

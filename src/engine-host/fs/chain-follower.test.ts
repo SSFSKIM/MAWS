@@ -1472,7 +1472,8 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
   // #1163: a mapping can deliver events another row's mapping made (K-18): a peer's delivery the bridge appended while
   // idle waits for the record that answers it, and a possible ring is held until the record after it. After a fork and a
   // return that row is mapped again, and its events go out under itself or under another record as the mapping's context
-  // then has it; each delivery carries the count of the row its ids name, so none goes out under an id already sent.
+  // then has it; each delivery carries the count of the row its ids name, so none goes out under an id already sent. What
+  // a row left waiting goes when the row leaves the chain, so a return before its answer does not leave it waiting twice.
   describe("a fork and a return deliver another row's events under that row's count (#1163)", () => {
     const S = 'S' as SessionId;
     const SMINOS = { kind: 'plugin', name: 'sminos' };
@@ -1486,12 +1487,15 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
     const ended = (uuid: string, parentUuid: string) => ({ type: 'system', subtype: 'turn_duration', uuid, parentUuid, durationMs: 10 });
     const peer = (uuid: string, parentUuid: string) => user(uuid, parentUuid, [{ type: 'text', text: '[sminos message from session:5b2c9e10 id=aa11bb22]\nare you there?' }], { isMeta: true, origin: SMINOS, promptId: 'z' });
     const ring = (uuid: string, parentUuid: string) => user(uuid, parentUuid, SHEET_RING, { entrypoint: OWN_ENTRYPOINT, origin: { kind: 'human' } });
+    const budget = (uuid: string, parentUuid: string) => ({ type: 'attachment', uuid, parentUuid, attachment: { type: 'budget_usd', used: 0.01, total: 5 } }); // draws nothing
     const named = (events: readonly SessionEvent[], uuid: string) => events.map((e) => e.id).filter((id) => id === uuid || id.startsWith(`${uuid}@`) || id.startsWith(`${uuid}#`));
+    // the peer rows MAWS's reducer draws of what was sent, all turns expanded
+    const peerRows = (events: SessionEvent[]) => rowsOf(withAllExpanded(applyEvents(createState(S, null), events))).flatMap((row) => (row.kind === 'agent_message' ? [row.id] : []));
 
     // Each step appended and poked in turn, through the resolver and through a follow holding an index (what production
     // runs): every id once in the log, in the follower's batches and in `session.eventBatch`; the consumer converges; a
     // cursor names the event it was taken from, so the page before it holds only what came earlier, across the returns
-    // too; a fresh read of the whole file gives the same ids
+    // too; a fresh read of the whole file gives the same ids, and so does a read poked at every row
     async function forkAndReturn(steps: Buffer[]): Promise<SessionEvent[]> {
       const { reader, follower, out } = await started(steps[0]!, S);
       const sent: SessionEvent[] = [];
@@ -1522,6 +1526,13 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
       follow.stop();
       const fresh = await started(Buffer.concat(steps), S);
       expect(fresh.follower.materialized().map((e) => e.id)).toEqual(ids);
+      const rows = Buffer.concat(steps).toString('utf8').split('\n').filter((row) => row.length > 0).map((row) => Buffer.from(`${row}\n`, 'utf8'));
+      const byRow = await started(rows[0]!, S);
+      for (const row of rows.slice(1)) {
+        byRow.reader.append(row);
+        await byRow.follower.poke();
+      }
+      expect(byRow.follower.materialized().map((e) => e.id)).toEqual(ids);
       return log;
     }
 
@@ -1534,9 +1545,48 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
         rows(user('y1', 'a9', 'back')), // the return: a turn runs, so b2's events go out under b2
         rows(said('y2', 'y1', 'on'), ended('yd', 'y2'), user('z1', 'd1', 'fork again'), said('z2', 'z1', 'again'), ended('zd', 'z2')),
         rows(user('w1', 'yd', 'back again')), // the second return: no turn runs, so b2 waits for a9 again
+        // a row whose uuid is one of b2's ids, read after them: no count reads it (each read stop gives the same ids)
+        rows(budget('b2#1', 'w1')),
       ]);
       expect(named(log, 'b2')).toEqual(['b2', 'b2#1', 'b2@2', 'b2@2#1', 'b2@3', 'b2@3#1']);
       expect(named(log, 'a9')).toEqual(['a9', 'a9@2', 'a9@3']);
+    });
+
+    it('a peer taken by the next turn, cut by a running fork, delivered again on a return onto it: drawn once', async () => {
+      const rows = clock();
+      const log = await forkAndReturn([
+        rows(user('p1', null, 'go'), said('a1', 'p1', 'ok'), ended('d1', 'a1'), peer('b2', 'd1'), user('p2', 'b2', 'next'), said('a2', 'p2', 'answer'), ended('e2', 'a2')),
+        rows(user('x1', 'd1', 'a fork'), said('x2', 'x1', 'forked')), // its turn runs on, so the return delivers b2 under b2
+        rows(user('y1', 'b2', 'back onto the peer')),
+      ]);
+      expect(named(log, 'b2')).toEqual(['b2', 'b2#1', 'b2@2', 'b2@2#1']);
+      expect(peerRows(log)).toEqual(['agentmsg:b2@2#1']); // the delivery the fork retracted is not drawn
+    });
+
+    it('a return before the peer is answered: what it left waiting went with the cut, by a fork or a rewind', async () => {
+      // a sibling under the turn's end cuts b2 before anything answered it; a turn on that branch does not take it, and
+      // a9 answers it on its return
+      const forked = clock();
+      const log = await forkAndReturn([
+        forked(user('p1', null, 'go'), said('a1', 'p1', 'ok'), ended('d1', 'a1'), peer('b2', 'd1')),
+        forked(budget('k1', 'd1')),
+        forked(user('x1', 'k1', 'on the other branch'), said('x2', 'x1', 'there'), ended('xd', 'x2')),
+        forked(said('a9', 'b2', 'yes')),
+      ]);
+      expect(named(log, 'b2')).toEqual(['b2', 'b2#1']);
+      expect(named(log, 'a9')).toEqual(['a9']);
+
+      // a rewind to the answer before the turn's end cuts b2; the turn continued from there does not take it, and a9
+      // answers it on the return through b2
+      const rewound = clock();
+      const afterRewind = await forkAndReturn([
+        rewound(user('p1', null, 'go'), said('a1', 'p1', 'ok'), ended('d1', 'a1'), peer('b2', 'd1')),
+        rewound({ type: 'last-prompt', leafUuid: 'a1', rewound: true, lastPrompt: '' }),
+        rewound(user('y1', 'a1', 'after the rewind'), said('y2', 'y1', 'here'), ended('yd', 'y2')),
+        rewound(said('a9', 'b2', 'yes')),
+      ]);
+      expect(named(afterRewind, 'b2')).toEqual(['b2', 'b2#1']);
+      expect(named(afterRewind, 'a9')).toEqual(['a9']);
     });
 
     it('a held ring: decided at its answer, then at the record a return parents on it', async () => {
@@ -1548,6 +1598,16 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
       ]);
       expect(named(log, 'r1')).toEqual(['r1', 'r1#1', 'r1@2', 'r1@2#1']);
       expect(named(log, 'y1')).toEqual(['y1', 'y1#1']);
+
+      // cut while still held: the fork's record does not decide it, the return's does
+      const held = clock();
+      const cut = await forkAndReturn([
+        held(user('p1', null, 'go'), said('a1', 'p1', 'ok'), ended('d1', 'a1'), ring('r1', 'd1')),
+        held(user('x1', 'd1', 'a fork'), said('x2', 'x1', 'forked'), ended('xd', 'x2')),
+        held(user('y1', 'r1', 'back onto the ring')),
+      ]);
+      expect(named(cut, 'r1')).toEqual(['r1', 'r1#1']);
+      expect(named(cut, 'x1')).toEqual(['x1', 'x1#1']);
     });
   });
 });

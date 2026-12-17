@@ -94,7 +94,10 @@ export interface BackfillContext {
 // What the bridge delivered while no turn ran (withWaitingWords), placed when a turn starts: the owner's words (`words`
 // null when they were drawn at their row already, desk-web's older steer), or a peer's delivery as its events.
 // UX wave U1c (M4, Interfaces §C, 8): `grants`, the consent marks of words the bridge appended, which their message carries.
-type Waiting = { kind: 'own'; uuid: MessageUuid; words: string | ContentBlock[] | null; grants?: Consent[] } | { kind: 'peer'; events: SessionEvent[] };
+// `row`: the record whose mapping left it waiting, absent for what no one record's mapping did (approvals a turn's end
+// let wait; a drawing's steer); what a row left waiting goes when that row leaves the chain (`dropPending`), and a row
+// mapped again replaces what its earlier mapping left (`wait`), so a row waits at most once (#1163).
+type Waiting = { kind: 'own'; uuid: MessageUuid; words: string | ContentBlock[] | null; grants?: Consent[]; row?: MessageUuid } | { kind: 'peer'; events: SessionEvent[]; row: MessageUuid };
 type Consent = Extract<Arrival, { class: 'consent' }>;
 
 export function createBackfillContext(init: {
@@ -138,7 +141,15 @@ export function eventBase(ctx: BackfillContext, id: string): EventBase {
   return { id: id as EventId, sessionId: ctx.sessionId, at: ctx.lastAt, seq: null, agentId: ctx.agentId, parentToolUseId: ctx.parentToolUseId };
 }
 
-export function recordToEvents(record: TranscriptRecord, ctx: BackfillContext): SessionEvent[] {
+/**
+ * What one record's mapping delivered that another row's mapping made (K-18), by that row: a waiting peer's delivery,
+ * a held ring. Keyed by event id; every other event the mapping returns is the record's own. The resolver counts a
+ * delivery by the row an id names, so it is told which row that is rather than reading it off the id (#1163).
+ */
+export type Carried = Map<string, MessageUuid>;
+
+/** `carried`, when given: filled with what this mapping delivered of other rows' mappings (`Carried`). */
+export function recordToEvents(record: TranscriptRecord, ctx: BackfillContext, carried?: Carried): SessionEvent[] {
   if (typeof record.uuid !== 'string') return [];
   // The question sheet's C5, M5 (§Y): MAWS's ring is a user record of the ring's text under MAWS's entrypoint to which a
   // hook's context holding a sheet's block is bound; what is bound is known only at a later record, so such a record is
@@ -149,19 +160,48 @@ export function recordToEvents(record: TranscriptRecord, ctx: BackfillContext): 
     if (record.type === 'attachment') {
       if (boundToRing(record, held)) {
         ctx.ring = null;
-        return mapRecord(held.record, ctx, sheetCarried(record));
+        return heldRing(held.record, mapRecord(held.record, ctx, sheetCarried(record), carried), carried);
       }
       held.parents.set(record.uuid, typeof record.parentUuid === 'string' ? record.parentUuid : null);
-      return mapRecord(record, ctx);
+      return mapRecord(record, ctx, undefined, carried);
     }
     ctx.ring = null;
-    return [...mapRecord(held.record, ctx), ...recordToEvents(record, ctx)];
+    return [...heldRing(held.record, mapRecord(held.record, ctx, undefined, carried), carried), ...recordToEvents(record, ctx, carried)];
   }
   if (mayBeRing(record)) {
     ctx.ring = { record, parents: new Map() };
     return [];
   }
-  return mapRecord(record, ctx);
+  return mapRecord(record, ctx, undefined, carried);
+}
+
+// A held ring's events, delivered by the record that decided it: carried, under the ring's row, but for what its own
+// mapping carried of a waiting peer's
+function heldRing(ring: TranscriptRecord, events: SessionEvent[], carried: Carried | undefined): SessionEvent[] {
+  if (carried !== undefined) for (const event of events) if (event.kind !== 'session.started' && !carried.has(event.id)) carried.set(event.id, ring.uuid as MessageUuid);
+  return events;
+}
+
+/**
+ * Rows that left the chain (a fork, a rewind) and are mapped again if they return: what their mappings left waiting goes
+ * with them, a held ring and a waiting delivery, so a later record on another branch does not draw it and a return does
+ * not leave it waiting twice (#1163).
+ */
+export function dropPending(ctx: BackfillContext, rows: ReadonlySet<string>): void {
+  if (ctx.ring !== null && rows.has(ctx.ring.record.uuid as string)) ctx.ring = null;
+  for (let i = ctx.waitingWords.length - 1; i >= 0; i--) {
+    const row = ctx.waitingWords[i]!.row;
+    if (row !== undefined && rows.has(row)) ctx.waitingWords.splice(i, 1);
+  }
+}
+
+// Leaves `entry` waiting; a row mapped again replaces what its earlier mapping left (Waiting's `row`)
+function wait(ctx: BackfillContext, entry: Waiting): void {
+  if (entry.row !== undefined) {
+    const earlier = ctx.waitingWords.findIndex((other) => other.row === entry.row);
+    if (earlier !== -1) ctx.waitingWords.splice(earlier, 1);
+  }
+  ctx.waitingWords.push(entry);
 }
 
 /**
@@ -194,7 +234,7 @@ function boundToRing(record: TranscriptRecord, held: NonNullable<BackfillContext
 }
 
 // One record's events. `ring`: the record is MAWS's ring, with the deliveries of the context bound to it.
-function mapRecord(record: TranscriptRecord, ctx: BackfillContext, ring?: SheetDelivery[]): SessionEvent[] {
+function mapRecord(record: TranscriptRecord, ctx: BackfillContext, ring?: SheetDelivery[], carried?: Carried): SessionEvent[] {
   const uuid = record.uuid as MessageUuid;
   if (typeof record.timestamp === 'string') ctx.lastAt = record.timestamp;
   // UX wave U3 (UC-2): what this record carries from elsewhere, read in order, so an arrival with two carriers is read
@@ -260,7 +300,7 @@ function mapRecord(record: TranscriptRecord, ctx: BackfillContext, ring?: SheetD
     default:
       events.push({ ...base(), kind: 'frame.unknown', frameType: `transcript:${record.type}`, subtype: null });
   }
-  return splitMessages(withWaitingWords(record.type === 'user' && arrivals.some((arrival) => arrival.class === 'wake'), withHeldApprovals(record, events, ctx, base), ctx, base), base);
+  return splitMessages(withWaitingWords(record.type === 'user' && arrivals.some((arrival) => arrival.class === 'wake'), withHeldApprovals(record, events, ctx, base), ctx, base, carried), base);
 }
 
 // UX wave, ticket 704 (docs/doperpowers/plans/2026-11-15-envelope-split.md, Interfaces D): every `user.message` a row
@@ -322,7 +362,7 @@ function steeredPrompt(record: TranscriptRecord, arrivals: Arrival[], ctx: Backf
   const grants = consentOf(arrivals).arrival ?? [];
   if (prompt.drawn && grants.length > 0) {
     if (ctx.running) heldApproval(messageUuid, content, grants, ctx, base, events);
-    else if (!isWaiting(ctx, messageUuid)) ctx.waitingWords.push({ kind: 'own', uuid: messageUuid, words: content, grants });
+    else if (!isWaiting(ctx, messageUuid)) wait(ctx, { kind: 'own', uuid: messageUuid, words: content, grants, row: record.uuid as MessageUuid });
     return;
   }
   events.push({ ...base(), kind: 'user.message', messageUuid, content, isReplay: false, isSynthetic: false, origin: 'human', bash: null, ...consentOf(arrivals) });
@@ -573,7 +613,7 @@ function arrivalEvents(record: TranscriptRecord, uuid: MessageUuid, arrivals: Ar
         ctx.appendedLast = true;
         const delivered: SessionEvent[] = [];
         peerMessage(record, uuid, first, ctx, base, delivered);
-        if (ctx.idle) ctx.waitingWords.push({ kind: 'peer', events: delivered });
+        if (ctx.idle) wait(ctx, { kind: 'peer', events: delivered, row: record.uuid as MessageUuid });
         else events.push(...delivered);
         return;
       }
@@ -583,7 +623,7 @@ function arrivalEvents(record: TranscriptRecord, uuid: MessageUuid, arrivals: Ar
     case 'own': {
       if (isBridgeRow(record)) {
         ctx.appendedLast = true;
-        if (ctx.idle) ctx.waitingWords.push({ kind: 'own', uuid, words: first.words });
+        if (ctx.idle) wait(ctx, { kind: 'own', uuid, words: first.words, row: record.uuid as MessageUuid });
         else steered(uuid, first.words, base, events);
         return;
       }
@@ -1055,7 +1095,7 @@ function sminosDelivery(record: TranscriptRecord, ctx: BackfillContext, base: Ba
   // UX wave U1c (M4, Interfaces §C, 8): words that are the grant whole are the person's grant, which a terminal
   // session's bridge carried for "Approve and retry" during a turn or after a Stop; their message carries its mark
   const grants = readConsents(row.content);
-  if (ctx.idle) ctx.waitingWords.push({ kind: 'own', uuid: row.uuid, words: row.content, grants });
+  if (ctx.idle) wait(ctx, { kind: 'own', uuid: row.uuid, words: row.content, grants, row: record.uuid as MessageUuid });
   else if (grants.length > 0 && ctx.running) heldApproval(row.uuid, row.content, grants, ctx, base, events); // Decision Log 38
   else steered(row.uuid, row.content, base, events, grants);
   return true;
@@ -1073,11 +1113,16 @@ function sminosDelivery(record: TranscriptRecord, ctx: BackfillContext, base: Ba
 // bridge appended while no turn ran waits too, as its events; desk-web's older, unmarked steer, drawn at its row by
 // `appended-turn.ts`, waits for its turn's start alone. A mapping that never saw a turn end, a page of rows, draws a
 // delivery at its row, as one into a running turn.)
-function withWaitingWords(wake: boolean, events: SessionEvent[], ctx: BackfillContext, base: Base): SessionEvent[] {
+function withWaitingWords(wake: boolean, events: SessionEvent[], ctx: BackfillContext, base: Base, carried?: Carried): SessionEvent[] {
   const start = events.findIndex((event) => event.kind === 'turn.started');
   const said = (row: Extract<Waiting, { kind: 'own' }>): SessionEvent[] =>
     row.words === null ? [] : [{ ...base(), kind: 'user.message', messageUuid: row.uuid, content: row.words, isReplay: false, isSynthetic: false, origin: 'human', bash: null, ...consentOf(row.grants ?? []) }];
-  const taken = (rows: Waiting[]) => rows.flatMap((row): SessionEvent[] => (row.kind === 'peer' ? row.events : [...said(row), { ...base(), kind: 'command.lifecycle', commandUuid: row.uuid, state: 'started' }]));
+  // a peer's delivery is its row's mapping's events, carried (`Carried`); the owner's words are drawn under this record's
+  const delivered = (row: Extract<Waiting, { kind: 'peer' }>): SessionEvent[] => {
+    if (carried !== undefined) for (const event of row.events) carried.set(event.id, row.row);
+    return row.events;
+  };
+  const taken = (rows: Waiting[]) => rows.flatMap((row): SessionEvent[] => (row.kind === 'peer' ? delivered(row) : [...said(row), { ...base(), kind: 'command.lifecycle', commandUuid: row.uuid, state: 'started' }]));
   let out = events;
   if (start >= 0 && ctx.waitingWords.length > 0) {
     const waiting = ctx.waitingWords.splice(0);
@@ -1090,7 +1135,7 @@ function withWaitingWords(wake: boolean, events: SessionEvent[], ctx: BackfillCo
   } else if (ctx.waitingWords.length > 0 && events.some((event) => MODEL_RUNS.has(event.kind))) {
     // the model's output with no turn started (a history whose start was not held): the reducer places it with the
     // waiting prompt, as it would
-    out = [...ctx.waitingWords.splice(0).flatMap((row) => (row.kind === 'peer' ? row.events : said(row))), ...events];
+    out = [...ctx.waitingWords.splice(0).flatMap((row) => (row.kind === 'peer' ? delivered(row) : said(row))), ...events];
   }
   for (const event of out) {
     if (event.kind === 'turn.started' || MODEL_RUNS.has(event.kind)) {

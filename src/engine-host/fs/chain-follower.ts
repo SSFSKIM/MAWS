@@ -19,7 +19,7 @@ import { crc32 } from 'node:zlib';
 import { continuedSuccessor } from './summarize';
 import { arrayBytes, bufferBytes, mapBytes, objectBytes, roughBytes, setBytes, WORD } from './index-footprint';
 import { NO_KEY, ROW_DIAGNOSTIC, ROW_ENDS_TURN, ROW_HUMAN_PROMPT, ROW_LOCAL_CAVEAT, ROW_LOCAL_COMMAND, ROW_NO_RESPONSE, ROW_OPENS_TURN, ROW_OWN, ROW_PROGRESS, ROW_SIDECHAIN, ROW_STARTS_TURN, ROW_TOOL_RESULT, RowTable, TYPE_ASSISTANT, TYPE_ATTACHMENT, TYPE_USER, UuidKeys, type Skeleton } from './row-columns';
-import { createBackfillContext, endedByExit, eventBase, recordToEvents, isTaskNotification, isHumanPrompt, isNoResponseMarker, localCommandKind, opensTurn, singleText, startsTurn, type BackfillContext, type SubagentLookup } from './backfill';
+import { createBackfillContext, dropPending, endedByExit, eventBase, recordToEvents, isTaskNotification, isHumanPrompt, isNoResponseMarker, localCommandKind, opensTurn, singleText, startsTurn, type BackfillContext, type Carried, type SubagentLookup } from './backfill';
 
 // A row as the resolver keeps it (the transcript index's spec, M2b): in columns (row-columns.ts), read by its key number;
 // `Skeleton` is a row's fields materialised, for a snapshot's and a test's view
@@ -201,6 +201,9 @@ interface Produced {
   group: number; // one `emit` call: the events of one record mapped once; a re-delivery is a new group
   event: SessionEvent;
   record?: TranscriptRecord; // the source's parse, kept until delivery only for an index (`keepRecord`)
+  // The row whose mapping made the event, when the source's mapping only delivered it (K-18; `Carried`), and its key
+  // number: the row its id names, whose delivery count it carries
+  named?: { uuid: MessageUuid; key: number };
 }
 
 // The per-file state and its line dispatch. A reload builds a fresh core over the rewritten file and the follower
@@ -236,6 +239,7 @@ class FollowerCore {
   // them. Null: none do. A reload's fresh run keeps only those of records not delivered before, which are the only ones
   // it can deliver (`ChainFollower.reload`).
   keepRecord: ((uuid: MessageUuid) => boolean) | null = null;
+  private readonly carried: Carried = new Map(); // what one `emit`'s mapping carried (`Produced.named`), cleared each time
 
   constructor(
     private readonly reader: FileReader,
@@ -423,6 +427,7 @@ class FollowerCore {
       this.onChain.delete(uuid);
       this.emitted.delete(uuid);
     }
+    this.cutPending(segment);
     this.setLeaf(leafUuid, this.row(leafUuid));
     const targetMessageUuid = segment.find((uuid) => this.typeIs(uuid, TYPE_USER)) ?? null;
     if (targetMessageUuid !== null) {
@@ -564,6 +569,7 @@ class FollowerCore {
       // record later rejoins; conversational records removed by a real cut must still be mapped again.
       if (!(silentSwap && this.rowIs(member, ROW_LOCAL_COMMAND))) this.emitted.delete(member);
     }
+    this.cutPending(removed.filter((member) => !this.emitted.has(member)));
     if (!silentSwap && this.chain.length > 0) {
       if (terminal !== null) {
         this.invalidateHiddenLocalHistory(removed);
@@ -667,13 +673,27 @@ class FollowerCore {
   // keeps their cuts, and the reload reconciles against that chain.
   private emit(record: TranscriptRecord, uuid: MessageUuid, id: number): void {
     if (this.interrupted) return;
-    const events = recordToEvents(record, this.ctx);
+    const carried = this.carried;
+    carried.clear();
+    const events = recordToEvents(record, this.ctx, carried);
     const group = ++this.groups;
     const kept = this.keepRecord !== null && this.keepRecord(uuid) ? record : undefined;
-    for (const event of events) this.out.push({ source: uuid, key: id, group, event, ...(kept && { record: kept }) });
+    for (const event of events) {
+      const from = carried.size === 0 ? undefined : carried.get(event.id);
+      const key = from === undefined ? NO_KEY : this.rows.find(from);
+      this.out.push({ source: uuid, key: id, group, event, ...(kept && { record: kept }), ...(key !== NO_KEY && { named: { uuid: from!, key } }) });
+    }
     const rows = this.rows;
     if (rows.has(id) && rows.flag(id, ROW_LOCAL_COMMAND)) rows.setLocalTurn(id, this.ctx.lastTurnUserUuid === null ? NO_KEY : rows.keys.intern(this.ctx.lastTurnUserUuid));
     this.emitted.add(uuid);
+  }
+
+  // Rows that left the chain and are mapped again if they return: what their mappings left pending goes (`dropPending`).
+  // An attachment is not mapped again when it returns (`reemit`), so what it left stays.
+  private cutPending(cut: readonly MessageUuid[]): void {
+    const rows = new Set<string>();
+    for (const uuid of cut) if (!this.typeIs(uuid, TYPE_ATTACHMENT)) rows.add(uuid);
+    if (rows.size > 0) dropPending(this.ctx, rows);
   }
 
   private produce(source: null, ...events: SessionEvent[]): void {
@@ -1504,7 +1524,8 @@ export class ChainFollower {
   // another row's mapping made (K-18: a waiting peer's delivery under the record that answers it, a held ring under the
   // record that decides it), and after a fork and a return that row may deliver them under itself, or under another
   // record, as the mapping's context then has it. Counted against the delivering row, such a re-delivery could be
-  // counted a first one and send the first one's ids again (#1163).
+  // counted a first one and send the first one's ids again (#1163). The mapping names that row (`Produced.named`), so
+  // the count never depends on what else this follower has read.
   private deliver(produced: Produced[]): void {
     if (this.stopped || produced.length === 0) return;
     this.changes += 1;
@@ -1531,9 +1552,9 @@ export class ChainFollower {
         continue;
       }
       if (currentGroup === null || currentGroup.source !== item.source || currentGroup.group !== item.group) currentGroup = { source: item.source, group: item.group, g: 0, named: null };
-      const other = namesItsSource(item.event.id, item.source) ? null : this.namedRow(item.event.id);
+      const named = item.named;
       let g: number;
-      if (other === null) {
+      if (named === undefined) {
         if (currentGroup.g === 0) {
           currentGroup.g = this.deliveryCount(item.key) + 1;
           this.setDeliveryCount(item.key, currentGroup.g);
@@ -1541,14 +1562,14 @@ export class ChainFollower {
         g = currentGroup.g;
       } else {
         currentGroup.named ??= new Map();
-        g = currentGroup.named.get(other.key) ?? 0;
+        g = currentGroup.named.get(named.key) ?? 0;
         if (g === 0) {
-          g = this.deliveryCount(other.key) + 1;
-          this.setDeliveryCount(other.key, g);
-          currentGroup.named.set(other.key, g);
+          g = this.deliveryCount(named.key) + 1;
+          this.setDeliveryCount(named.key, g);
+          currentGroup.named.set(named.key, g);
         }
       }
-      const event = g === 1 ? item.event : { ...item.event, id: occurrenceId(item.event.id, other?.uuid ?? item.source, g) };
+      const event = g === 1 ? item.event : { ...item.event, id: occurrenceId(item.event.id, named?.uuid ?? item.source, g) };
       events.push(event);
       index?.add(event, { uuid: item.source, g, record: item.record ?? null });
     }
@@ -1572,18 +1593,6 @@ export class ChainFollower {
       this.deliveryCounts[key] = 0xff;
       this.manyDeliveries.set(key, g);
     } else this.deliveryCounts[key] = g;
-  }
-
-  // The row an event's id names when it is not the row that delivered it (K-18), by the backfill's form (`<uuid>`, or
-  // `<uuid>#<n>` for a row's later events): its uuid and key number, or null when the id names no row this follower read
-  private namedRow(id: string): { uuid: MessageUuid; key: number } | null {
-    const whole = this.keys.find(id);
-    if (whole !== NO_KEY) return { uuid: id as MessageUuid, key: whole };
-    const ordinal = /#[1-9]\d*$/.exec(id);
-    if (ordinal === null) return null;
-    const uuid = id.slice(0, ordinal.index);
-    const key = this.keys.find(uuid);
-    return key === NO_KEY ? null : { uuid: uuid as MessageUuid, key };
   }
 
   // State is reported on every transition and whenever the chain's shape changed since the last report; nothing
@@ -1623,10 +1632,6 @@ function wakeReport(outcome: SyncOutcome, causes: readonly ReloadCause[], bytesR
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
-// Whether an id of the backfill's form names `uuid`: `<uuid>`, or `<uuid>#<n>`
-const HASH = 35; // '#'
-const namesItsSource = (id: string, uuid: string): boolean => id === uuid || (id.length > uuid.length + 1 && id.charCodeAt(uuid.length) === HASH && id.startsWith(uuid));
 
 // `<uuid>` → `<uuid>@<g>`, `<uuid>#<n>` → `<uuid>@<g>#<n>`; an id of another form (the synthetic start) gets `@<g>`.
 function occurrenceId(id: EventId, uuid: MessageUuid, g: number): EventId {

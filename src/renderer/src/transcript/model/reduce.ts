@@ -203,8 +203,10 @@ export interface TranscriptState {
   // handover round): the uuids of the arrivals placed that tell a task's end (taskEndArrived). `answers` (UX wave U1b,
   // Interfaces §B): the delivered answer of each asynchronous question the sminos ask asked, by its call, the latest
   // delivery standing, whatever turn it reached the agent in and whether or not the call is loaded yet. `sheet` (the
-  // question sheet's C3 M5, §I): which sheet call holds each question's line now, and each question's outcome
-  index: { toolUses: Map<ToolUseId, TurnId>; tasks: Map<TaskId, TurnId>; requests: Map<RequestId, TurnId>; hooks: Map<string, TurnId>; messages: Map<MessageUuid, TurnId>; pluginIssues: Set<string>; arrivals: Map<MessageUuid, { turn: TurnId | null; event: EventId }>; endArrivals: Map<TaskId, Set<MessageUuid>>; answers: Map<ToolUseId, { summary: string; dismissed: boolean }>; sheet: SheetIndex };
+  // question sheet's C3 M5, §I): which sheet call holds each question's line now, and each question's outcome. `peers`
+  // (#1163): the turn holding each peer's latest `peer.message`, which its synthetic message does not place in `messages`,
+  // so a retraction naming the peer reaches the turn that draws it
+  index: { toolUses: Map<ToolUseId, TurnId>; tasks: Map<TaskId, TurnId>; requests: Map<RequestId, TurnId>; hooks: Map<string, TurnId>; messages: Map<MessageUuid, TurnId>; pluginIssues: Set<string>; arrivals: Map<MessageUuid, { turn: TurnId | null; event: EventId }>; endArrivals: Map<TaskId, Set<MessageUuid>>; answers: Map<ToolUseId, { summary: string; dismissed: boolean }>; sheet: SheetIndex; peers: Map<MessageUuid, TurnId> };
   memo: Map<TurnId, MemoEntry>;
   lineage: { latest: TranscriptState | null };
   // E3 start: where each side thread's row lives (Design §5): the turn its first event landed in, or, for one that
@@ -229,7 +231,7 @@ export function createState(sessionId: SessionId | null, agentId: AgentId | null
     sessionId, agentId, turns: new Map(), order: [], loose: [], hidden: null, pending: new Map(), seen: new Set(), echoUuids: new Set(),
     ui: { assistantInk: new Set(), expandedTurns: new Set(), collapsedTurns: new Set(), expandedGroups: new Set(), expandedCells: new Set(), revealedBoundaries: new Set(), receipts: new Map(), spills: new Map(), global: 0, stamps: new Map(), version: 0 },
     current: null, cwd: null, pluginStatus: new Map(), placement: new Map(),
-    index: { toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), sheet: emptySheetIndex() },
+    index: { toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), sheet: emptySheetIndex(), peers: new Map() },
     memo: new Map(),
     lineage: { latest: null },
   };
@@ -879,8 +881,15 @@ function apply(batch: Batch, event: SessionEvent): void {
     case 'hook.callback_resolved':
       return; // requests to the host, C7's; nothing in the transcript
     case 'boundary.retraction': {
-      // a disk hook is named after its record's uuid (C4's backfill), so a retraction may name a hook's turn
-      const owners = new Set(event.retractedMessageUuids.map((uuid) => index.messages.get(uuid) ?? index.hooks.get(uuid)).filter((id): id is TurnId => id !== undefined));
+      // a disk hook is named after its record's uuid (C4's backfill), so a retraction may name a hook's turn; and a peer's
+      // record names the turn drawing its message (#1163)
+      const owners = new Set<TurnId>();
+      for (const uuid of event.retractedMessageUuids) {
+        const owner = index.messages.get(uuid) ?? index.hooks.get(uuid);
+        if (owner !== undefined) owners.add(owner);
+        const peer = index.peers.get(uuid);
+        if (peer !== undefined) owners.add(peer);
+      }
       if (owners.size === 0) {
         if (!pushRouted(null)) batch.loose(event);
       } else {
@@ -980,7 +989,10 @@ function apply(batch: Batch, event: SessionEvent): void {
     // E7 start: a message from another session, parsed beside the user.message that carried it, at its arrival position
     // in the turn it arrived in, as subagent.message is (E7 execution document, Design §4)
     case 'peer.message': {
-      if (!pushRouted(null)) batch.loose(event);
+      const turn = routed(null);
+      if (!turn) return batch.loose(event);
+      batch.push(turn, event);
+      if (event.messageUuid !== null) index.peers.set(event.messageUuid, turn.id); // #1163
       return;
     }
     // E7 end
