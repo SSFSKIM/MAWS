@@ -806,6 +806,12 @@ async function discoveredShell(titles: string[], files: Record<string, string> =
   const open = async (id: string) => {
     await (await sidebarRow(page, { appSessionId: id })).click();
     await expect(left.locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
+    // The pointer leaves the sidebar, as a hand does once the session is open. Left on the row it clicked, it can come to
+    // rest over a project row as the sidebar's rows move beneath it; that row's hover card then opens over the pane and
+    // takes a later click's hit test, which Playwright retries without ever moving the pointer (the tracker's hosted-Mac
+    // row, requests.spec.ts:888, the Show all click stopped by the card's project-path line for its 30 s)
+    const pane = await left.boundingBox();
+    if (pane) await page.mouse.move(pane.x + pane.width - 12, pane.y + pane.height / 2);
   };
   const dispose = async () => {
     await shell.cleanup();
