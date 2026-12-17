@@ -1,9 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
-import type { AgentId, MessageUuid, SessionId } from '@shared/graph/ids';
-import { SHEET_RING_DROP } from '@shared/maws/sheet-ring';
+import type { AgentId, AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import type { HostEmit } from '@shared/host/runtime';
+import type { EventName, EventPayload } from '@shared/ipc/schema';
+import { SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring';
 import { currentChain } from '@shared/wire/transcript';
 import { FIXTURE_DIR, loadSyntheticTranscript, loadTranscriptFixture, TEST_FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
@@ -11,6 +14,7 @@ import { rowsOf, staysInView, withAllExpanded } from '../../renderer/src/transcr
 import { applyEvents, createState } from '../../renderer/src/transcript/model/reduce';
 import type { Row } from '../../renderer/src/transcript/model/rows';
 import { ChainFollower, type FollowerEvent } from './chain-follower';
+import { Follow } from './follow';
 import { ownsTranscriptRecord } from './holders';
 
 const SESSION = 'bdb23713-2f6c-40f3-8b18-b41a667a64e3' as SessionId;
@@ -1463,6 +1467,88 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
     expect(first.out.events().map((e) => e.id).filter((id) => id.includes('@'))).toEqual([
       `${fullUuid('36a2aa44')}@2`, `${fullUuid('36a2aa44')}@2#1`, `${fullUuid('57525d04')}@2`,
     ]);
+  });
+
+  // #1163: a mapping can deliver events another row's mapping made (K-18): a peer's delivery the bridge appended while
+  // idle waits for the record that answers it, and a possible ring is held until the record after it. After a fork and a
+  // return that row is mapped again, and its events go out under itself or under another record as the mapping's context
+  // then has it; each delivery carries the count of the row its ids name, so none goes out under an id already sent.
+  describe("a fork and a return deliver another row's events under that row's count (#1163)", () => {
+    const S = 'S' as SessionId;
+    const SMINOS = { kind: 'plugin', name: 'sminos' };
+    // a transcript's rows, a second apart in the order written, as UTF-8 (the ring's mark is past Latin-1)
+    const clock = () => {
+      let n = 0;
+      return (...records: Array<Record<string, unknown>>) => Buffer.from(records.map((record) => `${line({ isSidechain: false, sessionId: S, cwd: '/d', timestamp: at(n++), ...record })}\n`).join(''), 'utf8');
+    };
+    const user = (uuid: string, parentUuid: string | null, content: unknown, extra: Record<string, unknown> = {}) => ({ type: 'user', uuid, parentUuid, message: { role: 'user', content }, ...extra });
+    const said = (uuid: string, parentUuid: string, text: string) => ({ type: 'assistant', uuid, parentUuid, message: { id: `msg_${uuid}`, model: 'x', role: 'assistant', content: [{ type: 'text', text }] } });
+    const ended = (uuid: string, parentUuid: string) => ({ type: 'system', subtype: 'turn_duration', uuid, parentUuid, durationMs: 10 });
+    const peer = (uuid: string, parentUuid: string) => user(uuid, parentUuid, [{ type: 'text', text: '[sminos message from session:5b2c9e10 id=aa11bb22]\nare you there?' }], { isMeta: true, origin: SMINOS, promptId: 'z' });
+    const ring = (uuid: string, parentUuid: string) => user(uuid, parentUuid, SHEET_RING, { entrypoint: OWN_ENTRYPOINT, origin: { kind: 'human' } });
+    const named = (events: readonly SessionEvent[], uuid: string) => events.map((e) => e.id).filter((id) => id === uuid || id.startsWith(`${uuid}@`) || id.startsWith(`${uuid}#`));
+
+    // Each step appended and poked in turn, through the resolver and through a follow holding an index (what production
+    // runs): every id once in the log, in the follower's batches and in `session.eventBatch`; the consumer converges; a
+    // cursor names the event it was taken from, so the page before it holds only what came earlier, across the returns
+    // too; a fresh read of the whole file gives the same ids
+    async function forkAndReturn(steps: Buffer[]): Promise<SessionEvent[]> {
+      const { reader, follower, out } = await started(steps[0]!, S);
+      const sent: SessionEvent[] = [];
+      const emit = ((name: EventName, payload: unknown) => {
+        if (name === 'session.eventBatch') sent.push(...(payload as EventPayload<'session.eventBatch'>).events);
+        return true;
+      }) as HostEmit;
+      const followed = new MemoryFileReader(steps[0]!);
+      const follow = new Follow({ appSessionId: 'app-1163' as AppSessionId, sessionId: S, agent: null, reader: followed, emit, index: { check: true }, holders: () => 1 });
+      await follow.answerable;
+      for (const step of steps.slice(1)) {
+        reader.append(step);
+        await follower.poke();
+        followed.append(step);
+        await follow.poke();
+      }
+      const log = follower.materialized();
+      expectWellFormed(log);
+      converge(follower, out);
+      const ids = log.map((e) => e.id);
+      expect(sent.map((e) => e.id)).toEqual(ids);
+      const index = follow.transcriptIndex!;
+      expect(Array.from({ length: index.occurrences }, (_, p) => index.idAt(p))).toEqual(ids);
+      for (const [p, id] of ids.entries()) {
+        const before = new Set(ids.slice(0, p));
+        expect((await follow.snapshot({ before: id })).events.filter((e) => !before.has(e.id)), `the page before ${id}`).toEqual([]);
+      }
+      follow.stop();
+      const fresh = await started(Buffer.concat(steps), S);
+      expect(fresh.follower.materialized().map((e) => e.id)).toEqual(ids);
+      return log;
+    }
+
+    it('a peer delivered while idle: out under its answer, under itself while a fork runs, under its answer again', async () => {
+      const rows = clock();
+      const log = await forkAndReturn([
+        // b2 waits while no turn runs, and a9 answers it, its events first
+        rows(user('p1', null, 'go'), said('a1', 'p1', 'ok'), ended('d1', 'a1'), peer('b2', 'd1'), said('a9', 'b2', 'yes')),
+        rows(user('x1', 'd1', 'a fork'), said('x2', 'x1', 'forked')), // a fork whose turn runs on
+        rows(user('y1', 'a9', 'back')), // the return: a turn runs, so b2's events go out under b2
+        rows(said('y2', 'y1', 'on'), ended('yd', 'y2'), user('z1', 'd1', 'fork again'), said('z2', 'z1', 'again'), ended('zd', 'z2')),
+        rows(user('w1', 'yd', 'back again')), // the second return: no turn runs, so b2 waits for a9 again
+      ]);
+      expect(named(log, 'b2')).toEqual(['b2', 'b2#1', 'b2@2', 'b2@2#1', 'b2@3', 'b2@3#1']);
+      expect(named(log, 'a9')).toEqual(['a9', 'a9@2', 'a9@3']);
+    });
+
+    it('a held ring: decided at its answer, then at the record a return parents on it', async () => {
+      const rows = clock();
+      const log = await forkAndReturn([
+        rows(user('p1', null, 'go'), said('a1', 'p1', 'ok'), ended('d1', 'a1'), ring('r1', 'd1'), said('a2', 'r1', 'answer')),
+        rows(user('x1', 'd1', 'a fork'), said('x2', 'x1', 'forked'), ended('xd', 'x2')),
+        rows(user('y1', 'r1', 'back onto the ring')),
+      ]);
+      expect(named(log, 'r1')).toEqual(['r1', 'r1#1', 'r1@2', 'r1@2#1']);
+      expect(named(log, 'y1')).toEqual(['y1', 'y1#1']);
+    });
   });
 });
 

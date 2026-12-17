@@ -30,8 +30,9 @@ export const lineFingerprint = (lineBytes: Uint8Array): number => crc32(lineByte
 
 /**
  * Where the transcript index learns of each delivered event (the index's spec, Design §2): the event as it was sent,
- * and for one a row's mapping made, the row's uuid, its delivery count (`g`, 0 for an event whose id names no delivery:
- * the session's start) and the record the mapping read, its line's parse. Null for an event no row made (K-4).
+ * and for one a row's mapping made, the row's uuid, the delivery count its id carries (`g`, 0 for an event whose id names
+ * no delivery: the session's start; for one whose id names another row, K-18, that row's count) and the record the
+ * mapping read, its line's parse. Null for an event no row made (K-4).
  */
 export interface DeliveryOrigin {
   uuid: MessageUuid;
@@ -810,9 +811,10 @@ export class ChainFollower {
   // The uuids of the rows this follower has read, numbered for its life: every reading's rows (a reload's fresh one too)
   // are held by these numbers, and so are the deliveries per record below
   private readonly keys: UuidKeys;
-  // Deliveries per record and per synthesised base id over the follower's life (reset only by `stop`): a record
-  // delivered again after a boundary removed it carries `<uuid>@<g>`, a boundary or notice whose base id was already
-  // delivered carries `<base>@<g>`, so the delivery log never holds an id twice and a consumer deduplicates by id alone.
+  // Deliveries per record (of the ids that name it) and per synthesised base id over the follower's life (reset only by
+  // `stop`): a record delivered again after a boundary removed it carries `<uuid>@<g>`, a boundary or notice whose base id
+  // was already delivered carries `<base>@<g>`, so the delivery log never holds an id twice and a consumer deduplicates by
+  // id alone.
   // A record's count by its key number, a byte each (the rare count past 255 beside it); a base id's in a map
   private deliveryCounts = new Uint8Array(0);
   private readonly manyDeliveries = new Map<number, number>();
@@ -1498,12 +1500,18 @@ export class ChainFollower {
 
   // Ids name delivery occurrences: a record's first delivery keeps the backfill's ids; each later one (a rewind
   // continuation, a branch flip, a reload) carries `<uuid>@<g>` / `<uuid>@<g>#<n>` with `g` its delivery count.
+  // The count is that of the row the id names, not of the row whose mapping delivered it: a mapping can deliver events
+  // another row's mapping made (K-18: a waiting peer's delivery under the record that answers it, a held ring under the
+  // record that decides it), and after a fork and a return that row may deliver them under itself, or under another
+  // record, as the mapping's context then has it. Counted against the delivering row, such a re-delivery could be
+  // counted a first one and send the first one's ids again (#1163).
   private deliver(produced: Produced[]): void {
     if (this.stopped || produced.length === 0) return;
     this.changes += 1;
     const events: SessionEvent[] = [];
     const index = this.options.index;
-    let currentGroup: { source: MessageUuid; group: number; g: number } | null = null;
+    // One record's mapping: the count its own ids carry (0 until the first), and that of each other row whose ids it delivered
+    let currentGroup: { source: MessageUuid; group: number; g: number; named: Map<number, number> | null } | null = null;
     for (const item of produced) {
       if (item.event.kind === 'session.started') {
         if (this.startedDelivered) continue;
@@ -1522,14 +1530,27 @@ export class ChainFollower {
         index?.add(event, null);
         continue;
       }
-      if (currentGroup === null || currentGroup.source !== item.source || currentGroup.group !== item.group) {
-        const g = this.deliveryCount(item.key) + 1;
-        this.setDeliveryCount(item.key, g);
-        currentGroup = { source: item.source, group: item.group, g };
+      if (currentGroup === null || currentGroup.source !== item.source || currentGroup.group !== item.group) currentGroup = { source: item.source, group: item.group, g: 0, named: null };
+      const other = namesItsSource(item.event.id, item.source) ? null : this.namedRow(item.event.id);
+      let g: number;
+      if (other === null) {
+        if (currentGroup.g === 0) {
+          currentGroup.g = this.deliveryCount(item.key) + 1;
+          this.setDeliveryCount(item.key, currentGroup.g);
+        }
+        g = currentGroup.g;
+      } else {
+        currentGroup.named ??= new Map();
+        g = currentGroup.named.get(other.key) ?? 0;
+        if (g === 0) {
+          g = this.deliveryCount(other.key) + 1;
+          this.setDeliveryCount(other.key, g);
+          currentGroup.named.set(other.key, g);
+        }
       }
-      const event = currentGroup.g === 1 ? item.event : { ...item.event, id: occurrenceId(item.event.id, item.source, currentGroup.g) };
+      const event = g === 1 ? item.event : { ...item.event, id: occurrenceId(item.event.id, other?.uuid ?? item.source, g) };
       events.push(event);
-      index?.add(event, { uuid: item.source, g: currentGroup.g, record: item.record ?? null });
+      index?.add(event, { uuid: item.source, g, record: item.record ?? null });
     }
     index?.endBatch();
     if (this.options.keepDelivered !== false) this.delivered.push(...events);
@@ -1551,6 +1572,18 @@ export class ChainFollower {
       this.deliveryCounts[key] = 0xff;
       this.manyDeliveries.set(key, g);
     } else this.deliveryCounts[key] = g;
+  }
+
+  // The row an event's id names when it is not the row that delivered it (K-18), by the backfill's form (`<uuid>`, or
+  // `<uuid>#<n>` for a row's later events): its uuid and key number, or null when the id names no row this follower read
+  private namedRow(id: string): { uuid: MessageUuid; key: number } | null {
+    const whole = this.keys.find(id);
+    if (whole !== NO_KEY) return { uuid: id as MessageUuid, key: whole };
+    const ordinal = /#[1-9]\d*$/.exec(id);
+    if (ordinal === null) return null;
+    const uuid = id.slice(0, ordinal.index);
+    const key = this.keys.find(uuid);
+    return key === NO_KEY ? null : { uuid: uuid as MessageUuid, key };
   }
 
   // State is reported on every transition and whenever the chain's shape changed since the last report; nothing
@@ -1590,6 +1623,10 @@ function wakeReport(outcome: SyncOutcome, causes: readonly ReloadCause[], bytesR
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+// Whether an id of the backfill's form names `uuid`: `<uuid>`, or `<uuid>#<n>`
+const HASH = 35; // '#'
+const namesItsSource = (id: string, uuid: string): boolean => id === uuid || (id.length > uuid.length + 1 && id.charCodeAt(uuid.length) === HASH && id.startsWith(uuid));
 
 // `<uuid>` → `<uuid>@<g>`, `<uuid>#<n>` → `<uuid>@<g>#<n>`; an id of another form (the synthetic start) gets `@<g>`.
 function occurrenceId(id: EventId, uuid: MessageUuid, g: number): EventId {
