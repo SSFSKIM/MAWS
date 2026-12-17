@@ -1157,14 +1157,14 @@ export interface BaselineEntry {
 //     rows, and its tolerance falls back to the base arms' gap and the floor for them, as it did before this record;
 //   - the per-session counters keyed by a session id (`h0.frames#<id>`, `h1.bytes#<id>`, `status.out#<id>`, ...) are left out:
 //     an id is new in every run, so no run has a second reading of it;
-//   - the rows read after `cool`'s collection (DL-67), which P-mem and P-heap compare, are none of the three readings': each
-//     waits for the three arms of one A/B/A of that change against itself on the measured lane, and names that run in its
-//     `from` once filled (`node scripts/load-baseline.mjs <summary.json> --run <id>` prints the entries). Until then the
-//     tolerance for them is the base arms' gap and the floor. The stubs have no such row (collectedMetrics).
+//   - the rows read after `cool`'s collection (DL-67), which P-mem and P-heap compare, are none of the three readings': they
+//     are the three arms of one A/B/A of that change against itself on the measured lane, named in each entry's `from`
+//     (`node scripts/load-baseline.mjs <summary.json> --run <id>` printed them). The stubs have no such row (collectedMetrics).
 const PROBE_ONLY = { pending: 'read only with the probe on: the A/B/A reading has no value, and two values are a weak spread' };
 const PROBE_COST = { pending: "the probe's own cost lands in it (DL-54): two readings with the probe on and one off, so their spread measures the probe" };
 const NO_READING = { pending: 'no reading in any of the three runs' };
-const AWAITS_COLLECTED = { pending: "read after cool's collection (DL-67): the three arms of its A/B/A against itself on the measured lane fill it" };
+// DL-67's A/B/A of a3d5908b2 against itself on the measured lane, every window valid, nothing missed by the collection
+const COLLECTED_FROM = { commit: 'a3d5908b28fe4bd0e769fc1f950f3e4079b60ca0', runs: ['49961969589#arm0', '49961969589#arm1', '49961969589#arm2'] };
 export const LOAD_BASELINE: LoadBaseline | { pending: string } = {
   commit: 'f0482d846e611d0e2c900650abf9e4068e0d5014', // the two single runs' product; the third's src/ is the same
   runs: ['f0482d846e61-20261213T070137Z', 'f0482d846e61-20261213T073311Z', '7ffc4c5e0ce4-20261212T170732Z#arm0'],
@@ -1194,7 +1194,7 @@ export const LOAD_BASELINE: LoadBaseline | { pending: string } = {
     'cool/heap.mawsd': PROBE_ONLY,
     'cool/heap.pty-host': PROBE_ONLY,
     'cool/heap.renderer': { median: 118.55, min: 111.38, max: 119.31, unit: 'MiB' },
-    'cool/heap.renderer.collected': AWAITS_COLLECTED,
+    'cool/heap.renderer.collected': { median: 112.01, min: 111.62, max: 112.62, unit: 'MiB', from: COLLECTED_FROM },
     'cool/longtasks.count': { median: 0, min: 0, max: 0, unit: 'count' },
     'cool/longtasks.ms': { median: 0, min: 0, max: 0, unit: 'ms' },
     'cool/loop.p99.engine-host': PROBE_ONLY,
@@ -1204,29 +1204,29 @@ export const LOAD_BASELINE: LoadBaseline | { pending: string } = {
     'cool/machine.load1': { median: 3.8936, min: 3.5181, max: 6.9463, unit: 'load' },
     'cool/machine.outside': { median: 1.47, min: 1.43, max: 1.59, unit: 'cores' },
     'cool/mem.engine-host': { median: 253.5174, min: 168.3923, max: 460.9394, unit: 'MiB' },
-    'cool/mem.engine-host.collected': AWAITS_COLLECTED,
+    'cool/mem.engine-host.collected': { median: 113.8923, min: 112.5485, max: 124.8299, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.gpu': { median: 90.1729, min: 89.8135, max: 91.7354, unit: 'MiB' },
-    'cool/mem.gpu.collected': AWAITS_COLLECTED,
+    'cool/mem.gpu.collected': { median: 90.7199, min: 89.2042, max: 91.423, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.main': { median: 94.2363, min: 94.0488, max: 94.5332, unit: 'MiB' },
-    'cool/mem.main.collected': AWAITS_COLLECTED,
+    'cool/mem.main.collected': { median: 91.8145, min: 90.6739, max: 92.5645, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.maws': { median: 852.6251, min: 763.9532, max: 1057.4067, unit: 'MiB' },
-    'cool/mem.maws.collected': AWAITS_COLLECTED,
+    'cool/mem.maws.collected': { median: 673.2034, min: 664.047, max: 679.3596, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.mawsd': { median: 64.3765, min: 63.3765, max: 65.6264, unit: 'MiB' },
-    'cool/mem.mawsd.collected': AWAITS_COLLECTED,
+    'cool/mem.mawsd.collected': { median: 53.9703, min: 53.6265, max: 57.6421, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.pty-host': { median: 25.9699, min: 25.3449, max: 26.0637, unit: 'MiB' },
-    'cool/mem.pty-host.collected': AWAITS_COLLECTED,
+    'cool/mem.pty-host.collected': { median: 25.4075, min: 25.1419, max: 25.6887, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.renderer': { median: 258.3301, min: 253.3458, max: 260.0177, unit: 'MiB' },
-    'cool/mem.renderer.collected': AWAITS_COLLECTED,
+    'cool/mem.renderer.collected': { median: 226.127, min: 224.3302, max: 235.5959, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.session-host': { median: 57.0211, min: 54.8024, max: 57.6618, unit: 'MiB' },
-    'cool/mem.session-host.collected': AWAITS_COLLECTED,
+    'cool/mem.session-host.collected': { median: 54.974, min: 53.9896, max: 57.8333, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.stub': { median: 311.0931, min: 308.843, max: 315.6084, unit: 'MiB' },
     'cool/mem.stubs': { median: 311.0931, min: 308.843, max: 315.6084, unit: 'MiB' },
     'cool/mem.tab': { median: 17.7669, min: 17.72, max: 17.845, unit: 'MiB' },
-    'cool/mem.tab.collected': AWAITS_COLLECTED,
+    'cool/mem.tab.collected': { median: 17.9232, min: 17.8919, max: 17.97, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.tabs': { median: 17.7669, min: 17.72, max: 17.845, unit: 'MiB' },
-    'cool/mem.tabs.collected': AWAITS_COLLECTED,
+    'cool/mem.tabs.collected': { median: 17.9232, min: 17.8919, max: 17.97, unit: 'MiB', from: COLLECTED_FROM },
     'cool/mem.utility': { median: 8.2509, min: 8.1572, max: 8.2509, unit: 'MiB' },
-    'cool/mem.utility.collected': AWAITS_COLLECTED,
+    'cool/mem.utility.collected': { median: 8.2041, min: 8.126, max: 8.2822, unit: 'MiB', from: COLLECTED_FROM },
     'cool/renderer:time.highlight': PROBE_ONLY,
     'cool/renderer:time.markdown.parse': PROBE_ONLY,
     'cool/renderer:time.markdown.pass': PROBE_ONLY,
