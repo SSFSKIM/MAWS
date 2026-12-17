@@ -31,7 +31,7 @@
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandInput, CommandName, CommandOutput, EventName, EventPayload } from '@shared/ipc/schema';
-import { isTranscriptMissing } from '@shared/ipc/schema/fs';
+import { isTranscriptMissing, UNFOLLOW_KEEP_MINOR } from '@shared/ipc/schema/fs';
 import type { Holder, TranscriptAttention, TranscriptSummary } from '@shared/wire/store';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { ReadModelWriter as ShellReadModelWriter, SessionSource } from '../sessions/read-model';
@@ -47,7 +47,8 @@ import { contested, type BindingChange, type ChangeCause, type Continuation, typ
 // and attention, which main feeds it from the host directly (src/services/sessions/index.ts).
 export type ReadModelWriter = Pick<ShellReadModelWriter, 'observeRecord' | 'observeRemoved' | 'observeProject' | 'observeProjectRemoved' | 'setDigest'>;
 
-export type SourceHost = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'snapshot'>; // E10: onStreaming
+// E10: onStreaming; ticket 1176: peer, whether the engine host reads `fs.unfollow`'s keep (absent: this build's)
+export type SourceHost = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'snapshot'> & Partial<Pick<HostSupervisor, 'peer'>>;
 
 export interface SourceOptions {
   emit: <N extends EventName>(name: N, payload: EventPayload<N>) => boolean; // to every client: the services bus's emit (P5 O3-C)
@@ -595,7 +596,8 @@ export class IndexSessionSource implements SessionSource {
   // A process this app runs is the session's live source from its first status to its exit: a disk follow of the same
   // app id (a `session.events` read before the launch, then a resume of that id) stops then, once per run, so disk and
   // live events never both flow for one id. Only an id bound before the status can have been followed (the host follows
-  // bound ids only); the unfollow goes out at the tick, in order after the bindings.
+  // bound ids only); the unfollow goes out at the tick, in order after the bindings. Ticket 1176: it keeps the session's
+  // history follow (`keep`), which the resume's own unfollow before the launch does not.
   private liveStatus(appSessionId: AppSessionId, exited: boolean, wasBound: boolean): void {
     if (exited) {
       this.live.delete(appSessionId);
@@ -1408,7 +1410,16 @@ export class IndexSessionSource implements SessionSource {
     }
     const unfollows = this.unfollows;
     this.unfollows = [];
-    for (const appSessionId of unfollows) this.hostWork = this.hostWork.then(() => this.command('fs.unfollow', { appSessionId, agentId: null }));
+    // ticket 1176 (IX-36): the session's history follow is kept, started after the resume's own handoff (which stopped
+    // every follow) and the live session's seam and older pages; an engine host of an earlier wire is sent none
+    for (const appSessionId of unfollows) {
+      this.hostWork = this.hostWork.then(() => this.command('fs.unfollow', { appSessionId, agentId: null, ...(this.readsKeep() && { keep: 'history' as const }) }));
+    }
+  }
+
+  private readsKeep(): boolean {
+    const peer = this.host.peer?.('engine-host') ?? null; // null: none served, or a utility host of this build
+    return peer === null || peer.minor >= UNFOLLOW_KEEP_MINOR;
   }
 
   private async command<N extends CommandName>(name: N, input: CommandInput<N>): Promise<CommandOutput<N> | null> {

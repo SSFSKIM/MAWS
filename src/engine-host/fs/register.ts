@@ -29,7 +29,7 @@ export function registerFs(on: HostOn, emit: HostEmit, env: NodeJS.ProcessEnv = 
   on('fs.unbind', async ({ appSessionId }) => service.unbind(appSessionId as AppSessionId));
   on('fs.holders', async (query) => service.holdersNow(query as FsHoldersQuery));
   // P5 O7 M8: an agent's follow is held by each client that asked for it, and only let go by its own unfollow or end
-  on('fs.unfollow', async ({ appSessionId, agentId }, { client }) => service.unfollow(appSessionId as AppSessionId, agentId as AgentId | null, client));
+  on('fs.unfollow', async ({ appSessionId, agentId, keep }, { client }) => service.unfollow(appSessionId as AppSessionId, agentId as AgentId | null, client, keep));
   on('fs.subagents', async ({ appSessionId }) => service.subagents(appSessionId as AppSessionId));
   on('fs.agentEvents', async ({ appSessionId, agentId, before, seek }, { client }) => service.agentEvents(appSessionId as AppSessionId, agentId as AgentId, { before: (before ?? null) as EventId | null, seek: (seek ?? null) as MessageUuid | null }, client));
   on('fs.workflows', async ({ appSessionId }) => service.workflows(appSessionId as AppSessionId));

@@ -560,7 +560,7 @@ export class FsService {
   // never bound (or already unbound) is a no-op, not an error.
   async unbind(appSessionId: AppSessionId): Promise<void> {
     if (this.bindings.sessionIdOf(appSessionId) === null) return;
-    await this.stopSession(appSessionId); // ticket 1176: every follow, its history follow too
+    await this.unfollow(appSessionId, null);
     this.bindings.unbind(appSessionId);
   }
 
@@ -1033,33 +1033,27 @@ export class FsService {
     if (!this.stopped) this.log(`[fs] follow ${followName(entry)}: dropped${reason === undefined ? '' : reason === FOLLOW_RELEASED ? ' (its session no longer open anywhere)' : ' (read again)'}`);
   }
 
-  // `fs.unfollow`: stops the follower, and with agentId null the session's (the transcript handed to a live process: a
-  // resume's handoff before its launch, and main's at the first status of a process on the app id). Following no one is
-  // a no-op. P5 O7 M8: an agent's follow that `client` asks to stop is only let go by it: stopped when nobody holds it
-  // then (`release`), never by a client that holds none of it.
-  // Ticket 1176 (S-21): the session's history follow (`historyKey`) is kept. It sends nothing, and it is what the live
-  // session's seam and older pages read; main's unfollow can land after the seam's ask has started it, and stopping it
-  // then left the history to be read again later. Not one whose index ends in the exit the follower supplied for a
-  // process gone (`suppliedExit`): a seam the launch has no message for yet would be placed on that synthesised event,
-  // which a read made with the new process live does not hold, so it is stopped as before and read again when asked.
-  async unfollow(appSessionId: AppSessionId, agentId: AgentId | null, client?: ClientRef): Promise<void> {
+  // `fs.unfollow`: stops the follower, and with agentId null every follower of the session (the session's own lifecycle:
+  // its record's engine id cleared, the transcript handed to a live process). Following no one is a no-op. P5 O7 M8: an
+  // agent's follow that `client` asks to stop is only let go by it: stopped when nobody holds it then (`release`), never
+  // by a client that holds none of it.
+  // Ticket 1176 (S-21, IX-36): `keep: 'history'` keeps the session's history follow (`historyKey`). Only the index's
+  // unfollow at a launch's first status sends it: a history follow there was started after the resume's own handoff
+  // (which stops every follow, a read from before the launch with it), so it read the transcript its earlier writer had
+  // left, and the seam's ask may have started it. Not one whose index ends in the exit its follower supplied for a
+  // process gone (`suppliedExit`): a seam would be placed on that synthesised event, which no read made with the process
+  // live holds.
+  async unfollow(appSessionId: AppSessionId, agentId: AgentId | null, client?: ClientRef, keep?: 'history'): Promise<void> {
     this.sessionOf(appSessionId);
     const matches = (key: string) => (agentId === null ? key.startsWith(`${appSessionId}\0`) : key === followKey(appSessionId, agentId));
     await Promise.allSettled([...this.starting].filter(([key]) => matches(key)).map(([, starting]) => starting));
-    const history = historyKey(appSessionId);
+    const kept = agentId === null && keep === 'history' ? historyKey(appSessionId) : null;
     for (const [key, entry] of [...this.follows]) {
       if (!matches(key) || this.follows.get(key) !== entry) continue;
       if (agentId !== null && client !== undefined) this.release(key, entry, client.id);
-      else if (agentId === null && key === history && !suppliedExit(entry.follow)) continue;
+      else if (key === kept && !suppliedExit(entry.follow)) continue;
       else this.drop(key, entry);
     }
-  }
-
-  // Every follow of the app session stopped, its history follow too (`unbind`: the transcript is not the session's now)
-  private async stopSession(appSessionId: AppSessionId): Promise<void> {
-    const prefix = `${appSessionId}\0`;
-    await Promise.allSettled([...this.starting].filter(([key]) => key.startsWith(prefix)).map(([, starting]) => starting));
-    for (const [key, entry] of [...this.follows]) if (key.startsWith(prefix)) this.drop(key, entry);
   }
 
   async subagents(appSessionId: AppSessionId): Promise<{ agents: SubagentEntry[] }> {
