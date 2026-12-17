@@ -675,7 +675,9 @@ describe('C9’s frame on a store’s host', () => {
     const host = mount(() => bodyOf(sheetOf([question])), { host: storeSheetHost({ frame: true }) });
     await waitFor(() => expect(host.frames).toHaveLength(1));
     expect(host.frames[0]!.document).toContain('Direction A');
-    expect(document.querySelector('[data-sheet-preview] iframe')?.getAttribute('src')).toBe(host.frames[0]!.url);
+    // the frame's url is minted before the preview renders with it: the src is read once React has drawn it (two CI
+    // sightings read it undefined right after host.frames filled, 2026-12-13 and 2026-12-17)
+    await waitFor(() => expect(document.querySelector('[data-sheet-preview] iframe')?.getAttribute('src')).toBe(host.frames[0]!.url));
     expect(screen.queryByText(SHEET_WORDS.notRun)).toBeNull();
   });
 });
