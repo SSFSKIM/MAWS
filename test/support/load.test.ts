@@ -2,7 +2,8 @@
 // windows, the summary's arithmetic, the machine rule, the probe's counters per window, the counted readings and their
 // budget (a pending count asserting nothing), each validity check failing on a fixture that breaks it, an arm made void
 // by a failed check, the baseline's spreads, the refusal of a comparison whose product differs from the pinned commit,
-// and what an arm does about the machine's other work in bursts: its waits for quiet, its retakes and their bounds (DL-65).
+// and what an arm does about the machine's other work in bursts: its waits for quiet, its retakes and their bounds (DL-65),
+// and the rows read after `cool`'s collection pass (DL-67).
 import { describe, expect, test } from 'vitest';
 import { PRIMARY } from '../../scripts/load-compare.mjs';
 import {
@@ -13,6 +14,9 @@ import {
   MEASURED_WINDOWS,
   armWindows,
   baselineSpreads,
+  collectedMetrics,
+  COLLECTED,
+  NO_V8_ROLES,
   budgetCheck,
   burstCheck,
   paintedInTake,
@@ -150,6 +154,53 @@ describe('the sampled metrics of a window', () => {
     expect(windowMetrics(gone)['cpu.main']).toEqual({ value: null, unit: 's/min' });
     expect(windowMetrics(gone)['mem.main']).toEqual({ value: null, unit: 'MiB' });
     expect(windowMetrics(samples.slice(0, 1))['cpu.main']).toEqual({ value: null, unit: 's/min' });
+  });
+});
+
+describe('the rows read after cool’s collection (DL-67)', () => {
+  const proc = (pid: number, role: string, footprintKiB: number | null) => ({ pid, role, footprintKiB, cpuMs: 0, wakeups: 0 });
+  const sample: Sample = {
+    at: 400_000,
+    window: 'cool.collected',
+    procs: [proc(1, 'main', 90 * 1024), proc(2, 'renderer', 200 * 1024), proc(3, 'gpu', 80 * 1024), proc(4, 'mawsd', 60 * 1024), proc(5, 'engine-host', 150 * 1024), proc(6, 'session-host', 50 * 1024), proc(7, 'tab', 18 * 1024), proc(8, 'tab', 20 * 1024), proc(9, 'stub', 30 * 1024)],
+  };
+  test('each role’s footprint at the sample after the pass, summed as a window sums it; the stubs, the scene’s, have no row', () => {
+    const m = collectedMetrics(sample, new Set([1, 2, 4, 5, 7, 8]));
+    expect(COLLECTED).toBe('.collected');
+    expect(m).toEqual({
+      'mem.engine-host.collected': { value: 150, unit: 'MiB' },
+      'mem.gpu.collected': { value: 80, unit: 'MiB' }, // runs no V8: read as it stands
+      'mem.main.collected': { value: 90, unit: 'MiB' },
+      'mem.mawsd.collected': { value: 60, unit: 'MiB' },
+      'mem.renderer.collected': { value: 200, unit: 'MiB' },
+      'mem.session-host.collected': { value: 50, unit: 'MiB' }, // Go: read as it stands
+      'mem.tab.collected': { value: 38, unit: 'MiB' },
+      'mem.maws.collected': { value: 90 + 200 + 80 + 60 + 150 + 50, unit: 'MiB' },
+      'mem.tabs.collected': { value: 38, unit: 'MiB' },
+    });
+    expect([...NO_V8_ROLES].sort()).toEqual(['gpu', 'session-host', 'utility']);
+  });
+  test('a process that runs V8 and was not collected reads null, never a reading taken without a collection, and so does its sum', () => {
+    const m = collectedMetrics(sample, new Set([1, 2, 4, 7, 8])); // the engine host stated no trigger
+    expect(m['mem.engine-host.collected']).toEqual({ value: null, unit: 'MiB' });
+    expect(m['mem.maws.collected']).toEqual({ value: null, unit: 'MiB' });
+    expect(m['mem.mawsd.collected']).toEqual({ value: 60, unit: 'MiB' });
+    // one of a role's processes uncollected (a renderer with no web contents, a tab that loaded after the listing)
+    expect(collectedMetrics(sample, new Set([1, 2, 4, 5, 7]))['mem.tab.collected']).toEqual({ value: null, unit: 'MiB' });
+    expect(collectedMetrics(sample, new Set([1, 2, 4, 5, 7]))['mem.tabs.collected']).toEqual({ value: null, unit: 'MiB' });
+    // a footprint the reader could not take is unavailable whether or not the process was collected
+    const unread = { ...sample, procs: sample.procs.map((p) => (p.role === 'gpu' ? { ...p, footprintKiB: null } : p)) };
+    expect(collectedMetrics(unread, new Set([1, 2, 4, 5, 7, 8]))['mem.gpu.collected']).toEqual({ value: null, unit: 'MiB' });
+  });
+  test('the window’s CPU and wakeup rows are its regular samples’: the sample after the pass falls past its clock', () => {
+    const regular: Sample[] = [
+      { at: 0, window: 'cool', procs: [{ pid: 1, role: 'main', footprintKiB: 100 * 1024, cpuMs: 0, wakeups: 0 }] },
+      { at: 300_000, window: 'cool', procs: [{ pid: 1, role: 'main', footprintKiB: 120 * 1024, cpuMs: 3_000, wakeups: 500 }] },
+    ];
+    const after: Sample = { at: 330_000, window: 'cool.collected', procs: [{ pid: 1, role: 'main', footprintKiB: 95 * 1024, cpuMs: 4_500, wakeups: 900 }] };
+    const m = windowMetrics(samplesIn([...regular, after], 0, 300_000));
+    expect([m['cpu.main'], m['wakeups.main'], m['mem.main']]).toEqual([{ value: 0.6, unit: 's/min' }, { value: 100, unit: '/min' }, { value: 120, unit: 'MiB' }]);
+    expect(collectedMetrics(after, new Set([1]))['mem.main.collected']).toEqual({ value: 95, unit: 'MiB' });
   });
 });
 
@@ -815,9 +866,24 @@ describe('the baseline and the stop rule', () => {
       expect(spreads[key], key).toBe(Math.round((m.max - m.min) * 1e4) / 1e4);
     }
     expect(Object.keys(spreads).sort()).toEqual(filled.map(([key]) => key).sort());
-    // the metrics the stop rule compares, bar the CPU rows whose cost the probe carries (DL-54), each have a spread
-    for (const key of ['cool/mem.maws', 'cool/mem.engine-host', 'cool/heap.renderer', 'stream/longtasks.count', 'stream/longtasks.ms', 'stream.burst/frame.p95', 'stream/switch.median']) expect(spreads, key).toHaveProperty([key]);
+    // the metrics the stop rule compares, bar the CPU rows whose cost the probe carries (DL-54) and the rows read after
+    // cool's collection (DL-67), each have a spread
+    for (const key of ['stream/longtasks.count', 'stream/longtasks.ms', 'stream.burst/frame.p95', 'stream/switch.median']) expect(spreads, key).toHaveProperty([key]);
     expect(LOAD_BASELINE.metrics['stream/cpu.renderer']).toHaveProperty('pending');
+    // DL-67: P-mem and P-heap compare the `.collected` rows, each pending until the A/B/A of that change against itself
+    // fills it (naming that run in `from`); the rows before the collection keep their readings, as information
+    const compared = Object.keys(LOAD_BASELINE.metrics).filter((key) => key.endsWith(COLLECTED));
+    expect(compared.sort()).toEqual(['cool/heap.renderer.collected', ...['engine-host', 'gpu', 'main', 'maws', 'mawsd', 'pty-host', 'renderer', 'session-host', 'tab', 'tabs', 'utility'].map((role) => `cool/mem.${role}.collected`)].sort());
+    for (const key of compared) {
+      const entry = LOAD_BASELINE.metrics[key]!;
+      if ('pending' in entry) expect(entry.pending, key).toMatch(/DL-67/);
+      else expect(entry.from, key).toEqual({ commit: expect.stringMatching(/^[0-9a-f]{40}$/), runs: expect.any(Array) });
+    }
+    expect(spreads).toHaveProperty(['cool/mem.engine-host']);
+  });
+  test('an entry from another run than the record’s names it, and gives its spread like any other', () => {
+    const from = { commit: 'f'.repeat(40), runs: ['r#arm0', 'r#arm1', 'r#arm2'] };
+    expect(baselineSpreads({ commit: 'a'.repeat(40), runs: ['1', '2', '3'], variant: { sessions: 10, tabs: 5, profile: 1, build: 'harness' }, metrics: { 'cool/mem.maws.collected': { median: 700, min: 690, max: 712, unit: 'MiB', from } } })).toEqual({ 'cool/mem.maws.collected': 22 });
   });
 });
 

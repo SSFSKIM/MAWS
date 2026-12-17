@@ -13,7 +13,8 @@
 //   e2e:load          the measured scene once (about 28 minutes), recording the sampled metrics; asserts validity only.
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
-//                     built from the commit `--peer-exact` names), the tested arm this checkout, or the pinned product's
+//                     built from the commit `--peer-exact` names, which may be the tested commit itself for an A/B/A of a
+//                     build against itself, DL-67), the tested arm this checkout, or the pinned product's
 //                     own build when MAWS_LOAD_HEAD_PRODUCT names one, every arm without the probe, so the comparison
 //                     stands on outside readings (probeOffReason, DL-54); -idle and -stream record `settle` and the idle or the stream windows,
 //                     to repeat a flagged window, playing the windows before them unrecorded so the scene has aged as it
@@ -42,7 +43,7 @@ import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { keepSceneLines } from './support/load-keep';
 import { shadowLaunch, type ShadowReading } from './support/load-shadow';
-import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
+import { gitIn, headCommit, headTree, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
 import { startMachineMeter } from './support/load-sampler';
 
@@ -87,9 +88,9 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       const refusal = (await prepareProduct(pinned, productRoot!)) ?? productRefusal(pinned, gitIn(productRoot!));
       if (refusal !== null) throw new Error(refusal);
     }
-    const base = () => ({ build: 'base' as const, root: config.peerRoot!, product: headCommit(config.peerRoot!) });
-    const head = { build: 'head' as const, ...(productRoot === null ? {} : { root: productRoot }), product: pinned ?? driver };
-    const builds: { build: Arm['build']; root?: string; product: string }[] = config.ab ? [base(), head, base()] : [head];
+    const base = () => ({ build: 'base' as const, root: config.peerRoot!, product: headCommit(config.peerRoot!), tree: headTree(config.peerRoot!) });
+    const head = { build: 'head' as const, ...(productRoot === null ? {} : { root: productRoot }), product: pinned ?? driver, tree: productRoot === null ? headTree() : headTree(productRoot) };
+    const builds: { build: Arm['build']; root?: string; product: string; tree: string }[] = config.ab ? [base(), head, base()] : [head];
     for (const [order, b] of builds.entries()) {
       if (order > 0) resetCheckout(checkout);
       // an A/B/A runs no arm with the probe; a single run keeps it (DL-54)
@@ -97,7 +98,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       // the wait before the launch reads the machine from here on: the last arm's close, the reset and a pinned build are
       // the instrument's own work, not other work (DL-65)
       const quiet = meter === null ? {} : { quiet: { deadline, armsAfter: builds.length - 1 - order, meter: meter.samples, since: Date.now() } };
-      const result = await runArm({ config, order, build: b.build, product: b.product, driver, buildRoot: b.root, ...(probeOff === null ? {} : { probeOff }), root, checkout, pages, out, ...quiet });
+      const result = await runArm({ config, order, build: b.build, product: b.product, tree: b.tree, driver, buildRoot: b.root, ...(probeOff === null ? {} : { probeOff }), root, checkout, pages, out, ...quiet });
       arms.push(result.arm);
       host.push(...result.host);
       counts.push(result.readings);

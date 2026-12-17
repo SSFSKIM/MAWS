@@ -1,7 +1,8 @@
 // node --test scripts/load-compare.test.mjs. scripts/load-compare.mjs (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
 // M1; Design §1's stop rule): the verdict with each of its three tolerances in turn the greatest, the group that repeats
 // a flag in each window, and the table it prints from a summary of the contract in Interfaces §B, void and unavailable
-// windows included, with what the arms did about the machine's other work under it (DL-65).
+// windows included, with what the arms did about the machine's other work under it (DL-65), and P-mem and P-heap on the
+// rows read after `cool`'s collection pass, the rows before it printed as information, with what the pass missed (DL-67).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
-import { compare, floorOf, lines, repeatGroupOf, verdict } from './load-compare.mjs';
+import { compare, floorOf, lines, repeatGroupOf, uncollected, verdict } from './load-compare.mjs';
 
 const lower = (o) => verdict({ better: 'lower', baselineSpread: 0, floor: 0.3, ...o });
 
@@ -61,11 +62,11 @@ const summaryOf = (arms, extra = {}) => ({ variant: { sessions: 10, tabs: 5, pro
 test('the table: one line per primary metric, window and process, and nothing else on a clean run', () => {
   const base = (cpu, mem) => ({
     stream: window({ 'cpu.renderer': [cpu, 's/min'], 'cpu.mawsd': [2.1, 's/min'], 'longtasks.count': [3, 'count'], 'longtasks.ms': [400, 'ms'], 'switch.median': [120, 'ms'], 'frames.in': [999, 'count'] }),
-    cool: window({ 'cpu.renderer': [0.5, 's/min'], 'mem.tabs': [mem, 'MiB'], 'heap.renderer': [80, 'MiB'] }),
+    cool: window({ 'cpu.renderer': [0.5, 's/min'], 'mem.tabs.collected': [mem, 'MiB'], 'heap.renderer.collected': [80, 'MiB'] }),
   });
   const head = {
     stream: window({ 'cpu.renderer': [7.9, 's/min'], 'cpu.mawsd': [2.07, 's/min'], 'longtasks.count': [3, 'count'], 'longtasks.ms': [380, 'ms'], 'switch.median': [118, 'ms'], 'frames.in': [999, 'count'] }),
-    cool: window({ 'cpu.renderer': [0.5, 's/min'], 'mem.tabs': [118, 'MiB'], 'heap.renderer': [79, 'MiB'] }),
+    cool: window({ 'cpu.renderer': [0.5, 's/min'], 'mem.tabs.collected': [118, 'MiB'], 'heap.renderer.collected': [79, 'MiB'] }),
   };
   const summary = summaryOf([arm('base', 0, base(11.2, 690)), arm('head', 1, head), arm('base', 2, base(11.6, 684))], { baseline: { commit: 'e'.repeat(40), spreads: { 'stream/cpu.renderer': 0.55 } } });
   const out = lines(summary);
@@ -83,10 +84,10 @@ test('the table: one line per primary metric, window and process, and nothing el
 });
 
 test('a row shows the baseline’s spread beside its tolerance, and a spread over the base arms’ gap and the floor sets the tolerance', () => {
-  const at = (cpu, mem) => ({ stream: window({ 'cpu.renderer': [cpu, 's/min'] }), cool: window({ 'mem.maws': [mem, 'MiB'] }) });
+  const at = (cpu, mem) => ({ stream: window({ 'cpu.renderer': [cpu, 's/min'] }), cool: window({ 'mem.maws.collected': [mem, 'MiB'] }) });
   const at3 = (a, h, b, spreads) => summaryOf([arm('base', 0, at(a, 100)), arm('head', 1, at(h, 100)), arm('base', 2, at(b, 100))], { baseline: { commit: 'e'.repeat(40), spreads } });
   // a gap of 0.1 and a floor of 0.3: a spread of 1.5 is the tolerance, so a gain of 1.0 over the base mean is not a win
-  const wide = at3(10, 9, 10.1, { 'stream/cpu.renderer': 1.5, 'cool/mem.maws': 0 });
+  const wide = at3(10, 9, 10.1, { 'stream/cpu.renderer': 1.5, 'cool/mem.maws.collected': 0 });
   const [stream, cool] = compare(wide);
   assert.deepEqual([stream.spread, stream.tolerance, stream.verdict], [1.5, 1.5, 'same']);
   assert.deepEqual([cool.spread, cool.tolerance], [0, 5]); // a recorded spread of 0 is not an absent one: the floor rules
@@ -99,8 +100,8 @@ test('a row shows the baseline’s spread beside its tolerance, and a spread ove
 });
 
 test('a flagged row names the group that repeats it; a void window says why; an unavailable reading is not compared', () => {
-  const at = (cpu, extra) => ({ stream: window({ 'cpu.renderer': [cpu, 's/min'] }), cool: window({ 'mem.maws': [100, 'MiB'] }, extra) });
-  const summary = summaryOf([arm('base', 0, at(5)), arm('head', 1, { stream: window({ 'cpu.renderer': [9, 's/min'] }), cool: window({ 'mem.maws': [100, 'MiB'] }, { valid: false, void: ['load 6.1 (30 s pair 5.2)'] }) }), arm('base', 2, at(5))]);
+  const at = (cpu, extra) => ({ stream: window({ 'cpu.renderer': [cpu, 's/min'] }), cool: window({ 'mem.maws.collected': [100, 'MiB'] }, extra) });
+  const summary = summaryOf([arm('base', 0, at(5)), arm('head', 1, { stream: window({ 'cpu.renderer': [9, 's/min'] }), cool: window({ 'mem.maws.collected': [100, 'MiB'] }, { valid: false, void: ['load 6.1 (30 s pair 5.2)'] }) }), arm('base', 2, at(5))]);
   const rows = compare(summary);
   assert.deepEqual(rows.map((r) => [r.id, r.window, r.process, r.verdict, r.repeat ?? null, r.reasons ?? null]), [
     ['P-stream', 'stream', 'renderer', 'flagged', 'e2e:load-ab-stream', null],
@@ -108,17 +109,17 @@ test('a flagged row names the group that repeats it; a void window says why; an 
   ]);
   assert.match(lines(summary)[1], /flagged {2}repeat e2e:load-ab-stream$/);
   assert.match(lines(summary)[2], /void {2}head: load 6\.1 \(30 s pair 5\.2\)$/);
-  const unavailable = summaryOf([arm('base', 0, { cool: window({ 'heap.renderer': [null, 'MiB'] }) }), arm('head', 1, { cool: window({ 'heap.renderer': [70, 'MiB'] }) }), arm('base', 2, { cool: window({ 'heap.renderer': [null, 'MiB'] }) })]);
+  const unavailable = summaryOf([arm('base', 0, { cool: window({ 'heap.renderer.collected': [null, 'MiB'] }) }), arm('head', 1, { cool: window({ 'heap.renderer.collected': [70, 'MiB'] }) }), arm('base', 2, { cool: window({ 'heap.renderer.collected': [null, 'MiB'] }) })]);
   assert.deepEqual(compare(unavailable).map((r) => r.verdict), ['unavailable']);
   assert.match(lines(unavailable)[1], /n\/a +n\/a +70 .*unavailable$/);
 });
 
 test('a metric the base arms read and the tested arm lacks prints as a row that says so; a void window keeps its reason', () => {
-  const base = { cool: window({ 'cpu.renderer': [0.5, 's/min'], 'heap.renderer': [80, 'MiB'] }) };
+  const base = { cool: window({ 'cpu.renderer': [0.5, 's/min'], 'heap.renderer.collected': [80, 'MiB'] }) };
   const missing = summaryOf([arm('base', 0, base), arm('head', 1, { cool: window({}) }), arm('base', 2, base)]);
   assert.deepEqual(compare(missing).map((r) => [r.id, r.metric, r.verdict]), [
     ['P-idle', 'cpu.renderer', 'missing'],
-    ['P-heap', 'heap.renderer', 'missing'],
+    ['P-heap', 'heap.renderer.collected', 'missing'],
   ]);
   assert.deepEqual(lines(missing).slice(1), [
     'P-idle    cool                  renderer      s/min      0.50     0.50      n/a  missing  head did not read it',
@@ -128,7 +129,7 @@ test('a metric the base arms read and the tested arm lacks prints as a row that 
   const voided = summaryOf([arm('base', 0, base), arm('head', 1, { cool: window({}, { valid: false, void: ['no CPU reading'] }) }), arm('base', 2, base)]);
   assert.deepEqual(compare(voided).map((r) => [r.metric, r.verdict, r.reasons]), [
     ['cpu.renderer', 'void', ['head: no CPU reading']],
-    ['heap.renderer', 'void', ['head: no CPU reading']],
+    ['heap.renderer.collected', 'void', ['head: no CPU reading']],
   ]);
   assert.match(lines(voided)[1], /n\/a {2}void {2}head: no CPU reading$/);
   // a void window where no arm read a primary metric: one row for it, with its reason
@@ -142,17 +143,17 @@ test('a metric the base arms read and the tested arm lacks prints as a row that 
   assert.deepEqual(compare(absent).map((r) => r.verdict), ['missing', 'missing']);
   // a metric only one base arm read is unavailable, as before: the tested arm has it
   const oneBase = summaryOf([arm('base', 0, base), arm('head', 1, base), arm('base', 2, { cool: window({ 'cpu.renderer': [0.5, 's/min'] }) })]);
-  assert.deepEqual(compare(oneBase).map((r) => [r.metric, r.verdict]), [['cpu.renderer', 'same'], ['heap.renderer', 'unavailable']]);
+  assert.deepEqual(compare(oneBase).map((r) => [r.metric, r.verdict]), [['cpu.renderer', 'same'], ['heap.renderer.collected', 'unavailable']]);
 });
 
 test('a CPU row gets no verdict when any arm ran with the probe on, which costs CPU itself; it prints its readings and why (DL-54)', () => {
-  const at = (cpu) => ({ stream: window({ 'cpu.main': [cpu, 's/min'], 'longtasks.count': [3, 'count'] }), cool: window({ 'cpu.main': [cpu, 's/min'], 'mem.main': [100, 'MiB'] }) });
+  const at = (cpu) => ({ stream: window({ 'cpu.main': [cpu, 's/min'], 'longtasks.count': [3, 'count'] }), cool: window({ 'cpu.main': [cpu, 's/min'], 'mem.main.collected': [100, 'MiB'] }) });
   // Landing 1's look-back: the head with the probe, the base arms without
   const headOn = summaryOf([arm('base', 0, at(1)), arm('head', 1, at(1.7), { probe: true }), arm('base', 2, at(1))]);
   assert.deepEqual(compare(headOn).map((r) => [r.window, r.metric, r.verdict, r.reasons ?? null]), [
     ['cool', 'cpu.main', 'probe', ['head ran with the probe on, whose own cost is in its CPU (DL-54)']],
     ['stream', 'cpu.main', 'probe', ['head ran with the probe on, whose own cost is in its CPU (DL-54)']],
-    ['cool', 'mem.main', 'same', null],
+    ['cool', 'mem.main.collected', 'same', null],
     ['stream', 'longtasks.count', 'same', null],
   ]);
   assert.equal(lines(headOn)[1], 'P-idle    cool                  main          s/min      1.00     1.00     1.70  no verdict  head ran with the probe on, whose own cost is in its CPU (DL-54)');
@@ -195,6 +196,53 @@ test('what the arms did about the machine’s other work prints under the table,
   ]);
   const unread = summaryOf([arm('head', 0, at(5), { waits: [{ before: 'launch', at: 0, ms: 60_000, boundMs: 60_000, cores: null, after: null, quiet: false }] })]);
   assert.deepEqual(lines(unread).slice(-2), ['waits and retakes for the machine’s other work (DL-65)', 'arm   before launch                 waited 60 s: other work no reading, then no reading; it ran out at its bound']);
+});
+
+test('P-mem and P-heap compare the rows read after cool’s collection; the rows read before it print after them as information, with no verdict (DL-67)', () => {
+  // the engine host's footprint at cool's last sample swung with one large release (461 against 168 MiB in identical
+  // arms); after the collection the arms agree, and a 40 MiB regression there is flagged
+  const at = (last, collected, heap) => ({ cool: window({ 'mem.engine-host': [last, 'MiB'], 'mem.engine-host.collected': [collected, 'MiB'], 'mem.maws': [last + 500, 'MiB'], 'mem.maws.collected': [collected + 400, 'MiB'], 'heap.renderer': [heap, 'MiB'], 'heap.renderer.collected': [heap - 1, 'MiB'] }) });
+  const summary = summaryOf([arm('base', 0, at(461, 150, 118)), arm('head', 1, at(300, 192, 119)), arm('base', 2, at(168, 152, 118))]);
+  assert.deepEqual(compare(summary).map((r) => [r.id, r.metric, r.process, r.verdict, r.repeat ?? null]), [
+    ['P-mem', 'mem.engine-host.collected', 'engine-host', 'flagged', 'e2e:load-ab'],
+    ['P-mem', 'mem.maws.collected', 'maws', 'flagged', 'e2e:load-ab'],
+    ['P-heap', 'heap.renderer.collected', 'renderer', 'same', null],
+    ['mem.last', 'mem.engine-host', 'engine-host', 'info', null],
+    ['mem.last', 'mem.maws', 'maws', 'info', null],
+    ['heap.last', 'heap.renderer', 'renderer', 'info', null],
+  ]);
+  assert.deepEqual(lines(summary).slice(1), [
+    'P-mem     cool                  engine-host   MiB         150      152      192  tol 5     spread n/a   flagged  repeat e2e:load-ab',
+    'P-mem     cool                  maws          MiB         550      552      592  tol 5     spread n/a   flagged  repeat e2e:load-ab',
+    'P-heap    cool                  renderer      MiB         117      117      118  tol 5     spread n/a   same',
+    'mem.last  cool                  engine-host   MiB         461      168      300  info  read before the collection: no verdict (DL-67)',
+    'mem.last  cool                  maws          MiB         961      668      800  info  read before the collection: no verdict (DL-67)',
+    'heap.last cool                  renderer      MiB         118      118      119  info  read before the collection: no verdict (DL-67)',
+  ]);
+  // a single run prints both, neither with a verdict
+  assert.deepEqual(compare(summaryOf([arm('head', 0, at(300, 192, 119))])).map((r) => [r.id, r.metric, r.verdict ?? null]), [
+    ['P-mem', 'mem.engine-host.collected', null],
+    ['P-mem', 'mem.maws.collected', null],
+    ['P-heap', 'heap.renderer.collected', null],
+    ['mem.last', 'mem.engine-host', null],
+    ['mem.last', 'mem.maws', null],
+    ['heap.last', 'heap.renderer', null],
+  ]);
+});
+
+test('a process cool’s collection did not reach reads null, is not compared, and is named under the table with why (DL-67)', () => {
+  const at = (host) => ({ cool: window({ 'mem.engine-host.collected': [host, 'MiB'], 'mem.main.collected': [90, 'MiB'] }) });
+  const missed = [{ role: 'engine-host', pid: 4321, why: 'its build states no collection trigger' }];
+  // a base build from before the trigger: its hosts are never signalled and read null; main is collected from outside
+  const summary = summaryOf([arm('base', 0, at(null), { collection: { at: 1, settleMs: 10_000, missed } }), arm('head', 1, at(150), { collection: { at: 2, settleMs: 10_000, missed: [] } }), arm('base', 2, at(null), { collection: { at: 3, settleMs: 10_000, missed: [{ ...missed[0], pid: 4400 }] } })]);
+  assert.deepEqual(compare(summary).map((r) => [r.process, r.verdict]), [['engine-host', 'unavailable'], ['main', 'same']]);
+  assert.deepEqual(uncollected(summary), [
+    'processes cool’s collection did not reach, whose .collected rows read null (DL-67)',
+    'A1    engine-host 4321              its build states no collection trigger',
+    'A2    engine-host 4400              its build states no collection trigger',
+  ]);
+  assert.deepEqual(lines(summary).slice(-3), uncollected(summary));
+  assert.deepEqual(uncollected(summaryOf([arm('head', 0, at(150), { collection: { at: 1, settleMs: 10_000, missed: [] } })])), []);
 });
 
 test('the command prints the table and exits 0 whatever the verdicts; an unreadable summary exits 2', () => {

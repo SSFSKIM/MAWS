@@ -1,7 +1,7 @@
 // The landing comparison's reader (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1's stop rule;
 // Concrete Steps): `node scripts/load-compare.mjs <summary.json>` prints, for each primary sampled metric, window and
 // process, the two base arms, the tested arm, the tolerance, the baseline's spread (`n/a` where it holds none) and the
-// verdict, and nothing else. It exits 0 whatever the verdicts are: a sampled bound tight enough to mean something would flake on a shared machine, so the landing's reviewer
+// verdict, then the readings before `cool`'s collection with no verdict (DL-67), and nothing else. It exits 0 whatever the verdicts are: a sampled bound tight enough to mean something would flake on a shared machine, so the landing's reviewer
 // reads them, and what fails a commit automatically is a count (M2's gate, the counted scene). An unreadable summary is a
 // usage error (exit 2).
 //
@@ -22,6 +22,12 @@
 // Under the table, only when an arm did any, what each arm did about the machine's other work (DL-65): each wait for
 // quiet (before its launch, its build or a take of `stream.burst`) and each take set aside for a retake. The verdicts are
 // the kept takes' and do not change; the lines say where an arm's history differs from another's.
+//
+// P-mem and P-heap compare the rows read after `cool`'s collection pass (DL-67: `mem.<process>.collected`,
+// `heap.renderer.collected`), where a process's footprint follows what it still holds rather than whether V8 happened to
+// release pages before the end. The rows read before it (`mem.<process>` at `cool`'s last regular sample,
+// `heap.renderer` at its end edge) print after them as information, `mem.last` and `heap.last`, with no verdict. Under
+// the table, only when the pass collected less than it read, each process whose `.collected` row is null, and why.
 //
 // The verdict is exported for test/support/load.ts, which re-exports it (Interfaces §B); the summary's shape is that
 // file's LoadSummary, with `baseline.spreads` keyed `<window>/<metric>`.
@@ -75,18 +81,26 @@ export function repeatGroupOf(window, metric) {
 export const PRIMARY = [
   { id: 'P-idle', windows: ['idle', 'cool'], metric: /^cpu\./ },
   { id: 'P-stream', windows: ['stream'], metric: /^cpu\./ },
-  { id: 'P-mem', windows: ['cool'], metric: /^mem\./ },
-  { id: 'P-heap', windows: ['cool'], metric: /^heap\.renderer$/ },
+  { id: 'P-mem', windows: ['cool'], metric: /^mem\..+\.collected$/ },
+  { id: 'P-heap', windows: ['cool'], metric: /^heap\.renderer\.collected$/ },
   { id: 'P-jank', windows: ['stream'], metric: /^longtasks\.(count|ms)$/ },
   { id: 'P-jank', windows: ['stream.burst'], metric: /^frame\.p95$/ },
   { id: 'P-switch', windows: ['stream'], metric: /^switch\.median$/ },
 ];
 
+// The rows read before `cool`'s collection pass (DL-67), printed after the primary ones as information, with no verdict:
+// they still show a large change in what the processes hold before any collection, which a person's machine does see.
+export const INFORMATION = [
+  { id: 'mem.last', windows: ['cool'], metric: /^mem\.(?!.+\.collected$)/ },
+  { id: 'heap.last', windows: ['cool'], metric: /^heap\.renderer$/ },
+];
+
 // The metrics the probe's own work lands in: an arm that ran it reads its cost there (DL-54)
 const PROBE_COSTS = /^cpu\./;
 
-// The process a metric names: what follows its family for CPU and memory; the renderer for the renderer's own readings.
-const processOf = (metric) => (/^(cpu|mem)\./.test(metric) ? metric.slice(metric.indexOf('.') + 1) : 'renderer');
+// The process a metric names: what follows its family for CPU and memory, less the `.collected` its id already says; the
+// renderer for the renderer's own readings.
+const processOf = (metric) => (/^(cpu|mem)\./.test(metric) ? metric.slice(metric.indexOf('.') + 1).replace(/\.collected$/, '') : 'renderer');
 
 /**
  * The comparison's rows: for an A/B/A (arms base, head, base in run order) each primary metric's three readings, its
@@ -102,7 +116,7 @@ export function compare(summary) {
   const spreads = summary.baseline?.spreads ?? {};
   const rows = [];
   const voids = new Map(); // window: the first primary metric naming it, and why it is void
-  for (const { id, windows, metric: pattern } of PRIMARY) {
+  for (const { id, windows, metric: pattern, info } of [...PRIMARY, ...INFORMATION.map((entry) => ({ ...entry, info: true }))]) {
     for (const name of windows) {
       if (!arms.some((arm) => arm.windows[name])) continue;
       const reasons = arms.flatMap((arm, i) => {
@@ -130,6 +144,10 @@ export function compare(summary) {
         }
         if (row.a1 === null || row.a2 === null || row.b === null) {
           rows.push({ ...row, verdict: 'unavailable' });
+          continue;
+        }
+        if (info) {
+          rows.push({ ...row, verdict: 'info' });
           continue;
         }
         const probed = arms.flatMap((arm, i) => (arm.probe ? [ARM_LABELS[i]] : []));
@@ -167,10 +185,24 @@ export function lines(summary) {
       continue;
     }
     const cells = [row.a1, row.a2, row.b].map((v) => number(v, row.unit).padStart(9)).join('');
-    const tail = row.verdict === 'void' ? `void  ${row.reasons.join('; ')}` : row.verdict === 'probe' ? `no verdict  ${row.reasons.join('; ')}` : row.verdict === 'unavailable' ? 'unavailable' : row.verdict === 'missing' ? 'missing  head did not read it' : `${`tol ${number(row.tolerance, row.unit)}`.padEnd(10)}${`spread ${number(row.spread, row.unit)}`.padEnd(13)}${row.verdict}${row.repeat ? `  repeat ${row.repeat}` : ''}`;
+    const tail = row.verdict === 'void' ? `void  ${row.reasons.join('; ')}` : row.verdict === 'info' ? 'info  read before the collection: no verdict (DL-67)' : row.verdict === 'probe' ? `no verdict  ${row.reasons.join('; ')}` : row.verdict === 'unavailable' ? 'unavailable' : row.verdict === 'missing' ? 'missing  head did not read it' : `${`tol ${number(row.tolerance, row.unit)}`.padEnd(10)}${`spread ${number(row.spread, row.unit)}`.padEnd(13)}${row.verdict}${row.repeat ? `  repeat ${row.repeat}` : ''}`;
     out.push(`${lead}${cells}  ${tail}`);
   }
-  return [...out, ...events(summary)];
+  return [...out, ...events(summary), ...uncollected(summary)];
+}
+
+/**
+ * Each process `cool`'s collection pass read and did not collect (DL-67), whose `.collected` row, and its sum's, is null
+ * in that arm: a heading, then one line each, arms in run order; nothing when every arm collected all it read.
+ */
+export function uncollected(summary) {
+  const arms = [...summary.arms].sort((x, y) => x.order - y.order);
+  const out = [];
+  arms.forEach((arm, i) => {
+    const label = (arms.length === 1 ? 'arm' : ARM_LABELS[i]).padEnd(6);
+    for (const { role, pid, why } of arm.collection?.missed ?? []) out.push(`${label}${`${role} ${pid}`.padEnd(30)}${why}`);
+  });
+  return out.length === 0 ? [] : ['processes cool’s collection did not reach, whose .collected rows read null (DL-67)', ...out];
 }
 
 const duration = (ms) => (ms < 90_000 ? `${Math.round(ms / 1_000)} s` : `${(ms / 60_000).toFixed(1)} min`);

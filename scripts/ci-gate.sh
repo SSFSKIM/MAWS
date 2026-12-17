@@ -99,6 +99,8 @@
 #                      takes a peer of the tree's own wire (same major and minor; never the tested commit itself), for a
 #                      change to a stored form alone, which takes no WIRE_MINOR bump; the transcript says `equal wire:
 #                      stored forms only`, and the spec skips its wire-skew assertions. A different major stays refused.
+#                      And one names the tested commit itself: beside PEER_NAMED_E2E groups alone, on any commit, master's
+#                      or not, the load scene's A/B/A of that build against itself (perf-under-load DL-67).
 #                      A refused run's relaunch line and an alert refusal's override carry --peer-exact with that sha
 #   --hosted-route     override HOSTED_MAC_ROUTE for this run: direct (macos-26 in MAWS) or mirror (maws-app).
 #                      Unset uses the repository variable, which defaults to mirror. Admission and --lane still apply.
