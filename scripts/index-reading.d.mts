@@ -10,7 +10,7 @@ export interface IndexReading {
   snapshot: { requestedAt: number; lineAt: number; pid: number } | null;
   indexes: (IndexEntry & { total: number; summed: boolean })[];
   transcriptIndex: { name: string; listed: boolean; objects: number | null; retainedMiB: number | null; belowMiB?: number | null } | null;
-  firstReadThrough: { at: number; ms: number; pid: number; beforeStep?: boolean; handedOver?: boolean } | null; // handedOver: ticket 1176
+  firstReadThrough: { at: number; ms: number; pid: number; beforeStep?: boolean } | null;
   stepReadThrough: { at: number; ms: number; pid: number } | null;
   stepReady: { how: string; cause?: string | null; ms?: number; bytesRead?: number | null; pid?: number } | null; // `how: 'following'` alone when the follow needed neither
   newestWindowReads: { read: string; page: string; ms: number; outcome: string; bytesRead: number | null; from: string | null; waited: boolean | null }[] | null; // null in a file that predates them

@@ -49,8 +49,7 @@
 //               own, both snapshots from that host. A cycle whose engine host changed pid (a restart) is invalid and says so.
 //               For the transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, §10): the
 //               session's first read-through in the launch (`firstReadThrough`, with whether it began before the step,
-//               while the launch was built, and from ticket 1176 whether its tab's read from disk began it and the resume
-//               handed it over) and the step's own (`stepReadThrough`), U-2's absolute time, the report of the
+//               while the launch was built) and the step's own (`stepReadThrough`), U-2's absolute time, the report of the
 //               index each release let go (`releases[].kept`), and beside each owners reading the indexes alive at its
 //               snapshot (`indexes`), which the packing rule's S is summed from. From M2 a released follow in interest
 //               sleeps and the switch back wakes it, so each wait is for the follow to be ready (load-release.ts

@@ -77,12 +77,6 @@ describe("the engine host's release entries", () => {
     expect(readThroughs(lines, 'none', 0)).toEqual({ first: null, step: null });
   });
 
-  test("ticket 1176: a read the resume handed over to the history follow is the launch's first, and says so", () => {
-    // the pane's event follow began it at 500; the resume handed it over and it ended as the history follow's
-    const handed = [line(3_000, { backfills: [{ session: S, quiet: true, at: 500, ms: 2_400, handedOver: true }] }), ...lines.slice(2)];
-    expect(readThroughs(handed, S, 9_000)).toEqual({ first: { at: 500, ms: 2_400, pid: 41, beforeStep: true, handedOver: true }, step: { at: 11_050, ms: 6_100, pid: 41 } });
-  });
-
   test("the session's quiet read-through started at or after a moment", () => {
     expect(readThroughAfter(lines, S, 0)).toEqual({ session: S, quiet: true, at: 1_500, ms: 300, pid: 41 });
     expect(readThroughAfter(lines, S, 9_000)).toEqual({ session: S, quiet: true, at: 11_050, ms: 6_100, pid: 41 });

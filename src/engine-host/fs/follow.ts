@@ -152,10 +152,6 @@ export interface FollowOptions {
   afresh?: boolean;
   // IX-35: the first window went out (from the pin, or read and committed): the owner's count of restarts starts over
   onWindowSent?: () => void;
-  // Ticket 1176: the follow whose read this one continues, its follower, index and state taken over as they stand (a
-  // session's event follow handed over at its resume to the quiet follow of its history; `handable`). Only a quiet follow
-  // takes one over; the options that build a follower or an index (`reader`, `index`, `startAt`, …) are then its, not these
-  from?: Follow;
 }
 
 /** What one read of a follow did (§10's `reads`): the bytes read from the file to answer, whence, and whether it waited for a wake. */
@@ -206,36 +202,10 @@ export class Follow {
   private phase: FollowState = 'backfilling';
   private backfilled = false; // first reached `following`: the log is history, and the follow emits from now on
   private stopped = false;
-  // Ticket 1176: the follow this one's read was handed over to (`from`): the follower, the index and every answer are its
-  // from then on. The follower's sink and the index's host, made here, reach the follow that holds them now (`current`)
-  private continuedBy: Follow | null = null;
 
   constructor(private readonly options: FollowOptions) {
     this.appSessionId = options.appSessionId;
     this.agentId = options.agent?.agentId ?? null;
-    const from = options.from;
-    if (from !== undefined) {
-      // Ticket 1176: the read goes on here, as the quiet follow it would have been from the start. It sends nothing more, so
-      // a first window that was being read back is not sent (IX-35 (a): nothing committed, and nothing held to send behind
-      // it) and the pin goes back (IX-30); answers are not ready until its first read is through, as any quiet follow's are
-      if (!options.quiet || !from.handable) throw new Error('only a quiet follow continues a read, and only a session follow that is reading or following hands it over');
-      const unprimed = from.backfilled && from.held !== null; // through, its window not yet read back: its newest window never entered the cache
-      this.budget = from.budget;
-      this.follower = from.follower;
-      this.indexed = from.indexed;
-      this.logged = from.logged;
-      this.shadow = from.shadow;
-      this.indexSends = false;
-      this.started = from.started;
-      this.phase = from.phase;
-      this.backfilled = from.backfilled;
-      this.windowOut();
-      from.handedTo(this);
-      const indexed = this.indexed;
-      indexed?.unpin();
-      if (unprimed && indexed !== null) indexed.prime((run) => this.answering(indexed, run));
-      return;
-    }
     this.budget = options.window ?? HISTORY_WINDOW_BUDGET;
     // M2b: the index numbers its source rows by the follower's own keys for their uuids, so each uuid is held once
     const keys = options.index ? new UuidKeys() : undefined;
@@ -245,8 +215,8 @@ export class Follow {
       reader: options.reader,
       budget: this.budget,
       sessionId: options.sessionId,
-      stopped: () => this.current.stopped,
-      backfilled: () => this.current.backfilled,
+      stopped: () => this.stopped,
+      backfilled: () => this.backfilled,
       // a page whose rows failed B-8 with the epoch unmoved owes the follower a reload of that reading, made by the next
       // sync of an awake follow, a pending sleep's drain included; one told once it is dormant is owed to the wake, whose
       // own sync is that reload, the agent listing caught up first (the confirming review's R4; IX-29)
@@ -263,14 +233,13 @@ export class Follow {
       options.sessionId,
       options.agent,
       (event) => {
-        const follow = this.current;
-        if (follow.stopped) return;
+        if (this.stopped) return;
         switch (event.t) {
           case 'events':
-            follow.delivered(event.events);
+            this.delivered(event.events);
             return;
           case 'state':
-            follow.stateChanged(event);
+            this.stateChanged(event);
             return;
           case 'facts':
             return; // the watcher's re-summary carries head and tail facts to main
@@ -284,13 +253,12 @@ export class Follow {
         isOwnRecord: options.isOwnRecord,
         ...(options.startAt !== undefined && { startAt: options.startAt }),
         // through this follow, so a stop lets the index go
-        ...(index !== null && { index: { add: (event, origin) => this.current.guarded((indexed) => indexed.record(event, origin)), endBatch: () => this.current.guarded((indexed) => indexed.index.endBatch()), reloaded: (same) => this.current.guarded((indexed) => indexed.repointed(same)) } }),
+        ...(index !== null && { index: { add: (event, origin) => this.guarded((indexed) => indexed.record(event, origin)), endBatch: () => this.guarded((indexed) => indexed.index.endBatch()), reloaded: (same) => this.guarded((indexed) => indexed.repointed(same)) } }),
         ...(this.logged === null && { keepDelivered: false }), // M2: no second list of every event (K-2) beside an index
         ...(keys && { keys }),
-        reloaded: (reload) => this.current.options.onRebuild?.(reload),
+        reloaded: (reload) => this.options.onRebuild?.(reload),
         woke: (report) => {
-          const follow = this.current;
-          if (!follow.stopped) follow.options.onWake?.(report);
+          if (!this.stopped) this.options.onWake?.(report);
         },
         ...(options.prepareWake && { listing: options.prepareWake }),
       },
@@ -299,50 +267,8 @@ export class Follow {
     // a first read that ended without its `following` (every read interrupted, or failed) gives its pin back now: the
     // window is read from its rows when a later read reaches `following` (IX-30)
     void this.started.then(() => {
-      const follow = this.current;
-      if (!follow.backfilled) follow.indexed?.unpin();
+      if (!this.backfilled) this.indexed?.unpin();
     });
-  }
-
-  // Ticket 1176: the follow that holds this one's read now: this one, or the one it was handed over to. One step: a quiet
-  // follow, the only one that takes a read over, never hands it on
-  private get current(): Follow {
-    return this.continuedBy ?? this;
-  }
-
-  /**
-   * Ticket 1176: whether this follow can hand its read over (`from`): the session's own follow that sends events, not
-   * stopped, not failed, holding what answers (its index, or a log), and not on IX-18's or IX-35's way to being read again
-   * or started afresh, which its owner's drop settles as before.
-   */
-  get handable(): boolean {
-    return this.continuedBy === null && !this.stopped && !this.options.quiet && this.agentId === null && this.options.startAt === undefined && !this.windowAbandoned && this.phase !== 'error' && (this.indexed !== null || this.logged !== null);
-  }
-
-  /** Ticket 1176: whether this follow's read was handed over (`from`), the follow it went to answering for it since. */
-  get handedOver(): boolean {
-    return this.continuedBy !== null;
-  }
-
-  // The reader the follower reads through (ticket 1176: the follow that takes the read over names the same)
-  get reader(): FileReader {
-    return this.options.reader;
-  }
-
-  // Ticket 1176: the read is `next`'s from now on. This follow ends as a stop ends it, its `stopped` sent as the stop's
-  // (what goes out at a resume is unchanged: B-13), and holds nothing more; the follower is not stopped and the index not
-  // closed, being `next`'s. A first window it was reading back is let go uncommitted: the read's attempt finds it no longer
-  // waited for (`readWindow`), and nothing it held goes out (`send` at a stop)
-  private handedTo(next: Follow): void {
-    this.stateChanged(this.follower.stateOf('stopped'));
-    this.continuedBy = next;
-    this.stopped = true;
-    this.clearWindowTimer();
-    if (this.refusedRetry !== null) clearTimeout(this.refusedRetry);
-    this.refusedRetry = null;
-    this.indexed = null;
-    this.held = null;
-    this.windowOut();
   }
 
   // Events the follower delivered: into the log a follow keeps, and out as batches once the backfill is done
@@ -731,8 +657,7 @@ export class Follow {
         refused?.();
         return NOT_READY;
       }
-      // ticket 1176: a read begun before a handover fails for the follow that holds the index now, which lets it go
-      this.current.letGo(indexed, error, 'answer');
+      this.letGo(indexed, error, 'answer');
       return NOT_READY;
     }
   }
@@ -783,7 +708,6 @@ export class Follow {
   // M2 (IX-5): a dormant follow is woken by the read; what it can answer from the index as it stood it answers at once
   // (`early`), and the rest waits for the wake as a read waits for a first read, then is not ready (B-12).
   async snapshot(request: HistoryRequest = {}, info?: AnswerInfo): Promise<HistoryPage> {
-    if (this.continuedBy !== null) return this.continuedBy.snapshot(request, info); // ticket 1176: the read is its now
     this.shadowThrows();
     const early = this.early(request);
     if (!early) {
@@ -911,7 +835,6 @@ export class Follow {
   // panel's scalpel-2#1), since a message the launch wrote meanwhile may be in both the stream and what the wake read;
   // null from it, which cannot place the seam, answers null
   async seamCursor(journal: readonly MessageUuid[], info?: AnswerInfo, again?: () => Promise<readonly MessageUuid[] | null>): Promise<EventId | null> {
-    if (this.continuedBy !== null) return this.continuedBy.seamCursor(journal, info, again); // ticket 1176
     this.shadowThrows();
     if (!this.backfilled) return null;
     const logged = this.logged;
@@ -1011,9 +934,8 @@ export class Follow {
     throw failure;
   }
 
-  // ticket 1176: a follow handed over answers with the follow its read went to (for a caller that waited on it: the seam)
   get backfillDone(): boolean {
-    return this.current.backfilled;
+    return this.backfilled;
   }
 
   /**
@@ -1118,7 +1040,7 @@ export class Follow {
   }
 
   get state(): FollowState {
-    return this.current.phase; // ticket 1176: as `backfillDone`
+    return this.phase;
   }
 
   // `message` goes out with the `stopped` state (FOLLOW_RELEASED for a release).

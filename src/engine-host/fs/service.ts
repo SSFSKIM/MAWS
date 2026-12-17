@@ -195,9 +195,6 @@ interface FollowEntry {
   workflowReads: { owed: number; done: number };
   usedAt: number; // its last read, or the last moment it was wanted (its session in interest; a quiet one's, shown)
   quiet: boolean; // perf-under-load M12: it sends nothing (a live session's older pages), so it is held while shown alone
-  // the probe's read-through of its first read, as its `backfills` line said it, once it is through (ticket 1176: said
-  // again as the history follow's when a read already through is handed over)
-  readThrough?: { at: number; ms: number; bytesRead: number };
   // P5 O7 M8: an agent's follow, by each client that started it (`fs.agentEvents`), with that client's end's unsubscribe;
   // stopped when the last of them unfollows or ends (`release`), never by a client that holds none of it
   holds: Map<ClientId, () => void>;
@@ -299,8 +296,9 @@ export class FsService {
   private readonly indexErrors = new Set<string>();
   // IX-18 as amended (2026-12-14): the follows whose index has thrown once (read again with an index), and those whose
   // read again threw too, followed from then on with no index (answering from a log, as before M2). Each of these is
-  // kept by the follow's key and the engine transcript bound to it (`transcriptKey`, the panel's gap-sweep#3): a fault is
-  // the transcript's input, so another transcript bound to the same app session starts with none
+  // kept by the transcript (`faultKey`, the panel's gap-sweep#3): a fault is the transcript's input, so another
+  // transcript bound to the same app session starts with none, and (ticket 1176) the session's event follow and its
+  // history follow, which read the one transcript, share it
   private readonly indexThrew = new Set<string>();
   private readonly indexless = new Set<string>();
   // IX-35 (b), bounded: the restarts in a row of a follow (by key and the engine transcript bound to it,
@@ -532,7 +530,7 @@ export class FsService {
   // Stops the followers of an app id that follow a transcript other than the one it is bound to now; answers whether
   // the session's own follower was among them. Ticket 1176: its history follow is not that one: it sends nothing, so a
   // live session rebound (a `/clear`) is not followed again with events beside its process; its history is read anew
-  // when asked
+  // when it is asked for
   private dropStaleFollows(appSessionId: AppSessionId): boolean {
     const current = this.bindings.sessionIdOf(appSessionId);
     let followed = false;
@@ -562,7 +560,7 @@ export class FsService {
   // never bound (or already unbound) is a no-op, not an error.
   async unbind(appSessionId: AppSessionId): Promise<void> {
     if (this.bindings.sessionIdOf(appSessionId) === null) return;
-    await this.stopSession(appSessionId); // ticket 1176: every follow, the history's too: the transcript is not the session's
+    await this.stopSession(appSessionId); // ticket 1176: every follow, its history follow too
     this.bindings.unbind(appSessionId);
   }
 
@@ -1035,14 +1033,15 @@ export class FsService {
     if (!this.stopped) this.log(`[fs] follow ${followName(entry)}: dropped${reason === undefined ? '' : reason === FOLLOW_RELEASED ? ' (its session no longer open anywhere)' : ' (read again)'}`);
   }
 
-  // `fs.unfollow`: stops the follower, and with agentId null the session's (the transcript handed to a live process: the
-  // resume's handoff, and main's at the first status of a process on the app id). Following no one is a no-op. P5 O7 M8:
-  // an agent's follow that `client` asks to stop is only let go by it: stopped when nobody holds it then (`release`),
-  // never by a client that holds none of it.
-  // Ticket 1176: the session's history is not let go with its events. Its history follow (`historyKey`), quiet already,
-  // stays: it serves the live session's seam and older pages, whichever of the two unfollows a resume makes comes before
-  // the seam asks. The session's own follow, which sends events, sends no more and hands its read over to a history
-  // follow (`handOver`), reading on from where it is, so the history is not read again; its agents' follows stop.
+  // `fs.unfollow`: stops the follower, and with agentId null the session's (the transcript handed to a live process: a
+  // resume's handoff before its launch, and main's at the first status of a process on the app id). Following no one is
+  // a no-op. P5 O7 M8: an agent's follow that `client` asks to stop is only let go by it: stopped when nobody holds it
+  // then (`release`), never by a client that holds none of it.
+  // Ticket 1176 (S-21): the session's history follow (`historyKey`) is kept. It sends nothing, and it is what the live
+  // session's seam and older pages read; main's unfollow can land after the seam's ask has started it, and stopping it
+  // then left the history to be read again later. Not one whose index ends in the exit the follower supplied for a
+  // process gone (`suppliedExit`): a seam the launch has no message for yet would be placed on that synthesised event,
+  // which a read made with the new process live does not hold, so it is stopped as before and read again when asked.
   async unfollow(appSessionId: AppSessionId, agentId: AgentId | null, client?: ClientRef): Promise<void> {
     this.sessionOf(appSessionId);
     const matches = (key: string) => (agentId === null ? key.startsWith(`${appSessionId}\0`) : key === followKey(appSessionId, agentId));
@@ -1051,38 +1050,16 @@ export class FsService {
     for (const [key, entry] of [...this.follows]) {
       if (!matches(key) || this.follows.get(key) !== entry) continue;
       if (agentId !== null && client !== undefined) this.release(key, entry, client.id);
-      else if (agentId === null && (key === history || (entry.agentId === null && this.handOver(key, entry)))) continue;
+      else if (agentId === null && key === history && !suppliedExit(entry.follow)) continue;
       else this.drop(key, entry);
     }
   }
 
-  // Every follow of the app session stopped, its history follow's too (`unbind`: the transcript is no longer the session's)
+  // Every follow of the app session stopped, its history follow too (`unbind`: the transcript is not the session's now)
   private async stopSession(appSessionId: AppSessionId): Promise<void> {
     const prefix = `${appSessionId}\0`;
     await Promise.allSettled([...this.starting].filter(([key]) => key.startsWith(prefix)).map(([, starting]) => starting));
     for (const [key, entry] of [...this.follows]) if (key.startsWith(prefix)) this.drop(key, entry);
-  }
-
-  // Ticket 1176: the session's event follow, at its session's unfollow, goes on as its history follow: a QuietFollow under
-  // `historyKey` that takes over its follower, index and reader (`FollowOptions.from`), so the live session's seam and
-  // older pages are answered from what it read and what it reads on, with no read from the start. Its `stopped` goes out
-  // as at a drop (B-13). The history follow is then any other's: released, slept, woken, weighed by the budget (B-11) and
-  // read again (IX-18) as one. Not when the session has a history follow already, or one starting (that one stays and this
-  // one is dropped, as before), nor for a follow that cannot hand over (`Follow.handable`: stopped, failed, its index let go
-  // or its first window restarting, which a drop settles as it did). True when handed over.
-  private handOver(key: string, entry: FollowEntry): boolean {
-    const history = historyKey(entry.follow.appSessionId);
-    if (this.stopped || !entry.follow.handable || this.follows.has(history) || this.starting.has(history)) return false;
-    const next = this.newFollow(entry.follow.appSessionId, entry.sessionId, entry.location.path, null, true, entry);
-    // the history's read was this one, already through: said as the history follow's, from its start (`newFollow`)
-    const through = entry.readThrough;
-    if (through !== undefined && probing()) lineEntry('backfills', { session: sessionTag(entry.follow.appSessionId), quiet: true, ...through, handedOver: true });
-    this.follows.delete(key);
-    for (const off of entry.holds.values()) off();
-    entry.holds.clear();
-    this.follows.set(history, next);
-    this.log(`[fs] follow ${followName(entry)}: handed over to the session's history follow`);
-    return true;
   }
 
   async subagents(appSessionId: AppSessionId): Promise<{ agents: SubagentEntry[] }> {
@@ -1339,30 +1316,26 @@ export class FsService {
     return this.newFollow(appSessionId, sessionId, this.listed.get(sessionId)?.path ?? null, null, true);
   }
 
-  // Ticket 1176: `from`, the session's event follow whose read the quiet follow made here continues (`handOver`): its
-  // follower, index and reader are taken over, and so are its place and what the follow stat last looked at
   private newFollow(
     appSessionId: AppSessionId,
     sessionId: SessionId,
     path: string | null,
     agent: { agentId: AgentId; parentToolUseId: ParentToolUseId | null } | null,
     quiet = false,
-    from?: FollowEntry,
   ): FollowEntry {
-    const location = from?.location ?? { path };
+    const location = { path };
     const options: Omit<FollowOptions, 'quiet'> = {
       ...(this.window && { window: this.window }),
       appSessionId,
       sessionId,
       agent,
-      reader: from?.follow.reader ?? this.openReader(() => location.path),
+      reader: this.openReader(() => location.path),
       subagents: subagentLookup(() => this.agentsOf(sessionId), this.subagentReader), // board 940: the chain's folders
       holders: () => this.holders.liveCount(sessionId),
       pinned: () => this.holders.holderOf(sessionId).kind !== 'none', // W7
       runs: (word) => this.conversationRun(appSessionId, sessionId, word), // board 940
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
-      ...(from && { from: from.follow }),
     };
     // perf-under-load M12: named apart in a heap snapshot. The transcript index (its spec, M2 and M4): every follow holds
     // an index and no log, reads through the service's page cache, and an index that throws is read again (IX-18); under
@@ -1370,7 +1343,7 @@ export class FsService {
     // (B-18). The history follow goes dormant at its release and says what each wake and each reload did (§10)
     const key = agent !== null ? followKey(appSessionId, agent.agentId) : quiet ? historyKey(appSessionId) : followKey(appSessionId, null);
     const transcript = transcriptKey(key, sessionId);
-    const index = !this.indexless.has(transcript) && (this.followShadow === undefined ? true : { check: true });
+    const index = !this.indexless.has(faultKey(appSessionId, agent?.agentId ?? null, sessionId)) && (this.followShadow === undefined ? true : { check: true });
     const indexed: Partial<FollowOptions> = {
       index,
       ...(this.followShadow && { shadow: this.followShadow }),
@@ -1404,24 +1377,18 @@ export class FsService {
         : new Follow({ ...options, ...indexed, onRebuild });
     // perf-under-load M12's Mac diagnostic: how long a session's own follow took to read its transcript through, which is
     // the re-read a switch back to a released session waits on (a read answers once it is done or SNAPSHOT_WAIT_MS passes);
-    // and IX-18's read again of a follow whose index threw, of any role, named the rebuild it was once it is through.
-    // Ticket 1176: a read is said by the follow it began in, from its start, as the history follow's when it was handed
-    // over before its end (`handedOver`); one through before its handover is said again then, as the history follow's
-    // (`handOver`), and the follow it went to says nothing more of it
-    const entry: FollowEntry = { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: from?.polled ?? path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), workflowReads: { owed: 1, done: 0 }, usedAt: Date.now(), quiet, holds: new Map() };
-    if (probing() && from === undefined) {
+    // and IX-18's read again of a follow whose index threw, of any role, named the rebuild it was once it is through
+    if (probing()) {
       const at = Date.now();
       const started = performance.now();
       void follow.started.then(() => {
         if (!follow.backfillDone) return;
         const ms = Math.round(performance.now() - started);
-        const handed = follow.handedOver;
-        entry.readThrough = { at, ms, bytesRead: follow.bytesRead };
-        if (agent === null) lineEntry('backfills', { session: tag, quiet: quiet || handed, at, ms, bytesRead: follow.bytesRead, ...(handed && { handedOver: true }) });
+        if (agent === null) lineEntry('backfills', { session: tag, quiet, at, ms, bytesRead: follow.bytesRead });
         if (this.indexErrors.delete(transcript)) this.noteWake(tag, role, at, ms, 'rebuild', 'index-error', follow.bytesRead);
       });
     }
-    return entry;
+    return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), workflowReads: { owed: 1, done: 0 }, usedAt: Date.now(), quiet, holds: new Map() };
   }
 
   // The transcript index (§10): a wake, a reload or a read again, counted by kind and listed under `wakes` with the role
@@ -1444,14 +1411,14 @@ export class FsService {
     this.drop(key, entry, history ? undefined : FOLLOW_RECOVERED);
     if (this.stopped) return;
     const appSessionId = follow.appSessionId;
-    const transcript = transcriptKey(key, entry.sessionId);
-    if (this.indexThrew.has(transcript)) {
-      this.indexless.add(transcript);
+    const fault = faultKey(appSessionId, entry.agentId, entry.sessionId);
+    if (this.indexThrew.has(fault)) {
+      this.indexless.add(fault);
       count('fs.index.fallback');
       this.log(`[fs] transcript index of ${sessionTag(appSessionId)} threw again on its read again: followed with no index, from its log`);
     }
-    this.indexThrew.add(transcript);
-    if (probing()) this.indexErrors.add(transcript);
+    this.indexThrew.add(fault);
+    if (probing()) this.indexErrors.add(transcriptKey(key, entry.sessionId));
     if (entry.agentId === null) this.historyFollow(appSessionId, history).catch((error: unknown) => this.log(`[fs] cannot follow ${appSessionId} again: ${errorClass(error)}`));
   }
 
@@ -2232,6 +2199,15 @@ function followKey(appSessionId: AppSessionId, agentId: AgentId | null): string 
 // What IX-18 and IX-35 keep per transcript: a follow's key and the engine transcript bound to it, so a `/clear` that
 // binds the same app session to another transcript starts that one with no fault, fallback or restart count
 const transcriptKey = (key: string, sessionId: SessionId): string => `${key}\0${sessionId}`;
+// IX-18's fault state (ticket 1176): the transcript's, so the session's event follow and its history follow share it, and an
+// agent's transcript has its own
+const faultKey = (appSessionId: AppSessionId, agentId: AgentId | null, sessionId: SessionId): string => transcriptKey(followKey(appSessionId, agentId), sessionId);
+// Ticket 1176: whether the follow's index ends in the exit its follower supplied for a process gone (X-168), which no
+// transcript holds
+const suppliedExit = (follow: Follow): boolean => {
+  const placed = follow.placed();
+  return placed.length > 0 && placed.at(placed.length - 1)!.kind === 'process.exited';
+};
 const followName = (entry: FollowEntry): string => `${entry.follow.appSessionId}/${entry.agentId ?? 'session'}`;
 
 // The quiet follow of a session a live process writes (eventsSnapshot), under the session's prefix so `fs.unfollow` of
