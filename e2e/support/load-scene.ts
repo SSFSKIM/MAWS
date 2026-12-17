@@ -18,6 +18,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync,
 import { join } from 'node:path';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { DAEMON_FILES, daemonPaths } from '@shared/daemon/files';
+import { E2E_COLLECT_DIR_ENV } from '@shared/host/e2e-collect';
 import type { AppSessionId } from '@shared/graph/ids';
 import { slugOf } from '../../src/engine-host/fs/paths';
 import { createGitRunner } from '../../src/services/git/runner';
@@ -87,6 +88,7 @@ export interface Scene {
   label: { window: string | null };
   measured: boolean; // false in the counted scene, which takes no sampled reading (Design §1: counters only)
   sampler: Sampler | null; // the outside readings, measured scenes only
+  collectDir: string | null; // perf-under-load DL-67: where the hosts state and answer their collection trigger, measured scenes only (e2e/support/load-collect.ts)
   /** A `load:` directive to a session. */
   direct(session: SceneSession, text: string): Promise<void>;
   /**
@@ -165,6 +167,10 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   mkdirSync(configHome, { recursive: true });
   mkdirSync(probeDir, { recursive: true, mode: 0o700 });
   mkdirSync(countsDir, { recursive: true });
+  // perf-under-load DL-67: a measured scene's hosts arm their collection trigger and answer in this directory
+  const measured = o.config.mode !== 'counted';
+  const collectDir = measured ? join(dir, 'collect') : null;
+  if (collectDir !== null) mkdirSync(collectDir, { recursive: true });
   const bin = writeLatencyEngine(join(dir, 'engine'), join(dir, 'stub-samples.jsonl'), { startsFile, load: { profile: join(TEST_FIXTURE_DIR, PROFILE_FIXTURE), counts: countsDir, noSamples: true } });
 
   // the profile at the owner's history scale, the long transcripts the resumed sessions read, the board and the channel
@@ -200,6 +206,8 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
     env: {
       MAWS_HOST_MODE: 'daemon',
       MAWS_E2E_QUIET: '1',
+      // perf-under-load DL-67: the hosts' trigger for `cool`'s collection pass, armed under MAWS_E2E=1 with this alone
+      ...(collectDir !== null && { [E2E_COLLECT_DIR_ENV]: collectDir }),
       MAWS_E2E_ENGINE_BIN: bin,
       // a launch with the probe off sets neither, so no process ticks or keeps its loop histogram (DL-54)
       ...(o.probe !== false && { MAWS_LOAD_PROBE_DIR: probeDir, MAWS_LOAD_PROBE_MS: String(o.probeMs) }),
@@ -229,7 +237,6 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   });
   const { page, app } = maws;
   const label = { window: null as string | null };
-  const measured = o.config.mode !== 'counted';
   const sampler = measured ? startSampler({ app: () => app, root: dir, file: o.samples, arm: o.arm, current: () => label.window }) : null;
   const board = setInterval(() => putBoard(boardHome, Math.floor(Date.now() / 60_000)), 60_000); // the store's stamp moved every 60 s
   const reader = await pageReader(page, { sampled: measured });
@@ -276,6 +283,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
     label,
     measured,
     sampler,
+    collectDir,
     direct: async (session, text) => {
       value(await invoke(page, 'session.send', { appSessionId: session.id, content: text }));
       session.directives += 1;

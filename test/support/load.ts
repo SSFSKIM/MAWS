@@ -137,6 +137,16 @@ export interface Arm {
   windows: Record<string, WindowSummary>;
   waits?: QuietWait[]; // present when the arm waited for other work (DL-65)
   retakes?: SetAside[]; // present when the arm set a take aside and played its window again (DL-65)
+  collection?: CollectionPass; // present when the arm recorded `cool` in a measured scene: what its collection pass did (DL-67)
+}
+/**
+ * `cool`'s collection pass (DL-67): when the sample after it was taken, how long it waited for the collections to settle,
+ * and each process the sample read that runs V8 and was not collected, with why: its `.collected` row is null.
+ */
+export interface CollectionPass {
+  at: number;
+  settleMs: number;
+  missed: { role: string; pid: number; why: string }[];
 }
 /** A wait for the machine's other work to fall under the limit (DL-65), kept when other work was over the limit in it. */
 export interface QuietWait {
@@ -253,6 +263,47 @@ export function windowMetrics(samples: readonly Sample[]): Record<string, Metric
 }
 
 const round = (value: number, places = 4) => Math.round(value * 10 ** places) / 10 ** places;
+
+// ---- the reading after a collection (DL-67) ---------------------------------------------------------------------------
+//
+// A footprint at the last sample of `cool` swings with whether V8 happened to release pages during `stream` (one large
+// release or none: the engine host read 168 and 461 MiB in two identical runs). So after `cool`'s last regular sample
+// every process that runs V8 does one full, memory-reducing collection, and one more sample, once they have settled,
+// gives the `.collected` rows that P-mem and P-heap compare (e2e/support/load-collect.ts takes it). With DL-63's
+// --no-memory-pool, freed pages go back at once, so the footprint after a collection follows what the process still
+// holds. The rows at the last regular sample stay, as information.
+
+/** The suffix of the rows read after `cool`'s collection pass. */
+export const COLLECTED = '.collected';
+
+/**
+ * The roles that run no V8, read after the pass as they stand: Electron's GPU and utility processes (the scene's hosts
+ * all run detached, none as a utility process) and the session host, which is Go.
+ */
+export const NO_V8_ROLES: ReadonlySet<string> = new Set(['gpu', 'utility', 'session-host']);
+
+/**
+ * The `.collected` rows from the sample after the pass: each role's footprint and the sums, as windowMetrics sums them
+ * (`maws`, `tabs` apart). A role that runs V8 has a reading only when the pass collected every one of its processes
+ * (`collected`, by pid), else null, so a row is never a reading taken without a collection; a role that runs no V8 is read
+ * as it stands. The stub engines are the scene's, collected by nothing: they have no row.
+ */
+export function collectedMetrics(sample: Sample, collected: ReadonlySet<number>): Record<string, Metric> {
+  const metrics: Record<string, Metric> = {};
+  const sums = new Map<string, number | null>();
+  for (const role of [...new Set(sample.procs.map((p) => p.role))].sort()) {
+    if (role === 'stub') continue;
+    const procs = sample.procs.filter((p) => p.role === role);
+    const read = procs.every((p) => p.footprintKiB !== null && (NO_V8_ROLES.has(role) || collected.has(p.pid)));
+    const mem = read ? round(procs.reduce((sum, p) => sum + p.footprintKiB!, 0) / 1_024) : null;
+    metrics[`mem.${role}${COLLECTED}`] = { value: mem, unit: 'MiB' };
+    const sum = APART[role] ?? 'maws';
+    const was = sums.has(sum) ? sums.get(sum)! : 0;
+    sums.set(sum, was === null || mem === null ? null : was + mem);
+  }
+  for (const [sum, mem] of sums) metrics[`mem.${sum}${COLLECTED}`] = { value: mem === null ? null : round(mem), unit: 'MiB' };
+  return metrics;
+}
 
 // ---- the machine's other work ---------------------------------------------------------------------------------------
 
@@ -1078,7 +1129,15 @@ export interface LoadBaseline {
   commit: string; // master with Landing 1 in
   runs: string[]; // the three readings' run ids: two single e2e:load runs and an A/B/A's first base arm
   variant: LoadSummary['variant'];
-  metrics: Record<string, { median: number; min: number; max: number; unit: string } | { pending: string }>; // keyed `<window>/<metric>`; pending: why it has no spread
+  metrics: Record<string, BaselineEntry | { pending: string }>; // keyed `<window>/<metric>`; pending: why it has no spread
+}
+/** One metric's three readings; `from` names their run where it is not the record's own (DL-67's `.collected` rows). */
+export interface BaselineEntry {
+  median: number;
+  min: number;
+  max: number;
+  unit: string;
+  from?: { commit: string; runs: string[] };
 }
 
 // Three readings of the measured scene on master with Landing 1 in (Design §1; #1050; DL-66), each a window-valid
@@ -1096,10 +1155,15 @@ export interface LoadBaseline {
 //     over two on and one off measures the probe, not the noise: pending (PROBE_COST). The stop rule does compare the CPU
 //     rows, and its tolerance falls back to the base arms' gap and the floor for them, as it did before this record;
 //   - the per-session counters keyed by a session id (`h0.frames#<id>`, `h1.bytes#<id>`, `status.out#<id>`, ...) are left out:
-//     an id is new in every run, so no run has a second reading of it.
+//     an id is new in every run, so no run has a second reading of it;
+//   - the rows read after `cool`'s collection (DL-67), which P-mem and P-heap compare, are none of the three readings': each
+//     waits for the three arms of one A/B/A of that change against itself on the measured lane, and names that run in its
+//     `from` once filled (`node scripts/load-baseline.mjs <summary.json> --run <id>` prints the entries). Until then the
+//     tolerance for them is the base arms' gap and the floor. The stubs have no such row (collectedMetrics).
 const PROBE_ONLY = { pending: 'read only with the probe on: the A/B/A reading has no value, and two values are a weak spread' };
 const PROBE_COST = { pending: "the probe's own cost lands in it (DL-54): two readings with the probe on and one off, so their spread measures the probe" };
 const NO_READING = { pending: 'no reading in any of the three runs' };
+const AWAITS_COLLECTED = { pending: "read after cool's collection (DL-67): the three arms of its A/B/A against itself on the measured lane fill it" };
 export const LOAD_BASELINE: LoadBaseline | { pending: string } = {
   commit: 'f0482d846e611d0e2c900650abf9e4068e0d5014', // the two single runs' product; the third's src/ is the same
   runs: ['f0482d846e61-20261213T070137Z', 'f0482d846e61-20261213T073311Z', '7ffc4c5e0ce4-20261212T170732Z#arm0'],
@@ -1129,6 +1193,7 @@ export const LOAD_BASELINE: LoadBaseline | { pending: string } = {
     'cool/heap.mawsd': PROBE_ONLY,
     'cool/heap.pty-host': PROBE_ONLY,
     'cool/heap.renderer': { median: 118.55, min: 111.38, max: 119.31, unit: 'MiB' },
+    'cool/heap.renderer.collected': AWAITS_COLLECTED,
     'cool/longtasks.count': { median: 0, min: 0, max: 0, unit: 'count' },
     'cool/longtasks.ms': { median: 0, min: 0, max: 0, unit: 'ms' },
     'cool/loop.p99.engine-host': PROBE_ONLY,
@@ -1138,18 +1203,29 @@ export const LOAD_BASELINE: LoadBaseline | { pending: string } = {
     'cool/machine.load1': { median: 3.8936, min: 3.5181, max: 6.9463, unit: 'load' },
     'cool/machine.outside': { median: 1.47, min: 1.43, max: 1.59, unit: 'cores' },
     'cool/mem.engine-host': { median: 253.5174, min: 168.3923, max: 460.9394, unit: 'MiB' },
+    'cool/mem.engine-host.collected': AWAITS_COLLECTED,
     'cool/mem.gpu': { median: 90.1729, min: 89.8135, max: 91.7354, unit: 'MiB' },
+    'cool/mem.gpu.collected': AWAITS_COLLECTED,
     'cool/mem.main': { median: 94.2363, min: 94.0488, max: 94.5332, unit: 'MiB' },
+    'cool/mem.main.collected': AWAITS_COLLECTED,
     'cool/mem.maws': { median: 852.6251, min: 763.9532, max: 1057.4067, unit: 'MiB' },
+    'cool/mem.maws.collected': AWAITS_COLLECTED,
     'cool/mem.mawsd': { median: 64.3765, min: 63.3765, max: 65.6264, unit: 'MiB' },
+    'cool/mem.mawsd.collected': AWAITS_COLLECTED,
     'cool/mem.pty-host': { median: 25.9699, min: 25.3449, max: 26.0637, unit: 'MiB' },
+    'cool/mem.pty-host.collected': AWAITS_COLLECTED,
     'cool/mem.renderer': { median: 258.3301, min: 253.3458, max: 260.0177, unit: 'MiB' },
+    'cool/mem.renderer.collected': AWAITS_COLLECTED,
     'cool/mem.session-host': { median: 57.0211, min: 54.8024, max: 57.6618, unit: 'MiB' },
+    'cool/mem.session-host.collected': AWAITS_COLLECTED,
     'cool/mem.stub': { median: 311.0931, min: 308.843, max: 315.6084, unit: 'MiB' },
     'cool/mem.stubs': { median: 311.0931, min: 308.843, max: 315.6084, unit: 'MiB' },
     'cool/mem.tab': { median: 17.7669, min: 17.72, max: 17.845, unit: 'MiB' },
+    'cool/mem.tab.collected': AWAITS_COLLECTED,
     'cool/mem.tabs': { median: 17.7669, min: 17.72, max: 17.845, unit: 'MiB' },
+    'cool/mem.tabs.collected': AWAITS_COLLECTED,
     'cool/mem.utility': { median: 8.2509, min: 8.1572, max: 8.2509, unit: 'MiB' },
+    'cool/mem.utility.collected': AWAITS_COLLECTED,
     'cool/renderer:time.highlight': PROBE_ONLY,
     'cool/renderer:time.markdown.parse': PROBE_ONLY,
     'cool/renderer:time.markdown.pass': PROBE_ONLY,

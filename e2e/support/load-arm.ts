@@ -56,6 +56,7 @@ import {
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import type { LoadPages } from './load-pages';
 import { median, p95 } from './load-page';
+import { collectionPass } from './load-collect';
 import { buildLoad, engineIdOf, launchScene, type Scene, type SceneSession } from './load-scene';
 import { probeLines, stubStarts } from './load-scratch';
 import { backToTabs, mainTabById, openSurface, sideColumn } from './shell';
@@ -458,6 +459,8 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     await buildLoad(scene, o);
     for (const s of scene.sessions) engineIds.set(s.id, await engineIdOf(scene.page, s.id));
     runs.push(...(await playWindows(scene, o.config.windows.filter((w) => w.name !== 'floor'), hooks)));
+    // DL-67: `cool`'s collection pass, right after its end edge, and the sample after it: the rows P-mem and P-heap compare
+    const collected = scene.measured && runs.some((r) => r.name === 'cool' && r.record) ? await collectionPass(scene) : null;
 
     // a probe period past the streams' last frame, then the stubs' last counts, read once the prompt asks they hold are
     // drained (each answered; board 951: an ask that fires during the wait is given its answer, drainedCounts), and the
@@ -511,6 +514,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
         metrics['machine.load1'] = { value: peakLoad(scene.sampler.host, run.from, run.to), unit: 'load' };
       }
       if (run.heapMiB !== null) metrics['heap.renderer'] = { value: Math.round(run.heapMiB * 100) / 100, unit: 'MiB' };
+      if (run.name === 'cool' && collected !== null) Object.assign(metrics, collected.metrics);
       if (scene.measured) {
         // null when the page dropped a task that may have been the window's: unknown, never a low count
         metrics['longtasks.count'] = { value: run.longTasks?.count ?? null, unit: 'count' };
@@ -552,7 +556,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     }
     // DL-65: the takes set aside, each with its directives' check, which no verdict reads
     const retakes: SetAside[] = (quiet?.setAside ?? []).map(({ run, take, cores }) => ({ window: run.name, take, from: run.from, to: run.to, cores, ...(run.streams.length > 0 && { streams: { ...windowStreamCheck(run, run.streams, expected), check: `streams in ${run.name}` } }) }));
-    const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity), ...(quiet !== null && quiet.waits.length > 0 && { waits: quiet.waits }), ...(retakes.length > 0 && { retakes }) };
+    const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity), ...(quiet !== null && quiet.waits.length > 0 && { waits: quiet.waits }), ...(retakes.length > 0 && { retakes }), ...(collected !== null && { collection: collected.pass }) };
     result = { arm, host: scene.sampler?.host ?? [], readings };
   } finally {
     leftover = await scene.close();

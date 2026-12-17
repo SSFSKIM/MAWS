@@ -145,6 +145,18 @@ export function startSampler(o: { app: () => ElectronApplication | null; root: s
       const app = o.app();
       return app === null ? [] : listed(app);
     },
+    /**
+     * One sample now of the tree as it is listed now, labelled `window` rather than the current window, kept and written
+     * as the period's are, and answered (perf-under-load DL-67: the sample after `cool`'s collection). Null with no app.
+     */
+    take: async (window: string): Promise<Sample | null> => {
+      const app = o.app();
+      if (app === null) return null;
+      const sample = readSample(await listed(app), Date.now(), window);
+      samples.push(sample);
+      appendFileSync(o.file, `${JSON.stringify({ arm: o.arm, ...sample })}\n`);
+      return sample;
+    },
     /** Read only these processes, asking main nothing, until unpinned (null). */
     pin: (procs: { pid: number; role: string }[] | null) => {
       pinned = procs;

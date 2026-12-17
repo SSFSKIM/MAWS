@@ -545,6 +545,28 @@ test('a PEER_NAMED_E2E group named in --gates is an explicit peer group: a minor
   assert.equal(major.peer('--gates', 'e2e:load-ab', '--peer-exact', major.base).status, 2);
 });
 
+// perf-under-load DL-67: the load scene's A/B/A of a build against itself, `--peer-exact <the tested commit>` beside the
+// named-peer groups alone, on a commit not yet on master; beside a PEER_E2E group, or under --peer, it stays refused.
+test('--peer-exact naming the tested commit beside named-peer groups alone runs the A/B/A of that build against itself, on any commit', (t) => {
+  const workflow = 'env:\n  PEER_E2E: cross-build\n  PEER_NAMED_E2E: load-ab load-ab-idle load-ab-stream\n';
+  const { git, head, peer } = repository(t, { master: { [MANIFEST]: manifest(3, 2), '.github/workflows/gate.yml': workflow }, branch: { 'src/a.ts': 'the change\n' } });
+  git('tag', 'self', head);
+  for (const [gates, ref] of [['e2e:load-ab', head], ['unit,e2e:load-ab', 'self'], ['e2e:load-ab-idle,e2e:load-ab-stream', head]]) {
+    assert.deepEqual(peer('--gates', gates, '--peer-exact', ref), {
+      status: 0,
+      trailers: [`Peer: ${head}`, 'Peer-Wire: 3.2', 'Wire: 3.2'],
+      notes: [`ci-gate: peer ${head} is the tested commit itself (--peer-exact ${ref}): ${gates.split(',').filter((g) => g.startsWith('e2e:')).join(', ')} run this build against itself; wire 3.2`],
+    });
+  }
+  // a cross-build check of a build against itself would pass vacuously; --peer maps to a master state; no group, no case
+  for (const args of [['--gates', 'e2e:load-ab,e2e:cross-build', '--peer-exact', head], ['--gates', 'e2e:load-ab', '--peer', head], ['--gates', 'unit', '--peer-exact', head]]) {
+    const refused = peer(...args);
+    assert.equal(refused.status, 2, args.join(' '));
+    assert.deepEqual(refused.trailers, []);
+    assert.match(refused.notes.join('\n'), /not an ancestor of origin\/master/, args.join(' '));
+  }
+});
+
 // The named path whole, on this repository's own workflow and package scripts: naming e2e:load-ab with --peer-exact at
 // the tree's own wire yields the trailers, the plan of them an entry on the measured instance that carries the peer and
 // the harness variant, and gate-peer.sh, given that entry as gate.yml's peer step gives it, builds the peer as harness.

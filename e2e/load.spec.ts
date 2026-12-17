@@ -13,7 +13,8 @@
 //   e2e:load          the measured scene once (about 28 minutes), recording the sampled metrics; asserts validity only.
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
-//                     built from the commit `--peer-exact` names), the tested arm this checkout, or the pinned product's
+//                     built from the commit `--peer-exact` names, which may be the tested commit itself for an A/B/A of a
+//                     build against itself, DL-67), the tested arm this checkout, or the pinned product's
 //                     own build when MAWS_LOAD_HEAD_PRODUCT names one, every arm without the probe, so the comparison
 //                     stands on outside readings (probeOffReason, DL-54); -idle and -stream record `settle` and the idle or the stream windows,
 //                     to repeat a flagged window, playing the windows before them unrecorded so the scene has aged as it

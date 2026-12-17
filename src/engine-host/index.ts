@@ -70,6 +70,7 @@ import { spawnerProcess, takeIdleReleaseAllowed, takeSpawnedByMawsd } from './sp
 import { Gate } from './holder/gate'; // O16 M5
 import { keepArtifactWrites } from './ops'; // P5 O7 M5a
 import { gauge, lineField, startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
+import { armE2eCollect } from '@shared/host/e2e-collect'; // perf-under-load DL-67
 import { engineEntries } from './load-counts'; // perf-under-load M0: the line's engines
 
 const HOST_VERSION = __MAWS_VERSION__;
@@ -81,6 +82,7 @@ const userData = process.env.MAWS_USER_DATA;
 if (!userData) throw new Error('the engine host needs MAWS_USER_DATA (main forwards app.getPath("userData"))');
 // C3 end
 startLoadProbe('engine-host'); // perf-under-load M0: nothing unless switched on
+armE2eCollect('engine-host'); // perf-under-load DL-67: the load scene's collection at `cool`'s end, under MAWS_E2E=1 with its directory alone
 // P5 O17 M7 fix 4: whether `mawsd` spawned this host, taken out of the environment before anything captures or builds one
 const spawnedByMawsd = takeSpawnedByMawsd(process.env);
 const idleReleaseAllowed = takeIdleReleaseAllowed(process.env); // MAWS #974: a private daemon's host runs no idle release

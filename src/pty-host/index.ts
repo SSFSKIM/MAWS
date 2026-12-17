@@ -10,6 +10,7 @@ import { runHost } from '@shared/host/runtime';
 import { runPtyHostDetached } from './detached';
 import { ptyHostRegister } from './register';
 import { startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
+import { armE2eCollect } from '@shared/host/e2e-collect'; // perf-under-load DL-67
 
 const HOST_VERSION = __MAWS_VERSION__;
 
@@ -19,6 +20,7 @@ const detachedDir = detachedAt === -1 ? undefined : process.argv[detachedAt + 1]
 const mode = (process as { parentPort?: unknown }).parentPort ? 'utility' : detachedDir ? 'detached' : null;
 if (mode === null) throw new Error('the pty host runs as a utility process (process.parentPort) or detached (--detached <dir>)');
 startLoadProbe('pty-host'); // perf-under-load M0: nothing unless switched on
+armE2eCollect('pty-host'); // perf-under-load DL-67: the load scene's collection at `cool`'s end, under MAWS_E2E=1 with its directory alone
 
 const host = ptyHostRegister({ hostVersion: HOST_VERSION, ...(mode === 'detached' && { opsDir: detachedDir }) }); // P5 O7 M3: the ledger beside the lock
 
