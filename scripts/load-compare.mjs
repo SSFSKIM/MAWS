@@ -1,7 +1,7 @@
 // The landing comparison's reader (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1's stop rule;
 // Concrete Steps): `node scripts/load-compare.mjs <summary.json>` prints, for each primary sampled metric, window and
 // process, the two base arms, the tested arm, the tolerance, the baseline's spread (`n/a` where it holds none) and the
-// verdict, and nothing else. It exits 0 whatever the verdicts are: a sampled bound tight enough to mean something would flake on a shared machine, so the landing's reviewer
+// verdict, then the readings before `cool`'s collection with no verdict (DL-67), and nothing else. It exits 0 whatever the verdicts are: a sampled bound tight enough to mean something would flake on a shared machine, so the landing's reviewer
 // reads them, and what fails a commit automatically is a count (M2's gate, the counted scene). An unreadable summary is a
 // usage error (exit 2).
 //
