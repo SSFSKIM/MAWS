@@ -120,9 +120,9 @@ describe('a resume hands the session\'s read over to its history (ticket 1176)',
   };
 
   describe.each([
-    ['before', 'the seam\'s ask comes after main\'s unfollow'],
-    ['after', 'main\'s unfollow comes after the seam\'s ask'],
-  ] as const)('the resume\'s unfollow, then the seam\'s ask, main\'s unfollow %s it (%s)', (second) => {
+    { second: 'before', order: 'the seam\'s ask comes after main\'s unfollow' },
+    { second: 'after', order: 'main\'s unfollow comes after the seam\'s ask' },
+  ] as const)('the resume\'s unfollow, then the seam\'s ask, main\'s unfollow $second it ($order)', ({ second }) => {
     it('goes on with the read the event follow began: one read of the transcript, the same index, the seam answered', async () => {
       const { fs, size, held, pane, index } = await partway();
       await fs.unfollow(APP, null); // the resume's handoff, before the launch
