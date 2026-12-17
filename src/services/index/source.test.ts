@@ -1706,6 +1706,8 @@ describe('IndexSessionSource against the real filesystem state service', () => {
     await fixture.addTranscript('/work/r', S[0], [line('r1', null, 'before the resume')]);
     const batches: EventPayload<'session.eventBatch'>[] = [];
     wired.listen('session.eventBatch', (payload) => batches.push(payload as EventPayload<'session.eventBatch'>));
+    const states: EventPayload<'fs.followState'>[] = [];
+    wired.listen('fs.followState', (payload) => states.push(payload as EventPayload<'fs.followState'>));
     wired.start();
     begin();
     await expect.poll(() => index.sessions.getByEngineId(S[0])?.appId ?? null, { timeout: 3_000 }).not.toBeNull();
@@ -1726,8 +1728,11 @@ describe('IndexSessionSource against the real filesystem state service', () => {
     await expect.poll(saidOnDisk, { timeout: 3_000 }).toContain('still on disk');
 
     // The resume: C3 reports the same app id live; the follow stops, and what the process writes comes live only.
+    // Ticket 1176: its read goes on as the session's history follow, which sends nothing and is the one follow left.
+    const stopped = () => states.filter((s) => s.appSessionId === app && s.agentId === null && s.state === 'stopped').length;
     wired.fire('session.status', { appSessionId: app, status: status(app, { engineSessionId: S[0], process: 'starting' }) });
-    await expect.poll(followed, { timeout: 3_000 }).toEqual([]);
+    await expect.poll(stopped, { timeout: 3_000 }).toBe(1);
+    expect(await followed()).toEqual([{ appSessionId: app, agentId: null }]);
     await fixture.appendLines(fixture.transcriptPath(S[0]), [line('r3', 'r2', 'written by the live process')]);
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(saidOnDisk()).not.toContain('written by the live process');
