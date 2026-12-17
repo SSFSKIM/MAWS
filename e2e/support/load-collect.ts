@@ -55,8 +55,8 @@ export async function collectionPass(scene: Scene): Promise<Collected | null> {
   };
 
   // every web contents' renderer, on the debugger main holds for it: one the product attached (a browser tab's, for cua
-  // or focus) is used as it stands and never detached; one attached here is detached at once. A renderer is collected
-  // when a collection of any page it hosts succeeded, since its pages share one heap.
+  // or focus) is used as it stands, sent the collection alone and never detached; one attached here is detached at once.
+  // A renderer is collected when a collection of any page it hosts succeeded, since its pages share one heap.
   try {
     const renderers = await scene.app.evaluate(async ({ webContents }) => {
       const ok = new Set<number>();
@@ -68,7 +68,10 @@ export async function collectionPass(scene: Scene): Promise<Collected | null> {
         const dbg = contents.debugger;
         const ours = !dbg.isAttached();
         try {
-          if (ours) dbg.attach('1.3');
+          if (ours) {
+            dbg.attach('1.3');
+            await dbg.sendCommand('HeapProfiler.enable');
+          }
           await dbg.sendCommand('HeapProfiler.collectGarbage');
           ok.add(pid);
         } catch {
@@ -144,7 +147,8 @@ export async function collectionPass(scene: Scene): Promise<Collected | null> {
   }
 
   await sleep(COLLECT_SETTLE_MS);
-  const sample = await sampler.take(COLLECTED_SAMPLE);
+  // a reader that fails, as a period's sample can, leaves this arm no `.collected` rows: load-compare reads them unavailable
+  const sample = await sampler.take(COLLECTED_SAMPLE).catch(() => null);
   if (sample === null) return null;
   // what runs V8 and was not collected: a renderer with no web contents, a process that started after the listing
   for (const p of sample.procs) if (p.role !== 'stub' && !NO_V8_ROLES.has(p.role) && !collected.has(p.pid)) miss(p.pid, 'not collected', p.role);
