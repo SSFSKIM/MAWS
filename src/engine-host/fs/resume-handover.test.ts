@@ -6,7 +6,7 @@
 // answers. Through the fs service over a real store, with a reader that counts every read and can hold the follow's
 // reads past a point. Synthetic content only.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
+import type { AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { holdProbe, probing, readProbe } from '@shared/perf/counters';
 import { longTranscript, LONG_DIR as DIR, LONG_SESSION as SESSION } from '../../../test/support/long-transcript';
 import { StoreFixture } from '../../../test/support/store-fixture';
@@ -16,6 +16,7 @@ import { FsService, type FsServiceOptions, type InterestSource } from './service
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
 
 const APP = 'app-resumed' as AppSessionId;
+const OTHER = '44444444-4444-4444-8444-444444444444' as SessionId; // the transcript a `/clear` binds the session to
 const WINDOW = { soft: 4 * 1024, hard: 32 * 1024 };
 const FOLLOWER_PAGE = 1024 * 1024; // chain-follower.ts PAGE_BYTES: a first read past it is read in more than one read
 const LONG_TURNS = 500; // past FOLLOWER_PAGE, so a read can be held partway
@@ -258,6 +259,71 @@ describe('a resume hands the session\'s read over to its history (ticket 1176)',
     await pause(10);
     const backfills = (readProbe()!.fields.backfills ?? []) as { session: string; quiet: boolean; handedOver?: boolean; bytesRead: number }[];
     expect(backfills.filter((b) => b.session === APP)).toEqual([{ session: APP, quiet: true, at: expect.any(Number), ms: expect.any(Number), bytesRead: size, handedOver: true }]);
+  });
+
+  it('a read already through when it is handed over is said again, from its start, as the history follow\'s', async () => {
+    probe = holdProbe();
+    const path = await fixture.addTranscript(DIR, SESSION, longTranscript(40));
+    const size = (await new FsFileReader(() => path).stat())!.size;
+    const fs = await start();
+    await fs.eventsSnapshot(APP, null);
+    await pause(10);
+    await fs.unfollow(APP, null);
+    const backfills = (readProbe()!.fields.backfills ?? []) as { session: string; at: number; ms: number }[];
+    const mine = backfills.filter((b) => b.session === APP);
+    expect(mine).toEqual([
+      { session: APP, quiet: false, at: expect.any(Number), ms: expect.any(Number), bytesRead: size },
+      { session: APP, quiet: true, at: mine[0]!.at, ms: mine[0]!.ms, bytesRead: size, handedOver: true },
+    ]);
+  });
+
+  it('an index that throws in a read the event follow began before the handover is let go by the history follow, and read again (IX-18)', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(40));
+    const fs = await start({ pinBudgetBytes: 1 }); // no pin: the first window is read back on the follower's queue
+    const held = hold({ after: 0 });
+    void fs.eventsSnapshot(APP, null);
+    await expect.poll(() => eventFollowOf(fs) !== null && held.waiting, { timeout: 5_000, interval: 5 }).toBe(true);
+    // the event follow's window read back, held, then failing as an index fault would (not the file refusing a row)
+    const own = eventFollowOf(fs)!;
+    const index = own.transcriptIndex!;
+    const followIndex = (own as unknown as { indexed: { window: (...args: unknown[]) => Promise<unknown> } }).indexed;
+    let fail!: () => void;
+    const failing = new Promise<void>((resolve) => (fail = resolve));
+    let asked = false;
+    followIndex.window = async () => {
+      asked = true;
+      await failing;
+      throw new Error('an index fault');
+    };
+    held.release();
+    await expect.poll(() => asked, { timeout: 5_000, interval: 5 }).toBe(true);
+    await fs.unfollow(APP, null);
+    const history = historyOf(fs)!;
+    expect(history.transcriptIndex).toBe(index);
+    fail();
+    // the history follow holds the index the fault is in: it lets it go, and the session's history is read again
+    await expect.poll(() => historyOf(fs) !== history && historyOf(fs)?.backfillDone === true, { timeout: 5_000, interval: 10 }).toBe(true);
+    expect(history.transcriptIndex).toBeNull();
+    expect(historyOf(fs)!.transcriptIndex).not.toBe(index);
+    expect(fromStart()).toBe(2);
+    expect((await fs.eventsSnapshot(APP, null, {}, true)).complete).toBe(true);
+  });
+
+  it('a live session rebound (a `/clear`) after the handover is not followed again with events: its kept history goes', async () => {
+    await fixture.addTranscript(DIR, SESSION, longTranscript(10));
+    await fixture.addTranscript(DIR, OTHER, longTranscript(6).map((line) => line.replaceAll(SESSION, OTHER)));
+    const fs = await start();
+    await fs.eventsSnapshot(APP, null);
+    await fs.unfollow(APP, null);
+    await fs.unfollow(APP, null);
+    const batches = told('session.eventBatch').length;
+    const followStates = told('fs.followState').length;
+    await fs.bind([{ sessionId: OTHER, appSessionId: APP }]);
+    await fixture.appendLines(fixture.transcriptPath(OTHER), longTranscript(7).slice(-5).map((line) => line.replaceAll(SESSION, OTHER)));
+    await pause(SETTLE_MS + DEBOUNCE_MS + 100);
+    expect(fs.state().followed).toEqual([]);
+    expect(told('session.eventBatch')).toHaveLength(batches);
+    expect(told('fs.followState')).toHaveLength(followStates);
   });
 
   it('unbind stops the history the unfollow kept', async () => {

@@ -731,7 +731,8 @@ export class Follow {
         refused?.();
         return NOT_READY;
       }
-      this.letGo(indexed, error, 'answer');
+      // ticket 1176: a read begun before a handover fails for the follow that holds the index now, which lets it go
+      this.current.letGo(indexed, error, 'answer');
       return NOT_READY;
     }
   }

@@ -195,6 +195,9 @@ interface FollowEntry {
   workflowReads: { owed: number; done: number };
   usedAt: number; // its last read, or the last moment it was wanted (its session in interest; a quiet one's, shown)
   quiet: boolean; // perf-under-load M12: it sends nothing (a live session's older pages), so it is held while shown alone
+  // the probe's read-through of its first read, as its `backfills` line said it, once it is through (ticket 1176: said
+  // again as the history follow's when a read already through is handed over)
+  readThrough?: { at: number; ms: number; bytesRead: number };
   // P5 O7 M8: an agent's follow, by each client that started it (`fs.agentEvents`), with that client's end's unsubscribe;
   // stopped when the last of them unfollows or ends (`release`), never by a client that holds none of it
   holds: Map<ClientId, () => void>;
@@ -527,13 +530,15 @@ export class FsService {
   }
 
   // Stops the followers of an app id that follow a transcript other than the one it is bound to now; answers whether
-  // the session's own follower was among them.
+  // the session's own follower was among them. Ticket 1176: its history follow is not that one: it sends nothing, so a
+  // live session rebound (a `/clear`) is not followed again with events beside its process; its history is read anew
+  // when asked
   private dropStaleFollows(appSessionId: AppSessionId): boolean {
     const current = this.bindings.sessionIdOf(appSessionId);
     let followed = false;
     for (const [key, entry] of this.follows) {
       if (!key.startsWith(`${appSessionId}\0`) || entry.sessionId === current) continue;
-      followed ||= entry.agentId === null;
+      followed ||= entry.agentId === null && !entry.quiet;
       this.drop(key, entry);
     }
     return followed;
@@ -1069,6 +1074,9 @@ export class FsService {
     const history = historyKey(entry.follow.appSessionId);
     if (this.stopped || !entry.follow.handable || this.follows.has(history) || this.starting.has(history)) return false;
     const next = this.newFollow(entry.follow.appSessionId, entry.sessionId, entry.location.path, null, true, entry);
+    // the history's read was this one, already through: said as the history follow's, from its start (`newFollow`)
+    const through = entry.readThrough;
+    if (through !== undefined && probing()) lineEntry('backfills', { session: sessionTag(entry.follow.appSessionId), quiet: true, ...through, handedOver: true });
     this.follows.delete(key);
     for (const off of entry.holds.values()) off();
     entry.holds.clear();
@@ -1397,8 +1405,10 @@ export class FsService {
     // perf-under-load M12's Mac diagnostic: how long a session's own follow took to read its transcript through, which is
     // the re-read a switch back to a released session waits on (a read answers once it is done or SNAPSHOT_WAIT_MS passes);
     // and IX-18's read again of a follow whose index threw, of any role, named the rebuild it was once it is through.
-    // Ticket 1176: one line a read, from its start: a read handed over is said by the follow it began in, as the quiet
-    // follow's once it was handed over before its end (`handedOver`), and the follow it went to says nothing of it
+    // Ticket 1176: a read is said by the follow it began in, from its start, as the history follow's when it was handed
+    // over before its end (`handedOver`); one through before its handover is said again then, as the history follow's
+    // (`handOver`), and the follow it went to says nothing more of it
+    const entry: FollowEntry = { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: from?.polled ?? path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), workflowReads: { owed: 1, done: 0 }, usedAt: Date.now(), quiet, holds: new Map() };
     if (probing() && from === undefined) {
       const at = Date.now();
       const started = performance.now();
@@ -1406,11 +1416,12 @@ export class FsService {
         if (!follow.backfillDone) return;
         const ms = Math.round(performance.now() - started);
         const handed = follow.handedOver;
+        entry.readThrough = { at, ms, bytesRead: follow.bytesRead };
         if (agent === null) lineEntry('backfills', { session: tag, quiet: quiet || handed, at, ms, bytesRead: follow.bytesRead, ...(handed && { handedOver: true }) });
         if (this.indexErrors.delete(transcript)) this.noteWake(tag, role, at, ms, 'rebuild', 'index-error', follow.bytesRead);
       });
     }
-    return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: from?.polled ?? path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), workflowReads: { owed: 1, done: 0 }, usedAt: Date.now(), quiet, holds: new Map() };
+    return entry;
   }
 
   // The transcript index (§10): a wake, a reload or a read again, counted by kind and listed under `wakes` with the role
